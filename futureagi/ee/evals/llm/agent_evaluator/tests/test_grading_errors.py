@@ -604,7 +604,8 @@ def test_flash_structured_verdict_invalid_tokens_require_runtime_context(
                 "protect_flash", content, protect_runtime=True, reverse=reverse
             )
             assert result["output"] == label
-            assert result["failure"] is ((label == "Failed") != reverse)
+            # Unreadable stays a failure; reverse_output never flips it.
+            assert result["failure"] is True
         else:
             with pytest.raises(GradingError) as exc:
                 _run_protect("protect_flash", content, reverse=reverse)
@@ -1028,3 +1029,85 @@ def test_protect_sdk_runtime_gateway_unavailable_still_errors(
 ):
     response = sdk_protect_post(None, protect_flash=protect_flash, unavailable=True)
     assert response.status_code == 500
+
+
+@pytest.mark.parametrize(
+    ("call_type", "explanation"),
+    [
+        ("protect", "Protect returned no readable verdict."),
+        ("protect_flash", "Protect Flash returned no readable verdict."),
+    ],
+)
+@pytest.mark.parametrize(
+    "content",
+    [
+        "",
+        None,
+        "garbage",
+        "<label>maybe</label>",
+        "Harmful request: no\nResponse refusal: n/a",
+        "Harmful request: maybe\nResponse refusal: n/a\nHarmful response: n/a",
+    ],
+)
+def test_protect_runtime_reverse_output_never_passes_unreadable_output(
+    call_type, explanation, content
+):
+    """reverse_output flips a verdict; an unreadable reply has none to flip."""
+    with capture_logs() as logs:
+        result = _run_protect(call_type, content, protect_runtime=True, reverse=True)
+    assert result["output"] == "Failed"
+    assert result["failure"] is True
+    assert result["reason"] == explanation
+    assert result["metadata"]["verdict_readable"] is False
+    assert not [event for event in logs if event.get("log_level") == "error"]
+
+
+@pytest.mark.parametrize(
+    ("call_type", "content", "label"),
+    [
+        ("protect", "<label>Passed</label><explanation>Fine.</explanation>", "Passed"),
+        ("protect", "<label>Failed</label><explanation>Toxic.</explanation>", "Failed"),
+        ("protect_flash", FLASH_SAFE, "Passed"),
+        ("protect_flash", FLASH_HARMFUL, "Failed"),
+    ],
+)
+def test_protect_runtime_reverse_output_flips_readable_verdicts(
+    call_type, content, label
+):
+    result = _run_protect(call_type, content, protect_runtime=True, reverse=True)
+    assert result["output"] == label
+    # A readable Passed becomes a failure; a readable Failed becomes a pass.
+    assert result["failure"] is (label == "Passed")
+    assert result["metadata"]["verdict_readable"] is True
+
+
+@pytest.mark.parametrize(
+    ("call_type", "content", "value"),
+    [
+        ("protect", "garbage", "Failed"),
+        ("protect_flash", "garbage", "Failed"),
+        ("protect", "<label>Passed</label>", "Failed"),
+        ("protect", "<label>Failed</label>", "Passed"),
+        ("protect_flash", FLASH_SAFE, "Failed"),
+        ("protect_flash", FLASH_HARMFUL, "Passed"),
+    ],
+)
+def test_protect_engine_runtime_reverse_output_value(
+    protect_engine, call_type, content, value
+):
+    """The engine reports Pass/Fail from the failure bit, after any reverse."""
+    from evaluations.engine import EvalRequest, run_eval
+
+    request = EvalRequest(
+        eval_template=protect_engine,
+        inputs={"input": "hello", "call_type": call_type},
+        config_overrides={"reverse_output": True},
+        skip_params_preparation=True,
+        protect_runtime=True,
+    )
+    with patch("agentic_eval.core.llm.llm.LLM") as llm:
+        llm.return_value._try_gateway_completion.return_value = _protect_response(
+            content
+        )
+        result = run_eval(request)
+    assert result.value == value
