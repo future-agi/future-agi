@@ -19,6 +19,13 @@ vi.mock("src/components/data-table", () => {
     if (!data.length) return <p>{emptyMessage}</p>;
     return (
       <table>
+        <thead>
+          <tr>
+            {columns.map((c) => (
+              <th key={c.id}>{c.header}</th>
+            ))}
+          </tr>
+        </thead>
         <tbody>
           {data.map((row) => (
             <tr
@@ -52,7 +59,8 @@ let allFixes;
 let loading = false;
 let failing = null;
 const asked = [];
-vi.mock("src/api/simulate-environments/fixRuns", () => ({
+vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => ({
+  ...(await importOriginal()),
   FIX_RUNS_PAGE_SIZE: 25,
   FIX_LIVE_STATES: new Set(["queued", "running", "stopping"]),
   isNotFound: (error) => error?.statusCode === 404,
@@ -211,16 +219,23 @@ describe("ImprovementsPanel", () => {
     expect(screen.queryByText(/has the status/)).toBeNull();
   });
 
-  it("shows a fix's name, agent, state, held-back result and cost", () => {
+  it("shows a fix's name, origin, state, version, held-back result, and Pull request header", () => {
     render(<ImprovementsPanel env={env} />);
+    expect(
+      screen.getByRole("columnheader", { name: "Version" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("columnheader", { name: "Pull request" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Hand-off" })).toBeNull();
     const row = within(screen.getByTestId("row-fix-ready-archive"));
     expect(row.getByText("Epoch 10")).toBeInTheDocument();
-    expect(row.getByText("Pickup dispatch agent · v8")).toBeInTheDocument();
+    expect(row.getByText("From run: Run 1")).toBeInTheDocument();
+    expect(row.getByText("v8")).toBeInTheDocument();
     expect(row.getByText("Ready for review")).toBeInTheDocument();
     expect(row.getByText("Held back 17% → 83%")).toBeInTheDocument();
     // It counts must-pass regressions, so it says so.
     expect(row.getByText("broke 1 must-pass")).toBeInTheDocument();
-    expect(row.getByText("412 credits")).toBeInTheDocument();
   });
 
   it("shows the hand-off: default when shipped, a pull request link when opened", () => {
@@ -279,5 +294,15 @@ describe("ImprovementsPanel", () => {
     await user.click(screen.getByRole("button", { name: "Next page" }));
     expect(screen.getByText("11–15 of 15")).toBeInTheDocument();
     expect(screen.getAllByTestId(/^row-/)).toHaveLength(5);
+  });
+
+  it("renders Run Epoch and Verify a change toolbar actions", () => {
+    render(<ImprovementsPanel env={env} />);
+    expect(screen.getByTestId("epochs-tab-run-epoch")).toHaveTextContent(
+      "Run Epoch",
+    );
+    expect(screen.getByTestId("epochs-tab-verify-change")).toHaveTextContent(
+      "Verify a change",
+    );
   });
 });
