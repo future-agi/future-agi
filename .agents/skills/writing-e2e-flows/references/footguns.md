@@ -133,12 +133,14 @@ the way the design doc implies. Grouped, but each row stands alone: **symptom �
 2. **The step to reach the feature times out on a click** → the list the click needs is still
    loading, or the seeded row is on a later page → wait for the list's response with `UI_READY`, and
    search or filter for the minted name instead of paging.
-3. **A shared helper in `e2e/lib/` jumps with `page.goto`** → `journey-check` reads specs only, so it
-   cannot see it → write a helper that clicks through, or keep the jump out of new flows; the film
-   route's trace check sees it at run time.
-4. **`journey-check` says `no sign-in through the page` although the test clicks through** → the test
-   relies on `lib/fixtures` injecting the tokens → sign in on `/auth/jwt/login`, or call
-   `signInThroughPage(page, actor)`.
+3. **`journey-check` points at a line in `e2e/lib/` the change never touched** → a touched test calls
+   that helper, and the helper jumps or runs script in the page → write or use a helper that clicks
+   through. The check follows calls by name; a helper reached through an object (`ui.open(page)`) is
+   not followed, so open those yourself.
+4. **`journey-check` says `injected session` on a test that opens the sign-in page** → the test's
+   `test` comes from `lib/fixtures`, which injects the tokens with `addInitScript` → import `test`
+   from the harness fixture that provisions the actor without signing in, and sign in through the
+   form.
 5. **The sign-in page redirects straight to the dashboard and the form is never filled** → the test
    still uses the fixture that injects the tokens, so the app already sees a session → use the fixture
    that provisions the actor without signing in.

@@ -36,6 +36,10 @@ the harness gaps, and the proof loop.
 - **The newest spec in the target area**; if the area has no flows yet,
   `e2e/flows/observe/trace-ingestion.spec.ts`, the canonical exemplar the README reproduces.
 
+The README and the exemplar predate the journey rule below: they open pages with `page.goto` and
+start signed in through the fixtures. Take their structure, lanes and assertions; take sign-in and
+navigation from the journey rule.
+
 ## The journey rule
 
 A flow walks the customer's journey, so its run (and its recording) shows how a customer gets to the
@@ -43,25 +47,27 @@ feature. It applies to every new test, and to every existing test whose body a c
 a change does not touch stay as they are.
 
 - **In through the sign-in page.** The browser part opens `/auth/jwt/login` once and signs in by
-  filling the form, as the customer does, with the actor's email and password. Call
-  `signInThroughPage(page, actor)` from `e2e/lib/` when the harness has it. A sign-in injected into
-  storage (the `addInitScript` in `lib/fixtures`) does not count: a test that keeps it is not on the
-  journey.
+  filling the form, as the customer does, with the actor's email and password — in the test, in a
+  `beforeEach`, or through the harness's page sign-in helper or fixture. A session injected into the
+  browser (`addInitScript`, `addCookies`, `storageState`, as `lib/fixtures` does today) does not
+  count: a test on such fixtures is not on the journey, even if it then opens the sign-in page.
 - **Then only what a customer does.** Clicks, typing, keys, uploads through the file chooser, scroll,
   `reload`, `goBack`. The feature is reached through the sidebar, lists, tabs and buttons, never by
   a `page.goto` to a deep link or a route constant.
-- **No script in the page.** No `evaluate`, `$eval`, `dispatchEvent`, `setContent`, `addInitScript`
-  or `exposeFunction` in the spec.
-- **No faked requests.** No `page.route`, `routeFromHAR` or changed headers. A state the stack cannot
+- **No script in the page.** No `evaluate`, `$eval`, `dispatchEvent`, `setContent`,
+  `waitForFunction` or `exposeFunction` — in the test or in any helper it calls.
+- **No faked requests.** No `page.route`, `routeFromHAR`, `setExtraHTTPHeaders` or
+  `extraHTTPHeaders`. A state the stack cannot
   produce is a harness gap (step 0.5), not a mocked response.
 - **Seeding stays outside the browser.** Creating data through the API or the collector before the
   browser part is allowed, and is how a flow gets the rows a customer would already have.
 
-Until `e2e/lib/` has a fixture that provisions the actor without injecting its tokens, and the
-`signInThroughPage` helper, a new browser flow is blocked on that harness extension (step 0.5): it
-is its own change, with its harness self-test, not built inside a spec.
+Until `e2e/lib/` has a fixture that provisions the actor without injecting a session, and a helper
+that signs in through the form, a new browser flow is blocked on that harness extension (step 0.5):
+it is its own change, with its harness self-test, not built inside a spec.
 
-Allowed only with a `// journey: <reason>` comment on the line, which the reviewer reads:
+Allowed only with a `// journey: <reason>` comment on the line or the line directly above (for a
+test's sign-in, above the test), which the reviewer reads:
 
 | Exception                                                                                                                                                    | Why                                                                                                          |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
@@ -69,8 +75,10 @@ Allowed only with a `// journey: <reason>` comment on the line, which the review
 | A read-only `evaluate` in an assertion (layout, clipboard contents, two paint frames)                                                                        | It observes and changes nothing; a check that cannot be made from the page's own text                        |
 | `page.route` that only aborts third-party hosts (analytics, fonts)                                                                                           | It never answers for the app's own API                                                                       |
 
-Check it before you hand off: `node e2e/scripts/journey-check.mjs --base origin/<base>`. A
-browserless flow (SDK ingestion, gateway) has no browser part and nothing to check.
+Check it before you hand off: `node e2e/scripts/journey-check.mjs --base origin/<base>`. It reads
+every file the branch adds or changes under `e2e/flows/` and `e2e/lib/` (untracked ones too), each
+touched test with its hooks, its fixtures and the functions it calls, and follows renames. A
+browserless test (SDK ingestion, gateway) has no browser part and needs no sign-in.
 
 ## Procedure
 

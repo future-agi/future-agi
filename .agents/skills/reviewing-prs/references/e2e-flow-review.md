@@ -38,12 +38,15 @@ node e2e/scripts/journey-check.mjs --base origin/<base>
 ```
 
 - A `FOUND` line is a finding: a `page.goto` other than the sign-in page, script in the page, a faked
-  request, or a browser test that never signs in through the page.
+  request, an injected session (the test's fixtures, `addCookies`, `storageState`), or a browser test
+  that never signs in through the page.
 - An `allowed` line carries a `// journey: <reason>`. Read each one: it must be one of the skill's
   three exceptions, and a link the flow follows must come from where the customer gets it, not be
   built in the spec.
-- The check reads specs only. A helper in `e2e/lib/` that the test calls and that jumps with
-  `page.goto` or injects a sign-in is a finding too; open the helpers the test calls.
+- The check reads every added or changed file under `e2e/flows/` and `e2e/lib/` (`.spec.ts` or not),
+  and for each touched test its hooks, its fixtures and the functions it calls by name, in the file
+  or imported. It does not follow a helper reached through an object or a value built at run time:
+  open those helpers yourself, and treat a jump or injected session there as a finding.
 - Tests the diff does not touch are not reviewed for this.
 
 ## Assertions that can fail
