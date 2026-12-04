@@ -559,20 +559,16 @@ def test_an_edit_between_match_and_store_never_grades(
             assert not worker.is_alive()
         return result
 
-    with (
-        patch(
-            "simulate.services.ask_engine._find_question_template",
-            side_effect=find_then_concurrent_edit,
-        ),
-        patch(
-            "simulate.services.ask_engine.run_eval_func",
-            return_value={
-                "output": {"choice": "Yes", "score": 1.0},
-                "reason": "stubbed answer",
-            },
-        ),
+    with patch(
+        "simulate.services.ask_engine.run_eval_func",
+        return_value={
+            "output": {"choice": "Yes", "score": 1.0},
+            "reason": "stubbed answer",
+        },
     ):
-        second = launch_ask(
+        # Control: with no concurrent edit, a reused ask grades to ANSWERED under
+        # the exact same stub.
+        control = launch_ask(
             selection,
             [_question()],
             organization=organization,
@@ -580,8 +576,26 @@ def test_an_edit_between_match_and_store_never_grades(
             asked_by=user,
             accepted_credits=None,
         )
-        for row in _rows(second):
-            grade_row(str(row.id))
+        assert control.questions[0]["eval_template_id"] == matched_id
+        control_row = _rows(control)[0]
+        grade_row(str(control_row.id))
+        control_row.refresh_from_db()
+        assert control_row.state == STATE.ANSWERED
+
+        with patch(
+            "simulate.services.ask_engine._find_question_template",
+            side_effect=find_then_concurrent_edit,
+        ):
+            second = launch_ask(
+                selection,
+                [_question()],
+                organization=organization,
+                workspace_id=workspace.id,
+                asked_by=user,
+                accepted_credits=None,
+            )
+            for row in _rows(second):
+                grade_row(str(row.id))
 
     assert mutated == [matched_id]
     rows = _rows(second)
@@ -1015,6 +1029,8 @@ def test_workspace_none_matches_only_workspace_none(
         {"error_localizer_enabled": True},
         {"pass_threshold": 0.9},
         {"model": "turing_flash"},
+        {"criteria": "Drifted version criteria"},
+        "config_snapshot_rule_prompt",
     ],
 )
 def test_version_drift_or_null_snapshot_refuses_reuse(
@@ -1026,7 +1042,12 @@ def test_version_drift_or_null_snapshot_refuses_reuse(
         id=first.questions[0]["eval_template_id"]
     )
     v1 = EvalTemplateVersion.objects.get_default(template)
-    EvalTemplateVersion.objects.filter(id=v1.id).update(**version_update)
+    if version_update == "config_snapshot_rule_prompt":
+        snapshot = copy.deepcopy(v1.config_snapshot)
+        snapshot["rule_prompt"] = f"{snapshot['rule_prompt']} Drifted."
+        EvalTemplateVersion.objects.filter(id=v1.id).update(config_snapshot=snapshot)
+    else:
+        EvalTemplateVersion.objects.filter(id=v1.id).update(**version_update)
 
     second = _launch(selection, organization, workspace, user)
 
@@ -1107,13 +1128,16 @@ def test_candidate_cap_saves_new_template_past_limit(
 def test_reuse_finds_match_among_many_distinct_questions(
     organization, workspace, user, selection, gate_passes, queued
 ):
-    """Realistic volume: >100 older unrelated instant-eval templates do not block reuse."""
+    """SQL prefilter skips >100 older unrelated-criteria templates before
+    hitting MAX_REUSE_CANDIDATES, while scanning past same-criteria non-matches
+    below the cap to find the match."""
     from django.utils import timezone
 
     first = _launch(selection, organization, workspace, user)
     matched = EvalTemplate.no_workspace_objects.get(
         id=first.questions[0]["eval_template_id"]
     )
+    base_time = timezone.now()
     created = EvalTemplate.no_workspace_objects.bulk_create(
         [
             EvalTemplate(
@@ -1140,8 +1164,45 @@ def test_reuse_finds_match_among_many_distinct_questions(
         ]
     )
     EvalTemplate.no_workspace_objects.filter(id__in=[t.id for t in created]).update(
-        created_at=timezone.now() - timezone.timedelta(minutes=10)
+        created_at=base_time - timezone.timedelta(minutes=20)
     )
+    # Two older same-criteria non-matches (version drifted to v2), still below the cap.
+    for idx in range(2):
+        older = EvalTemplate.no_workspace_objects.create(
+            name=f"same-criteria-non-match-{idx}",
+            organization=organization,
+            workspace=workspace,
+            owner=matched.owner,
+            eval_type=matched.eval_type,
+            eval_tags=[TEMPLATE_TAG],
+            config=copy.deepcopy(matched.config),
+            choices=list(matched.choices),
+            description=matched.description,
+            criteria=matched.criteria,
+            multi_choice=False,
+            proxy_agi=True,
+            visible_ui=True,
+            model=matched.model,
+            output_type_normalized=matched.output_type_normalized,
+            pass_threshold=matched.pass_threshold,
+            choice_scores=copy.deepcopy(matched.choice_scores),
+            error_localizer_enabled=False,
+        )
+        for _ in range(2):
+            EvalTemplateVersion.objects.create_version(
+                eval_template=older,
+                prompt_messages=[],
+                config_snapshot=copy.deepcopy(matched.config),
+                criteria=matched.criteria,
+                model=matched.model,
+                user=user,
+                organization=organization,
+                workspace=workspace,
+            )
+        EvalTemplate.no_workspace_objects.filter(id=older.id).update(
+            created_at=base_time - timezone.timedelta(minutes=10 - idx)
+        )
+    EvalTemplate.no_workspace_objects.filter(id=matched.id).update(created_at=base_time)
 
     second = _launch(selection, organization, workspace, user)
 

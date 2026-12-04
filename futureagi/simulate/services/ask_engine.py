@@ -674,9 +674,7 @@ def _template_name(question: str, at) -> str:
     return f"{'-'.join(words) or 'instant-eval'}-{stamp}"[:255]
 
 
-def _build_question_template(
-    definition: Definition, *, organization=None, workspace_id=None
-):
+def _build_question_template(definition: Definition, *, organization, workspace_id):
     """Build the unsaved EvalTemplate and validated config for a typed question,
     writing nothing to the database."""
     from model_hub.models.choices import OwnerChoices
@@ -826,6 +824,43 @@ def _persist_question_template(
     return built, version.version_number
 
 
+def _find_or_persist_question_template(
+    built,
+    definition: Definition,
+    *,
+    expected_digest: str,
+    organization,
+    workspace_id,
+    user,
+    at,
+):
+    """Find an identical saved template or persist ``built``, returning
+    ``(template, version_number, stored_digest)``. Must run under the
+    content's advisory lock."""
+    found = _find_question_template(
+        built,
+        definition,
+        organization=organization,
+        workspace_id=workspace_id,
+    )
+    if found is not None:
+        template, version = found
+        # Store what the match compared so an edit committed after the match
+        # cannot slip in as "as launched".
+        return template, version, expected_digest
+    template, version = _persist_question_template(
+        built,
+        definition,
+        organization=organization,
+        workspace_id=workspace_id,
+        user=user,
+        at=at,
+    )
+    # Read back as stored, so a grading compares like with like.
+    template.refresh_from_db()
+    return template, version, template_digest(template)
+
+
 def save_question_template(
     definition: Definition, *, organization, workspace_id, user, at
 ):
@@ -839,22 +874,16 @@ def save_question_template(
     digest = template_digest(built)
     with transaction.atomic():
         advisory_xact_lock(_template_lock_name(organization.id, workspace_id, digest))
-        found = _find_question_template(
+        template, version, _ = _find_or_persist_question_template(
             built,
             definition,
-            organization=organization,
-            workspace_id=workspace_id,
-        )
-        if found is not None:
-            return found
-        return _persist_question_template(
-            built,
-            definition,
+            expected_digest=digest,
             organization=organization,
             workspace_id=workspace_id,
             user=user,
             at=at,
         )
+        return template, version
 
 
 def _name_taken(model, name, organization) -> bool:
@@ -949,6 +978,7 @@ def launch_ask(
             credits_estimate=shown["credits_estimate"],
         )
     at = timezone.now()
+    # Validate every typed question before taking advisory locks or writing rows.
     typed_built: dict[int, tuple[Any, str, str]] = {}
     for index, definition in enumerate(definitions):
         if definition.eval_template_id is None:
@@ -972,29 +1002,15 @@ def launch_ask(
                 stored_digest = template_digest(template)
             else:
                 built, expected_digest, _ = typed_built[index]
-                found = _find_question_template(
+                template, version, stored_digest = _find_or_persist_question_template(
                     built,
                     definition,
+                    expected_digest=expected_digest,
                     organization=organization,
                     workspace_id=workspace_id,
+                    user=asked_by,
+                    at=at + timedelta(seconds=index),
                 )
-                if found is not None:
-                    template, version = found
-                    # Store what the match compared so an edit committed after
-                    # the match cannot slip in as "as launched".
-                    stored_digest = expected_digest
-                else:
-                    template, version = _persist_question_template(
-                        built,
-                        definition,
-                        organization=organization,
-                        workspace_id=workspace_id,
-                        user=asked_by,
-                        at=at + timedelta(seconds=index),
-                    )
-                    # Read back as stored, so a grading compares like with like.
-                    template.refresh_from_db()
-                    stored_digest = template_digest(template)
             questions.append(
                 {
                     **definition.as_json(),
