@@ -22,6 +22,7 @@ import {
   formatToolArgsSummary,
   getFlaggedTurnIndices,
   getPersonaInitials,
+  mapLiveTurnsToTranscript,
   normalizeOrderedTurns,
   parsePreviewValue,
   resolveEndedFooter,
@@ -83,6 +84,22 @@ function buildEvidence(overrides = {}) {
     final: false,
     ...overrides,
   };
+}
+
+function setScrollGeometry(element, { scrollHeight, clientHeight, scrollTop }) {
+  Object.defineProperty(element, "scrollHeight", {
+    configurable: true,
+    value: scrollHeight,
+  });
+  Object.defineProperty(element, "clientHeight", {
+    configurable: true,
+    value: clientHeight,
+  });
+  Object.defineProperty(element, "scrollTop", {
+    configurable: true,
+    writable: true,
+    value: scrollTop,
+  });
 }
 
 beforeEach(() => {
@@ -212,6 +229,79 @@ describe("ThreadView turns, roles, and streaming", () => {
       "Handed off from Support Coordinator to Billing Specialist",
     );
     expect(Element.prototype.scrollTo).toHaveBeenCalled();
+  });
+
+  it("auto-scrolls only while near bottom and pauses when user scrolls up", () => {
+    const initialTurns = [
+      buildTurn({ turn: 0, text: "First message" }),
+      buildTurn({
+        turn: 1,
+        role: LIVE_TURN_ROLE.AGENT,
+        text: "First reply",
+      }),
+    ];
+
+    const { rerender } = render(
+      <ThreadView
+        trial={buildTrial()}
+        evidence={buildEvidence({ turns: initialTurns })}
+        isLive
+      />,
+    );
+
+    const scrollContainer = screen.getByTestId("thread-scroll-container");
+    expect(Element.prototype.scrollTo).toHaveBeenCalledTimes(1);
+
+    // User scrolls up well away from the bottom to inspect an earlier turn.
+    Element.prototype.scrollTo.mockClear();
+    setScrollGeometry(scrollContainer, {
+      scrollHeight: 1200,
+      clientHeight: 400,
+      scrollTop: 200,
+    });
+    fireEvent.scroll(scrollContainer);
+
+    const withThirdTurn = [
+      ...initialTurns,
+      buildTurn({ turn: 2, text: "Second caller message" }),
+    ];
+    rerender(
+      <ThreadView
+        trial={buildTrial()}
+        evidence={buildEvidence({ turns: withThirdTurn })}
+        isLive
+      />,
+    );
+    expect(Element.prototype.scrollTo).not.toHaveBeenCalled();
+
+    // User scrolls back near the bottom -> auto-scroll resumes on next turn.
+    setScrollGeometry(scrollContainer, {
+      scrollHeight: 1200,
+      clientHeight: 400,
+      scrollTop: 780,
+    });
+    fireEvent.scroll(scrollContainer);
+
+    const withFourthTurn = [
+      ...withThirdTurn,
+      buildTurn({
+        turn: 3,
+        role: LIVE_TURN_ROLE.AGENT,
+        text: "Second agent reply",
+      }),
+    ];
+    rerender(
+      <ThreadView
+        trial={buildTrial()}
+        evidence={buildEvidence({ turns: withFourthTurn })}
+        isLive
+      />,
+    );
+    expect(Element.prototype.scrollTo).toHaveBeenCalledTimes(1);
+    expect(Element.prototype.scrollTo).toHaveBeenLastCalledWith({
+      top: 1200,
+      behavior: "smooth",
+    });
   });
 
   it("renders truncated and interrupted indicators on turns", () => {
@@ -385,7 +475,7 @@ describe("ThreadView inline tool calls and ToolCallCard expansion", () => {
     expect(errorRow).toHaveTextContent("policy_limit_exceeded");
   });
 
-  it("renders tool-only turns cleanly and still surfaces Failed here on tool errors", () => {
+  it("renders tool-only turns cleanly and surfaces Failed here when the failed trial errored on a tool call", () => {
     const turns = [
       buildTurn({
         turn: 0,
@@ -406,8 +496,11 @@ describe("ThreadView inline tool calls and ToolCallCard expansion", () => {
 
     render(
       <ThreadView
-        trial={buildTrial()}
-        evidence={buildEvidence({ turns })}
+        trial={buildTrial({
+          state: LIVE_TRIAL_STATE.DONE,
+          verdict: LIVE_TRIAL_VERDICT.FAILED,
+        })}
+        evidence={buildEvidence({ turns, final: true })}
         isLive={false}
       />,
     );
@@ -420,6 +513,62 @@ describe("ThreadView inline tool calls and ToolCallCard expansion", () => {
     expect(
       screen.getByTestId("thread-tool-call-tc_only_err"),
     ).toBeInTheDocument();
+  });
+
+  it("shows only the error tool row without Failed here when the trial passed after recovering from a tool error", () => {
+    const turns = [
+      buildTurn({
+        turn: 0,
+        role: LIVE_TURN_ROLE.CALLER,
+        text: "Check my booking A-1745.",
+      }),
+      buildTurn({
+        turn: 1,
+        role: LIVE_TURN_ROLE.AGENT,
+        text: "First lookup timed out; retrying via backup endpoint.",
+        tool_calls: [
+          {
+            id: "tc_recovered_err",
+            name: "lookup_booking",
+            status: LIVE_TOOL_CALL_STATUS.ERROR,
+            latency_ms: 310,
+            args_preview: '{"id":"A-1745"}',
+            result_preview: '{"error":"temporary_timeout"}',
+          },
+          {
+            id: "tc_retry_ok",
+            name: "lookup_booking",
+            status: LIVE_TOOL_CALL_STATUS.OK,
+            latency_ms: 120,
+            args_preview: '{"id":"A-1745"}',
+            result_preview: '{"status":"confirmed"}',
+          },
+        ],
+      }),
+    ];
+
+    render(
+      <ThreadView
+        trial={buildTrial({
+          state: LIVE_TRIAL_STATE.DONE,
+          verdict: LIVE_TRIAL_VERDICT.PASSED,
+        })}
+        evidence={buildEvidence({ turns, final: true })}
+        isLive={false}
+      />,
+    );
+
+    const errorRow = screen.getByTestId("thread-tool-call-tc_recovered_err");
+    expect(errorRow).toHaveAttribute(
+      "data-tool-status",
+      LIVE_TOOL_CALL_STATUS.ERROR,
+    );
+    expect(errorRow).toHaveTextContent("Error");
+    expect(screen.queryByTestId("thread-flag-count")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Next flag" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("turn-failed-here")).not.toBeInTheDocument();
   });
 });
 
@@ -640,17 +789,22 @@ describe("threadView.utils", () => {
     expect(parsePreviewValue(null)).toBe("");
   });
 
-  it("computes initials, tool counts, turn ordering, flagged indices, and ended footers", () => {
+  it("computes initials, tool counts, turn ordering, transcript mapping, flagged indices, and ended footers", () => {
     expect(getPersonaInitials("Margaret Whitaker")).toBe("MW");
     expect(getPersonaInitials("Alex")).toBe("A");
     expect(getPersonaInitials("")).toBe("");
 
     const ordered = normalizeOrderedTurns([
-      { turn: 2, text: "second" },
-      { turn: 0, text: "zero" },
-      { turn: 1, text: "first" },
+      { turn: 2, role: LIVE_TURN_ROLE.CALLER, text: "second" },
+      { turn: 0, role: LIVE_TURN_ROLE.CALLER, text: "zero" },
+      { turn: 1, role: LIVE_TURN_ROLE.AGENT, text: "first" },
     ]);
     expect(ordered.map((turn) => turn.turn)).toEqual([0, 1, 2]);
+
+    const mapped = mapLiveTurnsToTranscript(ordered);
+    expect(mapped[0].role).toBe("customer");
+    expect(mapped[0].originalRole).toBe(LIVE_TURN_ROLE.CALLER);
+    expect(mapped[1].role).toBe(LIVE_TURN_ROLE.AGENT);
 
     expect(
       countToolCalls([
@@ -670,6 +824,19 @@ describe("threadView.utils", () => {
         { verdict: LIVE_TRIAL_VERDICT.FAILED },
       ),
     ).toEqual([1]);
+
+    // Passed trial with a recovered tool error must not be flagged.
+    expect(
+      getFlaggedTurnIndices(
+        [
+          {
+            role: LIVE_TURN_ROLE.AGENT,
+            tool_calls: [{ id: "1", status: LIVE_TOOL_CALL_STATUS.ERROR }],
+          },
+        ],
+        { verdict: LIVE_TRIAL_VERDICT.PASSED },
+      ),
+    ).toEqual([]);
 
     expect(
       resolveEndedFooter(

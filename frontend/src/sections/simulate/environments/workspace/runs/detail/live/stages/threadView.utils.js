@@ -91,7 +91,13 @@ export function hasErrorToolCall(turn) {
 }
 
 export function getFlaggedTurnIndices(turns, trial) {
-  if (!Array.isArray(turns) || turns.length === 0) return [];
+  if (
+    !Array.isArray(turns) ||
+    turns.length === 0 ||
+    trial?.verdict !== LIVE_TRIAL_VERDICT.FAILED
+  ) {
+    return [];
+  }
 
   const toolErrorIndices = [];
   turns.forEach((turn, turnIndex) => {
@@ -103,17 +109,32 @@ export function getFlaggedTurnIndices(turns, trial) {
     return toolErrorIndices;
   }
 
-  if (trial?.verdict === LIVE_TRIAL_VERDICT.FAILED) {
-    for (let turnIndex = turns.length - 1; turnIndex >= 0; turnIndex -= 1) {
-      const role = turns[turnIndex]?.role;
-      if (role === LIVE_TURN_ROLE.AGENT || role === LIVE_TURN_ROLE.WORKER) {
-        return [turnIndex];
-      }
+  for (let turnIndex = turns.length - 1; turnIndex >= 0; turnIndex -= 1) {
+    const role = turns[turnIndex]?.role;
+    if (role === LIVE_TURN_ROLE.AGENT || role === LIVE_TURN_ROLE.WORKER) {
+      return [turnIndex];
     }
-    return [turns.length - 1];
   }
+  return [turns.length - 1];
+}
 
-  return [];
+export function mapLiveTurnsToTranscript(orderedTurns) {
+  return orderedTurns.map((turn) => ({
+    role: turn.role === LIVE_TURN_ROLE.CALLER ? "customer" : turn.role,
+    originalRole: turn.role,
+    turnNumber: turn.turn,
+    scenarioKey: turn.scenario_key,
+    speakerName: turn.participant || "",
+    at:
+      typeof turn.start_ms === "number" && Number.isFinite(turn.start_ms)
+        ? Math.floor(turn.start_ms / 1000)
+        : null,
+    text: turn.text ?? "",
+    truncated: Boolean(turn.truncated),
+    interrupted: Boolean(turn.interrupted),
+    handoff: turn.handoff ?? null,
+    toolCalls: Array.isArray(turn.tool_calls) ? turn.tool_calls : [],
+  }));
 }
 
 export function getPersonaInitials(label) {

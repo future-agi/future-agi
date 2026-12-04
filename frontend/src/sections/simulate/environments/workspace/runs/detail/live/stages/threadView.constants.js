@@ -1,3 +1,8 @@
+export const CHAT_TRANSCRIPT_VARIANT = Object.freeze({
+  LIST: "list",
+  THREAD: "thread",
+});
+
 export const LIVE_TURN_ROLE = Object.freeze({
   CALLER: "caller",
   AGENT: "agent",
@@ -27,8 +32,7 @@ export const TOOL_CALL_STATUS_DOT_COLOR = Object.freeze({
   [LIVE_TOOL_CALL_STATUS.ERROR]: "status.danger.solid",
 });
 
-export const THREAD_MONO_FONT =
-  'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace';
+export const NEAR_BOTTOM_THRESHOLD_PX = 48;
 
 export const THREAD_VIEW_COPY = Object.freeze({
   defaultLeadLabel: "Conversation",
