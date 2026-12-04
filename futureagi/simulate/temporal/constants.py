@@ -195,3 +195,8 @@ STALE_PHONE_NUMBER_REAP_INTERVAL_SECONDS = 60
 
 # How often the phone dispatcher syncs available phone count from DB (in seconds).
 PHONE_NUMBER_SYNC_INTERVAL_SECONDS = 300  # 5 minutes
+
+# Hosted harness gateway launch cancel detection and cleanup retry bounds.
+HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS = 15
+HOSTED_HARNESS_LAUNCH_HEARTBEAT_INTERVAL_SECONDS = 5
+HOSTED_HARNESS_CLEANUP_RETRY_WINDOW_MINUTES = 30

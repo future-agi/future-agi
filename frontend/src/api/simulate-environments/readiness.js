@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
+import { patchHarnessEnvironmentBlockerField } from "./harnessEnvironments";
 import {
   VERSION_PIECES,
   environmentVersionsKey,
@@ -88,6 +89,27 @@ export const useRecheck = (envId) => {
   return useMutation({
     mutationFn: (picks) => recheckReadiness(envId, picks),
     onSettled: () => refreshReadiness(queryClient, envId),
+    meta: { errorHandled: true },
+  });
+};
+
+export const usePatchRunPlanBlocker = (envId) => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ field, value }) =>
+      patchHarnessEnvironmentBlockerField(envId, field, value),
+    onSuccess: (detail) => {
+      if (detail) {
+        queryClient.setQueryData(["harness-environment", envId], detail);
+      }
+      queryClient.invalidateQueries({
+        queryKey: ["harness-environment", envId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: environmentVersionsKey(envId),
+      });
+      refreshReadiness(queryClient, envId);
+    },
     meta: { errorHandled: true },
   });
 };

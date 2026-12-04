@@ -3207,22 +3207,16 @@ class HostedHarnessProvider:
                 "hosted harness workflow cancellation signal failed job=%s",
                 job.id,
             )
-            try:
-                from simulate.services.hosted_harness_gateway import (
-                    HostedHarnessGateway,
-                )
+            from simulate.tasks.hosted_harness_cancel import (
+                schedule_deferred_harness_cancel,
+            )
 
-                HostedHarnessGateway(require_provider=False).cancel(job, reason=reason)
-            except Exception:
-                logger.exception(
-                    "hosted harness direct cancellation fallback failed job=%s",
-                    job.id,
-                )
+            if not schedule_deferred_harness_cancel(str(job.id), reason=reason):
                 return Response(
                     {
                         "detail": (
                             "Cancellation was recorded but cleanup could not be "
-                            "confirmed; it will be retried."
+                            "scheduled; it will be retried."
                         )
                     },
                     status=status.HTTP_503_SERVICE_UNAVAILABLE,

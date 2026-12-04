@@ -1,1 +1,1 @@
-export { default as ShareDialog } from "./ShareDialog";
+export { default as ShareDialog, ShareDialogFrame } from "./ShareDialog";

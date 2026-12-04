@@ -68,6 +68,7 @@ from simulate.selectors.runs import user_executions
 from simulate.services.harness_cancel import (
     RunStop,
     cancel_status,
+    stop_history,
     stop_kind,
     stop_summary,
 )
@@ -2033,8 +2034,7 @@ def _resolve_stops(
 ) -> tuple[RunStop | None, list[RunStop]]:
     if job is None:
         return None, []
-    current_stop = stop_summary(job)
-    return current_stop, ([current_stop] if current_stop is not None else [])
+    return stop_summary(job), stop_history(job)
 
 
 def _resolve_resume(

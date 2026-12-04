@@ -114,9 +114,201 @@ const AccessOption = ({
   </Box>
 );
 
-/* ── ShareDialog ──────────────────────────────── */
+/* ── ShareDialogFrame ─────────────────────────── */
 
-const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
+export const ShareDialogFrame = ({
+  open,
+  onClose,
+  title = "Share",
+  subtitle = null,
+  shareUrl = null,
+  loading = false,
+  statusText = "Share link not available",
+  copyReady = false,
+  generation = null,
+  notice = null,
+  onNoticeAction = null,
+  noticeActionDisabled = false,
+  children = null,
+}) => {
+  const copyGeneration = useDialogGeneration(
+    open,
+    `${generation?.current ?? ""}|${title ?? ""}|${shareUrl ?? ""}`,
+  );
+  const { copied, copy: handleCopy } = useCopyLink({
+    url: shareUrl,
+    ready: Boolean(copyReady),
+    generation: copyGeneration,
+  });
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      maxWidth={false}
+      fullWidth
+      PaperProps={{
+        sx: {
+          borderRadius: "12px",
+          maxWidth: 560,
+          overflow: "visible",
+        },
+      }}
+    >
+      <DialogContent sx={{ p: 0 }}>
+        {/* ── Header ──────────────────────────── */}
+        <Stack
+          direction="row"
+          justifyContent="space-between"
+          alignItems="center"
+          sx={{ px: 2.5, pt: 2.5, pb: 1.5 }}
+        >
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <Box
+              sx={{
+                width: 28,
+                height: 28,
+                borderRadius: "6px",
+                bgcolor: "status.discovery.bg",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Iconify
+                icon="solar:share-linear"
+                width={16}
+                sx={{ color: "primary.main" }}
+              />
+            </Box>
+            <Box sx={{ minWidth: 0 }}>
+              <Typography
+                sx={{ fontSize: 13, fontWeight: 600, color: "text.primary" }}
+              >
+                {title}
+              </Typography>
+              {subtitle && (
+                <Typography
+                  noWrap
+                  sx={{ fontSize: 12, color: "text.secondary" }}
+                >
+                  {subtitle}
+                </Typography>
+              )}
+            </Box>
+          </Stack>
+          <IconButton
+            size="small"
+            aria-label="Close"
+            onClick={onClose}
+            sx={{ color: "text.disabled" }}
+          >
+            <Iconify icon="solar:close-linear" width={20} />
+          </IconButton>
+        </Stack>
+
+        <Box sx={{ px: 2.5, pb: 2.5 }}>
+          {/* ── Copy Link ─────────────────────── */}
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: 1,
+              p: 1,
+              bgcolor: "background.default",
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: "8px",
+              mb: 2,
+            }}
+          >
+            <Iconify
+              icon="solar:link-linear"
+              width={16}
+              sx={{ color: "text.disabled", flexShrink: 0 }}
+            />
+            {loading || !shareUrl ? (
+              <Typography
+                sx={{ flex: 1, fontSize: 12, color: "text.disabled" }}
+              >
+                {statusText}
+              </Typography>
+            ) : (
+              <Typography
+                noWrap
+                title={shareUrl}
+                sx={{
+                  flex: 1,
+                  fontSize: 12,
+                  fontFamily: "monospace",
+                  color: "text.secondary",
+                  userSelect: "all",
+                }}
+              >
+                {shareUrl}
+              </Typography>
+            )}
+            <Button
+              size="small"
+              variant={copied ? "contained" : "outlined"}
+              onClick={handleCopy}
+              disabled={!copyReady}
+              startIcon={
+                <Iconify
+                  icon={copied ? "solar:check-linear" : "solar:copy-linear"}
+                  width={14}
+                />
+              }
+              sx={{
+                flexShrink: 0,
+                ...(copied
+                  ? {
+                      bgcolor: "primary.main",
+                      "&:hover": { bgcolor: "primary.dark" },
+                    }
+                  : { borderColor: "divider", color: "text.secondary" }),
+              }}
+            >
+              {copied ? "Copied" : "Copy"}
+            </Button>
+          </Box>
+
+          {notice && (
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={1}
+              role="status"
+              aria-live="polite"
+              sx={{ mt: -1, mb: 2 }}
+            >
+              <Typography sx={{ flex: 1, fontSize: 12, color: "warning.dark" }}>
+                {notice.message}
+              </Typography>
+              {notice.action && onNoticeAction && (
+                <Button
+                  size="small"
+                  variant="text"
+                  onClick={onNoticeAction}
+                  disabled={noticeActionDisabled}
+                  sx={{ flexShrink: 0 }}
+                >
+                  {notice.action}
+                </Button>
+              )}
+            </Stack>
+          )}
+
+          {children}
+        </Box>
+      </DialogContent>
+    </Dialog>
+  );
+};
+
+/* ── TracerShareDialog ────────────────────────── */
+
+const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
   const [emailInput, setEmailInput] = useState("");
   const [localEmails, setLocalEmails] = useState([]); // optimistic local ACL
 
@@ -138,11 +330,11 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
   // Only a token link is shareable: a dashboard page URL needs sign-in.
   const shareUrl = link.tokenUrl || null;
   const copyReady = Boolean(shareUrl) && !link.blocked && !access.settling;
-  const { copied, copy: handleCopy } = useCopyLink({
-    url: shareUrl,
-    ready: copyReady,
-    generation,
-  });
+  const statusText = link.generating
+    ? "Generating share link..."
+    : link.verifying
+      ? "Checking share link..."
+      : "Share link not available";
 
   const notice = link.notice || access.notice;
   const handleRetry = () => link.retry(access.clearUnknown);
@@ -226,346 +418,265 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
   };
 
   return (
-    <Dialog
+    <ShareDialogFrame
       open={open}
       onClose={onClose}
-      maxWidth={false}
-      fullWidth
-      PaperProps={{
-        sx: {
-          borderRadius: "12px",
-          maxWidth: 560,
-          overflow: "visible",
-        },
-      }}
+      shareUrl={shareUrl}
+      loading={loading}
+      statusText={statusText}
+      copyReady={copyReady}
+      generation={generation}
+      notice={notice}
+      onNoticeAction={handleRetry}
+      noticeActionDisabled={link.retryBusy || loading}
     >
-      <DialogContent sx={{ p: 0 }}>
-        {/* ── Header ──────────────────────────── */}
-        <Stack
-          direction="row"
-          justifyContent="space-between"
-          alignItems="center"
-          sx={{ px: 2.5, pt: 2.5, pb: 1.5 }}
-        >
-          <Stack direction="row" alignItems="center" spacing={1}>
-            <Box
-              sx={{
-                width: 28,
-                height: 28,
-                borderRadius: "6px",
-                bgcolor: "status.discovery.bg",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Iconify
-                icon="solar:share-linear"
-                width={16}
-                sx={{ color: "primary.main" }}
-              />
-            </Box>
-            <Typography
-              sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}
-            >
-              Share
-            </Typography>
-          </Stack>
-          <IconButton
-            size="small"
-            onClick={onClose}
-            sx={{ color: "text.disabled" }}
-          >
-            <Iconify icon="solar:close-linear" width={20} />
-          </IconButton>
-        </Stack>
+      {/* ── Access Mode ───────────────────── */}
+      <Typography
+        sx={{
+          fontSize: 12,
+          fontWeight: 600,
+          color: "text.disabled",
+          mb: 1,
+          textTransform: "none",
+          letterSpacing: "0.5px",
+        }}
+      >
+        Who can access
+      </Typography>
+      <Stack spacing={1} sx={{ mb: 2 }}>
+        <AccessOption
+          icon="solar:global-linear"
+          iconColor="text.disabled"
+          label="Anyone with the link"
+          description="No sign-in required to view"
+          selected={access.confirmedMode === "public"}
+          pending={access.pendingMode === "public"}
+          unconfirmed={access.accessUnknown}
+          disabled={!shareLinkReady}
+          onClick={() => access.changeMode("public")}
+        />
+        <AccessOption
+          icon="solar:shield-keyhole-linear"
+          iconColor="text.disabled"
+          label="Restricted"
+          description="Only people you add can view"
+          selected={access.confirmedMode === "restricted"}
+          pending={access.pendingMode === "restricted"}
+          unconfirmed={access.accessUnknown}
+          disabled={!shareLinkReady}
+          onClick={() => access.changeMode("restricted")}
+        />
+      </Stack>
 
-        <Box sx={{ px: 2.5, pb: 2.5 }}>
-          {/* ── Copy Link ─────────────────────── */}
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              gap: 1,
-              p: 1,
-              bgcolor: "background.default",
-              border: "1px solid",
-              borderColor: "divider",
+      {/* ── Invite People ─────────────────── */}
+      <Typography
+        sx={{
+          fontSize: 12,
+          fontWeight: 600,
+          color: "text.disabled",
+          mb: 1,
+          textTransform: "none",
+          letterSpacing: "0.5px",
+        }}
+      >
+        Invite people
+      </Typography>
+      <Stack direction="row" spacing={1} sx={{ mb: 1 }}>
+        <TextField
+          size="small"
+          fullWidth
+          placeholder="name@email.com"
+          value={emailInput}
+          onChange={(e) => setEmailInput(e.target.value)}
+          onKeyDown={handleKeyDown}
+          InputProps={{
+            sx: {
+              fontSize: 12,
               borderRadius: "8px",
-              mb: 2,
+              bgcolor: "background.paper",
+            },
+            startAdornment: (
+              <Iconify
+                icon="solar:letter-linear"
+                width={16}
+                sx={{ color: "text.disabled", mr: 0.75 }}
+              />
+            ),
+          }}
+        />
+        <Button
+          variant="contained"
+          size="small"
+          onClick={handleAddEmail}
+          disabled={!emailInput.trim() || !shareLinkReady}
+          sx={{
+            flexShrink: 0,
+            bgcolor: "primary.main",
+            "&:hover": { bgcolor: "primary.dark" },
+            "&.Mui-disabled": { bgcolor: "action.disabledBackground" },
+          }}
+        >
+          Invite
+        </Button>
+      </Stack>
+
+      {/* ── People with access ────────────── */}
+      {allEmails.length > 0 && (
+        <Box
+          sx={{
+            mt: 1.5,
+            border: "1px solid",
+            borderColor: "divider",
+            borderRadius: "8px",
+            overflow: "hidden",
+          }}
+        >
+          <Typography
+            sx={{
+              fontSize: 12,
+              fontWeight: 600,
+              color: "text.disabled",
+              textTransform: "none",
+              letterSpacing: "0.5px",
+              px: 1.5,
+              py: 0.75,
+              bgcolor: "background.default",
+              borderBottom: "1px solid",
+              borderColor: "divider",
             }}
           >
-            <Iconify
-              icon="solar:link-linear"
-              width={16}
-              sx={{ color: "text.disabled", flexShrink: 0 }}
-            />
-            {loading || !shareUrl ? (
-              <Typography
-                sx={{ flex: 1, fontSize: 12, color: "text.disabled" }}
-              >
-                {link.generating
-                  ? "Generating share link..."
-                  : link.verifying
-                    ? "Checking share link..."
-                    : "Share link not available"}
-              </Typography>
-            ) : (
-              <Typography
-                noWrap
-                title={shareUrl}
-                sx={{
-                  flex: 1,
-                  fontSize: 12,
-                  fontFamily: "monospace",
-                  color: "text.secondary",
-                  userSelect: "all",
-                }}
-              >
-                {shareUrl}
-              </Typography>
-            )}
-            <Button
-              size="small"
-              variant={copied ? "contained" : "outlined"}
-              onClick={handleCopy}
-              disabled={!copyReady}
-              startIcon={
-                <Iconify
-                  icon={copied ? "solar:check-linear" : "solar:copy-linear"}
-                  width={14}
-                />
-              }
-              sx={{
-                flexShrink: 0,
-                ...(copied
-                  ? {
-                      bgcolor: "primary.main",
-                      "&:hover": { bgcolor: "primary.dark" },
-                    }
-                  : { borderColor: "divider", color: "text.secondary" }),
-              }}
-            >
-              {copied ? "Copied" : "Copy"}
-            </Button>
-          </Box>
-
-          {notice && (
+            People with access ({allEmails.length})
+          </Typography>
+          {allEmails.map((entry) => (
             <Stack
+              key={entry.id}
               direction="row"
               alignItems="center"
-              spacing={1}
-              role="status"
-              aria-live="polite"
-              sx={{ mt: -1, mb: 2 }}
-            >
-              <Typography sx={{ flex: 1, fontSize: 12, color: "warning.dark" }}>
-                {notice.message}
-              </Typography>
-              {notice.action && (
-                <Button
-                  size="small"
-                  variant="text"
-                  onClick={handleRetry}
-                  disabled={link.retryBusy || loading}
-                  sx={{ textTransform: "none", fontSize: 12, flexShrink: 0 }}
-                >
-                  {notice.action}
-                </Button>
-              )}
-            </Stack>
-          )}
-
-          {/* ── Access Mode ───────────────────── */}
-          <Typography
-            sx={{
-              fontSize: 12,
-              fontWeight: 600,
-              color: "text.disabled",
-              mb: 1,
-              textTransform: "none",
-              letterSpacing: "0.5px",
-            }}
-          >
-            Who can access
-          </Typography>
-          <Stack spacing={1} sx={{ mb: 2 }}>
-            <AccessOption
-              icon="solar:global-linear"
-              iconColor="text.disabled"
-              label="Anyone with the link"
-              description="No sign-in required to view"
-              selected={access.confirmedMode === "public"}
-              pending={access.pendingMode === "public"}
-              unconfirmed={access.accessUnknown}
-              disabled={!shareLinkReady}
-              onClick={() => access.changeMode("public")}
-            />
-            <AccessOption
-              icon="solar:shield-keyhole-linear"
-              iconColor="text.disabled"
-              label="Restricted"
-              description="Only people you add can view"
-              selected={access.confirmedMode === "restricted"}
-              pending={access.pendingMode === "restricted"}
-              unconfirmed={access.accessUnknown}
-              disabled={!shareLinkReady}
-              onClick={() => access.changeMode("restricted")}
-            />
-          </Stack>
-
-          {/* ── Invite People ─────────────────── */}
-          <Typography
-            sx={{
-              fontSize: 12,
-              fontWeight: 600,
-              color: "text.disabled",
-              mb: 1,
-              textTransform: "none",
-              letterSpacing: "0.5px",
-            }}
-          >
-            Invite people
-          </Typography>
-          <Stack direction="row" spacing={1} sx={{ mb: 1 }}>
-            <TextField
-              size="small"
-              fullWidth
-              placeholder="name@email.com"
-              value={emailInput}
-              onChange={(e) => setEmailInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              InputProps={{
-                sx: {
-                  fontSize: 12,
-                  borderRadius: "8px",
-                  bgcolor: "background.paper",
-                },
-                startAdornment: (
-                  <Iconify
-                    icon="solar:letter-linear"
-                    width={16}
-                    sx={{ color: "text.disabled", mr: 0.75 }}
-                  />
-                ),
-              }}
-            />
-            <Button
-              variant="contained"
-              size="small"
-              onClick={handleAddEmail}
-              disabled={!emailInput.trim() || !shareLinkReady}
+              justifyContent="space-between"
               sx={{
-                flexShrink: 0,
-                bgcolor: "primary.main",
-                "&:hover": { bgcolor: "primary.dark" },
-                "&.Mui-disabled": { bgcolor: "action.disabledBackground" },
-              }}
-            >
-              Invite
-            </Button>
-          </Stack>
-
-          {/* ── People with access ────────────── */}
-          {allEmails.length > 0 && (
-            <Box
-              sx={{
-                mt: 1.5,
-                border: "1px solid",
+                px: 1.5,
+                py: 0.75,
+                borderBottom: "1px solid",
                 borderColor: "divider",
-                borderRadius: "8px",
-                overflow: "hidden",
+                "&:last-child": { borderBottom: "none" },
+                "&:hover": { bgcolor: "background.default" },
               }}
             >
-              <Typography
-                sx={{
-                  fontSize: 12,
-                  fontWeight: 600,
-                  color: "text.disabled",
-                  textTransform: "none",
-                  letterSpacing: "0.5px",
-                  px: 1.5,
-                  py: 0.75,
-                  bgcolor: "background.default",
-                  borderBottom: "1px solid",
-                  borderColor: "divider",
-                }}
-              >
-                People with access ({allEmails.length})
-              </Typography>
-              {allEmails.map((entry) => (
-                <Stack
-                  key={entry.id}
-                  direction="row"
-                  alignItems="center"
-                  justifyContent="space-between"
+              <Stack direction="row" alignItems="center" spacing={1}>
+                <Box
                   sx={{
-                    px: 1.5,
-                    py: 0.75,
-                    borderBottom: "1px solid",
-                    borderColor: "divider",
-                    "&:last-child": { borderBottom: "none" },
-                    "&:hover": { bgcolor: "background.default" },
+                    width: 26,
+                    height: 26,
+                    borderRadius: "50%",
+                    background:
+                      "linear-gradient(135deg, #573fcc 0%, #7c5ce7 100%)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    color: "white",
+                    fontSize: 12,
+                    fontWeight: 600,
                   }}
                 >
-                  <Stack direction="row" alignItems="center" spacing={1}>
-                    <Box
-                      sx={{
-                        width: 26,
-                        height: 26,
-                        borderRadius: "50%",
-                        background:
-                          "linear-gradient(135deg, #573fcc 0%, #7c5ce7 100%)",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        color: "white",
-                        fontSize: 12,
-                        fontWeight: 600,
-                      }}
-                    >
-                      {entry.email[0].toUpperCase()}
-                    </Box>
-                    <Box>
-                      <Typography
-                        sx={{
-                          fontSize: 12,
-                          color: "text.primary",
-                          lineHeight: "16px",
-                        }}
-                      >
-                        {entry.email}
-                      </Typography>
-                      <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
-                        Can view
-                      </Typography>
-                    </Box>
-                  </Stack>
-                  <Tooltip title="Remove access">
-                    <IconButton
-                      size="small"
-                      aria-label={`Remove access for ${entry.email}`}
-                      onClick={() => handleRemoveEmail(entry)}
-                      sx={{ opacity: 0.4, "&:hover": { opacity: 1 } }}
-                    >
-                      <Iconify icon="solar:close-linear" width={14} />
-                    </IconButton>
-                  </Tooltip>
-                </Stack>
-              ))}
-            </Box>
-          )}
+                  {entry.email[0].toUpperCase()}
+                </Box>
+                <Box>
+                  <Typography
+                    sx={{
+                      fontSize: 12,
+                      color: "text.primary",
+                      lineHeight: "16px",
+                    }}
+                  >
+                    {entry.email}
+                  </Typography>
+                  <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+                    Can view
+                  </Typography>
+                </Box>
+              </Stack>
+              <Tooltip title="Remove access">
+                <IconButton
+                  size="small"
+                  aria-label={`Remove access for ${entry.email}`}
+                  onClick={() => handleRemoveEmail(entry)}
+                  sx={{ opacity: 0.4, "&:hover": { opacity: 1 } }}
+                >
+                  <Iconify icon="solar:close-linear" width={14} />
+                </IconButton>
+              </Tooltip>
+            </Stack>
+          ))}
         </Box>
-      </DialogContent>
-    </Dialog>
+      )}
+    </ShareDialogFrame>
+  );
+};
+
+/* ── ShareDialog ──────────────────────────────── */
+
+const ShareDialog = ({
+  open,
+  onClose,
+  resourceType,
+  resourceId,
+  linkState,
+  title,
+  subtitle,
+  children,
+}) => {
+  if (linkState) {
+    return (
+      <ShareDialogFrame
+        open={open}
+        onClose={onClose}
+        title={title}
+        subtitle={subtitle}
+        shareUrl={linkState.url}
+        loading={linkState.loading}
+        statusText={linkState.statusText}
+        copyReady={linkState.copyReady}
+        generation={linkState.generation}
+        notice={linkState.notice}
+        onNoticeAction={linkState.onNoticeAction}
+        noticeActionDisabled={linkState.noticeActionDisabled}
+      >
+        {children}
+      </ShareDialogFrame>
+    );
+  }
+
+  return (
+    <TracerShareDialog
+      open={open}
+      onClose={onClose}
+      resourceType={resourceType}
+      resourceId={resourceId}
+    />
   );
 };
 
 ShareDialog.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
-  resourceType: PropTypes.string.isRequired,
-  resourceId: PropTypes.string.isRequired,
+  resourceType: PropTypes.string,
+  resourceId: PropTypes.string,
+  linkState: PropTypes.shape({
+    url: PropTypes.string,
+    loading: PropTypes.bool,
+    statusText: PropTypes.string,
+    copyReady: PropTypes.bool,
+    generation: PropTypes.object,
+    notice: PropTypes.shape({
+      message: PropTypes.string.isRequired,
+      action: PropTypes.string,
+    }),
+    onNoticeAction: PropTypes.func,
+    noticeActionDisabled: PropTypes.bool,
+  }),
+  title: PropTypes.string,
+  subtitle: PropTypes.node,
+  children: PropTypes.node,
 };
 
 export default ShareDialog;

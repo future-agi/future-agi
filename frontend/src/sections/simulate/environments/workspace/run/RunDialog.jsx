@@ -13,6 +13,7 @@ import {
 import ContentSkeleton from "src/components/content-skeleton";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
+import { CAPABILITY, useCapabilities } from "src/hooks/useCapabilities";
 import {
   VERSION_PIECES,
   isVersioningDisabled,
@@ -31,7 +32,19 @@ import {
   useFixRun,
 } from "src/api/simulate-environments/readinessFix";
 import { DRAFTS_COPY, RUN_DIALOG_COPY as COPY } from "../workspace.constants";
-import { inlineRunError, planRefusal, seedRefusal } from "./runErrors";
+import {
+  inlineRunError,
+  isRunNotCreatedError,
+  planRefusal,
+  seedRefusal,
+} from "./runErrors";
+import {
+  LIVE_RUN_PLAN_COPY,
+  RUN_SUBMIT_OUTCOME,
+  formatExecutionLimits,
+} from "./liveRunPlan.constants";
+import RunPlanChecksSection from "./RunPlanChecksSection";
+import RunSubmitOutcomeBanner from "./RunSubmitOutcomeBanner";
 import RunBlockedLine from "./RunBlockedLine";
 import RunPlanDrawer from "./RunPlanDrawer";
 import RunPlanNote from "./RunPlanNote";
@@ -87,11 +100,24 @@ export default function RunDialog({
   onSubmit,
   submitting = false,
   error = null,
+  submitOutcome = null,
+  onFindSubmittedRun,
+  findingSubmittedRun = false,
+  findSubmittedRunError = null,
+  onOpenRunsTab,
+  canEdit = true,
+  liveViewEnabled: liveViewEnabledProp,
+  executionLimits = null,
   request,
   collapsed = false,
   onCollapsedChange,
   overBeside = false,
 }) {
+  const capabilities = useCapabilities();
+  const liveViewEnabled =
+    liveViewEnabledProp ??
+    capabilities?.data?.features?.[CAPABILITY.SIMULATE_LIVE_VIEW]?.allowed ===
+      true;
   const versions = useEnvironmentVersions(env?.id, { enabled: open });
   const { data } = versions;
   const versioned = Boolean(env?.versioning?.enabled);
@@ -186,6 +212,7 @@ export default function RunDialog({
     enabled: open && versionsReady,
     scenarioKeys: runIds ?? null,
     split: runSplit,
+    ...(liveViewEnabled ? { trials } : {}),
   });
   const allWarnings = plan.data?.warnings || [];
   const changed = allWarnings.filter(
@@ -278,10 +305,23 @@ export default function RunDialog({
     blocked = COPY.noneInSuite(named(suite));
   }
   if (!blocked && runIds) blocked = runsProblem(runIds.length, trials, maxRuns);
+  const planReadinessLines = liveViewEnabled
+    ? plan.data?.readiness_lines || []
+    : [];
+  const planBlockers = liveViewEnabled ? plan.data?.blockers || [] : [];
+  const hasPlanBlockers = planBlockers.length > 0;
+  const hasPlanChecks =
+    planReadinessLines.length > 0 || planBlockers.length > 0;
   // Tools that reach production are blocked in this controlled test.
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
-  if (!blocked && plan.data && !plan.data.runnable)
+  if (
+    !blocked &&
+    plan.data &&
+    !plan.data.runnable &&
+    (!liveViewEnabled || blockedTools.length > 0 || !hasPlanBlockers)
+  ) {
     blocked = COPY.allBlocked(blockedTools.map((entry) => entry.tool));
+  }
   // With `next` set, a run of unproved cases starts their check or runs them unvalidated, so it isn't held.
   if (
     !blocked &&
@@ -328,6 +368,78 @@ export default function RunDialog({
       COPY.refused
     : null;
 
+  const notCreatedError =
+    liveViewEnabled &&
+    error &&
+    error !== dismissedError &&
+    isRunNotCreatedError(error)
+      ? error
+      : null;
+  const isSubmitUnconfirmed =
+    liveViewEnabled &&
+    submitOutcome?.code === RUN_SUBMIT_OUTCOME.RUN_SUBMIT_UNCONFIRMED;
+  const blockedForLivePlan =
+    Boolean(blocked) ||
+    (Boolean(plan.data) && !plan.data.runnable) ||
+    hasPlanBlockers ||
+    Boolean(readyView?.holdsRun) ||
+    selection?.running === 0;
+
+  let runnableScenarioCount = null;
+  if (liveViewEnabled) {
+    if (blockedForLivePlan) {
+      runnableScenarioCount = 0;
+    } else if (Number.isInteger(selection?.running)) {
+      runnableScenarioCount = selection.running;
+    } else if (Number.isInteger(plan.data?.conversations) && trials > 0) {
+      runnableScenarioCount = Math.floor(plan.data.conversations / trials);
+    } else if (!runAll && Array.isArray(runIds)) {
+      runnableScenarioCount = Math.max(
+        0,
+        runIds.length - (plan.data?.held_back ?? 0),
+      );
+    } else if (runAll && runSplit && Array.isArray(splitKeys)) {
+      runnableScenarioCount = Math.max(
+        0,
+        splitKeys.length - (plan.data?.held_back ?? 0),
+      );
+    } else if (Array.isArray(memberKeys)) {
+      runnableScenarioCount = Math.max(
+        0,
+        memberKeys.length - (plan.data?.held_back ?? 0),
+      );
+    }
+  }
+
+  const effectiveCallTimeoutSeconds =
+    executionLimits?.callTimeoutSeconds ?? null;
+  const effectiveJobMaxDurationSeconds =
+    executionLimits?.jobMaxDurationSeconds ??
+    env?.endConditions?.max_duration_seconds ??
+    null;
+  const effectiveMaxTurns =
+    executionLimits?.maxTurns ?? env?.endConditions?.max_turns ?? null;
+  const executionLimitsText = liveViewEnabled
+    ? formatExecutionLimits({
+        callTimeoutSeconds: effectiveCallTimeoutSeconds,
+        maxTurns: effectiveMaxTurns,
+        jobMaxDurationSeconds: effectiveJobMaxDurationSeconds,
+      })
+    : null;
+
+  let conversationsCount = null;
+  if (liveViewEnabled) {
+    if (blockedForLivePlan) {
+      conversationsCount = 0;
+    } else if (Number.isInteger(selection?.running)) {
+      conversationsCount = selection.running * trials;
+    } else if (Number.isInteger(plan.data?.conversations)) {
+      conversationsCount = plan.data.conversations;
+    } else if (runnableScenarioCount != null) {
+      conversationsCount = runnableScenarioCount * trials;
+    }
+  }
+
   const canSubmit =
     !submitting &&
     versionsReady &&
@@ -336,6 +448,9 @@ export default function RunDialog({
     (Boolean(plan.data) || planFailed) &&
     !refusedPlan &&
     !blocked &&
+    !hasPlanBlockers &&
+    !isSubmitUnconfirmed &&
+    (!liveViewEnabled || runnableScenarioCount !== 0) &&
     !seedError &&
     // The server refuses a run while the pair is checked or after its check failed; the section says which.
     !readyView?.holdsRun &&
@@ -347,6 +462,10 @@ export default function RunDialog({
   let runLabel = warnings.length ? COPY.runAnyway : COPY.run;
   // Nothing to run keeps the plain label; the blocked line says why.
   if (selection?.running > 0) runLabel = COPY.runCount(selection.running);
+  if (liveViewEnabled && runnableScenarioCount != null) {
+    runLabel = COPY.runCount(runnableScenarioCount);
+  }
+  if (notCreatedError) runLabel = LIVE_RUN_PLAN_COPY.tryAgain;
   if (submitting) runLabel = COPY.starting;
 
   const pick = (piece, id) => {
@@ -478,24 +597,60 @@ export default function RunDialog({
   const scenarioLine = () => {
     const repeats = trials > 1 ? ` ${COPY.trials(trials)}` : "";
     if (blocked) return null;
-    if (!runAll) return `${COPY.selectedScenarios(runIds.length)}${repeats}`;
+    const selectedTotal = !runAll
+      ? runIds.length
+      : runSplit
+        ? splitKeys?.length ?? lockedVersion[runSplit]
+        : memberKeys?.length ?? null;
+    const describesSelectionOnly =
+      liveViewEnabled &&
+      (blockedForLivePlan ||
+        (!plan.data && !selection) ||
+        (plan.data?.held_back ?? 0) > 0 ||
+        (selection?.held_back?.count ?? 0) > 0 ||
+        (Number.isInteger(runnableScenarioCount) &&
+          Number.isInteger(selectedTotal) &&
+          runnableScenarioCount < selectedTotal));
+    if (!runAll) {
+      const line = describesSelectionOnly
+        ? LIVE_RUN_PLAN_COPY.selectedScenarios(runIds.length)
+        : COPY.selectedScenarios(runIds.length);
+      return `${line}${repeats}`;
+    }
     if (runSplit) {
-      const line = COPY.split.line(
-        runSplit,
-        splitKeys?.length ?? lockedVersion[runSplit],
-        lockedVersion.label,
-      );
+      const splitCount = splitKeys?.length ?? lockedVersion[runSplit];
+      const line = describesSelectionOnly
+        ? LIVE_RUN_PLAN_COPY.selectedSplit(
+            runSplit,
+            splitCount,
+            lockedVersion.label,
+          )
+        : COPY.split.line(runSplit, splitCount, lockedVersion.label);
       return `${line}${repeats}`;
     }
     if (!selected.suite) return null;
-    if (!needsMembers)
-      return `${COPY.allCurrentScenarios(named(suite))}${repeats}`;
+    if (!needsMembers) {
+      const line = describesSelectionOnly
+        ? LIVE_RUN_PLAN_COPY.selectedAllCurrentScenarios(named(suite))
+        : COPY.allCurrentScenarios(named(suite));
+      return `${line}${repeats}`;
+    }
     if (members.isLoading) return COPY.membersLoading;
     if (!memberKeys) return null;
-    return `${COPY.allScenarios(memberKeys.length, named(suite))}${repeats}`;
+    const line = describesSelectionOnly
+      ? LIVE_RUN_PLAN_COPY.selectedAllScenarios(memberKeys.length, named(suite))
+      : COPY.allScenarios(memberKeys.length, named(suite));
+    return `${line}${repeats}`;
   };
 
   // The held-back box names every reason, the blocked tools' among them.
+  const showIntegratedReadiness =
+    versioned &&
+    !isVersioningDisabled(readiness.error) &&
+    (Boolean(readyView) ||
+      readiness.isLoading ||
+      (readiness.isError && (!liveViewEnabled || !hasPlanChecks)));
+
   const blockedToolLines = plan.data && !selection?.held_back?.count && (
     <RunBlockedLine
       blockedTools={blockedTools}
@@ -597,7 +752,7 @@ export default function RunDialog({
             {COPY.willRun(selection.running, selection.requested)}
           </Typography>
         )}
-        {versioned && (
+        {showIntegratedReadiness && (
           <ReadyToRunSection
             envId={env?.id}
             picks={picks}
@@ -614,7 +769,96 @@ export default function RunDialog({
               })
             }
             onGoToChat={onGoToChat}
+            planBlockers={liveViewEnabled ? planBlockers : []}
+            planReadinessLines={liveViewEnabled ? planReadinessLines : []}
+            canEdit={canEdit}
+            disabled={submitting}
+            onAfterBlockerSave={async () => {
+              await Promise.all([plan.refetch?.(), readiness.refetch?.()]);
+            }}
+            onAfterRecheck={() => {
+              plan.refetch?.();
+            }}
           />
+        )}
+        {liveViewEnabled && hasPlanChecks && !showIntegratedReadiness && (
+          <RunPlanChecksSection
+            envId={env?.id}
+            picks={picks}
+            readinessLines={planReadinessLines}
+            blockers={planBlockers}
+            rechecking={Boolean(plan.isFetching)}
+            disabled={submitting}
+            canEdit={canEdit}
+            onSendingChange={setSendingCheck}
+            onAfterRecheck={() => {
+              plan.refetch?.();
+              if (versioned) readiness.refetch?.();
+            }}
+            onAfterSave={async () => {
+              await Promise.all([
+                plan.refetch?.(),
+                versioned ? readiness.refetch?.() : Promise.resolve(),
+              ]);
+            }}
+            onOpenAgentVersions={
+              onOpenAgentVersions &&
+              (() => {
+                onOpenAgentVersions();
+                close();
+              })
+            }
+          />
+        )}
+        {liveViewEnabled &&
+          conversationsCount != null &&
+          runnableScenarioCount != null && (
+            <Stack
+              direction="row"
+              spacing={1.5}
+              alignItems="center"
+              data-testid="run-plan-conversations"
+            >
+              <Typography
+                sx={{
+                  typography: "s3",
+                  color: "text.secondary",
+                  width: 96,
+                  flexShrink: 0,
+                }}
+              >
+                {LIVE_RUN_PLAN_COPY.conversationsLabel}
+              </Typography>
+              <Typography sx={{ typography: "s2", color: "text.primary" }}>
+                {LIVE_RUN_PLAN_COPY.conversationsFormula(
+                  trials,
+                  runnableScenarioCount,
+                  conversationsCount,
+                )}
+              </Typography>
+            </Stack>
+          )}
+        {liveViewEnabled && executionLimitsText && (
+          <Stack
+            direction="row"
+            spacing={1.5}
+            alignItems="center"
+            data-testid="run-plan-limits"
+          >
+            <Typography
+              sx={{
+                typography: "s3",
+                color: "text.secondary",
+                width: 96,
+                flexShrink: 0,
+              }}
+            >
+              {LIVE_RUN_PLAN_COPY.limitsLabel}
+            </Typography>
+            <Typography sx={{ typography: "s2", color: "text.primary" }}>
+              {executionLimitsText}
+            </Typography>
+          </Stack>
         )}
         <HeldBackBox
           shownRows={readyView?.open.map((line) => line.rowId)}
@@ -705,14 +949,32 @@ export default function RunDialog({
     (one) => one.id === selected.environment,
   );
 
+  const submitBanner =
+    liveViewEnabled && (notCreatedError || isSubmitUnconfirmed) ? (
+      <RunSubmitOutcomeBanner
+        notCreatedError={notCreatedError}
+        unconfirmedSubmission={isSubmitUnconfirmed ? submitOutcome : null}
+        findingSubmittedRun={findingSubmittedRun}
+        findSubmittedRunError={findSubmittedRunError}
+        onFindSubmittedRun={onFindSubmittedRun}
+        onOpenRunsTab={onOpenRunsTab}
+      />
+    ) : null;
+
   return (
     <RunPlanDrawer
       open={open}
       request={request}
+      title={
+        liveViewEnabled && runnableScenarioCount != null
+          ? COPY.runCount(runnableScenarioCount)
+          : undefined
+      }
       subtitle={RUN_PLAN_COPY.subtitle(
         env?.name,
         environment && named(environment),
       )}
+      banner={submitBanner}
       busy={fixActive}
       locked={submitting}
       collapsed={collapsed}
@@ -763,6 +1025,11 @@ RunDialog.propTypes = {
   env: PropTypes.shape({
     id: PropTypes.string,
     name: PropTypes.string,
+    agentType: PropTypes.string,
+    endConditions: PropTypes.shape({
+      max_duration_seconds: PropTypes.number,
+      max_turns: PropTypes.number,
+    }),
     versioning: PropTypes.shape({ enabled: PropTypes.bool }),
   }),
   // Undefined runs every scenario.
@@ -783,6 +1050,21 @@ RunDialog.propTypes = {
   onSubmit: PropTypes.func,
   submitting: PropTypes.bool,
   error: PropTypes.object,
+  submitOutcome: PropTypes.shape({
+    code: PropTypes.string,
+    idempotencyKey: PropTypes.string,
+  }),
+  onFindSubmittedRun: PropTypes.func,
+  findingSubmittedRun: PropTypes.bool,
+  findSubmittedRunError: PropTypes.object,
+  onOpenRunsTab: PropTypes.func,
+  canEdit: PropTypes.bool,
+  liveViewEnabled: PropTypes.bool,
+  executionLimits: PropTypes.shape({
+    callTimeoutSeconds: PropTypes.number,
+    maxTurns: PropTypes.number,
+    jobMaxDurationSeconds: PropTypes.number,
+  }),
   // Only the edge tab shows; the body stays mounted.
   // Changes each time the run plan is asked for.
   request: PropTypes.number,

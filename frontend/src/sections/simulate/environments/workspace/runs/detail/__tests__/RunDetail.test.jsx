@@ -18,6 +18,7 @@ import {
   useNavigationType,
 } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import axios from "src/utils/axios";
 
 const useRunDetail = vi.fn();
 const useOptimizationRuns = vi.fn();
@@ -77,6 +78,8 @@ const useSelfImprovementOpen = vi.fn();
 // Fix my agent is a beta capability; each test sets whether the org has it.
 const fixMyAgentAllowed = vi.fn();
 const liveViewAllowed = vi.fn();
+const useLiveRun = vi.fn();
+const useRunCost = vi.fn();
 // The deployment's coding-agent setting, as the capabilities read carries it.
 const codingAgentOn = vi.fn();
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => {
@@ -98,6 +101,20 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => {
       isLoading: false,
       isError: false,
     }),
+  };
+});
+vi.mock("src/api/simulate-environments/liveRun", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useLiveRun: (...args) => useLiveRun(...args),
+  };
+});
+vi.mock("src/api/simulate-environments/runCost", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useRunCost: (...args) => useRunCost(...args),
   };
 });
 vi.mock("../fixmyagent/selfImprovement", async (importOriginal) => ({
@@ -246,6 +263,8 @@ function RunTraceTableStub({
   rerunDisabledReason,
   onRerunScenarios,
   onRerunInRun,
+  finishedOnly = false,
+  liveTrials = null,
 }) {
   useEffect(() => {
     onQueryChange?.(TABLE_QUERY);
@@ -278,6 +297,7 @@ function RunTraceTableStub({
         </button>
       )}
       {onRerunInRun && <span>rerun-in-run</span>}
+      <span data-testid="trace-finished-only">{`${finishedOnly}:${Array.isArray(liveTrials) ? liveTrials.length : 0}`}</span>
       <button
         type="button"
         onClick={() => onOpenCall({ id: "c1", simulationCallType: "voice" })}
@@ -298,6 +318,8 @@ RunTraceTableStub.propTypes = {
   rerunDisabledReason: PropTypes.string,
   onRerunScenarios: PropTypes.func,
   onRerunInRun: PropTypes.func,
+  finishedOnly: PropTypes.bool,
+  liveTrials: PropTypes.array,
 };
 vi.mock("../trace/RunTraceTable", () => ({ default: RunTraceTableStub }));
 vi.mock("../CallDrawer", () => ({
@@ -544,6 +566,24 @@ beforeEach(() => {
   useSelfImprovementOpen.mockReturnValue(true);
   fixMyAgentAllowed.mockReturnValue(true);
   liveViewAllowed.mockReturnValue(false);
+  useLiveRun.mockReset();
+  useLiveRun.mockReturnValue({
+    snapshot: null,
+    run: null,
+    trials: [],
+    isTerminal: false,
+    isLoading: false,
+  });
+  useRunCost.mockReset();
+  useRunCost.mockReturnValue({
+    cost: null,
+    data: null,
+    isLoading: false,
+    isError: false,
+    isProvisional: false,
+    isFinal: false,
+    refetch: vi.fn(),
+  });
   useRunResumePlan.mockReset();
   useRunResumePlan.mockReturnValue({
     data: undefined,
@@ -2677,5 +2717,492 @@ describe("RunDetail Fix with your coding agent", () => {
     expect(
       Array.from(drawer.querySelectorAll("button")).map((b) => b.textContent),
     ).not.toContain(NAME);
+  });
+});
+
+describe("Live view in-place hand-off and results header (LV-F10)", () => {
+  const RUNNING_LIVE_RUN = {
+    test_execution_id: "ex1",
+    run_test_id: "rt1",
+    environment_id: "env-1",
+    ordinal: 3,
+    status: "running",
+    started_at: "2026-12-04T10:12:00.000Z",
+    ended_at: null,
+    versions: {
+      agent_label: "v4",
+      environment_label: "v2",
+      suite_label: "v7",
+    },
+    counts: {
+      total: 52,
+      queued: 10,
+      running: 2,
+      grading: 0,
+      done: 40,
+      passed: 26,
+      failed: 13,
+      not_scored: 1,
+      interrupted: 0,
+      not_started: 0,
+    },
+    stop: null,
+    stops: [],
+  };
+
+  const PROVISIONAL_COST = {
+    credits_total: 14.5,
+    state: "provisional",
+    final_reason: "Waiting for usage seal after sandbox cleanup.",
+    by_action: [
+      {
+        action: "voice_call",
+        quantity: 52,
+        unit: "minutes",
+        rate: 0.25,
+        credits: 13.0,
+        share: 0.8966,
+      },
+      {
+        action: "grading",
+        quantity: 52,
+        unit: "trials",
+        rate: 0.0288,
+        credits: 1.5,
+        share: 0.1034,
+      },
+    ],
+    not_in_total: [
+      {
+        item: "Vapi call minutes (customer account)",
+        status: "billed_by_provider",
+        amount: 52.0,
+        currency: "USD",
+      },
+    ],
+    history: [
+      {
+        at: "2026-12-04T10:15:30.000Z",
+        event: "52 trials metered",
+        credits: 14.5,
+      },
+    ],
+  };
+
+  it("keeps RunDetail unchanged and disables useLiveRun when simulate.liveView flag is off", () => {
+    liveViewAllowed.mockReturnValue(false);
+    renderDetail();
+
+    expect(useLiveRun).toHaveBeenCalledWith("ex1", { enabled: false });
+    expect(screen.queryByTestId("run-results-header")).toBeNull();
+    expect(
+      screen.getByRole("tab", { name: "Test runs (12)" }),
+    ).toBeInTheDocument();
+  });
+
+  it("hands off in place on terminal status without navigating, invalidates results caches, renders RunResultsHeader, and opens RunCostDrawer", async () => {
+    liveViewAllowed.mockReturnValue(true);
+    useLiveRun.mockReturnValue({
+      snapshot: { run: RUNNING_LIVE_RUN, trials: [] },
+      run: RUNNING_LIVE_RUN,
+      trials: [],
+      isTerminal: false,
+      isLoading: false,
+    });
+    useRunCost.mockReturnValue({
+      cost: PROVISIONAL_COST,
+      data: PROVISIONAL_COST,
+      isLoading: false,
+      isError: false,
+      isProvisional: true,
+      isFinal: false,
+      refetch: vi.fn(),
+    });
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    client.setQueryData(["simulation-run-results-v3", "ex1", "summary"], {
+      stale: true,
+    });
+    client.setQueryData(
+      ["simulation-run-results-v3", "ex1", 1, 100, "", {}, "goal"],
+      { stale: true },
+    );
+    client.setQueryData(["simulation-run-analytics-v3", "ex1"], {
+      stale: true,
+    });
+    client.setQueryData(["test-execution-detail", "KPIS", "ex1"], {
+      stale: true,
+    });
+    client.setQueryData(["simulation-run-cost", "ex1"], { stale: true });
+
+    const { rerender } = renderDetail({
+      client,
+      initialEntries: ["/dashboard/simulate/environments/env-1/runs/rt1/ex1"],
+    });
+
+    expect(useLiveRun).toHaveBeenCalledWith("ex1", { enabled: true });
+    expect(screen.queryByTestId("run-results-header")).toBeNull();
+    expect(screen.getByTestId("pathname")).toHaveTextContent(
+      "/dashboard/simulate/environments/env-1/runs/rt1/ex1",
+    );
+
+    const completedLiveRun = {
+      ...RUNNING_LIVE_RUN,
+      status: "completed",
+      ended_at: "2026-12-04T10:17:15.000Z",
+      counts: {
+        total: 52,
+        queued: 0,
+        running: 0,
+        grading: 0,
+        done: 52,
+        passed: 33,
+        failed: 18,
+        not_scored: 1,
+        interrupted: 0,
+        not_started: 0,
+      },
+    };
+    useLiveRun.mockReturnValue({
+      snapshot: { run: completedLiveRun, trials: [] },
+      run: completedLiveRun,
+      trials: [],
+      isTerminal: true,
+      isLoading: false,
+    });
+
+    rerender(
+      <ThemeProvider theme={theme}>
+        <QueryClientProvider client={client}>
+          <MemoryRouter
+            initialEntries={[
+              "/dashboard/simulate/environments/env-1/runs/rt1/ex1",
+            ]}
+          >
+            <LocationProbe />
+            <RunDetail
+              env={ENV}
+              envState={{ evals: [] }}
+              backed
+              testId="rt1"
+              executionId="ex1"
+            />
+          </MemoryRouter>
+        </QueryClientProvider>
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByTestId("pathname")).toHaveTextContent(
+      "/dashboard/simulate/environments/env-1/runs/rt1/ex1",
+    );
+    expect(screen.getByTestId("run-results-header")).toBeInTheDocument();
+    expect(screen.getByTestId("run-results-status-chip")).toHaveTextContent(
+      "Completed",
+    );
+    expect(screen.getByTestId("run-results-pass-rate")).toHaveTextContent(
+      "65% passed",
+    );
+    expect(
+      screen.getByTestId("run-results-evaluated-requested"),
+    ).toHaveTextContent("52 evaluated of 52 requested");
+    expect(
+      screen.getByRole("tab", { name: "Results (52)" }),
+    ).toBeInTheDocument();
+
+    expect(
+      client.getQueryState(["simulation-run-results-v3", "ex1", "summary"])
+        ?.isInvalidated,
+    ).toBe(true);
+    expect(
+      client.getQueryState([
+        "simulation-run-results-v3",
+        "ex1",
+        1,
+        100,
+        "",
+        {},
+        "goal",
+      ])?.isInvalidated,
+    ).toBe(true);
+    expect(
+      client.getQueryState(["simulation-run-analytics-v3", "ex1"])
+        ?.isInvalidated,
+    ).toBe(true);
+    expect(
+      client.getQueryState(["test-execution-detail", "KPIS", "ex1"])
+        ?.isInvalidated,
+    ).toBe(true);
+    expect(
+      client.getQueryState(["simulation-run-cost", "ex1"])?.isInvalidated,
+    ).toBe(true);
+
+    const user = userEvent.setup();
+    const costButton = screen.getByTestId("run-results-cost-button");
+    expect(costButton).toHaveTextContent("14.5 credits · provisional");
+    await user.click(costButton);
+
+    expect(screen.getByTestId("run-cost-drawer")).toBeInTheDocument();
+    expect(screen.getByTestId("run-cost-drawer-total")).toHaveTextContent(
+      "14.5 credits",
+    );
+    expect(screen.getByText("$52.00")).toBeInTheDocument();
+    expect(screen.getByText("52 trials metered")).toBeInTheDocument();
+  });
+
+  it("shows only finished trials count in RunDetail results header and tab for a stopped run (T20)", () => {
+    liveViewAllowed.mockReturnValue(true);
+    const stoppedRun = {
+      ...RUNNING_LIVE_RUN,
+      status: "stopped",
+      ended_at: "2026-12-04T10:16:20.000Z",
+      counts: {
+        total: 43,
+        queued: 0,
+        running: 0,
+        grading: 0,
+        done: 16,
+        passed: 12,
+        failed: 2,
+        not_scored: 2,
+        interrupted: 12,
+        not_started: 15,
+      },
+      stop: {
+        status: "confirmed",
+        kind: "sandbox",
+        provider: null,
+        requested_at: "2026-12-04T10:16:00.000Z",
+        confirmed_at: "2026-12-04T10:16:20.000Z",
+        confirmed_by: "sandbox_deleted",
+        reason: null,
+        check_window_minutes: 5,
+        cleanup_grace_minutes: 10,
+      },
+      stops: [
+        {
+          status: "confirmed",
+          kind: "sandbox",
+          provider: null,
+          requested_at: "2026-12-04T10:16:00.000Z",
+          confirmed_at: "2026-12-04T10:16:20.000Z",
+          confirmed_by: "sandbox_deleted",
+          reason: null,
+          check_window_minutes: 5,
+          cleanup_grace_minutes: 10,
+        },
+      ],
+    };
+    const finalCost = {
+      ...PROVISIONAL_COST,
+      credits_total: 314,
+      state: "final",
+      final_reason: "Usage sealed.",
+    };
+    const stoppedTrials = [
+      { call_execution_id: "c1", state: "done", verdict: "passed" },
+      { call_execution_id: "c2", state: "interrupted", verdict: null },
+      { call_execution_id: "c3", state: "not_started", verdict: null },
+    ];
+    useLiveRun.mockReturnValue({
+      snapshot: { run: stoppedRun, trials: stoppedTrials },
+      run: stoppedRun,
+      trials: stoppedTrials,
+      isTerminal: true,
+      isLoading: false,
+    });
+    useRunCost.mockReturnValue({
+      cost: finalCost,
+      data: finalCost,
+      isLoading: false,
+      isError: false,
+      isProvisional: false,
+      isFinal: true,
+      refetch: vi.fn(),
+    });
+
+    renderDetail();
+
+    expect(screen.getByTestId("run-results-status-chip")).toHaveTextContent(
+      "Stopped",
+    );
+    expect(screen.getByTestId("run-results-pass-rate")).toHaveTextContent(
+      "86% passed",
+    );
+    expect(
+      screen.getByTestId("run-results-evaluated-requested"),
+    ).toHaveTextContent("16 evaluated of 43 requested");
+    expect(screen.getByTestId("run-results-cost-button")).toHaveTextContent(
+      "314 credits · final",
+    );
+    expect(
+      screen.getByRole("tab", { name: "Results (16)" }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("RunDetail share button integration (LV-F14 / T18)", () => {
+  const COMPLETED_LIVE_RUN = {
+    test_execution_id: "ex1",
+    run_test_id: "rt1",
+    environment_id: "env-1",
+    ordinal: 3,
+    status: "completed",
+    started_at: "2026-12-04T10:12:00.000Z",
+    ended_at: "2026-12-04T10:15:30.000Z",
+    last_event_at: "2026-12-04T10:15:30.000Z",
+    versions: {
+      agent_label: "v4",
+      environment_label: "v2",
+      suite_label: "v7",
+    },
+    counts: {
+      total: 4,
+      queued: 0,
+      running: 0,
+      grading: 0,
+      done: 4,
+      passed: 3,
+      failed: 1,
+      not_scored: 0,
+      interrupted: 0,
+      not_started: 0,
+    },
+    critical: { total: 2, passed: 2, failed: 0 },
+    pause: null,
+    stop: null,
+    stops: [],
+    resume: { resumable: false, finished: 4, unfinished: 0, history: [] },
+    epoch: null,
+    group: null,
+    listen_live: { available: false, reason: "call_ended" },
+  };
+
+  it("mounts RunShareButton in RunResultsHeader on a finished run behind simulate.liveView and opens RunShareDialog", async () => {
+    liveViewAllowed.mockReturnValue(true);
+    useLiveRun.mockReturnValue({
+      snapshot: { run: COMPLETED_LIVE_RUN, trials: [] },
+      run: COMPLETED_LIVE_RUN,
+      trials: [],
+      isTerminal: true,
+      isLoading: false,
+    });
+    useRunCost.mockReturnValue({
+      cost: null,
+      data: null,
+      isLoading: false,
+      isError: false,
+      isProvisional: false,
+      isFinal: false,
+      refetch: vi.fn(),
+    });
+
+    const getSpy = vi.spyOn(axios, "get").mockRejectedValue({
+      statusCode: 404,
+      code: "not_found",
+    });
+    const postSpy = vi.spyOn(axios, "post").mockResolvedValue({
+      data: {
+        token: "shr_rundetail_1",
+        url: "https://app.futureagi.com/shared/runs/shr_rundetail_1",
+        expires_at: "2027-01-03T10:18:00.000Z",
+        created_at: "2026-12-04T10:18:00.000Z",
+      },
+    });
+
+    try {
+      renderDetail();
+
+      const shareButton = screen.getByRole("button", { name: "Share" });
+      expect(shareButton).toBeEnabled();
+
+      const user = userEvent.setup();
+      await user.click(shareButton);
+
+      expect(await screen.findByText("Share run report")).toBeInTheDocument();
+      expect(screen.getByText("Run 3 · Refund Copilot")).toBeInTheDocument();
+
+      const createButton = await screen.findByRole(
+        "button",
+        { name: "Create share link" },
+        { timeout: 10000 },
+      );
+      await user.click(createButton);
+
+      expect(
+        await screen.findByText(
+          "https://app.futureagi.com/shared/runs/shr_rundetail_1",
+          {},
+          { timeout: 10000 },
+        ),
+      ).toBeInTheDocument();
+      expect(postSpy).toHaveBeenCalledWith(
+        "/simulate/v3/test-executions/ex1/share/",
+        { expires_in_days: 30 },
+      );
+    } finally {
+      getSpy.mockRestore();
+      postSpy.mockRestore();
+    }
+  });
+
+  it("suppresses the Share button on RunDetail while the run is still active", () => {
+    liveViewAllowed.mockReturnValue(true);
+    const activeRun = {
+      ...COMPLETED_LIVE_RUN,
+      status: "running",
+      ended_at: null,
+      counts: {
+        ...COMPLETED_LIVE_RUN.counts,
+        done: 1,
+        running: 1,
+        queued: 2,
+        passed: 1,
+        failed: 0,
+      },
+    };
+    useLiveRun.mockReturnValue({
+      snapshot: { run: activeRun, trials: [] },
+      run: activeRun,
+      trials: [],
+      isTerminal: false,
+      isLoading: false,
+    });
+    useRunCost.mockReturnValue({
+      cost: null,
+      data: null,
+      isLoading: false,
+      isError: false,
+      isProvisional: false,
+      isFinal: false,
+      refetch: vi.fn(),
+    });
+
+    renderDetail({ identity: { status: "running", runState: "running" } });
+
+    expect(
+      screen.queryByRole("button", { name: "Share" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not mount RunShareButton on RunDetail when simulate.liveView is disabled", () => {
+    liveViewAllowed.mockReturnValue(false);
+    useLiveRun.mockReturnValue({
+      snapshot: { run: COMPLETED_LIVE_RUN, trials: [] },
+      run: COMPLETED_LIVE_RUN,
+      trials: [],
+      isTerminal: true,
+      isLoading: false,
+    });
+
+    renderDetail();
+
+    expect(
+      screen.queryByTestId("run-results-header-share-slot"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Share" }),
+    ).not.toBeInTheDocument();
   });
 });

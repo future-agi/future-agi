@@ -37,11 +37,15 @@ vi.mock("src/hooks/useCapabilities", () => ({
 
 const mockUseLiveRun = vi.fn();
 const mockUseLiveTrialEvidence = vi.fn();
-vi.mock("src/api/simulate-environments/liveRun", () => ({
-  liveRunKey: (executionId) => ["simulate-live-run", executionId],
-  useLiveRun: (...args) => mockUseLiveRun(...args),
-  useLiveTrialEvidence: (...args) => mockUseLiveTrialEvidence(...args),
-}));
+vi.mock("src/api/simulate-environments/liveRun", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    liveRunKey: (executionId) => ["simulate-live-run", executionId],
+    useLiveRun: (...args) => mockUseLiveRun(...args),
+    useLiveTrialEvidence: (...args) => mockUseLiveTrialEvidence(...args),
+  };
+});
 
 const mockUseRunDetail = vi.fn();
 vi.mock("src/api/simulate-environments/runDetail", () => ({
@@ -67,7 +71,8 @@ vi.mock("src/api/simulate-environments/runCalls", () => ({
   ],
 }));
 
-vi.mock("src/api/simulate-environments/runEvals", () => ({
+vi.mock("src/api/simulate-environments/runEvals", async (importOriginal) => ({
+  ...(await importOriginal()),
   callDetailKeyPrefix: ["simulation-call-detail-v3"],
   compareRunsKeyPrefix: ["simulation-compare-runs"],
   runAnalyticsKey: (executionId) => ["simulation-run-analytics", executionId],
