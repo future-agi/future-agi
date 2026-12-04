@@ -383,6 +383,11 @@
       "sha256": "cf223922d2adee0986181592b24d9bc20c9330ad407775297949e729b1d265a7"
     },
     {
+      "pattern": "fi-collector/pkg/auth/project_version_pg_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): the test creates the project-version table in a disposable per-test database on the loopback PostgreSQL named by OBS_TEST_PG_DSN; the statements run through pgx there and are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
+      "sha256": "22f5c65ad03e7a70ffff68a8b7d5be220fef320d64a0da84547762f848fd1678"
+    },
+    {
       "pattern": "fi-collector/pkg/server/observed_direct_integration_test.go",
       "reason": "Inspected testing.T disposable ClickHouse authentication fixtures, not a shipping entrypoint.",
       "sha256": "738a20917592a930e1eb122fd4a6ec1641f0fe36f45d13cb92dd5c8ad328a70d"

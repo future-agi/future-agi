@@ -99,14 +99,15 @@ type Session struct {
 
 
 type Trace struct {
-	ID        string
-	ProjectID string
-	Name      string
-	Input     string
-	Output    string
-	SessionID string
-	CreatedAt string
-	Version uint64
+	ID               string
+	ProjectID        string
+	ProjectVersionID string // resolved at ingestion; empty means unset
+	Name             string
+	Input            string
+	Output           string
+	SessionID        string
+	CreatedAt        string
+	Version          uint64
 }
 
 // Batch collects the DISTINCT curated identities seen across ONE span batch,
@@ -350,6 +351,9 @@ func traceRow(t Trace, now time.Time) map[string]any {
 	}
 	if t.SessionID != "" {
 		row["session_id"] = t.SessionID
+	}
+	if t.ProjectVersionID != "" {
+		row["project_version_id"] = t.ProjectVersionID
 	}
 	return row
 }
