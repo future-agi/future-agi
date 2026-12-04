@@ -113,10 +113,60 @@ def test_runtime_only_from_another_mode_is_not_read_as_watched():
         None,
         {},
         {"stage_outputs": None},
-        {"stage_outputs": ["not a mapping", {"kind": "tool_certification", "data": None}]},
-        {"stage_outputs": [{"kind": "tool_certification", "data": {"tools": [None, {"availability": "runtime_only"}]}}]},
-        {"stage_outputs": [{"kind": "other", "data": {"tools": [{"tool": "x", "availability": "runtime_only", "entrypoint_mode": "unreachable"}]}}]},
+        {
+            "stage_outputs": [
+                "not a mapping",
+                {"kind": "tool_certification", "data": None},
+            ]
+        },
+        {
+            "stage_outputs": [
+                {
+                    "kind": "tool_certification",
+                    "data": {"tools": [None, {"availability": "runtime_only"}]},
+                }
+            ]
+        },
+        {
+            "stage_outputs": [
+                {
+                    "kind": "other",
+                    "data": {
+                        "tools": [
+                            {
+                                "tool": "x",
+                                "availability": "runtime_only",
+                                "entrypoint_mode": "unreachable",
+                            }
+                        ]
+                    },
+                }
+            ]
+        },
     ],
 )
 def test_malformed_or_absent_stage_outputs_watch_nothing(documents):
     assert watched_in_run(documents) == frozenset()
+
+
+def test_the_readiness_report_reads_the_watched_tools_from_the_pairing():
+    # Both readers of the contract's tool finding (the report's rows and the measured tool-routing reading) go
+    # through `_structural`, so the watched tools must reach it from the pairing's own documents.
+    from types import SimpleNamespace
+
+    from simulate.services.harness_readiness import rules
+
+    entries = [_entry("get_order"), _entry("issue_refund")]
+    watched = _certification(
+        ("get_order", "unreachable", "runtime_only"),
+        ("issue_refund", "unreachable", "runtime_only"),
+    )
+    pairing = SimpleNamespace(
+        environment_version=SimpleNamespace(documents=_documents(entries, watched))
+    )
+    unwatched = SimpleNamespace(
+        environment_version=SimpleNamespace(documents=_documents(entries))
+    )
+
+    assert rules._structural(pairing) is None
+    assert rules._structural(unwatched) is not None
