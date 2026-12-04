@@ -4,14 +4,14 @@ the first reading found before anything is built from it."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import structlog
 from django.conf import settings
 from django.core.cache import cache
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import F, Func, JSONField, Value
 from django.utils import timezone
 
@@ -51,6 +51,11 @@ SOURCE_KEYS = (
 )
 DEFAULT_BRANCH_CACHE_SECONDS = 300
 UNKNOWN_BRANCH_CACHE_SECONDS = 60
+_UNSET = object()
+
+
+class _DefaultBranchUncached(Exception):
+    """Raised inside the connect lock when a concurrent row needs a GitHub lookup."""
 
 
 @dataclass(frozen=True)
@@ -336,18 +341,46 @@ def _claim_entry(row: HarnessAgentVersionRuntime, entry: str) -> bool:
     )
 
 
-def existing_connected_agent(
+def _cached_default_branch(workspace_id: Any, source: Mapping[str, Any]) -> str | None:
+    from simulate.services.harness_github import safe_repository
+
+    repository = str(source.get("repository") or "")
+    installation_id = str(source.get("installation_id") or "")
+    private = source.get("visibility") == "private"
+    if (private and not installation_id) or not safe_repository(repository):
+        return ""
+    cached = cache.get(default_branch_key(workspace_id, repository))
+    return None if cached is None else str(cached)
+
+
+def _resolve_default_branch(
     organization_id: Any,
     workspace_id: Any,
     source: Mapping[str, Any],
-    claim: bool = False,
-) -> tuple[AgentDefinition, AgentVersion] | None:
-    """The agent already connected from this repository, folder and branch (or
-    upload) and entry file in the workspace, with its first version. A blank branch
-    is the repository's default one. From GitHub, a source naming no entry file is
-    the one agent of its folder and branch, and an agent connected with no entry
-    file stands for the first entry picked there; with ``claim`` that entry is
-    recorded on it, so another entry gets its own agent."""
+    *,
+    default_branch: Any = _UNSET,
+    allow_network: bool = True,
+    raise_on_uncached: bool = False,
+) -> str:
+    if default_branch is not _UNSET:
+        return str(default_branch)
+    if allow_network:
+        return _default_branch(organization_id, workspace_id, source)
+    cached = _cached_default_branch(workspace_id, source)
+    if cached is not None:
+        return cached
+    if raise_on_uncached:
+        raise _DefaultBranchUncached()
+    return ""
+
+
+def _connected_rows(
+    organization_id: Any,
+    workspace_id: Any,
+    source: Mapping[str, Any],
+) -> list[tuple[HarnessAgentVersionRuntime, str, str, str]]:
+    """Candidate connected-agent rows for this workspace and repository or archive,
+    each paired with its normalised (subfolder, entry, ref), oldest first."""
     from accounts.models import Workspace
     from simulate.services.voice_binding import workspace_scope_q
 
@@ -355,7 +388,7 @@ def existing_connected_agent(
         Workspace.objects.filter(id=workspace_id).first() if workspace_id else None
     )
     if workspace_id and workspace is None:
-        return None
+        return []
     rows = HarnessAgentVersionRuntime.no_workspace_objects.filter(
         workspace_scope_q(workspace, organization_id),
         organization_id=organization_id,
@@ -373,24 +406,39 @@ def existing_connected_agent(
             source_kind=SourceKind.GITHUB,
             source__repository__iexact=str(source.get("repository") or ""),
         )
-    subfolder, entry, ref = _picked(source, source)
-    candidates = []
-    for row in rows.order_by("created_at", "id"):
-        row_subfolder, row_entry, row_ref = _picked(
-            row.source or {}, row.agent_payload or {}
-        )
-        if row_subfolder == subfolder:
-            candidates.append((row, row_entry, row_ref))
-    default = ""
-    if any(bool(row_ref) != bool(ref) for _, _, row_ref in candidates):
-        default = _default_branch(organization_id, workspace_id, source)
+    return [
+        (row, *_picked(row.source or {}, row.agent_payload or {}))
+        for row in rows.order_by("created_at", "id")
+    ]
+
+
+def _subfolder_candidates(
+    rows: Sequence[tuple[HarnessAgentVersionRuntime, str, str, str]],
+    subfolder: str,
+) -> list[tuple[HarnessAgentVersionRuntime, str, str]]:
+    return [
+        (row, row_entry, row_ref)
+        for row, row_subfolder, row_entry, row_ref in rows
+        if row_subfolder == subfolder
+    ]
+
+
+def _match_candidates(
+    candidates: Sequence[tuple[HarnessAgentVersionRuntime, str, str]],
+    *,
+    kind: Any,
+    entry: str,
+    ref: str,
+    default: str,
+    claim: bool = False,
+) -> tuple[AgentDefinition, AgentVersion] | None:
     on_branch = [
         (row, row_entry)
         for row, row_entry, row_ref in candidates
         if (row_ref or default) == (ref or default)
     ]
     match = next((row for row, row_entry in on_branch if row_entry == entry), None)
-    if match is None and source.get("kind") != "archive":
+    if match is None and kind != "archive":
         if entry:
             match = next((row for row, row_entry in on_branch if not row_entry), None)
             if match is not None and claim and not _claim_entry(match, entry):
@@ -400,6 +448,111 @@ def existing_connected_agent(
     if match is None:
         return None
     return match.agent_definition, match.agent_version
+
+
+def _warm_default_branch(
+    organization_id: Any, workspace_id: Any, source: Mapping[str, Any]
+) -> Any:
+    """Pre-resolve the repository's default branch outside the connect lock when an
+    existing agent in the folder has a blank/named ref mismatch."""
+    if source.get("kind") != "github":
+        return _UNSET
+    rows = _connected_rows(organization_id, workspace_id, source)
+    subfolder, _entry, ref = _picked(source, source)
+    candidates = _subfolder_candidates(rows, subfolder)
+    if not any(bool(row_ref) != bool(ref) for _, _, row_ref in candidates):
+        return _UNSET
+    return _default_branch(organization_id, workspace_id, source)
+
+
+def existing_connected_agent(
+    organization_id: Any,
+    workspace_id: Any,
+    source: Mapping[str, Any],
+    claim: bool = False,
+    *,
+    default_branch: Any = _UNSET,
+    allow_network: bool = True,
+    raise_on_uncached: bool = False,
+) -> tuple[AgentDefinition, AgentVersion] | None:
+    """The agent already connected from this repository, folder and branch (or
+    upload) and entry file in the workspace, with its first version. A blank branch
+    is the repository's default one. From GitHub, a source naming no entry file is
+    the one agent of its folder and branch, and an agent connected with no entry
+    file stands for the first entry picked there; with ``claim`` that entry is
+    recorded on it, so another entry gets its own agent."""
+    rows = _connected_rows(organization_id, workspace_id, source)
+    subfolder, entry, ref = _picked(source, source)
+    candidates = _subfolder_candidates(rows, subfolder)
+    default = ""
+    if source.get("kind") != "archive" and any(
+        bool(row_ref) != bool(ref) for _, _, row_ref in candidates
+    ):
+        default = _resolve_default_branch(
+            organization_id,
+            workspace_id,
+            source,
+            default_branch=default_branch,
+            allow_network=allow_network,
+            raise_on_uncached=raise_on_uncached,
+        )
+    return _match_candidates(
+        candidates,
+        kind=source.get("kind"),
+        entry=entry,
+        ref=ref,
+        default=default,
+        claim=claim,
+    )
+
+
+def existing_connected_agents(
+    organization_id: Any,
+    workspace_id: Any,
+    source: Mapping[str, Any],
+    entries: Iterable[Mapping[str, Any]],
+) -> list[tuple[AgentDefinition, AgentVersion] | None]:
+    """Batch lookup matching ``existing_connected_agent`` across entries of one
+    source: loads the workspace and repository rows once and resolves the default
+    branch at most once."""
+    found_entries = list(entries)
+    if not found_entries:
+        return []
+    rows = _connected_rows(organization_id, workspace_id, source)
+    if not rows:
+        return [None] * len(found_entries)
+    kind = source.get("kind")
+    by_subfolder: dict[str, list[tuple[HarnessAgentVersionRuntime, str, str]]] = {}
+    for row, row_subfolder, row_entry, row_ref in rows:
+        by_subfolder.setdefault(row_subfolder, []).append((row, row_entry, row_ref))
+    default: Any = _UNSET
+    matches: list[tuple[AgentDefinition, AgentVersion] | None] = []
+    for found in found_entries:
+        item_source = {
+            **source,
+            "subfolder": found.get("subfolder") or "",
+            "entry": found.get("entry") or "",
+        }
+        subfolder, entry, item_ref = _picked(item_source, item_source)
+        candidates = by_subfolder.get(subfolder, ())
+        resolved_default = ""
+        if kind != "archive" and any(
+            bool(row_ref) != bool(item_ref) for _, _, row_ref in candidates
+        ):
+            if default is _UNSET:
+                default = _default_branch(organization_id, workspace_id, source)
+            resolved_default = default
+        matches.append(
+            _match_candidates(
+                candidates,
+                kind=kind,
+                entry=entry,
+                ref=item_ref,
+                default=resolved_default,
+                claim=False,
+            )
+        )
+    return matches
 
 
 def build_connect_source(
@@ -437,39 +590,55 @@ def connect_checked_source(
     lock every connect of it takes; the agent that already stands for it is answered
     instead. Without ``queue_check`` the version's check is left to the caller."""
     workspace_id = getattr(workspace, "id", None)
-    with transaction.atomic():
-        advisory_xact_lock(connect_lock_name(organization.id, workspace_id, source))
-        found = existing_connected_agent(
-            organization.id, workspace_id, source, claim=True
-        )
-        if found is not None:
-            return Connected(*found, created=False)
-        definition = AgentDefinition.no_workspace_objects.create(
-            organization=organization,
-            workspace=workspace,
-            agent_name=str(name).strip()[:255],
-            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
-            inbound=True,
-            description="",
-        )
-        version = create_agent_version(
-            definition,
-            parent=None,
-            env=None,
-            source=source,
-            agent_payload={
-                "connector": "auto",
-                "config": {},
-                "definition_owner": CONNECTED_OWNER,
-                **({"entry": source["entry"]} if source.get("entry") else {}),
-            },
-            secret_values=dict(secret_values or {}) or None,
-            secret_files=secret_files,
-            trigger=Trigger.CONNECT,
-            user=user if getattr(user, "pk", None) else None,
-            activate=queue_check,
-            source_fingerprint=source_fingerprint,
-        )
+    default_branch = _warm_default_branch(organization.id, workspace_id, source)
+    can_retry_outside_lock = not connection.in_atomic_block
+    while True:
+        try:
+            with transaction.atomic():
+                advisory_xact_lock(
+                    connect_lock_name(organization.id, workspace_id, source)
+                )
+                found = existing_connected_agent(
+                    organization.id,
+                    workspace_id,
+                    source,
+                    claim=True,
+                    default_branch=default_branch,
+                    allow_network=False,
+                    raise_on_uncached=can_retry_outside_lock,
+                )
+                if found is not None:
+                    return Connected(*found, created=False)
+                definition = AgentDefinition.no_workspace_objects.create(
+                    organization=organization,
+                    workspace=workspace,
+                    agent_name=str(name).strip()[:255],
+                    agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+                    inbound=True,
+                    description="",
+                )
+                version = create_agent_version(
+                    definition,
+                    parent=None,
+                    env=None,
+                    source=source,
+                    agent_payload={
+                        "connector": "auto",
+                        "config": {},
+                        "definition_owner": CONNECTED_OWNER,
+                        **({"entry": source["entry"]} if source.get("entry") else {}),
+                    },
+                    secret_values=dict(secret_values or {}) or None,
+                    secret_files=secret_files,
+                    trigger=Trigger.CONNECT,
+                    user=user if getattr(user, "pk", None) else None,
+                    activate=queue_check,
+                    source_fingerprint=source_fingerprint,
+                )
+                break
+        except _DefaultBranchUncached:
+            default_branch = _default_branch(organization.id, workspace_id, source)
+            can_retry_outside_lock = False
     logger.info(
         "agent_connect_created",
         agent_definition_id=str(definition.id),

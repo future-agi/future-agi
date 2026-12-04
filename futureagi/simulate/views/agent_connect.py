@@ -61,27 +61,21 @@ class _ConnectView(APIView):
 
 def _with_connected(scan: AgentScan, agents: list) -> list:
     """Each agent found, with the agent already connected from it, if any."""
-    source = scan.source or {}
-    marked = []
-    for found in agents:
-        connected = agent_connect.existing_connected_agent(
-            scan.organization_id,
-            scan.workspace_id,
-            {
-                **source,
-                "subfolder": found.get("subfolder") or "",
-                "entry": found.get("entry") or "",
-            },
-        )
-        marked.append(
-            {
-                **found,
-                "connected_agent_id": (
-                    connected[0].id if connected is not None else None
-                ),
-            }
-        )
-    return marked
+    matches = agent_connect.existing_connected_agents(
+        scan.organization_id,
+        scan.workspace_id,
+        scan.source or {},
+        agents,
+    )
+    return [
+        {
+            **found,
+            "connected_agent_id": (
+                connected[0].id if connected is not None else None
+            ),
+        }
+        for found, connected in zip(agents, matches, strict=True)
+    ]
 
 
 def _scan_body(scan: AgentScan) -> dict:

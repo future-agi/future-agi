@@ -3,10 +3,13 @@ upload is its own agent, an upload carries no GitHub fields, and a private
 repository is known by the id GitHub gives it."""
 
 import uuid
+from contextlib import contextmanager
 from unittest.mock import patch
 
 import pytest
 from django.core.cache import cache
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from accounts.models.workspace import Workspace
 from integrations.services.github_app import GitHubAppError
@@ -15,8 +18,10 @@ from simulate.models import AgentDefinition, AgentScan, HarnessAgentVersionRunti
 from simulate.services import agent_connect
 from simulate.services.agent_connect import (
     connect_agent,
+    connect_checked_source,
     default_branch_key,
     existing_connected_agent,
+    existing_connected_agents,
     start_scan,
 )
 from simulate.services.harness_github import GitHubResponse
@@ -457,6 +462,160 @@ class TestOneAgentPerBranch:
         assert found is None
         listed.assert_not_called()
 
+    @pytest.mark.django_db(transaction=True)
+    def test_connect_checked_source_never_calls_github_while_holding_lock(
+        self, organization, workspace, user, github
+    ):
+        blank = {name: value for name, value in PUBLIC.items() if name != "ref"}
+        existing = connect_checked_source(
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            source=blank,
+            name="Harbor",
+            queue_check=False,
+        )
+        cache.delete(default_branch_key(workspace.id, "acme/agent"))
+        github.reset_mock()
+
+        atomic_depth = 0
+        lock_depth = None
+        seen = []
+        real_lock = agent_connect.advisory_xact_lock
+        real_atomic = agent_connect.transaction.atomic
+
+        @contextmanager
+        def tracked_atomic(*args, **kwargs):
+            nonlocal atomic_depth, lock_depth
+            atomic_depth += 1
+            try:
+                with real_atomic(*args, **kwargs):
+                    yield
+            finally:
+                if lock_depth is not None and atomic_depth <= lock_depth:
+                    lock_depth = None
+                atomic_depth -= 1
+
+        def tracked_lock(name):
+            nonlocal lock_depth
+            real_lock(name)
+            if lock_depth is None:
+                lock_depth = atomic_depth
+
+        answer = _github_answers(default_branch="main")
+
+        def record(repository, *, credential, purpose):
+            if purpose == "connect":
+                seen.append((lock_depth is not None, connection.in_atomic_block))
+            return answer(repository, credential=credential, purpose=purpose)
+
+        github.side_effect = record
+        with (
+            patch.object(agent_connect, "advisory_xact_lock", side_effect=tracked_lock),
+            patch.object(
+                agent_connect.transaction, "atomic", side_effect=tracked_atomic
+            ),
+        ):
+            again = connect_checked_source(
+                organization=organization,
+                workspace=workspace,
+                user=user,
+                source=dict(PUBLIC),
+                name="Harbor",
+                queue_check=False,
+            )
+
+        assert again.created is False
+        assert again.definition.id == existing.definition.id
+        assert seen == [(False, False)]
+
+    @pytest.mark.django_db(transaction=True)
+    def test_connect_checked_source_releases_lock_before_github_lookup_on_race(
+        self, organization, workspace, user, github
+    ):
+        cache.delete(default_branch_key(workspace.id, "acme/agent"))
+        github.reset_mock()
+
+        atomic_depth = 0
+        lock_depth = None
+        seen = []
+        raced = False
+        competing = None
+        real_lock = agent_connect.advisory_xact_lock
+        real_atomic = agent_connect.transaction.atomic
+        real_warm = agent_connect._warm_default_branch
+
+        @contextmanager
+        def tracked_atomic(*args, **kwargs):
+            nonlocal atomic_depth, lock_depth
+            atomic_depth += 1
+            try:
+                with real_atomic(*args, **kwargs):
+                    yield
+            finally:
+                if lock_depth is not None and atomic_depth <= lock_depth:
+                    lock_depth = None
+                atomic_depth -= 1
+
+        def tracked_lock(name):
+            nonlocal lock_depth
+            real_lock(name)
+            if lock_depth is None:
+                lock_depth = atomic_depth
+
+        def warm_with_race(org_id, ws_id, src):
+            nonlocal raced, competing
+            result = real_warm(org_id, ws_id, src)
+            if not raced:
+                raced = True
+                blank = {name: value for name, value in PUBLIC.items() if name != "ref"}
+                competing = connect_checked_source(
+                    organization=organization,
+                    workspace=workspace,
+                    user=user,
+                    source=blank,
+                    name="Harbor",
+                    queue_check=False,
+                )
+            return result
+
+        answer = _github_answers(default_branch="main")
+
+        def record(repository, *, credential, purpose):
+            if purpose == "connect":
+                seen.append((lock_depth is not None, connection.in_atomic_block))
+            return answer(repository, credential=credential, purpose=purpose)
+
+        github.side_effect = record
+        with (
+            patch.object(
+                agent_connect, "_warm_default_branch", side_effect=warm_with_race
+            ),
+            patch.object(agent_connect, "advisory_xact_lock", side_effect=tracked_lock),
+            patch.object(
+                agent_connect.transaction, "atomic", side_effect=tracked_atomic
+            ),
+        ):
+            again = connect_checked_source(
+                organization=organization,
+                workspace=workspace,
+                user=user,
+                source=dict(PUBLIC),
+                name="Harbor",
+                queue_check=False,
+            )
+
+        assert competing is not None
+        assert again.created is False
+        assert again.definition.id == competing.definition.id
+        assert seen == [(False, False)]
+        assert (
+            AgentDefinition.no_workspace_objects.filter(
+                organization=organization
+            ).count()
+            == 1
+        )
+
 
 class TestOneAgentPerEntry:
     @pytest.mark.usefixtures("github")
@@ -718,3 +877,78 @@ class TestScanMarksTheDefaultBranch:
 
         assert first == second == {"support/agent.py": None, "billing/agent.py": None}
         assert len(_lookups(github)) == 1
+
+    def test_scanning_many_entries_runs_constant_db_queries(
+        self, auth_client, organization, workspace, user, github
+    ):
+        support = _connect(organization, workspace, user, entry="support/agent.py")
+        billing = _connect(organization, workspace, user, entry="billing/agent.py")
+        blank_source = {name: value for name, value in PUBLIC.items() if name != "ref"}
+        small_entries = [
+            {"name": "support", "subfolder": "", "entry": "support/agent.py"},
+            {"name": "billing", "subfolder": "", "entry": "billing/agent.py"},
+        ]
+        large_entries = [
+            *small_entries,
+            {"name": "sales", "subfolder": "", "entry": "sales/agent.py"},
+            {"name": "ops", "subfolder": "", "entry": "ops/agent.py"},
+            {"name": "hr", "subfolder": "", "entry": "hr/agent.py"},
+            {"name": "legal", "subfolder": "", "entry": "legal/agent.py"},
+        ]
+        small_scan = AgentScan.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            source=blank_source,
+            status=AgentScan.Status.FOUND,
+            report={"agents": small_entries},
+        )
+        large_scan = AgentScan.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            source=blank_source,
+            status=AgentScan.Status.FOUND,
+            report={"agents": large_entries},
+        )
+
+        cache.delete(default_branch_key(workspace.id, "acme/agent"))
+        github.reset_mock()
+        with CaptureQueriesContext(connection) as small_queries:
+            small_response = auth_client.get(f"{SCAN}{small_scan.id}/")
+
+        assert small_response.status_code == 200, small_response.content
+        assert len(_lookups(github)) == 1
+
+        cache.delete(default_branch_key(workspace.id, "acme/agent"))
+        github.reset_mock()
+        with CaptureQueriesContext(connection) as large_queries:
+            large_response = auth_client.get(f"{SCAN}{large_scan.id}/")
+
+        assert large_response.status_code == 200, large_response.content
+        assert len(_lookups(github)) == 1
+        assert len(large_queries) == len(small_queries)
+        marked = {
+            agent["entry"]: agent["connected_agent_id"]
+            for agent in large_response.json()["agents"]
+        }
+        assert marked == {
+            "support/agent.py": str(support.definition.id),
+            "billing/agent.py": str(billing.definition.id),
+            "sales/agent.py": None,
+            "ops/agent.py": None,
+            "hr/agent.py": None,
+            "legal/agent.py": None,
+        }
+
+        with CaptureQueriesContext(connection) as batch_queries:
+            matched = existing_connected_agents(
+                organization.id, workspace.id, PUBLIC, large_entries
+            )
+        assert len(batch_queries) == 2
+        assert [pair[0].id if pair is not None else None for pair in matched] == [
+            support.definition.id,
+            billing.definition.id,
+            None,
+            None,
+            None,
+            None,
+        ]
