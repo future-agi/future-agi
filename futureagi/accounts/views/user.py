@@ -345,7 +345,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 target_email__iexact=user.email,
                 organization=_login_org,
                 status=InviteStatus.PENDING,
-            ).update(status=InviteStatus.ACCEPTED)
+            ).update(status=InviteStatus.ACCEPTED, accepted_by=user)
 
             response = Response(
                 {
@@ -1085,7 +1085,7 @@ def user_onboarding(request):
                 properties["goals"] = user.goals
                 track_mixpanel_event("Onboarding Completed", properties)
             except Exception as e:
-                logger.warning(f"Failed to track onboarding in Mixpanel: {e}")
+                logger.warning("onboarding_event_track_failed", error=str(e))
 
             return _gm.success_response(
                 {

@@ -6,22 +6,30 @@ environment release (the chain's tip) as an environment version, each suite rele
 a suite version keyed to the environment's scenario rows. The job's default pointers
 stay null: setting them would turn on every authored flow that tests them.
 
-One function lands a pair, from database rows only, for every path: creating the
-environment, publishing a chat's change, the migration that indexes existing ones and
-the backfill command that re-runs it. Members are built from the scenario rows' columns
-on each path, so all four write the same content.
+One function lands a pair, from database rows only, for every live path: creating the
+environment, publishing a chat's change and the backfill command. The migration that
+indexed existing ones keeps a frozen copy of it. Members are built from the scenario
+rows' columns on each path, so all of them write the same content.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from typing import Any, NamedTuple
 
 import structlog
 from django.db import transaction
 from django.db.models import Q
 
+from simulate.models import (
+    HarnessEnvironmentVersion,
+    HarnessSuiteMember,
+    HarnessSuiteRelease,
+    HarnessSuiteVersion,
+    HostedHarnessJob,
+    HostedHarnessScenario,
+)
 from simulate.models.harness_versioning import (
     ArchiveLayout,
     HashKind,
@@ -64,31 +72,6 @@ _NO_ARCHIVE = {
 BACKFILL_PAGE = 200
 
 
-@dataclass(frozen=True)
-class ReleaseModels:
-    """The models a land reads and writes, looked up in an app registry, so the
-    migration passes its historical ones."""
-
-    HarnessEnvironmentVersion: Any
-    HarnessSuiteMember: Any
-    HarnessSuiteRelease: Any
-    HarnessSuiteVersion: Any
-    HostedHarnessJob: Any
-    HostedHarnessScenario: Any
-
-    @classmethod
-    def from_apps(cls, apps: Any) -> ReleaseModels:
-        return cls(
-            **{one.name: apps.get_model("simulate", one.name) for one in fields(cls)}
-        )
-
-
-def default_models() -> ReleaseModels:
-    from django.apps import apps
-
-    return ReleaseModels.from_apps(apps)
-
-
 class LandedPair(NamedTuple):
     environment: Any
     suite: Any
@@ -111,10 +94,10 @@ def _composition(job: Any) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-def _suite_keys(models: ReleaseModels, job: Any, digest: str) -> list[str]:
+def _suite_keys(job: Any, digest: str) -> list[str]:
     """The scenario keys the suite release lists, in its order."""
     release = (
-        models.HarnessSuiteRelease._base_manager.filter(digest=digest)
+        HarnessSuiteRelease._base_manager.filter(digest=digest)
         .filter(
             Q(organization_id__isnull=True) | Q(organization_id=job.organization_id)
         )
@@ -139,7 +122,6 @@ def land_release_pair(
     job: Any,
     *,
     parent_suite_digest: str | None = None,
-    models: ReleaseModels | None = None,
 ) -> LandedPair:
     """The release-backed environment and suite versions of ``job``'s current
     releases: the existing ones, else new ones numbered next. A revert to an earlier
@@ -149,7 +131,6 @@ def land_release_pair(
     from, which becomes the new suite version's parent. The caller holds the job's row
     lock and a transaction; reads and writes are in the database only.
     """
-    models = models or default_models()
     composition = _composition(job)
     if composition is None:
         raise ReleasePairError("not a composition")
@@ -157,23 +138,24 @@ def land_release_pair(
         environment_digest, suite_digest = release_digests(composition)
     except (KeyError, IndexError, TypeError) as exc:
         raise ReleasePairError(f"malformed composition: {exc!r}") from exc
-    keys = _suite_keys(models, job, suite_digest)
+    keys = _suite_keys(job, suite_digest)
     rows = {
         row.scenario_key: row
-        for row in models.HostedHarnessScenario._base_manager.filter(
+        for row in HostedHarnessScenario._base_manager.filter(
             job_id=job.id, deleted=False, scenario_key__in=keys
         )
     }
     missing = [key for key in keys if key not in rows]
     if missing:
         raise ReleasePairError(f"no scenario rows for {', '.join(missing)}")
-    unnumbered = [key for key in keys if rows[key].number is None]
+    numbers = {key: row.number for key, row in rows.items() if row.number is not None}
+    unnumbered = [key for key in keys if key not in numbers]
     if unnumbered:
         raise UnnumberedScenarios(
             f"scenario rows with no number: {', '.join(unnumbered)}"
         )
     environment, environment_created = _land(
-        models.HarnessEnvironmentVersion,
+        HarnessEnvironmentVersion,
         job,
         hash=environment_digest,
         hash_kind=HashKind.RELEASE,
@@ -182,7 +164,7 @@ def land_release_pair(
         values={**_NO_ARCHIVE, "documents": {}},
     )
     parent = (
-        models.HarnessSuiteVersion._base_manager.filter(
+        HarnessSuiteVersion._base_manager.filter(
             deleted=False,
             job_id=job.id,
             hash=parent_suite_digest,
@@ -193,7 +175,7 @@ def land_release_pair(
         else None
     )
     suite, created = _land(
-        models.HarnessSuiteVersion,
+        HarnessSuiteVersion,
         job,
         hash=suite_digest,
         hash_kind=HashKind.RELEASE,
@@ -207,13 +189,13 @@ def land_release_pair(
         },
     )
     if created:
-        models.HarnessSuiteMember._base_manager.bulk_create(
+        HarnessSuiteMember._base_manager.bulk_create(
             [
-                models.HarnessSuiteMember(
+                HarnessSuiteMember(
                     suite_version_id=suite.id,
                     scenario_id=rows[key].id,
                     scenario_key=key,
-                    number=rows[key].number,
+                    number=numbers[key],
                     content=_content(rows[key]),
                 )
                 for key in keys
@@ -226,19 +208,42 @@ def land_release_pair(
 class ReleaseBackfillResult:
     job_id: str
     # "landed": a version was written; "present": both existed; "unnumbered": left
-    # unindexed on purpose (see UnnumberedScenarios); "error": failed and skipped.
+    # unindexed on purpose (see UnnumberedScenarios); "error": failed and skipped; or,
+    # for an id named that is no live, completed copy, one of NOT_A_COPY.
     outcome: str
     note: str = ""
 
 
-def _heads(models: ReleaseModels, job_ids: list[Any] | None) -> Iterator[Any]:
+# Why a named id was not indexed: the command exits with status 1 on any of them.
+NOT_A_COPY = frozenset(
+    {"not_found", "not_environment", "not_composition", "not_completed"}
+)
+FAILED_OUTCOMES = NOT_A_COPY | {"error"}
+
+
+def _not_a_copy(job_id: Any) -> str:
+    """Why a named id is not one ``_heads`` reads."""
+    job = (
+        HostedHarnessJob._base_manager.filter(id=job_id, deleted=False)
+        .only("id", "environment_id", "state", "payload")
+        .first()
+    )
+    if job is None:
+        return "not_found"
+    if job.environment_id is not None:
+        return "not_environment"
+    if _composition(job) is None:
+        return "not_composition"
+    return "not_completed"
+
+
+def _heads(job_ids: list[Any] | None) -> Iterator[Any]:
     """Live, completed compositions' ids, a page at a time in id order, so no read
     holds more than a page however many there are. One whose creation failed has no
     scenarios to index and can never be locked."""
-    heads = models.HostedHarnessJob._base_manager.filter(
+    heads = HostedHarnessJob._base_manager.filter(
         deleted=False,
-        # The historical model has no State class.
-        state="completed",
+        state=HostedHarnessJob.State.COMPLETED,
         environment__isnull=True,
         payload__metadata__has_key="release_composition",
     )
@@ -256,18 +261,18 @@ def _heads(models: ReleaseModels, job_ids: list[Any] | None) -> Iterator[Any]:
         after = ids[-1]
 
 
-def _backfill_one(models: ReleaseModels, job_id: Any) -> ReleaseBackfillResult:
+def _backfill_one(job_id: Any) -> ReleaseBackfillResult:
     """Land one composition's pair in its own transaction, under its row lock."""
     try:
         with transaction.atomic():
             job = (
-                models.HostedHarnessJob._base_manager.select_for_update()
+                HostedHarnessJob._base_manager.select_for_update()
                 .filter(id=job_id, deleted=False)
                 .first()
             )
             if job is None:
                 return ReleaseBackfillResult(str(job_id), "present", "deleted")
-            landed = land_release_pair(job, models=models).landed
+            landed = land_release_pair(job).landed
     except UnnumberedScenarios as exc:
         logger.warning(
             "harness_release_versions_backfill_unnumbered",
@@ -276,11 +281,7 @@ def _backfill_one(models: ReleaseModels, job_id: Any) -> ReleaseBackfillResult:
         )
         return ReleaseBackfillResult(str(job_id), "unnumbered", str(exc))
     except Exception as exc:  # noqa: BLE001 - one environment never stops the rest
-        logger.warning(
-            "harness_release_versions_backfill_failed",
-            job_id=str(job_id),
-            error=f"{type(exc).__name__}: {exc}",
-        )
+        logger.exception("harness_release_versions_backfill_failed", job_id=str(job_id))
         return ReleaseBackfillResult(
             str(job_id), "error", f"{type(exc).__name__}: {exc}"
         )
@@ -288,11 +289,16 @@ def _backfill_one(models: ReleaseModels, job_id: Any) -> ReleaseBackfillResult:
 
 
 def backfill_release_versions(
-    job_ids: list[Any] | None = None, *, models: ReleaseModels | None = None
+    job_ids: list[Any] | None = None,
 ) -> Iterator[ReleaseBackfillResult]:
     """Land the pair of every live composition, or only these ids, one environment
     per transaction; re-running it lands only what is missing. One that can't be
-    indexed is logged and skipped, never stopping the rest."""
-    models = models or default_models()
-    for job_id in _heads(models, job_ids):
-        yield _backfill_one(models, job_id)
+    indexed is logged and skipped, never stopping the rest. A named id that is no live,
+    completed copy is reported with the reason, never dropped."""
+    read = set()
+    for job_id in _heads(job_ids):
+        read.add(job_id)
+        yield _backfill_one(job_id)
+    for job_id in dict.fromkeys(job_ids or []):
+        if job_id not in read:
+            yield ReleaseBackfillResult(str(job_id), _not_a_copy(job_id))

@@ -71,6 +71,17 @@ export function issuePlan(clusterId: string, withEnvironment: boolean): Json {
     issue_scenarios: { held: 4, limit: 36 },
     defaults: DEFAULTS,
     ship: withEnvironment ? { path: 'pull_request', blocked: null } : null,
+    project_linked: withEnvironment,
+    linked_agent: withEnvironment
+      ? { id: AGENT_VERSION_ID, name: 'Support agent', source_kind: 'github', editable: true }
+      : null,
+    agent_editable: true,
+    diagnosis: {
+      description: 'The agent promises refunds outside the 30 day policy window.',
+      fix_hypothesis: 'Check the order delivery date before approving a refund.',
+      falsifier: 'Out-of-window refunds still succeed after checking delivery date.',
+    },
+    fit_warnings: [],
   };
 }
 
@@ -139,6 +150,7 @@ export function issueJobDetail(ids: Ids, phase: IssuePhase): Json {
   return {
     ...issueJob(ids, phase),
     defaults: DEFAULTS,
+    diagnosis_override: null,
     evidence_import: {
       id: IMPORT_ID,
       environment_id: ENV_UUID_FOR_IMPORT,
@@ -175,6 +187,16 @@ export function readyEpoch(ids: Ids): Json {
   return {
     id: ids.epoch,
     number: 3,
+    mode: 'epoch',
+    baseline_run: {
+      id: SOURCE_RUN_ID,
+      run_id: null,
+      number: 6,
+      agent_version_id: AGENT_VERSION_ID,
+      agent_version_label: 'v1',
+      agent_version_number: 1,
+    },
+    checked_version: null,
     environment_id: ENV_ID,
     environment: { name: ENV_NAME, version: 1, default_agent_version_id: AGENT_VERSION_ID },
     source_run_id: SOURCE_RUN_ID,
@@ -228,6 +250,7 @@ export function readyEpoch(ids: Ids): Json {
           tiers: [],
         },
         check_runs: [],
+        cost_credits: null,
         pull_request_url: '',
         wording: {
           headline: 'Held-back pass rate 25% → 75%. No must-pass scenario broke.',
@@ -255,6 +278,7 @@ export function readyEpoch(ids: Ids): Json {
           tiers: [],
         },
         check_runs: [],
+        cost_credits: null,
         pull_request_url: '',
         wording: {
           headline: 'Held-back pass rate 25% → 50%. No must-pass scenario broke.',

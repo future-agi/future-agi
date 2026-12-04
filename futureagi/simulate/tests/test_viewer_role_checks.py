@@ -35,6 +35,17 @@ VIEWER_REFUSALS = [
     ("post", f"{JOBS}{ID}/runs/", "start a paid run"),
     ("post", f"/simulate/run-tests/{ID}/execute/", "start a paid run"),
     ("post", f"/simulate/test-executions/{ID}/cancel/", "cancel a run"),
+    (
+        "post",
+        f"/simulate/v3/test-executions/{ID}/asks/check/",
+        "check a question about calls",
+    ),
+    ("post", f"/simulate/v3/test-executions/{ID}/asks/", "ask a question about calls"),
+    (
+        "post",
+        f"/simulate/v3/test-executions/{ID}/asks/{OTHER}/stop/",
+        "stop a question about calls",
+    ),
     ("post", f"{JOBS}secret-values/", "add or change secrets"),
     ("post", f"{JOBS}secret-files/", "add or change secrets"),
     ("post", JOBS, "create an environment"),
@@ -88,8 +99,59 @@ VIEWER_REFUSALS = [
         "move a task between train and test",
     ),
     ("post", f"{ENVIRONMENT}nudges/{OTHER}/answer/", "answer a rebuild prompt"),
+    ("post", f"{ENVIRONMENT}design-review/edits/", "change the environment's design"),
+    (
+        "delete",
+        f"{ENVIRONMENT}design-review/edits/{OTHER.hex}/",
+        "change the environment's design",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}design-review/approve/",
+        "approve the environment's design",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}design-review/discard/",
+        "discard the environment's design",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}design-review/sources/retry/",
+        "change the environment's sources",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}design-review/sources/remove/",
+        "change the environment's sources",
+    ),
+    ("post", f"{ENVIRONMENT}design-edits/edits/", "change the environment's design"),
+    (
+        "delete",
+        f"{ENVIRONMENT}design-edits/edits/{OTHER.hex}/",
+        "change the environment's design",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}design-edits/approve/",
+        "approve the environment's design",
+    ),
     ("delete", f"{ENVIRONMENT}evaluations/{OTHER}/", "remove evaluations"),
     ("patch", f"{ENVIRONMENT}evaluations/{OTHER}/", "edit evaluations"),
+    (
+        "patch",
+        f"{ENVIRONMENT}evaluations/{OTHER}/requirement/",
+        "edit evaluations",
+    ),
+    ("post", f"{ENVIRONMENT}build/retry/", "start the build again"),
+    ("post", f"{ENVIRONMENT}actors/", "change actors"),
+    ("put", f"{ENVIRONMENT}actors/caller/", "change actors"),
+    ("delete", f"{ENVIRONMENT}actors/caller/", "change actors"),
+    ("post", f"{ENVIRONMENT}actor-validation/", "change actors"),
+    ("put", f"{ENVIRONMENT}actor-limits/", "change actor limits"),
+    ("post", f"{ENVIRONMENT}actor-unresolved/accept/", "change actors"),
+    ("put", f"{ENVIRONMENT}scenario-tags/scenarios/one/", "change scenario tags"),
+    ("post", f"{ENVIRONMENT}scenario-tags/change/", "change scenario tags"),
     ("post", "/simulate/agent-definitions/create/", "create an agent"),
     ("put", f"{AGENT}edit/", "edit an agent"),
     ("post", f"{AGENT}versions/create/", "create an agent version"),
@@ -99,6 +161,7 @@ VIEWER_REFUSALS = [
     ("post", f"{AGENT}versions/{OTHER}/retry/", "retry an agent version check"),
     ("post", f"{AGENT}versions/{OTHER}/discard/", "discard an agent version"),
     ("post", f"{AGENT}found-check/", "confirm what a reading found"),
+    ("post", f"{AGENT}tracing-pr/", "open a tracing pull request"),
     ("post", "/simulate/agents/scan/", "scan a source for agents"),
     ("post", "/simulate/agents/connect/", "connect an agent"),
     (
@@ -273,13 +336,25 @@ def test_every_labelled_simulation_write_declares_the_viewer_refusal():
 
 
 def test_no_simulation_write_skips_the_viewer_check():
+    from simulate.views.harness_environment import HarnessEnvironmentViewSet
+
+    # The selection report accepts read filters in a POST body. Both router
+    # forms (with and without a format suffix) resolve to this same action.
+    read_only_selection = (
+        "post",
+        HarnessEnvironmentViewSet,
+        HarnessEnvironmentViewSet.select_capabilities,
+    )
     skipped = [
         f"{method.upper()} {route}"
         for route, method, view_cls, handler in _simulation_write_handlers()
         if not _signs_in_without_a_workspace(view_cls)
         and (
             getattr(view_cls, "workspace_write_exempt", False)
-            or getattr(handler, "_read_query_post", False)
+            or (
+                getattr(handler, "_read_query_post", False)
+                and (method, view_cls, handler) != read_only_selection
+            )
         )
     ]
 

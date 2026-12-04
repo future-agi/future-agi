@@ -830,6 +830,9 @@ class TestWhoReadsIt:
             "_shared_definition",
             lambda *_args: SimpleNamespace(id=uuid.uuid4()),
         )
+        monkeypatch.setattr(
+            harness_agent_versions, "environment_owned", lambda *_args: True
+        )
         with pytest.raises(LookupError):
             harness_agent_versions.ensure_environment_agent(
                 Mock(payload={"agent": {}, "source": {}, "metadata": {}}),

@@ -515,6 +515,33 @@ def run_locked_version(run: HostedHarnessJob) -> LockedVersionSplits | None:
     return pair_locked_version(run.environment_version_id, run.suite_version_id)
 
 
+def earlier_test_keys(run: HostedHarnessJob) -> frozenset[str]:
+    """The run's scenarios an earlier lock put in its test split. A scenario keeps the
+    split it got at the first lock that included it, and a later lock tests it again,
+    so on a run whose own pair isn't locked these still stay out of what an Epoch
+    learns from."""
+    if run.suite_version_id is None:
+        return frozenset()
+    return frozenset(
+        HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=run.suite_version_id,
+            scenario_id__in=HarnessTaskSplit.no_workspace_objects.filter(
+                split=TaskSplit.TEST
+            ).values("scenario_id"),
+        ).values_list("scenario_key", flat=True)
+    )
+
+
+def run_test_keys(
+    run: HostedHarnessJob, locked_version: LockedVersionSplits | None
+) -> frozenset[str]:
+    """The run's scenarios an Epoch must never learn from: its locked version's test
+    split, or off one, those an earlier lock tested."""
+    if locked_version is not None:
+        return locked_version.test_keys
+    return earlier_test_keys(run)
+
+
 def locked_version_splits(locked_version_id: UUID) -> LockedVersionSplits:
     """The locked version, with its splits."""
     return _splits(HarnessLockedVersion.no_workspace_objects.get(id=locked_version_id))
