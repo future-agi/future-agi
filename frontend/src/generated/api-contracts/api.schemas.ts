@@ -25379,6 +25379,7 @@ export type AgentVersionCheckFailureApi = {
   retryable: boolean;
   missing?: string[];
   invalid?: string[];
+  files?: string[];
 } | null;
 
 export type AgentVersionSourceApi = {

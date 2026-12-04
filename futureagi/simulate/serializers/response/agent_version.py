@@ -32,6 +32,7 @@ class AgentVersionCheckFailureSerializer(serializers.Serializer):
     retryable = serializers.BooleanField()
     missing = serializers.ListField(child=serializers.CharField(), required=False)
     invalid = serializers.ListField(child=serializers.CharField(), required=False)
+    files = serializers.ListField(child=serializers.CharField(), required=False)
 
 
 class VersionCheckFields(serializers.Serializer):
