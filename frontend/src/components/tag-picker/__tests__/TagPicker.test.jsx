@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { act, render, screen, waitFor, within } from "src/utils/test-utils";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 import TagPicker from "../TagPicker";
 
 const chipLabels = (container) =>
@@ -77,7 +84,8 @@ describe("TagPicker", () => {
     expect(onChange).toHaveBeenCalledWith(["x".repeat(100)]);
   });
 
-  it("trims a new tag on Enter and ignores blanks and duplicates", async () => {
+  // A guard on behaviour the picker already had, kept while it is reworked.
+  it("still trims a new tag on Enter and ignores blanks and duplicates", async () => {
     const onChange = vi.fn();
     render(<TagPicker tags={["prod"]} onChange={onChange} />);
     await userEvent.click(screen.getByRole("button", { name: "Edit tags" }));
@@ -126,14 +134,16 @@ describe("TagPicker default (picker) variant", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps a disabled trigger focusable and unopened", async () => {
+  it("keeps a disabled trigger out of the tab order and unopened", async () => {
     render(
       <TagPicker tags={["a"]} onChange={vi.fn()} disabled disabledReason="x" />,
     );
     const trigger = screen.getByRole("button", { name: "Edit tags" });
-    expect(trigger).toHaveAttribute("tabindex", "0");
+    expect(trigger).toHaveAttribute("tabindex", "-1");
     expect(trigger).toHaveAttribute("aria-disabled", "true");
     await userEvent.click(trigger);
+    // Space does not scroll the page from a trigger, even a disabled one.
+    expect(fireEvent.keyDown(trigger, { key: " " })).toBe(false);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -194,6 +204,9 @@ describe("TagPicker list variant", () => {
     const { container } = renderListCell({ tags: ["prod"] });
     expect(chipLabels(container)).toEqual(["prod"]);
     expect(container).not.toHaveTextContent("+");
+    expect(
+      screen.getByRole("button", { name: "View tags for project Shop, 1 tag" }),
+    ).toBeInTheDocument();
   });
 
   it("falls back to a count when the cell is narrow", () => {
@@ -204,9 +217,7 @@ describe("TagPicker list variant", () => {
     expect(chipLabels(container)).toEqual([]);
     expect(container).toHaveTextContent("3 tags");
 
-    rerender(
-      <TagPicker tags={["prod"]} onChange={vi.fn()} variant="list" />,
-    );
+    rerender(<TagPicker tags={["prod"]} onChange={vi.fn()} variant="list" />);
     expect(container).toHaveTextContent("1 tag");
 
     observer.report(120);
@@ -238,7 +249,9 @@ describe("TagPicker list variant", () => {
     rerender(cell({ tags: [], status: "loading" }));
     expect(container).toHaveTextContent("Loading");
     expect(
-      screen.getByRole("button", { name: "View tags for project Shop, loading" }),
+      screen.getByRole("button", {
+        name: "View tags for project Shop, loading",
+      }),
     ).toBeInTheDocument();
 
     rerender(cell({ tags: [], status: "unavailable" }));
@@ -259,7 +272,9 @@ describe("TagPicker list variant", () => {
     const onChange = vi.fn();
     renderListCell({ onOpen, onChange, knownTags: ["staging"] });
     await userEvent.click(
-      screen.getByRole("button", { name: "View tags for project Shop, 3 tags" }),
+      screen.getByRole("button", {
+        name: "View tags for project Shop, 3 tags",
+      }),
     );
 
     const dialog = screen.getByRole("dialog", { name: "Tags (3)" });
@@ -289,15 +304,48 @@ describe("TagPicker list variant", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("sends focus to Close on Back to tags once editing is paused", async () => {
+    const onChange = vi.fn();
+    const { rerender } = renderListCell({ onChange, knownTags: ["staging"] });
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "View tags for project Shop, 3 tags",
+      }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Edit tags" }));
+
+    rerender(
+      <TagPicker
+        tags={["checkout-flow-regression", "beta", "prod"]}
+        knownTags={["staging"]}
+        onChange={onChange}
+        variant="list"
+        projectName="Shop"
+        status="stale"
+      />,
+    );
+    await userEvent.click(screen.getByRole("checkbox", { name: "staging" }));
+    expect(onChange).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Back to tags" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Close" })).toHaveFocus(),
+    );
+  });
+
   it("offers Add tags when the project has none", async () => {
     renderListCell({ tags: [] });
     await userEvent.click(
-      screen.getByRole("button", { name: "View tags for project Shop, 0 tags" }),
+      screen.getByRole("button", {
+        name: "View tags for project Shop, 0 tags",
+      }),
     );
     expect(
       screen.getByRole("dialog", { name: "Tags (0)" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add tags" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Add tags" }),
+    ).toBeInTheDocument();
   });
 
   it("explains unavailable tags with a Retry and keeps editing paused", async () => {

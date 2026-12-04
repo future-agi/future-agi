@@ -296,20 +296,22 @@ const TagEditor = ({
   // empty, and a save would replace the project's tags with only the new one.
   const headerNotLoaded = !hasListTags && detailTags === undefined;
 
-  // Whether the tags on screen are known and current. A failed refresh keeps
-  // the last-known tags (the query keeps its data) but pauses edits.
+  // Whether edits may build on the tags on screen. A list row whose list
+  // refresh failed keeps its last tags but pauses edits. The header keeps its
+  // earlier rule: it waits only until its tags have loaded once, and a later
+  // failed refresh leaves it editable. List cells always get an array from
+  // the list, so in practice they only reach "ready" or "stale".
   let status = "ready";
   if (hasListTags) {
     if (listRefreshFailed) status = "stale";
   } else if (headerNotLoaded) {
     status = isDetailError ? "unavailable" : "loading";
-  } else if (isDetailError) {
-    status = "stale";
   }
 
   const save = (next) => {
     // A picker left open while the header switched to a project whose tags
-    // have not loaded must not save either, nor one whose refresh failed.
+    // have not loaded must not save either, nor a list row whose list
+    // refresh failed.
     if (status !== "ready") return;
     mutation.mutate({
       projectId,
@@ -327,6 +329,7 @@ const TagEditor = ({
       knownTags={allKnownTags}
       onChange={save}
       onOpen={() => setOpened(true)}
+      onEditEnd={() => setOpened(false)}
       knownError={isKnownTagsError}
       knownFetching={isKnownTagsFetching}
       onRetryKnown={() => refetchKnownTags()}

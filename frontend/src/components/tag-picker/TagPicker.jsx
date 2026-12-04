@@ -25,7 +25,7 @@ import { getTagColor } from "./tagColors";
 
 // Below this width a list cell cannot fit a readable chip next to "+K" and
 // the chevron, so it shows a count instead.
-export const NARROW_TRIGGER_WIDTH = 88;
+const NARROW_TRIGGER_WIDTH = 88;
 
 const countLabel = (count) => (count === 1 ? "1 tag" : `${count} tags`);
 
@@ -82,6 +82,7 @@ const TagPicker = ({
   status = "ready",
   onRetryTags,
   tagsFetching = false,
+  onEditEnd,
 }) => {
   const [anchorEl, setAnchorEl] = useState(null);
   const [search, setSearch] = useState("");
@@ -167,6 +168,7 @@ const TagPicker = ({
     setAnchorEl(null);
     setSearch("");
     setNewTagInput("");
+    if (listCell) onEditEnd?.();
   };
 
   const startEditing = () => {
@@ -176,6 +178,7 @@ const TagPicker = ({
   };
 
   const backToTags = () => {
+    onEditEnd?.();
     focusAfterBack.current = true;
     setSearch("");
     setNewTagInput("");
@@ -314,14 +317,20 @@ const TagPicker = ({
         <Box
           ref={triggerRef}
           role="button"
-          tabIndex={0}
+          // A disabled list cell stays focusable so its state can be read;
+          // the default picker keeps a disabled trigger out of the tab order.
+          tabIndex={disabled && !listCell ? -1 : 0}
           aria-label={triggerLabel}
           aria-haspopup="dialog"
           aria-expanded={Boolean(anchorEl)}
           aria-disabled={disabled}
           onClick={open}
           onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") open(event);
+            if (event.key === "Enter" || event.key === " ") {
+              // Space would otherwise scroll the page, even when disabled.
+              event.preventDefault();
+              open(event);
+            }
           }}
           sx={{
             display: "flex",
@@ -534,7 +543,10 @@ const TagPicker = ({
                     inputProps={{ "aria-label": tag }}
                     sx={{ p: 0.25, "& .MuiSvgIcon-root": { fontSize: 16 } }}
                   />
+                  {/* The checkbox already names the row; hidden here so the
+                      tag is not announced twice. */}
                   <Typography
+                    aria-hidden
                     sx={{
                       typography: "s1",
                       fontWeight: 500,
@@ -648,6 +660,9 @@ TagPicker.propTypes = {
   status: PropTypes.oneOf(["ready", "loading", "unavailable", "stale"]),
   onRetryTags: PropTypes.func,
   tagsFetching: PropTypes.bool,
+  // List only: the editor was left (Back to tags or close), so the caller
+  // can stop loading suggestions.
+  onEditEnd: PropTypes.func,
 };
 
 export default TagPicker;
