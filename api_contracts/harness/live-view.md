@@ -20,7 +20,7 @@ Changes to any path, field name, type, nullability, enum member, status code, or
 
 - **Casing:** `snake_case` everywhere on request and response wire JSON. Never invent camelCase aliases.
 - **Auth & scoping:** all authenticated endpoints require `IsAuthenticated`, scope queries with `no_workspace_objects` + explicit organization and workspace checks (`scope_jobs` / `_execution_for_request`), allow viewers to read, and guard mutations with `@viewer_denied(...)`.
-- **Exception:** `GET /simulate/v3/shared-runs/{token}/` is an unauthenticated (`AllowAny`) read-only public report route gated solely by an active, non-expired share token.
+- **Exception:** `GET /simulate/v3/shared-runs/{token}/` is an unauthenticated (`AllowAny`) read-only public report route gated by an active, non-expired share token whose owning run's `organization` has `simulate.liveView` enabled (so share links work during phased `SIMULATE_LIVE_VIEW_ORG_IDS` rollout as well as global enablement; invalid, expired, revoked, or disabled-org tokens all return `404`).
 - **Receipts are truth:** live events drive the live view only. Once a result receipt lands for a trial, it overrides any live projection for that trial, and that trial MUST never report `state: "running"`.
 - **Derived status:** `run.status` is derived on read from job state + cancel/stop records + failure domain. Never introduce a parallel stored run state machine.
 - **Guest liveness (`last_event_at`):** derived solely from guest-originated event ingestion (`HostedHarnessAttempt.last_guest_event_at`). The platform's 15 s sandbox poll MUST NEVER update `last_event_at`.
@@ -75,8 +75,18 @@ Every snapshot (`GET .../live/`) and every run-group member summary MUST hold al
 2. `counts.total == counts.queued + counts.running + counts.grading + counts.done + counts.interrupted + counts.not_started`
 3. `critical.passed + critical.failed <= critical.total`
 4. A trial whose result receipt has landed MUST NOT have `state == "running"`.
+5. `trials[].verdict` MUST be non-null (`passed | failed | unmeasured`) if and only if `trials[].state == "done"`. Every non-`done` state (`queued`, `running`, `grading`, `interrupted`, `not_started`) MUST carry `verdict: null`.
 
-`counts.not_scored` includes trials whose verdict is `unmeasured`, `inconclusive`, `no_score`, or `error` with a non-agent `failure_domain` (`connectivity`, `infrastructure`, `environment`, `simulator`, `grading`, `platform_sync`, `artifact` — including `provider_rate_limited`).
+### Non-Agent Failure & State Mapping Rule (Normative)
+
+Every trial that is not a normal agent `passed` or `failed` outcome maps unambiguously across `state`, `verdict`, `counts`, `resume-plan`, and results:
+
+| Outcome                                                                                                                                                          | `trials[].state` | `trials[].verdict`  | Counts bucket                        | Included in `resume-plan`? | Counted against agent / billed? |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | ------------------- | ------------------------------------ | -------------------------- | ------------------------------- |
+| Completed & scored (`passed` / `failed`)                                                                                                                         | `done`           | `passed` / `failed` | `counts.done` + `passed` / `failed`  | No                         | Yes                             |
+| **Completed-but-unscorable** (verdict `unmeasured` / `inconclusive` / `no_score`, or `grading` / post-call `artifact` error after call)                          | `done`           | `unmeasured`        | `counts.done` + `counts.not_scored`  | No (call already finished) | No                              |
+| **Did not complete** (user stop, `connectivity` / `infrastructure` / `environment` / `simulator` / `platform_sync` failure, unrecovered `provider_rate_limited`) | `interrupted`    | `null`              | `counts.interrupted` (not in `done`) | **Yes**                    | No                              |
+| **Never started** (run stopped or terminated before trial began)                                                                                                 | `not_started`    | `null`              | `counts.not_started` (not in `done`) | **Yes**                    | No                              |
 
 ---
 
@@ -170,6 +180,8 @@ Response `200` (`LiveRunSnapshotSerializer`):
 
 Field notes:
 
+- `cursor`: string form of the highest platform-assigned per-run live-view sequence number included in the snapshot (`str(seq)`, or `""` before any live-view event has been recorded). Clients treat `cursor` as an opaque string verbatim when passing `?after=<cursor>`.
+- `trials`: ordered in suite/trial order and bounded to **at most 500 trials per run in v1** (`MAX_LIVE_VIEW_TRIALS = 500`, matching the v1 run cap and verified at max scale by `LV-Q4`). Every row obeys the §3 `state` ↔ `verdict` rule (`verdict` non-null iff `state == "done"`).
 - `run.stop`: existing `RunStopSerializer` shape (`status`, `kind`, `provider`, `requested_at`, `confirmed_at`, `confirmed_by`, `reason`, `check_window_minutes`, `cleanup_grace_minutes`) or `null`.
 - `run.stops`: list of `RunStopSerializer` ordered newest first; survives resume and subsequent stops.
 - `run.resume`: existing `RunResumeSerializer` shape (`resumable`, `finished`, `unfinished`, `history`).
@@ -185,7 +197,7 @@ Field notes:
 
 Query parameters (`LiveRunEventsQuerySerializer`):
 
-- `after` (string, optional): opaque monotonic cursor returned by `/live/` or a previous `/live/events/` call.
+- `after` (string, optional): opaque cursor returned by `/live/` or a previous `/live/events/` call (`str(seq)` on the wire; clients treat it as an opaque string verbatim).
 - `limit` (integer, optional, default `200`, min `1`, max `500`): max events returned in ascending `seq` order.
 - `scenario_key` (string, optional): filter events for a single trial `scenario_key`.
 
@@ -209,6 +221,8 @@ Response `200` (`LiveRunEventsResponseSerializer`):
 
 Rules:
 
+- **Contiguous platform-assigned `seq`:** `seq` is a **1-based per-run counter assigned by the platform inside the event-ingest transaction** (using a row-locked counter via `select_for_update` on the run/job) and is **strictly contiguous across `LiveViewEventType` events** (`1, 2, 3, ...`), spanning retries and resumes on the same run. It is NEVER copied from the guest's per-attempt `sequence` (which has gaps because `log` events are excluded and restarts from `1` on each attempt).
+- **Cursor representation:** `cursor` is `str(seq)` of the last event in the stream/page (or `""` when empty). Clients still treat `cursor` as an opaque string verbatim when calling `?after=<cursor>`.
 - Only `LiveViewEventType` events are returned; `log` events are excluded.
 - `call_monitor` events returned here NEVER contain `listen_url` (stored/served redacted: `{scenario_key, provider, expires_at, redacted: true}`).
 
@@ -272,7 +286,7 @@ Rules:
 - **Auth & scoping:** identical JWT verification, organization/workspace scoping, and SAML/membership revalidation as `SimulationUpdateConsumer`. Unauthorized/forbidden sockets close with `4401`/`4403`/`1008` (no client retry).
 - **Channel group:** `run-live-{test_execution_id}`. Published from event/receipt ingestion inside `transaction.on_commit`.
 - **Direction:** server-to-client push only; client sends only transport pings (never application frames).
-- **Push is an accelerator, not the source of truth:** on initial connect, reconnect, sequence gap (`frame.seq > last_seq + 1`), or `{"type": "resync"}`, the client fetches `GET .../live/events/?after=<cursor>` (or `GET .../live/` if no cursor). If the socket cannot connect, the client falls back to polling `GET .../live/` every 3 s.
+- **Push is an accelerator, not the source of truth:** because `seq` is a platform-assigned per-run counter that is strictly contiguous across `LiveViewEventType` (§4.2), gap detection is exact: on initial connect, reconnect, sequence gap (`frame.seq > last_seq + 1`), or `{"type": "resync"}`, the client fetches `GET .../live/events/?after=<cursor>` (passing `cursor = str(last_seq)` verbatim, or `GET .../live/` if no cursor). If the socket cannot connect, the client falls back to polling `GET .../live/` every 3 s.
 
 Server frames:
 
@@ -305,8 +319,10 @@ Server frames:
 
 Header: `Idempotency-Key` (required).
 
+**Discriminating HTTP `202` responses:** both a confirmed run creation and an unconfirmed dispatch timeout return HTTP `202`. Clients MUST discriminate between them by checking `body.code === "run_submit_unconfirmed"` (confirmed `HarnessRunCreateResponse` payloads do not set `code`).
+
 - **`202` confirmed (`HarnessRunCreateResponseSerializer`):** unchanged existing payload with `environment_id`, `job_id`, `run_id`, `run_test_id`, `test_execution_id`, `scenario_count`, `trials`, `total_calls`, `state`, `stage`, `versions`, `warnings`, `selection`.
-- **`202` unconfirmed (`RunSubmitUnconfirmedSerializer`):** returned when downstream workflow dispatch timed out and outcome is unknown. Rows stay committed; client disables Run and offers "Find submitted run" via §6.2:
+- **`202` unconfirmed (`RunSubmitUnconfirmedSerializer`):** returned when downstream workflow dispatch timed out and outcome is unknown (`body.code === "run_submit_unconfirmed"`). Rows stay committed; client disables Run and offers "Find submitted run" via §6.2:
   ```json
   {
     "code": "run_submit_unconfirmed",
@@ -339,6 +355,8 @@ Unchanged request/response contract. Backend persists a separate stop record per
 `operation_id`: `simulate_v3_test_execution_resume_plan`
 
 Powers the "Retry N interrupted" confirm dialog (D1: resume in place via existing `POST /simulate/test-executions/{test_execution_id}/rerun-calls/` with `{"rerun_type": "call_and_eval", "unfinished_only": true}`).
+
+Inclusion rule (§3): `unfinished[]` contains ONLY trials in `state ∈ {"interrupted", "not_started"}` (did not complete or never started). Completed-but-unscorable trials (`state: "done"`, `verdict: "unmeasured"`, counted in `counts.not_scored`) are counted in `finished_count` and are NEVER placed in `unfinished[]`.
 
 Response `200` (`RunResumePlanResponseSerializer`):
 
@@ -430,7 +448,8 @@ Response `200` (`RunCostResponseSerializer`):
   - Response `204` No Content.
 - **Public read-only report:** `GET /simulate/v3/shared-runs/{token}/` (`AllowAny`)
   `operation_id`: `simulate_v3_shared_run_retrieve`
-  - Response `200` (`SharedRunReportResponseSerializer`): finished results only (`test_execution_id`, `environment_name`, `ordinal`, `status`, `started_at`, `ended_at`, `versions`, `counts`, `critical`, `stops`, `trials`, `shared_at`, `expires_at`).
+  - Feature-flag gating: resolves the owning `TestExecution.organization` from `token` before checking `live_view_enabled(org=execution.organization)` so share links work during org-allowlist rollout (`SIMULATE_LIVE_VIEW_ORG_IDS`). Invalid, expired, revoked, or disabled-org tokens all return `404`.
+  - Response `200` (`SharedRunReportResponseSerializer`): finished results only (`test_execution_id`, `environment_name`, `ordinal`, `status`, `started_at`, `ended_at`, `versions`, `counts`, `critical`, `stops`, `trials` [max 500 in v1], `shared_at`, `expires_at`).
   - **Security invariant:** NEVER exposes `listen_live`, `listen`, `listen_url`, secrets, credentials, internal job payloads, or mutation controls (Stop / Run again / Retry). Revoked or expired tokens return `404`.
 
 ### 6.8 Run Plan Additions (`GET /simulate/api/harness-environments/{id}/run-plan/` — extended)
@@ -448,4 +467,4 @@ Response `200` (`RunCostResponseSerializer`):
 1. **Vapi `listen_url` containment:** capability URLs are cached in Redis only (TTL ≤ call length, max 3600 s), deleted on trial end/cancel, redacted before DB write on `HostedHarnessEvent`, and NEVER written to logs, Sentry, `/live/events/`, WebSocket frames, or share responses.
 2. **Public share containment:** `GET /simulate/v3/shared-runs/{token}/` renders finished results only, contains no PII beyond what results already display, no listen URLs, no secrets, and no mutating actions.
 3. **Org & workspace isolation:** every authenticated REST endpoint and the WebSocket consumer enforce organization + workspace membership checks; viewers may read live views and cost/resume-plan but cannot start runs, stop runs, create run groups, or create/revoke share links.
-4. **Failure honesty:** infrastructure/connectivity failures (including `provider_rate_limited`) map to `interrupted` / `not_scored` with clear non-agent ended-reason text and are never billed or counted against the agent.
+4. **Failure honesty:** per §3, completed-but-unscorable trials map to `state: "done"`, `verdict: "unmeasured"` (`counts.not_scored`, not resumable); incomplete non-agent failures (stop, `connectivity` / `infrastructure` / `environment` / `simulator` / `platform_sync`, and unrecovered `provider_rate_limited`) map to `state: "interrupted"`, `verdict: null` (`counts.interrupted`, resumable); never-started trials map to `state: "not_started"`, `verdict: null` (`counts.not_started`, resumable). All non-agent failures carry clear plain-English `ended_reason.text` and are never billed or counted against the agent.

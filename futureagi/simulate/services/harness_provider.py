@@ -2955,10 +2955,16 @@ class HostedHarnessProvider:
     def run(self, request, pk) -> Response:
         """Create and dispatch one immutable selected-scenario simulation Run."""
 
+        from simulate.constants.live_view import RunSubmitOutcomeCode
         from simulate.selectors.held_back import (
             coding_agent_key,
             refusal_body,
             refuse_coding_agent_split,
+        )
+        from simulate.services.harness_submit import (
+            RUN_NOT_CREATED_DETAIL,
+            classify_dispatch_error,
+            delete_unstarted_run,
         )
         from simulate.services.harness_verify import require_default_suite
         from simulate.services.harness_versioning.run_warnings import created_run
@@ -3088,8 +3094,12 @@ class HostedHarnessProvider:
                         )
                         retry_dispatch = True
 
-            if created or retry_dispatch:
-                retry_cfg = child.payload["retry"]
+        except HostedHarnessError as exc:
+            return Response(refusal_body(exc, request), status=exc.status_code)
+
+        if created or retry_dispatch:
+            retry_cfg = child.payload["retry"]
+            try:
                 start_hosted_harness_gateway_workflow(
                     str(child.id),
                     base_url,
@@ -3097,31 +3107,51 @@ class HostedHarnessProvider:
                     retry_cfg["initial_backoff_seconds"],
                     retry_cfg["max_backoff_seconds"],
                 )
-        except HostedHarnessError as exc:
-            return Response(refusal_body(exc, request), status=exc.status_code)
-        except Exception:
-            logger.exception(
-                "selected harness Run dispatch failed environment=%s", environment.id
-            )
-            if "child" in locals():
-                if fail_unscheduled_run(child):
-                    return Response(
-                        {"detail": "Hosted harness scheduler is unavailable"},
-                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    )
-                child.refresh_from_db()
-                if (
-                    child.state == HostedHarnessJob.State.FAILED
-                    and (child.failure or {}).get("code") == "scheduler_unavailable"
-                ):
-                    return Response(
-                        {"detail": "Hosted harness scheduler is unavailable"},
-                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    )
-            else:
+            except Exception as exc:
+                logger.exception(
+                    "selected harness Run dispatch failed environment=%s job=%s",
+                    environment.id,
+                    child.id,
+                )
+                outcome = classify_dispatch_error(exc)
+                if outcome == RunSubmitOutcomeCode.RUN_NOT_CREATED:
+                    if created:
+                        if delete_unstarted_run(child):
+                            return Response(
+                                {
+                                    "code": RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
+                                    "detail": RUN_NOT_CREATED_DETAIL,
+                                },
+                                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            )
+                    else:
+                        if fail_unscheduled_run(child):
+                            return Response(
+                                {
+                                    "code": RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
+                                    "detail": RUN_NOT_CREATED_DETAIL,
+                                },
+                                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            )
+                        child.refresh_from_db()
+                        if (
+                            child.state == HostedHarnessJob.State.FAILED
+                            and (child.failure or {}).get("code")
+                            == "scheduler_unavailable"
+                        ):
+                            return Response(
+                                {
+                                    "code": RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
+                                    "detail": RUN_NOT_CREATED_DETAIL,
+                                },
+                                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            )
                 return Response(
-                    {"detail": "Hosted harness scheduler is unavailable"},
-                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    {
+                        "code": RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value,
+                        "idempotency_key": idempotency_key,
+                    },
+                    status=status.HTTP_202_ACCEPTED,
                 )
 
         manifest = list(
