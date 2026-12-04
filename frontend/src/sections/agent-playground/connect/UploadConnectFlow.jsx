@@ -47,6 +47,8 @@ const defaultName = (picked, folder) => folder?.name || picked?.name || "";
  */
 export default function UploadConnectFlow({
   onComplete,
+  onConnected,
+  onBusyChange,
   draftKey,
   prefillProjectId: prefillProjectIdProp = null,
   prefillProjectName: prefillProjectNameProp = null,
@@ -89,6 +91,10 @@ export default function UploadConnectFlow({
   const startScan = useStartScan();
   const scan = useAgentScan(scanId);
   const connect = useConnectAgent();
+  useEffect(() => {
+    onBusyChange?.(connect.isPending);
+    return () => onBusyChange?.(false);
+  }, [connect.isPending, onBusyChange]);
   const connecting = useRef(false);
   const check = useConnectPreflight();
 
@@ -216,14 +222,15 @@ export default function UploadConnectFlow({
       },
       {
         onSuccess: (data) => {
-          clearConnectDraft(UPLOAD_SOURCE);
+          clearConnectDraft(UPLOAD_SOURCE, draftKey);
           enqueueSnackbar(
             data.exists
               ? "This agent is already connected"
               : `${name.trim()} connected; we're reading it now`,
             { variant: data.exists ? "info" : "success" },
           );
-          navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
+          if (onConnected) onConnected(data.agent_id);
+          else navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
         },
         onError: (e) => {
           const conflict = parseProjectLinkConflict(e);
@@ -464,6 +471,8 @@ export default function UploadConnectFlow({
 
 UploadConnectFlow.propTypes = {
   onComplete: PropTypes.func,
+  onConnected: PropTypes.func,
+  onBusyChange: PropTypes.func,
   draftKey: PropTypes.string,
   prefillProjectId: PropTypes.string,
   prefillProjectName: PropTypes.string,
