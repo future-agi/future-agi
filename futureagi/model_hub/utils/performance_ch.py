@@ -1,8 +1,141 @@
+import re
+
 from model_hub.models.metric import Metric
 from model_hub.utils.constant import journey_operator_map
 from tfc.utils.clickhouse import ClickHouseClientSingleton
 from tfc.utils.functions import add_one_day_in_date
 from tfc.utils.types import Environments
+
+# Metric ids are UUIDs; performance metric filters carry one in ``key_id``.
+_METRIC_ID_PATTERN = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
+
+
+class PerformanceFilterError(ValueError):
+    """A request filter could not be turned into a query and was refused."""
+
+
+def _metric_key(metric_id, suffix):
+    return f"metric_{metric_id}_{suffix}"
+
+
+def _scalar_list(values):
+    """Return filter values as a list of scalars, which bind as an array."""
+    if not isinstance(values, list):
+        raise PerformanceFilterError("Filter values must be a list.")
+    for value in values:
+        if not isinstance(value, (str, int, float)):
+            raise PerformanceFilterError("Filter values must be strings or numbers.")
+    return list(values)
+
+
+def _numeric_operand(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError) as exc:
+        raise PerformanceFilterError("Filter value must be a number.") from exc
+
+
+def _is_metric_id(value):
+    return isinstance(value, str) and bool(_METRIC_ID_PATTERN.fullmatch(value))
+
+
+def _eval_value(key_param):
+    """``EvalResults`` value for the key held in parameter ``key_param``."""
+    key = f"%({key_param})s"
+    return f"arrayElement(EvalResults.Value, indexOf(EvalResults.Key, {key}))"
+
+
+def _filter_clause(index, filter_spec, metric_id, params):
+    """Build one filter clause; request values are passed as parameters.
+
+    Parameter names come from the filter position only. The operator comes
+    from the fixed ``journey_operator_map``.
+    """
+    filter_type = filter_spec["type"]
+    filter_data_type = filter_spec["datatype"]
+    filter_value = filter_spec["values"]
+    filter_key_id = filter_spec["key_id"]
+    filter_operator = journey_operator_map.get(filter_spec["operator"])
+    if filter_operator is None:
+        raise PerformanceFilterError("Filter operator is not supported.")
+
+    key_param = f"filter_{index}_key"
+    value_param = f"filter_{index}_value"
+
+    if filter_type == "property":
+        params[key_param] = filter_spec["key"]
+        key_value = _eval_value(key_param)
+        if filter_data_type == "string":
+            params[value_param] = _scalar_list(filter_value)
+            return (
+                "arrayElement(Features.Value, indexOf(Features.Key, 'conversation_id'))"
+                " IN (SELECT DISTINCT arrayElement(Features.Value,"
+                " indexOf(Features.Key, 'conversation_id')) AS conv_id FROM events"
+                f" WHERE hasAll(splitByString(';',{key_value}),%({value_param})s)"
+                " AND NOT has(Features.Key, 'node_id') AND deleted = 0)"
+            )
+        params[value_param] = _numeric_operand(filter_value[0])
+        return f"toFloat32({key_value}) {filter_operator} %({value_param})s"
+
+    if filter_type == "performanceMetric":
+        if filter_value[0] == "":
+            return ""
+        if not _is_metric_id(filter_key_id):
+            raise PerformanceFilterError(
+                "Performance metric filter key_id must be a metric id."
+            )
+        metric_score = _numeric_operand(filter_value[0]) / 10
+        # Callers have always seen the scaled value written back into the list.
+        filter_value[0] = str(metric_score)
+        params[key_param] = _metric_key(filter_key_id, "score")
+        params[value_param] = metric_score
+        metric_value = _eval_value(key_param)
+        return (
+            f"if(isNotNull({metric_value}) AND {metric_value} != '',"
+            f" toFloat32({metric_value}), 0) {filter_operator} %({value_param})s"
+        )
+
+    if filter_type == "performanceTag":
+        params[key_param] = _metric_key(metric_id, "tags")
+        params[value_param] = _scalar_list(filter_value)
+        tags_value = _eval_value(key_param)
+        return f"hasAll(splitByString(';',{tags_value}),%({value_param})s)"
+
+    return ""
+
+
+def _event_filter_query(
+    org_id, model_id, dataset, filters, start_date, end_date, metric_id, params
+):
+    """Return the shared ``AND (...)`` filter text and fill ``params``.
+
+    Every request-derived value is passed as a parameter.
+    """
+    params.update(
+        {
+            "model_id": str(model_id),
+            "org_id": str(org_id),
+            "version": dataset["version"],
+            "environment": Environments.convert_to_type(dataset["environment"]),
+            "start_date": start_date,
+            "filter_end_date": add_one_day_in_date(end_date),
+        }
+    )
+    prep_filters = [
+        " AIModel = %(model_id)s ",
+        " OrgID = %(org_id)s ",
+        " ModelVersion = %(version)s ",
+        " Environment = %(environment)s ",
+        " EventDateTime BETWEEN %(start_date)s AND %(filter_end_date)s ",
+        " deleted = 0 ",
+    ]
+    for index, filter_spec in enumerate(filters):
+        clause = _filter_clause(index, filter_spec, metric_id, params)
+        if clause.strip() != "":
+            prep_filters.append(clause)
+    return " AND " + "(" + " ) AND ( ".join(prep_filters) + ")"
 
 
 def calculate_performance(
@@ -211,71 +344,27 @@ def calculate_performance_details(
     limit=10,
     unpaginated=False,
 ):
-    version = dataset["version"]
-    environment = Environments.convert_to_type(dataset["environment"])
     metric_id = dataset["metric_id"]
 
-    prep_filters = [
-        f" AIModel = '{model_id}' ",
-        f" OrgID = '{org_id}' ",
-        f" ModelVersion = '{version}' ",
-        f" Environment = {environment} ",
-        f" EventDateTime BETWEEN '{start_date}' AND '{add_one_day_in_date(end_date)}' ",
-        " deleted = 0 ",
-    ]
-
-    for _filter_index, filter in enumerate(filters):
-        filter_type = filter["type"]
-        filter_data_type = filter["datatype"]
-        filter_key = filter["key"]
-        filter_value = filter["values"]
-        filter_operator = journey_operator_map[filter["operator"]]
-        filter_key_id = filter["key_id"]
-
-        query = ""
-        if filter_type == "property":
-            if filter_data_type == "string":
-                query = f"hasAll(splitByString(';',arrayElement(EvalResults.Value, indexOf(EvalResults.Key, '{filter_key}'))),{filter_value})"
-                query = (
-                    f"arrayElement(Features.Value, indexOf(Features.Key, 'conversation_id')) \
-                IN (SELECT DISTINCT arrayElement(Features.Value, indexOf(Features.Key, 'conversation_id')) \
-                AS conv_id FROM events WHERE hasAll(splitByString(';',arrayElement(EvalResults.Value, \
-                indexOf(EvalResults.Key, '{filter_key}'))),{filter_value}) \
-                AND NOT has(Features.Key, 'node_id') AND deleted = 0)"
-                )
-            else:
-                query = f"toFloat32(arrayElement(EvalResults.Value, indexOf(EvalResults.Key, '{filter_key}'))) {filter_operator} {filter_value[0]}"
-
-        elif filter_type == "performanceMetric":
-            if filter_value[0] == "":
-                continue
-            filter_value[0] = str(float(filter_value[0]) / 10)
-            metric_value = f"arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'metric_{filter_key_id}_score'))"
-            query = f"if(isNotNull({metric_value}) AND {metric_value} != '', toFloat32({metric_value}), 0) {filter_operator} {filter_value[0]}"
-        elif filter_type == "performanceTag":
-            query = f"hasAll(splitByString(';',arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'metric_{metric_id}_tags'))),{filter_value})"
-
-        if query.strip() != "":
-            prep_filters.append(query)
-
-    # if len(tags) > 0:
-    #     prep_filters.append(
-    #         f" hasAll(splitByString(';', EvalResults.Value[indexOf(EvalResults.Key, 'metric_{metric.id}_tags')]), {tags}) "
-    #     )
-
-    # additional_select = []
-
-    if len(prep_filters):
-        filter_query = " AND " + "(" + " ) AND ( ".join(prep_filters) + ")"
-    else:
-        filter_query = ""
+    params = {}
+    filter_query = _event_filter_query(
+        org_id, model_id, dataset, filters, start_date, end_date, metric_id, params
+    )
+    params.update(
+        {
+            "end_date": end_date,
+            "metric_score_key": _metric_key(metric_id, "score"),
+            "metric_explanation_key": _metric_key(metric_id, "explanation"),
+            "metric_tags_key": _metric_key(metric_id, "tags"),
+        }
+    )
 
     limit_query = ""
     offset_query = ""
 
     if unpaginated is False:
-        limit_query = f"LIMIT {limit + 1}"
-        offset_query = f"OFFSET {offset or 0}"
+        limit_query = f"LIMIT {int(limit) + 1}"
+        offset_query = f"OFFSET {int(offset or 0)}"
 
     metric_type_filter = " AND  has(Features.Key, 'node_id') "
 
@@ -302,18 +391,18 @@ def calculate_performance_details(
     # if metric == "accuracy":
     final_query = f"""
             WITH
-                arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'metric_{metric_id}_score')) AS raw_metric_score
+                arrayElement(EvalResults.Value, indexOf(EvalResults.Key, %(metric_score_key)s)) AS raw_metric_score
             SELECT
                 UUID,
                 EventDateTime,
                 if(isNotNull(raw_metric_score) AND raw_metric_score != '', toFloat32(raw_metric_score), 0) AS metric_score,
-                arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'metric_{metric_id}_explanation')) AS metric_explanation,
+                arrayElement(EvalResults.Value, indexOf(EvalResults.Key, %(metric_explanation_key)s)) AS metric_explanation,
                 arrayElement(Features.Value, indexOf(Features.Key, 'node_id')) AS input_node_id,
                 arrayElement(PredictionLabel.Value, indexOf(PredictionLabel.Key, 'node_id')) AS output_node_id,
-                arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'metric_{metric_id}_tags')) AS metric_tags,
+                arrayElement(EvalResults.Value, indexOf(EvalResults.Key, %(metric_tags_key)s)) AS metric_tags,
                 arrayElement(Features.Value, indexOf(Features.Key, 'conversation_id')) AS conversation_id
             FROM events
-            WHERE EventDateTime BETWEEN '{start_date}' AND '{end_date}'
+            WHERE EventDateTime BETWEEN %(start_date)s AND %(end_date)s
                 {filter_query}
                 {metric_type_filter}
                 AND deleted=0
@@ -323,7 +412,7 @@ def calculate_performance_details(
         """
 
     clickhouse_client = ClickHouseClientSingleton()  # Your ClickHouse client class
-    results = clickhouse_client.execute_read(final_query)
+    results = clickhouse_client.execute_read(final_query, params)
     return results
 
 
@@ -409,79 +498,41 @@ def get_conversion_function(val_type):
 def get_performance_details_query(
     org_id, model_id, dataset, filters, agg_by, start_date, end_date
 ):
-    version = dataset["version"]
-    environment = Environments.convert_to_type(dataset["environment"])
     metricId = dataset["metric_id"]
 
-    prep_filters = [
-        f" AIModel = '{model_id}' ",
-        f" OrgID = '{org_id}' ",
-        f" ModelVersion = '{version}' ",
-        f" Environment = {environment} ",
-        f" EventDateTime BETWEEN '{start_date}' AND '{add_one_day_in_date(end_date)}' ",
-        " deleted = 0 ",
-    ]
-
-    for _filter_index, filter in enumerate(filters):
-        filter_type = filter["type"]
-        filter_data_type = filter["datatype"]
-        filter_key = filter["key"]
-        filter_value = filter["values"]
-        filter_operator = journey_operator_map[filter["operator"]]
-        filter_key_id = filter["key_id"]
-
-        query = ""
-        if filter_type == "property":
-            if filter_data_type == "string":
-                query = f"hasAll(splitByString(';',arrayElement(EvalResults.Value, indexOf(EvalResults.Key, '{filter_key}'))),{filter_value})"
-                query = (
-                    f"arrayElement(Features.Value, indexOf(Features.Key, 'conversation_id')) \
-                IN (SELECT DISTINCT arrayElement(Features.Value, indexOf(Features.Key, 'conversation_id')) \
-                AS conv_id FROM events WHERE hasAll(splitByString(';',arrayElement(EvalResults.Value, \
-                indexOf(EvalResults.Key, '{filter_key}'))),{filter_value}) \
-                AND NOT has(Features.Key, 'node_id') AND deleted = 0)"
-                )
-            else:
-                query = f"toFloat32(arrayElement(EvalResults.Value, indexOf(EvalResults.Key, '{filter_key}'))) {filter_operator} {filter_value[0]}"
-
-        elif filter_type == "performanceMetric":
-            if filter_value[0] == "":
-                continue
-            filter_value[0] = str(float(filter_value[0]) / 10)
-            metric_value = f"arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'metric_{filter_key_id}_score'))"
-            query = f"if(isNotNull({metric_value}) AND {metric_value} != '', toFloat32({metric_value}), 0) {filter_operator} {filter_value[0]}"
-        elif filter_type == "performanceTag":
-            query = f"hasAll(splitByString(';',arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'metric_{metricId}_tags'))),{filter_value})"
-
-        if query.strip() != "":
-            prep_filters.append(query)
-
-    if len(prep_filters):
-        filter_query = " AND " + "(" + " ) AND ( ".join(prep_filters) + ")"
-    else:
-        filter_query = ""
+    params = {}
+    filter_query = _event_filter_query(
+        org_id, model_id, dataset, filters, start_date, end_date, metricId, params
+    )
+    params.update(
+        {
+            "end_date": end_date,
+            "agg_by": agg_by,
+            "metric_score_key": _metric_key(metricId, "score"),
+        }
+    )
 
     final_query = f"""
         WITH
-            toDateTime('{start_date}') AS start_date,
-            toDateTime('{end_date}') AS end_date,
+            toDateTime(%(start_date)s) AS start_date,
+            toDateTime(%(end_date)s) AS end_date,
             CASE
-                WHEN '{agg_by}' = 'hourly' THEN toStartOfHour(start_date)
-                WHEN '{agg_by}' = 'daily' THEN toDate(start_date)
-                WHEN '{agg_by}' = 'weekly' THEN toStartOfWeek(toDate(start_date))
-                WHEN '{agg_by}' = 'monthly' THEN toStartOfMonth(start_date)
+                WHEN %(agg_by)s = 'hourly' THEN toStartOfHour(start_date)
+                WHEN %(agg_by)s = 'daily' THEN toDate(start_date)
+                WHEN %(agg_by)s = 'weekly' THEN toStartOfWeek(toDate(start_date))
+                WHEN %(agg_by)s = 'monthly' THEN toStartOfMonth(start_date)
             END AS interval_start,
             CASE
-                WHEN '{agg_by}' = 'hourly' THEN toStartOfHour(end_date)
-                WHEN '{agg_by}' = 'daily' THEN toDate(end_date)
-                WHEN '{agg_by}' = 'weekly' THEN toLastDayOfWeek(toDate(end_date))
-                WHEN '{agg_by}' = 'monthly' THEN toStartOfMonth(end_date)
+                WHEN %(agg_by)s = 'hourly' THEN toStartOfHour(end_date)
+                WHEN %(agg_by)s = 'daily' THEN toDate(end_date)
+                WHEN %(agg_by)s = 'weekly' THEN toLastDayOfWeek(toDate(end_date))
+                WHEN %(agg_by)s = 'monthly' THEN toStartOfMonth(end_date)
             END AS interval_end,
             CASE
-                WHEN '{agg_by}' = 'hourly' THEN 'hour'
-                WHEN '{agg_by}' = 'daily' THEN 'day'
-                WHEN '{agg_by}' = 'weekly' THEN 'week'
-                WHEN '{agg_by}' = 'monthly' THEN 'month'
+                WHEN %(agg_by)s = 'hourly' THEN 'hour'
+                WHEN %(agg_by)s = 'daily' THEN 'day'
+                WHEN %(agg_by)s = 'weekly' THEN 'week'
+                WHEN %(agg_by)s = 'monthly' THEN 'month'
             END AS interval_type
 
         SELECT
@@ -509,15 +560,15 @@ def get_performance_details_query(
                 SELECT
                     UUID,
                     CASE
-                        WHEN '{agg_by}' = 'hourly' THEN toStartOfHour(EventDateTime)
-                        WHEN '{agg_by}' = 'daily' THEN toDate(EventDate)
-                        WHEN '{agg_by}' = 'weekly' THEN toStartOfWeek(EventDate)
-                        WHEN '{agg_by}' = 'monthly' THEN toStartOfMonth(EventDate)
+                        WHEN %(agg_by)s = 'hourly' THEN toStartOfHour(EventDateTime)
+                        WHEN %(agg_by)s = 'daily' THEN toDate(EventDate)
+                        WHEN %(agg_by)s = 'weekly' THEN toStartOfWeek(EventDate)
+                        WHEN %(agg_by)s = 'monthly' THEN toStartOfMonth(EventDate)
                     END AS agg_time,
-                    arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'metric_{metricId}_score')) AS metricValue
+                    arrayElement(EvalResults.Value, indexOf(EvalResults.Key, %(metric_score_key)s)) AS metricValue
                 FROM events
-                WHERE EventDateTime BETWEEN '{start_date}' AND '{end_date}'
-                    {filter_query} AND has(EvalResults.Key, 'metric_{metricId}_score')
+                WHERE EventDateTime BETWEEN %(start_date)s AND %(end_date)s
+                    {filter_query} AND has(EvalResults.Key, %(metric_score_key)s)
             )
             GROUP BY time_interval
         ) AS event_data ON time_series.time_interval = event_data.time_interval
@@ -526,84 +577,49 @@ def get_performance_details_query(
     """
 
     clickhouse_client = ClickHouseClientSingleton()  # Your ClickHouse client class
-    results = clickhouse_client.execute_read(final_query)
+    results = clickhouse_client.execute_read(final_query, params)
     return results
 
 
 def get_all_tags_distribution(
     org_id, model_id, dataset, filters, agg_by, start_date, end_date, tag_type
 ):
-    version = dataset["version"]
-    environment = Environments.convert_to_type(dataset["environment"])
     metric_id = dataset.get("metric_id", "")
+    tag_prefix = "'POSITIVE'" if tag_type == "good" else "'NEGATIVE'"
 
-    prep_filters = [
-        f" AIModel = '{model_id}' ",
-        f" OrgID = '{org_id}' ",
-        f" ModelVersion = '{version}' ",
-        f" Environment = {environment} ",
-        f" EventDateTime BETWEEN '{start_date}' AND '{add_one_day_in_date(end_date)}' ",
-        " deleted = 0 ",
-    ]
-
-    for _filter_index, filter in enumerate(filters):
-        filter_type = filter["type"]
-        filter_data_type = filter["datatype"]
-        filter_key = filter["key"]
-        filter_value = filter["values"]
-        filter_operator = journey_operator_map[filter["operator"]]
-        filter_key_id = filter["key_id"]
-
-        if filter_type == "property":
-            if filter_data_type == "string":
-                query = f"hasAll(splitByString(';',arrayElement(EvalResults.Value, indexOf(EvalResults.Key, '{filter_key}'))),{filter_value})"
-                query = (
-                    f"arrayElement(Features.Value, indexOf(Features.Key, 'conversation_id')) \
-                IN (SELECT DISTINCT arrayElement(Features.Value, indexOf(Features.Key, 'conversation_id')) \
-                AS conv_id FROM events WHERE hasAll(splitByString(';',arrayElement(EvalResults.Value, \
-                indexOf(EvalResults.Key, '{filter_key}'))),{filter_value}) \
-                AND NOT has(Features.Key, 'node_id') AND deleted = 0)"
-                )
-            else:
-                query = f"toFloat32(arrayElement(EvalResults.Value, indexOf(EvalResults.Key, '{filter_key}'))) {filter_operator} {filter_value[0]}"
-
-        elif filter_type == "performanceMetric":
-            if filter_value[0] == "":
-                continue
-            filter_value[0] = str(float(filter_value[0]) / 10)
-            metric_value = f"arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'metric_{filter_key_id}_score'))"
-            query = f"if(isNotNull({metric_value}) AND {metric_value} != '', toFloat32({metric_value}), 0) {filter_operator} {filter_value[0]}"
-        elif filter_type == "performanceTag":
-            query = f"hasAll(splitByString(';',arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'metric_{metric_id}_tags'))),{filter_value})"
-
-        prep_filters.append(query)
-
-    if len(prep_filters):
-        filter_query = " AND " + "(" + " ) AND ( ".join(prep_filters) + ")"
-    else:
-        filter_query = ""
+    params = {}
+    filter_query = _event_filter_query(
+        org_id, model_id, dataset, filters, start_date, end_date, metric_id, params
+    )
+    params.update(
+        {
+            "end_date": end_date,
+            "agg_by": agg_by,
+            "metric_tags_key": _metric_key(metric_id, "tags"),
+        }
+    )
 
     final_query = f"""
         WITH
-            toDateTime('{start_date}') AS start_date,
-            toDateTime('{end_date}') AS end_date,
+            toDateTime(%(start_date)s) AS start_date,
+            toDateTime(%(end_date)s) AS end_date,
             CASE
-                WHEN '{agg_by}' = 'hourly' THEN toStartOfHour(start_date)
-                WHEN '{agg_by}' = 'daily' THEN toDate(start_date)
-                WHEN '{agg_by}' = 'weekly' THEN toStartOfWeek(toDate(start_date))
-                WHEN '{agg_by}' = 'monthly' THEN toStartOfMonth(start_date)
+                WHEN %(agg_by)s = 'hourly' THEN toStartOfHour(start_date)
+                WHEN %(agg_by)s = 'daily' THEN toDate(start_date)
+                WHEN %(agg_by)s = 'weekly' THEN toStartOfWeek(toDate(start_date))
+                WHEN %(agg_by)s = 'monthly' THEN toStartOfMonth(start_date)
             END AS interval_start,
             CASE
-                WHEN '{agg_by}' = 'hourly' THEN toStartOfHour(end_date)
-                WHEN '{agg_by}' = 'daily' THEN toDate(end_date)
-                WHEN '{agg_by}' = 'weekly' THEN toLastDayOfWeek(toDate(end_date))
-                WHEN '{agg_by}' = 'monthly' THEN toStartOfMonth(end_date)
+                WHEN %(agg_by)s = 'hourly' THEN toStartOfHour(end_date)
+                WHEN %(agg_by)s = 'daily' THEN toDate(end_date)
+                WHEN %(agg_by)s = 'weekly' THEN toLastDayOfWeek(toDate(end_date))
+                WHEN %(agg_by)s = 'monthly' THEN toStartOfMonth(end_date)
             END AS interval_end,
             CASE
-                WHEN '{agg_by}' = 'hourly' THEN 'hour'
-                WHEN '{agg_by}' = 'daily' THEN 'day'
-                WHEN '{agg_by}' = 'weekly' THEN 'week'
-                WHEN '{agg_by}' = 'monthly' THEN 'month'
+                WHEN %(agg_by)s = 'hourly' THEN 'hour'
+                WHEN %(agg_by)s = 'daily' THEN 'day'
+                WHEN %(agg_by)s = 'weekly' THEN 'week'
+                WHEN %(agg_by)s = 'monthly' THEN 'month'
             END AS interval_type
 
         SELECT
@@ -631,18 +647,18 @@ def get_all_tags_distribution(
                 SELECT
                     UUID,
                     CASE
-                        WHEN '{agg_by}' = 'hourly' THEN toStartOfHour(EventDateTime)
-                        WHEN '{agg_by}' = 'daily' THEN toDate(EventDate)
-                        WHEN '{agg_by}' = 'weekly' THEN toStartOfWeek(EventDate)
-                        WHEN '{agg_by}' = 'monthly' THEN toStartOfMonth(EventDate)
+                        WHEN %(agg_by)s = 'hourly' THEN toStartOfHour(EventDateTime)
+                        WHEN %(agg_by)s = 'daily' THEN toDate(EventDate)
+                        WHEN %(agg_by)s = 'weekly' THEN toStartOfWeek(EventDate)
+                        WHEN %(agg_by)s = 'monthly' THEN toStartOfMonth(EventDate)
                     END AS agg_time,
                     arrayMap(
-                        x -> length(arrayFilter(x -> startsWith(x, {"'POSITIVE'" if tag_type == "good" else "'NEGATIVE'"}), splitByString(';', arrayElement(EvalResults.Value, indexOf(EvalResults.Key, toString(x))) ))),
-                        ['metric_{metric_id}_tags']
+                        x -> length(arrayFilter(x -> startsWith(x, {tag_prefix}), splitByString(';', arrayElement(EvalResults.Value, indexOf(EvalResults.Key, toString(x))) ))),
+                        [%(metric_tags_key)s]
                     ) AS metricValue
                 FROM events
-                WHERE EventDateTime BETWEEN '{start_date}' AND '{end_date}'
-                    {filter_query} AND has(EvalResults.Key, 'metric_{metric_id}_tags')
+                WHERE EventDateTime BETWEEN %(start_date)s AND %(end_date)s
+                    {filter_query} AND has(EvalResults.Key, %(metric_tags_key)s)
             )
             GROUP BY time_interval
         ) AS event_data ON time_series.time_interval = event_data.time_interval
@@ -650,62 +666,21 @@ def get_all_tags_distribution(
     """
 
     clickhouse_client = ClickHouseClientSingleton()  # Your ClickHouse client class
-    results = clickhouse_client.execute_read(final_query)
+    results = clickhouse_client.execute_read(final_query, params)
     return results
 
 
 def get_top_tags_distribution(
     org_id, model_id, dataset, filters, start_date, end_date, tag_type
 ):
-    version = dataset["version"]
-    environment = Environments.convert_to_type(dataset["environment"])
     metric_id = dataset.get("metric_id", "")
+    tag_prefix = "'POSITIVE'" if tag_type == "good" else "'NEGATIVE'"
 
-    prep_filters = [
-        f" AIModel = '{model_id}' ",
-        f" OrgID = '{org_id}' ",
-        f" ModelVersion = '{version}' ",
-        f" Environment = {environment} ",
-        f" EventDateTime BETWEEN '{start_date}' AND '{add_one_day_in_date(end_date)}' ",
-        " deleted = 0 ",
-    ]
-
-    for _filter_index, filter in enumerate(filters):
-        filter_type = filter["type"]
-        filter_data_type = filter["datatype"]
-        filter_key = filter["key"]
-        filter_value = filter["values"]
-        filter_operator = journey_operator_map[filter["operator"]]
-        filter_key_id = filter["key_id"]
-
-        if filter_type == "property":
-            if filter_data_type == "string":
-                query = f"hasAll(splitByString(';',arrayElement(EvalResults.Value, indexOf(EvalResults.Key, '{filter_key}'))),{filter_value})"
-                query = (
-                    f"arrayElement(Features.Value, indexOf(Features.Key, 'conversation_id')) \
-                IN (SELECT DISTINCT arrayElement(Features.Value, indexOf(Features.Key, 'conversation_id')) \
-                AS conv_id FROM events WHERE hasAll(splitByString(';',arrayElement(EvalResults.Value, \
-                indexOf(EvalResults.Key, '{filter_key}'))),{filter_value}) \
-                AND NOT has(Features.Key, 'node_id') AND deleted = 0)"
-                )
-            else:
-                query = f"toFloat32(arrayElement(EvalResults.Value, indexOf(EvalResults.Key, '{filter_key}'))) {filter_operator} {filter_value[0]}"
-
-        elif filter_type == "performanceMetric":
-            if filter_value[0] == "":
-                continue
-            filter_value[0] = str(float(filter_value[0]) / 10)
-            metric_value = f"arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'metric_{filter_key_id}_score'))"
-            query = f"if(isNotNull({metric_value}) AND {metric_value} != '', toFloat32({metric_value}), 0) {filter_operator} {filter_value[0]}"
-        elif filter_type == "performanceTag":
-            query = f"hasAll(splitByString(';',arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'metric_{metric_id}_tags'))),{filter_value})"
-
-        prep_filters.append(query)
-
-    if len(prep_filters):
-        filter_query = " AND " + "(" + " ) AND ( ".join(prep_filters) + ")"
-    else:
-        filter_query = ""
+    params = {}
+    filter_query = _event_filter_query(
+        org_id, model_id, dataset, filters, start_date, end_date, metric_id, params
+    )
+    params["metric_tags_key"] = _metric_key(metric_id, "tags")
 
     final_query = f"""
         SELECT
@@ -718,13 +693,13 @@ def get_top_tags_distribution(
                     arrayFlatten(
                         arrayMap(
                             x -> splitByString(';', arrayElement(EvalResults.Value, indexOf(EvalResults.Key, toString(x)))),
-                            ['metric_{metric_id}_tags']
+                            [%(metric_tags_key)s]
                         )
                     )
                 ) AS tag
             FROM events
-            WHERE startsWith(tag, {"'POSITIVE'" if tag_type == "good" else "'NEGATIVE'"})
-            {filter_query} AND has(EvalResults.Key, 'metric_{metric_id}_tags')
+            WHERE startsWith(tag, {tag_prefix})
+            {filter_query} AND has(EvalResults.Key, %(metric_tags_key)s)
         )
         GROUP BY tag
         ORDER BY tag_count DESC
@@ -732,5 +707,5 @@ def get_top_tags_distribution(
     """
 
     clickhouse_client = ClickHouseClientSingleton()  # Your ClickHouse client class
-    results = clickhouse_client.execute_read(final_query)
+    results = clickhouse_client.execute_read(final_query, params)
     return results
