@@ -21,17 +21,12 @@ import {
 
 const EMPTY_LIST = Object.freeze([]);
 
-export const FINISHED_ONLY_EXCLUDED_SERVER_STATUSES = Object.freeze([
-  LIVE_TRIAL_STATE.QUEUED,
-  "in_progress",
-  "cancelled",
-  "error",
-]);
+export const RUN_TRIAL_SCOPE = Object.freeze({
+  FINISHED: "finished",
+});
 
-const EXCLUDED_SERVER_STATUS_SET = new Set(
-  FINISHED_ONLY_EXCLUDED_SERVER_STATUSES,
-);
-
+// Strictly non-finished lifecycle states (never "error", since finished
+// non-agent unscorable receipts carry state="done" with backend outcome="error").
 const NON_FINISHED_CALL_STATUSES = new Set([
   LIVE_TRIAL_STATE.QUEUED,
   "in_progress",
@@ -40,7 +35,6 @@ const NON_FINISHED_CALL_STATUSES = new Set([
   LIVE_TRIAL_STATE.INTERRUPTED,
   LIVE_TRIAL_STATE.NOT_STARTED,
   "cancelled",
-  "error",
   "not_run",
 ]);
 
@@ -195,7 +189,6 @@ const NON_FINISHED_STATUS_COUNT_KEYS = new Set([
   LIVE_TRIAL_STATE.INTERRUPTED,
   LIVE_TRIAL_STATE.NOT_STARTED,
   "cancelled",
-  "error",
   "not_run",
 ]);
 
@@ -207,54 +200,26 @@ export function buildFinishedOnlyServerFilters(
   serverFilters = {},
   finishedCallExecutionIds = null,
 ) {
-  const existingStatusNot = Array.isArray(serverFilters.status_not)
-    ? serverFilters.status_not
+  const existingScope = Array.isArray(serverFilters.trial_scope)
+    ? serverFilters.trial_scope
     : [];
-  const mergedStatusNot = [
-    ...new Set([
-      ...existingStatusNot,
-      ...FINISHED_ONLY_EXCLUDED_SERVER_STATUSES,
-    ]),
-  ];
-
-  const existingStatus = Array.isArray(serverFilters.status)
-    ? serverFilters.status
-    : null;
-  const filteredStatus = existingStatus
-    ? existingStatus.filter(
-        (value) => !EXCLUDED_SERVER_STATUS_SET.has(String(value).toLowerCase()),
-      )
-    : null;
-  if (
-    existingStatus &&
-    existingStatus.length > 0 &&
-    filteredStatus.length === 0
-  ) {
-    return {
-      filters: serverFilters,
-      empty: true,
-      serverStatusFiltered: true,
-    };
-  }
-
   const nextFilters = {
     ...serverFilters,
-    status_not: mergedStatusNot,
-    ...(filteredStatus ? { status: filteredStatus } : {}),
+    trial_scope: [...new Set([...existingScope, RUN_TRIAL_SCOPE.FINISHED])],
   };
 
   if (!Array.isArray(finishedCallExecutionIds)) {
     return {
       filters: nextFilters,
       empty: false,
-      serverStatusFiltered: true,
+      serverFinishedFiltered: true,
     };
   }
   if (finishedCallExecutionIds.length === 0) {
     return {
       filters: nextFilters,
       empty: true,
-      serverStatusFiltered: true,
+      serverFinishedFiltered: true,
     };
   }
   const finishedIdSet = new Set(finishedCallExecutionIds);
@@ -268,7 +233,7 @@ export function buildFinishedOnlyServerFilters(
     return {
       filters: nextFilters,
       empty: true,
-      serverStatusFiltered: true,
+      serverFinishedFiltered: true,
     };
   }
   return {
@@ -277,7 +242,7 @@ export function buildFinishedOnlyServerFilters(
       call_execution_id: scopedIds,
     },
     empty: false,
-    serverStatusFiltered: true,
+    serverFinishedFiltered: true,
   };
 }
 
@@ -294,7 +259,7 @@ export function projectFinishedOnlyRunCalls({
   totalPages = 1,
   pageSize = 50,
   trials = EMPTY_LIST,
-  serverStatusFiltered = false,
+  serverFinishedFiltered = false,
 } = {}) {
   const safeTasks = Array.isArray(tasks) ? tasks : EMPTY_LIST;
   const finishedTasks = filterStoppedRunResultCalls(safeTasks, trials);
@@ -351,13 +316,13 @@ export function projectFinishedOnlyRunCalls({
     }
   }
 
-  let serverIgnoredStatusFilter = false;
+  let serverIgnoredFinishedFilter = false;
   for (const droppedTask of droppedTasks) {
     const droppedStatus = String(
       droppedTask?.status ?? droppedTask?.state ?? "",
     ).toLowerCase();
-    if (EXCLUDED_SERVER_STATUS_SET.has(droppedStatus)) {
-      serverIgnoredStatusFilter = true;
+    if (NON_FINISHED_CALL_STATUSES.has(droppedStatus)) {
+      serverIgnoredFinishedFilter = true;
     }
     if (!droppedStatus || NON_FINISHED_STATUS_COUNT_KEYS.has(droppedStatus)) {
       continue;
@@ -386,9 +351,9 @@ export function projectFinishedOnlyRunCalls({
   let filteredCount = baseCount;
   let filteredTotalPages = baseTotalPages;
 
-  if (!serverStatusFiltered || excludedFromPage > 0) {
+  if (!serverFinishedFiltered || excludedFromPage > 0) {
     const totalExcluded =
-      !serverStatusFiltered || serverIgnoredStatusFilter
+      !serverFinishedFiltered || serverIgnoredFinishedFilter
         ? Math.max(excludedFromPage, nonFinishedBucketSum)
         : excludedFromPage;
     filteredCount =

@@ -371,7 +371,7 @@ describe("RunDetail real useLiveRun resume & rerun cache invalidation", () => {
       EXECUTION_ID,
       expect.objectContaining({
         filters: expect.objectContaining({
-          status_not: ["queued", "in_progress", "cancelled", "error"],
+          trial_scope: ["finished"],
           call_execution_id: ["c-done"],
         }),
       }),

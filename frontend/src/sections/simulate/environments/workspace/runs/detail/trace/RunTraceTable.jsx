@@ -152,7 +152,9 @@ export default function RunTraceTable({
       return null;
     }
     const { finishedTrials } = partitionTerminalRunTrials(liveTrials);
-    if (finishedTrials.length === 0) return [];
+    if (finishedTrials.length === 0) {
+      return finishedCount != null && finishedCount > 0 ? null : [];
+    }
     const callIds = finishedTrials
       .map((trial) => trial.call_execution_id)
       .filter(Boolean);
@@ -180,7 +182,7 @@ export default function RunTraceTable({
   const {
     filters: effectiveServerFilters,
     empty: emptyFinishedScope,
-    serverStatusFiltered,
+    serverFinishedFiltered,
   } = useMemo(
     () =>
       finishedOnly
@@ -188,7 +190,7 @@ export default function RunTraceTable({
         : {
             filters: serverFilters,
             empty: false,
-            serverStatusFiltered: false,
+            serverFinishedFiltered: false,
           },
     [finishedOnly, serverFilters, finishedCallIds],
   );
@@ -296,7 +298,7 @@ export default function RunTraceTable({
       totalPages: rawTotalPages,
       pageSize: PAGE_SIZE,
       trials: liveTrials ?? [],
-      serverStatusFiltered,
+      serverFinishedFiltered,
     });
   }, [
     emptyFinishedScope,
@@ -307,7 +309,7 @@ export default function RunTraceTable({
     rawServerStatusCounts,
     rawTotalPages,
     liveTrials,
-    serverStatusFiltered,
+    serverFinishedFiltered,
   ]);
 
   const { tasks, groups, count, totalPages } = projected;

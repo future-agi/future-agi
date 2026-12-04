@@ -285,19 +285,20 @@ describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integra
       "failed",
       "voucher__t1",
     );
+    // Finished done/unmeasured grading-error receipt (backend outcome="error") — must be KEPT
     const unmeasuredRow = makeTask(
       "c-unmeasured",
       "Rebooking",
       "Find booking by reference or email",
-      "unmeasured",
+      "error",
       "lookup__t1",
     );
-    // Intentionally mark interrupted row as "failed" in raw calls to verify T20 client defense
+    // Unfinished interrupted infrastructure error (backend outcome="error") — must be STRIPPED
     const interruptedRow = makeTask(
       "c-interrupted",
       "Disruption vouchers",
       "Confirm baggage transfer across airlines",
-      "failed",
+      "error",
       "baggage__t1",
     );
     const notStartedRow = makeTask(
@@ -396,7 +397,7 @@ describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integra
       ],
       facets: {},
       levelLabels: {},
-      statusCounts: { passed: 1, failed: 2, inconclusive: 1, cancelled: 1 },
+      statusCounts: { passed: 1, failed: 1, error: 2, cancelled: 1 },
       totalPages: 2,
       agentType: "chat",
       runActive: false,
@@ -429,6 +430,7 @@ describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integra
       expect.objectContaining({
         keepPrevious: true,
         filters: expect.objectContaining({
+          trial_scope: ["finished"],
           call_execution_id: ["c-pass", "c-fail", "c-unmeasured"],
         }),
       }),
@@ -461,8 +463,8 @@ describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integra
       within(statusGroup).getByRole("button", { name: "Passed" }),
     ).toHaveTextContent("Passed1");
     expect(
-      within(statusGroup).getByRole("button", { name: "Inconclusive" }),
-    ).toHaveTextContent("Inconclusive1");
+      within(statusGroup).getByRole("button", { name: "Error" }),
+    ).toHaveTextContent("Error1");
     expect(
       within(statusGroup).queryByRole("button", { name: "Cancelled" }),
     ).toBeNull();
@@ -580,28 +582,50 @@ describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integra
     expect(screen.getByText("No calls match that filter")).toBeInTheDocument();
   });
 
-  it("T20: filters >100 finished trials server-side before pagination, counts, aggregates, and Select all matching", async () => {
-    const cancelledRows = Array.from({ length: 50 }, (_, index) =>
-      makeTask(
+  it("T20: filters >100 finished trials via trial_scope=finished preserving done/unmeasured error receipts while excluding interrupted errors across pages and Select all matching", async () => {
+    const interruptedErrorRows = Array.from({ length: 20 }, (_, index) => ({
+      ...makeTask(
+        `c-int-err-${index + 1}`,
+        "Interrupted infra",
+        `Interrupted error scenario ${index + 1}`,
+        "error",
+        `int-err-key-${index + 1}`,
+      ),
+      finishedReceipt: false,
+    }));
+    const cancelledRows = Array.from({ length: 30 }, (_, index) => ({
+      ...makeTask(
         `c-cancel-${index + 1}`,
         "Cancelled queue",
         `Cancelled scenario ${index + 1}`,
         "cancelled",
         `cancel-key-${index + 1}`,
       ),
-    );
-    const finishedRows = Array.from({ length: 101 }, (_, index) =>
-      makeTask(
+      finishedReceipt: false,
+    }));
+    const finishedRows = Array.from({ length: 101 }, (_, index) => ({
+      ...makeTask(
         `c-done-${index + 1}`,
         "Rebooking",
-        `Finished scenario ${index + 1}`,
-        index < 61 ? "passed" : "failed",
-        `done-key-${index + 1}`,
+        index === 100
+          ? "Finished grading-error scenario 101"
+          : `Finished scenario ${index + 1}`,
+        index === 100 ? "error" : index < 60 ? "passed" : "failed",
+        index === 100 ? "done-error-key-101" : `done-key-${index + 1}`,
       ),
-    );
-    const allServerRows = [...cancelledRows, ...finishedRows];
+      finishedReceipt: true,
+    }));
+    const unfinishedRows = [...interruptedErrorRows, ...cancelledRows];
+    const allServerRows = [...unfinishedRows, ...finishedRows];
 
     const largeStoppedTrials = [
+      ...interruptedErrorRows.map((row) => ({
+        call_execution_id: row.id,
+        scenario_key: row.sourceScenarioKey,
+        scenario_name: row.sourceScenario,
+        state: LIVE_TRIAL_STATE.INTERRUPTED,
+        verdict: null,
+      })),
       ...cancelledRows.map((row) => ({
         call_execution_id: row.id,
         scenario_key: row.sourceScenarioKey,
@@ -609,15 +633,17 @@ describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integra
         state: LIVE_TRIAL_STATE.NOT_STARTED,
         verdict: null,
       })),
-      ...finishedRows.map((row) => ({
+      ...finishedRows.map((row, index) => ({
         call_execution_id: row.id,
         scenario_key: row.sourceScenarioKey,
         scenario_name: row.sourceScenario,
         state: LIVE_TRIAL_STATE.DONE,
         verdict:
-          row.status === "passed"
-            ? LIVE_TRIAL_VERDICT.PASSED
-            : LIVE_TRIAL_VERDICT.FAILED,
+          index === 100
+            ? LIVE_TRIAL_VERDICT.UNMEASURED
+            : row.status === "passed"
+              ? LIVE_TRIAL_VERDICT.PASSED
+              : LIVE_TRIAL_VERDICT.FAILED,
       })),
     ];
 
@@ -627,11 +653,11 @@ describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integra
         counts: {
           total: 151,
           done: 101,
-          passed: 61,
+          passed: 60,
           failed: 40,
-          not_scored: 0,
-          interrupted: 0,
-          not_started: 50,
+          not_scored: 1,
+          interrupted: 20,
+          not_started: 30,
           queued: 0,
           running: 0,
           grading: 0,
@@ -649,6 +675,9 @@ describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integra
     });
 
     const applyServerFilter = (rows, filters = {}) => {
+      const finishedOnlyScope = (filters.trial_scope ?? []).includes(
+        "finished",
+      );
       const excludedStatuses = new Set(filters.status_not ?? []);
       const includedStatuses = filters.status?.length
         ? new Set(filters.status)
@@ -657,6 +686,7 @@ describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integra
         ? new Set(filters.call_execution_id)
         : null;
       return rows.filter((row) => {
+        if (finishedOnlyScope && !row.finishedReceipt) return false;
         if (excludedStatuses.has(row.status)) return false;
         if (includedStatuses && !includedStatuses.has(row.status)) return false;
         if (includedIds && !includedIds.has(row.id)) return false;
@@ -668,6 +698,10 @@ describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integra
       const page = opts.page ?? 1;
       const limit = opts.limit ?? 50;
       const matching = applyServerFilter(allServerRows, opts.filters);
+      const statusBase = applyServerFilter(allServerRows, {
+        trial_scope: opts.filters?.trial_scope,
+        call_execution_id: opts.filters?.call_execution_id,
+      });
       const start = (page - 1) * limit;
       const pageRows = matching.slice(start, start + limit);
       const passedCount = matching.filter(
@@ -677,6 +711,10 @@ describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integra
         (row) => row.status === "failed",
       ).length;
       const measuredCount = passedCount + failedCount;
+      const statusCounts = statusBase.reduce((acc, row) => {
+        acc[row.status] = (acc[row.status] || 0) + 1;
+        return acc;
+      }, {});
       return {
         tasks: pageRows,
         columns: [],
@@ -700,7 +738,7 @@ describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integra
             : [],
         facets: {},
         levelLabels: {},
-        statusCounts: { passed: 61, failed: 40, cancelled: 50 },
+        statusCounts,
         totalPages: Math.max(1, Math.ceil(matching.length / limit)),
         agentType: "chat",
         runActive: false,
@@ -752,10 +790,14 @@ describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integra
       expect.objectContaining({
         page: 1,
         filters: expect.objectContaining({
-          status_not: ["queued", "in_progress", "cancelled", "error"],
+          trial_scope: ["finished"],
         }),
       }),
     );
+    const firstQueryFilters = useRunCalls.mock.calls.find(
+      ([, opts]) => opts?.filters?.trial_scope,
+    )?.[1]?.filters;
+    expect(firstQueryFilters.status_not).toBeUndefined();
 
     const statusGroup = screen.getByRole("group", {
       name: "Filter by status",
@@ -765,10 +807,13 @@ describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integra
     ).toHaveTextContent("All101");
     expect(
       within(statusGroup).getByRole("button", { name: "Passed" }),
-    ).toHaveTextContent("Passed61");
+    ).toHaveTextContent("Passed60");
     expect(
       within(statusGroup).getByRole("button", { name: "Failed" }),
     ).toHaveTextContent("Failed40");
+    expect(
+      within(statusGroup).getByRole("button", { name: "Error" }),
+    ).toHaveTextContent("Error1");
     expect(
       within(statusGroup).queryByRole("button", { name: "Cancelled" }),
     ).toBeNull();
@@ -778,13 +823,15 @@ describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integra
     expect(screen.getAllByText("Finished scenario 1").length).toBeGreaterThan(
       0,
     );
+    expect(screen.queryByText("Interrupted error scenario 1")).toBeNull();
     expect(screen.queryByText("Cancelled scenario 1")).toBeNull();
 
+    // Page 3 reaches the 101st finished call: the done/unmeasured grading-error receipt
     fireEvent.click(screen.getByRole("button", { name: "Go to page 3" }));
     expect(screen.getByText("Showing 101–101 of 101")).toBeInTheDocument();
-    expect(screen.getAllByText("Finished scenario 101").length).toBeGreaterThan(
-      0,
-    );
+    expect(
+      screen.getAllByText("Finished grading-error scenario 101").length,
+    ).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByRole("button", { name: "Go to page 1" }));
     fireEvent.click(
@@ -810,19 +857,22 @@ describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integra
     expect(calledExecId).toBe("ex-stop-1");
     expect(calledFilters).toEqual(
       expect.objectContaining({
-        status_not: ["queued", "in_progress", "cancelled", "error"],
+        trial_scope: ["finished"],
       }),
     );
-    expect(calledExcluded).toContain("c-cancel-1");
-    expect(calledExcluded).toContain("c-cancel-50");
+    expect(calledFilters.status_not).toBeUndefined();
+    expect(calledExcluded).toContain("c-int-err-1");
+    expect(calledExcluded).toContain("c-cancel-30");
     await waitFor(() => {
       expect(onStartRun).toHaveBeenCalledTimes(1);
     });
     const [selectedScenarioKeys] = onStartRun.mock.calls[0];
     expect(selectedScenarioKeys).toHaveLength(101);
-    expect(selectedScenarioKeys).toContain("done-key-101");
-    expect(selectedScenarioKeys.some((key) => key.startsWith("cancel-"))).toBe(
-      false,
-    );
+    expect(selectedScenarioKeys).toContain("done-error-key-101");
+    expect(
+      selectedScenarioKeys.some(
+        (key) => key.startsWith("cancel-") || key.startsWith("int-err-"),
+      ),
+    ).toBe(false);
   });
 });

@@ -25,7 +25,7 @@ import {
 import { kpisQueryOptions } from "src/hooks/useKpis";
 import { LIVE_RUN_VIEW_MODE } from "../runCost.constants";
 import {
-  FINISHED_ONLY_EXCLUDED_SERVER_STATUSES,
+  RUN_TRIAL_SCOPE,
   buildFinishedOnlyServerFilters,
   deriveResultsSummary,
   filterStoppedRunResultCalls,
@@ -344,11 +344,11 @@ describe("useLiveToResultsHandoff (F17, D9, T20)", () => {
   it("T20: scopes server filters and projects RunTraceTable groups, status counts, and pagination to finished trials only", () => {
     expect(buildFinishedOnlyServerFilters({}, ["c1", "c2"])).toEqual({
       filters: {
-        status_not: [...FINISHED_ONLY_EXCLUDED_SERVER_STATUSES],
+        trial_scope: [RUN_TRIAL_SCOPE.FINISHED],
         call_execution_id: ["c1", "c2"],
       },
       empty: false,
-      serverStatusFiltered: true,
+      serverFinishedFiltered: true,
     });
     expect(
       buildFinishedOnlyServerFilters({ call_execution_id: ["c2", "c9"] }, [
@@ -357,16 +357,16 @@ describe("useLiveToResultsHandoff (F17, D9, T20)", () => {
       ]),
     ).toEqual({
       filters: {
-        status_not: [...FINISHED_ONLY_EXCLUDED_SERVER_STATUSES],
+        trial_scope: [RUN_TRIAL_SCOPE.FINISHED],
         call_execution_id: ["c2"],
       },
       empty: false,
-      serverStatusFiltered: true,
+      serverFinishedFiltered: true,
     });
     expect(buildFinishedOnlyServerFilters({}, [])).toEqual({
-      filters: { status_not: [...FINISHED_ONLY_EXCLUDED_SERVER_STATUSES] },
+      filters: { trial_scope: [RUN_TRIAL_SCOPE.FINISHED] },
       empty: true,
-      serverStatusFiltered: true,
+      serverFinishedFiltered: true,
     });
 
     const trials = [
@@ -439,31 +439,75 @@ describe("useLiveToResultsHandoff (F17, D9, T20)", () => {
     expect(projected.totalPages).toBe(1);
   });
 
-  it("T20: keeps server-side status_not filtering active above 100 finished trials without shrinking server pagination", () => {
+  it("T20: keeps authoritative trial_scope=finished filtering above 100 finished trials and preserves done/unmeasured error receipts", () => {
     const scoped = buildFinishedOnlyServerFilters(
-      { goal: ["Rebooking"], status_not: ["no_score"] },
+      { goal: ["Rebooking"] },
       null,
     );
     expect(scoped).toEqual({
       filters: {
         goal: ["Rebooking"],
-        status_not: ["no_score", ...FINISHED_ONLY_EXCLUDED_SERVER_STATUSES],
+        trial_scope: [RUN_TRIAL_SCOPE.FINISHED],
       },
       empty: false,
-      serverStatusFiltered: true,
+      serverFinishedFiltered: true,
     });
+    expect(scoped.filters.status_not).toBeUndefined();
 
-    const excludedOnly = buildFinishedOnlyServerFilters(
-      { status: ["cancelled"] },
-      null,
-    );
-    expect(excludedOnly.empty).toBe(true);
+    // Preserves finished done/unmeasured receipt whose backend outcome is "error"
+    // while excluding an unfinished interrupted trial whose backend outcome is also "error".
+    const mixedTrials = [
+      {
+        call_execution_id: "c-pass",
+        state: LIVE_TRIAL_STATE.DONE,
+        verdict: LIVE_TRIAL_VERDICT.PASSED,
+      },
+      {
+        call_execution_id: "c-done-error",
+        state: LIVE_TRIAL_STATE.DONE,
+        verdict: LIVE_TRIAL_VERDICT.UNMEASURED,
+      },
+      {
+        call_execution_id: "c-int-error",
+        state: LIVE_TRIAL_STATE.INTERRUPTED,
+        verdict: null,
+      },
+    ];
+    const mixedTasks = [
+      { id: "c-pass", status: "passed" },
+      { id: "c-done-error", status: "error" },
+      { id: "c-int-error", status: "error" },
+    ];
+    const mixedProjected = projectFinishedOnlyRunCalls({
+      tasks: mixedTasks,
+      groups: [
+        {
+          label: "Rebooking",
+          count: 3,
+          passed: 1,
+          measured: 1,
+          passRate: 100,
+          rows: mixedTasks,
+        },
+      ],
+      count: 3,
+      statusCounts: { passed: 1, error: 2 },
+      totalPages: 1,
+      pageSize: 50,
+      trials: mixedTrials,
+    });
+    expect(mixedProjected.tasks.map((task) => task.id)).toEqual([
+      "c-pass",
+      "c-done-error",
+    ]);
+    expect(mixedProjected.statusCounts).toEqual({ passed: 1, error: 1 });
+    expect(mixedProjected.count).toBe(2);
 
-    // Server already applied status_not across 50 cancelled + 101 finished calls
-    // returning count=101, totalPages=3, while statusCounts still carries cancelled=50.
+    // Server already applied trial_scope=finished across 50 unfinished + 101 finished calls
+    // (including 1 done/unmeasured error receipt), returning count=101, totalPages=3.
     const page1Tasks = Array.from({ length: 50 }, (_, index) => ({
       id: `c-done-${index + 1}`,
-      status: index % 2 === 0 ? "passed" : "failed",
+      status: index === 0 ? "error" : index % 2 === 0 ? "passed" : "failed",
     }));
     const projected = projectFinishedOnlyRunCalls({
       tasks: page1Tasks,
@@ -471,23 +515,27 @@ describe("useLiveToResultsHandoff (F17, D9, T20)", () => {
         {
           label: "Rebooking",
           count: 101,
-          passed: 61,
-          measured: 101,
+          passed: 60,
+          measured: 100,
           passRate: 60,
           rows: page1Tasks,
         },
       ],
       count: 101,
-      statusCounts: { passed: 61, failed: 40, cancelled: 50 },
+      statusCounts: { passed: 60, failed: 40, error: 1 },
       totalPages: 3,
       pageSize: 50,
       trials: [],
-      serverStatusFiltered: true,
+      serverFinishedFiltered: true,
     });
 
     expect(projected.count).toBe(101);
     expect(projected.totalPages).toBe(3);
-    expect(projected.statusCounts).toEqual({ passed: 61, failed: 40 });
+    expect(projected.statusCounts).toEqual({
+      passed: 60,
+      failed: 40,
+      error: 1,
+    });
     expect(projected.groups[0].count).toBe(101);
   });
 });
