@@ -190,9 +190,10 @@ def _normalised_proxy(proxy: str) -> str:
     A value urllib3 cannot parse is returned unchanged and classified as written;
     where the proxy is kept, requests then rejects it."""
     try:
-        return prepend_scheme_if_needed(proxy, "http")
+        normalised: str = prepend_scheme_if_needed(proxy, "http")
     except LocationValueError:
         return proxy
+    return normalised
 
 
 def _proxy_keeps_checked_address(url: str, proxies: Any) -> bool:
