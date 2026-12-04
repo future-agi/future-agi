@@ -32,7 +32,7 @@ test('SIM-E2E-066: a developer views an agent\'s scoped Epochs tab, opens New ep
     ],
     browserChecks: [
       'the Epochs tab opens /dashboard/agents/connected/<agentId>/epochs and hides the redundant Agent column',
-      'the table groups the agent\'s Epochs under their two environments, shows Limited validation and PR #143 on the ready Epoch, and never renders the other agent\'s Epoch',
+      'the table groups the agent\'s Epochs under their two environments, shows Limited validation and the Pull request link on the ready Epoch, and never renders the other agent\'s Epoch',
       'clicking New epoch on the code agent opens the drawer with no Agent combobox, displays the preset agent summary, and loads the main environment\'s launch setup',
       'clicking New epoch on the hosted Vapi agent opens the drawer with no Agent combobox, shows the runs-outside-Future-AGI explanation, and keeps Run Epoch disabled',
     ],
@@ -91,10 +91,12 @@ test('SIM-E2E-066: a developer views an agent\'s scoped Epochs tab, opens New ep
     // Strict scoping: other agent's epoch and environment never render.
     await expect(table.getByTestId(`epoch-${seed.otherEpochId}`)).toHaveCount(0);
     await expect(table.getByText(seed.otherEnvName)).toHaveCount(0);
-    // Agent column is omitted on the single-agent tab; Limited validation and PR #143 show on epochA.
+    // Agent column is omitted on the single-agent tab; Limited validation and Pull request link show on epochA.
     await expect(table.getByRole('columnheader', { name: 'Agent' })).toHaveCount(0);
     await expect(table.getByTestId(`epoch-${seed.epochAId}`)).toContainText('Limited validation');
-    await expect(table.getByTestId(`epoch-${seed.epochAId}`)).toContainText('#143');
+    await expect(
+      table.getByTestId(`epoch-${seed.epochAId}`).getByRole('link', { name: 'Pull request' }),
+    ).toHaveAttribute('href', 'https://github.com/acme/rebooking-assistant/pull/143');
   }, { timeout: UI_READY });
 
   await test.step('ui: check 3, narrow by environment and reset to All environments', async () => {
@@ -118,6 +120,7 @@ test('SIM-E2E-066: a developer views an agent\'s scoped Epochs tab, opens New ep
     await expect(drawer.getByTestId('new-epoch-preset-agent')).toContainText(seed.codeAgentName, { timeout: UI_READY });
     await expect(drawer.getByText(new RegExp(`runs in ${seed.envAName}`))).toBeVisible({ timeout: UI_READY });
     await expect(drawer.getByRole('button', { name: 'Choose cases' })).toBeVisible({ timeout: UI_READY });
+    await expect(drawer.getByRole('button', { name: 'Run Epoch', exact: true })).toBeEnabled({ timeout: UI_READY });
     await drawer.getByRole('button', { name: 'Cancel' }).click();
     await expect(drawer).toHaveCount(0);
   }, { timeout: UI_READY });

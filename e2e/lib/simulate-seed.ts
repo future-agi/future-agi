@@ -1194,6 +1194,8 @@ from simulate.models import (
     AgentFixRun,
     AgentVersion,
     HarnessAgentVersionRuntime,
+    HarnessEnvironmentVersion,
+    HarnessSuiteVersion,
     HostedHarnessAttempt,
     HostedHarnessExecution,
     HostedHarnessJob,
@@ -1228,6 +1230,38 @@ def _make_job(org, ws, run_test, name, payload, **fields):
 
 
 def _finished_run(org, ws, agent, version, env_job, run_test, suffix, tag):
+    env_ver = HarnessEnvironmentVersion.no_workspace_objects.create(
+        job=env_job,
+        organization=org,
+        workspace=ws,
+        version_number=1,
+        status="active",
+        origin="build",
+        hash=f"sha256:{uuid.uuid4().hex}{uuid.uuid4().hex}",
+        archive_object_key=f"e2e/{suffix}/{tag}-env-v1.tar.gz",
+        archive_sha256="a" * 64,
+        archive_size=128,
+        agent_version=version,
+    )
+    suite_ver = HarnessSuiteVersion.no_workspace_objects.create(
+        job=env_job,
+        organization=org,
+        workspace=ws,
+        version_number=1,
+        status="active",
+        origin="build",
+        hash=f"sha256:{uuid.uuid4().hex}{uuid.uuid4().hex}",
+        archive_object_key=f"e2e/{suffix}/{tag}-suite-v1.tar.gz",
+        archive_sha256="b" * 64,
+        archive_size=128,
+        scenario_count=4,
+        authored_against=env_ver,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=env_job.id).update(
+        environment_version=env_ver,
+        suite_version=suite_ver,
+    )
+    env_job.refresh_from_db()
     execution = TestExecution.objects.create(
         run_test=run_test,
         agent_definition=agent,
@@ -1244,14 +1278,15 @@ def _finished_run(org, ws, agent, version, env_job, run_test, suffix, tag):
         environment=env_job,
         test_execution=execution,
         agent_version=version,
+        environment_version=env_ver,
+        suite_version=suite_ver,
     )
     now = timezone.now()
     HostedHarnessJob.no_workspace_objects.filter(id=run_job.id).update(
         state=HostedHarnessJob.State.COMPLETED,
         current_stage="completed",
         current_attempt_number=1,
-        started_at=now - timedelta(minutes=10),
-        finished_at=now - timedelta(minutes=5),
+        terminal_at=now - timedelta(minutes=5),
     )
     attempt = HostedHarnessAttempt.no_workspace_objects.create(
         job=run_job,
@@ -1403,6 +1438,9 @@ def main():
         trigger=HarnessAgentVersionRuntime.Trigger.FIX,
         activate=False,
     )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=cand_v2).update(
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+    )
 
     rt_a = RunTest.objects.create(
         name=f"Flight Rebooking {suffix}", agent_definition=code_agent, organization=org, workspace=ws
@@ -1440,9 +1478,10 @@ def main():
         target_scenario_keys=keys_a[:3],
         protected_scenario_keys=[keys_a[3]],
         held_back_scenario_keys=keys_a[:2],
+        failing_sub_goals=["goal_met"],
         surfaces=[Surface.PROMPT],
         locked_paths=[],
-        budget_credits=1500,
+        budget_usd=15.0,
         max_minutes=60,
     ).model_dump(mode="json")
     epoch_a = AgentFixRun.no_workspace_objects.create(
@@ -1490,9 +1529,10 @@ def main():
         target_scenario_keys=keys_b[:3],
         protected_scenario_keys=[keys_b[3]],
         held_back_scenario_keys=[],
+        failing_sub_goals=["goal_met"],
         surfaces=[Surface.PROMPT],
         locked_paths=[],
-        budget_credits=1000,
+        budget_usd=10.0,
         max_minutes=45,
     ).model_dump(mode="json")
     epoch_b = AgentFixRun.no_workspace_objects.create(
@@ -1540,9 +1580,10 @@ def main():
         request=FixRequest(
             target_scenario_keys=keys_o[:3],
             protected_scenario_keys=[keys_o[3]],
+            failing_sub_goals=["goal_met"],
             surfaces=[Surface.PROMPT],
             locked_paths=[],
-            budget_credits=1000,
+            budget_usd=10.0,
             max_minutes=30,
         ).model_dump(mode="json"),
         spent_usd=Decimal("1.5000"),
