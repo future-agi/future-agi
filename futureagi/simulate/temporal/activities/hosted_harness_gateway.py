@@ -113,16 +113,9 @@ async def launch_hosted_harness_job(
                 return str(current_attempt_id or ""), True
             raise
         canceled = (
-            attempt.state
-            in {
-                HostedHarnessAttempt.State.CANCELED,
-                HostedHarnessAttempt.State.CLEANING_UP,
-            }
-            or attempt.job.state
-            in {
-                HostedHarnessJob.State.CANCELED,
-                HostedHarnessJob.State.CLEANING_UP,
-            }
+            attempt.state == HostedHarnessAttempt.State.CANCELED
+            or attempt.job.state == HostedHarnessJob.State.CANCELED
+            or attempt.job.cancel_requested_at is not None
             or cancel_event.is_set()
         )
         return str(attempt.id), canceled

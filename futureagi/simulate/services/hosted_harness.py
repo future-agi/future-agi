@@ -2817,8 +2817,7 @@ def register_attempt(
         job, current = _lock_job_and_current_attempt(job_id)
         if resume_launched and (
             job.cancel_requested_at is not None
-            or job.state
-            in {HostedHarnessJob.State.CLEANING_UP, HostedHarnessJob.State.CANCELED}
+            or job.state == HostedHarnessJob.State.CANCELED
         ):
             from simulate.services.hosted_harness_gateway import LaunchCancelledError
 

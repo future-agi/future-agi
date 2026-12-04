@@ -17,6 +17,7 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from simulate.models import (
+    HostedHarnessArtifact,
     HostedHarnessAttempt,
     HostedHarnessJob,
     RunStopRecord,
@@ -42,6 +43,7 @@ from simulate.services.harness_cancel import (
 )
 from simulate.services.hosted_harness import (
     HostedHarnessError,
+    canonical_digest,
     create_hosted_job,
     delete_environment,
     register_attempt,
@@ -53,6 +55,7 @@ from simulate.services.hosted_harness_gateway import (
     SandboxNotFoundError,
     launch_cancellation_scope,
 )
+from simulate.services.hosted_harness_ingestion import ingest_manifest
 from simulate.tasks.hosted_harness_cancel import (
     confirm_hosted_harness_provider_cancel,
     deferred_cancel_hosted_harness_job,
@@ -1601,3 +1604,183 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
             and entry.get("alert") is True
             for entry in captured_logs
         )
+
+    @pytest.mark.django_db(transaction=True)
+    def test_retried_launch_after_normal_manifest_ingestion_completes_without_stop_record(
+        self, organization, monkeypatch
+    ):
+        sandbox_payload = {
+            **hosted_job_payload(),
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        }
+        run_test = RunTest.objects.create(
+            name="manifest-retry-run", organization=organization
+        )
+        execution = TestExecution.objects.create(run_test=run_test)
+        job, _ = create_hosted_job(
+            organization,
+            sandbox_payload,
+            idempotency_key="b19-manifest-retry",
+        )
+        job.test_execution = execution
+        job.run_test = run_test
+        job.save(update_fields=["test_execution", "run_test"])
+        attempt = register_attempt(
+            job.id,
+            endpoint_base_url="https://example.test",
+            provider_ref="sbx-completed-normal",
+        ).attempt
+        HostedHarnessAttempt.no_workspace_objects.filter(id=attempt.id).update(
+            state=HostedHarnessAttempt.State.RUNNING,
+            terminal_stage="completed",
+            terminal_event_received=True,
+        )
+        attempt.refresh_from_db()
+
+        artifacts = [
+            HostedHarnessArtifact.no_workspace_objects.create(
+                job=job,
+                kind=kind,
+                sha256=digest_char * 64,
+                size=1,
+                content_type="application/octet-stream",
+                object_key=f"test/{job.id}/{kind}",
+            )
+            for kind, digest_char in (("build", "a"), ("result", "b"), ("log", "c"))
+        ]
+        canonical = {
+            "job_id": str(job.id),
+            "attempt_id": str(attempt.id),
+            "attempt_number": attempt.attempt_number,
+            "complete": True,
+            "entries": [
+                {
+                    "artifact_id": f"sha256:{artifact.sha256}",
+                    "kind": artifact.kind,
+                    "size": artifact.size,
+                }
+                for artifact in artifacts
+            ],
+        }
+        body = {**canonical, "digest": canonical_digest(canonical)}
+        ingest_manifest(attempt, body)
+
+        attempt.refresh_from_db()
+        job.refresh_from_db()
+        assert attempt.state == HostedHarnessAttempt.State.CLEANING_UP
+        assert job.state == HostedHarnessJob.State.CLEANING_UP
+        assert job.cancel_requested_at is None
+
+        deleted_refs: list[str] = []
+        cancel_activity_calls = 0
+        launch_outputs: list[HostedHarnessLaunchOutput] = []
+
+        class FakeSandbox:
+            id = "sbx-completed-normal"
+
+            def __init__(self) -> None:
+                self.fs = SimpleNamespace(
+                    download_file=self._download_file,
+                )
+                self.process = SimpleNamespace(
+                    exec=lambda *_a, **_k: SimpleNamespace(exit_code=0, result=""),
+                    get_session_command=lambda *_a, **_k: SimpleNamespace(
+                        exit_code=0, status="completed"
+                    ),
+                )
+
+            def _download_file(self, path, *_args, **_kwargs):
+                if str(path).endswith("entrypoint-command-id"):
+                    return b"cmd-1"
+                raise FileNotFoundError(path)
+
+        sandbox = FakeSandbox()
+
+        class FakeClient:
+            name = "daytona"
+            runtime_name = "default-runtime"
+            runtime_digest = ""
+            create_timeout_seconds = 30
+            max_egress_domains = 50
+
+            def get(self, provider_ref, **_kwargs):
+                if provider_ref != sandbox.id or provider_ref in deleted_refs:
+                    raise SandboxNotFoundError(provider_ref)
+                return sandbox
+
+            def delete(self, sbx, **_kwargs):
+                deleted_refs.append(str(sbx.id))
+                return True
+
+        fake_client = FakeClient()
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway.get_sandbox_provider",
+            lambda: fake_client,
+        )
+        monkeypatch.setattr(
+            "simulate.tasks.hosted_harness_usage.schedule_usage_seal",
+            lambda _attempt_id: True,
+        )
+        monkeypatch.setattr(
+            HostedHarnessGateway,
+            "_capture_diagnostics",
+            lambda *_a, **_k: None,
+        )
+
+        @activity.defn(name="launch_hosted_harness_job")
+        async def observed_launch(
+            inp: HostedHarnessGatewayInput,
+        ) -> HostedHarnessLaunchOutput:
+            out = await gateway_activities.launch_hosted_harness_job(inp)
+            launch_outputs.append(out)
+            return out
+
+        @activity.defn(name="cancel_hosted_harness_attempt")
+        async def observed_cancel(
+            inp: HostedHarnessAttemptInput,
+        ) -> HostedHarnessPollOutput:
+            nonlocal cancel_activity_calls
+            cancel_activity_calls += 1
+            return await gateway_activities.cancel_hosted_harness_attempt(inp)
+
+        async def _drive():
+            async with await WorkflowEnvironment.start_time_skipping() as env:
+                async with Worker(
+                    env.client,
+                    task_queue=QUEUE_RUNNER,
+                    workflows=[HostedHarnessGatewayWorkflow],
+                    activities=[
+                        observed_launch,
+                        gateway_activities.poll_hosted_harness_attempt,
+                        observed_cancel,
+                    ],
+                    workflow_runner=UnsandboxedWorkflowRunner(),
+                ):
+                    return await asyncio.wait_for(
+                        env.client.execute_workflow(
+                            HostedHarnessGatewayWorkflow.run,
+                            _gateway_input(str(job.id)),
+                            id=f"hosted-harness-manifest-retry-{job.id}",
+                            task_queue=QUEUE_RUNNER,
+                        ),
+                        timeout=30,
+                    )
+
+        result = asyncio.run(_drive())
+
+        assert len(launch_outputs) == 1
+        assert launch_outputs[0].attempt_id == str(attempt.id)
+        assert launch_outputs[0].canceled is False
+        assert cancel_activity_calls == 0
+        assert result.state == HostedHarnessJob.State.COMPLETED
+        assert deleted_refs == ["sbx-completed-normal"]
+
+        attempt.refresh_from_db()
+        job.refresh_from_db()
+        assert attempt.terminal_stage == "completed"
+        assert attempt.state == HostedHarnessAttempt.State.COMPLETED
+        assert job.state == HostedHarnessJob.State.COMPLETED
+        assert job.cancel_requested_at is None
+        assert RunStopRecord.no_workspace_objects.filter(job=job).count() == 0
+        assert stop_history(job) == []
+        assert stop_summary(job) is None

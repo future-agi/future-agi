@@ -3643,11 +3643,7 @@ class HostedHarnessGateway:
                 if (
                     (cancel_event is not None and cancel_event.is_set())
                     or locked_attempt.job.cancel_requested_at is not None
-                    or locked_attempt.job.state
-                    in {
-                        HostedHarnessJob.State.CLEANING_UP,
-                        HostedHarnessJob.State.CANCELED,
-                    }
+                    or locked_attempt.job.state == HostedHarnessJob.State.CANCELED
                     or locked_attempt.cleanup_verified_at is not None
                 ):
                     raise LaunchCancelledError(
