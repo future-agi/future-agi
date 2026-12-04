@@ -217,7 +217,9 @@ def execute_optimiser_run(run_id: str):
         if result:
             completed["result"] = result
         if not running.update(**completed):
-            logger.warning("optimiser_run_ended_after_it_was_failed", run_id=str(run_id))
+            logger.warning(
+                "optimiser_run_ended_after_it_was_failed", run_id=str(run_id)
+            )
 
         logger.info(f"Optimiser run {run_id} completed successfully")
 

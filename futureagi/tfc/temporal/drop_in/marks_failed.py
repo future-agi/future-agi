@@ -22,8 +22,8 @@ What stays on the readers' give-ups (nothing here marks the row):
 """
 
 from asyncio import CancelledError
+from collections.abc import Callable
 from datetime import timedelta
-from typing import Callable
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy

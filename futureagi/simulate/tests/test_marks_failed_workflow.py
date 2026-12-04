@@ -56,15 +56,15 @@ def _job(behaviour):
 
 
 def _input(**overrides):
-    values = dict(
-        activity_name=JOB,
-        args=ARGS,
-        kwargs=KWARGS,
-        queue=JOB_QUEUE,
-        time_limit=60,
-        max_retries=0,
-        schedule_to_start_timeout=60,
-    )
+    values = {
+        "activity_name": JOB,
+        "args": ARGS,
+        "kwargs": KWARGS,
+        "queue": JOB_QUEUE,
+        "time_limit": 60,
+        "max_retries": 0,
+        "schedule_to_start_timeout": 60,
+    }
     values.update(overrides)
     return TaskRunnerInput(**values)
 

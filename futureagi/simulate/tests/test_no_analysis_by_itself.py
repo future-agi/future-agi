@@ -1249,9 +1249,7 @@ def test_a_dead_summary_jobs_marker_marks_its_summary_failed(finished_run, start
         (Summary.PENDING, timedelta(0)),
     ],
 )
-def test_a_summary_marker_leaves_a_row_that_is_not_its_jobs_alone(
-    finished_run, stored
-):
+def test_a_summary_marker_leaves_a_row_that_is_not_its_jobs_alone(finished_run, stored):
     asked = timezone.now() - timedelta(minutes=50)
     status_, after = stored
     _summary(finished_run, status_, asked + after)
