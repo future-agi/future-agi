@@ -1259,6 +1259,75 @@ def test_daytona_create_starts_gateway_workflow(user, workspace):
 @pytest.mark.django_db
 @override_settings(
     HARNESS_PROVIDER="daytona",
+    HOSTED_SANDBOX_PROVIDER="daytona",
+    HARNESS_VERSIONING_ENABLED=False,
+)
+@pytest.mark.parametrize(
+    "detected, alias, stored",
+    [
+        pytest.param(["vapi"], "VAPI_API_KEY", "vapi", id="vapi"),
+        pytest.param(["retell"], "RETELL_API_KEY", "retell", id="retell"),
+        # The key's name alone leaves the job on ``auto``.
+        pytest.param([], "VAPI_API_KEY", "auto", id="names-only"),
+    ],
+)
+def test_create_stores_the_provider_connector_the_source_scan_settles(
+    user, workspace, detected, alias, stored
+):
+    client = APIClient()
+    client.force_authenticate(user=user)
+    payload = _v1_payload()
+    payload["agent"] = {
+        "connector": "auto",
+        "config": {},
+        "secret_refs": {
+            alias: {
+                "key": "harness-provider-key",
+                "manager": "platform-vault",
+                "purpose": "target_provider",
+                "version": "1",
+            }
+        },
+    }
+
+    class _Job:
+        id = "11111111-1111-1111-1111-111111111111"
+        state = "queued"
+        payload = {"retry": _v1_payload()["retry"]}
+
+    with (
+        patch(
+            "simulate.services.hosted_harness.create_hosted_job",
+            return_value=(_Job(), True),
+        ) as create,
+        patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"),
+        patch(
+            "simulate.services.harness_provider.serialize_job",
+            return_value={"job": {"job_id": _Job.id}},
+        ),
+        patch(
+            "simulate.services.harness_provider._validate_required_credential_files",
+            return_value=(detected, [], 3, []),
+        ),
+        patch("simulate.services.harness_usage.require_harness_run_usage"),
+        patch("simulate.services.harness_usage.require_harness_source_call_usage"),
+    ):
+        response = client.post(
+            "/simulate/api/harness-jobs/",
+            payload,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=f"settle-{stored}",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+    assert response.status_code == 202, response.content
+    # Stored on the job as admitted, before its agent version is made from it.
+    assert create.call_args.args[1]["agent"]["connector"] == stored
+
+
+@pytest.mark.django_db
+@override_settings(
+    HARNESS_PROVIDER="daytona",
     HARNESS_PUBLIC_BASE_URL="https://harness.example.test",
 )
 def test_daytona_saved_rerun_creates_new_run_and_preserves_prior_history(
