@@ -96,6 +96,7 @@ const deriveMessages = (config, evalType, promptText) => {
 export const deriveEvalFormStateFromRow = (evalData) => {
   const config = evalData?.config || {};
   const evalType = evalData?.eval_type || "llm";
+  const isUserEval = evalData?.owner !== "system";
   const promptText = getEvalPromptText(evalData, config);
   const outputType =
     evalData?.output_type || evalData?.output_type_normalized || "pass_fail";
@@ -105,7 +106,15 @@ export const deriveEvalFormStateFromRow = (evalData) => {
     templateFormat:
       evalData?.template_format || config.template_format || "mustache",
     instructions: evalType === "code" ? "" : promptText,
-    code: evalType === "code" ? config.code || evalData?.code || "" : "",
+    code:
+      evalType === "code"
+        ? config.code ??
+          evalData?.code ??
+          (isUserEval
+            ? evalData?.criteria || evalData?.instructions
+            : undefined) ??
+          ""
+        : "",
     codeLanguage:
       config.language ||
       config.code_language ||
@@ -143,6 +152,7 @@ export const deriveEvalFormStateFromVersion = (versionToLoad, evalData) => {
   const config =
     versionToLoad?.config_snapshot || versionToLoad?.configSnapshot || {};
   const evalType = evalData?.eval_type || "llm";
+  const isUserEval = evalData?.owner !== "system";
   const promptText = versionToLoad?.criteria || config.rule_prompt || "";
   const isDefault = Boolean(
     versionToLoad?.is_default ?? versionToLoad?.isDefault,
@@ -180,9 +190,14 @@ export const deriveEvalFormStateFromVersion = (versionToLoad, evalData) => {
     instructions: evalType === "code" ? "" : promptText,
     code:
       evalType === "code"
-        ? config.code ||
-          versionToLoad?.criteria ||
-          (inheritLegacyRowColumns ? evalData.code : "") ||
+        ? config.code ??
+          (isUserEval ? versionToLoad?.criteria || undefined : undefined) ??
+          (inheritLegacyRowColumns
+            ? evalData.code ??
+              (isUserEval
+                ? evalData.criteria || evalData.instructions
+                : undefined)
+            : undefined) ??
           ""
         : "",
     codeLanguage:
@@ -352,7 +367,8 @@ export const diffEvalUpdatePayload = (
     );
     if (groupChanged) {
       // Backend rebuilds required_keys and auto-context flags only when
-      // instructions is present (non-null) on the request.
+      // instructions is present (non-null); blank "" is accepted when
+      // non-system messages carry the prompt.
       diff.instructions = currentPayload.instructions ?? "";
       if (currentPayload.messages !== undefined) {
         diff.messages = currentPayload.messages;
@@ -377,4 +393,23 @@ export const diffEvalUpdatePayload = (
   }
 
   return diff;
+};
+
+export const reconcileContextOptionsOnRowRefresh = (
+  currentContextOptions,
+  prevBaselineContextOptions,
+  nextBaselineContextOptions,
+) => {
+  if (!prevBaselineContextOptions || !nextBaselineContextOptions) {
+    return currentContextOptions;
+  }
+  const prevInjection = buildDataInjection(prevBaselineContextOptions);
+  const nextInjection = buildDataInjection(nextBaselineContextOptions);
+  if (arePayloadValuesEqual(prevInjection, nextInjection)) {
+    return currentContextOptions;
+  }
+  const currentInjection = buildDataInjection(currentContextOptions);
+  return arePayloadValuesEqual(currentInjection, prevInjection)
+    ? nextBaselineContextOptions
+    : currentContextOptions;
 };

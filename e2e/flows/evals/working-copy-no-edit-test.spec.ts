@@ -1,8 +1,8 @@
-import pg from 'pg';
+// TODO(KS-82): switch to page sign-in helper once future-agi/future-agi#6147 merges to dev
 import { test, expect } from '../../lib/fixtures';
 import { POLL } from '../../lib/state-probe';
-import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { plantLegacyTemplateShape } from '../../lib/legacy-eval-template';
 
 // The eval runs inside the backend/worker container, so its judge model must
 // reach the gateway over the compose network — E2E.gatewayUrl is a host port
@@ -14,23 +14,14 @@ const GATEWAY_INTERNAL_KEY = 'local-dev-only-shared-secret-replace-me';
 const JUDGE_MODEL = 'gpt-4o-mini';
 
 // Routes pinned from frontend/src/utils/axios.js and futureagi/model_hub/urls.py;
-// wire bodies pinned from EvalTemplateCreateV2RequestSerializer and
-// EvalPlayGroundSerializer in futureagi/model_hub/serializers/contracts.py.
+// wire bodies pinned from EvalTemplateCreateV2RequestSerializer in
+// futureagi/model_hub/serializers/contracts.py:2515 and
+// EvalPlayGroundSerializer in futureagi/model_hub/serializers/eval_runner.py:229.
 const CUSTOM_MODELS_CREATE = '/model-hub/custom_models/create/';
 const TEMPLATES_CREATE = '/model-hub/eval-templates/create-v2/';
+const TEMPLATES_LIST = '/model-hub/eval-templates/list/';
 const PLAYGROUND = '/model-hub/eval-playground/';
 const UI_READY = 60_000;
-
-// Keys unconditionally added by create-v2 (futureagi/model_hub/views/separate_evals.py)
-// that older persisted templates predating them do not carry.
-const LEGACY_STRIPPED_KEYS = [
-  'template_format',
-  'error_localizer_enabled',
-  'check_internet',
-  'pass_threshold',
-  'few_shot_examples',
-  'choices',
-];
 
 interface CreatedId {
   result: { id: string };
@@ -54,84 +45,6 @@ interface PlaygroundResponse {
   };
 }
 
-/** Strips newer config keys from one freshly-seeded template row and its V1
- * default snapshot via a dedicated connection so StateProbe remains read-only
- * (same scoped PG planting pattern as lib/existing-customer.ts). Fails loudly
- * unless exactly one template row and one V1 default snapshot row are updated. */
-async function plantLegacyTemplateShape(
-  templateId: string,
-  organizationId: string,
-): Promise<Record<string, unknown>> {
-  let where: string; // host:port only, never credentials
-  try {
-    where = new URL(E2E.pgUrl).host;
-  } catch {
-    throw new Error(
-      "legacy eval plant: E2E_PG_URL is missing or not a URL (is E2E_PG_URL the stack's database?)",
-    );
-  }
-  const client = new pg.Client({ connectionString: E2E.pgUrl });
-  try {
-    await client.connect();
-    const tplUpdate = await client.query<{ config: Record<string, unknown> }>(
-      `UPDATE model_hub_evaltemplate
-          SET config = config - $3::text[]
-        WHERE id = $1 AND organization_id = $2
-        RETURNING config`,
-      [templateId, organizationId, LEGACY_STRIPPED_KEYS],
-    );
-    if (tplUpdate.rowCount !== 1) {
-      throw new Error(
-        `legacy eval plant: stripping template ${templateId} changed ${tplUpdate.rowCount} rows `
-          + `in Postgres at ${where}, expected exactly 1`,
-      );
-    }
-    const plantedConfig = tplUpdate.rows[0]?.config ?? {};
-    for (const key of LEGACY_STRIPPED_KEYS) {
-      if (key in plantedConfig) {
-        throw new Error(
-          `legacy eval plant: expected ${key} absent from model_hub_evaltemplate.config after strip`,
-        );
-      }
-    }
-
-    const verUpdate = await client.query<{
-      id: string;
-      version_number: number;
-      config_snapshot: Record<string, unknown>;
-    }>(
-      `UPDATE model_hub_eval_template_version
-          SET config_snapshot = config_snapshot - $3::text[]
-        WHERE eval_template_id = $1 AND organization_id = $2 AND is_default = true AND deleted = false
-        RETURNING id, version_number, config_snapshot`,
-      [templateId, organizationId, LEGACY_STRIPPED_KEYS],
-    );
-    if (verUpdate.rowCount !== 1) {
-      throw new Error(
-        `legacy eval plant: stripping V1 snapshot for ${templateId} changed ${verUpdate.rowCount} rows `
-          + `in Postgres at ${where}, expected exactly 1`,
-      );
-    }
-    if (verUpdate.rows[0]?.version_number !== 1) {
-      throw new Error(
-        `legacy eval plant: expected version_number 1 for ${templateId}, got ${verUpdate.rows[0]?.version_number}`,
-      );
-    }
-    const plantedSnapshot = verUpdate.rows[0]?.config_snapshot ?? {};
-    for (const key of LEGACY_STRIPPED_KEYS) {
-      if (key in plantedSnapshot) {
-        throw new Error(
-          `legacy eval plant: expected ${key} absent from model_hub_eval_template_version.config_snapshot after strip`,
-        );
-      }
-    }
-
-    return plantedConfig;
-  } finally {
-    await client.end();
-  }
-}
-
 test('EVAL-E2E-022: no-edit Test Evaluation on an older template leaves row clean after reload', {
   tag: ['@flow'],
   annotation: flowAnnotation({
@@ -141,7 +54,7 @@ test('EVAL-E2E-022: no-edit Test Evaluation on an older template leaves row clea
       'A developer runs Test Evaluation on an older saved evaluation without editing it, reloads the page, and sees no false unsaved-changes badge.',
     steps: [
       'configure a mock-backed judge model (gpt-4o-mini -> internal gateway) and seed an older published LLM evaluation (V1 default, legacy config lacking template_format, error_localizer_enabled, check_internet, pass_threshold, few_shot_examples, choices)',
-      'open /dashboard/evaluations/<id> and verify Unsaved changes badge is absent and Save Version is disabled',
+      'open /dashboard, click Evals in the sidebar, search for the seeded evaluation, click its row to open the detail page, and verify Unsaved changes badge is absent and Save Version is disabled',
       'enter a minted test value for input on the Custom test tab and click Test Evaluation without editing any evaluation field',
       'wait for Test completed (working copy) and verify the mock judge result renders',
       'reload the page and verify Unsaved changes badge remains absent and Save Version remains disabled',
@@ -219,10 +132,36 @@ test('EVAL-E2E-022: no-edit Test Evaluation on an older template leaves row clea
   const updatePath = `/model-hub/eval-templates/${templateId}/update/`;
   const detailPath = `/model-hub/eval-templates/${templateId}/detail/`;
 
-  await test.step('open the evaluation detail page and verify clean initial state', async () => {
-    await page.goto(`/dashboard/evaluations/${templateId}`, {
-      waitUntil: 'domcontentloaded',
-    });
+  await test.step('open the evaluation from Evals list and verify clean initial state', async () => {
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
+    const evalsNavLink = page
+      .getByRole('navigation')
+      .getByRole('link', { name: 'Evals', exact: true });
+    await expect(evalsNavLink).toBeVisible({ timeout: UI_READY });
+    await evalsNavLink.click();
+    await expect(page).toHaveURL(/\/dashboard\/evaluations$/, { timeout: UI_READY });
+
+    const searchInput = page.getByPlaceholder('Search');
+    await expect(searchInput).toBeVisible({ timeout: UI_READY });
+    const filteredListPromise = page.waitForResponse(
+      (r) =>
+        new URL(r.url()).pathname === TEMPLATES_LIST
+        && r.request().method() === 'POST'
+        && (r.request().postData()?.includes(evalName) ?? false)
+        && r.status() === 200,
+      { timeout: UI_READY },
+    );
+    await searchInput.fill(evalName);
+    await filteredListPromise;
+
+    const evalRow = page.getByRole('row').filter({ hasText: evalName });
+    await expect(evalRow).toHaveCount(1, { timeout: UI_READY });
+    await evalRow.getByText(evalName, { exact: true }).click();
+    await expect(page).toHaveURL(
+      new RegExp(`/dashboard/evaluations/${templateId}$`),
+      { timeout: UI_READY },
+    );
+
     await expect(page.getByText(evalName, { exact: true }).first()).toBeVisible({
       timeout: UI_READY,
     });
@@ -235,24 +174,23 @@ test('EVAL-E2E-022: no-edit Test Evaluation on an older template leaves row clea
     await expect(
       page.getByRole('button', { name: 'Save Version', exact: true }),
     ).toBeDisabled({ timeout: UI_READY });
-  }, { timeout: UI_READY });
+  });
 
   await test.step('run Test Evaluation on Custom input without editing any eval field', async () => {
-    // CodeEditor.jsx mounts Monaco in the Custom tab. Native paste avoids
-    // auto-closing braces distorting multiline JSON.
+    // CodeEditor.jsx mounts Monaco in the Custom tab. Waiting for the variable
+    // scaffold ("input") ensures CustomJsonInput's prevVarsRef effect has
+    // reconciled before replacing the JSON via insertText (avoids auto-closing
+    // pair distortion without clipboard permissions or page.evaluate).
+    const editorView = page.locator('.monaco-editor .view-lines').first();
     const editor = page.locator('.monaco-editor textarea.inputarea').first();
     await expect(editor).toBeVisible({ timeout: UI_READY });
-    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-    await page.evaluate(
-      (text) => navigator.clipboard.writeText(text),
-      JSON.stringify({ input: sampleInput }, null, 2),
-    );
+    await expect(editorView).toContainText('"input"', { timeout: UI_READY });
     await editor.focus();
+    await expect(editor).toBeFocused({ timeout: UI_READY });
     await editor.press('ControlOrMeta+a');
-    await editor.press('ControlOrMeta+v');
-    await expect(
-      page.locator('.monaco-editor .view-lines').first(),
-    ).toContainText(sampleInput, { timeout: UI_READY });
+    await editor.press('Backspace');
+    await page.keyboard.insertText(JSON.stringify({ input: sampleInput }));
+    await expect(editorView).toContainText(sampleInput, { timeout: UI_READY });
     await expect(page.getByText('Invalid JSON', { exact: true })).toBeHidden({
       timeout: UI_READY,
     });

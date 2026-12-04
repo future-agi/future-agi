@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
-import {
+import * as evalUpdatePayload from "../evalUpdatePayload";
+
+const {
   buildEvalUpdatePayload,
   deriveEvalFormStateFromRow,
   deriveEvalFormStateFromVersion,
   diffEvalUpdatePayload,
-} from "../evalUpdatePayload";
+} = evalUpdatePayload;
 
 const baseLlmRow = (overrides = {}) => ({
   id: "eval-1",
@@ -276,6 +278,8 @@ describe("evalUpdatePayload", () => {
     });
   });
 
+  // Server acceptance pinned by
+  // futureagi/model_hub/tests/test_eval_update_saves_version.py::TestBlankInstructionsWithMessages::test_update_blank_instructions_with_user_turn_prompt_rebuilds_required_keys.
   it("keeps empty instructions as an empty string in the prompt group when a user message changes", () => {
     const row = baseLlmRow({
       instructions: "",
@@ -422,5 +426,155 @@ describe("evalUpdatePayload", () => {
 
     expect(switchDiff).toEqual({ model: "gpt-4o" });
     expect("jev_mapping" in switchDiff).toBe(false);
+  });
+
+  it("adopts server-merged auto-context flags on row refresh so a second no-edit agent Test sends {}", () => {
+    const initialRow = {
+      id: "eval-agent-auto",
+      owner: "user",
+      eval_type: "agent",
+      instructions: "Inspect {{input}}",
+      model: "turing_large",
+      output_type: "pass_fail",
+      pass_threshold: 0.5,
+      config: {
+        eval_type_id: "AgentEvaluator",
+        rule_prompt: "Inspect {{input}}",
+        agent_mode: "agent",
+        tools: {},
+        knowledge_bases: [],
+        data_injection: { variables_only: true },
+        summary: { type: "concise" },
+      },
+    };
+    const baselineBeforeTest = deriveEvalFormStateFromRow(initialRow);
+    const editedForm = {
+      ...baselineBeforeTest,
+      instructions: "Inspect {{row.x}}",
+    };
+
+    const firstDiff = diffEvalUpdatePayload(
+      buildEvalUpdatePayload(baselineBeforeTest),
+      buildEvalUpdatePayload(editedForm),
+      "agent",
+    );
+    expect(firstDiff).toEqual({
+      instructions: "Inspect {{row.x}}",
+      template_format: "mustache",
+    });
+
+    // Server merges full_row and drops variables_only on refetch.
+    const refetchedRow = {
+      ...initialRow,
+      instructions: "Inspect {{row.x}}",
+      config: {
+        ...initialRow.config,
+        rule_prompt: "Inspect {{row.x}}",
+        data_injection: { full_row: true },
+      },
+    };
+    const nextBaseline = deriveEvalFormStateFromRow(refetchedRow);
+    const syncedContextOptions =
+      evalUpdatePayload.reconcileContextOptionsOnRowRefresh(
+        editedForm.contextOptions,
+        editedForm.contextOptions,
+        nextBaseline.contextOptions,
+      );
+    expect(syncedContextOptions).toEqual(["dataset_row"]);
+
+    const secondDiff = diffEvalUpdatePayload(
+      buildEvalUpdatePayload(nextBaseline),
+      buildEvalUpdatePayload({
+        ...editedForm,
+        contextOptions: syncedContextOptions,
+      }),
+      "agent",
+    );
+    expect(secondDiff).toEqual({});
+  });
+
+  it("preserves manual contextOptions edits when a row refresh arrives with different data_injection", () => {
+    const preserved = evalUpdatePayload.reconcileContextOptionsOnRowRefresh(
+      ["span_context"],
+      ["variables_only"],
+      ["dataset_row"],
+    );
+    expect(preserved).toEqual(["span_context"]);
+  });
+
+  it("produces an empty diff on an older user code eval whose code lives in criteria without config.code", () => {
+    const legacyCode = "def evaluate(**kwargs):\n    return 1.0";
+    const row = {
+      id: "eval-legacy-code",
+      owner: "user",
+      eval_type: "code",
+      instructions: legacyCode,
+      code: null,
+      code_language: "python",
+      model: "",
+      output_type: "pass_fail",
+      pass_threshold: 0.5,
+      has_unsaved_changes: false,
+      config: {
+        eval_type_id: "CustomCodeEval",
+        language: "python",
+      },
+    };
+    const version = {
+      id: "v1",
+      version_number: 1,
+      is_default: true,
+      model: "",
+      criteria: legacyCode,
+      config_snapshot: {
+        eval_type_id: "CustomCodeEval",
+        language: "python",
+      },
+    };
+
+    const baselineForm = deriveEvalFormStateFromRow(row);
+    const versionForm = deriveEvalFormStateFromVersion(version, row);
+    const diff = diffEvalUpdatePayload(
+      buildEvalUpdatePayload(baselineForm),
+      buildEvalUpdatePayload(versionForm),
+      "code",
+    );
+
+    expect(baselineForm.code).toBe(legacyCode);
+    expect(versionForm.code).toBe(legacyCode);
+    expect(diff).toEqual({});
+  });
+
+  it("does not leak prose criteria into code for system code evals lacking config.code", () => {
+    const systemRow = {
+      id: "eval-sys-code",
+      owner: "system",
+      eval_type: "code",
+      instructions: "Checks whether the response is valid JSON.",
+      code: null,
+      code_language: "python",
+      model: "",
+      output_type: "pass_fail",
+      pass_threshold: 0.5,
+      has_unsaved_changes: false,
+      config: {
+        eval_type_id: "CustomCodeEval",
+        language: "python",
+      },
+    };
+    const version = {
+      id: "v1",
+      version_number: 1,
+      is_default: true,
+      model: "",
+      criteria: "Checks whether the response is valid JSON.",
+      config_snapshot: {
+        eval_type_id: "CustomCodeEval",
+        language: "python",
+      },
+    };
+
+    expect(deriveEvalFormStateFromRow(systemRow).code).toBe("");
+    expect(deriveEvalFormStateFromVersion(version, systemRow).code).toBe("");
   });
 });

@@ -1,7 +1,13 @@
 import React, { forwardRef, useEffect, useImperativeHandle } from "react";
 import PropTypes from "prop-types";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
+import {
+  fireEvent,
+  render,
+  screen,
+  userEvent,
+  waitFor,
+} from "src/utils/test-utils";
 import EvalDetailPage from "../EvalDetailPage";
 
 const mocks = vi.hoisted(() => ({
@@ -109,16 +115,29 @@ vi.mock("../LLMPromptEditor", () => {
   return { default: LLMPromptEditorStub };
 });
 vi.mock("../InstructionEditor", () => {
-  const InstructionEditorStub = ({ value, onChange }) => (
-    <textarea
-      aria-label="Instructions"
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-    />
+  const InstructionEditorStub = ({
+    value,
+    onChange,
+    onActiveContextOptionsChange,
+  }) => (
+    <div>
+      <textarea
+        aria-label="Instructions"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <button
+        type="button"
+        onClick={() => onActiveContextOptionsChange?.(["span_context"])}
+      >
+        Select span context
+      </button>
+    </div>
   );
   InstructionEditorStub.propTypes = {
     value: PropTypes.string,
     onChange: PropTypes.func.isRequired,
+    onActiveContextOptionsChange: PropTypes.func,
   };
   return { default: InstructionEditorStub };
 });
@@ -427,6 +446,155 @@ describe("EvalDetailPage unsaved changes and working copy", () => {
         { role: "user", content: "Also verify {{extra_var}}" },
       ],
       template_format: "mustache",
+    });
+  });
+
+  it("syncs server-merged auto-context flags on agent refetch so a second no-edit Test sends {}", async () => {
+    const initialAgentRow = {
+      id: "eval-agent-1",
+      name: "Agent eval",
+      owner: "user",
+      eval_type: "agent",
+      instructions: "Inspect {{input}}",
+      model: "turing_large",
+      output_type: "pass_fail",
+      pass_threshold: 0.5,
+      current_version: "V1",
+      has_unsaved_changes: false,
+      description: "",
+      tags: [],
+      config: {
+        eval_type_id: "AgentEvaluator",
+        model: "turing_large",
+        rule_prompt: "Inspect {{input}}",
+        agent_mode: "agent",
+        tools: {},
+        knowledge_bases: [],
+        data_injection: { variables_only: true },
+        summary: { type: "concise" },
+      },
+    };
+    mocks.versions = {
+      versions: [
+        {
+          id: "v1",
+          version_number: 1,
+          is_default: true,
+          model: "turing_large",
+          criteria: "Inspect {{input}}",
+          config_snapshot: { ...initialAgentRow.config },
+        },
+      ],
+    };
+    mocks.data = initialAgentRow;
+
+    const { rerender } = render(<EvalDetailPage />);
+
+    const instructionsInput = screen.getByLabelText("Instructions");
+    await waitFor(() =>
+      expect(instructionsInput).toHaveValue("Inspect {{input}}"),
+    );
+    // Let the initial-populate guard clear so the edit flips isDirty=true.
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    fireEvent.change(instructionsInput, {
+      target: { value: "Inspect {{row.x}}" },
+    });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Test Evaluation" }),
+    );
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
+    expect(mocks.update).toHaveBeenNthCalledWith(1, {
+      instructions: "Inspect {{row.x}}",
+      template_format: "mustache",
+    });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Trigger working copy result" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Test Evaluation" }),
+      ).not.toBeDisabled(),
+    );
+
+    // Server refetches with auto-merged full_row replacing variables_only.
+    mocks.data = {
+      ...initialAgentRow,
+      instructions: "Inspect {{row.x}}",
+      has_unsaved_changes: true,
+      config: {
+        ...initialAgentRow.config,
+        rule_prompt: "Inspect {{row.x}}",
+        data_injection: { full_row: true },
+      },
+    };
+    rerender(<EvalDetailPage />);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Test Evaluation" }),
+    );
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(2));
+    expect(mocks.update).toHaveBeenNthCalledWith(2, {});
+  });
+
+  it("does not clobber manual contextOptions edits when an agent refetch changes data_injection", async () => {
+    const initialAgentRow = {
+      id: "eval-agent-2",
+      name: "Agent eval manual context",
+      owner: "user",
+      eval_type: "agent",
+      instructions: "Inspect {{input}}",
+      model: "turing_large",
+      output_type: "pass_fail",
+      pass_threshold: 0.5,
+      current_version: "V1",
+      has_unsaved_changes: true,
+      description: "",
+      tags: [],
+      config: {
+        eval_type_id: "AgentEvaluator",
+        model: "turing_large",
+        rule_prompt: "Inspect {{input}}",
+        agent_mode: "agent",
+        tools: {},
+        knowledge_bases: [],
+        data_injection: { variables_only: true },
+        summary: { type: "concise" },
+      },
+    };
+    mocks.versions = { versions: [] };
+    mocks.data = initialAgentRow;
+
+    const { rerender } = render(<EvalDetailPage />);
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("Instructions")).toHaveValue(
+        "Inspect {{input}}",
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 120));
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Select span context" }),
+    );
+
+    // Refetch arrives with a different server data_injection while user's edit is unsaved.
+    mocks.data = {
+      ...initialAgentRow,
+      config: {
+        ...initialAgentRow.config,
+        data_injection: { full_row: true },
+      },
+    };
+    rerender(<EvalDetailPage />);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Test Evaluation" }),
+    );
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
+    expect(mocks.update).toHaveBeenCalledWith({
+      data_injection: { span_context: true },
     });
   });
 });

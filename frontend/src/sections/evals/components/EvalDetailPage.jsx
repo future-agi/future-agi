@@ -81,6 +81,7 @@ import {
   deriveEvalFormStateFromRow,
   deriveEvalFormStateFromVersion,
   diffEvalUpdatePayload,
+  reconcileContextOptionsOnRowRefresh,
 } from "../utils/evalUpdatePayload";
 import { FAGI_MODEL_VALUES } from "./ModelSelector";
 import { getEvalTags } from "./evalTags";
@@ -258,11 +259,34 @@ const EvalDetailPage = () => {
   // Derived flags — must be above handleVersionSelect which uses isComposite
   const isComposite = evalData?.template_type === "composite";
 
+  // Version viewing state
+  const [viewingVersion, setViewingVersion] = useState(null);
+  const viewingVersionRef = useRef(null);
+  viewingVersionRef.current = viewingVersion;
+  const isViewingNonDefaultVersion = Boolean(
+    viewingVersion && !(viewingVersion.is_default ?? viewingVersion.isDefault),
+  );
+
   // Baseline form state of the server row (never a viewed version).
   const baselineFormStateRef = useRef(null);
   useEffect(() => {
     if (evalData && !isComposite) {
-      baselineFormStateRef.current = deriveEvalFormStateFromRow(evalData);
+      const prevBaseline = baselineFormStateRef.current;
+      const nextBaseline = deriveEvalFormStateFromRow(evalData);
+      baselineFormStateRef.current = nextBaseline;
+      if (
+        prevBaseline &&
+        nextBaseline.evalType === "agent" &&
+        !viewingVersionRef.current
+      ) {
+        setContextOptions((current) =>
+          reconcileContextOptionsOnRowRefresh(
+            current,
+            prevBaseline.contextOptions,
+            nextBaseline.contextOptions,
+          ),
+        );
+      }
     }
   }, [evalData, isComposite]);
 
@@ -289,12 +313,6 @@ const EvalDetailPage = () => {
     setMessages(nextForm.messages);
     setFewShotExamples(nextForm.fewShotExamples);
   }, []);
-
-  // Version viewing state
-  const [viewingVersion, setViewingVersion] = useState(null);
-  const isViewingNonDefaultVersion = Boolean(
-    viewingVersion && !(viewingVersion.is_default ?? viewingVersion.isDefault),
-  );
 
   useEffect(() => {
     if (!viewingVersion || !versionsData?.versions) return;
@@ -339,6 +357,7 @@ const EvalDetailPage = () => {
       if (!versionToLoad) {
         // Deselect — restore to current eval data
         isPopulatingRef.current = true;
+        viewingVersionRef.current = null;
         setViewingVersion(null);
         setSearchParams(
           (prev) => {
@@ -362,6 +381,7 @@ const EvalDetailPage = () => {
 
       // Load version config into the form
       isPopulatingRef.current = true;
+      viewingVersionRef.current = versionToLoad;
       setViewingVersion(versionToLoad);
       // Description and tags belong to the eval, not to a version snapshot.
       setTags(getEvalTags(evalData));
@@ -934,6 +954,7 @@ const EvalDetailPage = () => {
         await updateEval.mutateAsync(diffPayload);
         baselineFormStateRef.current = currentFormState;
         if (viewingVersion) {
+          viewingVersionRef.current = null;
           setViewingVersion(null);
           setSearchParams(
             (prev) => {

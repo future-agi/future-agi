@@ -1224,8 +1224,15 @@ class TestWorkingCopyRegressionGuards:
         assert eval_inst.kwargs["code"] == live_code
 
 
+# =============================================================================
+# Regression guards: editor wire payloads after server-side no-edit ruling
+# =============================================================================
+
+
 @pytest.mark.django_db
-class TestEditorNoEditAndPromptGroupUpdate:
+class TestEditorPayloadRegressionGuards:
+    """Regression guards for the editor's draft/prompt-group wire payloads."""
+
     @staticmethod
     def _update_url(template_id) -> str:
         return f"/model-hub/eval-templates/{template_id}/update/"
@@ -1419,3 +1426,99 @@ class TestEditorNoEditAndPromptGroupUpdate:
         detail_resp = auth_client.get(self._detail_url(template.id))
         assert detail_resp.status_code == status.HTTP_200_OK
         assert detail_resp.data["result"]["has_unsaved_changes"] is True
+
+    def test_blank_instructions_with_user_turn_message_draft_update_runs_working_copy(
+        self, auth_client, monkeypatch, organization, workspace, user
+    ):
+        template = _create_llm_template(
+            organization,
+            workspace,
+            name="blank-instructions-user-turn-working-copy",
+            criteria="",
+            model="turing_large",
+            pass_threshold=0.5,
+            config_extra={
+                "rule_prompt": "",
+                "required_keys": ["input"],
+                "messages": [
+                    {"role": "system", "content": ""},
+                    {"role": "user", "content": "Check {{input}}"},
+                ],
+                "check_internet": False,
+            },
+        )
+        _create_default_version(
+            template,
+            user,
+            organization,
+            workspace,
+            criteria="",
+            model="turing_large",
+            pass_threshold=0.5,
+            config_snapshot=dict(template.config),
+        )
+
+        updated_messages = [
+            {"role": "system", "content": ""},
+            {"role": "user", "content": "Grade {{answer}}"},
+        ]
+        update_resp = auth_client.put(
+            self._update_url(template.id),
+            {
+                "instructions": "",
+                "messages": updated_messages,
+                "template_format": "mustache",
+                "is_draft": True,
+            },
+            format="json",
+        )
+        assert update_resp.status_code == status.HTTP_200_OK
+
+        template.refresh_from_db()
+        assert template.config["required_keys"] == ["answer"]
+        assert template.config["messages"] == updated_messages
+        assert EvalTemplateVersion.objects.filter(eval_template=template).count() == 1
+
+        detail_resp = auth_client.get(self._detail_url(template.id))
+        assert detail_resp.status_code == status.HTTP_200_OK
+        assert detail_resp.data["result"]["has_unsaved_changes"] is True
+
+        captured_configs: list[dict] = []
+        _patch_metering_and_side_effects(monkeypatch, captured_configs)
+        monkeypatch.setattr(
+            "tfc.ee_gates.ee_model_gate_for_template",
+            lambda *_a, **_kw: None,
+        )
+        monkeypatch.setattr(
+            evals_module,
+            "CustomPromptEvaluator",
+            _CapturingEvaluator,
+            raising=False,
+        )
+        monkeypatch.setattr(
+            "evaluations.engine.registry.get_eval_class",
+            lambda _eval_id: _CapturingEvaluator,
+        )
+        resolve_calls: list = []
+        monkeypatch.setattr(
+            instance_module,
+            "resolve_version",
+            _make_resolve_spy(resolve_calls),
+        )
+
+        playground_resp = auth_client.post(
+            "/model-hub/eval-playground/",
+            {
+                "template_id": str(template.id),
+                "use_working_copy": True,
+                "config": {"mapping": {"answer": "42"}},
+            },
+            format="json",
+        )
+        assert playground_resp.status_code == status.HTTP_200_OK
+        assert playground_resp.data["result"]["ran_working_copy"] is True
+        assert resolve_calls == []
+        assert len(captured_configs) == 1
+        assert captured_configs[0]["working_copy"] is True
+        assert captured_configs[0]["version_id"] is None
+        assert captured_configs[0]["version_number"] is None
