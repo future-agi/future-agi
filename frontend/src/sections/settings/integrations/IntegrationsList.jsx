@@ -84,13 +84,13 @@ export default function IntegrationsList() {
     }
     const githubOutcome = params.get("github");
     const finishGitHub = (outcome) => {
+      queryClient.invalidateQueries({
+        queryKey: integrationKeys.connections(),
+      });
       if (reportInstallOutcome({ outcome })) {
         setInstallMessage(GITHUB_INSTALL_OUTCOMES[outcome]);
         return;
       }
-      queryClient.invalidateQueries({
-        queryKey: integrationKeys.connections(),
-      });
       const returnTo = sessionStorage.getItem(GITHUB_RETURN_TO_KEY);
       sessionStorage.removeItem(GITHUB_RETURN_TO_KEY);
       if (isAppPath(returnTo)) {

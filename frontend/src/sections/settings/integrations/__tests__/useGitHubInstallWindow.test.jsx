@@ -171,6 +171,29 @@ describe("useGitHubInstallWindow", () => {
     expect(result.current.status).toBe("waiting");
   });
 
+  it("refreshes the connections when another tab's install finishes", () => {
+    const client = new QueryClient();
+    const refetch = vi.spyOn(client, "refetchQueries");
+    const { result } = renderHook(() => useGitHubInstallWindow(), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+
+    act(() => {
+      const channel = new FakeChannel(GITHUB_INSTALL_CHANNEL);
+      channel.postMessage({
+        type: GITHUB_INSTALL_MESSAGE,
+        token: "another-tab",
+        outcome: "connected",
+      });
+      channel.close();
+    });
+
+    expect(refetch).toHaveBeenCalledWith({ queryKey: ["integrations"] });
+    expect(result.current.status).toBe("idle");
+  });
+
   it("hears the outcome from a GitHub window that lost its opener", () => {
     const onFinished = vi.fn();
     const close = vi.spyOn(window, "close").mockImplementation(() => {});

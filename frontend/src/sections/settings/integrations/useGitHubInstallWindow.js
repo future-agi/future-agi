@@ -131,9 +131,9 @@ export default function useGitHubInstallWindow({ onFinished } = {}) {
     channel.onmessage = (event) => {
       const data = event.data;
       if (data?.type !== GITHUB_INSTALL_MESSAGE) return;
+      refresh();
       if (!token.current || data.token !== token.current) return;
       token.current = null;
-      refresh();
       if (data.outcome === "error") {
         setError(data.message || "Couldn't connect GitHub. Try again.");
         setStatus("error");
