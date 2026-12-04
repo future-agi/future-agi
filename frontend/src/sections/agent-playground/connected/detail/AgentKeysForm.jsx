@@ -12,19 +12,26 @@ import Iconify from "src/components/iconify";
 import { useAgentVersion, useChangeVersion } from "src/api/agents/agentDetail";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { MONO } from "./format";
-import { rejectedOnSave, stillRejected } from "./agentValues";
+import CredentialFileInput from "src/sections/simulate/environments/buildDrawer/forms/CredentialFileInput";
+import {
+  REASON_TEXT,
+  VALUE_KIND,
+  VALUE_REASON,
+} from "src/sections/simulate/environments/buildDrawer/forms/refusedValues";
+import { changeBody, rejectedOnSave, stillRejected } from "./agentValues";
 
 const CHECK_LIMIT_MS = 3 * 60 * 1000;
 const CHECK_OUTCOMES = ["pending", "passed", "failed"];
 
 export default function AgentKeysForm({
   agentId,
-  names,
+  rows,
   onReady,
   disabled,
   savesOn,
 }) {
   const [values, setValues] = useState({});
+  const [files, setFiles] = useState({});
   const [timedOut, setTimedOut] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [rejected, setRejected] = useState(null);
@@ -61,32 +68,38 @@ export default function AgentKeysForm({
     saved.refetch();
   };
   const busy = disabled || change.isPending || checking;
-  const complete = names.every((name) => values[name]?.trim());
+  const isFile = (row) => row.kind === VALUE_KIND.FILE;
+  const complete = rows.every((row) =>
+    isFile(row) ? files[row.name] : values[row.name]?.trim(),
+  );
+  const allRejected = rows.every((row) => row.reason === VALUE_REASON.REJECTED);
 
   const save = (event) => {
     event.preventDefault();
     if (!complete || busy) return;
     const sent = Object.fromEntries(
-      names.map((name) => [name, values[name].trim()]),
+      rows
+        .filter((row) => !isFile(row))
+        .map((row) => [row.name, values[row.name].trim()]),
+    );
+    const sentFiles = Object.fromEntries(
+      rows.filter(isFile).map((row) => [row.name, files[row.name]]),
     );
     setError(null);
     setRejected(null);
     setVersionId(null);
     setTimedOut(false);
-    change.mutate(
-      { kind: "credentials", secret_values: sent },
-      {
-        onSuccess: (data) => {
-          const id = data?.version?.id ?? data?.result?.version?.id;
-          if (id) setVersionId(id);
-        },
-        onError: (e) => {
-          const held = rejectedOnSave(e, { set: sent });
-          if (held) setRejected(held);
-          else setError(errorMessage(e));
-        },
+    change.mutate(changeBody({ set: sent, files: sentFiles, remove: [] }), {
+      onSuccess: (data) => {
+        const id = data?.version?.id ?? data?.result?.version?.id;
+        if (id) setVersionId(id);
       },
-    );
+      onError: (e) => {
+        const held = rejectedOnSave(e, { set: sent });
+        if (held) setRejected(held);
+        else setError(errorMessage(e));
+      },
+    });
   };
 
   const trouble = failed || unreadable || stalled || unknownOutcome;
@@ -137,7 +150,9 @@ export default function AgentKeysForm({
         />
         <Box flex={1} minWidth={0}>
           <Typography sx={{ typography: "s1", fontWeight: 600 }}>
-            The provider rejected the agent&apos;s keys
+            {allRejected
+              ? "The provider rejected the agent's keys"
+              : "Update these values to continue"}
           </Typography>
           <Typography sx={{ typography: "s2", color: "text.secondary" }}>
             {savesOn ||
@@ -146,42 +161,68 @@ export default function AgentKeysForm({
         </Box>
       </Stack>
       <Stack spacing={1.25} sx={{ px: 1.5, py: 1.25 }}>
-        {names.map((name) => {
+        {rows.map((row) => {
+          const { name } = row;
           const refused = stillRejected(rejected, draft, name);
           return (
             <Box key={name} data-testid={`agent-key-${name}`}>
-              <Typography
-                component="label"
-                htmlFor={`agent-key-${name}`}
-                sx={{
-                  display: "block",
-                  typography: "s2",
-                  fontWeight: 600,
-                  fontFamily: MONO,
-                  mb: 0.5,
-                  overflowWrap: "anywhere",
-                }}
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="baseline"
+                sx={{ mb: 0.5 }}
               >
-                {name}
-              </Typography>
-              <TextField
-                id={`agent-key-${name}`}
-                fullWidth
-                size="small"
-                type="password"
-                autoComplete="new-password"
-                placeholder={`New value for ${name}`}
-                disabled={busy}
-                error={refused}
-                value={values[name] || ""}
-                onChange={(e) =>
-                  setValues((current) => ({
-                    ...current,
-                    [name]: e.target.value,
-                  }))
-                }
-                inputProps={{ spellCheck: false }}
-              />
+                <Typography
+                  component="label"
+                  htmlFor={`agent-key-${name}`}
+                  sx={{
+                    typography: "s2",
+                    fontWeight: 600,
+                    fontFamily: MONO,
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  {name}
+                </Typography>
+                <Typography
+                  sx={{
+                    typography: "s2",
+                    color: "status.danger.fg",
+                    flexShrink: 0,
+                  }}
+                >
+                  {REASON_TEXT[row.reason]}
+                </Typography>
+              </Stack>
+              {isFile(row) ? (
+                <CredentialFileInput
+                  row={row}
+                  file={files[name]}
+                  disabled={busy}
+                  onFile={(file) =>
+                    setFiles((current) => ({ ...current, [name]: file }))
+                  }
+                />
+              ) : (
+                <TextField
+                  id={`agent-key-${name}`}
+                  fullWidth
+                  size="small"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder={`New value for ${name}`}
+                  disabled={busy}
+                  error={refused}
+                  value={values[name] || ""}
+                  onChange={(e) =>
+                    setValues((current) => ({
+                      ...current,
+                      [name]: e.target.value,
+                    }))
+                  }
+                  inputProps={{ spellCheck: false }}
+                />
+              )}
               {refused && (
                 <Typography
                   role="alert"
@@ -245,7 +286,13 @@ export default function AgentKeysForm({
 
 AgentKeysForm.propTypes = {
   agentId: PropTypes.string.isRequired,
-  names: PropTypes.arrayOf(PropTypes.string).isRequired,
+  rows: PropTypes.arrayOf(
+    PropTypes.shape({
+      name: PropTypes.string.isRequired,
+      reason: PropTypes.oneOf(Object.values(VALUE_REASON)).isRequired,
+      kind: PropTypes.oneOf(Object.values(VALUE_KIND)).isRequired,
+    }),
+  ).isRequired,
   onReady: PropTypes.func.isRequired,
   disabled: PropTypes.bool,
   savesOn: PropTypes.string,

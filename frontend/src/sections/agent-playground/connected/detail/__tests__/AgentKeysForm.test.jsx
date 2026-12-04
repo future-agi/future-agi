@@ -7,6 +7,25 @@ const refetch = vi.hoisted(() => vi.fn());
 const change = vi.hoisted(() => vi.fn());
 const pollArgs = vi.hoisted(() => vi.fn());
 
+const uploaded = vi.hoisted(() => ({
+  secret_ref: "ref-1",
+  environment_name: "GOOGLE_APPLICATION_CREDENTIALS",
+  name: "sa.json",
+  size: 2,
+}));
+
+vi.mock(
+  "src/api/simulate-environments/environments",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useUploadSecretFile: () => ({
+      mutate: (_vars, { onSuccess }) => onSuccess(uploaded),
+      isPending: false,
+      isError: false,
+    }),
+  }),
+);
+
 vi.mock("src/api/agents/agentDetail", () => ({
   useAgentVersion: (...args) => {
     pollArgs(...args);
@@ -16,9 +35,11 @@ vi.mock("src/api/agents/agentDetail", () => ({
 }));
 
 const KEY = "OPENAI_API_KEY";
+const FILE = "GOOGLE_APPLICATION_CREDENTIALS_JSON";
+const rejectedRow = { name: KEY, reason: "rejected", kind: "value" };
 
 const saveKey = (onReady = vi.fn()) => {
-  render(<AgentKeysForm agentId="a1" names={[KEY]} onReady={onReady} />);
+  render(<AgentKeysForm agentId="a1" rows={[rejectedRow]} onReady={onReady} />);
   fireEvent.change(screen.getByLabelText(KEY), { target: { value: "sk-new" } });
   fireEvent.click(
     screen.getByRole("button", { name: "Save to the agent and continue" }),
@@ -126,12 +147,80 @@ describe("AgentKeysForm check", () => {
     render(
       <AgentKeysForm
         agentId="a1"
-        names={[KEY]}
+        rows={[rejectedRow]}
         onReady={vi.fn()}
         savesOn="Saved on production."
       />,
     );
 
     expect(screen.getByText("Saved on production.")).toBeVisible();
+  });
+});
+
+describe("AgentKeysForm rows", () => {
+  beforeEach(() => {
+    vi.useRealTimers();
+    saved.current = {};
+    change.mockReset();
+  });
+
+  it("asks for a missing file with an upload and saves it to the agent", () => {
+    render(
+      <AgentKeysForm
+        agentId="a1"
+        rows={[
+          { name: FILE, reason: "missing", kind: "file" },
+          { name: KEY, reason: "missing", kind: "value" },
+        ]}
+        onReady={vi.fn()}
+      />,
+    );
+    const submit = screen.getByRole("button", {
+      name: "Save to the agent and continue",
+    });
+
+    expect(screen.queryByLabelText(FILE)).toBeNull();
+    fireEvent.change(screen.getByLabelText(KEY), {
+      target: { value: "sk-new" },
+    });
+    expect(submit).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText(`Credential file for ${FILE}`), {
+      target: { files: [new File(["{}"], "sa.json")] },
+    });
+    expect(screen.getByText("sa.json")).toBeVisible();
+    fireEvent.click(submit);
+
+    expect(change).toHaveBeenCalledTimes(1);
+    expect(change.mock.calls[0][0]).toEqual({
+      kind: "credentials",
+      secret_values: { [KEY]: "sk-new" },
+      files: ["ref-1"],
+    });
+  });
+
+  it("does not call a missing value rejected", () => {
+    render(
+      <AgentKeysForm
+        agentId="a1"
+        rows={[{ name: KEY, reason: "missing", kind: "value" }]}
+        onReady={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Update these values to continue")).toBeVisible();
+    expect(screen.getByText("Missing")).toBeVisible();
+    expect(screen.queryByText(/rejected/i)).toBeNull();
+  });
+
+  it("says the provider rejected keys it rejected", () => {
+    render(
+      <AgentKeysForm agentId="a1" rows={[rejectedRow]} onReady={vi.fn()} />,
+    );
+
+    expect(
+      screen.getByText("The provider rejected the agent's keys"),
+    ).toBeVisible();
+    expect(screen.getByText("Rejected by the provider")).toBeVisible();
   });
 });

@@ -37,6 +37,7 @@ import BuildTestField from "src/sections/simulate/environments/buildDrawer/forms
 import BuildSourceFields from "src/sections/simulate/environments/buildDrawer/forms/shared/BuildSourceFields";
 import useBuildSources from "src/sections/simulate/environments/buildDrawer/forms/shared/useBuildSources";
 import usePrefersReducedMotion from "src/sections/simulate/environments/components/usePrefersReducedMotion";
+import { valuesToUpdate } from "src/sections/simulate/environments/buildDrawer/forms/refusedValues";
 import { LabeledField } from "./bits";
 import { MONO } from "./format";
 import { buildFromAgentPayload, readyToBuild } from "./buildPayload";
@@ -599,11 +600,11 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
               )}
             </Alert>
           )}
-          {rejectedKeys.length > 0 && !managed && (
+          {rejectedKeys.length > 0 && !managed && canEdit && (
             <AgentKeysForm
               key={rejectedKeys.join(",")}
               agentId={agent.id}
-              names={rejectedKeys}
+              rows={valuesToUpdate([], rejectedKeys)}
               onReady={keysSaved}
               disabled={building}
               savesOn={savesOn}

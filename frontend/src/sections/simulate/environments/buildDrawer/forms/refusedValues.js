@@ -1,5 +1,9 @@
 export const VALUE_REASON = { MISSING: "missing", REJECTED: "rejected" };
 export const VALUE_KIND = { VALUE: "value", FILE: "file" };
+export const REASON_TEXT = {
+  [VALUE_REASON.REJECTED]: "Rejected by the provider",
+  [VALUE_REASON.MISSING]: "Missing",
+};
 
 const names = (value) =>
   Array.isArray(value) ? value.map(String).filter(Boolean) : [];

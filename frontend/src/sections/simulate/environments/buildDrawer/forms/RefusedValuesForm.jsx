@@ -1,70 +1,13 @@
 import PropTypes from "prop-types";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Box, Button, Stack, TextField, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { useUploadSecretFile } from "src/api/simulate-environments/environments";
-import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import AgentKeysForm from "src/sections/agent-playground/connected/detail/AgentKeysForm";
 import { INPUT_SX, OUTLINED_BTN_SX, ROW_BOX_SX, T12 } from "../drawerStyles";
-import { VALUE_KIND, VALUE_REASON } from "./refusedValues";
+import { REASON_TEXT, VALUE_KIND, VALUE_REASON } from "./refusedValues";
+import CredentialFileInput from "./CredentialFileInput";
 
 const MONO = "ui-monospace, SFMono-Regular, Menlo, monospace";
-
-const REASON_TEXT = {
-  [VALUE_REASON.REJECTED]: "Rejected by the provider",
-  [VALUE_REASON.MISSING]: "Missing",
-};
-
-function FileInput({ row, file, onFile }) {
-  const inputRef = useRef(null);
-  const upload = useUploadSecretFile({ gcTime: 0 });
-  const pick = (event) => {
-    const [picked] = event.target.files || [];
-    event.target.value = "";
-    if (!picked) return;
-    upload.mutate({ file: picked }, { onSuccess: onFile });
-  };
-  return (
-    <Stack spacing={0.5}>
-      <Stack direction="row" spacing={1} alignItems="center">
-        <Button
-          size="small"
-          variant="outlined"
-          disabled={upload.isPending}
-          onClick={() => inputRef.current?.click()}
-          startIcon={<Iconify icon="solar:upload-linear" width={14} />}
-          sx={OUTLINED_BTN_SX}
-        >
-          {file ? "Replace JSON file" : "Upload JSON file"}
-        </Button>
-        <Typography
-          noWrap
-          sx={{ ...T12, fontFamily: MONO, color: "text.secondary" }}
-        >
-          {upload.isPending ? "Uploading…" : file?.name || "No file yet"}
-        </Typography>
-        <input
-          ref={inputRef}
-          type="file"
-          hidden
-          accept="application/json,.json"
-          aria-label={`Credential file for ${row.name}`}
-          onChange={pick}
-        />
-      </Stack>
-      {upload.isError && (
-        <Typography role="alert" sx={{ ...T12, color: "error.main" }}>
-          {errorMessage(upload.error)}
-        </Typography>
-      )}
-    </Stack>
-  );
-}
-FileInput.propTypes = {
-  row: PropTypes.shape({ name: PropTypes.string.isRequired }).isRequired,
-  file: PropTypes.object,
-  onFile: PropTypes.func.isRequired,
-};
 
 function ValuesForm({ rows, atBuild, busy, onSubmit }) {
   const [values, setValues] = useState({});
@@ -146,7 +89,7 @@ function ValuesForm({ rows, atBuild, busy, onSubmit }) {
               </Typography>
             </Stack>
             {row.kind === VALUE_KIND.FILE ? (
-              <FileInput
+              <CredentialFileInput
                 row={row}
                 file={files[row.name]}
                 onFile={(file) =>
@@ -213,9 +156,9 @@ export default function RefusedValuesForm({ build, canEdit }) {
     <Stack spacing={1.5}>
       {showAgent && (
         <AgentKeysForm
-          key={agentRows.map((row) => row.name).join(",")}
+          key={agentRows.map((row) => `${row.name}:${row.reason}`).join(",")}
           agentId={build.keysAgentId}
-          names={agentRows.map((row) => row.name)}
+          rows={agentRows}
           onReady={build.agentKeysSaved}
           disabled={busy}
         />
