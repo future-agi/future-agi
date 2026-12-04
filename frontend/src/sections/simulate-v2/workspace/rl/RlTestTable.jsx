@@ -25,16 +25,20 @@ const VERDICT = {
   worse: { label: "Worse · keep the last one", color: "status.danger.fg" },
   same: { label: "No change", color: "text.tertiary" },
   first: { label: "First score", color: "text.tertiary" },
+  /* No test score, and why. */
+  training: { label: "Training", color: "text.tertiary" },
+  cancelled: { label: "Cancelled", color: "text.tertiary" },
+  unscored: { label: "Not scored on test", color: "text.tertiary" },
 };
 
-export default function RlTestTable({ rows, onRunTest }) {
+export default function RlTestTable({ rows, onScore }) {
   return (
     <Box>
       <Typography sx={{ typography: "s1", fontWeight: 600 }}>
         Test split
       </Typography>
       <Typography sx={{ typography: "s3", color: "text.tertiary", mb: 1 }}>
-        Scored as a normal run. Use a version only if it beats the last one.
+        A normal run of the test split. Use a version only if it beats the last one.
       </Typography>
       <Table size="small" sx={TABLE_SX}>
         <TableHead>
@@ -75,14 +79,16 @@ export default function RlTestTable({ rows, onRunTest }) {
               </TableCell>
               <TableCell sx={CELL_SX}>
                 {verdict === "pending" ? (
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    onClick={onRunTest}
-                    sx={{ color: "text.primary", borderColor: "divider" }}
-                  >
-                    Run test split
-                  </Button>
+                  onScore && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={() => onScore(run)}
+                      sx={{ color: "text.primary", borderColor: "divider" }}
+                    >
+                      Run test split
+                    </Button>
+                  )
                 ) : (
                   <Box
                     component="span"
@@ -105,5 +111,6 @@ export default function RlTestTable({ rows, onRunTest }) {
 }
 RlTestTable.propTypes = {
   rows: PropTypes.array.isRequired,
-  onRunTest: PropTypes.func.isRequired,
+  /* Records a test run for a finished agent run; null for a read-only viewer. */
+  onScore: PropTypes.func,
 };

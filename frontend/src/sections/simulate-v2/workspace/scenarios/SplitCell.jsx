@@ -4,7 +4,13 @@ import Iconify from "src/components/iconify";
 import { SPLIT_LABEL } from "./splitModel";
 
 /* Plain text: Test reads stronger than Train. Locked adds a small lock. */
-export default function SplitCell({ side, lockTip }) {
+export default function SplitCell({ side, lockTip, notIn = null }) {
+  if (!side && notIn)
+    return (
+      <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
+        {notIn}
+      </Typography>
+    );
   if (!side) return null;
   const text = (
     <Stack direction="row" alignItems="center" spacing={0.5}>
@@ -36,4 +42,5 @@ export default function SplitCell({ side, lockTip }) {
 SplitCell.propTypes = {
   side: PropTypes.oneOf(["train", "test", null]),
   lockTip: PropTypes.string,
+  notIn: PropTypes.string,
 };

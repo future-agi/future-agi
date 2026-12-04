@@ -1,47 +1,115 @@
 import { describe, expect, it } from "vitest";
 import { getEnvironment } from "../environments";
 import {
+  canScoreOnTest,
+  comparableRunsOf,
   compareScenarios,
+  costEstimateOf,
+  keyCheckOf,
   logInputsOf,
+  nextRunNameOf,
   passRateOf,
   previousRunOf,
   replayOf,
-  testResultsOf,
-  costEstimateOf,
   rewardTextOf,
+  rlRunningCountOf,
   rlRunsOf,
+  testResultsOf,
+  testRunPatch,
 } from "../rlRuns";
+import {
+  canLockSplit,
+  isRlEnv,
+  lockPatch,
+  nextSplitOf,
+  revokeKeyPatch,
+  splitOf,
+  unlockPatch,
+} from "../release";
+import { rlWaysOf } from "../rlWays";
+import { rlOrsExampleOf } from "../rlCode";
 import { runLogOf, trialLogOf } from "../sandboxLogs";
 
 const env = getEnvironment("env-chat-banking");
-const scenarios = Array.from({ length: 10 }, (_, i) => ({
+const scenarios = Array.from({ length: 12 }, (_, i) => ({
   id: `sc-${i}`,
   title: `Scenario ${i}`,
+  subActors: [],
 }));
+const LOCK_AT = "2026-12-01T10:00:00.000Z";
+const KEY_AT = "2026-12-01T10:05:00.000Z";
 const locked = {
   version: "v1",
-  at: "2026-11-01T10:00:00.000Z",
+  at: LOCK_AT,
   splits: {
     train: scenarios.slice(0, 8).map((s) => s.id),
     test: scenarios.slice(8).map((s) => s.id),
   },
 };
-const state = { scenarios, lockedRelease: locked };
-const NOW = Date.parse("2026-12-01T10:00:00.000Z");
-const runsOf = (e, st) => rlRunsOf(e, st, NOW);
+const key = { id: "k1", masked: "fi_rl_••••1234", createdAt: KEY_AT };
+const state = { scenarios, lockedRelease: locked, rlKeys: [key] };
+/* Long enough after the key for every run to have started, within the live run's two hours. */
+const NOW = Date.parse(KEY_AT) + 40 * 60000;
+const LATER = Date.parse(KEY_AT) + 3 * 3600000;
+const runsOf = (e, st, now = NOW) => rlRunsOf(e, st, now);
 
 describe("rlRunsOf", () => {
   it("has no runs until the environment is locked", () => {
-    expect(runsOf(env, { scenarios })).toEqual([]);
+    expect(runsOf(env, { scenarios, rlKeys: [key] })).toEqual([]);
+  });
+
+  it("has no runs until a key exists", () => {
+    expect(runsOf(env, { ...state, rlKeys: [] })).toEqual([]);
+    expect(rlRunningCountOf({ ...state, rlKeys: [] }, NOW)).toBe(0);
+    expect(runsOf(env, state).length).toBeGreaterThan(0);
+  });
+
+  it("starts every run after the lock and after the key", () => {
+    const runs = runsOf(env, state);
+    runs.forEach((r) => {
+      expect(Date.parse(r.startedAt)).toBeGreaterThan(Date.parse(LOCK_AT));
+      expect(Date.parse(r.startedAt)).toBeGreaterThan(Date.parse(KEY_AT));
+      expect(Date.parse(r.startedAt)).toBeLessThanOrEqual(NOW);
+    });
+  });
+
+  it("shows a run only once it has started", () => {
+    const early = Date.parse(KEY_AT) + 6 * 1000;
+    expect(runsOf(env, state, early).length).toBeLessThan(
+      runsOf(env, state).length,
+    );
+  });
+
+  it("keeps the live run Running for two hours, then Done with every attempt", () => {
+    const live = (now) => runsOf(env, state, now).find((r) => r.id === "ckpt-12");
+    expect(live(NOW).status).toBe("Running");
+    expect(rlRunningCountOf(state, NOW)).toBe(1);
+    const done = live(LATER);
+    expect(done.status).toBe("Done");
+    expect(done.attemptCount).toBe(locked.splits.train.length * 20);
+    expect(rlRunningCountOf(state, LATER)).toBe(0);
+    expect(live(NOW).attemptCount).toBeLessThan(done.attemptCount);
+    /* the attempts it had stay the same */
+    expect(done.attempts.slice(0, live(NOW).attemptCount)).toEqual(
+      live(NOW).attempts,
+    );
+  });
+
+  it("counts the running runs by the same rule as the list", () => {
+    [NOW, LATER].forEach((now) =>
+      expect(rlRunningCountOf(state, now)).toBe(
+        runsOf(env, state, now).filter((r) => r.status === "Running").length,
+      ),
+    );
   });
 
   it("is deterministic", () => {
     expect(runsOf(env, state)).toEqual(runsOf(env, state));
   });
 
-  it("builds four runs from the train split only", () => {
+  it("builds five runs from the train split only", () => {
     const runs = runsOf(env, state);
-    expect(runs).toHaveLength(4);
+    expect(runs).toHaveLength(5);
     runs.forEach((r) =>
       r.attempts.forEach((a) =>
         expect(locked.splits.train).toContain(a.scenarioId),
@@ -77,18 +145,50 @@ describe("rlRunsOf", () => {
     expect(passRateOf([{ reward: null }]).rate).toBeNull();
   });
 
-  it("charges 12 credits an attempt", () => {
+  it("charges 12 credits an attempt, and nothing for a cancelled one", () => {
     const [r] = runsOf(env, state);
-    expect(r.credits).toBe(r.attempts.length * 12);
+    const cancelled = r.attempts.filter((a) => a.status === "Cancelled");
+    expect(cancelled.length).toBeGreaterThan(0);
+    cancelled.forEach((a) => expect(a.credits).toBe(0));
+    r.attempts
+      .filter((a) => a.status !== "Cancelled")
+      .forEach((a) => expect(a.credits).toBe(12));
+    expect(r.credits).toBe((r.attempts.length - cancelled.length) * 12);
+    /* a grading error is still charged */
+    const errors = r.attempts.filter((a) => a.status === "Grading error");
+    errors.forEach((a) => expect(a.credits).toBe(12));
   });
 
-  it("finds the previous run and compares scenarios", () => {
+  it("compares a run only with an earlier run of the same way in", () => {
     const runs = runsOf(env, state);
-    const prev = previousRunOf(runs, runs[0]);
-    expect(prev.name).toBe("qwen-ckpt-11");
-    expect(previousRunOf(runs, runs.at(-1))).toBeNull();
-    const rows = compareScenarios(runs[0], prev);
+    const byName = (n) => runs.find((r) => r.name === n);
+    expect(previousRunOf(runs, byName("qwen-ckpt-12")).name).toBe(
+      "qwen-ckpt-11",
+    );
+    expect(previousRunOf(runs, byName("support-agent@b72c")).name).toBe(
+      "support-agent@a41f",
+    );
+    /* the first of each way has nothing to compare with */
+    expect(previousRunOf(runs, byName("support-agent@a41f"))).toBeNull();
+    expect(previousRunOf(runs, byName("qwen-ckpt-10"))).toBeNull();
+    runs.forEach((r) => {
+      const prev = previousRunOf(runs, r);
+      if (prev) expect(prev.way).toBe(r.way);
+      comparableRunsOf(runs, r).forEach((o) => expect(o.way).toBe(r.way));
+    });
+    expect(comparableRunsOf(runs, byName("support-agent@a41f"))).toHaveLength(
+      1,
+    );
+    const rows = compareScenarios(runs[0], previousRunOf(runs, runs[0]));
     expect(rows).toHaveLength(8);
+  });
+
+  it("suggests a run name nothing has used", () => {
+    const runs = runsOf(env, state);
+    ["agent", "model"].forEach((way) =>
+      expect(runs.map((r) => r.name)).not.toContain(nextRunNameOf(runs, way)),
+    );
+    expect(nextRunNameOf(runs, "model")).toBe("qwen-ckpt-13");
   });
 
   it("replays end on a result and name the failing tool call", () => {
@@ -143,31 +243,222 @@ describe("replayOf marks the step the failure names", () => {
 });
 
 describe("test split and cost", () => {
-  it("scores only finished runs, and compares each with the run before", () => {
-    const runs = runsOf(env, state);
+  it("scores only what a test run recorded, always against the same way", () => {
+    const runs = runsOf(env, state, LATER);
     const rows = testResultsOf(env, state, runs);
-    rows.forEach(({ run, result, verdict, delta }) => {
-      if (run.status !== "Done") {
-        expect(result).toBeNull();
-        expect(verdict).toBe("pending");
-        return;
-      }
-      expect(result.total).toBe(locked.splits.test.length);
-      expect(result.passed).toBeLessThanOrEqual(result.total);
-      if (verdict === "better") expect(delta).toBeGreaterThan(0);
-      if (verdict === "worse") expect(delta).toBeLessThan(0);
-    });
-    const ways = new Set(
-      runs.filter((r) => r.status === "Done").map((r) => r.way),
+    const row = (name) => rows.find((r) => r.run.name === name);
+    /* the earlier finished agent run is seeded; the newer one is not scored yet */
+    expect(row("support-agent@a41f").verdict).toBe("first");
+    expect(row("support-agent@a41f").result.total).toBe(
+      locked.splits.test.length,
     );
-    expect(rows.filter((r) => r.verdict === "first").length).toBe(ways.size);
-    rows
-      .filter((r) => r.prev)
-      .forEach((r) => expect(r.prev.way).toBe(r.run.way));
+    expect(row("support-agent@b72c").verdict).toBe("pending");
+    expect(row("support-agent@b72c").result).toBeNull();
+    /* a model checkpoint has no way to be scored on test */
+    ["qwen-ckpt-10", "qwen-ckpt-11", "qwen-ckpt-12"].forEach((n) => {
+      expect(row(n).verdict).toBe("unscored");
+      expect(row(n).result).toBeNull();
+    });
   });
+
+  it("records a test run for a finished agent run and compares it", () => {
+    const runs = runsOf(env, state, LATER);
+    const newest = runs.find((r) => r.name === "support-agent@b72c");
+    expect(canScoreOnTest(newest)).toBe(true);
+    const patch = testRunPatch(env, state, newest, NOW + 1000);
+    expect(patch.rlTestRuns).toHaveLength(1);
+    expect(patch.rlTestRuns[0].runId).toBe(newest.id);
+    const next = { ...state, ...patch };
+    const row = testResultsOf(env, next, runsOf(env, next, LATER)).find(
+      (r) => r.run.id === newest.id,
+    );
+    expect(row.result.total).toBe(locked.splits.test.length);
+    expect(row.prev.name).toBe("support-agent@a41f");
+    expect(["better", "worse", "same"]).toContain(row.verdict);
+    if (row.verdict === "better") expect(row.delta).toBeGreaterThan(0);
+    if (row.verdict === "worse") expect(row.delta).toBeLessThan(0);
+    /* deterministic, and a little below the train pass rate */
+    expect(testRunPatch(env, state, newest, NOW + 5).rlTestRuns[0].passed).toBe(
+      patch.rlTestRuns[0].passed,
+    );
+    const t = patch.rlTestRuns[0];
+    expect(t.passed / t.total).toBeLessThanOrEqual(
+      newest.passRate + 0.5 / t.total,
+    );
+  });
+
+  it("scores neither a running run nor a model checkpoint", () => {
+    const runs = runsOf(env, state);
+    const live = runs.find((r) => r.status === "Running");
+    expect(canScoreOnTest(live)).toBe(false);
+    expect(testRunPatch(env, state, live)).toBeNull();
+    const model = runs.find((r) => r.way === "model" && r.status === "Done");
+    expect(testRunPatch(env, state, model)).toBeNull();
+    expect(testResultsOf(env, state, runs).find((r) => r.run.id === live.id).verdict).toBe(
+      "training",
+    );
+  });
+
+  it("ignores a test run recorded before the lock", () => {
+    const runs = runsOf(env, state, LATER);
+    const newest = runs.find((r) => r.name === "support-agent@b72c");
+    const stale = {
+      ...state,
+      rlTestRuns: [
+        { runId: newest.id, at: "2026-11-01T00:00:00.000Z", passed: 1, total: 4 },
+      ],
+    };
+    expect(
+      testResultsOf(env, stale, runs).find((r) => r.run.id === newest.id)
+        .verdict,
+    ).toBe("pending");
+  });
+
   it("estimates a run's credits from the train split", () => {
     const c = costEstimateOf(state);
     expect(c.tasks).toBe(locked.splits.train.length);
     expect(c.credits).toBe(c.tasks * c.perTask * c.each);
+  });
+});
+
+describe("keys", () => {
+  it("fails the check for a missing or revoked key", () => {
+    expect(keyCheckOf({ ...state, rlKeys: [] }).ok).toBe(false);
+    expect(keyCheckOf(state).ok).toBe(true);
+    const revoked = { ...state, ...revokeKeyPatch(state, "k1", NOW) };
+    expect(keyCheckOf(revoked)).toEqual({ ok: false, reason: "revoked" });
+  });
+
+  it("cancels the running run when the key is revoked", () => {
+    const revoked = { ...state, ...revokeKeyPatch(state, "k1", NOW) };
+    const live = runsOf(env, revoked, NOW + 60000).find(
+      (r) => r.id === "ckpt-12",
+    );
+    expect(live.status).toBe("Cancelled");
+    expect(rlRunningCountOf(revoked, NOW + 60000)).toBe(0);
+    /* it stays cancelled, even with a new key */
+    const again = {
+      ...revoked,
+      rlKeys: [{ ...key, id: "k2", createdAt: new Date(NOW).toISOString() }, ...revoked.rlKeys],
+    };
+    expect(
+      runsOf(env, again, NOW + 60000).find((r) => r.id === "ckpt-12").status,
+    ).toBe("Cancelled");
+  });
+});
+
+const grown2 = (st) => ({
+  ...st,
+  scenarios: [...st.scenarios, { id: "sc-extra", title: "Extra", subActors: [] }],
+});
+
+describe("lock lifecycle", () => {
+  it("unlocks, keeps the keys, stops running attempts and remembers the lock", () => {
+    const patch = unlockPatch(state, NOW);
+    expect(patch.lockedRelease).toBeNull();
+    expect(patch.rlLockHistory).toHaveLength(1);
+    expect(patch.rlLockHistory[0]).toMatchObject({
+      version: "v1",
+      at: LOCK_AT,
+      splits: locked.splits,
+    });
+    expect(patch.rlKeys).toBeUndefined();
+    const next = { ...state, ...patch };
+    expect(rlRunningCountOf(next, NOW + 1000)).toBe(0);
+    expect(runsOf(env, next)).toEqual([]);
+  });
+
+  it("keeps each scenario's split when it is locked again", () => {
+    /* move two scenarios against the seeded split, lock, unlock, add one, lock again */
+    const moved = {
+      ...state,
+      lockedRelease: null,
+      rlSplitMoves: { "sc-0": "test", "sc-11": "train" },
+    };
+    const first = lockPatch(env, moved, NOW);
+    const lockedOnce = { ...moved, ...first };
+    expect(first.lockedRelease.splits.test).toContain("sc-0");
+    expect(first.lockedRelease.splits.train).toContain("sc-11");
+    const off = { ...lockedOnce, ...unlockPatch(lockedOnce, NOW + 1000) };
+    const grown = {
+      ...off,
+      rlSplitMoves: {},
+      scenarios: [...scenarios, { id: "sc-new", title: "New", subActors: [] }],
+    };
+    const next = nextSplitOf(grown);
+    expect(next.test).toContain("sc-0");
+    expect(next.train).toContain("sc-11");
+    first.lockedRelease.splits.train.forEach((id) =>
+      expect(next.train).toContain(id),
+    );
+    expect(next.of("sc-new")).toBeTruthy();
+    /* locking over a lock in force keeps its splits too, and stops its runs */
+    const over = lockPatch(env, grown2(lockedOnce), NOW + 2000);
+    expect(over.rlLockHistory).toHaveLength(1);
+    expect(over.rlCancelledAt).toBeTruthy();
+    expect(over.lockedRelease.splits.test).toContain("sc-0");
+  });
+
+  it("needs both splits to lock", () => {
+    expect(canLockSplit({ scenarios })).toBe(true);
+    expect(canLockSplit({ scenarios: scenarios.slice(0, 1) })).toBe(false);
+    expect(canLockSplit({ scenarios: [] })).toBe(false);
+    expect(splitOf({ scenarios }).train.length).toBeGreaterThan(0);
+  });
+});
+
+describe("isRlEnv", () => {
+  it("is true for chat environments only", () => {
+    expect(isRlEnv({ surface: "chat" })).toBe(true);
+    ["voice", "browser", "computer", "coding", "cli", "email", "sim", "mcp", "api", "multi"].forEach(
+      (surface) => expect(isRlEnv({ surface })).toBe(false),
+    );
+    expect(isRlEnv({ type: "chat" })).toBe(true);
+    expect(isRlEnv({ typeLabel: "Chat" })).toBe(true);
+    ["chat_webhook", "api_agent", "mcp_agent"].forEach((agentType) =>
+      expect(isRlEnv({ agentType })).toBe(true),
+    );
+    ["voice_platform", "browser_agent", "coding_agent", "sim_agent"].forEach(
+      (agentType) => expect(isRlEnv({ agentType })).toBe(false),
+    );
+    ["voice", "coding", "computer"].forEach((type) =>
+      expect(isRlEnv({ type, typeLabel: type })).toBe(false),
+    );
+    expect(isRlEnv(null)).toBe(false);
+  });
+});
+
+describe("ways in", () => {
+  it("enables hosting your agent only with an agent we host from source", () => {
+    const wayOf = (st, id) => rlWaysOf(env, st).find((w) => w.id === id);
+    expect(wayOf(state, "train_my_model").label).toBe(
+      "We host your agent, it calls your model",
+    );
+    expect(wayOf(state, "train_my_model")).toMatchObject({
+      enabled: false,
+      reason: "Needs an agent we host from source",
+    });
+    const platform = {
+      ...state,
+      agent: { sourceKind: "platform", values: { provider: "vapi", agentId: "a1" } },
+    };
+    expect(wayOf(platform, "train_my_model").enabled).toBe(false);
+    const repo = {
+      ...state,
+      agent: { sourceKind: "repo", values: { repoUrl: "https://github.com/acme/agent" } },
+    };
+    expect(wayOf(repo, "train_my_model").enabled).toBe(true);
+    expect(wayOf(state, "whole_agent").enabled).toBe(true);
+  });
+});
+
+describe("one code story", () => {
+  it("uses the RL endpoint and the key headers, and no invented SDK", () => {
+    const code = rlOrsExampleOf(env, "anthropic");
+    expect(code).toContain("https://api.futureagi.com/simulate/api/rl/v1");
+    expect(code).toContain("X-API-Key");
+    expect(code).toContain("X-Secret-Key");
+    expect(code).toContain("format=anthropic");
+    expect(code).not.toMatch(/futureagi import|client\.rl/);
   });
 });

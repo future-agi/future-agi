@@ -6,7 +6,7 @@
   against the environment version they ran on; a later version is Checks
   pending until they run again. A ready release can be locked: tasks,
   train/test splits and the scorer freeze. Only a locked release has RL
-  access — a split, an API key and sessions metered in credits.
+  access — a split, an API key and attempts metered in credits.
 */
 import { currentEnvVersion } from "./versions";
 
@@ -88,8 +88,24 @@ const hash = (s) => {
 
 /* ── the split before locking (backend: versions/lock-split + choose) ──────── */
 
-/** RL access is chat only: the backend refuses voice environments (environment_not_chat). */
-export const isRlEnv = (env) => !["voice", "multi"].includes(env?.surface);
+/* Agent types that are chat environments (the world's agent type decides). */
+const CHAT_AGENT_TYPES = ["chat_webhook", "api_agent", "mcp_agent"];
+
+/**
+ * RL access is chat only: the backend refuses everything else
+ * (environment_not_chat). An environment says its surface; a catalogue world
+ * says its type ("chat") or the agent type it is built for.
+ */
+export const isRlEnv = (env) => {
+  if (!env) return false;
+  if (env.surface) return env.surface === "chat";
+  return (
+    env.type === "chat" ||
+    /^chat$/i.test(String(env.typeLabel || "")) ||
+    CHAT_AGENT_TYPES.includes(env.typeId) ||
+    CHAT_AGENT_TYPES.includes(env.agentType)
+  );
+};
 
 /**
  * Each scenario's split. Locked: the locked split, read-only. Not locked: a
@@ -107,14 +123,47 @@ export const splitOf = (envState) => {
       moved: 0,
       locked: true,
       of: (id) =>
-        test.has(id) ? "test" : locked.splits.train.includes(id) ? "train" : null,
+        test.has(id)
+          ? "test"
+          : locked.splits.train.includes(id)
+            ? "train"
+            : null,
     };
   }
+  return nextSplitOf(envState);
+};
+
+/* The split an earlier lock gave each scenario: the lock in force, else the
+   latest one that was unlocked. Dev rule: each scenario keeps its split in
+   every later lock. */
+const earlierSplitOf = (envState) => {
+  const from =
+    envState?.lockedRelease?.splits || envState?.rlLockHistory?.[0]?.splits;
+  return {
+    train: new Set(from?.train || []),
+    test: new Set(from?.test || []),
+  };
+};
+
+/**
+ * The split a lock made now would freeze: scenarios keep the split an earlier
+ * lock gave them, new ones get the seeded default, and the author's moves
+ * sit on top. Same shape as splitOf.
+ */
+export const nextSplitOf = (envState) => {
   const ids = (envState?.scenarios || [])
     .filter((s) => !s.archived)
     .map((s) => s.id);
   const moves = envState?.rlSplitMoves || {};
-  const seeded = (id) => (hash(id) % 5 === 0 ? "test" : "train");
+  const earlier = earlierSplitOf(envState);
+  const seeded = (id) =>
+    earlier.test.has(id)
+      ? "test"
+      : earlier.train.has(id)
+        ? "train"
+        : hash(id) % 5 === 0
+          ? "test"
+          : "train";
   let test = ids.filter((id) => (moves[id] || seeded(id)) === "test");
   let train = ids.filter((id) => !test.includes(id));
   /* A lock needs at least one of each. */
@@ -134,6 +183,13 @@ export const splitOf = (envState) => {
   };
 };
 
+/** A lock needs both splits. */
+export const canLockSplit = (envState) => {
+  const { train, test } = nextSplitOf(envState);
+  return train.length > 0 && test.length > 0;
+};
+export const LOCK_NEEDS_BOTH = "Needs at least one scenario in train and in test";
+
 /** Move scenarios to train or test before locking. A locked split refuses (409 on the backend). */
 export const moveSplitPatch = (envState, ids, split) => {
   if (envState?.lockedRelease) return null;
@@ -144,115 +200,88 @@ export const moveSplitPatch = (envState, ids, split) => {
   return { rlSplitMoves: moves };
 };
 
-/** Lock: freeze this version and the split as it stands (the author's moves included). */
-export const lockPatch = (env, envState) => {
-  const { train, test } = splitOf(envState);
-  const titleOf = (id) =>
-    (envState.scenarios || []).find((s) => s.id === id)?.title || id;
-  const now = Date.now();
-  /* A trainer already tried it: what the sessions table looks like in use. */
-  const rlSessions = [
-    ...train.slice(0, 3).map((id, i) => ({
-      id: `rl-${id}`,
-      task: titleOf(id),
-      split: "train",
-      status: ["Complete", "Step limit", "Cancelled"][i],
-      release: versionOf(env, envState),
-      rewardVersion: "v1",
-      reward: [1, 0, null][i],
-      ...(i === 2 && { rewardNote: "Not scored" }),
-      credits: 12 + i * 3,
-    })),
-    ...test.slice(0, 1).map((id) => ({
-      id: `rl-${id}`,
-      task: titleOf(id),
-      split: "test",
-      status: "Grading error",
-      release: versionOf(env, envState),
-      rewardVersion: "v1",
-      reward: null,
-      rewardNote: "Not scored",
-      credits: 9,
-    })),
-  ];
+/**
+ * Lock: freeze this version and the split a lock would make now (each
+ * scenario keeps the split an earlier lock gave it). Locking again over a
+ * lock in force replaces it: the old one goes to the history and the attempts
+ * running on it stop.
+ */
+export const lockPatch = (env, envState, now = Date.now()) => {
+  const { train, test } = nextSplitOf(envState);
+  const at = new Date(now).toISOString();
+  const old = envState?.lockedRelease;
   return {
     lockedRelease: {
       version: versionOf(env, envState),
-      at: new Date(now).toISOString(),
+      at,
       splits: { train, test },
       rewardVersion: "reward r1",
     },
-    rlSessions: [
-      ...rlSessions,
-      {
-        id: `rl-${train[0] || "x"}-live`,
-        task: titleOf(train[0]),
-        split: "train",
-        status: "Running",
-        release: versionOf(env, envState),
-        rewardVersion: "v1",
-        reward: null,
-        rewardNote: "Not finished",
-        credits: 4,
-      },
-    ],
+    ...(old && {
+      rlLockHistory: [
+        {
+          version: old.version,
+          at: old.at,
+          unlockedAt: at,
+          splits: old.splits,
+        },
+        ...(envState.rlLockHistory || []),
+      ],
+      rlCancelledAt: at,
+    }),
   };
 };
 
-/* How a session finished (rl.md: complete, step limit or cancelled, each
-   reported differently). Older saves said Finished / Failed. */
-const SESSION_STATUS = { Finished: "Complete", Failed: "Step limit" };
-export const sessionStatusOf = (s) => SESSION_STATUS[s?.status] || s?.status;
+/**
+ * Unlock (backend: unlocking cancels the lock's attempts as `unlocked`): the
+ * lock goes to the history with its splits, running attempts stop, keys stay.
+ * Scores stay with the runs; each scenario keeps its split for the next lock.
+ */
+export const unlockPatch = (envState, now = Date.now()) => {
+  const old = envState?.lockedRelease;
+  if (!old) return null;
+  const at = new Date(now).toISOString();
+  return {
+    lockedRelease: null,
+    rlLockHistory: [
+      {
+        version: old.version,
+        at: old.at,
+        unlockedAt: at,
+        splits: old.splits,
+      },
+      ...(envState.rlLockHistory || []),
+    ],
+    rlCancelledAt: at,
+  };
+};
 
 /** The reward version is fixed by the locked release; "reward r1" in older saves is v1. */
 export const rewardLabelOf = (v) => String(v || "v1").replace(/^reward r/, "v");
 
-/** Tool formats the session prompt can be returned in. */
+/** Tool formats the tools listing can return (`?format=`; ORS is the default). */
 export const TOOL_FORMATS = [
+  { id: "ors", label: "ORS" },
   { id: "openai", label: "OpenAI tools" },
   { id: "anthropic", label: "Anthropic tools" },
   { id: "mcp", label: "MCP" },
 ];
 export const isToolFormat = (id) => TOOL_FORMATS.some((f) => f.id === id);
 
-/** Why a session is refused: "capacity" | "credits" (demo: ?rl=...). */
+/** Why an attempt is refused: "capacity" | "credits" (demo: ?rl=...). */
 export const RL_REFUSALS = {
   capacity: {
-    title: "No capacity right now — the session was refused, not queued.",
-    todo: "The SDK retries on its own after the Retry-After time (30 s here).",
+    title: "No capacity right now — the attempt was refused, not queued.",
+    todo: "Your trainer retries after the Retry-After time (30 s here).",
   },
   credits: {
-    title: "Out of credits — the session was refused, not queued.",
-    todo: "Raise your credit limit; the SDK stops and reports it.",
+    title: "Out of credits — the attempt was refused, not queued.",
+    todo: "Raise your credit limit; it is not retried.",
   },
 };
 
-/** A trainer opens a session: it keeps the release and reward version it ran with. */
-export const openSessionPatch = (envState, split, rewardVersion) => {
-  const ids = (envState?.lockedRelease?.splits || {})[split] || [];
-  const sessions = envState?.rlSessions || [];
-  const id = ids[sessions.length % Math.max(1, ids.length)];
-  const task =
-    (envState?.scenarios || []).find((s) => s.id === id)?.title || id || "Task";
-  return {
-    rlSessions: [
-      {
-        id: `rl-${Date.now().toString(36)}`,
-        task,
-        split,
-        status: "Complete",
-        release: envState?.lockedRelease?.version || "v1",
-        rewardVersion,
-        reward: rewardVersion === "v2" ? 0.75 : 1,
-        credits: 12,
-      },
-      ...sessions,
-    ],
-  };
-};
-
-/** A new API key for RL access — only its masked form is ever kept. */
-export const rlKeyPatch = (envState, split) => {
+/** A new RL trainer key — only its masked form is ever kept. One key works on every RL environment in the workspace. */
+export const rlKeyPatch = (envState, split = "train") => {
   const tail = Math.random().toString(36).slice(2, 6);
   return {
     rlKeys: [
@@ -267,74 +296,25 @@ export const rlKeyPatch = (envState, split) => {
   };
 };
 
-/** The trainer's calls, on the futureagi SDK: tasks, a session, a tool call with its reward. */
-export const rlCodeOf = (env, envState, split, toolFormat = "openai") => {
-  const r = envState?.lockedRelease;
-  const tool = (env?.tools || [])[0]?.name || "lookup_order";
-  return `from futureagi import Client
-
-client = Client()  # FI_API_KEY: your RL access key
-envr = client.rl.environment("${env?.id || "<environment-id>"}", release="${r?.version || "v1"}", split="${split}")
-envr.tool_format = "${toolFormat}"
-
-for task in envr.tasks():
-    # the SDK retries refused sessions after Retry-After
-    session = envr.open_session(task.id)      # a fresh, isolated world
-    prompt = session.prompt()                 # instructions and tools
-    result = session.call_tool("${tool}", {...})
-    print(result.output, result.reward, result.finished)
-    session.close()                           # final reward, reward ${envState?.rlReward || rewardLabelOf(r?.rewardVersion)}`;
+/** Revoke a key (backend: a disabled key cancels its attempts as `key_revoked`). */
+export const revokeKeyPatch = (envState, keyId, now = Date.now()) => {
+  const at = new Date(now).toISOString();
+  return {
+    rlKeys: (envState?.rlKeys || []).map((k) =>
+      k.id === keyId && !k.revokedAt ? { ...k, revokedAt: at } : k,
+    ),
+    rlCancelledAt: at,
+  };
 };
+
+/** The key a trainer would use: the newest one. */
+export const activeKeyOf = (envState) => (envState?.rlKeys || [])[0] || null;
 
 /* ── at scale (T46; rl.md "What the environment must expose") ─────────────── */
 
-/** Sessions one environment runs at once, and what a session costs. */
-export const RL_SCALE = { limit: 200, creditsPerSession: 12 };
+/** Live attempts at once per organisation (RL_MAX_LIVE_SANDBOXES), and what an attempt costs. */
+export const RL_SCALE = { limit: 20, creditsPerSession: 12 };
 
-/** The isolation check (rl.md RL-2): many sessions, one record, no sharing. */
+/** The isolation check (rl.md RL-2): sessions changing one record never share a world. */
 export const RL_ISOLATION =
-  "200 sessions changed the same record at once; each saw only its own world.";
-
-/** The clients a trainer can call the endpoint with. */
-export const RL_CLIENTS = [
-  { id: "sdk", label: "futureagi SDK" },
-  { id: "ors", label: "Any ORS client" },
-];
-
-/** The same calls over the Open Reward Standard HTTP API, for existing ORS clients. */
-export const orsCodeOf = (envId, release, split) =>
-  `# Point any Open Reward Standard client at this base URL
-BASE=https://api.futureagi.com/rl/ors/v1
-KEY="Authorization: Bearer $FI_API_KEY"   # your RL access key
-
-curl -H "$KEY" "$BASE/environments/${envId}/tasks?split=${split}&release=${release}"
-curl -H "$KEY" -X POST "$BASE/environments/${envId}/sessions" -d '{"task_index": 0}'
-curl -H "$KEY" -X POST "$BASE/sessions/<session-id>/tools/<tool>" -d '{...}'
-#   → output, reward, finished`;
-
-/** The full loop, many sessions at once: the guide's example (rl.md worked example). */
-export const rlLoopCodeOf = (env, envState) => {
-  const r = envState?.lockedRelease;
-  return `import asyncio
-from futureagi import AsyncClient
-
-client = AsyncClient()  # FI_API_KEY: your RL access key
-envr = client.rl.environment(
-    "${env?.id || "<environment-id>"}", release="${r?.version || "v1"}", split="train"
-)
-
-async def episode(task):
-    # its own copy of the world
-    async with envr.open_session(task.id) as session:
-        prompt = await session.prompt()
-        while True:
-            call = my_policy(prompt)  # your model
-            result = await session.call_tool(call.name, call.args)
-            if result.finished:
-                return result.reward
-
-tasks = await envr.tasks()
-batch = tasks[:${RL_SCALE.limit}]
-rewards = await asyncio.gather(*(episode(t) for t in batch))
-train_step(rewards)  # your training code`;
-};
+  "Two sessions changed the same record at once; each saw only its own world.";

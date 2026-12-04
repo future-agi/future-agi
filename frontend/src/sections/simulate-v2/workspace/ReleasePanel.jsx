@@ -6,7 +6,9 @@ import StatusBadge from "src/components/status-badge/StatusBadge";
 import { SectionCard } from "../components/primitives";
 import { catalogueOfEnv } from "../_mock/catalogue";
 import {
+  LOCK_NEEDS_BOTH,
   RELEASE_CHECKS,
+  canLockSplit,
   checksStateOf,
   isRlEnv,
   rewardLabelOf,
@@ -14,6 +16,8 @@ import {
 } from "../_mock/release";
 import { envLabelOf } from "../_mock/envVersionKinds";
 import RlLockDialog from "./rl/RlLockDialog";
+import RlUnlockDialog from "./rl/RlUnlockDialog";
+import useRlRuns from "./rl/useRlRuns";
 
 /*
   An environment release (catalogue.md, rl.md): five release checks gate
@@ -61,6 +65,9 @@ export default function ReleasePanel({
   /* Built from scratch and not saved yet: Save comes first, then Lock. */
   const unsaved = !!env?.builtFrom?.releaseStep && !env?.releaseSavedAt;
   const [confirmLock, setConfirmLock] = useState(false);
+  const [confirmUnlock, setConfirmUnlock] = useState(false);
+  /* A lock needs both splits. */
+  const bothSplits = canLockSplit(envState);
   useEffect(() => {
     if (!running) return undefined;
     const t = setTimeout(() => {
@@ -250,22 +257,37 @@ export default function ReleasePanel({
                     : "The checks run by themselves once this version is built. Nothing is shown as Ready until all five pass."}
         </Typography>
         {locked ? (
-          onCopy &&
-          !own && (
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={onCopy}
-              startIcon={<Iconify icon="solar:copy-linear" width={14} />}
-              sx={{
-                color: "text.primary",
-                borderColor: "divider",
-                flexShrink: 0,
-              }}
-            >
-              Copy to edit
-            </Button>
-          )
+          <>
+            {own && patch && (
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => setConfirmUnlock(true)}
+                sx={{
+                  color: "text.primary",
+                  borderColor: "divider",
+                  flexShrink: 0,
+                }}
+              >
+                Unlock
+              </Button>
+            )}
+            {onCopy && !own && (
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={onCopy}
+                startIcon={<Iconify icon="solar:copy-linear" width={14} />}
+                sx={{
+                  color: "text.primary",
+                  borderColor: "divider",
+                  flexShrink: 0,
+                }}
+              >
+                Copy to edit
+              </Button>
+            )}
+          </>
         ) : (
           <>
             <Button
@@ -290,7 +312,9 @@ export default function ReleasePanel({
                     ? st.stale
                       ? `The checks passed on ${shown(st.checkedVersion)}, not this version. Run them again; all five must pass to lock.`
                       : "Run the checks first — all five must pass before this release can be locked."
-                    : ""
+                    : !bothSplits
+                      ? LOCK_NEEDS_BOTH
+                      : ""
                 }
               >
                 <span>
@@ -298,7 +322,7 @@ export default function ReleasePanel({
                     size="small"
                     variant="contained"
                     color="primary"
-                    disabled={!patch || !st.ready || running}
+                    disabled={!patch || !st.ready || running || !bothSplits}
                     onClick={() => setConfirmLock(true)}
                     startIcon={
                       <Iconify icon="solar:lock-keyhole-linear" width={14} />
@@ -333,6 +357,14 @@ export default function ReleasePanel({
           onClose={() => setConfirmLock(false)}
         />
       )}
+      {confirmUnlock && locked && (
+        <RlUnlockDialog
+          envState={envState}
+          patch={patch}
+          version={shown(locked.version)}
+          onClose={() => setConfirmUnlock(false)}
+        />
+      )}
     </SectionCard>
   );
 }
@@ -347,12 +379,12 @@ ReleasePanel.propTypes = {
   own: PropTypes.bool,
 };
 
-/* The release's RL access, one line: locked → open, with its runs and a
-   link to the tab; not locked → what it needs first, with the same link. */
+/* The release's RL access, one line: locked → open, with its runs (from the
+   same list the RL access tab shows) and a link to the tab; not locked → what it needs first, with the same link. */
 function RlAccessRow({ env, envState, unsaved, onOpen }) {
   const locked = envState.lockedRelease;
-  const sessions = envState.rlSessions || [];
-  const running = sessions.filter((x) => x.status === "Running").length;
+  const runs = useRlRuns(env, envState);
+  const running = runs.filter((r) => r.status === "Running").length;
   const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
   return (
     <Stack
@@ -374,8 +406,8 @@ function RlAccessRow({ env, envState, unsaved, onOpen }) {
       >
         {locked
           ? [
-              `Open on release ${envLabelOf(env, envState, locked.version)}`,
-              sessions.length ? plural(sessions.length, "session") : null,
+              `Open on ${envLabelOf(env, envState, locked.version)}`,
+              runs.length ? plural(runs.length, "run") : null,
               running ? `${running} running` : null,
             ]
               .filter(Boolean)

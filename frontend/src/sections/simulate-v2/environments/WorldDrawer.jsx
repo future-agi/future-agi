@@ -15,6 +15,7 @@ import SideDrawer from "../components/SideDrawer";
 import TemplateBuildPanel from "./TemplateBuildPanel";
 import WorldPreview from "./WorldPreview";
 import WorldRlAccess from "./WorldRlAccess";
+import { isRlEnv } from "../_mock/release";
 import WorldParity from "./WorldParity";
 import { QuietTag } from "./LandingBits";
 import OpenEnvActions from "./OpenEnvActions";
@@ -217,8 +218,7 @@ export default function WorldDrawer({
           </Stack>
 
           {/* Why it can't be started, or what a retired release means. */}
-          {(blocked ||
-            entry?.release?.status === "retired") && (
+          {(blocked || entry?.release?.status === "retired") && (
             <Stack
               direction="row"
               spacing={1}
@@ -305,7 +305,8 @@ export default function WorldDrawer({
             {/* builder.md "Customize a ready environment": a private copy. */}
             <Tab value="customize" label="Customize" />
             {/* rl.md step 1: a trainer starts from the catalogue. */}
-            {entry && <Tab value="rl" label="RL access" />}
+            {/* RL access is chat only (voice is refused by the endpoint). */}
+            {entry && isRlEnv(world) && <Tab value="rl" label="RL access" />}
             {/* T26: a public benchmark proves its scores match its own grader. */}
             {entry?.benchmark && <Tab value="parity" label="Score parity" />}
           </CustomTabs>

@@ -7,12 +7,14 @@
 import { useSyncExternalStore } from "react";
 import { envAgentKey } from "./agentRegistry";
 import { observeProjectById } from "./connectAgent";
+import { isRlEnv } from "./release";
+import { rlRunningCountOf } from "./rlRuns";
 
 const KEY = "fagi.simulate.runningNow";
 const EVENT = "fagi:running-now";
 
 /** Work started and not finished, across every environment: runs, RSI
-    fixes (improvements) and builder jobs (tasks.md T33). */
+    fixes (improvements), builder jobs (tasks.md T33) and RL training runs. */
 export const runningCountOf = (state) =>
   Object.values(state?.byEnv || {}).reduce(
     (n, es) =>
@@ -27,7 +29,11 @@ export const runningCountOf = (state) =>
     0,
   ) +
   (state?.myEnvironments || []).filter((e) => e.buildStatus === "building")
-    .length;
+    .length +
+  (state?.myEnvironments || []).reduce(
+    (n, e) => n + (isRlEnv(e) ? rlRunningCountOf(state?.byEnv?.[e.id]) : 0),
+    0,
+  );
 
 export const publishRunning = (n) => {
   try {

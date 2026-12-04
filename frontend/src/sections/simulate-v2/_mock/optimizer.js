@@ -182,7 +182,35 @@ export const searchScope = ({
     remembered: (t) => !!rowOf(t).regressionMemory,
     left,
     proposedTargets,
+    /* A locked release's fixed split: ids of its train and test scenarios. */
+    locked: es?.lockedRelease?.splits
+      ? {
+          train: new Set(es.lockedRelease.splits.train || []),
+          test: new Set(es.lockedRelease.splits.test || []),
+          idOf: (t) => rowOf(t).id || t.id,
+        }
+      : null,
   };
+};
+
+/*
+  A locked release fixes the split: the test scenarios are the held-back set
+  and nothing else is, so the fix can never learn them. Everything else trains
+  — a fix's own scenarios included, since they are what it is for. Without a
+  lock the seeded deal stands.
+*/
+export const applyLockedSplit = (split, scope) => {
+  const lock = scope?.locked;
+  if (!lock) return split;
+  const held = scope.tasks.filter((t) => lock.test.has(lock.idOf(t)));
+  const heldSet = new Set(held);
+  const train = scope.tasks.filter((t) => !heldSet.has(t));
+  const out = { ...split, train, held };
+  if (split.target) {
+    const was = new Set([...split.target, ...split.held]);
+    out.target = train.filter((t) => was.has(t));
+  }
+  return out;
 };
 
 /* Outdated or Re-check — the scenario's grading no longer matches the set. */
@@ -1300,9 +1328,11 @@ export const runSearch = ({
     (failing for some other reason, flaky today) aren't part of this
     improvement. Older records search on target plus the rest, as before.
   */
-  const split =
+  const split = applyLockedSplit(
     issueSplit ||
-    splitScenarios(scope.tasks, `${env?.id || seed}-split`, scope.holdable);
+      splitScenarios(scope.tasks, `${env?.id || seed}-split`, scope.holdable),
+    scope,
+  );
   /* An issue that reproduced nowhere (Continue anyway) still aims at its own scenarios. */
   const train0 = !rsi
     ? split.train
@@ -2116,7 +2146,8 @@ export const runSearch = ({
     (new improvements).
   */
   const confirm =
-    rsi && chosen?.accepted && heldMeasured.length && !issueSplit?.thin
+    rsi && chosen?.accepted && heldMeasured.length &&
+    (scope.locked || !issueSplit?.thin)
       ? scoreHeld(chosen.trial, 0, "confirm")
       : null;
   const proof = confirm || chosen;
@@ -2250,13 +2281,13 @@ export const runSearch = ({
       },
     }),
     /* The three sets, for the proof. */
-    split: issueSplit
+    split: issueSplit && !scope.locked
       ? {
           kind: issueFix ? "issue" : "goal",
           ...issueSplit.groups,
           thin: issueSplit.thin,
         }
-      : { kind: "core" },
+      : { kind: "core", ...(scope.locked && { locked: true }) },
     /* The must-pass set: its own scenarios (new improvements), else read off the two halves. */
     mustPass: (() => {
       const list = rsi

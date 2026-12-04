@@ -1,13 +1,13 @@
 import PropTypes from "prop-types";
-import { useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Box } from "@mui/material";
 import { paths } from "src/routes/paths";
-import { rlRunsOf, previousRunOf } from "../../_mock/rlRuns";
+import { previousRunOf } from "../../_mock/rlRuns";
 import RlAfterLock from "./RlAfterLock";
 import RlBeforeLock from "./RlBeforeLock";
 import RlCompareView from "./RlCompareView";
 import RlRunView from "./RlRunView";
+import useRlRuns from "./useRlRuns";
 
 /*
   The RL access tab: how RL works here and how to get ready before the lock;
@@ -18,12 +18,7 @@ export default function RlAccessTab({ env, envState, patch, onGo }) {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const locked = envState?.lockedRelease || null;
-  const lockedAt = locked?.at;
-  const runs = useMemo(
-    () => rlRunsOf(env, envState),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [env?.id, lockedAt, envState?.scenarios],
-  );
+  const runs = useRlRuns(env, envState);
   const setQuery = (changes) =>
     setParams(
       (prev) => {
@@ -58,7 +53,9 @@ export default function RlAccessTab({ env, envState, patch, onGo }) {
     );
   } else if (find(cmpA)) {
     const a = find(cmpA);
-    const b = find(cmpB) || previousRunOf(runs, a);
+    /* Only a run of the same way in is compared. */
+    const other = find(cmpB);
+    const b = other?.way === a.way ? other : previousRunOf(runs, a);
     body = b ? (
       <RlCompareView
         a={a}
@@ -89,6 +86,7 @@ export default function RlAccessTab({ env, envState, patch, onGo }) {
         runs={runs}
         onOpenRun={(id) => setQuery({ rlRun: id })}
         onRunTest={() => toScenarios("test")}
+        onGo={onGo}
       />
     );
   }

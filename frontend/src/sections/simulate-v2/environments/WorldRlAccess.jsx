@@ -1,70 +1,78 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
-import { Box, MenuItem, Stack, TextField, Typography } from "@mui/material";
-import { useSearchParams } from "react-router-dom";
-import {
-  RL_REFUSALS,
-  RL_SCALE,
-  TOOL_FORMATS,
-  orsCodeOf,
-  rlCodeOf,
-} from "../_mock/release";
-import {
-  RlKeyRow,
-  RlRefusal,
-  RlRewardLine,
-  RlSessions,
-} from "../workspace/RlAccessParts";
+import { useMemo, useState } from "react";
+import { Stack, Typography } from "@mui/material";
 import { rlOpenOf, splitsOf } from "../_mock/catalogue";
-import { RlClientCode, RlScaleFacts } from "../workspace/RlScaleFacts";
+import { previousRunOf } from "../_mock/rlRuns";
+import RlAfterLock from "../workspace/rl/RlAfterLock";
+import RlCompareView from "../workspace/rl/RlCompareView";
+import RlRunView from "../workspace/rl/RlRunView";
+import useRlRuns from "../workspace/rl/useRlRuns";
 
 /*
   RL access from the catalogue (rl.md step 1: Catalogue → environment → RL
   access). A launch world ships as a locked release with train and test
-  splits, so a trainer can start from here without adopting it first. Test
-  tasks are listed for evaluation without their answers.
+  splits, so a trainer can start from here without adopting it first. It is
+  the same panel as an environment's RL access tab — ways in, endpoint, key,
+  cost, command, training runs and the test split — on a read-only lock built
+  from the catalogue's release. Train only: the test split is scored as a
+  normal run, and its answers and hidden checks stay hidden.
 */
-const Row = ({ label, children }) => (
-  <Stack
-    direction="row"
-    spacing={2}
-    sx={{
-      px: 1.5,
-      py: 0.875,
-      borderTop: "1px solid",
-      borderColor: "divider",
-      "&:first-of-type": { borderTop: 0 },
-    }}
-  >
-    <Typography
-      sx={{
-        typography: "s2",
-        color: "text.tertiary",
-        width: 150,
-        flexShrink: 0,
-      }}
-    >
-      {label}
-    </Typography>
-    <Box sx={{ typography: "s2", color: "text.primary", minWidth: 0 }}>
-      {children}
-    </Box>
-  </Stack>
-);
-Row.propTypes = { label: PropTypes.node, children: PropTypes.node };
+
+/* "2026.10.1" locked on 1 Oct 2026: a ready release was locked when it shipped. */
+const lockedAtOf = (version) => {
+  const [y, m] = String(version).split(".").map(Number);
+  return new Date(Date.UTC(y || 2026, (m || 1) - 1, 1, 9)).toISOString();
+};
+
+/* The world as an environment the RL panel can read, and its lock. */
+const worldEnvOf = (world, codeId) => ({
+  id: codeId,
+  name: world.name,
+  surface: "chat",
+  tools: world.template?.tools || [],
+});
+const worldStateOf = (entry, codeId, n, own) => {
+  const sp = splitsOf(entry, n);
+  const ids = (count, tag) =>
+    Array.from({ length: count || 0 }, (_, i) => `${codeId}-${tag}${i + 1}`);
+  const train = ids(sp.train, "t");
+  const test = ids(sp.test, "x");
+  return {
+    scenarios: [...train, ...test].map((id, i) => ({
+      id,
+      title: `Task ${i + 1}`,
+      /* A ready release has no simulated actors that a trainer must answer. */
+      subActors: [],
+    })),
+    lockedRelease: {
+      version: entry.release.version,
+      at: lockedAtOf(entry.release.version),
+      splits: { train, test },
+      rewardVersion: "v1",
+    },
+    ...own,
+  };
+};
 
 export default function WorldRlAccess({ world }) {
   const entry = world.entry;
   const n = world.scenarios || 40;
   const ready = rlOpenOf(entry, n);
   const host = entry?.host || null;
-  const [split, setSplit] = useState("train");
-  const [format, setFormat] = useState("openai");
-  const reward = "v1";
-  const [keys, setKeys] = useState([]);
-  const [sessions, setSessions] = useState([]);
-  const [params] = useSearchParams();
-  const refusal = RL_REFUSALS[params.get("rl")] || null;
+  /* Keys, test runs and the tool format a trainer sets here; the lock is the release's. */
+  const [own, setOwn] = useState({});
+  const codeId = entry?.templateId || entry?.id || world.id;
+  const env = useMemo(() => worldEnvOf(world, codeId), [world, codeId]);
+  const envState = useMemo(
+    () => (ready ? worldStateOf(entry, codeId, n, own) : null),
+    [ready, entry, codeId, n, own],
+  );
+  const runs = useRlRuns(env, envState);
+  /* A run or a comparison opens in place, like the tab's ?rlRun= and ?rlCompare=. */
+  const [view, setView] = useState({ run: null, compare: null });
+  const patch = (p) => setOwn((prev) => ({ ...prev, ...p }));
+  const back = () => setView({ run: null, compare: null });
+  const find = (id) => runs.find((r) => r.id === id) || null;
 
   if (!ready)
     return (
@@ -72,142 +80,52 @@ export default function WorldRlAccess({ world }) {
         {entry?.release?.testOnly
           ? "Test only · no training · RL access unavailable"
           : host
-          ? `On ${host.name} only · RL access needs a tested adapter and train/test splits`
-          : "RL access opens once this world passes its release checks and ships as a locked release with train and test splits."}
+            ? `On ${host.name} only · RL access needs a tested adapter and train/test splits`
+            : "RL access opens once this world passes its release checks and ships as a locked release with train and test splits."}
       </Typography>
     );
 
-  /* Code names the world by its readable environment id (env-voice-support),
-     not its catalogue number (V15). */
-  const codeId = entry.templateId || entry.id;
-  const sp = splitsOf(entry, n);
-  const { train, test, validation } = sp;
-  const code = rlCodeOf(
-    { id: codeId, tools: world.template?.tools || [] },
-    {
-      lockedRelease: { version: entry.release.version, rewardVersion: reward },
-      rlReward: reward,
-    },
-    split,
-    format,
-  );
+  const a = find(view.compare?.[0]);
+  const b = a ? previousRunOf(runs, a) : null;
+  const compareWith = find(view.compare?.[1]);
+  if (a && (b || compareWith))
+    return (
+      <RlCompareView
+        a={a}
+        b={compareWith?.way === a.way ? compareWith : b}
+        runs={runs}
+        onBack={back}
+        onPick={(x, y) => setView({ run: null, compare: [x, y] })}
+      />
+    );
+  if (find(view.run))
+    return (
+      <RlRunView
+        env={env}
+        envState={envState}
+        run={find(view.run)}
+        runs={runs}
+        onBack={back}
+        onCompare={(x, y) => setView({ run: null, compare: [x, y] })}
+      />
+    );
 
   return (
     <Stack spacing={2}>
       <Typography sx={{ typography: "s2", color: "text.secondary" }}>
         Train your own model on this world. We run the world, the simulated
-        people and the reward; sessions use the same credits as simulations.
+        people and the reward; attempts use the same credits as simulations.
+        {host
+          ? ` Runs here through a tested adapter on ${host.name}; ${entry.scoring}. A scoring failure is a grading error, never 0.`
+          : ""}
       </Typography>
-
-      <Box
-        sx={{
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius: "8px",
-        }}
-      >
-        {host && (
-          <Row label="Source">{`${host.name} · runs here through a tested adapter`}</Row>
-        )}
-        <Row label="Release">
-          {`${entry.release.version} · locked · ${host ? "its own grader" : `reward ${reward}`}`}
-        </Row>
-        <Row label="Splits">
-          {`Train ${train}${validation ? ` · Validation ${validation}` : ""} · Test ${test} tasks (test answers and hidden checks stay hidden)`}
-        </Row>
-        {host ? (
-          <Row label="Reward">
-            {entry.scoring}. A scoring failure is a grading error, never 0.
-          </Row>
-        ) : (
-          <>
-            <Row label="Reward">
-              1 if the scenario passes, 0 if it fails. A scoring failure is a
-              grading error, never 0.
-            </Row>
-          </>
-        )}
-      </Box>
-
-      <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: "wrap" }}>
-        <TextField
-          select
-          size="small"
-          label="Split"
-          value={split}
-          onChange={(e) => setSplit(e.target.value)}
-          sx={{ width: 180 }}
-        >
-          <MenuItem value="train">{`Train · ${train} tasks`}</MenuItem>
-          {validation && (
-            <MenuItem value="validation">{`Validation · ${validation} tasks`}</MenuItem>
-          )}
-          <MenuItem value="test">{`Test · ${test} tasks`}</MenuItem>
-        </TextField>
-        <TextField
-          select
-          size="small"
-          label="Tool format"
-          value={format}
-          onChange={(e) => setFormat(e.target.value)}
-          sx={{ width: 180 }}
-        >
-          {TOOL_FORMATS.map((f) => (
-            <MenuItem key={f.id} value={f.id}>
-              {f.label}
-            </MenuItem>
-          ))}
-        </TextField>
-      </Stack>
-
-      <RlRefusal refusal={refusal} />
-
-      <RlRewardLine
-        reward={reward}
-        release={entry.release.version}
-        host={host}
-      />
-
-      <RlKeyRow
-        created={keys}
-        onCreate={() => {
-          const k = {
-            id: `rlk-${Date.now().toString(36)}`,
-            masked: `fi_rl_••••••••${Math.random().toString(36).slice(2, 6)}`,
-          };
-          setKeys((ks) => [k, ...ks]);
-          return k;
-        }}
-      />
-
-      <RlClientCode
-        sdk={code}
-        ors={orsCodeOf(codeId, entry.release.version, split)}
-      />
-
-      <RlScaleFacts
-        credits={sessions.reduce((n, x) => n + (x.credits || 0), 0)}
-      />
-
-      <RlSessions
-        sessions={sessions}
-        releaseOf={(x) => x.release}
-        tryDisabled={!!refusal}
-        onTry={() =>
-          setSessions((ss) => [
-            {
-              id: `rl-${Date.now().toString(36)}`,
-              task: `Task ${ss.length + 1}`,
-              split,
-              status: "Complete",
-              release: entry.release.version,
-              rewardVersion: reward,
-              reward: 1,
-              credits: RL_SCALE.creditsPerSession,
-            },
-            ...ss,
-          ])
-        }
+      <RlAfterLock
+        env={env}
+        envState={envState}
+        patch={patch}
+        runs={runs}
+        onOpenRun={(id) => setView({ run: id, compare: null })}
+        lockControls={false}
       />
     </Stack>
   );

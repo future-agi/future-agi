@@ -5,8 +5,10 @@
   Each attempt is one scenario played once: it ends Complete, at the Step
   limit, Cancelled or with a Grading error. The reward is 1 if the scenario
   passed, 0 if it failed, and none at all when it was not graded — never 0.
-  Everything here is deterministic: the same environment and the same locked
-  release always give the same runs.
+  Everything here is deterministic: the same environment, the same locked
+  release and the same time always give the same runs. Runs start after the
+  lock and after the first key exists; the Running one finishes after
+  RL_RUN_HOURS.
 */
 import { RL_SCALE } from "./release";
 
@@ -59,21 +61,19 @@ export const rlEndpointOf = (env) =>
 /** The trainer key a person sees: only its masked form is ever kept. */
 export const keyIsMasked = (k) => /•/.test(String(k?.masked || ""));
 
-/** What "Check key" says: it works on the train split, costs no credits. */
+/** What "Check key" says: it works on the train split, costs no credits.
+    A revoked key, or no key at all, fails. */
 export const keyCheckOf = (envState) => {
-  const train = splitCount(envState, "train");
-  return { ok: true, split: "train", tasks: train };
+  const key = (envState?.rlKeys || [])[0] || null;
+  if (!key) return { ok: false, reason: "none" };
+  if (key.revokedAt) return { ok: false, reason: "revoked" };
+  return { ok: true, split: "train", tasks: splitCount(envState, "train") };
 };
 
 const splitCount = (envState, which) =>
   envState?.lockedRelease?.splits?.[which]?.length || 0;
 
 /* ── the commands a trainer runs ─────────────────────────────────────────── */
-
-export const RL_DRIVES = [
-  { id: "whole_agent", label: "Your agent drives" },
-  { id: "train_my_model", label: "Our agent calls your model" },
-];
 
 export const rlCommandOf = (drive, env, runName = "my-first-run") => {
   const slug = envSlugOf(env);
@@ -89,6 +89,20 @@ export const rlCommandOf = (drive, env, runName = "my-first-run") => {
     "export FI_API_KEY=… FI_SECRET_KEY=…   # RL trainer key",
     `python examples/rl_reference_trainer.py --env ${slug} --run "${runName}"`,
   ].join("\n");
+};
+
+/** A run name nothing has used yet, for the way: the next checkpoint, or the next agent build. */
+export const nextRunNameOf = (runs, way) => {
+  const used = new Set((runs || []).map((r) => r.name));
+  if (way === "model") {
+    const n = (runs || [])
+      .map((r) => Number((/^qwen-ckpt-(\d+)$/.exec(r.name) || [])[1]))
+      .filter(Number.isFinite);
+    return `qwen-ckpt-${(n.length ? Math.max(...n) : 9) + 1}`;
+  }
+  const pool = ["c3d9", "d84e", "e05a", "f6b1", "a9c7", "b1e2"];
+  const free = pool.find((h) => !used.has(`support-agent@${h}`));
+  return `support-agent@${free || `x${used.size}`}`;
 };
 
 /* ── the failures a scenario can end on ──────────────────────────────────── */
@@ -116,50 +130,62 @@ const failureOf = (env, rand) => {
 
 /* ── runs ────────────────────────────────────────────────────────────────── */
 
-const HOUR = 3600 * 1000;
+const SEC = 1000;
 
-/* Four runs, oldest first: your agent, then three model checkpoints. */
+/** How long the live run goes on before it is Done. */
+export const RL_RUN_HOURS = 2;
+const RUN_MS = RL_RUN_HOURS * 3600 * 1000;
+
+/* Five runs, oldest first, each starting `at` seconds after the first key
+   (sample data: a trainer that was ready to go — runs appear within seconds):
+   your agent, three model checkpoints, a newer build of your agent, and one
+   checkpoint still training. */
 const RUN_SPECS = [
   {
     key: "agent",
     name: "support-agent@a41f",
     way: "agent",
-    status: "Done",
     base: 0.22,
     end: 0.43,
-    at: 0.1,
+    at: 2,
     perScenario: 20,
   },
   {
     key: "ckpt-10",
     name: "qwen-ckpt-10",
     way: "model",
-    status: "Done",
     base: 0.24,
     end: 0.4,
-    at: 0.3,
+    at: 5,
     perScenario: 20,
   },
   {
     key: "ckpt-11",
     name: "qwen-ckpt-11",
     way: "model",
-    status: "Done",
     base: 0.3,
     end: 0.5,
-    at: 0.5,
+    at: 8,
+    perScenario: 20,
+  },
+  {
+    key: "agent-b72c",
+    name: "support-agent@b72c",
+    way: "agent",
+    base: 0.3,
+    end: 0.58,
+    at: 11,
     perScenario: 20,
   },
   {
     key: "ckpt-12",
     name: "qwen-ckpt-12",
     way: "model",
-    status: "Running",
     base: 0.4,
     end: 0.66,
-    at: 0.92,
+    at: 14,
     perScenario: 20,
-    progress: 0.55,
+    live: true,
   },
 ];
 
@@ -188,12 +214,44 @@ const seriesOf = (attempts, points = SERIES_POINTS) => {
   return out;
 };
 
-const buildRun = (env, envState, spec, now, index) => {
-  const lockedAt = Date.parse(envState.lockedRelease.at) || 0;
+/* Runs start after the lock, and after a trainer key exists: nobody trains
+   without one. No key, no anchor, no runs. */
+const anchorOf = (envState) => {
+  const lockedAt = Date.parse(envState?.lockedRelease?.at) || 0;
+  const made = (envState?.rlKeys || [])
+    .map((k) => Date.parse(k.createdAt))
+    .filter(Number.isFinite);
+  if (!made.length) return null;
+  return Math.max(lockedAt, Math.min(...made));
+};
+
+/* The live run is Running for RL_RUN_HOURS, then Done — unless an unlock or a
+   revoked key stopped it first (Cancelled). */
+const statusOf = (envState, spec, start, now) => {
+  if (!spec.live) return "Done";
+  const stopped = Date.parse(envState?.rlCancelledAt) || 0;
+  if (stopped > start && stopped - start < RUN_MS) return "Cancelled";
+  return now - start < RUN_MS ? "Running" : "Done";
+};
+
+const buildRun = (env, envState, spec, anchor, now) => {
+  const start = anchor + spec.at * SEC;
+  const status = statusOf(envState, spec, start, now);
   const train = trainIdsOf(envState);
   const run = `${env?.id}:${spec.key}`;
   const total = train.length * spec.perScenario;
-  const count = Math.round(total * (spec.progress || 1));
+  const stoppedAt = Date.parse(envState?.rlCancelledAt) || now;
+  const done =
+    status === "Done"
+      ? 1
+      : Math.min(
+          0.96,
+          Math.max(
+            0.04,
+            ((status === "Cancelled" ? stoppedAt : now) - start) / RUN_MS,
+          ),
+        );
+  const count = Math.max(1, Math.round(total * done));
   const difficulty = Object.fromEntries(
     train.map((id) => [id, (rngOf(`${run}:d:${id}`)() - 0.5) * 0.5]),
   );
@@ -202,7 +260,7 @@ const buildRun = (env, envState, spec, now, index) => {
   for (let n = 1; n <= count; n += 1) {
     const scenarioId = train[(n - 1) % train.length];
     const rand = rngOf(`${run}:a:${n}`);
-    const t = count > 1 ? (n - 1) / (count - 1) : 1;
+    const t = total > 1 ? (n - 1) / (total - 1) : 1;
     const p = Math.min(
       0.97,
       Math.max(
@@ -211,19 +269,19 @@ const buildRun = (env, envState, spec, now, index) => {
       ),
     );
     const u = rand();
-    let status;
+    let attemptStatus;
     let reward;
     if (u < 0.035) {
-      status = "Cancelled";
+      attemptStatus = "Cancelled";
       reward = null;
     } else if (u < 0.06) {
-      status = "Grading error";
+      attemptStatus = "Grading error";
       reward = null;
     } else if (rand() < p) {
-      status = "Complete";
+      attemptStatus = "Complete";
       reward = 1;
     } else {
-      status = rand() < 0.35 ? "Step limit" : "Complete";
+      attemptStatus = rand() < 0.35 ? "Step limit" : "Complete";
       reward = 0;
     }
     const failure =
@@ -238,10 +296,12 @@ const buildRun = (env, envState, spec, now, index) => {
       n,
       scenarioId,
       title: titleOfScenario(envState, scenarioId),
-      status,
+      status: attemptStatus,
       reward,
       failure,
-      credits: RL_SCALE.creditsPerSession,
+      /* A cancelled attempt costs nothing; a grading error is charged (an
+         open billing question). */
+      credits: attemptStatus === "Cancelled" ? 0 : RL_SCALE.creditsPerSession,
     });
   }
   const perScenario = train.map((id) => {
@@ -261,18 +321,12 @@ const buildRun = (env, envState, spec, now, index) => {
     };
   });
   const { passed, scored, rate } = passRateOf(attempts);
-  /* Spread between the lock and now, never later than a few minutes ago. */
-  const span = Math.max(now - lockedAt, 3 * HOUR);
-  const startedAt = Math.min(
-    lockedAt + span * spec.at,
-    now - (RUN_SPECS.length - index) * 4 * 60000,
-  );
   return {
     id: spec.key,
     name: spec.name,
     way: spec.way,
-    status: spec.status,
-    startedAt: new Date(startedAt).toISOString(),
+    status,
+    startedAt: new Date(start).toISOString(),
     attempts,
     attemptCount: attempts.length,
     passed,
@@ -285,22 +339,36 @@ const buildRun = (env, envState, spec, now, index) => {
   };
 };
 
-/** Training runs on the locked train split, newest first. None until locked. */
+/** Training runs on the locked train split, newest first. None until the
+    environment is locked and a key exists; a run shows once it has started. */
 export const rlRunsOf = (env, envState, now = Date.now()) => {
   if (!envState?.lockedRelease || !trainIdsOf(envState).length) return [];
-  return RUN_SPECS.map((s, i) => buildRun(env, envState, s, now, i)).sort(
-    (a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt),
+  const anchor = anchorOf(envState);
+  if (anchor == null) return [];
+  return RUN_SPECS.filter((s) => anchor + s.at * SEC <= now)
+    .map((s) => buildRun(env, envState, s, anchor, now))
+    .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+};
+
+/** The earlier run of the same way in, or null: a score from another way
+    in is not a fair comparison. */
+export const previousRunOf = (runs, run) => {
+  if (!run) return null;
+  return (
+    runs
+      .filter(
+        (r) =>
+          r.way === run.way &&
+          Date.parse(r.startedAt) < Date.parse(run.startedAt),
+      )
+      .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0] ||
+    null
   );
 };
 
-/** The run before this one — same way in first, then any older run. */
-export const previousRunOf = (runs, run) => {
-  if (!run) return null;
-  const older = runs.filter(
-    (r) => Date.parse(r.startedAt) < Date.parse(run.startedAt),
-  );
-  return older.find((r) => r.way === run.way) || older[0] || null;
-};
+/** Runs this run can be compared with: the same way in, any other run. */
+export const comparableRunsOf = (runs, run) =>
+  runs.filter((r) => r.id !== run?.id && r.way === run?.way);
 
 /** Percentage points between two pass rates, or null when either is missing. */
 export const deltaPts = (a, b) =>
@@ -450,11 +518,18 @@ export const rewardTextOf = (reward) =>
    latest attempts are logged, so a long run stays light. */
 export const LOG_ATTEMPTS = 30;
 
+/* An attempt with no reward is "not scored" in the log, never "failed". */
 const taskOf = (a) => ({
   id: a.id,
   title: `Attempt ${a.n} · ${a.title}`,
-  status: a.reward === 1 ? "passed" : "failed",
-  samples: [a.reward === 1 ? "passed" : "failed"],
+  status: a.reward === 1 ? "passed" : a.reward === 0 ? "failed" : "not scored",
+  endLabel:
+    a.reward == null
+      ? `not scored · ${String(a.status).toLowerCase()}`
+      : undefined,
+  samples: [
+    a.reward === 1 ? "passed" : a.reward === 0 ? "failed" : "not scored",
+  ],
   durationMs: 30000 + (hashOf(a.id) % 40000),
   steps: [],
 });
@@ -489,57 +564,125 @@ export const attemptLogInputsOf = (run, attempt, env) => ({
 /** Attempts per train task in a training run (the sample runs use this). */
 export const ATTEMPTS_PER_TASK = 20;
 
-/**
- * A finished run's test-split score: the exam, run as a normal run on the
- * test split. { passed, total, rate } — null while the run is still going
- * or the lock has no test split.
- */
-export const testResultOf = (env, envState, run) => {
+/* What a normal run of the test split would score for a finished run: a
+   little below its train pass rate. Deterministic. */
+const mockTestScore = (env, envState, run) => {
   const total = (envState?.lockedRelease?.splits?.test || []).length;
-  if (!run || run.status !== "Done" || !total) return null;
   const rand = rngOf(`${env?.id}:${run.id}:test`);
   const rate = Math.max(
     0,
     Math.min(1, (run.passRate || 0) - 0.03 - rand() * 0.06),
   );
-  const passed = Math.round(rate * total);
-  return { passed, total, rate: passed / total };
+  return { passed: Math.round(rate * total), total };
+};
+
+/** Only a finished run that came in as your agent can be scored on the test
+    split: a model checkpoint has no way to be played there yet. */
+export const canScoreOnTest = (run) =>
+  !!run && run.status === "Done" && run.way === "agent";
+
+/** Record a test run for a finished agent run (the "Run test split" button). */
+export const testRunPatch = (env, envState, run, now = Date.now()) => {
+  if (!canScoreOnTest(run)) return null;
+  const { passed, total } = mockTestScore(env, envState, run);
+  return {
+    rlTestRuns: [
+      { runId: run.id, at: new Date(now).toISOString(), passed, total },
+      ...(envState?.rlTestRuns || []).filter((t) => t.runId !== run.id),
+    ],
+  };
 };
 
 /**
- * Each finished run's test score against the run before it (same way in
- * first): { run, result, prev, prevResult, delta, verdict }, newest first.
- * verdict: "better" | "worse" | "same" | "first" | "pending".
+ * The test runs there are, by run id: what was recorded since the lock, and
+ * the seeded history — every finished agent run but the newest already has
+ * its score. { [runId]: { passed, total, rate, at } }
  */
-export const testResultsOf = (env, envState, runs) =>
-  runs.map((run) => {
-    const result = testResultOf(env, envState, run);
-    const done = runs.filter((r) => r.status === "Done");
-    /* Only a version of the same thing is a fair comparison. */
+export const testRunsOf = (env, envState, runs) => {
+  const lockedAt = Date.parse(envState?.lockedRelease?.at) || 0;
+  const out = {};
+  const agents = runs
+    .filter(canScoreOnTest)
+    .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+  agents.slice(0, -1).forEach((run) => {
+    const { passed, total } = mockTestScore(env, envState, run);
+    if (total)
+      out[run.id] = { passed, total, rate: passed / total, at: run.startedAt };
+  });
+  (envState?.rlTestRuns || []).forEach((t) => {
+    if (
+      Date.parse(t.at) >= lockedAt &&
+      runs.some((r) => r.id === t.runId) &&
+      t.total
+    )
+      out[t.runId] = {
+        passed: t.passed,
+        total: t.total,
+        rate: t.passed / t.total,
+        at: t.at,
+      };
+  });
+  return out;
+};
+
+/**
+ * Each run's test-split score against the earlier run of the same way that
+ * has one: { run, result, prev, prevResult, delta, verdict }, newest first.
+ * verdict: "better" | "worse" | "same" | "first" (scored) · "pending"
+ * (finished, not scored yet) · "unscored" (a model checkpoint) · "training"
+ * · "cancelled".
+ */
+export const testResultsOf = (env, envState, runs) => {
+  const tests = testRunsOf(env, envState, runs);
+  return runs.map((run) => {
+    const result = tests[run.id] || null;
     const prev =
-      done.find(
-        (r) =>
-          r.way === run.way &&
-          Date.parse(r.startedAt) < Date.parse(run.startedAt),
-      ) || null;
-    const prevResult = testResultOf(env, envState, prev);
+      runs
+        .filter(
+          (r) =>
+            r.way === run.way &&
+            tests[r.id] &&
+            Date.parse(r.startedAt) < Date.parse(run.startedAt),
+        )
+        .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0] ||
+      null;
+    const prevResult = prev ? tests[prev.id] : null;
     const delta =
       result && prevResult ? deltaPts(result.rate, prevResult.rate) : null;
-    const verdict = !result
-      ? "pending"
-      : !prevResult
-        ? "first"
-        : delta > 0
-          ? "better"
-          : delta < 0
-            ? "worse"
-            : "same";
-    return { run, result, prev, prevResult, delta, verdict };
+    let verdict;
+    if (run.status === "Running") verdict = "training";
+    else if (run.status === "Cancelled") verdict = "cancelled";
+    else if (run.way !== "agent") verdict = "unscored";
+    else if (!result) verdict = "pending";
+    else if (!prevResult) verdict = "first";
+    else verdict = delta > 0 ? "better" : delta < 0 ? "worse" : "same";
+    return {
+      run,
+      result,
+      prev: result ? prev : null,
+      prevResult,
+      delta,
+      verdict,
+    };
   });
+};
 
 /** What a training run of the train split costs before it starts. */
 export const costEstimateOf = (envState, perTask = ATTEMPTS_PER_TASK) => {
   const tasks = trainIdsOf(envState).length;
   const each = RL_SCALE.creditsPerSession;
   return { tasks, perTask, each, credits: tasks * perTask * each };
+};
+
+/** Training runs still going on a locked environment with a key, for the
+    side menu's running count. Cheap: never builds attempts; the same rule as
+    a run's Running status. */
+export const rlRunningCountOf = (envState, now = Date.now()) => {
+  if (!envState?.lockedRelease || !trainIdsOf(envState).length) return 0;
+  const anchor = anchorOf(envState);
+  if (anchor == null) return 0;
+  return RUN_SPECS.filter((s) => {
+    const start = anchor + s.at * SEC;
+    return start <= now && statusOf(envState, s, start, now) === "Running";
+  }).length;
 };

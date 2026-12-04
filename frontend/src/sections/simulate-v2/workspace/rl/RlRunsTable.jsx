@@ -42,11 +42,18 @@ export default function RlRunsTable({ runs, onOpen }) {
             sx={{ cursor: "pointer", ...focusRing }}
           >
             <TableCell
-              sx={{ typography: "s2", fontWeight: 500, color: "text.primary" }}
+              sx={{
+                typography: "s2",
+                fontWeight: 500,
+                color: "text.primary",
+                whiteSpace: "nowrap",
+              }}
             >
               {r.name}
             </TableCell>
-            <TableCell sx={CELL_SX}>{RL_WAYS[r.way]}</TableCell>
+            <TableCell sx={{ ...CELL_SX, whiteSpace: "nowrap" }}>
+              {RL_WAYS[r.way]}
+            </TableCell>
             <TableCell sx={{ ...CELL_SX, whiteSpace: "nowrap" }}>
               {dateTimeText(r.startedAt)}
             </TableCell>

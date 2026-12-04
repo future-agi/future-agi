@@ -24,13 +24,6 @@ import { TABLE_SX } from "./rlFormat";
 const WHO = { customer: "Customer", tool: "Tool", model: "Model" };
 const MONO = { fontFamily: "monospace", typography: "s3" };
 
-/* A couple of files a browser run leaves behind. */
-const browserFilesOf = (attempt) => [
-  { name: `attempt-${attempt.n}-start.png`, note: "Screenshot · first page" },
-  { name: `attempt-${attempt.n}-end.png`, note: "Screenshot · last page" },
-  { name: `attempt-${attempt.n}-state.json`, note: "Page state at the end" },
-];
-
 /* One attempt: the replay step by step, its logs, its files. */
 export default function RlAttemptDrawer({ env, run, attempt, onClose }) {
   const [tab, setTab] = useState("replay");
@@ -43,7 +36,6 @@ export default function RlAttemptDrawer({ env, run, attempt, onClose }) {
     const { run: r, tasks } = attemptLogInputsOf(run, attempt, env);
     return trialLogOf(runLogOf({ run: r, agent: null, tasks }), attempt.id, 0);
   }, [env, run, attempt]);
-  const browser = env?.surface === "browser";
   return (
     <SideDrawer open={!!attempt} onClose={onClose} width={640}>
       {attempt && replay && (
@@ -182,33 +174,9 @@ export default function RlAttemptDrawer({ env, run, attempt, onClose }) {
                   No log for this attempt.
                 </Typography>
               ))}
-            {tab === "files" &&
-              (browser ? (
-                <Table size="small" sx={TABLE_SX}>
-                  <TableHead>
-                    <TableRow>
-                      <TableCell>File</TableCell>
-                      <TableCell>What it is</TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {browserFilesOf(attempt).map((f) => (
-                      <TableRow key={f.name}>
-                        <TableCell sx={{ ...MONO, color: "text.primary" }}>
-                          {f.name}
-                        </TableCell>
-                        <TableCell
-                          sx={{ typography: "s2", color: "text.secondary" }}
-                        >
-                          {f.note}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              ) : (
-                <EmptyState icon="solar:folder-linear" title="No files" />
-              ))}
+            {tab === "files" && (
+              <EmptyState icon="solar:folder-linear" title="No files" />
+            )}
           </Box>
         </Box>
       )}

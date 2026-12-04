@@ -739,9 +739,17 @@ export function runLogOf({ run, agent, tasks = [], now = Date.now() }) {
     const n = Math.max(1, (task.samples || []).length || 1);
     for (let k = 0; k < n; k += 1) {
       const sample = (task.samples || [])[k];
-      const failed = sample ? sample !== "passed" : task.status === "failed";
+      /* A trial with no verdict (cancelled, grading error) is not scored — it
+         did not fail. */
+      const unscored = task.status === "not scored";
+      const failed = unscored
+        ? false
+        : sample
+          ? sample !== "passed"
+          : task.status === "failed";
       const cause = causeOf(task);
       trials.push({
+        endLabel: task.endLabel || null,
         infra: INFRA_ERRORS[cause] ? cause : null,
         key: trialKeyOf(task.id, k),
         title: task.title || task.name || task.id,
@@ -865,7 +873,7 @@ export function runLogOf({ run, agent, tasks = [], now = Date.now() }) {
     push({
       t: end,
       level: tr.failed ? "warn" : "info",
-      text: `Trial ended · ${tr.failed ? "failed" : "passed"} · ${(tr.ms / 1000).toFixed(1)} s`,
+      text: `Trial ended · ${tr.endLabel || (tr.failed ? "failed" : "passed")} · ${(tr.ms / 1000).toFixed(1)} s`,
     });
     trialSpans[tr.key] = { startMs: t0, endMs: end, world, errTurn };
     trialsEndAt = Math.max(trialsEndAt, end + 400);

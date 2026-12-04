@@ -1,4 +1,5 @@
 /* Small text helpers for the RL access tab. Components live in .jsx files. */
+import { envLabelOf } from "../../_mock/envVersionKinds";
 
 export const pctText = (rate) =>
   rate == null ? "—" : `${Math.round(rate * 100)}%`;
@@ -44,3 +45,15 @@ export const TABLE_SX = {
   "& tbody td": { py: 0 },
 };
 export const CELL_SX = { typography: "s2", color: "text.secondary" };
+
+/* "Earlier locks · v2 3 Nov – 9 Nov, v1 …" — the locks that were unlocked, newest first; null for none. */
+export const earlierLocksText = (env, envState) => {
+  const list = envState?.rlLockHistory || [];
+  if (!list.length) return null;
+  return `Earlier locks · ${list
+    .map(
+      (l) =>
+        `${envLabelOf(env, envState, l.version)} ${dateText(l.at)} – ${dateText(l.unlockedAt)}`,
+    )
+    .join(", ")}`;
+};

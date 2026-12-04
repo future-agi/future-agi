@@ -3,11 +3,16 @@ import { useState } from "react";
 import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { SectionCard } from "../../components/primitives";
-import { checksStateOf, splitOf } from "../../_mock/release";
+import {
+  LOCK_NEEDS_BOTH,
+  canLockSplit,
+  checksStateOf,
+  splitOf,
+} from "../../_mock/release";
 import { envLabelOf } from "../../_mock/envVersionKinds";
 import RlLockDialog from "./RlLockDialog";
 import { KvRows, TextLink } from "./RlParts";
-import { plural } from "./rlFormat";
+import { earlierLocksText, plural } from "./rlFormat";
 
 /*
   RL access before the release is locked: how RL works here, then the three
@@ -40,11 +45,16 @@ export default function RlBeforeLock({
   const [confirm, setConfirm] = useState(false);
   const tasks = split.train.length + split.test.length;
 
+  /* A lock needs both splits. */
+  const bothSplits = canLockSplit(envState);
+  const earlier = earlierLocksText(env, envState);
   const lockHint = unsaved
     ? "Save this release first, then lock it."
     : !st.ready && !running
       ? "All five checks must pass before this release can be locked."
-      : "";
+      : !bothSplits
+        ? LOCK_NEEDS_BOTH
+        : "";
 
   const steps = [
     {
@@ -81,7 +91,7 @@ export default function RlBeforeLock({
               size="small"
               variant="contained"
               color="primary"
-              disabled={!st.ready || running || unsaved || !tasks}
+              disabled={!st.ready || running || unsaved || !bothSplits}
               onClick={() => setConfirm(true)}
               startIcon={
                 <Iconify icon="solar:lock-keyhole-linear" width={14} />
@@ -181,6 +191,13 @@ export default function RlBeforeLock({
         <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
           {`Endpoint, key and command appear once ${version} is locked.`}
         </Typography>
+        {earlier && (
+          <Typography
+            sx={{ typography: "s3", color: "text.tertiary", mt: 0.5 }}
+          >
+            {earlier}
+          </Typography>
+        )}
       </Box>
 
       {confirm && (

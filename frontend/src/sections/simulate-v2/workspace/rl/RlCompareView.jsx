@@ -15,7 +15,7 @@ import {
   Typography,
 } from "@mui/material";
 import { SectionCard } from "../../components/primitives";
-import { compareScenarios } from "../../_mock/rlRuns";
+import { comparableRunsOf, compareScenarios } from "../../_mock/rlRuns";
 import { PassRateChart, TextLink } from "./RlParts";
 import { NUM_SX, TABLE_SX, deltaColor, pctText, ptsText } from "./rlFormat";
 
@@ -51,13 +51,11 @@ export default function RlCompareView({ a, b, runs, onBack, onPick }) {
           inputProps={{ "aria-label": "Compare with" }}
           sx={{ minWidth: 200 }}
         >
-          {runs
-            .filter((r) => r.id !== a.id)
-            .map((r) => (
-              <MenuItem key={r.id} value={r.id}>
-                {r.name}
-              </MenuItem>
-            ))}
+          {comparableRunsOf(runs, a).map((r) => (
+            <MenuItem key={r.id} value={r.id}>
+              {r.name}
+            </MenuItem>
+          ))}
         </TextField>
       </Stack>
 

@@ -1,0 +1,82 @@
+/*
+  The ways a trainer can come in on an RL environment, and which of them an
+  environment can use (backend: whole_agent over ORS, train_my_model through a
+  hosted run).
+
+  Your agent drives (whole_agent): the trainer's own agent plays each task over
+  ORS. The backend refuses a task with simulated actors or an opening event,
+  because a bare ORS client has no way to answer them.
+  We host your agent, it calls your model (train_my_model): only an agent we
+  host from source, whose model calls we can relay to the trainer's endpoint.
+*/
+import { definitionOf } from "./agentRegistry";
+import { callerCastOf, subActorsOf } from "./subActors";
+
+export const RL_DRIVES = [
+  { id: "whole_agent", label: "Your agent drives", way: "agent" },
+  {
+    id: "train_my_model",
+    label: "We host your agent, it calls your model",
+    way: "model",
+  },
+];
+
+export const NEEDS_HOSTED_AGENT = "Needs an agent we host from source";
+
+/* The agent records of this environment, if it has one. */
+const agentOf = (envState) => envState?.agent || null;
+
+/** Is the environment's agent one we host from source (a repository or an upload)? */
+export const agentHostedFromSource = (envState) => {
+  const agent = agentOf(envState);
+  if (!agent) return false;
+  const def = definitionOf(agent);
+  return (
+    def.kind === "repo" ||
+    def.kind === "upload" ||
+    (def.kind === "framework" && !!def.repoUrl)
+  );
+};
+
+/**
+ * How many of the train tasks the trainer's own agent can play over ORS:
+ * a task with simulated actors (sub-actors) is refused. Scenarios carry no
+ * opening-event field, so only actors count here.
+ * { total, runnable, refused }
+ */
+export const driveFitOf = (env, envState) => {
+  const trainIds = envState?.lockedRelease?.splits?.train || [];
+  const rows = envState?.scenarios || [];
+  const callers = callerCastOf(env, envState);
+  const refused = trainIds.filter((id) => {
+    const row = rows.find((r) => r.id === id);
+    return row && subActorsOf(row, callers, env).length > 0;
+  }).length;
+  return {
+    total: trainIds.length,
+    runnable: trainIds.length - refused,
+    refused,
+  };
+};
+
+/**
+ * Each way in with whether this environment can use it:
+ * [{ id, label, way, enabled, reason }]. `reason` is one short line, only
+ * when the way is disabled.
+ */
+export const rlWaysOf = (env, envState) => {
+  const fit = driveFitOf(env, envState);
+  return RL_DRIVES.map((d) => {
+    if (d.id === "train_my_model")
+      return agentHostedFromSource(envState)
+        ? { ...d, enabled: true, reason: null }
+        : { ...d, enabled: false, reason: NEEDS_HOSTED_AGENT };
+    return fit.total > 0 && fit.runnable === 0
+      ? { ...d, enabled: false, reason: "Every task has simulated actors" }
+      : { ...d, enabled: true, reason: null };
+  });
+};
+
+/** The way to start on: the first one this environment can use. */
+export const firstWayOf = (ways) =>
+  (ways.find((w) => w.enabled) || ways[0]).id;

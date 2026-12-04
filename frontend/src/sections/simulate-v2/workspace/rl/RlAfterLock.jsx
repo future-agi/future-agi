@@ -8,6 +8,7 @@ import {
   Stack,
   Tab,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -16,30 +17,39 @@ import { SegmentedTabs } from "src/components/tabs/tabs";
 import { paths } from "src/routes/paths";
 import { SectionCard } from "../../components/primitives";
 import {
+  LOCK_NEEDS_BOTH,
   RL_REFUSALS,
   TOOL_FORMATS,
+  activeKeyOf,
+  canLockSplit,
+  checksStateOf,
   isToolFormat,
-  orsCodeOf,
   rewardLabelOf,
-  rlCodeOf,
   rlKeyPatch,
+  revokeKeyPatch,
+  runChecksPatch,
 } from "../../_mock/release";
 import { envLabelOf } from "../../_mock/envVersionKinds";
 import {
-  RL_DRIVES,
   costEstimateOf,
   keyCheckOf,
+  nextRunNameOf,
   rlCommandOf,
   rlEndpointOf,
   testResultsOf,
+  testRunPatch,
 } from "../../_mock/rlRuns";
-import { RlClientCode, RlScaleFacts } from "../RlScaleFacts";
+import { rlOrsExampleOf } from "../../_mock/rlCode";
+import { driveFitOf, firstWayOf, rlWaysOf } from "../../_mock/rlWays";
+import { RlScaleFacts } from "../RlScaleFacts";
 import { RlRefusal } from "../RlAccessParts";
 import RlGuideDrawer from "../RlGuideDrawer";
-import { CopyButton, KvRows } from "./RlParts";
+import RlLockDialog from "./RlLockDialog";
+import RlUnlockDialog from "./RlUnlockDialog";
+import { CopyButton, KvRows, TextLink } from "./RlParts";
 import RlRunsTable from "./RlRunsTable";
 import RlTestTable from "./RlTestTable";
-import { dateText, plural } from "./rlFormat";
+import { dateText, earlierLocksText, plural } from "./rlFormat";
 
 const OUTLINE = {
   color: "text.primary",
@@ -48,8 +58,11 @@ const OUTLINE = {
 };
 
 /*
-  RL access once the release is locked: a one-line header, Connect (endpoint,
-  key, one command), the full example, then the training runs that came back.
+  RL access once the release is locked: a one-line header, Connect (ways in,
+  endpoint, key, one command), the training runs that came back, the test
+  split, then the full example.
+  `lockControls` is off for a ready world, whose lock is not the viewer's to
+  change; `onRunTest` is absent where there is no environment to run in.
 */
 export default function RlAfterLock({
   env,
@@ -58,34 +71,55 @@ export default function RlAfterLock({
   runs,
   onOpenRun,
   onRunTest,
+  onGo,
+  lockControls = true,
 }) {
   const locked = envState.lockedRelease;
-  const version = envLabelOf(env, envState, locked.version);
+  const shown = (label) => envLabelOf(env, envState, label);
+  const version = shown(locked.version);
   const [guide, setGuide] = useState(false);
-  const [drive, setDrive] = useState(RL_DRIVES[0].id);
+  const ways = rlWaysOf(env, envState);
+  const [picked, setPicked] = useState(null);
+  /* A way that can't be used is never the one shown. */
+  const drive = ways.find((w) => w.id === picked && w.enabled)
+    ? picked
+    : firstWayOf(ways);
+  const way = ways.find((w) => w.id === drive);
   const [checked, setChecked] = useState(null);
-  /* The long SDK / ORS example stays folded: the one command above is enough to start. */
+  const [confirm, setConfirm] = useState(null);
+  /* The long example stays folded: the one command above is enough to start. */
   const [fullOpen, setFullOpen] = useState(false);
-  const keys = envState.rlKeys || [];
-  const key = keys[0] || null;
+  const key = activeKeyOf(envState);
   const endpoint = rlEndpointOf(env);
-  const command = rlCommandOf(drive, env, runs.at(-1)?.name || "my-first-run");
+  const command = rlCommandOf(drive, env, nextRunNameOf(runs, way.way));
+  const fit = driveFitOf(env, envState);
 
   /* ?rl=capacity or ?rl=credits shows a refused session; ?rl_format=x is unknown. */
   const [params] = useSearchParams();
   const refusal = RL_REFUSALS[params.get("rl")] || null;
-  const format = envState.rlToolFormat || params.get("rl_format") || "openai";
+  const format = envState.rlToolFormat || params.get("rl_format") || "ors";
   const badFormat = !isToolFormat(format);
-  const split = "train";
-  const credits = (envState.rlSessions || []).reduce(
-    (n, s) => n + (s.credits || 0),
-    0,
-  );
+  const credits = runs.reduce((n, r) => n + r.credits, 0);
   const running = runs.filter((r) => r.status === "Running").length;
-  /* What a run costs before it starts, and each version's test-split score. */
+  /* What a run costs before it starts, and each run's test-split score. */
   const cost = costEstimateOf(envState);
   const tests = testResultsOf(env, envState, runs);
 
+  /* Edits since the lock: the lock stays on its version until it is locked again. */
+  const st = checksStateOf(env, envState);
+  const edited = st.version !== locked.version;
+  const bothSplits = canLockSplit(envState);
+  const lockAgain = () => {
+    if (st.ready) return setConfirm("lock");
+    /* The checks are stale on the new version: run them first. */
+    const next = { ...envState, ...runChecksPatch(env, envState) };
+    patch?.(runChecksPatch(env, envState));
+    if (checksStateOf(env, next).ready) setConfirm("lock");
+    else onGo?.("overview");
+    return null;
+  };
+
+  const earlier = earlierLocksText(env, envState);
   const header = [
     version,
     `locked ${dateText(locked.at)}`,
@@ -93,38 +127,114 @@ export default function RlAfterLock({
     `Test ${locked.splits.test.length}`,
     `Reward ${rewardLabelOf(locked.rewardVersion)} (pass/fail)`,
   ].join(" · ");
+  const reasons = ways.filter((w) => !w.enabled).map((w) => w.reason);
 
   return (
     <Stack spacing={2}>
-      <Stack direction="row" alignItems="center" spacing={1.5}>
-        <Typography
-          noWrap
-          sx={{ typography: "s2", color: "text.secondary", flex: 1 }}
+      <Box>
+        <Stack direction="row" alignItems="center" spacing={1.5}>
+          <Typography
+            noWrap
+            sx={{ typography: "s2", color: "text.secondary", flex: 1 }}
+          >
+            {header}
+          </Typography>
+          {patch && lockControls && (
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => setConfirm("unlock")}
+              sx={OUTLINE}
+            >
+              Unlock
+            </Button>
+          )}
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => setGuide(true)}
+            startIcon={<Iconify icon="solar:book-2-linear" width={16} />}
+            sx={OUTLINE}
+          >
+            Read the guide
+          </Button>
+        </Stack>
+        {earlier && (
+          <Typography
+            sx={{ typography: "s3", color: "text.tertiary", mt: 0.25 }}
+          >
+            {earlier}
+          </Typography>
+        )}
+      </Box>
+
+      {edited && lockControls && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1.5}
+          sx={{
+            border: 1,
+            borderColor: "divider",
+            borderRadius: 1,
+            px: 1.5,
+            py: 0.75,
+          }}
         >
-          {header}
-        </Typography>
-        <Button
-          size="small"
-          variant="outlined"
-          onClick={() => setGuide(true)}
-          startIcon={<Iconify icon="solar:book-2-linear" width={16} />}
-          sx={OUTLINE}
-        >
-          Read the guide
-        </Button>
-      </Stack>
+          <Iconify
+            icon="solar:info-circle-linear"
+            width={14}
+            sx={{ color: "status.warning.fg", flexShrink: 0 }}
+          />
+          <Typography sx={{ typography: "s2", flex: 1, minWidth: 0 }}>
+            {`${shown(st.version)} has edits since ${version} was locked. Training stays on ${version}.`}
+          </Typography>
+          {patch && (
+            <Tooltip arrow title={bothSplits ? "" : LOCK_NEEDS_BOTH}>
+              <span>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  disabled={!bothSplits}
+                  onClick={lockAgain}
+                  startIcon={
+                    <Iconify icon="solar:lock-keyhole-linear" width={14} />
+                  }
+                  sx={OUTLINE}
+                >
+                  {`Lock ${shown(st.version)}`}
+                </Button>
+              </span>
+            </Tooltip>
+          )}
+        </Stack>
+      )}
 
       <SectionCard
         dense
         title="Connect"
         action={
-          <SegmentedTabs value={drive} onChange={(_, v) => setDrive(v)}>
-            {RL_DRIVES.map((d) => (
-              <Tab key={d.id} value={d.id} label={d.label} />
+          <SegmentedTabs value={drive} onChange={(_, v) => setPicked(v)}>
+            {ways.map((w) => (
+              <Tab key={w.id} value={w.id} label={w.label} disabled={!w.enabled} />
             ))}
           </SegmentedTabs>
         }
       >
+        {reasons.length > 0 && (
+          <Typography
+            sx={{
+              typography: "s3",
+              color: "text.tertiary",
+              px: 1.5,
+              py: 0.75,
+              borderBottom: 1,
+              borderColor: "divider",
+            }}
+          >
+            {reasons.join(" · ")}
+          </Typography>
+        )}
         <KvRows
           rows={[
             {
@@ -146,7 +256,7 @@ export default function RlAfterLock({
                   <Typography sx={{ typography: "s2" }}>
                     RL trainer key
                     <Box component="span" sx={{ color: "text.tertiary" }}>
-                      {" · works only on RL routes"}
+                      {" · works on every RL environment in this workspace"}
                     </Box>
                   </Typography>
                   <Typography
@@ -157,6 +267,18 @@ export default function RlAfterLock({
                     }}
                   >
                     {key ? key.masked : "No key yet"}
+                    {key?.revokedAt && (
+                      <Box
+                        component="span"
+                        sx={{
+                          ml: 1,
+                          fontFamily: "inherit",
+                          color: "status.danger.fg",
+                        }}
+                      >
+                        Revoked
+                      </Box>
+                    )}
                     {key && (
                       <Box
                         component={RouterLink}
@@ -171,6 +293,23 @@ export default function RlAfterLock({
                         All keys
                       </Box>
                     )}
+                    {key && !key.revokedAt && patch && (
+                      <TextLink
+                        onClick={() => {
+                          patch(revokeKeyPatch(envState, key.id));
+                          setChecked(null);
+                        }}
+                        sx={{
+                          ml: 1.5,
+                          typography: "s3",
+                          fontWeight: 400,
+                          fontFamily: "inherit",
+                          color: "text.tertiary",
+                        }}
+                      >
+                        Revoke
+                      </TextLink>
+                    )}
                   </Typography>
                   {checked && (
                     <Stack
@@ -180,14 +319,29 @@ export default function RlAfterLock({
                       sx={{ mt: 0.25 }}
                     >
                       <Iconify
-                        icon="solar:check-circle-linear"
+                        icon={
+                          checked.ok
+                            ? "solar:check-circle-linear"
+                            : "solar:danger-circle-linear"
+                        }
                         width={14}
-                        sx={{ color: "status.success.fg" }}
+                        sx={{
+                          color: checked.ok
+                            ? "status.success.fg"
+                            : "status.danger.fg",
+                        }}
                       />
                       <Typography
-                        sx={{ typography: "s3", color: "status.success.fg" }}
+                        sx={{
+                          typography: "s3",
+                          color: checked.ok
+                            ? "status.success.fg"
+                            : "status.danger.fg",
+                        }}
                       >
-                        {`Works · ${checked.split} split · ${plural(checked.tasks, "task")}`}
+                        {checked.ok
+                          ? `Works · ${checked.split} split · ${plural(checked.tasks, "task")}`
+                          : "Revoked · create a new key"}
                       </Typography>
                     </Stack>
                   )}
@@ -200,7 +354,7 @@ export default function RlAfterLock({
                       size="small"
                       variant="outlined"
                       onClick={() => {
-                        patch(rlKeyPatch(envState, split));
+                        patch(rlKeyPatch(envState, "train"));
                         setChecked(null);
                       }}
                       sx={OUTLINE}
@@ -231,6 +385,21 @@ export default function RlAfterLock({
                 </>
               ),
             },
+            ...(drive === "whole_agent" && fit.refused > 0
+              ? [
+                  {
+                    k: "Tasks",
+                    v: (
+                      <>
+                        {`${fit.runnable} of ${fit.total} tasks run this way`}
+                        <Box component="span" sx={{ color: "text.tertiary" }}>
+                          {" · the rest have simulated actors"}
+                        </Box>
+                      </>
+                    ),
+                  },
+                ]
+              : []),
             {
               k: "Split",
               v: (
@@ -241,7 +410,7 @@ export default function RlAfterLock({
                   </Box>
                 </>
               ),
-              action: (
+              action: onRunTest ? (
                 <Button
                   size="small"
                   variant="outlined"
@@ -250,7 +419,7 @@ export default function RlAfterLock({
                 >
                   Run test split
                 </Button>
-              ),
+              ) : null,
             },
           ]}
         />
@@ -267,12 +436,23 @@ export default function RlAfterLock({
           <RlRunsTable runs={runs} onOpen={onOpenRun} />
         ) : (
           <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-            No runs yet. They show here once a trainer connects.
+            {key
+              ? "No runs yet. They show here once a trainer connects."
+              : "No runs yet. Create a key, then run the command."}
           </Typography>
         )}
       </Box>
 
-      {runs.length > 0 && <RlTestTable rows={tests} onRunTest={onRunTest} />}
+      {runs.length > 0 && (
+        <RlTestTable
+          rows={tests}
+          onScore={
+            patch
+              ? (run) => patch(testRunPatch(env, envState, run))
+              : null
+          }
+        />
+      )}
 
       <SectionCard
         dense
@@ -320,20 +500,12 @@ export default function RlAfterLock({
           <Stack spacing={1.5} sx={{ p: 1.5 }}>
             {badFormat && (
               <Typography sx={{ typography: "s3", color: "status.danger.fg" }}>
-                {`Unknown format "${format}". Use OpenAI tools, Anthropic tools or MCP.`}
+                {`Unknown format "${format}". Use ORS, OpenAI tools, Anthropic tools or MCP.`}
               </Typography>
             )}
             <RlRefusal refusal={refusal} />
-            <RlClientCode
-              sdk={rlCodeOf(
-                env,
-                envState,
-                split,
-                badFormat ? "openai" : format,
-              )}
-              ors={orsCodeOf(env.id, locked.version, split)}
-            />
-            <RlScaleFacts running={running} credits={credits || null} />
+            <CodeBlock code={rlOrsExampleOf(env, badFormat ? "ors" : format)} />
+            <RlScaleFacts running={running} credits={credits} />
           </Stack>
         )}
       </SectionCard>
@@ -344,6 +516,24 @@ export default function RlAfterLock({
         env={env}
         envState={envState}
       />
+
+      {confirm === "lock" && (
+        <RlLockDialog
+          env={env}
+          envState={envState}
+          patch={patch}
+          version={shown(st.version)}
+          onClose={() => setConfirm(null)}
+        />
+      )}
+      {confirm === "unlock" && (
+        <RlUnlockDialog
+          envState={envState}
+          patch={patch}
+          version={version}
+          onClose={() => setConfirm(null)}
+        />
+      )}
     </Stack>
   );
 }
@@ -353,5 +543,7 @@ RlAfterLock.propTypes = {
   patch: PropTypes.func,
   runs: PropTypes.array.isRequired,
   onOpenRun: PropTypes.func.isRequired,
-  onRunTest: PropTypes.func.isRequired,
+  onRunTest: PropTypes.func,
+  onGo: PropTypes.func,
+  lockControls: PropTypes.bool,
 };

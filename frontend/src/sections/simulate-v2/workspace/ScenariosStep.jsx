@@ -70,7 +70,6 @@ import {
 } from "../_mock/validating";
 import SelectionBar from "./scenarios/SelectionBar";
 import {
-  SPLIT_CHOICES,
   matchesSplit,
   moveOptionsOf,
   splitModelOf,
@@ -967,7 +966,7 @@ export default function ScenariosStep({
               value: "split",
               label: "Split",
               type: "enum",
-              choices: SPLIT_CHOICES,
+              choices: splitModel.choices,
             },
           ]
         : []),
@@ -1046,6 +1045,7 @@ export default function ScenariosStep({
       tagNamesOf,
       groupNamesOf,
       splitOf: splitModel ? (r) => splitModel.of(r.id) : null,
+      splitNotIn: splitModel?.notIn || null,
     },
   });
   const shownGroups = allGroups.filter((g) => !hiddenGroupIds.includes(g.id));
@@ -3470,7 +3470,9 @@ const groupKeyOf = (row, mode, env) => {
     const side = env?.__org?.splitOf?.(row);
     return side
       ? { id: `split:${side}`, label: side === "test" ? "Test" : "Train" }
-      : { id: "split:none", label: "No split" };
+      : env?.__org?.splitNotIn
+        ? { id: "split:none", label: env.__org.splitNotIn }
+        : { id: "split:none", label: "No split" };
   }
   if (mode === "tag") {
     const t = env?.__org?.tagNamesOf(row)?.[0];

@@ -1,4 +1,5 @@
 import { isRlEnv, splitOf } from "../../_mock/release";
+import { envLabelOf } from "../../_mock/envVersionKinds";
 
 /* The Split column's model: one read of the env's split, shared by the
    column, the filter, the summary and the selection bar. Null for voice and
@@ -19,14 +20,20 @@ export function splitModelOf(env, envState) {
   if (!isRlEnv(env) || !envState) return null;
   const s = splitOf(envState);
   const lr = envState.lockedRelease;
+  /* Scenarios added after the lock sit outside it: "Not in v2". */
+  const notIn = s.locked
+    ? `Not in ${envLabelOf(env, envState, lr?.version) || lr?.version || "the lock"}`
+    : null;
   return {
     of: s.of,
+    notIn,
+    choices: notIn ? [...SPLIT_CHOICES, notIn] : SPLIT_CHOICES,
     locked: s.locked,
     train: s.train.length,
     test: s.test.length,
     moved: s.moved,
     lockTip: s.locked
-      ? `Locked ${whenOf(lr?.at)}${lr?.version ? ` · ${lr.version}` : ""}`.trim()
+      ? `Locked ${whenOf(lr?.at)}${lr?.version ? ` · ${envLabelOf(env, envState, lr.version) || lr.version}` : ""}`.trim()
       : null,
   };
 }
@@ -39,7 +46,9 @@ export const splitSummary = (m) =>
 export const matchesSplit = (m, row, values) =>
   !m ||
   !values?.length ||
-  values.some((v) => SPLIT_LABEL[m.of(row.id)] === v);
+  values.some((v) =>
+    m.of(row.id) ? SPLIT_LABEL[m.of(row.id)] === v : !!m.notIn && v === m.notIn,
+  );
 
 /* Which moves the selection allows: only rows not already there move. */
 export function moveOptionsOf(m, ids) {

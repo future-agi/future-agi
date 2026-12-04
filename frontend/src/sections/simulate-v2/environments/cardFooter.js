@@ -3,6 +3,8 @@
   from, Locked, Subset) and one count line — size, splits, RL access. Kept
   to one line so the card is no taller than a template card.
 */
+import { isRlEnv } from "../_mock/release";
+
 const SPLIT_LABEL = { train: "Train", validation: "Validation", test: "Test" };
 
 export const splitsLineOf = (world) => {
@@ -22,7 +24,8 @@ export const cardFooterOf = (world, count) => {
       line: `Ask ${world.release.owner.name} · ${world.release.owner.role}`,
     };
   const tags = [
-    world.host && (world.host.name.startsWith("GitHub") ? "GitHub" : world.host.name),
+    world.host &&
+      (world.host.name.startsWith("GitHub") ? "GitHub" : world.host.name),
     world.locked && "Locked",
     world.subset && "Subset",
   ].filter(Boolean);
@@ -39,20 +42,18 @@ export const cardFooterOf = (world, count) => {
     ? Object.values(world.splits).reduce((n, v) => n + (Number(v) || 0), 0)
     : count;
   const short = tags.length > 0;
-  const rl = entry
-    ? world.rl
-      ? short
-        ? "RL"
-        : "RL access"
-      : short
-        ? "No RL"
-        : "No RL access yet"
-    : null;
-  const line = [
-    size != null && `${size} tasks`,
-    splitsLineOf(world),
-    rl,
-  ]
+  /* Voice worlds have no RL access (chat only), so no RL line at all. */
+  const rl =
+    entry && isRlEnv(world)
+      ? world.rl
+        ? short
+          ? "RL"
+          : "RL access"
+        : short
+          ? "No RL"
+          : "No RL access yet"
+      : null;
+  const line = [size != null && `${size} tasks`, splitsLineOf(world), rl]
     .filter(Boolean)
     .join(" · ");
   return { tags, line };

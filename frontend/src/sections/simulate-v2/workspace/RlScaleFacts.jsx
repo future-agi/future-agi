@@ -1,20 +1,17 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
-import { Box, Stack, Tab, Typography } from "@mui/material";
-import CodeBlock from "src/components/code-block";
-import { SegmentedTabs } from "src/components/tabs/tabs";
-import { RL_CLIENTS, RL_ISOLATION, RL_SCALE } from "../_mock/release";
+import { Box, Stack, Typography } from "@mui/material";
+import { RL_ISOLATION, RL_SCALE } from "../_mock/release";
 
 /*
-  RL access at scale (T46): how many sessions run at once, that they never
+  RL access at scale (T46): how many sessions are live at once, that they never
   share a world, and what they cost. Read the same on an environment's
   Release panel and on a catalogue world.
 */
 export function RlScaleFacts({ running = 0, credits = null, action }) {
   const rows = [
     [
-      "Sessions at once",
-      `Up to ${RL_SCALE.limit} on this environment${running ? ` · ${running} running now` : ""}`,
+      "Sessions",
+      `Up to ${RL_SCALE.limit} live at once per organisation${running ? ` · ${running} running now` : ""}`,
     ],
     [
       "Isolation",
@@ -27,7 +24,7 @@ export function RlScaleFacts({ running = 0, credits = null, action }) {
     ],
     [
       "Credits",
-      `${RL_SCALE.creditsPerSession} per session, from the same credits as simulations${credits != null ? ` · ${credits.toLocaleString()} used` : ""}`,
+      `${RL_SCALE.creditsPerSession} per attempt, from the same credits as simulations${credits != null ? ` · ${credits.toLocaleString()} used` : ""}`,
     ],
   ];
   return (
@@ -74,27 +71,4 @@ RlScaleFacts.propTypes = {
   running: PropTypes.number,
   credits: PropTypes.number,
   action: PropTypes.node,
-};
-
-/* The trainer's calls, on our SDK or on any ORS client. */
-export function RlClientCode({ sdk, ors }) {
-  const [client, setClient] = useState("sdk");
-  return (
-    <Box>
-      <SegmentedTabs
-        value={client}
-        onChange={(_, v) => setClient(v)}
-        sx={{ mb: 1 }}
-      >
-        {RL_CLIENTS.map((c) => (
-          <Tab key={c.id} value={c.id} label={c.label} />
-        ))}
-      </SegmentedTabs>
-      <CodeBlock code={client === "ors" ? ors : sdk} />
-    </Box>
-  );
-}
-RlClientCode.propTypes = {
-  sdk: PropTypes.string.isRequired,
-  ors: PropTypes.string.isRequired,
 };

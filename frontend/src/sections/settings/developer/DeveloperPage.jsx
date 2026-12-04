@@ -29,7 +29,7 @@ import { ClientBanner, ClientTable } from "./ClientLibrariesSection";
 import ClientMigrationDrawer from "./ClientMigrationDrawer";
 import { LEGACY_STATES } from "./clientLibraries";
 import { CONFIG_CMDS, PLAN_STATES, SAMPLE_HISTORY } from "./configPlan";
-import { rlLoopCodeOf } from "src/sections/simulate-v2/_mock/release";
+import { rlOrsExampleOf } from "src/sections/simulate-v2/_mock/rlCode";
 
 /*
   Developer — the reference for using Future AGI from code, for people who
@@ -253,17 +253,12 @@ jobs:
         {/* rl.md: RL endpoints and their docs, not a Train button. */}
         <Section
           title="RL endpoints"
-          description="Train your own model on a locked environment: many sessions at once, each in its own world, rewarded by the environment's checks."
+          description="Train your own model on a locked chat environment: each attempt in its own world, rewarded by the environment's checks."
         >
-          <CodeBlock
-            code={rlLoopCodeOf(
-              { id: "<environment-id>" },
-              { lockedRelease: { version: "v1" } },
-            )}
-          />
+          <CodeBlock code={rlOrsExampleOf({ id: "<env-slug>" })} />
           <Note>
-            Open RL access on a locked environment&apos;s Overview for its key
-            and the full guide. Sessions use the same credits as simulations.
+            Open the environment&apos;s RL access tab for its key and the full
+            guide. Attempts use the same credits as simulations.
           </Note>
         </Section>
 

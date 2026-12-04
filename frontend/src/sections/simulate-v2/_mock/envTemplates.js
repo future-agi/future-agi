@@ -30,6 +30,10 @@ const HISTORY_KEYS = [
   "releaseChecks",
   "rlKeys",
   "rlSessions",
+  "rlTestRuns",
+  "rlLockHistory",
+  "rlCancelledAt",
+  "rlSplitMoves",
   "rlReward",
   "rlToolFormat",
 ];

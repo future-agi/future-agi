@@ -11,6 +11,7 @@ import {
   TableHead,
   TableRow,
   TableSortLabel,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import MetricStrip from "src/components/metric-strip";
@@ -26,6 +27,7 @@ import {
   RL_WAYS,
   deltaPts,
   logInputsOf,
+  comparableRunsOf,
   previousRunOf,
   rewardTextOf,
   stepCountOf,
@@ -50,6 +52,7 @@ function ScenariosTab({ run }) {
         <TableRow>
           <TableCell>Scenario</TableCell>
           <TableCell sx={{ textAlign: "right" }}>Passed</TableCell>
+          <TableCell sx={{ textAlign: "right" }}>Not scored</TableCell>
           <TableCell>Last 20</TableCell>
           <TableCell>Most common failure</TableCell>
         </TableRow>
@@ -65,7 +68,10 @@ function ScenariosTab({ run }) {
               </Typography>
             </TableCell>
             <TableCell sx={{ ...NUM_SX, color: "text.secondary" }}>
-              {`${s.passed}/${s.total}`}
+              {`${s.passed}/${s.scored}`}
+            </TableCell>
+            <TableCell sx={{ ...NUM_SX, color: "text.secondary" }}>
+              {s.total - s.scored}
             </TableCell>
             <TableCell>
               <Dots values={s.last20} />
@@ -242,6 +248,8 @@ export default function RlRunView({
   const [tab, setTab] = useState("scenarios");
   const [attempt, setAttempt] = useState(null);
   const prev = previousRunOf(runs, run);
+  /* Compare with the earlier run of the same way in, else any other run of it. */
+  const other = prev || comparableRunsOf(runs, run)[0] || null;
   const delta = deltaPts(run.passRate, prev?.passRate);
   const version = envLabelOf(env, envState, envState.lockedRelease.version);
   return (
@@ -271,15 +279,23 @@ export default function RlRunView({
             <StatusBadge status={run.status} label={run.status} />
           </Stack>
         </Box>
-        <Button
-          size="small"
-          variant="outlined"
-          disabled={!prev}
-          onClick={() => onCompare(run.id, prev.id)}
-          sx={{ color: "text.primary", borderColor: "divider" }}
+        {/* Only a run of the same way in is a fair comparison. */}
+        <Tooltip
+          arrow
+          title={other ? "" : "No other run from the same way in"}
         >
-          Compare
-        </Button>
+          <span>
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={!other}
+              onClick={() => onCompare(run.id, other.id)}
+              sx={{ color: "text.primary", borderColor: "divider" }}
+            >
+              Compare
+            </Button>
+          </span>
+        </Tooltip>
       </Stack>
 
       <MetricStrip
@@ -288,8 +304,8 @@ export default function RlRunView({
             label: "Pass rate",
             value: pctText(run.passRate),
             hint: prev
-              ? `${run.passed}/${run.scored} · vs ${prev.name}`
-              : `${run.passed}/${run.scored}`,
+              ? `${run.passed}/${run.scored} scored · vs ${prev.name}`
+              : `${run.passed}/${run.scored} scored`,
             change: ptsText(delta) || null,
             trend: delta > 0 ? "better" : delta < 0 ? "worse" : "flat",
           },

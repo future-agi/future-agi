@@ -4619,8 +4619,8 @@ export default function EnvironmentWorkspace() {
               >
                 {lockedRelease
                   ? ownEnv
-                    ? `Locked release ${lockedRelease.version} · Edits make a new version; release ${lockedRelease.version} stays locked.`
-                    : `Locked release ${lockedRelease.version}`
+                    ? `Locked release ${envLabelOf(env, envState, lockedRelease.version)} · Edits make a new version; release ${envLabelOf(env, envState, lockedRelease.version)} stays locked.`
+                    : `Locked release ${envLabelOf(env, envState, lockedRelease.version)}`
                   : "You're viewing a template"}
               </Typography>
               {!(lockedRelease && ownEnv) && (

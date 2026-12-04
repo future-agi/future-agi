@@ -963,6 +963,7 @@ export default function ScenarioTable({
                   <SplitCell
                     side={archived ? null : split.of(row.id)}
                     lockTip={split.lockTip}
+                    notIn={archived ? null : split.notIn}
                   />
                 </TableCell>
               )}

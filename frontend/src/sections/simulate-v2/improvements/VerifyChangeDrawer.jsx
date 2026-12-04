@@ -37,17 +37,19 @@ import { improvementPath } from "./improvementNav";
 /* With no epoch to borrow its sets from, a check splits the baseline run's
    scenarios itself: the failing ones are what the change targets, some of
    the rest are held back, and the ones passing every time must keep passing. */
-const resultFromRun = (run) => {
+const resultFromRun = (run, lock = null) => {
   const tasks = run?.tasks || [];
+  /* A locked release holds back exactly its test split. */
+  const lockedTest = lock?.test?.length ? new Set(lock.test) : null;
   const share = (t) => t.passShare ?? (t.status === "passed" ? 1 : 0);
-  const failing = tasks.filter((t) => share(t) < 1);
-  const passing = tasks.filter((t) => share(t) >= 1);
-  const visible = (failing.length ? failing : tasks).slice(0, 8);
-  const rest = tasks.filter((t) => !visible.includes(t));
-  const held = rest.slice(
-    0,
-    Math.min(8, Math.max(4, Math.round(rest.length / 4))),
-  );
+  const pool = lockedTest ? tasks.filter((t) => !lockedTest.has(t.id)) : tasks;
+  const failing = pool.filter((t) => share(t) < 1);
+  const passing = pool.filter((t) => share(t) >= 1);
+  const visible = (failing.length ? failing : pool).slice(0, 8);
+  const rest = pool.filter((t) => !visible.includes(t));
+  const held = lockedTest
+    ? tasks.filter((t) => lockedTest.has(t.id))
+    : rest.slice(0, Math.min(8, Math.max(4, Math.round(rest.length / 4))));
   const mustPass = passing
     .filter((t) => !visible.includes(t) && !held.includes(t))
     .slice(0, 12);
@@ -129,7 +131,7 @@ export default function VerifyChangeDrawer({ open, onClose, envId }) {
   const model = (es?.optimizations || []).find(
     (o) => o.result?.trainMeasuredTasks?.length,
   );
-  const modelResult = model?.result || resultFromRun(base);
+  const modelResult = model?.result || resultFromRun(base, es?.lockedRelease?.splits);
   const heldBack =
     modelResult.heldMeasured ??
     Math.min(8, Math.max(4, Math.round(scenarios / 4)));

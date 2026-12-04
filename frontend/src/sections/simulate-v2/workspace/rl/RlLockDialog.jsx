@@ -1,7 +1,7 @@
 import PropTypes from "prop-types";
 import { Button, Typography } from "@mui/material";
 import { ConfirmDialog } from "src/components/custom-dialog";
-import { lockPatch, splitOf } from "../../_mock/release";
+import { lockPatch, nextSplitOf } from "../../_mock/release";
 
 /* The lock confirmation, shared by the Release card and the RL access tab:
    it names the split that freezes. */
@@ -12,7 +12,7 @@ export default function RlLockDialog({
   version,
   onClose,
 }) {
-  const { train, test } = splitOf(envState);
+  const { train, test } = nextSplitOf(envState);
   return (
     <ConfirmDialog
       open

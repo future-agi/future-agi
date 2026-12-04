@@ -3,30 +3,33 @@ import { Box, IconButton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CodeBlock from "src/components/code-block";
 import SideDrawer from "../components/SideDrawer";
-import { RL_SCALE, rlLoopCodeOf } from "../_mock/release";
+import { RL_SCALE } from "../_mock/release";
+import { envLabelOf } from "../_mock/envVersionKinds";
+import { rlOrsExampleOf } from "../_mock/rlCode";
 
 /*
   The full RL loop on this environment (T46: "docs show the full loop on one
   industry environment"; rl.md worked example). Train on the train split
-  with many sessions at once, then score the test split through the same
-  endpoint. We never see or change the trainer's model.
+  with many sessions at once, then score the test split as a normal run on
+  the platform. We never see or change the trainer's model.
 */
 export default function RlGuideDrawer({ open, onClose, env, envState }) {
   const locked = envState?.lockedRelease;
   const train = locked?.splits?.train?.length || 0;
   const test = locked?.splits?.test?.length || 0;
+  const version = envLabelOf(env, envState, locked?.version || "v1");
   const steps = [
     [
       "Pick the release and split",
-      `Release ${locked?.version || "v1"} is locked: its ${train} train and ${test} test tasks and its scorer can't change, so rewards stay comparable.`,
+      `Release ${version} is locked: its ${train} train and ${test} test tasks and its scorer can't change, so rewards stay comparable.`,
     ],
     [
       "Create an API key",
-      "One key per trainer. It opens sessions on this environment only.",
+      "One key per trainer. It works on every RL environment in this workspace.",
     ],
     [
       "Open many sessions at once",
-      `Up to ${RL_SCALE.limit}. Each gets its own copy of the world with its seed data and simulated people, so two sessions changing the same record never see each other.`,
+      `Up to ${RL_SCALE.limit} live at once per organisation. Each gets its own copy of the world with its seed data and simulated people, so two sessions changing the same record never see each other.`,
     ],
     [
       "Act and read the reward",
@@ -34,7 +37,7 @@ export default function RlGuideDrawer({ open, onClose, env, envState }) {
     ],
     [
       "Score the test split",
-      "Run the new checkpoint on the test split through the same endpoint. Answers and hidden checks stay with us.",
+      "Run the test split as a normal run on the platform, not through the endpoint. Answers and hidden checks stay with us.",
     ],
   ];
   return (
@@ -60,7 +63,7 @@ export default function RlGuideDrawer({ open, onClose, env, envState }) {
               noWrap
               sx={{ typography: "s2", color: "text.secondary" }}
             >
-              The full loop, from your trainer. Sessions use the same credits as
+              The full loop, from your trainer. Attempts use the same credits as
               simulations.
             </Typography>
           </Box>
@@ -96,7 +99,7 @@ export default function RlGuideDrawer({ open, onClose, env, envState }) {
               </Stack>
             ))}
           </Stack>
-          <CodeBlock code={rlLoopCodeOf(env, envState)} />
+          <CodeBlock code={rlOrsExampleOf(env, envState?.rlToolFormat)} />
         </Box>
       </Box>
     </SideDrawer>
