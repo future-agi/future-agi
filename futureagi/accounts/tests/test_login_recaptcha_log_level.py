@@ -147,9 +147,7 @@ def test_rejected_token_logs_error(api_client, user_agent):
 @pytest.mark.integration
 @pytest.mark.api
 @pytest.mark.parametrize("token", [None, ""])
-def test_uptime_check_without_token_still_counts_as_a_failed_sign_in(
-    api_client, token
-):
+def test_uptime_check_without_token_still_counts_as_a_failed_sign_in(api_client, token):
     # The sign-in throttle charges every attempt and refunds only when
     # _sign_in_failed is false, so the probe must keep counting as a failure.
     from django.test import RequestFactory
