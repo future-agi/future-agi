@@ -109,7 +109,7 @@ describe("UseEvaluationComposer", () => {
     const user = userEvent.setup();
     renderComposer();
 
-    expect(screen.getByText(/aren't run again/)).toBeInTheDocument();
+    expect(screen.getByText(/isn't run again/)).toBeInTheDocument();
     expect(screen.getByText(/never rewritten/)).toBeInTheDocument();
     expect(
       screen.getByText("Did the agent complete the task?"),
