@@ -368,6 +368,11 @@ def _ensure_workflows_registered() -> None:
 
         get_logger(__name__).warning("could_not_load_dropin_workflow", error=str(e))
 
+    # Jobs whose dead runs are marked failed; they all run on tasks_l.
+    from tfc.temporal.drop_in.marks_failed import MarksFailedTaskWorkflow
+
+    register_for_queues(queues=["tasks_l"], workflows=[MarksFailedTaskWorkflow])
+
     from tfc.temporal.sql_workbench import SQLExecutionWorkflow, SQLRetentionWorkflow
 
     register_for_queues(
