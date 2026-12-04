@@ -114,6 +114,7 @@ function CompareGrid({
   numbersFor,
   baselineId = null,
   showDiff = false,
+  matchResults = null,
   onOpenRow,
 }) {
   const [collapsed, setCollapsed] = useState(() => new Set());
@@ -121,6 +122,19 @@ function CompareGrid({
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const measures = MEASURES.filter(([key]) => columns.has(key));
   const width = 1 + runs.length + measures.length + evals.length;
+  // With result chips picked, a row shows when one run matches; the runs that
+  // don't match fade so the match stands out.
+  const runCellSx = (row, run) => {
+    const result = row.results?.[run.id]?.result ?? "not_run";
+    const faded = matchResults?.length > 0 && !matchResults.includes(result);
+    return {
+      "& > *": {
+        opacity: faded ? 0.35 : 1,
+        transition: (t) => t.transitions.create("opacity"),
+        "@media (prefers-reduced-motion: reduce)": { transition: "none" },
+      },
+    };
+  };
 
   const toggle = (setter, key) =>
     setter((prev) => {
@@ -194,7 +208,10 @@ function CompareGrid({
       );
     else content = muted(COMPARE_COPY.notRun);
     return (
-      <TableCell key={run.id} sx={{ ...bodyCellSx, width: RUN_COL_WIDTH }}>
+      <TableCell
+        key={run.id}
+        sx={{ ...bodyCellSx, width: RUN_COL_WIDTH, ...runCellSx(row, run) }}
+      >
         {content}
         {was && (
           <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
@@ -236,7 +253,10 @@ function CompareGrid({
           ? muted(COMPARE_COPY.ranTrials(ran.trialsRun))
           : muted(COMPARE_COPY.notRun);
     return (
-      <TableCell key={run.id} sx={{ ...trialCellSx, width: RUN_COL_WIDTH }}>
+      <TableCell
+        key={run.id}
+        sx={{ ...trialCellSx, width: RUN_COL_WIDTH, ...runCellSx(row, run) }}
+      >
         {content}
       </TableCell>
     );
@@ -597,6 +617,8 @@ CompareGrid.propTypes = {
   numbersFor: PropTypes.string,
   // The run each figure's change is measured against.
   baselineId: PropTypes.string,
+  // The scenario results the chips picked: other runs' cells fade.
+  matchResults: PropTypes.arrayOf(PropTypes.string),
   showDiff: PropTypes.bool,
   onOpenRow: PropTypes.func,
 };

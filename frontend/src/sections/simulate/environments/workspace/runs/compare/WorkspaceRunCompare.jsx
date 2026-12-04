@@ -504,6 +504,7 @@ export function RunCompare({ env, envState }) {
           columns={shownColumns}
           evals={gridEvals}
           showDiff={showDiff}
+          matchResults={filters.scenario_result ?? null}
           onOpenRow={openRowFor}
         />
       </Box>
