@@ -310,7 +310,6 @@ function PickFromGitHub({
                   Loading branches
                 </MenuItem>
               )}
-
               {(branches.data || []).map((item) => (
                 <MenuItem
                   key={item.name}

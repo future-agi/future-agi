@@ -6,8 +6,8 @@ import { getErrorMessage } from "./utils";
 export const GITHUB_INSTALL_MESSAGE = "futureagi:github-install";
 export const GITHUB_INSTALL_CHANNEL = "futureagi-github-install";
 export const GITHUB_INSTALL_PENDING = "futureagi:github-install-pending";
+export const GITHUB_INSTALL_WINDOW_NAME = "futureagi-github-install";
 
-const WINDOW_NAME = "futureagi-github-install";
 const WINDOW_FEATURES = "popup,width=1020,height=760";
 const PENDING_MS = 30 * 60 * 1000;
 const CLOSED_POLL_MS = 700;
@@ -54,18 +54,26 @@ const newToken = () =>
 
 export function reportInstallOutcome(result) {
   if (!channelSupported()) return false;
-  const pending = readPending();
-  if (!pending) return false;
-  clearPending(pending.token);
+  const isPopup = window.name === GITHUB_INSTALL_WINDOW_NAME;
+  const pending = isPopup ? readPending() : null;
   const channel = new BroadcastChannel(GITHUB_INSTALL_CHANNEL);
+  if (pending) {
+    clearPending(pending.token);
+    channel.postMessage({
+      type: GITHUB_INSTALL_MESSAGE,
+      token: pending.token,
+      ...result,
+    });
+    channel.close();
+    window.close();
+    return true;
+  }
   channel.postMessage({
     type: GITHUB_INSTALL_MESSAGE,
-    token: pending.token,
-    ...result,
+    outcome: result.outcome,
   });
   channel.close();
-  window.close();
-  return true;
+  return false;
 }
 
 export default function useGitHubInstallWindow({ onFinished } = {}) {
@@ -91,10 +99,15 @@ export default function useGitHubInstallWindow({ onFinished } = {}) {
   };
 
   const open = () => {
-    const win = window.open("", WINDOW_NAME, WINDOW_FEATURES);
+    const win = window.open("", GITHUB_INSTALL_WINDOW_NAME, WINDOW_FEATURES);
     if (!win) {
       setStatus("blocked");
       return;
+    }
+    try {
+      win.opener = null;
+    } catch {
+      /* ignore */
     }
     popup.current = win;
     token.current = newToken();

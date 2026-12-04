@@ -5,6 +5,7 @@ import useGitHubInstallWindow, {
   GITHUB_INSTALL_CHANNEL,
   GITHUB_INSTALL_MESSAGE,
   GITHUB_INSTALL_PENDING,
+  GITHUB_INSTALL_WINDOW_NAME,
   reportInstallOutcome,
 } from "../useGitHubInstallWindow";
 
@@ -63,13 +64,21 @@ let open;
 beforeEach(() => {
   vi.stubGlobal("BroadcastChannel", FakeChannel);
   window.localStorage.clear();
+  window.name = "";
   mockStartInstall.mockReset();
-  popup = { location: {}, closed: false, close: vi.fn(), focus: vi.fn() };
+  popup = {
+    location: {},
+    closed: false,
+    opener: window,
+    close: vi.fn(),
+    focus: vi.fn(),
+  };
   open = vi.spyOn(window, "open").mockReturnValue(popup);
 });
 
 afterEach(() => {
   open.mockRestore();
+  window.name = "";
   vi.useRealTimers();
   vi.unstubAllGlobals();
   channels.clear();
@@ -82,9 +91,10 @@ describe("useGitHubInstallWindow", () => {
     act(() => result.current.open());
     expect(open).toHaveBeenCalledWith(
       "",
-      "futureagi-github-install",
+      GITHUB_INSTALL_WINDOW_NAME,
       expect.stringContaining("popup"),
     );
+    expect(popup.opener).toBeNull();
     expect(result.current.status).toBe("waiting");
 
     act(() =>
@@ -203,6 +213,7 @@ describe("useGitHubInstallWindow", () => {
     );
     act(() => result.current.open());
     expect(window.opener).toBeFalsy();
+    window.name = GITHUB_INSTALL_WINDOW_NAME;
 
     let reported;
     act(() => {
@@ -210,6 +221,7 @@ describe("useGitHubInstallWindow", () => {
     });
 
     expect(reported).toBe(true);
+    expect(close).toHaveBeenCalled();
     expect(onFinished).toHaveBeenCalledWith("connected");
     expect(result.current.status).toBe("idle");
     expect(window.localStorage.getItem(GITHUB_INSTALL_PENDING)).toBeNull();
@@ -266,15 +278,79 @@ describe("useGitHubInstallWindow", () => {
 
 describe("reportInstallOutcome", () => {
   it("leaves a page that no install window opened alone", () => {
+    const close = vi.spyOn(window, "close").mockImplementation(() => {});
+
     expect(reportInstallOutcome({ outcome: "connected" })).toBe(false);
+    expect(close).not.toHaveBeenCalled();
+    close.mockRestore();
   });
 
   it("leaves a page alone when the pending install is stale", () => {
+    const close = vi.spyOn(window, "close").mockImplementation(() => {});
+    window.name = GITHUB_INSTALL_WINDOW_NAME;
     window.localStorage.setItem(
       GITHUB_INSTALL_PENDING,
       JSON.stringify({ token: "old", at: Date.now() - 31 * 60 * 1000 }),
     );
 
     expect(reportInstallOutcome({ outcome: "connected" })).toBe(false);
+    expect(close).not.toHaveBeenCalled();
+    close.mockRestore();
+  });
+
+  it("reports the outcome and closes the install popup when pending", () => {
+    const close = vi.spyOn(window, "close").mockImplementation(() => {});
+    const received = [];
+    const listener = new FakeChannel(GITHUB_INSTALL_CHANNEL);
+    listener.onmessage = (event) => received.push(event.data);
+    window.name = GITHUB_INSTALL_WINDOW_NAME;
+    window.localStorage.setItem(
+      GITHUB_INSTALL_PENDING,
+      JSON.stringify({ token: "popup-token", at: Date.now() }),
+    );
+
+    expect(reportInstallOutcome({ outcome: "connected" })).toBe(true);
+    expect(close).toHaveBeenCalled();
+    expect(window.localStorage.getItem(GITHUB_INSTALL_PENDING)).toBeNull();
+    expect(received).toEqual([
+      {
+        type: GITHUB_INSTALL_MESSAGE,
+        token: "popup-token",
+        outcome: "connected",
+      },
+    ]);
+    listener.close();
+    close.mockRestore();
+  });
+
+  it("refreshes open Connect tabs without closing an ordinary tab after an abandoned popup", () => {
+    const close = vi.spyOn(window, "close").mockImplementation(() => {});
+    const onFinished = vi.fn();
+    const client = new QueryClient();
+    const refetch = vi.spyOn(client, "refetchQueries");
+    const { result } = renderHook(
+      () => useGitHubInstallWindow({ onFinished }),
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+    act(() => result.current.open());
+    const abandonedToken = pendingToken();
+    window.name = "";
+
+    let reported;
+    act(() => {
+      reported = reportInstallOutcome({ outcome: "connected" });
+    });
+
+    expect(reported).toBe(false);
+    expect(close).not.toHaveBeenCalled();
+    expect(pendingToken()).toBe(abandonedToken);
+    expect(refetch).toHaveBeenCalledWith({ queryKey: ["integrations"] });
+    expect(onFinished).not.toHaveBeenCalled();
+    expect(result.current.status).toBe("waiting");
+    close.mockRestore();
   });
 });
