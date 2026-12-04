@@ -620,15 +620,19 @@ describe("Versions tab", () => {
     expect(screen.queryByRole("tab", { name: /History/ })).toBeNull();
   });
 
-  // History opens from the version pin and the version bar, not the rail.
-  it("renders the versions body when versioning is on, without a rail tab", () => {
+  // History covers environment, agent and scenario versions, so it keeps a
+  // rail tab of its own, with no second row.
+  it("is shown as its own rail tab and renders the versions body when versioning is on", () => {
     renderPanels({
       env: { ...ENV, versioning: { enabled: true, nudges_enabled: false } },
       tab: "versions",
     });
-    expect(screen.queryByRole("tab", { name: /History/ })).toBeNull();
+    expect(screen.getByRole("tab", { name: /History/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.queryByRole("tablist", { name: /views$/ })).toBeNull();
     expect(screen.getByText("versions-body")).toBeInTheDocument();
-    expect(screen.queryByTestId("tab-unavailable")).toBeNull();
   });
 
   it("falls back to the Overview when versions is deep-linked with versioning off", () => {

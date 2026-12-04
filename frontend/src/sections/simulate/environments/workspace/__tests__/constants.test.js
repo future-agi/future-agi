@@ -40,13 +40,14 @@ describe("workspace tab constants", () => {
     WORKSPACE_TABS.forEach((tab) => expect(tab.hint).toBeUndefined());
   });
 
-  it("groups the rail as Overview, Setup, Scenarios, Evaluations and Runs", () => {
+  it("groups the rail as Overview, Setup, Scenarios, Evaluations, Runs and History", () => {
     expect(WORKSPACE_TAB_GROUPS.map((g) => g.label)).toEqual([
       "Overview",
       "Setup",
       "Scenarios",
       "Evaluations",
       "Runs",
+      "History",
     ]);
     expect(WORKSPACE_TAB_GROUPS.find((g) => g.id === "setup").children).toEqual(
       ["world", "contract", "actors", "composition"],
@@ -58,12 +59,12 @@ describe("workspace tab constants", () => {
     expect(WORKSPACE_SUB_TAB_LABEL.runs).toBe("Simulations");
   });
 
-  it("puts every view in one group, except Settings and History", () => {
+  it("puts every view in one group, except Settings", () => {
     const grouped = WORKSPACE_TAB_GROUPS.flatMap((g) => g.children);
     expect(new Set(grouped).size).toBe(grouped.length);
     expect(
       WORKSPACE_TABS.map((t) => t.id).filter((id) => !grouped.includes(id)),
-    ).toEqual(["versions", "settings"]);
+    ).toEqual(["settings"]);
   });
 
   it("badges the counted tabs with their state key", () => {

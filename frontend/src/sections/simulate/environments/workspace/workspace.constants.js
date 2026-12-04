@@ -50,10 +50,11 @@ export const WORKSPACE_TABS = [
 ];
 
 // The rail, kept short as features land. Setup holds what defines the
-// environment; Runs holds everything that ran against it. Settings is a gear at
-// the end of the rail, and History (versions) opens from the version pin and
-// the version bar, so neither is a group. A group shows while any of its views
-// can, and opens on its first visible view.
+// environment; Runs holds everything that ran against it. History stays a tab of
+// its own: it covers environment, agent and scenario versions, so it can't live
+// under the environment's version pin. Settings is a gear at the end of the
+// rail, not a group. A group shows while any of its views can, and opens on its
+// first visible view.
 export const WORKSPACE_TAB_GROUPS = [
   { id: "overview", label: "Overview", children: ["overview"] },
   {
@@ -74,6 +75,8 @@ export const WORKSPACE_TAB_GROUPS = [
     children: ["runs", "improvements"],
     badge: "runs",
   },
+  // Shown only when the environment has versioning switched on.
+  { id: "versions", label: "History", children: ["versions"] },
 ];
 
 // Inside a group a view can read differently than its own name: Runs → Runs

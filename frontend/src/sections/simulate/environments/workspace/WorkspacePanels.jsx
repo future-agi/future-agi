@@ -35,7 +35,7 @@ import {
 // executions for a completed harness job — envState.runs is empty for those).
 //
 // The rail is the theme's own tabs, with no restyling. It lists the view groups
-// (Overview · Setup · Scenarios · Evaluations · Runs); a group with more than one
+// (Overview · Setup · Scenarios · Evaluations · Runs · History); a group with more than one
 // view lists them in a second row, and Settings is a gear at the end. The tabs
 // carry no hover hints: they fired on every pass of the cursor across the rail.
 // Numeric counts are hidden while
@@ -130,7 +130,7 @@ export default function WorkspacePanels({
       .map((id) => tabs.find((t) => t.id === id))
       .filter(Boolean),
   })).filter((g) => g.kids.length);
-  // History and Settings sit outside the rail, so no group is lit for them.
+  // Settings sits outside the rail (the gear), so no group is lit for it.
   const activeGroup =
     groups.find((g) => g.kids.some((t) => t.id === current.id)) || null;
   const onSettings = current.id === "settings";
