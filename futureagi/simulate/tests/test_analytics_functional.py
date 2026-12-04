@@ -4665,14 +4665,15 @@ def test_voice_only_metrics_ignore_chat_calls_in_a_mixed_run(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("reverse_rows", [False, True])
 def test_row_charts_total_the_rows_they_count(
-    auth_client, test_execution, scenario, monkeypatch
+    auth_client, test_execution, scenario, monkeypatch, reverse_rows
 ):
     """A call the shared rows missed (it landed after the read) is in no row chart."""
     from simulate.services import run_dashboard_v3
 
     # The omitted third call has its own CSAT and turns, so averaging it shows.
-    for index, (csat, turns) in enumerate([(9, 2), (None, 5), (3, 11)]):
+    calls = [
         CallExecution.objects.create(
             test_execution=test_execution,
             scenario=scenario,
@@ -4681,12 +4682,20 @@ def test_row_charts_total_the_rows_they_count(
             phone_number=f"+940000000{index}",
             conversation_metrics_data={"turn_count": turns, "csat_score": csat},
         )
+        for index, (csat, turns) in enumerate([(9, 2), (None, 5), (3, 11)])
+    ]
+    omitted_id = calls[-1].id
     read_rows = run_dashboard_v3.dashboard_call_rows
-    monkeypatch.setattr(
-        run_dashboard_v3,
-        "dashboard_call_rows",
-        lambda **kwargs: read_rows(**kwargs)[:2],
-    )
+
+    def rows_without_omitted(**kwargs):
+        # The read has no fixed order, so drop the omitted call by id and run
+        # both orders rather than relying on the order rows come back in.
+        rows = read_rows(**kwargs)
+        kept = [row for row in rows if row["id"] != omitted_id]
+        assert len(kept) == len(rows) - 1
+        return kept[::-1] if reverse_rows else kept
+
+    monkeypatch.setattr(run_dashboard_v3, "dashboard_call_rows", rows_without_omitted)
 
     response = auth_client.get(
         f"/simulate/v3/test-executions/{test_execution.id}/analytics/"
