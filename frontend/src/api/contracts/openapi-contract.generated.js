@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1424,
+  endpointCount: 1425,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -38895,6 +38895,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: null,
         queryParameters: {
           environment_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          agent_definition_id: {
             required: false,
             schema: {
               type: "string",

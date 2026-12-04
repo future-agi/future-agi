@@ -152,7 +152,7 @@ const env = (
   last_run: lastRun,
 });
 
-function show() {
+function show(presetAgent?: Agent | null) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -163,7 +163,12 @@ function show() {
   );
   return render(
     <Providers>
-      <NewEpochDrawer open onClose={() => {}} backTo={BACK} />
+      <NewEpochDrawer
+        open
+        agent={presetAgent}
+        onClose={() => {}}
+        backTo={BACK}
+      />
     </Providers>,
   );
 }
@@ -629,5 +634,79 @@ describe("NewEpochDrawer", () => {
       menu.getByRole("option", { name: "Unrun line · no run yet" }),
     );
     expect(await screen.findByTestId("new-epoch-no-run")).toBeInTheDocument();
+  });
+
+  it("hides the agent picker and auto-picks the main environment when opened with a preset agent", async () => {
+    const user = userEvent.setup();
+    show(BOOKING);
+
+    expect(screen.queryByRole("combobox", { name: "Agent" })).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: "Connect a new agent" }),
+    ).toBeNull();
+    expect(screen.getByTestId("new-epoch-preset-agent")).toHaveTextContent(
+      BOOKING.name,
+    );
+    expect(await screen.findByText("Choose cases")).toBeInTheDocument();
+    expect(
+      screen.getByText("Voice · Upload · runs in Booking line"),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(runEpoch()).toBeEnabled());
+    await user.click(runEpoch());
+    await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
+    expect(navigate.mock.calls[0][1]).toEqual({ state: { backTo: BACK } });
+  });
+
+  it("disables Run Epoch with a clear reason for a preset hosted agent with non-pickable environments", async () => {
+    const hosted: Agent = {
+      id: "agent-vapi",
+      name: "Customer Support Line",
+      modality: "voice",
+      direction: null,
+      source: "vapi",
+      environmentCount: 1,
+    };
+    environments[hosted.id] = [
+      env(
+        "env-vapi",
+        "Support line",
+        "2026-11-10T00:00:00Z",
+        run("te-vapi", 1),
+        false,
+      ),
+    ];
+    show(hosted);
+
+    expect(screen.queryByRole("combobox", { name: "Agent" })).toBeNull();
+    expect(
+      await screen.findByTestId("new-epoch-not-editable"),
+    ).toHaveTextContent(
+      "Customer Support Line runs outside Future AGI, so an epoch can't change it yet.",
+    );
+    expect(runEpoch()).toBeDisabled();
+    expect(
+      screen.getByText("Epoch can't change Customer Support Line yet."),
+    ).toBeInTheDocument();
+  });
+
+  it("disables Run Epoch immediately for a preset hosted agent with no environments", () => {
+    const hostedFresh: Agent = {
+      id: "agent-retell",
+      name: "Guest Booking Line",
+      modality: "voice",
+      direction: null,
+      source: "retell",
+      environmentCount: 0,
+    };
+    show(hostedFresh);
+
+    expect(screen.queryByRole("combobox", { name: "Agent" })).toBeNull();
+    expect(screen.getByTestId("new-epoch-not-editable")).toHaveTextContent(
+      "Guest Booking Line runs outside Future AGI, so an epoch can't change it yet.",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Build environment" }),
+    ).toBeNull();
+    expect(runEpoch()).toBeDisabled();
   });
 });

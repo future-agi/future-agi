@@ -42,20 +42,35 @@ import {
 } from "src/sections/simulate/environments/workspace/improvements/LaunchFixDialog";
 import { fixName } from "src/sections/simulate/environments/workspace/improvements/fixRunView";
 
+import { isExternalAgentSource } from "./epochGroups";
+
 // The picker shows one page of the search's matches; typing finds any agent.
 const AGENT_OPTIONS = 25;
 // The environments list's largest page; an agent's environments are read to the end.
 const ENVIRONMENTS_PAGE = 100;
 const LIVE_STATES = [...FIX_LIVE_STATES];
 const TITLE = "New epoch";
+
 // One line either way, so the agent field below never moves.
 const SUBTITLE =
   "Pick the agent to improve. It runs in that agent's main environment.";
 // What it searches for, once there is a setup to start; until then, the ask.
-const subtitleFor = (agent: AgentChoice | null, ready: boolean) =>
-  agent && ready
-    ? `Searches for a better ${agent.name}, scored by this environment.`
-    : SUBTITLE;
+const subtitleFor = (
+  agent: AgentChoice | null,
+  ready: boolean,
+  locked: boolean,
+  notEditable: boolean,
+) => {
+  if (agent && ready) {
+    return `Searches for a better ${agent.name}, scored by this environment.`;
+  }
+  if (locked && agent) {
+    return notEditable
+      ? `Epoch can't change ${agent.name} yet.`
+      : `Runs in ${agent.name}'s main environment.`;
+  }
+  return SUBTITLE;
+};
 
 export interface AgentChoice {
   id: string;
@@ -295,7 +310,8 @@ function Note({
   );
 }
 
-// The Epochs page's New epoch: pick the agent, and the same Run Epoch setup a
+// The Epochs page's New epoch (and an agent's Epochs tab, with `agent` preset):
+// pick the agent (or lock to the preset one), and the same Run Epoch setup a
 // run's Debug failures opens appears under it, in its main environment. An
 // agent with no environment builds one first; one already improving there
 // opens that epoch instead of starting a second.
@@ -303,16 +319,23 @@ export default function NewEpochDrawer({
   open,
   onClose,
   backTo,
+  agent: presetAgent = null,
 }: {
   open: boolean;
   onClose: () => void;
   backTo?: string;
+  agent?: AgentChoice | null;
 }) {
   const navigate = useNavigate();
   const connectPath = useConnectAgentPath();
-  const [agent, setAgent] = useState<AgentChoice | null>(null);
+  const [pickedAgent, setPickedAgent] = useState<AgentChoice | null>(null);
+  const agent = presetAgent ?? pickedAgent;
+  const lockedAgent = !!presetAgent;
   const [picked, setPicked] = useState("");
   const [building, setBuilding] = useState(false);
+  useEffect(() => {
+    setPicked("");
+  }, [presetAgent?.id]);
   const withEnvironments = !!agent && agent.environmentCount > 0;
   const {
     environments: all,
@@ -382,53 +405,74 @@ export default function NewEpochDrawer({
 
   const lead = (
     <Stack spacing={2}>
-      <Box>
-        <Stack
-          direction="row"
-          alignItems="baseline"
-          justifyContent="space-between"
-          sx={{ mb: 0.75 }}
-        >
-          <Typography sx={{ typography: "s1", fontWeight: 500 }}>
+      {lockedAgent && agent ? (
+        <Box data-testid="new-epoch-preset-agent">
+          <Typography sx={{ typography: "s1", fontWeight: 500, mb: 0.5 }}>
             Agent
           </Typography>
-          {agent && (
-            <Link
-              component={RouterLink}
-              href={connectPath}
-              underline="hover"
-              sx={{ typography: "s3", color: "text.secondary" }}
-            >
-              Connect a new agent
-            </Link>
-          )}
-        </Stack>
-        <AgentPicker
-          value={agent}
-          onChange={(next) => {
-            setAgent(next);
-            setPicked("");
-          }}
-        />
-        {agent ? (
-          helper && (
+          <Stack direction="row" spacing={1} alignItems="flex-start">
+            <AgentIcon agent={agent} />
+            <Box minWidth={0}>
+              <Typography sx={{ typography: "s1", fontWeight: 500 }}>
+                {agent.name}
+              </Typography>
+              {helper && (
+                <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
+                  {helper}
+                </Typography>
+              )}
+            </Box>
+          </Stack>
+        </Box>
+      ) : (
+        <Box>
+          <Stack
+            direction="row"
+            alignItems="baseline"
+            justifyContent="space-between"
+            sx={{ mb: 0.75 }}
+          >
+            <Typography sx={{ typography: "s1", fontWeight: 500 }}>
+              Agent
+            </Typography>
+            {agent && (
+              <Link
+                component={RouterLink}
+                href={connectPath}
+                underline="hover"
+                sx={{ typography: "s3", color: "text.secondary" }}
+              >
+                Connect a new agent
+              </Link>
+            )}
+          </Stack>
+          <AgentPicker
+            value={agent}
+            onChange={(next) => {
+              setPickedAgent(next);
+              setPicked("");
+            }}
+          />
+          {agent ? (
+            helper && (
+              <Typography
+                sx={{ typography: "s3", color: "text.subtitle", mt: 0.75 }}
+              >
+                {helper}
+              </Typography>
+            )
+          ) : (
             <Typography
               sx={{ typography: "s3", color: "text.subtitle", mt: 0.75 }}
             >
-              {helper}
+              Agent not connected yet?{" "}
+              <Link component={RouterLink} href={connectPath} underline="hover">
+                Connect it
+              </Link>
             </Typography>
-          )
-        ) : (
-          <Typography
-            sx={{ typography: "s3", color: "text.subtitle", mt: 0.75 }}
-          >
-            Agent not connected yet?{" "}
-            <Link component={RouterLink} href={connectPath} underline="hover">
-              Connect it
-            </Link>
-          </Typography>
-        )}
-      </Box>
+          )}
+        </Box>
+      )}
       {pickable.length > 1 && (
         <Box>
           <Typography sx={{ typography: "s1", fontWeight: 500, mb: 0.75 }}>
@@ -458,6 +502,14 @@ export default function NewEpochDrawer({
   // Counted but none listed (one still in review, say) reads as none yet.
   const noEnvironment =
     !!agent && (!withEnvironments || (!loading && !failed && !all.length));
+  // External/hosted agents can't be changed by an epoch: reuse epoch_pickable
+  // when environments exist, and fall back to source when none exist yet.
+  const notEditable =
+    !!agent &&
+    !loading &&
+    !failed &&
+    ((all.length > 0 && !pickable.length) ||
+      (noEnvironment && isExternalAgentSource(agent.source)));
   const settled = !!options || !!optionsError;
   // The setup, once its run's options are read and nothing runs there.
   const ready =
@@ -492,6 +544,12 @@ export default function NewEpochDrawer({
     body = (
       <Note testId="new-epoch-loading">{`Reading ${agent.name}'s environments…`}</Note>
     );
+  } else if (notEditable) {
+    body = (
+      <Note testId="new-epoch-not-editable">
+        {`${agent.name} runs outside Future AGI, so an epoch can't change it yet. Epoch changes agents uploaded to Future AGI or connected from GitHub. Debug failures on a finished run still gives a diagnosis.`}
+      </Note>
+    );
   } else if (noEnvironment) {
     body = (
       <Stack spacing={2.5}>
@@ -505,7 +563,7 @@ export default function NewEpochDrawer({
   } else if (!environment) {
     body = (
       <Note testId="new-epoch-not-editable">
-        {`${agent.name} runs outside Future AGI, so an epoch can't change it yet. Epoch changes agents uploaded to Future AGI or connected from GitHub.`}
+        {`${agent.name} runs outside Future AGI, so an epoch can't change it yet. Epoch changes agents uploaded to Future AGI or connected from GitHub. Debug failures on a finished run still gives a diagnosis.`}
       </Note>
     );
   } else if (!sourceRunId) {
@@ -552,7 +610,7 @@ export default function NewEpochDrawer({
         envId={ready ? environment?.id : undefined}
         sourceRunId={ready ? sourceRunId : undefined}
         title={TITLE}
-        subtitle={subtitleFor(agent, ready)}
+        subtitle={subtitleFor(agent, ready, lockedAgent, notEditable)}
         lead={lead}
         idle={{ body, action }}
         navigateState={backTo ? { backTo } : undefined}

@@ -133,6 +133,11 @@ class AgentFixListQuerySerializer(serializers.Serializer):
         help_text="The environment whose epochs to list; left out, the epochs of every"
         " environment in the workspace.",
     )
+    agent_definition_id = serializers.UUIDField(
+        required=False,
+        help_text="The agent whose epochs to list; left out, the epochs of every"
+        " agent in the workspace.",
+    )
     search = serializers.CharField(
         required=False,
         max_length=255,

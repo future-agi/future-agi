@@ -39,6 +39,16 @@ vi.mock("src/utils/axios", () => ({
 const auth = { role: "Owner" };
 vi.mock("src/auth/hooks", () => ({ useAuthContext: () => auth }));
 
+let epochsAllowed = true;
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useFeatureAllowed: (feature) => ({
+    allowed: feature === "fix_my_agent" ? epochsAllowed : true,
+    isLoading: false,
+    isError: false,
+  }),
+}));
+
 const enqueueSnackbar = vi.fn();
 vi.mock("notistack", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -76,6 +86,7 @@ const renderAt = (url) => {
                 path="environments"
                 element={<Tab name="environments" />}
               />
+              <Route path="epochs" element={<Tab name="epochs" />} />
             </Route>
             <Route path="*" element={<div data-testid="elsewhere" />} />
           </Routes>
@@ -124,6 +135,7 @@ beforeEach(() => {
   axios.delete.mockReset();
   enqueueSnackbar.mockReset();
   auth.role = "Owner";
+  epochsAllowed = true;
 });
 
 describe("agentDetailTabs", () => {
@@ -396,6 +408,25 @@ describe("AgentDetailLayout", () => {
         screen.queryByRole("tab", { name: new RegExp(name) }),
       ).not.toBeInTheDocument();
     });
+  });
+
+  it("shows the Epochs tab when fix_my_agent is allowed and opens it by path", async () => {
+    serve(HOSTED);
+    renderAt(`${base(HOSTED)}/overview?v=v1-id`);
+    fireEvent.click(await screen.findByRole("tab", { name: "Epochs" }));
+    await screen.findByTestId("tab-epochs");
+    expect(currentLocation.pathname).toBe(`${base(HOSTED)}/epochs`);
+    expect(currentLocation.search).toBe("?v=v1-id");
+  });
+
+  it("hides the Epochs tab when fix_my_agent is not allowed", async () => {
+    epochsAllowed = false;
+    serve(HOSTED);
+    renderAt(`${base(HOSTED)}/overview`);
+    await screen.findByRole("tab", { name: "Overview" });
+    expect(
+      screen.queryByRole("tab", { name: "Epochs" }),
+    ).not.toBeInTheDocument();
   });
 
   it("opens Environments on a hosted agent", async () => {

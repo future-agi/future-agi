@@ -1801,6 +1801,152 @@ class TestUserApi:
             == 404
         )
 
+    def test_lists_an_agents_epochs_across_environments_only(
+        self, auth_client, user, workspace, storage, environment, source_run
+    ):
+        from simulate.tests.test_harness_affected_scenarios import _proved_on
+
+        def built(key, name, *, definition=None):
+            job = _environment(user, workspace, key, storage, definition=definition)
+            _proved_on(job, job.environment_version)
+            HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(name=name)
+            job.refresh_from_db()
+            return job
+
+        agent_a = source_run.agent_version.agent_definition
+        second_for_a = built("fix-agent-a-2", "Returns line", definition=agent_a)
+        other_env = built("fix-agent-b-1", "Billing line")
+        agent_b = other_env.agent_version.agent_definition
+        assert agent_b.id != agent_a.id
+
+        a_first = _fix_run(source_run, state=AgentFixRun.State.READY)
+        b_only = _fix_run(_run(other_env, key="b-run-1"), state=AgentFixRun.State.READY)
+        a_second_stopped = _fix_run(
+            _run(second_for_a, key="a-run-2"), state=AgentFixRun.State.STOPPED
+        )
+        a_second_ready = _fix_run(
+            _run(second_for_a, key="a-run-3"), state=AgentFixRun.State.READY
+        )
+
+        def listed(**query):
+            response = auth_client.get(f"{BASE}/", query)
+            assert response.status_code == 200, response.content
+            return response.json()
+
+        for_a = listed(agent_definition_id=str(agent_a.id))
+        assert for_a["count"] == 3
+        assert [one["id"] for one in for_a["results"]] == [
+            str(a_second_ready.id),
+            str(a_second_stopped.id),
+            str(a_first.id),
+        ]
+        assert for_a["environment_counts"] == {
+            str(second_for_a.id): 2,
+            str(environment.id): 1,
+        }
+        assert [one["id"] for one in for_a["environments"]] == [
+            str(second_for_a.id),
+            str(environment.id),
+        ]
+
+        # Narrowing by state, environment_id or search keeps the environment menu scoped to agent_a.
+        for_a_ready = listed(agent_definition_id=str(agent_a.id), state="ready")
+        assert for_a_ready["count"] == 2
+        assert [one["id"] for one in for_a_ready["results"]] == [
+            str(a_second_ready.id),
+            str(a_first.id),
+        ]
+        assert for_a_ready["environment_counts"] == {
+            str(second_for_a.id): 1,
+            str(environment.id): 1,
+        }
+        assert [one["id"] for one in for_a_ready["environments"]] == [
+            str(second_for_a.id),
+            str(environment.id),
+        ]
+
+        for_a_env = listed(
+            agent_definition_id=str(agent_a.id),
+            environment_id=str(second_for_a.id),
+        )
+        assert for_a_env["count"] == 2
+        assert [one["id"] for one in for_a_env["results"]] == [
+            str(a_second_ready.id),
+            str(a_second_stopped.id),
+        ]
+        assert [one["id"] for one in for_a_env["environments"]] == [
+            str(second_for_a.id),
+            str(environment.id),
+        ]
+
+        for_a_search = listed(agent_definition_id=str(agent_a.id), search="returns")
+        assert for_a_search["count"] == 2
+        assert [one["id"] for one in for_a_search["results"]] == [
+            str(a_second_ready.id),
+            str(a_second_stopped.id),
+        ]
+
+        # Another agent's epochs stay isolated; combining with agent_a's environment returns empty.
+        for_b = listed(agent_definition_id=str(agent_b.id))
+        assert for_b["count"] == 1
+        assert [one["id"] for one in for_b["results"]] == [str(b_only.id)]
+        assert [one["id"] for one in for_b["environments"]] == [str(other_env.id)]
+
+        mismatched = listed(
+            agent_definition_id=str(agent_b.id),
+            environment_id=str(environment.id),
+        )
+        assert mismatched["count"] == 0
+        assert mismatched["results"] == []
+        assert mismatched["environment_counts"] == {}
+
+    def test_agent_definition_id_filter_isolates_workspaces_and_handles_empty_and_invalid(
+        self, auth_client, user, workspace, storage, environment, source_run, entitled
+    ):
+        from simulate.tests.test_harness_affected_scenarios import _proved_on
+
+        _fix_run(source_run, state=AgentFixRun.State.READY)
+        other_ws = Workspace.objects.create(
+            name="Other workspace", organization=user.organization, created_by=user
+        )
+        elsewhere = _environment(user, workspace, "fix-other-ws", storage)
+        _proved_on(elsewhere, elsewhere.environment_version)
+        other_agent = elsewhere.agent_version.agent_definition
+        _fix_run(_run(elsewhere, key="other-ws-run"), state=AgentFixRun.State.READY)
+        HostedHarnessJob.no_workspace_objects.filter(id=elsewhere.id).update(
+            workspace=other_ws
+        )
+
+        # Cross-workspace agent leaks no epochs or environments.
+        cross = auth_client.get(
+            f"{BASE}/", {"agent_definition_id": str(other_agent.id)}
+        )
+        assert cross.status_code == 200, cross.content
+        assert cross.json()["count"] == 0
+        assert cross.json()["results"] == []
+        assert cross.json()["environment_counts"] == {}
+        assert cross.json()["environments"] == []
+
+        # Unknown agent UUID returns an empty page cleanly.
+        empty = auth_client.get(f"{BASE}/", {"agent_definition_id": str(uuid4())})
+        assert empty.status_code == 200, empty.content
+        assert empty.json()["count"] == 0
+        assert empty.json()["results"] == []
+        assert empty.json()["environment_counts"] == {}
+        assert empty.json()["environments"] == []
+
+        # Non-UUID agent_definition_id is rejected by query validation.
+        bad = auth_client.get(f"{BASE}/", {"agent_definition_id": "not-a-uuid"})
+        assert bad.status_code == 400
+
+        # EE gate still enforces FIX_MY_AGENT when filtering by agent_definition_id.
+        entitled.side_effect = FeatureUnavailable(EEFeature.FIX_MY_AGENT)
+        denied = auth_client.get(
+            f"{BASE}/",
+            {"agent_definition_id": str(source_run.agent_version.agent_definition_id)},
+        )
+        assert denied.status_code == 402
+
     def test_listing_more_environments_costs_no_more_queries(
         self, auth_client, user, workspace, storage, source_run
     ):
