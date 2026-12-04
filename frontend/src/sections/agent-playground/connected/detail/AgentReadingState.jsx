@@ -22,7 +22,9 @@ import { useFoundCheck } from "src/api/agents/agentConnect";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import CredentialFileInput from "src/sections/simulate/environments/buildDrawer/forms/CredentialFileInput";
 import { LabeledField } from "./bits";
+import { changeBody } from "./agentValues";
 import {
   STEP_LABEL,
   failureText,
@@ -30,25 +32,35 @@ import {
   missingCredentials,
 } from "./versionLabels";
 
-function CredentialsForm({ agentId, names }) {
+function CredentialsForm({ agentId, names, files: fileNames }) {
   const { enqueueSnackbar } = useSnackbar();
   const change = useChangeVersion(agentId);
   const [values, setValues] = useState({});
-  const complete = names.every((name) => values[name]);
+  const [files, setFiles] = useState({});
+  const isFile = (name) => fileNames.includes(name);
+  const complete = names.every((name) =>
+    isFile(name) ? files[name] : values[name],
+  );
 
   const submit = (event) => {
     event.preventDefault();
     if (!complete) return;
     change.mutate(
-      {
-        kind: "credentials",
-        secret_values: Object.fromEntries(
-          names.map((name) => [name, values[name]]),
+      changeBody({
+        set: Object.fromEntries(
+          names
+            .filter((name) => !isFile(name))
+            .map((name) => [name, values[name]]),
         ),
-      },
+        files: Object.fromEntries(
+          names.filter(isFile).map((name) => [name, files[name]]),
+        ),
+        remove: [],
+      }),
       {
         onSuccess: (data) => {
           setValues({});
+          setFiles({});
           const label = data?.version?.version_name_display;
           enqueueSnackbar(
             label
@@ -72,20 +84,31 @@ function CredentialsForm({ agentId, names }) {
       <Stack spacing={1.5}>
         {names.map((name) => (
           <LabeledField key={name} id={`agent-credential-${name}`} label={name}>
-            <TextField
-              id={`agent-credential-${name}`}
-              type="password"
-              size="small"
-              fullWidth
-              autoComplete="off"
-              value={values[name] ?? ""}
-              onChange={(e) =>
-                setValues((current) => ({
-                  ...current,
-                  [name]: e.target.value,
-                }))
-              }
-            />
+            {isFile(name) ? (
+              <CredentialFileInput
+                row={{ name }}
+                file={files[name]}
+                disabled={change.isPending}
+                onFile={(file) =>
+                  setFiles((current) => ({ ...current, [name]: file }))
+                }
+              />
+            ) : (
+              <TextField
+                id={`agent-credential-${name}`}
+                type="password"
+                size="small"
+                fullWidth
+                autoComplete="off"
+                value={values[name] ?? ""}
+                onChange={(e) =>
+                  setValues((current) => ({
+                    ...current,
+                    [name]: e.target.value,
+                  }))
+                }
+              />
+            )}
           </LabeledField>
         ))}
         <Box>
@@ -107,6 +130,7 @@ function CredentialsForm({ agentId, names }) {
 CredentialsForm.propTypes = {
   agentId: PropTypes.string.isRequired,
   names: PropTypes.arrayOf(PropTypes.string).isRequired,
+  files: PropTypes.arrayOf(PropTypes.string).isRequired,
 };
 
 /**
@@ -212,7 +236,11 @@ export default function AgentReadingState({ agent }) {
       >
         {`Couldn't read ${newest.label}: ${failureText(newest.checkFailure)}`}
         {missing.length > 0 && (
-          <CredentialsForm agentId={agent.id} names={missing} />
+          <CredentialsForm
+            agentId={agent.id}
+            names={missing}
+            files={newest.checkFailure.files ?? []}
+          />
         )}
       </Alert>
     );

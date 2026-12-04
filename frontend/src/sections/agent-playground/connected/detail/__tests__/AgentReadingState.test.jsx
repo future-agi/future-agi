@@ -18,6 +18,23 @@ vi.mock("src/api/agents/agentDetail", async () => ({
   useChangeVersion: () => ({ mutate: changeMutate, isPending: false }),
   useRetryVersion: () => ({ mutate: retryMutate, isPending: false }),
 }));
+vi.mock(
+  "src/api/simulate-environments/environments",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useUploadSecretFile: () => ({
+      mutate: (_vars, { onSuccess }) =>
+        onSuccess({
+          secret_ref: "ref-1",
+          environment_name: "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+          name: "sa.json",
+          size: 2,
+        }),
+      isPending: false,
+      isError: false,
+    }),
+  }),
+);
 vi.mock("src/api/agents/agentConnect", () => ({
   useFoundCheck: () => ({ mutate: vi.fn(), isPending: false }),
 }));
@@ -30,6 +47,7 @@ vi.mock("notistack", async (importOriginal) => ({
 }));
 
 const agent = { id: "agent-1", foundCheck: { required: false, doneAt: null } };
+const FILE = "GOOGLE_APPLICATION_CREDENTIALS_JSON";
 
 const version = (preflight_status) => ({
   id: "v1",
@@ -184,6 +202,41 @@ describe("AgentReadingState", () => {
     expect(snackbar).toHaveBeenCalledWith(
       "v2 created with these credentials and is being checked",
       { variant: "success" },
+    );
+  });
+
+  it("asks for a missing credential file with an upload and saves it as a file", () => {
+    state.list = listOf({
+      ...version("failed"),
+      check_failure: {
+        code: "credentials_missing",
+        message: `Missing credentials: ${FILE}, SEARCH_TOKEN`,
+        retryable: false,
+        missing: [FILE, "SEARCH_TOKEN"],
+        files: [FILE],
+      },
+    });
+    show(new QueryClient());
+    const save = screen.getByRole("button", { name: "Save credentials" });
+
+    expect(document.getElementById(`agent-credential-${FILE}`)).toBeNull();
+    fireEvent.change(screen.getByLabelText("SEARCH_TOKEN"), {
+      target: { value: "tok-2" },
+    });
+    expect(save).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(`Credential file for ${FILE}`), {
+      target: { files: [new File(["{}"], "sa.json")] },
+    });
+    expect(screen.getByText("sa.json")).toBeVisible();
+    fireEvent.click(save);
+
+    expect(changeMutate).toHaveBeenCalledWith(
+      {
+        kind: "credentials",
+        secret_values: { SEARCH_TOKEN: "tok-2" },
+        files: ["ref-1"],
+      },
+      expect.any(Object),
     );
   });
 

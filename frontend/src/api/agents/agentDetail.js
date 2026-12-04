@@ -72,6 +72,7 @@ export const toVersion = (v) => ({
         retryable: !!v.check_failure.retryable,
         missing: v.check_failure.missing ?? [],
         invalid: v.check_failure.invalid ?? [],
+        files: v.check_failure.files ?? [],
       }
     : null,
   environmentsCount: v.environments_count ?? 0,
