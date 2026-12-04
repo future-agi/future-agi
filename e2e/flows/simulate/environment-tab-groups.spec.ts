@@ -7,37 +7,43 @@ const UI_READY = 60_000;
 // Path from futureagi/simulate/views/harness_environment.py (environment detail).
 const ENVIRONMENTS = '/simulate/api/harness-environments';
 
-test('SIM-E2E-059: the environment rail groups its views, and the gear opens Settings in a drawer', {
+test('SIM-E2E-071: the environment rail groups its views, and the gear opens Settings in a drawer', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'SIM-E2E-059', area: 'simulate',
+    id: 'SIM-E2E-071', area: 'simulate',
     userGoal: 'A developer moves around an environment: opens a group of views from the rail, switches views in its '
       + 'second row, and opens Settings without leaving the view they are on, including from an old Settings link',
     steps: ['seed a built Environment (e2e/lib/harness_environment_seed.py)',
             'read the environment (GET harness-environments/<id>/)', 'open the environment on its Overview',
             'click World in the rail', 'pick Contract in the second row', 'click the Settings gear',
             'close the drawer', 'open the old ?tab=settings link', 'close the drawer, then go Back'],
-    backendChecks: ['the seeded environment reads back by id'],
-    browserChecks: ['World opens its first view, Tools & data, with the second row listing Tools & data and Contract',
+    backendChecks: ['the environment\'s contract names lookup_order, the tool Tools & data shows'],
+    browserChecks: ['World opens its first view, Tools & data, listing lookup_order, with the second row '
+                      + 'listing Tools & data then Contract',
                     'Contract in the second row opens Contract and keeps World lit',
-                    'the gear opens a dialog named Settings over Contract, and the URL stays on Contract',
-                    'an old ?tab=settings link opens the drawer over the Overview',
-                    'closing it replaces ?tab=settings with ?tab=overview, so Back does not reopen it'],
+                    'the gear opens a dialog named Settings with Contract still selected behind it, and the URL '
+                      + 'stays on Contract',
+                    'an old ?tab=settings link opens the drawer with the Overview selected behind it',
+                    'closing it replaces ?tab=settings with ?tab=overview, and Back lands on Contract, the entry '
+                      + 'before the old link, with the drawer closed'],
   }),
 }, async ({ page, actor }, testInfo) => {
   test.setTimeout(240_000);
   const seed = seedHarnessEnvironment({ organizationId: actor.organizationId, workspaceId: actor.workspaceId,
-    refunds: 1, lookups: 1 });
+    refunds: 1, lookups: 1, toolDetail: true });
   await testInfo.attach('seeded', { contentType: 'application/json', body: JSON.stringify(seed) });
   const detailUrl = `/dashboard/simulate/environments/${seed.environmentId}`;
 
-  await test.step('api: the seeded environment reads back', async () => {
-    const detail = await actor.api.get<{ id: string }>(`${ENVIRONMENTS}/${seed.environmentId}/`);
-    expect(detail.id).toBe(seed.environmentId);
+  await test.step('api: the contract names the tool Tools & data shows', async () => {
+    const detail = await actor.api.get<{ contract: { tools: { name: string }[] } }>(
+      `${ENVIRONMENTS}/${seed.environmentId}/`);
+    expect(detail.contract.tools.map((tool) => tool.name)).toContain('lookup_order');
   });
 
-  const rail = (name: string) => page.getByRole('tab', { name, exact: true });
-  const views = page.getByRole('tablist', { name: 'World views' });
+  // includeHidden: an open drawer is modal, so the page behind it is aria-hidden while it shows.
+  const rail = (name: string) => page.getByRole('tab', { name, exact: true, includeHidden: true });
+  const views = page.getByRole('tablist', { name: 'World views', includeHidden: true });
+  const view = (name: string) => views.getByRole('tab', { name, exact: true, includeHidden: true });
   const gear = page.getByRole('button', { name: 'Settings', exact: true });
   const drawer = page.getByRole('dialog', { name: 'Settings' });
 
@@ -45,9 +51,11 @@ test('SIM-E2E-059: the environment rail groups its views, and the gear opens Set
     await page.goto(`${detailUrl}?tab=overview`);
     await rail('World').click({ timeout: UI_READY });
     await expect(page).toHaveURL(/[?&]tab=world\b/);
-    await expect(views.getByRole('tab', { name: 'Tools & data' })).toHaveAttribute('aria-selected', 'true');
+    await expect(views.getByRole('tab')).toHaveText(['Tools & data', 'Contract']);
+    await expect(view('Tools & data')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('button', { name: 'Show the contract of lookup_order' })).toBeVisible();
 
-    await views.getByRole('tab', { name: 'Contract' }).click();
+    await view('Contract').click();
     await expect(page).toHaveURL(/[?&]tab=contract\b/);
     await expect(rail('World')).toHaveAttribute('aria-selected', 'true');
   });
@@ -56,6 +64,7 @@ test('SIM-E2E-059: the environment rail groups its views, and the gear opens Set
     await gear.click();
     await expect(drawer).toBeVisible({ timeout: UI_READY });
     await expect(page).toHaveURL(/[?&]tab=contract\b/);
+    await expect(view('Contract')).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Escape');
     await expect(drawer).toBeHidden();
     await expect(page).toHaveURL(/[?&]tab=contract\b/);
@@ -64,13 +73,15 @@ test('SIM-E2E-059: the environment rail groups its views, and the gear opens Set
   await test.step('browser: an old ?tab=settings link opens the drawer and clears on close', async () => {
     await page.goto(`${detailUrl}?tab=settings`);
     await expect(drawer).toBeVisible({ timeout: UI_READY });
+    await expect(rail('Overview')).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Escape');
     await expect(drawer).toBeHidden();
     await expect(page).toHaveURL(/[?&]tab=overview\b/);
 
     // Closing replaced the history entry, so Back leaves rather than reopening Settings.
     await page.goBack();
-    await expect(page).not.toHaveURL(/[?&]tab=settings\b/);
+    await expect(page).toHaveURL(/[?&]tab=contract\b/);
+    await expect(view('Contract')).toHaveAttribute('aria-selected', 'true');
     await expect(drawer).toBeHidden();
   });
 });

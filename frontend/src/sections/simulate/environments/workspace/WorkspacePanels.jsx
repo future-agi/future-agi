@@ -188,7 +188,12 @@ export default function WorkspacePanels({
     const wait = tabWaits[current.id];
     if (wait)
       return (
-        <TabWaiting tabId={current.id} tabLabel={current.label} wait={wait} />
+        // The same name the second row shows, e.g. Tools & data, not World & tools.
+        <TabWaiting
+          tabId={current.id}
+          tabLabel={WORKSPACE_SUB_TAB_LABEL[current.id] || current.label}
+          wait={wait}
+        />
       );
     switch (current.id) {
       case "world":

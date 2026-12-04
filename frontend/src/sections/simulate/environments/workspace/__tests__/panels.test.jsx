@@ -227,6 +227,17 @@ describe("WorkspacePanels", () => {
     ).toBeInTheDocument();
   });
 
+  it("names a waiting view by its second-row label", () => {
+    renderPanels({
+      tab: "world",
+      tabWaits: { world: { phase: "Writing the world", now: true } },
+    });
+    expect(
+      screen.getByText(/Tools & data opens once it's written/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/World & tools opens/)).toBeNull();
+  });
+
   it("opens a group on its first view the build has written", async () => {
     const user = userEvent.setup();
     const onTabChange = vi.fn();
