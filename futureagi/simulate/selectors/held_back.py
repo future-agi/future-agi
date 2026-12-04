@@ -19,16 +19,35 @@ from uuid import UUID
 from accounts.authentication import is_coding_agent_key
 from accounts.models import OrgApiKey
 from simulate.models import HostedHarnessExecution, HostedHarnessJob
-from simulate.pydantic_schemas.agent_fix import HELD_BACK_VERIFIED_MIN
+from simulate.models.harness_versioning import HarnessLockedVersion
+from simulate.pydantic_schemas.agent_fix import (
+    HELD_BACK_VERIFIED_MIN,
+    CodingAgentReader,
+)
 from simulate.selectors.agent_fix import FINISHED_RUN_STATES
+from simulate.services.harness_versioning.read import locked_version_ref
+from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import (
     AUTHORING_FAILED,
     RUNTIME_VALIDATION_FAILED,
+    UNKNOWN_FAILURE_CAUSE,
+    closed_failure_cause,
 )
-from simulate.services.run_compare import trial_passed, wilson_interval
+from simulate.services.hosted_harness_ingestion import graded_call_receipt
+from simulate.services.run_compare import (
+    failed_by_required_eval,
+    trial_passed,
+    wilson_interval,
+)
 
 # The environment payload metadata key; never copied to a run's payload.
 HELD_BACK_METADATA_KEY = "verify_held_back"
+# A verify run's payload metadata key: the locked version whose test split it held
+# back. A verify without one held back a sample.
+VERIFY_LOCKED_VERSION_KEY = "held_back_locked_version_id"
+# A verify run's payload metadata key: how many of the lock's test split it left out
+# because a coding agent had read them before the lock.
+VERIFY_READ_LEFT_OUT_KEY = "held_back_read_left_out"
 # A verify that ended in one of these may be followed by another of the same version;
 # the partial unique constraint on verify runs leaves them out too.
 VERIFY_RETRYABLE_STATES = (
@@ -43,8 +62,14 @@ class HeldBack:
     # Every case ever held back, so a suite that drops one never shows it again; a
     # verify runs those still in ``suite_version_id``.
     scenario_keys: tuple[str, ...]
-    # Every other case of a suite the set was carried to: the coding agent saw them.
+    # Every other case of a suite the set was carried to: a coding agent may read them.
     seen_keys: tuple[str, ...]
+    # The seen cases a coding agent was served: every seen case at its latest call. A
+    # lock never holds one of them back, since the agent already read it.
+    read_keys: tuple[str, ...]
+    # The locked version of the default pair the set was chosen on, whose test split
+    # it holds back; None off one.
+    locked_version_id: UUID | None
 
 
 def held_back(environment: HostedHarnessJob) -> HeldBack | None:
@@ -54,16 +79,57 @@ def held_back(environment: HostedHarnessJob) -> HeldBack | None:
     )
     if not isinstance(stored, Mapping):
         return None
+    locked_version_id = stored.get("locked_version_id")
     return HeldBack(
         suite_version_id=UUID(str(stored["suite_version_id"])),
         scenario_keys=tuple(stored["scenario_keys"]),
         seen_keys=tuple(stored.get("seen_keys") or ()),
+        read_keys=tuple(stored.get("read_keys") or ()),
+        locked_version_id=UUID(str(locked_version_id)) if locked_version_id else None,
     )
 
 
 def coding_agent_key(request: Any) -> OrgApiKey | None:
     """The coding agent API key the request authenticated with, else ``None``."""
     return request.org_api_key if is_coding_agent_key(request) else None
+
+
+# The MCP tool groups a coding agent signs in with. Each tool in them reads no case the
+# environment holds back from such a sign-in (agent_fix_outside.cases_readable); a group
+# joins only once every tool in it has been checked.
+CODING_AGENT_TOOL_GROUPS = frozenset({"epoch", "context"})
+
+
+def coding_agent_reader(request: Any) -> CodingAgentReader | None:
+    """The kind of coding agent the request comes from, when it cannot read every case
+    of a run: its scoped key, or an MCP OAuth sign-in granted only CODING_AGENT_TOOL_GROUPS.
+    None for any other caller, a person's session and a full-scope sign-in included."""
+    if coding_agent_key(request) is not None:
+        return "coding_agent_key"
+    scopes = getattr(request, "mcp_oauth_scopes", None)
+    if scopes is not None and scopes <= CODING_AGENT_TOOL_GROUPS:
+        return "coding_agent_mcp"
+    return None
+
+
+def refuse_coding_agent_split(request: Any, split: str | None) -> None:
+    """A coding agent runs every scenario: a split, planned or run, would tell it which
+    cases are held back in the test split."""
+    if split is not None and coding_agent_key(request) is not None:
+        raise HostedHarnessError(
+            "split_not_for_coding_agent",
+            "A coding agent runs every scenario. Leave out the split.",
+            status_code=422,
+        )
+
+
+def refusal_body(exc: Any, request: Any) -> dict[str, Any]:
+    """A refusal as the caller may read it: a coding agent never gets the readiness
+    selection, which names every requested case, held-back ones included."""
+    body: dict[str, Any] = exc.as_dict()
+    if coding_agent_key(request) is not None:
+        body.pop("selection", None)
+    return body
 
 
 def detail_without(detail: dict[str, Any], keys: Collection[str]) -> dict[str, Any]:
@@ -130,20 +196,106 @@ _RUN_METADATA_FIELDS = (
     "version_pins",
 )
 # A failure's details hold the guest's logs, and a certify on a cache miss runs every
-# case of the suite there, held-back ones included; only these fields stay.
+# case of the suite there, held-back ones included; only these fields stay, and a cause
+# only as a value from the closed set.
 _RUN_FAILURE_FIELDS = ("domain", "stage", "code", "message")
+# A run that stopped because a process it needs didn't start in time records this closed code,
+# without a cause: the run cannot tell which process it was, so the words don't say.
+START_TIMEOUT_CODE = "depends_on_timeout"
+START_TIMEOUT_LINE = (
+    "Stopped — a service this run needs didn't start in time. Run it again."
+)
 # The message a coding agent reads instead of the stored one, which can end with what
 # the guest printed: the label of its code.
 _FAILURE_LABELS = {
     "authoring_runtime_validation_failed": RUNTIME_VALIDATION_FAILED,
     "authoring_failed": AUTHORING_FAILED,
+    START_TIMEOUT_CODE: START_TIMEOUT_LINE,
+}
+# What each cause means and what to do next, in plain words; the stable code stays beside it.
+CAUSE_WORDS = {
+    "agent_exited_before_ready": (
+        "Didn't start — the agent exited before it was ready. "
+        "Fix the crash on startup, then push a new agent version."
+    ),
+    "agent_not_ready_in_time": (
+        "Didn't start in time — the agent wasn't ready within the limit. "
+        "Run it again; if it repeats, make it start or listen sooner."
+    ),
+    "dependency_not_ready_in_time": (
+        "Didn't start in time — a service this run needs wasn't ready within the limit. "
+        "Run it again."
+    ),
+    "chat_target_timeout": (
+        "Stopped — the agent didn't reply to a message in time. "
+        "Run it again. If it repeats, make the agent reply faster."
+    ),
+    "chat_target_refused": (
+        "Stopped — the agent refused the connection. "
+        "Check that it listens on the port it was given, then push a new agent version."
+    ),
+    # No guest text reaches the reader, so the next step is the reader's own.
+    "unknown": (
+        "We couldn't run this agent version in its environment, and the run recorded no cause. "
+        "Run it again; if it repeats, start the agent on your own machine and check that it "
+        "comes up."
+    ),
 }
 
 
+def failure_cause(failure: Mapping[str, Any]) -> str | None:
+    """The cause a failure reads with: its own from the closed set (``unknown`` for a value
+    outside it), or None when it recorded none. Nothing else decides it: the message can carry
+    what the guest printed."""
+    return closed_failure_cause(failure["cause"]) if "cause" in failure else None
+
+
+def has_plain_words(failure: Mapping[str, Any]) -> bool:
+    """Whether a person's failure gets product wording instead of the recorded diagnostic."""
+    return (
+        failure_cause(failure) is not None
+        or failure.get("code") == START_TIMEOUT_CODE
+        or (
+            failure.get("domain") == "infrastructure"
+            and failure.get("retryable") is not False
+        )
+    )
+
+
 def coding_agent_failure_message(failure: Mapping[str, Any]) -> str:
-    """A failure's message as a coding agent reads it: fixed text for its code."""
+    """A failure's message as a coding agent and a call row read it: when the failure has a
+    cause, what it means and what to do, with a named cause's code last; otherwise fixed text
+    for its code. An unknown cause reads as words only: the machine field still says it."""
+    cause = failure_cause(failure)
+    if cause == UNKNOWN_FAILURE_CAUSE:
+        return CAUSE_WORDS[cause]
+    if cause is not None:
+        return f"{CAUSE_WORDS[cause]} (cause: {cause})"
     code = str(failure.get("code") or "failed")
     return _FAILURE_LABELS.get(code, f"The run failed ({code})")
+
+
+def person_failure_message(failure: Mapping[str, Any]) -> str:
+    """A failure's message on a person's own run: the same words, and, when the failure has a
+    cause, what the stored message adds to its label after them. A person may read what their
+    agent printed, and it names which crash it was; a coding agent never reads a person's run."""
+    if failure_cause(failure) is None:
+        if failure.get("code") == START_TIMEOUT_CODE:
+            return START_TIMEOUT_LINE
+        if has_plain_words(failure):
+            return (
+                "Stopped — an issue occurred while running this. Run it again; "
+                "it doesn't count against the agent."
+            )
+        return str(failure.get("message") or "")
+    words = coding_agent_failure_message(failure)
+    message = str(failure.get("message") or "")
+    label = _FAILURE_LABELS.get(str(failure.get("code") or ""))
+    if label and message.startswith(f"{label}: "):
+        message = message[len(label) + 2 :]
+    elif message == label:
+        message = ""
+    return f"{words} {message}" if message else words
 
 
 def coding_agent_run(read: Mapping[str, Any]) -> dict[str, Any]:
@@ -161,6 +313,11 @@ def coding_agent_run(read: Mapping[str, Any]) -> dict[str, Any]:
                     for name in _RUN_FAILURE_FIELDS
                     if name in failure
                 },
+                **(
+                    {"cause": cause}
+                    if (cause := failure_cause(failure)) is not None
+                    else {}
+                ),
                 "message": coding_agent_failure_message(failure),
             },
         }
@@ -210,19 +367,59 @@ def version_verify(
 
 def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
     """How an agent version did on the held-back cases, as counts only. A trial passes
-    when every sub-goal held; one nothing decided counts as neither. The range is the
-    95% Wilson interval of the trial pass rate, once the run has finished."""
+    when every sub-goal held and fails on a failed required eval; one nothing decided
+    counts as neither. The range is the 95% Wilson interval of the trial pass rate,
+    once the run has finished. It says how the cases were chosen: a verify that ran
+    before its pair was locked held back a sample, and stays one. On a lock it counts
+    the test cases it left out because a coding agent had read them, never naming one."""
+    from simulate.services.run_results_v3 import call_outcome
+    from simulate.services.run_results_v3_scoring import (
+        LiveEvals,
+        judged_by_required_evals,
+        live_eval_specs,
+    )
+
     metadata = (run.payload or {}).get("metadata") or {}
+    locked_version_id = metadata.get(VERIFY_LOCKED_VERSION_KEY)
+    lock = (
+        HarnessLockedVersion.no_workspace_objects.filter(id=locked_version_id)
+        .values_list("label", "unlocked_at")
+        .first()
+        if locked_version_id
+        else None
+    )
     cases = len(metadata.get("selected_scenario_keys") or [])
+    live = live_eval_specs(run.run_test_id) if run.run_test_id else LiveEvals()
+    configs = {eval_id: one.config for eval_id, one in live.items()}
+    specs = {eval_id: one.spec for eval_id, one in live.items()}
+    judged_by_required = judged_by_required_evals(live.required_ids())
     passed = failed = total = 0
-    for call_metadata in HostedHarnessExecution.no_workspace_objects.filter(
-        job=run
-    ).values_list("call_execution__call_metadata", flat=True):
+    for execution in (
+        HostedHarnessExecution.no_workspace_objects.filter(job=run)
+        .select_related("call_execution")
+        .only(
+            "call_execution",
+            "call_execution__status",
+            "call_execution__eval_outputs",
+            "call_execution__call_metadata",
+        )
+    ):
         total += 1
-        receipt = (call_metadata or {}).get("hosted_harness_receipt")
+        call = execution.call_execution
+        call_metadata = call.call_metadata or {}
+        receipt = graded_call_receipt(call_metadata)
         if not isinstance(receipt, Mapping):
             continue
-        verdict = trial_passed(receipt.get("sub_goals"), receipt.get("status"))
+        verdict = trial_passed(
+            receipt.get("sub_goals"),
+            receipt.get("status"),
+            receipt.get("failure"),
+            required_eval_failed=judged_by_required
+            and failed_by_required_eval(
+                call_metadata.get("harness_outcome_status"),
+                call_outcome(call, configs, specs),
+            ),
+        )
         passed += verdict is True
         failed += verdict is False
     rate = None
@@ -236,4 +433,9 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
         "trials": int(metadata.get("trials") or 0),
         "held_back_pass_rate": rate,
         "limited_validation": cases < HELD_BACK_VERIFIED_MIN,
+        "held_back_by": "lock" if lock is not None else "sample",
+        "locked_version": (
+            locked_version_ref(locked_version_id, *lock) if lock is not None else None
+        ),
+        "read_cases_left_out": int(metadata.get(VERIFY_READ_LEFT_OUT_KEY) or 0),
     }

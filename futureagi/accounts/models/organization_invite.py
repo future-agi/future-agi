@@ -57,6 +57,18 @@ class OrganizationInvite(BaseModel):
 
     message = models.TextField(blank=True, default="")
 
+    # The account that accepted this invite. Set by every path that marks an
+    # invite accepted; null for an invite accepted before this field existed,
+    # and once that account is deleted. ``target_email`` names only an address,
+    # which a later account may reuse.
+    accepted_by = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+
     class Meta:
         db_table = "accounts_organization_invite"
         ordering = ("-created_at",)
@@ -134,13 +146,16 @@ class OrganizationInvite(BaseModel):
                 ws_id = ws_entry.get("workspace_id")
                 ws_level = ws_entry.get("level", Level.WORKSPACE_VIEWER)
                 try:
-                    workspace = Workspace.objects.get(
+                    workspace = Workspace._base_manager.get(
                         id=ws_id, organization=self.organization
                     )
                 except Workspace.DoesNotExist:
                     continue  # workspace deleted between invite and accept
 
-                WorkspaceMembership.all_objects.update_or_create(
+                # _base_manager skips the request-workspace filter. all_objects
+                # still hides a row in another workspace, then insert hits the
+                # unique constraint and the accept 500s.
+                WorkspaceMembership._base_manager.update_or_create(
                     workspace=workspace,
                     user=user,
                     defaults={
@@ -157,9 +172,10 @@ class OrganizationInvite(BaseModel):
             # 3. Add to user's invited_organizations M2M
             user.invited_organizations.add(self.organization)
 
-            # 4. Mark invite as accepted
+            # 4. Mark invite as accepted, by this account
             self.status = InviteStatus.ACCEPTED
-            self.save(update_fields=["status"])
+            self.accepted_by = user
+            self.save(update_fields=["status", "accepted_by"])
 
     # ------------------------------------------------------------------
     # Helpers

@@ -1,10 +1,11 @@
 """The runs a user sees and acts on.
 
 A fix's check runs and a coding agent's verify runs are ordinary runs of the
-environment's run test that only the platform reads. Every user-facing list, count,
-comparison and action starts from these selectors, so none of them reaches such a
-run. Internal paths (ingestion, teardown, cleanup, billing, the fix and the verify
-read) query the models directly and keep them.
+environment's run test that only the platform reads, and a pairing's validation job
+certifies and runs nothing. Every user-facing list, count, comparison and action starts
+from these selectors, so none of them reaches such a run. Internal paths (ingestion,
+teardown, cleanup, billing, the fix and the verify read) query the models directly and
+keep them.
 """
 
 from django.db.models import Q, QuerySet
@@ -25,10 +26,44 @@ def user_environment_runs(environment: HostedHarnessJob) -> QuerySet[HostedHarne
     )
 
 
+def planned_scenario_count(test_execution_id) -> int | None:
+    """How many scenarios a hosted run's job runs; None for a run no hosted job made.
+
+    Reads across workspaces: callers pass the id of a run they already resolved within the user's workspace."""
+    return (
+        HostedHarnessJob.no_workspace_objects.filter(
+            test_execution_id=test_execution_id
+        )
+        .values_list("scenario_count", flat=True)
+        .first()
+    )
+
+
 def user_runs(path: str = "") -> Q:
     """The same rule for an aggregate over a join, where a queryset cannot go.
     ``path`` leads from the queried model to the run's HostedHarnessJob (for example
     ``simulation_runs__`` from an environment). Anything else uses the selectors
     above.
     """
-    return Q(**{f"{path}fix_run__isnull": True, f"{path}verify_of__isnull": True})
+    from model_hub.services.skills_hub.r3.native_evidence import (
+        ordinary_simulation_jobs,
+    )
+
+    return (
+        Q(
+            **{
+                f"{path}fix_run__isnull": True,
+                f"{path}verify_of__isnull": True,
+                # An evidence import's drafting job holds a chat turn only, never a run.
+                f"{path}evidence_drafting__isnull": True,
+            }
+        )
+        & ordinary_simulation_jobs(path)
+        & ~validation_jobs(path)
+    )
+
+
+def validation_jobs(path: str = "") -> Q:
+    """A pairing's validation jobs: their payload marks them certify-only. Every query that keeps or leaves out
+    validation jobs uses this one form; ``validation.certify_only`` is its in-memory twin."""
+    return Q(**{f"{path}payload__contains": {"metadata": {"certify_only": True}}})

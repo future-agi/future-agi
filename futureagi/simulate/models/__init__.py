@@ -1,9 +1,10 @@
 from .agent_definition import AgentDefinition, ProviderCredentials
-from .agent_fix import AgentFixCandidate, AgentFixRun
+from .agent_fix import AgentFixCandidate, AgentFixIssueJob, AgentFixRun
 from .agent_optimiser import AgentOptimiser
 from .agent_optimiser_run import AgentOptimiserRun
 from .agent_prompt_optimiser_run import AgentPromptOptimiserRun
 from .agent_prompt_optimiser_run_step import AgentPromptOptimiserRunStep
+from .agent_scan import AgentScan
 from .agent_setup import (
     AgentBehaviourUnit,
     AgentTelephony,
@@ -11,27 +12,46 @@ from .agent_setup import (
     AgentVersionSetup,
 )
 from .agent_version import AgentVersion
+from .ask import SimulateAsk
 from .call_log_entry import CallLogEntry
 from .chat_message import ChatMessageModel
 from .chat_simulator import ChatSimulatorAssistant, ChatSimulatorSession
+from .code_archive import CodeArchive
 from .component_evaluation import ComponentEvaluation
+from .eval_config import SimulateEvalConfig, SimulateEvalConfigRemovedKeys
+from .eval_result_store import SimulateEvalResult
+from .evidence_import import EvidenceImport, EvidenceImportCase, HarnessScenarioLabel
 from .harness_environment_credentials import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
 )
-from .eval_config import SimulateEvalConfig
+from .harness_release import (
+    HarnessAgentBinding,
+    HarnessDesignDocument,
+    HarnessEnvironmentRelease,
+    HarnessRunManifest,
+    HarnessSuiteRelease,
+    HostedAgentSpec,
+)
+from .harness_scenario_tags import HarnessScenarioTags
+from .harness_source_review import HarnessSourceReview, HarnessSourceScenarioGeneration
 from .harness_versioning import (
     HarnessAgentVersionRuntime,
     HarnessAssembledBundle,
     HarnessEnvironmentVersion,
+    HarnessLockedVersion,
+    HarnessLockedVersionMember,
     HarnessNudge,
     HarnessSuiteMember,
     HarnessSuiteValidation,
     HarnessSuiteVersion,
+    HarnessTaskSplit,
+    TaskSplit,
 )
 from .hosted_harness import (
     HostedHarnessArtifact,
     HostedHarnessAttempt,
+    HostedHarnessBuilderTurnUsage,
     HostedHarnessCleanupReceipt,
     HostedHarnessConversation,
     HostedHarnessConversationEvent,
@@ -39,9 +59,9 @@ from .hosted_harness import (
     HostedHarnessConversationMessage,
     HostedHarnessConversationTranscript,
     HostedHarnessEvent,
+    HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessManifest,
-    HostedHarnessExecution,
     HostedHarnessReceipt,
     HostedHarnessScenario,
     HostedHarnessSecret,
@@ -49,6 +69,7 @@ from .hosted_harness import (
 )
 from .persona import Persona
 from .prompt_trial import PromptTrial
+from .readiness_fix import ReadinessFixRun
 from .run_test import RunTest
 from .scenario_graph import NodeType, ScenarioGraph
 from .scenarios import Scenarios
@@ -66,13 +87,20 @@ from .test_execution import (
     CallExecution,
     CallExecutionSnapshot,
     CallTranscript,
+    CallTranscriptActor,
     TestExecution,
 )
 from .trial_item_result import TrialItemResult
 
 __all__ = [
+    "SimulateAsk",
+    "SimulateEvalResult",
     "AgentFixCandidate",
+    "AgentFixIssueJob",
     "AgentFixRun",
+    "EvidenceImport",
+    "EvidenceImportCase",
+    "HarnessScenarioLabel",
     "Scenarios",
     "AgentDefinition",
     "ProviderCredentials",
@@ -80,6 +108,7 @@ __all__ = [
     "AgentOptimiserRun",
     "AgentPromptOptimiserRun",
     "AgentPromptOptimiserRunStep",
+    "AgentScan",
     "AgentVersion",
     "AgentVersionSetup",
     "AgentBehaviourUnit",
@@ -88,13 +117,26 @@ __all__ = [
     "ComponentEvaluation",
     "HarnessCredentialFile",
     "HarnessEnvironmentCredentials",
+    "HarnessAgentBinding",
+    "HarnessDesignDocument",
+    "HarnessEnvironmentRelease",
+    "HarnessRunManifest",
+    "HarnessSourceReview",
+    "HarnessSourceScenarioGeneration",
+    "HarnessSuiteRelease",
+    "HostedAgentSpec",
     "HarnessAgentVersionRuntime",
     "HarnessAssembledBundle",
     "HarnessEnvironmentVersion",
+    "HarnessLockedVersion",
+    "HarnessLockedVersionMember",
     "HarnessNudge",
+    "HarnessScenarioTags",
     "HarnessSuiteMember",
     "HarnessSuiteValidation",
     "HarnessSuiteVersion",
+    "HarnessTaskSplit",
+    "TaskSplit",
     "PromptTrial",
     "SimulatorAgent",
     "AgentSkillVersion",
@@ -105,11 +147,14 @@ __all__ = [
     "SkillKind",
     "RunTest",
     "SimulateEvalConfig",
+    "SimulateEvalConfigRemovedKeys",
     "TestExecution",
     "CallExecution",
     "CallTranscript",
+    "CallTranscriptActor",
     "CallExecutionSnapshot",
     "CallLogEntry",
+    "CodeArchive",
     "ScenarioGraph",
     "NodeType",
     "SimulationPhoneNumber",
@@ -120,6 +165,7 @@ __all__ = [
     "TrialItemResult",
     "HostedHarnessArtifact",
     "HostedHarnessAttempt",
+    "HostedHarnessBuilderTurnUsage",
     "HostedHarnessCleanupReceipt",
     "HostedHarnessConversation",
     "HostedHarnessConversationEvent",
@@ -134,4 +180,5 @@ __all__ = [
     "HostedHarnessSecret",
     "HostedHarnessScenario",
     "HostedHarnessStageOutput",
+    "ReadinessFixRun",
 ]

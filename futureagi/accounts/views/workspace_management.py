@@ -20,7 +20,7 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Coalesce, Greatest
+from django.db.models.functions import Coalesce, Greatest, Lower
 from django.shortcuts import get_object_or_404
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
@@ -28,6 +28,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from accounts.models.auth_token import AuthToken, AuthTokenType
+from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import OrganizationRoles, Workspace, WorkspaceMembership
@@ -74,16 +75,16 @@ from accounts.utils import (
     resolve_org,
     resolve_org_role,
 )
-from analytics.mixpanel_util import mixpanel_tracker
 from analytics.utils import (
     MixpanelEvents,
     MixpanelModes,
     get_mixpanel_properties,
+    mixpanel_tracker,
     track_mixpanel_event,
 )
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.constants.levels import Level
-from tfc.constants.roles import RoleMapping, RolePermissions
+from tfc.constants.roles import RoleMapping
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.permissions.utils import can_invite_at_level
 from tfc.settings import settings
@@ -443,6 +444,22 @@ class WorkspaceInviteAPIView(APIView):
             else:
                 # Role is already a workspace-level role
                 workspace_role = role
+
+            # A deactivated account gets no membership here: it comes back
+            # only through Reactivate. The whole request is refused before any
+            # write, with the answer InviteCreateAPIView gives.
+            lowered = [email.lower() for email in emails]
+            accounts = User.objects.annotate(email_lower=Lower("email"))
+            candidates = accounts.filter(email_lower__in=lowered, is_active=False)
+            for inactive_account in candidates:
+                if inactive_account.is_deactivated:
+                    logger.info(
+                        "workspace_invite_refused_deactivated_account",
+                        user_id=str(inactive_account.id),
+                    )
+                    return self._gm.bad_request(
+                        get_error_message("CANNOT_INVITE_ADDRESS")
+                    )
 
             results = []
             errors = []
@@ -1345,6 +1362,38 @@ class ResendInviteAPIView(APIView):
             if current_workspace and current_workspace.organization != organization:
                 current_workspace = None
 
+            if target_user.is_deactivated:
+                # A deactivated account gets no new password and no link: it
+                # comes back only through Reactivate. The answer is the usual
+                # one.
+                logger.info(
+                    "invite_email_skipped_deactivated_account",
+                    user_id=str(target_user.id),
+                )
+                return self._sent_response(target_user_id, current_workspace)
+
+            # A fresh password suits only an account still waiting on its
+            # invite: never an active account, and never one without a pending
+            # invitation (the state the accept link needs). Those keep their
+            # password, get no link, and receive the usual answer.
+            if target_user.is_active:
+                logger.info(
+                    "invite_email_skipped_active_account",
+                    user_id=str(target_user.id),
+                )
+                return self._sent_response(target_user_id, current_workspace)
+            has_pending_invite = OrganizationInvite.objects.filter(
+                organization=organization,
+                target_email__iexact=target_user.email,
+                status=InviteStatus.PENDING,
+            ).exists()
+            if not has_pending_invite:
+                logger.info(
+                    "invite_email_skipped_no_pending_invite",
+                    user_id=str(target_user.id),
+                )
+                return self._sent_response(target_user_id, current_workspace)
+
             # Refresh the matching OrganizationInvite's expiry too, so this
             # path behaves the same as InviteResendAPIView (#2437).
             refresh_pending_invite_expiration(organization, target_user.email)
@@ -1390,20 +1439,23 @@ class ResendInviteAPIView(APIView):
             except Exception as e:
                 return self._gm.bad_request(f"Failed to send email: {str(e)}")
 
-            response_data = {
-                "message": "Invitation email sent successfully",
-                "user_id": str(target_user_id),
-            }
-
-            # Add workspace context to response
-            if current_workspace:
-                response_data["workspace"] = current_workspace.name
-
-            return self._gm.success_response(response_data)
+            return self._sent_response(target_user_id, current_workspace)
 
         except Exception as e:
             logger.info(f"Error in resending invite: {str(e)}")
             return self._gm.bad_request("Error in resending invite")
+
+    def _sent_response(self, target_user_id, current_workspace):
+        response_data = {
+            "message": "Invitation email sent successfully",
+            "user_id": str(target_user_id),
+        }
+
+        # Add workspace context to response
+        if current_workspace:
+            response_data["workspace"] = current_workspace.name
+
+        return self._gm.success_response(response_data)
 
 
 class DeleteUserAPIView(APIView):
@@ -1606,6 +1658,10 @@ class DeactivateUserAPIView(APIView):
                     if owner_count <= 1:
                         return self._gm.bad_request("Cannot deactivate the last owner")
 
+                    # Lock order: the account row, then its membership rows,
+                    # as in MemberReactivateAPIView.
+                    target_user.lock_row()
+
                     # Clear Redis cache for immediate logout
                     clear_user_redis_cache(target_user_id)
 
@@ -1624,13 +1680,18 @@ class DeactivateUserAPIView(APIView):
                         user=target_user, is_active=True
                     ).exists()
                     if not has_other_orgs:
-                        target_user.is_active = False
-                        target_user.save(update_fields=["is_active"])
+                        # Recorded as this organization's, so only it can
+                        # turn the account back on.
+                        target_user.deactivate_account(organization.id)
             else:
                 # Clear Redis cache for immediate logout
                 clear_user_redis_cache(target_user_id)
 
                 with transaction.atomic():
+                    # Lock order: the account row, then its membership rows,
+                    # as in MemberReactivateAPIView.
+                    target_user.lock_row()
+
                     # Deactivate organization membership for this org
                     OrganizationMembership.no_workspace_objects.filter(
                         user=target_user, organization=organization
@@ -1646,8 +1707,14 @@ class DeactivateUserAPIView(APIView):
                         user=target_user, is_active=True
                     ).exists()
                     if not has_other_orgs:
-                        target_user.is_active = False
-                        target_user.save(update_fields=["is_active"])
+                        # Recorded as this organization's, so only it can
+                        # turn the account back on.
+                        target_user.deactivate_account(organization.id)
+
+            # The membership bulk updates above send no model signal.
+            from sockets.membership import close_sockets_for_membership
+
+            close_sockets_for_membership(target_user_id, organization.id)
 
             return self._gm.success_response(
                 {
@@ -1706,32 +1773,23 @@ class SwitchWorkspaceAPIView(APIView):
                 workspace_role = membership.role
                 access_type = "workspace_member"
             except WorkspaceMembership.DoesNotExist:
-                # Check if user has global access (Owner/Admin only)
-                org_role = resolve_org_role(user, organization)
-                if org_role and org_role in RolePermissions.GLOBAL_ACCESS_ROLES:
-                    workspace_role = RoleMapping.get_workspace_role(org_role)
-                    access_type = "global_access"
-                else:
+                if not user.has_global_workspace_access(organization):
                     return self._gm.forbidden_response(
                         "You don't have access to this workspace"
                     )
+                workspace_role = OrganizationRoles.WORKSPACE_ADMIN
+                access_type = "global_access"
 
-            # Update user's config with current workspace
-            if not user.config:
-                user.config = {}
-
-            user.config["currentWorkspaceId"] = str(new_workspace_id)
-            user.config["defaultWorkspaceId"] = str(
-                new_workspace_id
-            )  # Also update default for backward compatibility
-
-            # Update orgWorkspaceMap so org switch remembers this workspace
-            org_id = str(organization.id)
-            org_workspace_map = user.config.get("orgWorkspaceMap", {})
-            org_workspace_map[org_id] = str(new_workspace_id)
-            user.config["orgWorkspaceMap"] = org_workspace_map
-
-            user.save(update_fields=["config"])
+            # Update user's config with current workspace (default too, for
+            # backward compatibility), and orgWorkspaceMap so an org switch
+            # remembers this workspace.
+            org_workspace_map = dict((user.config or {}).get("orgWorkspaceMap", {}))
+            org_workspace_map[str(organization.id)] = str(new_workspace_id)
+            user.update_config(
+                currentWorkspaceId=str(new_workspace_id),
+                defaultWorkspaceId=str(new_workspace_id),
+                orgWorkspaceMap=org_workspace_map,
+            )
 
             return self._gm.success_response(
                 {
@@ -1980,6 +2038,7 @@ class ManageTeamView(APIView):
                     org_id=str(organization.id),
                     org_name=org_display_name,
                     subscription=subscription,
+                    user_id=user.id,
                 )
             organization.is_new = False
             organization.save()

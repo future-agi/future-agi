@@ -23,7 +23,10 @@ from agentic_eval.core.utils.functions import detect_input_type, is_uuid
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_evals.grounded.similarity import *  # noqa: F403
-from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
+from agentic_eval.core_evals.run_prompt.litellm_models import (
+    InvalidCustomModelKeyError,
+    LiteLLMModelManager,
+)
 from analytics.utils import (
     MixpanelEvents,
     MixpanelSources,
@@ -65,6 +68,12 @@ from model_hub.serializers.eval_runner import (
     EvalTemplateSerializer,
     EvalUserTemplateSerializer,
 )
+from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
+from model_hub.utils.eval_metadata import (
+    EvaluationMetadataUnavailable,
+    read_evaluation_column_types,
+    read_evaluation_workspace,
+)
 from model_hub.utils.eval_prompt_variables import sync_required_keys_from_prompt
 from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
 from model_hub.utils.evals import prepare_user_eval_config  # noqa: E402
@@ -88,6 +97,23 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
+
+def _log_provider_override(template_provider, credential_provider):
+    """Note when the saved credentials' provider replaces the template's."""
+    if template_provider and template_provider != credential_provider:
+        logger.warning(
+            "eval_provider_overridden_by_credentials",
+            template_provider=template_provider,
+            credential_provider=credential_provider,
+        )
+
+
+# Cell reasons for rows the runner cannot score; shown to users as is.
+EVAL_NO_MAPPING_REASON = (
+    "The evaluation has no input mapping. Map its inputs and run it again."
+)
+EVAL_NO_RESULT_REASON = "The evaluator returned no result."
+
 try:
     from ee.usage.utils.usage_entries import (
         count_tiktoken_tokens,
@@ -98,6 +124,27 @@ except ImportError:
     count_tiktoken_tokens = None
     log_and_deduct_cost_for_api_request = None
     refund_cost_for_api_call = None
+
+
+def _evaluator_returned_no_result(eval_result):
+    """True when an evaluator run produced nothing to score.
+
+    Evaluators wrap their result as BatchRunResult(eval_results=[result]), and
+    an evaluator that could not run returns None inside that list. Other
+    non-list shapes are left to the formatter as before.
+    """
+    if eval_result is None:
+        return True
+    eval_results = getattr(eval_result, "eval_results", None)
+    if eval_results is None:
+        return True
+    if not isinstance(eval_results, (list, tuple)):
+        return False
+    if not eval_results or any(entry is None for entry in eval_results):
+        return True
+    first = eval_results[0]
+    # Some evaluators nest the result in one more list: [[{...}]].
+    return isinstance(first, list) and (not first or first[0] is None)
 
 
 def _request_organization(request):
@@ -269,7 +316,7 @@ def bulk_update_or_create_cells(
     return len(cells_to_update), len(cells_to_create)
 
 
-def _is_knowledge_base_uuid(uuid_value):
+def _is_knowledge_base_uuid(uuid_value, dataset):
     """
     Check if a UUID value belongs to a KnowledgeBaseFile.
 
@@ -288,7 +335,17 @@ def _is_knowledge_base_uuid(uuid_value):
 
     # Check if it exists in KnowledgeBaseFile
     try:
-        return KnowledgeBaseFile.objects.filter(id=str(uuid_value)).exists()
+        workspace_scope = models.Q(workspace_id=dataset.workspace_id)
+        if dataset.workspace_id is None or dataset.workspace.is_default:
+            workspace_scope |= models.Q(workspace__isnull=True) | models.Q(
+                workspace__is_default=True,
+                workspace__organization_id=dataset.organization_id,
+            )
+        return KnowledgeBaseFile.no_workspace_objects.filter(
+            workspace_scope,
+            id=str(uuid_value),
+            organization_id=dataset.organization_id,
+        ).exists()
     except Exception:
         return False
 
@@ -388,7 +445,7 @@ def _resolve_column_reference(column_ref, dataset_id):
     """
     # Try as UUID first
     try:
-        return Column.objects.get(id=column_ref)
+        return Column.objects.get(id=column_ref, dataset_id=dataset_id)
     except (Column.DoesNotExist, ValueError):
         pass
 
@@ -536,7 +593,13 @@ def _resolve_special_value(value, row, runner):
         if not output_col:
             return None
         try:
-            cell = Cell.objects.get(column=output_col, row=row, deleted=False)
+            cell = Cell.objects.get(
+                column=output_col,
+                row=row,
+                deleted=False,
+                dataset_id=row.dataset_id,
+                column__dataset_id=row.dataset_id,
+            )
             if cell.status == CellStatus.ERROR.value:
                 raise ValueError(get_error_message("EVALUATION_NOT_FOR_ERROR_CELL"))
             return cell.value
@@ -635,14 +698,14 @@ def process_mapping(
                 if _is_special_mapping_value(item):
                     continue
                 data = item if str(item) != str(replace_column_id) else column_id
-                if data and not _is_knowledge_base_uuid(data):
+                if data and not _is_knowledge_base_uuid(data, row.dataset):
                     base_col_id, _ = _extract_column_id_and_path(str(data))
                     column_ids_to_fetch.add(str(base_col_id))
         else:
             if _is_special_mapping_value(value):
                 continue
             data = value if str(value) != str(replace_column_id) else column_id
-            if data and not _is_knowledge_base_uuid(data):
+            if data and not _is_knowledge_base_uuid(data, row.dataset):
                 base_col_id, _ = _extract_column_id_and_path(str(data))
                 column_ids_to_fetch.add(str(base_col_id))
 
@@ -650,7 +713,10 @@ def process_mapping(
     cells_by_column = {}
     if column_ids_to_fetch:
         cells = Cell.objects.filter(
-            column__id__in=column_ids_to_fetch, row=row
+            column__id__in=column_ids_to_fetch,
+            row=row,
+            column__dataset_id=row.dataset_id,
+            dataset_id=row.dataset_id,
         ).select_related("column")
         cells_by_column = {str(cell.column_id): cell for cell in cells}
 
@@ -673,7 +739,7 @@ def process_mapping(
                 try:
                     if data:
                         # Check if it's a KnowledgeBaseFile UUID
-                        if _is_knowledge_base_uuid(data):
+                        if _is_knowledge_base_uuid(data, row.dataset):
                             # Pass through UUID unchanged
                             data_list.append(str(data))
                         else:
@@ -722,12 +788,16 @@ def process_mapping(
                 eval_template_name == "prompt_instruction_adherence"
                 and key == "prompt"
                 and data
-                and not _is_knowledge_base_uuid(data)
+                and not _is_knowledge_base_uuid(data, row.dataset)
             ):
                 try:
                     base_col_id, _ = _extract_column_id_and_path(str(data))
-                    prompt_column = Column.objects.get(id=base_col_id)
-                    run_prompter = RunPrompter.objects.get(id=prompt_column.source_id)
+                    prompt_column = Column.objects.get(
+                        id=base_col_id, dataset_id=row.dataset_id
+                    )
+                    run_prompter = RunPrompter.objects.get(
+                        id=prompt_column.source_id, dataset_id=row.dataset_id
+                    )
 
                     system_messages = [
                         msg
@@ -753,7 +823,7 @@ def process_mapping(
             try:
                 if data:
                     # Check if it's a KnowledgeBaseFile UUID
-                    if _is_knowledge_base_uuid(data):
+                    if _is_knowledge_base_uuid(data, row.dataset):
                         # Pass through UUID unchanged
                         mapping.append(str(data))
                         required_field.append(key)
@@ -781,11 +851,13 @@ def process_mapping(
             if run_prompt_column:
                 if key == "output" and not mappings.get("input"):
                     # Skip if value is a KnowledgeBaseFile UUID
-                    if not _is_knowledge_base_uuid(value):
+                    if not _is_knowledge_base_uuid(value, row.dataset):
                         try:
-                            output_column = Column.objects.get(id=value)
+                            output_column = Column.objects.get(
+                                id=value, dataset_id=row.dataset_id
+                            )
                             prompt_column = RunPrompter.objects.get(
-                                id=output_column.source_id
+                                id=output_column.source_id, dataset_id=row.dataset_id
                             )
                             # Get the user prompt from messages
                             prompt = "\n".join(
@@ -805,6 +877,10 @@ def process_mapping(
 
 
 class EvaluationRunner:
+    # Few-shot examples from past feedback join the evaluator's message. A caller
+    # that measures that message before sending turns them off.
+    examples_from_feedback = True
+
     def __init__(
         self,
         user_eval_metric_id,
@@ -824,6 +900,7 @@ class EvaluationRunner:
         organization_id=None,
         workspace_id=None,
         version_number=None,
+        update_metric_status=True,
     ):
         self.user_eval_metric_id = user_eval_metric_id
         self.column = column
@@ -845,6 +922,8 @@ class EvaluationRunner:
         self.cancel_event = cancel_event
         self.futureagi_eval = futureagi_eval
         self.dataset_feedback_groups = {}
+        self._optimizer_feedback_scope: tuple | None = None
+        self._optimizer_feedback_ids: list[str] = []
         self.df = None
         self.protect = protect
         self.protect_flash = protect_flash
@@ -864,7 +943,12 @@ class EvaluationRunner:
         self._effective_config_cache: dict | None = None
         self._effective_config_cache_key: tuple | None = None
         if not format_output:
-            self._initialize_eval_metric()
+            self._initialize_eval_metric(update_status=update_metric_status)
+
+    def _feedback_examples(self, mapping, required_field=None):
+        if not self.examples_from_feedback:
+            return []
+        return self.get_few_shot_examples(mapping, required_field)
 
     def get_few_shot_examples(self, mapping, required_field=None):
         """
@@ -876,12 +960,48 @@ class EvaluationRunner:
         Returns:
             List of processed few-shot examples
         """
-        # get_fewshots = RAG()
+        if self.eval_template is None:
+            return []
+        feedback_ids: list[str] | None = None
+        organization_id = self.organization_id
+        workspace_id = None
+        if self.optimize is not None:
+            from model_hub.utils.optimization_scope import optimization_feedback_ids
+
+            dataset = self.optimize.dataset
+            scope = (
+                dataset.id,
+                dataset.organization_id,
+                dataset.workspace_id,
+                dataset.deleted,
+                self.eval_template.id,
+            )
+            # One eligibility snapshot per runner. Feedback recalculation creates
+            # a new runner, so submitted corrections are included immediately.
+            if self._optimizer_feedback_scope != scope:
+                self._optimizer_feedback_ids = optimization_feedback_ids(
+                    dataset, self.eval_template.id
+                )
+                self._optimizer_feedback_scope = scope
+            feedback_ids = self._optimizer_feedback_ids
+            if not feedback_ids:
+                return []
+            organization_id = dataset.organization_id
+            # Eligible IDs include legacy default-workspace records. Private
+            # workspaces also retain the exact vector workspace predicate.
+            if dataset.workspace_id and not dataset.workspace.is_default:
+                workspace_id = dataset.workspace_id
         embedding_manager = EmbeddingManager()
+        if feedback_ids is not None:
+            from model_hub.utils.optimization_feedback import DatasetFeedbackVectorDB
+
+            # Searches return only vectors of this dataset's eligible feedback.
+            embedding_manager.db_client.close()
+            embedding_manager.db_client = DatasetFeedbackVectorDB(feedback_ids)
 
         all_examples = []
         try:
-            if not self.organization_id:
+            if not organization_id:
                 logger.warning(
                     "No organization_id available for filtering in get_few_shot_examples - returning empty examples"
                 )
@@ -893,9 +1013,8 @@ class EvaluationRunner:
                 eval_id=self.eval_template.id,
                 inputs=mapping,
                 input_cols=required_field,
-                organization_id=self.organization_id,
-                # Feedback retrieval is org-scoped; writes still tag workspace_id.
-                workspace_id=None,
+                organization_id=organization_id,
+                workspace_id=workspace_id,
             )
             end_time = datetime.now()
             elapsed_time = (end_time - start_time).total_seconds()
@@ -925,8 +1044,8 @@ class EvaluationRunner:
         embedding_manager.close()
         return all_examples
 
-    def _initialize_eval_metric(self):
-        """Initialize and set status of user eval metric"""
+    def _initialize_eval_metric(self, *, update_status=True):
+        """Load metric metadata; batch row runners leave status to their task."""
         self.user_eval_metric = UserEvalMetric.objects.select_related(
             "pinned_version",
         ).get(id=self.user_eval_metric_id)
@@ -955,8 +1074,9 @@ class EvaluationRunner:
             if self._resolved_version:
                 self.version_number = self._resolved_version.version_number
 
-        self.user_eval_metric.status = StatusType.RUNNING.value
-        self.user_eval_metric.save(update_fields=["status"])
+        if update_status:
+            self.user_eval_metric.status = StatusType.RUNNING.value
+            self.user_eval_metric.save(update_fields=["status"])
 
     def _get_effective_eval_config(self):
         """Return template config with the resolved version snapshot applied.
@@ -1297,6 +1417,8 @@ class EvaluationRunner:
         api_call_log_row = None
 
         try:
+            if not isinstance(mappings, dict):
+                raise ValueError(EVAL_NO_MAPPING_REASON)
             # Extract base column IDs from mappings (remove JSON paths like uuid.field)
             # Skip special mapping values like "output" and "prompt_chain"
             base_column_ids = []
@@ -1306,10 +1428,9 @@ class EvaluationRunner:
                     if base_col_id:
                         base_column_ids.append(base_col_id)
 
-            cols = Column.objects.filter(id__in=base_column_ids).values(
-                "id", "data_type"
+            col_map = read_evaluation_column_types(
+                base_column_ids, dataset_id=row.dataset_id
             )
-            col_map = {str(col["id"]): col["data_type"] for col in cols}
             api_call_log_row = self._handle_api_call(row, mappings, config)
             (
                 eval_result,
@@ -1397,7 +1518,11 @@ class EvaluationRunner:
                 )
 
                 cell = Cell.objects.filter(
-                    column__id=self.replace_column_id, row=row, deleted=False
+                    column__id=self.replace_column_id,
+                    row=row,
+                    deleted=False,
+                    dataset_id=row.dataset_id,
+                    column__dataset_id=row.dataset_id,
                 ).first()
 
                 trigger_error_localization_for_column(
@@ -1414,6 +1539,34 @@ class EvaluationRunner:
                     ),
                 )
 
+        except EvaluationMetadataUnavailable as error:
+            # No provider or usage call started. Terminalize the paired reason
+            # cell too, so reruns cannot retain stale reasoning or stay RUNNING.
+            # These writes are outside the metadata retry boundary.
+            logger.warning("evaluation_metadata_unavailable", error_code=error.code)
+            response = {"reason": str(error), "error_code": error.code}
+            status = value = CellStatus.ERROR.value
+            user_eval_metric = self.user_eval_metric
+            if user_eval_metric is None:
+                # Not reachable: this method reads the metric's config before
+                # the try. Without the metric there is no reason cell to close.
+                raise
+            wants_reason = bool(self.experiment_dataset) or user_eval_metric.config.get(
+                "reason_column"
+            )
+            if wants_reason and not self.optimize:
+                reason_column = self._create_reason_column(
+                    self.dataset, f"{user_eval_metric.name}-reason"
+                )
+                if reason_column is not None:
+                    self._create_reason_cell(
+                        self.dataset,
+                        reason_column,
+                        row,
+                        response,
+                        response["reason"],
+                        status,
+                    )
         except Exception as e:
             # Expected, handled validation failures (a required input was not
             # mapped/provided, or the eval targets a cell that already errored)
@@ -1496,6 +1649,11 @@ class EvaluationRunner:
 
         is_futureagi_eval = self.futureagi_eval
 
+        # Resolve the lazy relations before mapping checks read them and before
+        # logging/billing. Only this read is replayable; the logger and provider
+        # must run at most once.
+        workspace = read_evaluation_workspace(row)
+
         if not config.get("preview", False):
             input_token_count = self._get_input_token_count(row, mappings, config)
         else:
@@ -1555,7 +1713,7 @@ class EvaluationRunner:
                     else None
                 )
             ),
-            workspace=row.dataset.workspace,
+            workspace=workspace,
         )
 
         if not api_call_log_row:
@@ -1623,6 +1781,10 @@ class EvaluationRunner:
             )
         except Exception as e:
             logger.exception(f"Error updating or creating cell: {str(e)}")
+            # The result was not stored, so the cell keeps its RUNNING state.
+            # Fail the row so the caller finishes it instead of counting it as
+            # a success.
+            raise
 
     def _get_required_fields_and_mappings(
         self, user_eval_metric=None, mapping=None, config=None, required_field=None
@@ -1656,8 +1818,12 @@ class EvaluationRunner:
         can_infer_prompt = False
         if run_prompt_column and col_ids:
             try:
-                output_col = Column.objects.get(id=col_ids[0])
-                RunPrompter.objects.get(id=output_col.source_id)
+                output_col = Column.objects.get(
+                    id=col_ids[0], dataset_id=self.user_eval_metric.dataset_id
+                )
+                RunPrompter.objects.get(
+                    id=output_col.source_id, dataset_id=self.user_eval_metric.dataset_id
+                )
                 can_infer_prompt = True
             except (Column.DoesNotExist, RunPrompter.DoesNotExist):
                 pass
@@ -1710,7 +1876,7 @@ class EvaluationRunner:
                     required_field=required_field,
                 )
 
-            few_shot_examples = self.get_few_shot_examples(
+            few_shot_examples = self._feedback_examples(
                 final_mapping, final_required_field
             )
 
@@ -1776,7 +1942,7 @@ class EvaluationRunner:
                 else:
                     resolved_required_field = list(required_field)
                     resolved_mapping = list(mapping)
-                few_shot_examples = self.get_few_shot_examples(
+                few_shot_examples = self._feedback_examples(
                     resolved_mapping, resolved_required_field
                 )
                 required_field.append("few_shots")
@@ -1959,7 +2125,12 @@ class EvaluationRunner:
                                     f"Column '{column_ref}' not found in dataset"
                                 )
 
-                            cell = Cell.objects.get(column=column, row=row)
+                            cell = Cell.objects.get(
+                                column=column,
+                                row=row,
+                                dataset_id=row.dataset_id,
+                                column__dataset_id=row.dataset_id,
+                            )
                             if cell.status == CellStatus.ERROR.value:
                                 raise ValueError(
                                     get_error_message("EVALUATION_NOT_FOR_ERROR_CELL")
@@ -2177,7 +2348,7 @@ class EvaluationRunner:
             for item in items:
                 if not item:
                     continue
-                if _is_knowledge_base_uuid(item):
+                if _is_knowledge_base_uuid(item, row.dataset):
                     return True
                 base_col_id, _ = _extract_column_id_and_path(str(item))
                 if _resolve_column_reference(base_col_id, dataset_id):
@@ -2327,7 +2498,9 @@ class EvaluationRunner:
         binding_config = (
             self.user_eval_metric.config
             if self.user_eval_metric
-            else config if isinstance(config, dict) else None
+            else config
+            if isinstance(config, dict)
+            else None
         )
         _mapped = merge_code_eval_kwargs(_mapped, self.eval_template, binding_config)
 
@@ -2371,8 +2544,12 @@ class EvaluationRunner:
             except Exception as e:
                 logger.warning("eval_runner_row_context_build_failed", error=str(e))
 
+        eval_result = eval_instance.run(**_mapped)
+        if _evaluator_returned_no_result(eval_result):
+            raise ValueError(EVAL_NO_RESULT_REASON)
+
         return (
-            eval_instance.run(**_mapped),
+            eval_result,
             required_field_error,
             mapping_error,
             config_error,
@@ -2487,7 +2664,10 @@ class EvaluationRunner:
         # Batch fetch all cells in a single query with select_related
         if column_ids:
             cells = Cell.objects.filter(
-                column__id__in=column_ids, row=row
+                column__id__in=column_ids,
+                row=row,
+                dataset_id=row.dataset_id,
+                column__dataset_id=row.dataset_id,
             ).select_related("column")
             cells_by_column = {str(cell.column_id): cell for cell in cells}
 
@@ -2550,6 +2730,13 @@ class EvaluationRunner:
         if runtime_config is None and self.user_eval_metric:
             runtime_config = self.user_eval_metric.config
 
+        organization_id = self.organization_id
+        workspace_id = self.workspace_id
+        dataset = self.optimize.dataset if self.optimize is not None else self.dataset
+        if dataset is not None:
+            organization_id = dataset.organization_id
+            workspace_id = dataset.workspace_id
+
         instance, criteria = create_eval_instance(
             eval_class=self.eval_class,
             eval_template=self.eval_template,
@@ -2557,8 +2744,8 @@ class EvaluationRunner:
             model=model,
             kb_id=kb_id,
             runtime_config=runtime_config,
-            organization_id=str(self.organization_id) if self.organization_id else None,
-            workspace_id=str(self.workspace_id) if self.workspace_id else None,
+            organization_id=str(organization_id) if organization_id else None,
+            workspace_id=str(workspace_id) if workspace_id else None,
             version_number=self.version_number,
             is_futureagi=self.futureagi_eval,
         )
@@ -2631,12 +2818,16 @@ class EvaluationRunner:
             config["organization_id"] = (
                 str(self.eval_template.organization.id)
                 if self.eval_template.organization
-                else str(self.organization_id) if self.organization_id else None
+                else str(self.organization_id)
+                if self.organization_id
+                else None
             )
             config["workspace_id"] = (
                 str(self.eval_template.workspace.id)
                 if getattr(self.eval_template, "workspace", None)
-                else str(self.workspace_id) if self.workspace_id else None
+                else str(self.workspace_id)
+                if self.workspace_id
+                else None
             )
 
         elif eval_type_id == "CustomPromptEvaluator":
@@ -2667,12 +2858,17 @@ class EvaluationRunner:
                 config["api_key"] = None
                 config["provider"] = "turing"
             else:
-                # External models: use litellm with org API key
+                # External models: use litellm with org API key, sent to the
+                # provider the saved credentials belong to.
                 config["api_key"] = self._get_api_key(
                     config["model"],
                     organization_id=self.eval_template.organization.id,
                     workspace_id=getattr(self.eval_template, "workspace_id", None),
                 )
+                credential_provider = getattr(self, "_credential_provider", None)
+                if credential_provider:
+                    _log_provider_override(config.get("provider"), credential_provider)
+                    config["provider"] = credential_provider
 
             # Pass agent config flags to evaluator
             config["check_internet"] = effective_config.get("check_internet", False)
@@ -2692,6 +2888,10 @@ class EvaluationRunner:
                 organization_id=config.get("organization_id"),
                 workspace_id=config.get("workspace_id"),
             )
+            credential_provider = getattr(self, "_credential_provider", None)
+            if credential_provider:
+                _log_provider_override(config.get("provider"), credential_provider)
+                config["provider"] = credential_provider
 
         if self.futureagi_eval:
             config = self._prepare_futureagi_config(config=config, model=model)
@@ -2710,6 +2910,11 @@ class EvaluationRunner:
                 f"No API key found for organization {self.user_eval_metric.organization.id}"
             )
 
+        if not model_manager.credential_provider:
+            # Saved credentials with no provider can't be sent to a known provider.
+            raise InvalidCustomModelKeyError("", PROVIDER_UNKNOWN)
+        # The provider these credentials were saved for, used for the call.
+        self._credential_provider = model_manager.credential_provider
         return api_key
 
     def _prepare_futureagi_config(self, config, model=ModelChoices.TURING_LARGE.value):

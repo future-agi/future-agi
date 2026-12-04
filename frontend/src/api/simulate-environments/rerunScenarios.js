@@ -8,12 +8,6 @@ import {
   runResultsKey,
 } from "./runEvals";
 
-// A run allows at most this many calls (scenarios × trials). It mirrors the
-// backend's HARNESS_MAX_EXECUTIONS_PER_RUN default: a deployment that changes
-// it still gets the backend's own refusal, so this only lets the re-run menu
-// say so before the request goes out.
-export const MAX_CALLS_PER_RUN = 200;
-
 // The largest page the calls endpoint serves.
 const PAGE_SIZE = 500;
 

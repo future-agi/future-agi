@@ -7,7 +7,7 @@ import { outlinedInputClasses } from "@mui/material/OutlinedInput";
 // ----------------------------------------------------------------------
 
 export function textField(theme) {
-  // Future AGI Design System: 32px fields (small) / 36px (medium), 13px
+  // Future AGI Design System: 32px fields (small) / 36px (medium), 12px
   // values, border.default at rest, border.strong on hover, border.focus plus a
   // soft ring when focused.
   const color = {
@@ -154,6 +154,9 @@ export function textField(theme) {
         inputSizeSmall: {
           padding: "4px 10px",
         },
+        // A multi-line box adds none of MUI's own padding, so its text keeps the
+        // input padding above and starts where a single-line field's does.
+        multiline: { padding: 0 },
         // No notch: the label lives above the field, so the border runs
         // unbroken.
         notchedOutline: {
@@ -203,7 +206,7 @@ export function textField(theme) {
           flexDirection: "row",
           alignItems: "center",
         },
-        // Design system: the label sits above the field (13/20, 500,
+        // Design system: the label sits above the field (12/18, 500,
         // fg.default, 6px gap), never inside the border. `&&&` outranks the
         // FormLabel shrink/filled transforms above.
         outlined: {
@@ -217,6 +220,15 @@ export function textField(theme) {
             lineHeight: "18px",
             fontWeight: 500,
             color: theme.palette.text.primary,
+          },
+          // The legacy notched-label patch (MuiFormControl in select.js adds a
+          // paper background and 5px side padding to a focused shrunk label)
+          // pushed a focused label 5px right of its field. A label above the
+          // field keeps the field's left edge and the surface behind it in
+          // every state.
+          [`&&&.${inputLabelClasses.shrink}.${inputLabelClasses.focused}`]: {
+            padding: 0,
+            backgroundColor: "transparent",
           },
           // A field without a label reserves no space above it, so it lines
           // up with the buttons beside it.
