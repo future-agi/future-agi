@@ -8,6 +8,7 @@ its import raise ImportError exactly as on a build without ``ee/``.
 from __future__ import annotations
 
 import ast
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -133,3 +134,67 @@ def test_the_give_up_for_a_claimed_row_outlasts_the_longest_deadline_and_a_margi
     assert ask_engine.GRADING_GIVE_UP > (
         timedelta(seconds=longest) + ask_engine.SETTLE_MARGIN
     )
+
+
+RUN_COST_MODULES = (
+    "selectors/run_cost.py",
+    "views/run_live.py",
+)
+
+
+@pytest.mark.parametrize("module", RUN_COST_MODULES)
+def test_run_cost_code_imports_no_ee_module_but_through_the_boundary(module):
+    assert _ee_imports(SIMULATE / module) == []
+
+
+def test_without_billing_run_cost_ledger_and_rates_degrade_cleanly():
+    from datetime import UTC, datetime
+
+    with _absent("ee.usage.models.usage", "ee.usage.services.config"):
+        assert ee_boundary.has_usage_billing() is False
+        assert (
+            ee_boundary.usage_ledger_entries_for_run(
+                "org-1",
+                test_execution_id="exec-1",
+                harness_job_id="job-1",
+                call_execution_ids=("call-1",),
+            )
+            == []
+        )
+        schedules = ee_boundary.billing_dimension_pricing_schedules(
+            "org-1", ("voice_sim_minutes", "text_sim_tokens", "ai_credits")
+        )
+        assert set(schedules.keys()) == {
+            "voice_sim_minutes",
+            "text_sim_tokens",
+            "ai_credits",
+        }
+        assert all(
+            not schedule.pricing_configured and schedule.tiers == ()
+            for schedule in schedules.values()
+        )
+        assert ee_boundary.period_usage_context_by_dimension(
+            "org-1",
+            period_windows={
+                ("2026-12", "voice_sim_minutes"): ee_boundary.PeriodUsageWindow(
+                    min_ts=datetime(2026, 12, 4, 10, 0, 0, tzinfo=UTC),
+                    min_row_id=None,
+                    max_ts=datetime(2026, 12, 4, 10, 10, 0, tzinfo=UTC),
+                    max_row_id=None,
+                )
+            },
+        ) == (
+            {("2026-12", "voice_sim_minutes"): Decimal("0")},
+            {("2026-12", "voice_sim_minutes"): []},
+        )
+        assert (
+            ee_boundary.price_authoring_stage_credits(
+                {
+                    "stage": "build-environment",
+                    "models": ["gemini-3.7-flash"],
+                    "tokens_in": 1000,
+                    "tokens_out": 200,
+                }
+            )
+            is None
+        )

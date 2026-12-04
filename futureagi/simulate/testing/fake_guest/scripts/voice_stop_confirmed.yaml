@@ -1,0 +1,139 @@
+name: voice_stop_confirmed
+description: "Vapi voice run stopped mid-flight; provider confirms calls ended and stop reaches confirmed."
+modality: voice
+source_kind: provider
+agent_connector: vapi
+provider_name: vapi
+scenario_count: 4
+expected_job_state: canceled
+expected_cancel_status: confirmed
+expected_counts:
+  total: 4
+  passed: 1
+  failed: 0
+  errored: 1
+  skipped: 2
+
+steps:
+  - action: event
+    stage: running
+    type: stage_changed
+    payload:
+      from: queued
+      to: running
+
+  - action: trial
+    trial_ref: 0
+    world_index: 0
+    provider_call_id: "vapi-stop-ok-001"
+    listen_url: "wss://listen.vapi.example/calls/vapi-stop-ok-001"
+    emit_grading: true
+    upload_transcript: true
+    turns:
+      - role: agent
+        participant: "Support Agent"
+        start_ms: 0
+        end_ms: 1700
+        text: "Welcome to support, how can I help?"
+        delay_s: 0.1
+      - role: caller
+        participant: "Caller"
+        start_ms: 1900
+        end_ms: 3600
+        text: "Confirming my plan renewal date."
+        delay_s: 0.1
+    receipt:
+      status: passed
+      world_index: 0
+      stop_reason: "script_completed"
+      duration_ms: 3800
+      sub_goals:
+        - name: "confirm_renewal"
+          held: true
+          judged: false
+          verdict: pass
+      target_metrics:
+        provider: vapi
+        provider_call_id: "vapi-stop-ok-001"
+        cost_cents: 5
+
+  - action: trial
+    trial_ref: 1
+    world_index: 0
+    provider_call_id: "vapi-stop-ok-002"
+    listen_url: "wss://listen.vapi.example/calls/vapi-stop-ok-002"
+    emit_heartbeat: true
+    queued_after_start: 2
+    upload_transcript: false
+    turns:
+      - role: agent
+        participant: "Support Agent"
+        start_ms: 0
+        end_ms: 1600
+        text: "Thanks for calling support."
+        delay_s: 0.1
+      - role: caller
+        participant: "Caller"
+        start_ms: 1800
+        end_ms: 3200
+        text: "I have a billing dispute."
+        delay_s: 0.1
+    receipt: null
+
+  - action: await_cancel
+    reason: user_canceled
+    delay_before_s: 0.2
+
+  - action: receipt
+    trial_ref: 1
+    upload_transcript: true
+    receipt:
+      status: errored
+      world_index: 0
+      stop_reason: "user_canceled"
+      has_call: true
+      duration_ms: 3600
+      sub_goals:
+        - name: "resolve_dispute"
+          held: null
+          judged: false
+          reason: null
+      failure:
+        domain: platform_sync
+        stage: running
+        code: "user_canceled"
+        message: "Run stopped by user"
+      target_metrics:
+        provider: vapi
+        provider_call_id: "vapi-stop-ok-002"
+
+  - action: event
+    stage: canceled
+    type: terminal
+    payload:
+      stage: canceled
+      reason: user_canceled
+      failure: null
+      scenario_counts:
+        passed: 1
+        failed: 0
+        errored: 1
+        skipped: 2
+
+  - action: receipt
+    trial_ref: 2
+    receipt:
+      status: skipped
+
+  - action: receipt
+    trial_ref: 3
+    receipt:
+      status: skipped
+
+  - action: manifest
+    complete: false
+
+  - action: cleanup
+    outcome: verified_absent
+    stop_confirmation: provider_call_ended
+    delay_before_s: 0.2

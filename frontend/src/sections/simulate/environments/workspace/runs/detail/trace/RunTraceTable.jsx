@@ -38,6 +38,11 @@ import RerunSelectionBar from "./RerunSelectionBar";
 import { TraceGroupByPicker, TraceColumnsPicker } from "./TracePickers";
 import StatusFilterChips from "./StatusFilterChips";
 import {
+  buildFinishedOnlyServerFilters,
+  partitionTerminalRunTrials,
+  projectFinishedOnlyRunCalls,
+} from "../live/useLiveToResultsHandoff";
+import {
   buildTraceFilterFields,
   countFilterValues,
   panelResultToFilters,
@@ -81,6 +86,9 @@ export default function RunTraceTable({
   runTrials = 1,
   rerunDisabledReason = null,
   onTickableChange,
+  finishedOnly = false,
+  liveTrials = null,
+  finishedCount = null,
 }) {
   const [groupBy, setGroupBy] = useState("goal");
   // The eval column whose ⋮ menu is open: { evalId, name, anchorEl } or null.
@@ -137,6 +145,55 @@ export default function RunTraceTable({
   const [filters, setFilters] = useState(initialFilters);
 
   const serverFilters = useMemo(() => toServerFilters(filters), [filters]);
+  const finishedCallIds = useMemo(() => {
+    if (!finishedOnly) return null;
+    if (finishedCount === 0) return [];
+    if (!Array.isArray(liveTrials) || liveTrials.length === 0) {
+      return null;
+    }
+    const { finishedTrials } = partitionTerminalRunTrials(liveTrials);
+    if (finishedTrials.length === 0) {
+      return finishedCount != null && finishedCount > 0 ? null : [];
+    }
+    const callIds = finishedTrials
+      .map((trial) => trial.call_execution_id)
+      .filter(Boolean);
+    if (
+      callIds.length !== finishedTrials.length ||
+      (finishedCount != null && callIds.length < finishedCount) ||
+      callIds.length > 100
+    ) {
+      return null;
+    }
+    return callIds;
+  }, [finishedOnly, finishedCount, liveTrials]);
+  const unfinishedCallIds = useMemo(() => {
+    if (
+      !finishedOnly ||
+      !Array.isArray(liveTrials) ||
+      liveTrials.length === 0
+    ) {
+      return [];
+    }
+    return partitionTerminalRunTrials(liveTrials)
+      .unfinishedTrials.map((trial) => trial.call_execution_id)
+      .filter(Boolean);
+  }, [finishedOnly, liveTrials]);
+  const {
+    filters: effectiveServerFilters,
+    empty: emptyFinishedScope,
+    serverFinishedFiltered,
+  } = useMemo(
+    () =>
+      finishedOnly
+        ? buildFinishedOnlyServerFilters(serverFilters, finishedCallIds)
+        : {
+            filters: serverFilters,
+            empty: false,
+            serverFinishedFiltered: false,
+          },
+    [finishedOnly, serverFilters, finishedCallIds],
+  );
 
   // A pager click opens the new page at its first row. Not on a drawer step:
   // there the open call's row scrolls itself into view. The table scrolls in
@@ -183,10 +240,10 @@ export default function RunTraceTable({
       page,
       limit: PAGE_SIZE,
       search: "",
-      filters: serverFilters,
+      filters: effectiveServerFilters,
       groupBy,
     }),
-    [page, serverFilters, groupBy],
+    [page, effectiveServerFilters, groupBy],
   );
   useEffect(() => {
     onQueryChange?.(listQuery);
@@ -195,20 +252,77 @@ export default function RunTraceTable({
   useEffect(() => () => onQueryChange?.(null), [onQueryChange]);
 
   const {
-    tasks,
+    tasks: rawTasks,
     columns,
-    count = 0,
-    groups = [],
+    count: rawCount = 0,
+    groups: rawGroups = [],
     facets = {},
     levelLabels,
-    statusCounts: serverStatusCounts = {},
-    totalPages = 1,
+    statusCounts: rawServerStatusCounts = {},
+    totalPages: rawTotalPages = 1,
     agentType = null,
     runActive = false,
-    isLoading,
-    isFirstLoad = false,
-    error,
-  } = useRunCalls(executionId, { ...listQuery, keepPrevious: true });
+    isLoading: rawIsLoading,
+    isFirstLoad: rawIsFirstLoad = false,
+    error: rawError,
+  } = useRunCalls(executionId, {
+    ...listQuery,
+    keepPrevious: true,
+    ...(emptyFinishedScope ? { enabled: false } : {}),
+  });
+
+  const projected = useMemo(() => {
+    if (emptyFinishedScope) {
+      return {
+        tasks: [],
+        groups: [],
+        count: 0,
+        statusCounts: {},
+        totalPages: 1,
+      };
+    }
+    if (!finishedOnly) {
+      return {
+        tasks: rawTasks,
+        groups: rawGroups,
+        count: rawCount,
+        statusCounts: rawServerStatusCounts,
+        totalPages: rawTotalPages,
+      };
+    }
+    return projectFinishedOnlyRunCalls({
+      tasks: rawTasks,
+      groups: rawGroups,
+      count: rawCount,
+      statusCounts: rawServerStatusCounts,
+      totalPages: rawTotalPages,
+      pageSize: PAGE_SIZE,
+      trials: liveTrials ?? [],
+      serverFinishedFiltered,
+    });
+  }, [
+    emptyFinishedScope,
+    finishedOnly,
+    rawTasks,
+    rawGroups,
+    rawCount,
+    rawServerStatusCounts,
+    rawTotalPages,
+    liveTrials,
+    serverFinishedFiltered,
+  ]);
+
+  const { tasks, groups, count, totalPages } = projected;
+  const serverStatusCounts = projected.statusCounts;
+  const isLoading = emptyFinishedScope ? false : rawIsLoading;
+  const isFirstLoad = emptyFinishedScope ? false : rawIsFirstLoad;
+  const error = emptyFinishedScope ? null : rawError;
+
+  useEffect(() => {
+    if (finishedOnly && !isLoading && page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [finishedOnly, isLoading, page, totalPages]);
 
   // Calls ticked for a re-run. The selection survives paging: "all matching"
   // is a mode with the unticked calls as exceptions, never a list of ids.
@@ -296,8 +410,16 @@ export default function RunTraceTable({
   // The calls behind the selection, with their scenarios: a re-run in this run
   // makes those calls again, a new simulation makes their scenarios again.
   const resolveSelection = async () => {
+    const excludedIds =
+      finishedOnly && unfinishedCallIds.length > 0
+        ? [...new Set([...selection.idList, ...unfinishedCallIds])]
+        : selection.idList;
     const calls = allMatching
-      ? await listMatchingCalls(executionId, serverFilters, selection.idList)
+      ? await listMatchingCalls(
+          executionId,
+          effectiveServerFilters,
+          excludedIds,
+        )
       : selection.idList
           .map((id) => ({ id, sourceScenarioKey: keyByIdRef.current.get(id) }))
           .filter((call) => call.sourceScenarioKey);
@@ -832,4 +954,7 @@ RunTraceTable.propTypes = {
   rerunDisabledReason: PropTypes.string,
   // Told whether the run has any call that can be ticked for a re-run.
   onTickableChange: PropTypes.func,
+  finishedOnly: PropTypes.bool,
+  liveTrials: PropTypes.arrayOf(PropTypes.object),
+  finishedCount: PropTypes.number,
 };
