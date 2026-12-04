@@ -188,8 +188,7 @@ def test_full_authoring_lifecycle(client, make_skill_files):
         == 204
     )
     assert (
-        client.delete(path + "draft/?revision=0", {}, format="json").status_code
-        == 204
+        client.delete(path + "draft/?revision=0", {}, format="json").status_code == 204
     )
     assert client.delete(path, {}, format="json").status_code == 204
     assert client.get(path).data["code"] == "skill_not_found"
