@@ -26,6 +26,7 @@ import {
   LiveViewExecutionMode,
   liveViewExecutionMode,
   pollLiveSnapshot,
+  RunCostState,
   runDetailPageUrl,
   seedLiveViewEnvironment,
   UI_READY_TIMEOUT_MS,
@@ -95,13 +96,39 @@ test(
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.VOICE_VAPI_HAPPY,
-        speed: 20,
+        speed: 0.25,
       });
       environmentId = seeded.environmentId;
+
+      const planOneTrial = await actor.api.get<{ conversations: number; runnable: boolean }>(
+        `${LIVE_VIEW_PATHS.runPlan(environmentId)}?trials=1`,
+      );
+      expect(planOneTrial.runnable).toBe(true);
+      expect(planOneTrial.conversations).toBe(SCENARIO_COUNT);
+      const planTwoTrials = await actor.api.get<{ conversations: number; runnable: boolean }>(
+        `${LIVE_VIEW_PATHS.runPlan(environmentId)}?trials=2`,
+      );
+      expect(planTwoTrials.conversations).toBe(SCENARIO_COUNT * 2);
 
       await page.goto(environmentPageUrl(environmentId));
       await page.getByRole('button', { name: LIVE_VIEW_COPY.runSimulation }).click({ timeout: UI_READY_TIMEOUT_MS });
       await page.getByRole('menuitem', { name: LIVE_VIEW_COPY.runHere }).click({ timeout: UI_READY_TIMEOUT_MS });
+
+      const conversationsLine = page.getByTestId('run-plan-conversations');
+      await expect(conversationsLine).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+      await expect(conversationsLine).toContainText(`1 × ${SCENARIO_COUNT} scenarios = ${SCENARIO_COUNT} conversations`);
+      await captureUiReviewScreenshot(page, testInfo, 'voice-run-plan');
+
+      let wsFramesReceived = 0;
+      let wsConnected = false;
+      page.on('websocket', (websocket) => {
+        if (websocket.url().includes('/ws/simulate/runs/')) {
+          wsConnected = true;
+          websocket.on('framereceived', () => {
+            wsFramesReceived += 1;
+          });
+        }
+      });
 
       const submitResponsePromise = page.waitForResponse(
         (response) =>
@@ -110,7 +137,7 @@ test(
         { timeout: UI_READY_TIMEOUT_MS },
       );
       await page
-        .getByRole('button', { name: LIVE_VIEW_COPY.runScenariosButton(seeded.scenarioKeys.length) })
+        .getByRole('button', { name: LIVE_VIEW_COPY.runScenariosButton(SCENARIO_COUNT) })
         .click({ timeout: UI_READY_TIMEOUT_MS });
       const submitResponse = await submitResponsePromise;
       expect(submitResponse.status()).toBe(202);
@@ -128,45 +155,139 @@ test(
           trialCacheControls.push(response.headers()['cache-control'] ?? '');
         }
       });
+
       try {
-        await expect(page).toHaveURL(
-          new RegExp(runDetailPageUrl(environmentId, runTestId, testExecutionId)),
-          { timeout: UI_READY_TIMEOUT_MS },
-        );
+        const expectedExecutionUrl = runDetailPageUrl(environmentId, runTestId, testExecutionId);
+        await expect(page).toHaveURL(new RegExp(expectedExecutionUrl), {
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(page.getByText(LIVE_VIEW_COPY.chipRunning).first()).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+
+        await expect
+          .poll(() => wsConnected && wsFramesReceived > 0, { timeout: 30_000 })
+          .toBe(true);
+
+        await expect(page.getByTestId('live-call-player')).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect
+          .poll(
+            async () =>
+              (await page.locator('[data-testid^="call-transcript-turn-"]').count()) +
+              (await page.getByTestId('call-active-utterance').count()),
+            { timeout: 30_000 },
+          )
+          .toBeGreaterThanOrEqual(1);
+
         const liveSnapshot = await pollLiveSnapshot(
           actor.api,
           testExecutionId,
-          (snapshot) => snapshot.run.counts.done >= 1 && snapshot.run.status === LiveRunStatus.RUNNING,
+          (snapshot) =>
+            snapshot.run.status === LiveRunStatus.RUNNING &&
+            snapshot.run.counts.done >= 1 &&
+            (snapshot.run.counts.queued > 0 || snapshot.run.counts.running > 0),
+          60_000,
         );
-        await expect(page.getByText(LIVE_VIEW_COPY.chipRunning).first()).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+
+        const headerSummary = page.getByTestId('live-header-summary');
+        await expect(headerSummary).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        const headerText = (await headerSummary.textContent()) ?? '';
+        const countMatch = headerText.match(
+          /(\d+)(?:\s+of\s+|\/)(\d+)\s+done\s*·\s*(\d+)\s+passed\s*·\s*(\d+)\s+failed\s*·\s*(\d+)\s+not scored/i,
+        );
+        expect(countMatch, `Unexpected header summary text: ${headerText}`).not.toBeNull();
+        if (countMatch) {
+          const renderedDone = Number(countMatch[1]);
+          const renderedTotal = Number(countMatch[2]);
+          const renderedPassed = Number(countMatch[3]);
+          const renderedFailed = Number(countMatch[4]);
+          const renderedNotScored = Number(countMatch[5]);
+          expect(renderedTotal).toBe(SCENARIO_COUNT);
+          expect(renderedDone).toBe(renderedPassed + renderedFailed + renderedNotScored);
+        }
         await captureUiReviewScreenshot(page, testInfo, 'voice-live-running');
 
-        const finishedTrial = liveSnapshot.trials.find(
-          (trial) => trial.state === LiveTrialState.DONE,
-        );
-        if (finishedTrial) {
-          await page.getByText(finishedTrial.scenario_name).first().click({ timeout: UI_READY_TIMEOUT_MS });
-          await expect(page).toHaveURL(new RegExp(`[?&]trial=${finishedTrial.call_execution_id}`), {
-            timeout: UI_READY_TIMEOUT_MS,
-          });
-          const backBtn = page.getByRole('button', { name: LIVE_VIEW_COPY.backToRunningCall });
-          if (await backBtn.isVisible({ timeout: 5_000 }).catch(() => false)) {
-            await backBtn.click();
-          }
-        }
+        const finishedTrial = liveSnapshot.trials.find((trial) => trial.state === LiveTrialState.DONE);
+        expect(finishedTrial, 'Expected at least one finished trial while run is active').toBeDefined();
+        await page
+          .getByText(finishedTrial!.scenario_name)
+          .first()
+          .click({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(page).toHaveURL(new RegExp(`[?&]trial=${finishedTrial!.call_execution_id}`), {
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        const backToRunningButton = page.getByRole('button', {
+          name: LIVE_VIEW_COPY.backToRunningCall,
+        });
+        await expect(backToRunningButton).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await backToRunningButton.click();
+        await expect(page).not.toHaveURL(new RegExp(`[?&]trial=${finishedTrial!.call_execution_id}`), {
+          timeout: UI_READY_TIMEOUT_MS,
+        });
 
         await page.reload({ waitUntil: 'domcontentloaded' });
-        await expect(page).toHaveURL(
-          new RegExp(runDetailPageUrl(environmentId, runTestId, testExecutionId)),
-          { timeout: UI_READY_TIMEOUT_MS },
-        );
+        await expect(page).toHaveURL(new RegExp(expectedExecutionUrl), {
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(page.getByText(LIVE_VIEW_COPY.chipRunning).first()).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await captureUiReviewScreenshot(page, testInfo, 'voice-post-reload-running');
 
-        await blockLiveViewWebSocket(page, testExecutionId);
+        const wsBlock = await blockLiveViewWebSocket(page, testExecutionId);
+        const samplesBeforeWsBlock = monitor.samples.length;
+        const doneBeforeWsBlock = monitor.samples.at(-1)?.run.counts.done ?? 0;
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await expect
+          .poll(() => wsBlock.getBlockedAttempts(), { timeout: 20_000 })
+          .toBeGreaterThanOrEqual(1);
+
+        await expect
+          .poll(
+            () => {
+              const latest = monitor.samples.at(-1);
+              return (
+                monitor.samples.length > samplesBeforeWsBlock &&
+                latest !== undefined &&
+                (latest.run.counts.done > doneBeforeWsBlock ||
+                  latest.run.status === LiveRunStatus.COMPLETED)
+              );
+            },
+            { timeout: 120_000, intervals: [1_000, 2_000] },
+          )
+          .toBe(true);
+
+        await expect(page.getByText(new RegExp(`(?:${SCENARIO_COUNT - 1}|${SCENARIO_COUNT}) evaluated of ${SCENARIO_COUNT} requested`))).toBeVisible({
+          timeout: 180_000,
+        });
+        await expect(page).toHaveURL(new RegExp(expectedExecutionUrl), {
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+
+        const observedStates = new Set<string>();
+        const observedVerdicts = new Set<string>();
+        for (const sample of monitor.samples) {
+          for (const trial of sample.trials) {
+            observedStates.add(trial.state);
+            if (trial.verdict) observedVerdicts.add(trial.verdict);
+          }
+        }
+        expect(observedStates.has(LiveTrialState.DONE)).toBe(true);
+        expect(
+          observedStates.has(LiveTrialState.QUEUED) ||
+            observedStates.has(LiveTrialState.RUNNING) ||
+            observedStates.has(LiveTrialState.GRADING),
+        ).toBe(true);
+        expect(observedVerdicts.has(LiveTrialVerdict.PASSED)).toBe(true);
+        expect(observedVerdicts.has(LiveTrialVerdict.FAILED)).toBe(true);
+
         const terminalSnapshot = await pollLiveSnapshot(
           actor.api,
           testExecutionId,
           (snapshot) => snapshot.run.status === LiveRunStatus.COMPLETED,
-          180_000,
+          60_000,
         );
         assertSnapshotInvariants(terminalSnapshot, 'voice-happy-terminal');
         expect(terminalSnapshot.run.counts.total).toBe(SCENARIO_COUNT);
@@ -181,29 +302,47 @@ test(
 
         const firstTrialId = terminalSnapshot.trials[0]?.call_execution_id;
         expect(firstTrialId).toBeTruthy();
-        if (firstTrialId) {
-          const trialDetail = await actor.api.get<LiveTrialEvidenceResponse>(
-            LIVE_VIEW_PATHS.liveTrial(testExecutionId, firstTrialId),
-          );
-          assertNoListenUrlLeaked(trialDetail, 'voice-happy-trial-detail');
-          expect(trialDetail.turns.length).toBeGreaterThan(0);
-          expect(trialDetail.listen.available).toBe(false);
-          expect(trialDetail.listen.url).toBeNull();
-        }
+        const trialEvidence = await actor.api.get<LiveTrialEvidenceResponse>(
+          LIVE_VIEW_PATHS.liveTrial(testExecutionId, firstTrialId!),
+        );
+        expect(trialEvidence.turns.length).toBeGreaterThan(0);
 
-        expect(trialCacheControls.length).toBeGreaterThan(0);
-        for (const headerValue of trialCacheControls) {
-          expect(headerValue.toLowerCase()).toContain('no-store');
-        }
-        const costResponse = await actor.api.get<RunCostResponse>(LIVE_VIEW_PATHS.cost(testExecutionId));
-        assertCostSumsToTotal(costResponse);
+        const costPayload = await actor.api.get<RunCostResponse>(LIVE_VIEW_PATHS.cost(testExecutionId));
+        assertCostSumsToTotal(costPayload);
+        expect(costPayload.state).toBe(RunCostState.PROVISIONAL);
 
-        await expect(page.getByText(LIVE_VIEW_COPY.chipCompleted).first()).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
         const costButton = page.getByTestId('run-results-cost-button');
         await expect(costButton).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
-        await expect(costButton).toContainText(LIVE_VIEW_COPY.creditsAnyState);
+        await expect(costButton).toContainText(new RegExp(LIVE_VIEW_COPY.creditsProvisional, 'i'));
+        await captureUiReviewScreenshot(page, testInfo, 'voice-results-handoff');
+
         await costButton.click();
-        await captureUiReviewScreenshot(page, testInfo, 'voice-results-cost-drawer');
+        await expect(page.getByTestId('run-cost-drawer')).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(page.getByTestId('run-cost-drawer-summary')).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(page.getByTestId('run-cost-drawer-total')).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(page.getByTestId('run-cost-state-badge')).toContainText(/provisional/i);
+        await expect(page.getByTestId('run-cost-final-reason')).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(page.getByTestId('run-cost-by-action')).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        if (costPayload.by_action.length > 0) {
+          await expect(page.getByTestId('run-cost-by-action-total')).toBeVisible({
+            timeout: UI_READY_TIMEOUT_MS,
+          });
+        } else {
+          await expect(page.getByTestId('run-cost-by-action')).toContainText(/No metered actions/i);
+        }
+        if (costPayload.not_in_total.length > 0) {
+          await expect(page.getByTestId('run-cost-not-in-total')).toBeVisible({
+            timeout: UI_READY_TIMEOUT_MS,
+          });
+        }
+        await captureUiReviewScreenshot(page, testInfo, 'voice-cost-drawer');
+
+        for (const cacheControl of trialCacheControls) {
+          expect(cacheControl.toLowerCase()).toContain('no-store');
+        }
+        await monitor.assertClean({ minSamples: 3 });
       } finally {
         monitor.dispose();
       }
@@ -412,6 +551,7 @@ test(
     });
 
     expect(monitor.samples.length).toBeGreaterThan(0);
+    await monitor.assertClean({ minSamples: 1 });
     monitor.dispose();
   },
 );

@@ -7,6 +7,12 @@ import { expect } from '../../lib/fixtures';
 import type { ApiClient } from '../../lib/api-client';
 import { E2E } from '../../lib/env';
 import { resolveBackendContainer, runSeedScript, seedSuffix } from '../../lib/simulate-seed';
+import {
+  createSnapshotMonitorController,
+  validateLiveCountsInvariant,
+  validateNoListenUrlLeaked,
+  validateSnapshotInvariants,
+} from './snapshot-invariants.mjs';
 import { exactPath } from '../../lib/url';
 
 export const LIVE_VIEW_VIEWPORT = { width: 1400, height: 875 } as const;
@@ -698,63 +704,24 @@ export async function captureUiReviewScreenshot(
  *   2) total == queued + running + grading + done + interrupted + not_started
  */
 export function assertLiveCountsInvariant(counts: LiveRunCounts, sampleLabel = 'snapshot'): void {
-  const numericFields: (keyof LiveRunCounts)[] = [
-    'total',
-    'queued',
-    'running',
-    'grading',
-    'done',
-    'passed',
-    'failed',
-    'not_scored',
-    'interrupted',
-    'not_started',
-  ];
-  for (const fieldName of numericFields) {
-    const value = counts[fieldName];
-    expect(Number.isInteger(value) && value >= 0, `${sampleLabel}: counts.${fieldName} must be non-negative int`).toBe(true);
-  }
-  const doneSum = counts.passed + counts.failed + counts.not_scored;
-  expect(counts.done, `${sampleLabel}: done (${counts.done}) == passed+failed+not_scored (${doneSum})`).toBe(doneSum);
-  const totalSum =
-    counts.queued +
-    counts.running +
-    counts.grading +
-    counts.done +
-    counts.interrupted +
-    counts.not_started;
-  expect(
-    counts.total,
-    `${sampleLabel}: total (${counts.total}) == queued+running+grading+done+interrupted+not_started (${totalSum})`,
-  ).toBe(totalSum);
+  validateLiveCountsInvariant(counts, sampleLabel);
 }
 
 /** Verifies counts, critical counts, and receipt/state invariants on a LiveRunSnapshot. */
 export function assertSnapshotInvariants(snapshot: LiveRunSnapshot, sampleLabel = 'snapshot'): void {
-  assertLiveCountsInvariant(snapshot.run.counts, sampleLabel);
-  const criticalSum = snapshot.run.critical.passed + snapshot.run.critical.failed;
-  expect(
-    criticalSum <= snapshot.run.critical.total,
-    `${sampleLabel}: critical.passed+failed (${criticalSum}) <= critical.total (${snapshot.run.critical.total})`,
-  ).toBe(true);
-
-  const validTrialStates = new Set<string>(Object.values(LiveTrialState));
-  for (const trial of snapshot.trials) {
-    expect(validTrialStates.has(trial.state), `${sampleLabel}: invalid trial state ${trial.state}`).toBe(true);
-    if (trial.verdict !== null) {
-      expect(
-        trial.state,
-        `${sampleLabel}: trial ${trial.scenario_key} has verdict ${trial.verdict} and must not be running`,
-      ).not.toBe(LiveTrialState.RUNNING);
-    }
-  }
+  validateSnapshotInvariants(snapshot, sampleLabel);
 }
 
-/** Verifies Vapi listen_url capability tokens are never leaked into events or public share payloads. */
-export function assertNoListenUrlLeaked(payload: unknown, label = 'payload'): void {
-  const serialized = JSON.stringify(payload);
-  expect(serialized, `${label}: must not expose listen_url field`).not.toMatch(/"listen_url"\s*:/i);
-  expect(serialized, `${label}: must not expose listen_live field in share payload`).not.toMatch(/wss?:\/\/[^\s"]*listen/i);
+/**
+ * Verifies listen/LiveKit capability tokens and URLs are never leaked into events,
+ * logs, or public share payloads (T17).
+ */
+export function assertNoListenUrlLeaked(
+  payload: unknown,
+  label = 'payload',
+  forbiddenSentinels: string[] = [],
+): void {
+  validateNoListenUrlLeaked(payload, label, forbiddenSentinels);
 }
 
 /** Verifies Cost drawer payload actuals: by_action credits sum to credits_total. */
@@ -767,41 +734,50 @@ export function assertCostSumsToTotal(costPayload: RunCostResponse): void {
 
 export interface SnapshotSampleMonitor {
   samples: LiveRunSnapshot[];
+  failures: Error[];
+  flush: () => Promise<void>;
+  assertClean: (options?: { minSamples?: number }) => Promise<LiveRunSnapshot[]>;
   dispose: () => void;
 }
 
 /**
- * Observes every 200 GET /live/ response in the browser and asserts all counts
- * and trial invariants on every sample.
+ * Observes every 200 GET /live/ response in the browser, separates response-decoding
+ * teardown from invariant assertions, and fails loudly on any violation or missing samples.
  */
 export function attachSnapshotSampleMonitor(page: Page, executionId: string): SnapshotSampleMonitor {
-  const samples: LiveRunSnapshot[] = [];
   const expectedPath = LIVE_VIEW_PATHS.liveSnapshot(executionId);
-  const onResponse = async (response: Response) => {
-    if (response.request().method() !== 'GET' || response.status() !== 200) return;
-    const pathname = new URL(response.url()).pathname;
-    if (pathname !== expectedPath) return;
-    try {
-      const parsed = (await response.json()) as LiveRunSnapshot;
-      assertSnapshotInvariants(parsed, `sample-${samples.length + 1}`);
-      samples.push(parsed);
-    } catch {
-      // Ignore aborted navigations during page.reload() mid-run.
-    }
+  const controller = createSnapshotMonitorController(expectedPath);
+  const onResponse = (response: Response) => {
+    controller.handleResponse(response);
   };
   page.on('response', onResponse);
   return {
-    samples,
+    samples: controller.samples,
+    failures: controller.failures,
+    flush: controller.flush,
+    assertClean: controller.assertClean,
     dispose: () => page.off('response', onResponse),
   };
 }
 
+export interface BlockedWebSocketHandle {
+  getBlockedAttempts: () => number;
+}
+
 /** Blocks the live-view WebSocket route so the UI must fall back to 3 s snapshot polling (T7). */
-export async function blockLiveViewWebSocket(page: Page, executionId: string): Promise<void> {
+export async function blockLiveViewWebSocket(
+  page: Page,
+  executionId: string,
+): Promise<BlockedWebSocketHandle> {
   const wsPath = LIVE_VIEW_PATHS.liveWs(executionId);
+  let blockedAttempts = 0;
   await page.routeWebSocket(new RegExp(`${wsPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), (websocket) => {
+    blockedAttempts += 1;
     websocket.close({ code: 1006, reason: 'Blocked for polling fallback verification' });
   });
+  return {
+    getBlockedAttempts: () => blockedAttempts,
+  };
 }
 
 /**
@@ -836,6 +812,9 @@ export interface TriggerFakeGuestOptions {
   baseUrl?: string;
   cancelTimeoutSeconds?: number;
   autoProvision?: boolean;
+  preTerminalDelaySeconds?: number;
+  postCancelDelaySeconds?: number;
+  listenUrlOverride?: string;
 }
 
 /**
@@ -889,6 +868,9 @@ export function triggerFakeGuestRun(options: TriggerFakeGuestOptions): FakeGuest
     base_url: baseUrl,
     cancel_timeout_s: options.cancelTimeoutSeconds ?? 60,
     auto_provision: options.autoProvision ?? true,
+    ...(options.preTerminalDelaySeconds ? { pre_terminal_delay_s: options.preTerminalDelaySeconds } : {}),
+    ...(options.postCancelDelaySeconds ? { post_cancel_delay_s: options.postCancelDelaySeconds } : {}),
+    ...(options.listenUrlOverride ? { listen_url_override: options.listenUrlOverride } : {}),
   });
   const child = localPython
     ? spawn(localPython, [seedScriptPath], {
@@ -950,6 +932,11 @@ export interface SeededFakeGuestEnvironment {
   testExecutionId?: string;
   fixRunId?: string;
   epochUrl?: string;
+  projectId?: string;
+  clusterId?: string;
+  issueTitle?: string;
+  issueJobId?: string;
+  draftedCaseIds?: string[];
 }
 
 function runLiveViewSeedScript(envOverrides: Record<string, string>): unknown {
@@ -991,6 +978,16 @@ export function seedLiveViewEnvironment(options: {
   createRun?: boolean;
   preReplay?: boolean;
   epochIssueId?: string;
+  epochReviewIssueId?: string;
+  unproved?: boolean;
+  preTerminalDelaySeconds?: number;
+  postCancelDelaySeconds?: number;
+  listenUrlSentinel?: string;
+  dispatchFaults?: Array<'refuse' | 'timeout'>;
+  connectorOverride?: string;
+  modalityOverride?: 'voice' | 'text';
+  sourceKindOverride?: string;
+  providerOverride?: string;
   refunds?: number;
   lookups?: number;
   certified?: boolean;
@@ -1009,6 +1006,20 @@ export function seedLiveViewEnvironment(options: {
     ...(options.createRun ? { create_run: true } : {}),
     ...(options.preReplay ? { pre_replay: true } : {}),
     ...(options.epochIssueId ? { epoch_issue_id: options.epochIssueId } : {}),
+    ...(options.epochReviewIssueId ? { epoch_review_issue_id: options.epochReviewIssueId } : {}),
+    ...(options.unproved ? { unproved: true } : {}),
+    ...(options.preTerminalDelaySeconds
+      ? { pre_terminal_delay_s: options.preTerminalDelaySeconds }
+      : {}),
+    ...(options.postCancelDelaySeconds
+      ? { post_cancel_delay_s: options.postCancelDelaySeconds }
+      : {}),
+    ...(options.listenUrlSentinel ? { listen_url_sentinel: options.listenUrlSentinel } : {}),
+    ...(options.dispatchFaults ? { dispatch_faults: options.dispatchFaults } : {}),
+    ...(options.connectorOverride ? { connector_override: options.connectorOverride } : {}),
+    ...(options.modalityOverride ? { modality_override: options.modalityOverride } : {}),
+    ...(options.sourceKindOverride ? { source_kind_override: options.sourceKindOverride } : {}),
+    ...(options.providerOverride ? { provider_override: options.providerOverride } : {}),
   };
   const seeded = runLiveViewSeedScript({
     SEED_ORG_ID: options.organizationId,
@@ -1034,6 +1045,128 @@ export function updateFakeGuestJobScript(
       speed,
     }),
   });
+}
+
+/** Disables or re-enables simulate.liveView on the real E2E backend for one organization. */
+/** Marks external-action tools on a run job's capability snapshot for Retry confirmation (E2E-6). */
+export function setJobExternalActionTools(jobId: string, tools: string[]): void {
+  runLiveViewSeedScript({
+    SEED_SUFFIX: seedSuffix(),
+    LIVE_VIEW_SEED_OPTIONS: JSON.stringify({
+      action: 'set_job_external_tools',
+      job_id: jobId,
+      tools,
+    }),
+  });
+}
+
+export function setOrgLiveViewDisabled(organizationId: string, disabled: boolean): void {
+  runLiveViewSeedScript({
+    SEED_SUFFIX: seedSuffix(),
+    LIVE_VIEW_SEED_OPTIONS: JSON.stringify({
+      action: 'set_org_live_view_disabled',
+      organization_id: organizationId,
+      disabled,
+    }),
+  });
+}
+
+/** Counts real child HostedHarnessJob and TestExecution rows for an environment (E2E-11). */
+export function countEnvironmentRuns(environmentId: string): {
+  environmentId: string;
+  jobs: number;
+  executions: number;
+  attempts: number;
+  receipts: number;
+  calls: number;
+} {
+  return runLiveViewSeedScript({
+    SEED_SUFFIX: seedSuffix(),
+    LIVE_VIEW_SEED_OPTIONS: JSON.stringify({
+      action: 'count_env_runs',
+      environment_id: environmentId,
+    }),
+  }) as {
+    environmentId: string;
+    jobs: number;
+    executions: number;
+    attempts: number;
+    receipts: number;
+    calls: number;
+  };
+}
+
+/** Advances the newest draft AgentVersion preflight state after a Run Plan blocker fix (E2E-5). */
+export function settleBlockerPreflight(
+  environmentId: string,
+  preflightStatus: 'failed' | 'passed',
+  nextBlockerCode?: string,
+): { environmentId: string; agentVersionId: string; preflightStatus: string } {
+  return runLiveViewSeedScript({
+    SEED_SUFFIX: seedSuffix(),
+    LIVE_VIEW_SEED_OPTIONS: JSON.stringify({
+      action: 'settle_blocker_preflight',
+      environment_id: environmentId,
+      preflight_status: preflightStatus,
+      ...(nextBlockerCode ? { next_blocker_code: nextBlockerCode } : {}),
+    }),
+  }) as { environmentId: string; agentVersionId: string; preflightStatus: string };
+}
+
+export interface T17LeakInspectionResult {
+  persistedEventsCount: number;
+  leakedEventIds: string[];
+  logLeaks: number;
+  anonymousStatus: number;
+  anonymousContainsSentinel: boolean;
+  crossOrgStatus: number;
+  crossOrgContainsSentinel: boolean;
+}
+
+/** Verifies T17 across persisted events, backend logs, anonymous access, and cross-org access. */
+export function inspectT17Leaks(options: {
+  executionId: string;
+  trialId: string;
+  sentinel: string;
+  baseUrl?: string;
+  logPath?: string;
+}): T17LeakInspectionResult {
+  return runLiveViewSeedScript({
+    SEED_SUFFIX: seedSuffix(),
+    LIVE_VIEW_SEED_OPTIONS: JSON.stringify({
+      action: 'inspect_t17_leaks',
+      execution_id: options.executionId,
+      trial_id: options.trialId,
+      sentinel: options.sentinel,
+      base_url: options.baseUrl ?? E2E.apiUrl,
+      log_path: options.logPath ?? '/tmp/lvq2-backend.log',
+    }),
+  }) as T17LeakInspectionResult;
+}
+
+/** Reads the real baseline reproduce run + AgentFixRun created by Run Epoch from an issue (E2E-16). */
+export function getIssueJobBaselineRun(issueJobId: string): {
+  issueJobId: string;
+  jobId: string | null;
+  runTestId: string | null;
+  testExecutionId: string | null;
+  fixRunId: string | null;
+  epochUrl: string | null;
+} {
+  return runLiveViewSeedScript({
+    SEED_SUFFIX: seedSuffix(),
+    LIVE_VIEW_SEED_OPTIONS: JSON.stringify({
+      action: 'get_issue_job_baseline_run',
+      issue_job_id: issueJobId,
+    }),
+  }) as {
+    issueJobId: string;
+    jobId: string | null;
+    runTestId: string | null;
+    testExecutionId: string | null;
+    fixRunId: string | null;
+    epochUrl: string | null;
+  };
 }
 
 /**

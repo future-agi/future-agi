@@ -108,6 +108,7 @@ test(
           timeout: UI_READY_TIMEOUT_MS,
         });
         await captureUiReviewScreenshot(page, testInfo, 'voice-provider-429-resumed-completed');
+        await monitor.assertClean({ minSamples: 1 });
       } finally {
         monitor.dispose();
       }
@@ -208,6 +209,7 @@ test(
     await expect(page.getByText(LIVE_VIEW_COPY.providerPauseBanner)).toHaveCount(0);
     await expect(page.getByText(LIVE_VIEW_COPY.chipCompleted)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
     await captureUiReviewScreenshot(page, testInfo, 'voice-provider-429-resumed-completed');
+    await monitor.assertClean({ minSamples: 1 });
     monitor.dispose();
   },
 );

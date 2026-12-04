@@ -1657,3 +1657,105 @@ class TestSimulateFakeGuestCommand:
                     "--speed",
                     "0",
                 )
+
+    def test_replayer_timing_and_listen_url_override_hooks(
+        self, organization, workspace, storage
+    ):
+        script = load_script("voice_provider_429")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="hook-timing"
+        )
+        recorded_sleeps: list[float] = []
+        sentinel = "wss://monitor.vapi.example/listen/unit-test-sentinel"
+
+        report = replay_fake_guest(
+            run_job,
+            "voice_provider_429",
+            speed=0.0,
+            sleep_fn=recorded_sleeps.append,
+            pre_terminal_delay_s=2.5,
+            listen_url_override=sentinel,
+        )
+
+        assert report.final_job_state == HostedHarnessJob.State.COMPLETED
+        assert 2.5 in recorded_sleeps
+        assert HostedHarnessEvent.objects.filter(
+            attempt__job=run_job, event_type="call_monitor"
+        ).exists()
+        monitor_payloads = list(
+            HostedHarnessEvent.objects.filter(
+                attempt__job=run_job, event_type="call_monitor"
+            ).values_list("payload", flat=True)
+        )
+        assert all(sentinel not in json.dumps(payload) for payload in monitor_payloads)
+
+    def test_replayer_post_cancel_delay_runs_after_cancel_signal(
+        self, organization, workspace, storage
+    ):
+        script = load_script("voice_stop_confirmed")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="hook-cancel-delay"
+        )
+        recorded_sleeps: list[float] = []
+
+        def trigger_cancel(job, event):
+            request_cancellation(job, "user_canceled")
+            event.set()
+
+        report = replay_fake_guest(
+            run_job,
+            "voice_stop_confirmed",
+            speed=0.0,
+            sleep_fn=recorded_sleeps.append,
+            on_await_cancel=trigger_cancel,
+            post_cancel_delay_s=1.75,
+        )
+
+        assert report.cancel_received is True
+        assert 1.75 in recorded_sleeps
+
+    def test_dispatch_faults_pop_refuse_then_timeout(
+        self, organization, workspace, storage
+    ):
+        from simulate.testing.fake_guest.driver import (
+            FakeGuestDispatchFault,
+            dispatch_fake_guest_workflow,
+        )
+
+        script = load_script("legacy_guest_no_turns")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="hook-dispatch-fault"
+        )
+        fault_holder = run_job.environment or run_job
+        payload = dict(fault_holder.payload or {})
+        metadata = dict(payload.get("metadata") or {})
+        metadata["fake_guest_script"] = "legacy_guest_no_turns"
+        metadata["fake_guest_speed"] = 0.0
+        metadata["fake_guest_dispatch_faults"] = [
+            FakeGuestDispatchFault.REFUSE.value,
+            FakeGuestDispatchFault.TIMEOUT.value,
+        ]
+        payload["metadata"] = metadata
+        fault_holder.payload = payload
+        fault_holder.save(update_fields=["payload", "updated_at"])
+
+        with override_settings(
+            HARNESS_GUEST_DRIVER="fake",
+            ALLOW_FAKE_HARNESS_GUEST=True,
+            HARNESS_FAKE_GUEST_SYNC=True,
+        ):
+            with pytest.raises(
+                ConnectionRefusedError, match="fake_guest_dispatch_refused"
+            ):
+                dispatch_fake_guest_workflow(
+                    str(run_job.id),
+                    endpoint_base_url="https://platform.example",
+                )
+            with pytest.raises(TimeoutError, match="fake_guest_dispatch_unconfirmed"):
+                dispatch_fake_guest_workflow(
+                    str(run_job.id),
+                    endpoint_base_url="https://platform.example",
+                )
+
+        run_job.refresh_from_db()
+        assert run_job.state == HostedHarnessJob.State.COMPLETED

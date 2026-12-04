@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { test, expect } from '../../lib/fixtures';
 import { flowAnnotation } from '../../lib/flow-meta';
 import {
+  assertSnapshotInvariants,
   attachSnapshotSampleMonitor,
   captureUiReviewScreenshot,
   configureLiveViewViewport,
@@ -75,12 +76,12 @@ test(
     const failingCallId = randomUUID();
 
     if (mode === LiveViewExecutionMode.STACK) {
-      // Speed 0.03 stretches mcp_tool_log (~1.05s nominal) to ~35s so live ToolLog displays streaming rows and Errors only before completion.
       const seeded = seedLiveViewEnvironment({
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.MCP_TOOL_LOG,
-        speed: 0.03,
+        speed: 0.08,
+        preTerminalDelaySeconds: 12,
       });
       environmentId = seeded.environmentId;
       const created = await submitEnvironmentRun(actor.api, seeded);
@@ -91,24 +92,69 @@ test(
       try {
         await page.goto(runDetailPageUrl(environmentId, runTestId, testExecutionId));
 
-        await expect(page.getByText('mcp.read_resource').first()).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        // Wait until Trial 3 (the failing MCP trial with both ok + error calls) completes while run is still running.
+        const liveWithFailure = await pollLiveSnapshot(
+          actor.api,
+          testExecutionId,
+          (snapshot) =>
+            snapshot.run.status === LiveRunStatus.RUNNING &&
+            snapshot.trials.some((trial) => trial.verdict === LiveTrialVerdict.FAILED),
+          60_000,
+        );
+        const failingTrial = liveWithFailure.trials.find(
+          (trial) => trial.verdict === LiveTrialVerdict.FAILED,
+        );
+        expect(failingTrial).toBeDefined();
+
+        // Focus Trial 3 so both successful (mcp.get_invoice) and failed (mcp.apply_credit) rows appear.
+        await page
+          .getByText(failingTrial!.scenario_name)
+          .first()
+          .click({ timeout: UI_READY_TIMEOUT_MS });
+        const toolLogStage = page.getByTestId('live-stage-tool-log');
+        await expect(toolLogStage).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(toolLogStage.getByText('mcp.get_invoice').first()).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(toolLogStage.getByText('mcp.apply_credit').first()).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
         await captureUiReviewScreenshot(page, testInfo, 'mcp-tool-log-live');
 
-        // Wait until the failing MCP trial emits its error tool call while the run is still live, then filter Errors only.
+        // Enable Errors only: successful rows MUST disappear while failed row stays visible.
         const errorsOnlyButton = page.getByRole('button', { name: LIVE_VIEW_COPY.errorsOnly });
         await expect(errorsOnlyButton).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
         await errorsOnlyButton.click();
-        await expect(page.getByText('mcp.apply_credit').first()).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(toolLogStage.getByText('mcp.get_invoice')).toHaveCount(0, {
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(toolLogStage.getByText('mcp.apply_credit').first()).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+
+        // Open the failed row and verify arguments + error result render visibly.
+        const failedRow = toolLogStage
+          .locator('[data-testid^="tool-log-row-"]')
+          .filter({ hasText: 'mcp.apply_credit' })
+          .first();
+        await failedRow.click();
+        const expandedDetail = toolLogStage.locator('[data-testid^="tool-log-detail-"]').first();
+        await expect(expandedDetail).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(expandedDetail).toContainText('INV-900');
+        await expect(expandedDetail).toContainText('invoice_locked');
         await captureUiReviewScreenshot(page, testInfo, 'mcp-tool-log-errors-only');
 
         const terminalSnapshot = await pollLiveSnapshot(
           actor.api,
           testExecutionId,
           (snapshot) => snapshot.run.status === LiveRunStatus.COMPLETED,
+          60_000,
         );
+        assertSnapshotInvariants(terminalSnapshot, 'mcp-tool-log-terminal');
         expect(terminalSnapshot.run.agent.type_stage).toBe(LiveStageType.TOOL_LOG);
         expect(terminalSnapshot.run.agent.connector).toBe(LiveAgentConnector.MCP_CLIENT);
         expect(terminalSnapshot.run.counts.failed).toBe(1);
+        await monitor.assertClean({ minSamples: 2 });
       } finally {
         monitor.dispose();
       }
@@ -238,6 +284,7 @@ test(
     await expect(page.getByText(/card_exp_01/)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
     await expect(page.getByText(/card_expired/)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
     await captureUiReviewScreenshot(page, testInfo, 'mcp-tool-log-errors-only-detail');
+    await monitor.assertClean({ minSamples: 1 });
     monitor.dispose();
   },
 );

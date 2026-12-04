@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { test, expect } from '../../lib/fixtures';
 import { flowAnnotation } from '../../lib/flow-meta';
 import {
+  assertSnapshotInvariants,
   attachSnapshotSampleMonitor,
   captureUiReviewScreenshot,
   configureLiveViewViewport,
   FakeGuestScript,
+  getIssueJobBaselineRun,
   installLiveViewRoutes,
   LIVE_VIEW_COPY,
   LiveAgentConnector,
@@ -67,23 +69,66 @@ test(
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.CHAT_CODE_AGENT_HAPPY,
-        speed: 0.15,
-        createRun: true,
-        epochIssueId: EPOCH_ISSUE_ID,
+        speed: 0.2,
+        preTerminalDelaySeconds: 30,
+        epochReviewIssueId: EPOCH_ISSUE_ID,
       });
       const realEnvId = seeded.environmentId;
-      const realRunTestId = seeded.runTestId as string;
-      const realExecId = seeded.testExecutionId as string;
-      const realFixRunId = seeded.fixRunId as string;
-      const expectedEpochPath =
-        seeded.epochUrl ?? `/dashboard/simulate/environments/${realEnvId}/improvements/${realFixRunId}`;
+      const clusterId = seeded.clusterId as string;
+      const issueTitle = seeded.issueTitle as string;
+      const issueJobId = seeded.issueJobId as string;
 
-      const fakeGuest = triggerFakeGuestRun({
-        jobId: seeded.jobId as string,
-        script: FakeGuestScript.CHAT_CODE_AGENT_HAPPY,
-        speed: 0.15,
-        autoProvision: true,
+      // Step 1: Error Feed issue page -> click Run Epoch -> review drafted scenarios -> Use drafts and run Epoch.
+      await page.goto(`/dashboard/error-feed/${clusterId}`);
+      await expect(page.getByText(issueTitle, { exact: false }).first()).toBeVisible({
+        timeout: UI_READY_TIMEOUT_MS,
       });
+      const runEpochButton = page.getByTestId('issue-run-epoch');
+      await expect(runEpochButton).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+      await captureUiReviewScreenshot(page, testInfo, 'epoch-error-feed-issue');
+
+      await runEpochButton.click();
+      const drawer = page.getByTestId('run-epoch-drawer');
+      await expect(drawer).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+      const epochRunButton = drawer.getByTestId('epoch-run');
+      await expect(epochRunButton).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+      await expect(epochRunButton).toBeEnabled({ timeout: UI_READY_TIMEOUT_MS });
+
+      const runIssuePromise = page.waitForResponse(
+        (response) =>
+          response.url().includes(`/simulate/api/agent-fix-issues/${issueJobId}/run/`) &&
+          response.request().method() === 'POST',
+        { timeout: UI_READY_TIMEOUT_MS },
+      );
+      await epochRunButton.click();
+      const runIssueResponse = await runIssuePromise;
+      expect(runIssueResponse.status()).toBeLessThan(300);
+
+      // Step 2: Resolve the real baseline reproduce run + AgentFixRun created by Run Epoch.
+      let baselineInfo: ReturnType<typeof getIssueJobBaselineRun> | null = null;
+      await expect
+        .poll(
+          () => {
+            baselineInfo = getIssueJobBaselineRun(issueJobId);
+            return Boolean(
+              baselineInfo.runTestId && baselineInfo.testExecutionId && baselineInfo.fixRunId,
+            );
+          },
+          { timeout: 30_000, intervals: [500, 1_000] },
+        )
+        .toBe(true);
+      if (!baselineInfo) {
+        throw new Error(`Expected baseline reproduce run for issue job ${issueJobId}`);
+      }
+
+      const resolvedBaseline: ReturnType<typeof getIssueJobBaselineRun> = baselineInfo;
+      const realRunTestId = resolvedBaseline.runTestId as string;
+      const realExecId = resolvedBaseline.testExecutionId as string;
+      const realFixRunId = resolvedBaseline.fixRunId as string;
+      const expectedEpochPath =
+        resolvedBaseline.epochUrl ??
+        `/dashboard/simulate/environments/${realEnvId}/improvements/${realFixRunId}`;
+
       const monitor = attachSnapshotSampleMonitor(page, realExecId);
       try {
         await page.goto(runDetailPageUrl(realEnvId, realRunTestId, realExecId));
@@ -92,23 +137,35 @@ test(
         });
         await captureUiReviewScreenshot(page, testInfo, 'epoch-reproduce-live-bar');
 
+        // Step 3: Click View epoch progress and wait for LOADED Epoch progress page content (no blank shell).
         await page.getByRole('link', { name: LIVE_VIEW_COPY.viewEpochProgress }).click({
           timeout: UI_READY_TIMEOUT_MS,
         });
         await expect(page).toHaveURL(new RegExp(expectedEpochPath), { timeout: UI_READY_TIMEOUT_MS });
+        await expect(page.getByTestId('epoch-environment-crumb')).toHaveText(seeded.environmentName, {
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(page.getByTestId('epoch-epochs-crumb')).toHaveText('Epochs', {
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(page.getByTestId('epoch-origin')).toContainText(issueTitle, {
+          timeout: UI_READY_TIMEOUT_MS,
+        });
         await captureUiReviewScreenshot(page, testInfo, 'epoch-progress-page');
 
         const terminalSnapshot = await pollLiveSnapshot(
           actor.api,
           realExecId,
           (snapshot) => snapshot.run.status === LiveRunStatus.COMPLETED,
+          120_000,
         );
+        assertSnapshotInvariants(terminalSnapshot, 'epoch-reproduce-terminal');
         expect(terminalSnapshot.run.epoch?.fix_run_id).toBe(realFixRunId);
         expect(terminalSnapshot.run.epoch?.issue_id).toBe(EPOCH_ISSUE_ID);
         expect(terminalSnapshot.run.epoch?.url).toBe(expectedEpochPath);
+        await monitor.assertClean({ minSamples: 1 });
       } finally {
         monitor.dispose();
-        fakeGuest.stopProcess();
       }
       return;
     }
@@ -231,6 +288,7 @@ test(
       await captureUiReviewScreenshot(page, testInfo, 'epoch-handoff-page');
     });
 
+    await monitor.assertClean({ minSamples: 1 });
     monitor.dispose();
   },
 );

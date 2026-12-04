@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  createSnapshotMonitorController,
+  validateNoListenUrlLeaked,
+} from './snapshot-invariants.mjs';
+
+const EXPECTED_PATH = '/simulate/v3/test-executions/exec-1/live/';
+
+function validSnapshot(countsOverride = {}) {
+  return {
+    run: {
+      counts: {
+        total: 4,
+        queued: 1,
+        running: 1,
+        grading: 0,
+        done: 2,
+        passed: 1,
+        failed: 1,
+        not_scored: 0,
+        interrupted: 0,
+        not_started: 0,
+        ...countsOverride,
+      },
+      critical: { total: 2, passed: 1, failed: 0 },
+    },
+    trials: [
+      { scenario_key: 'case-001', state: 'done', verdict: 'passed' },
+      { scenario_key: 'case-002', state: 'done', verdict: 'failed' },
+      { scenario_key: 'case-003', state: 'running', verdict: null },
+      { scenario_key: 'case-004', state: 'queued', verdict: null },
+    ],
+  };
+}
+
+function fakeResponse(
+  body,
+  {
+    url = `http://127.0.0.1:8199${EXPECTED_PATH}`,
+    status = 200,
+    method = 'GET',
+    rejectJson = false,
+  } = {},
+) {
+  return {
+    url: () => url,
+    status: () => status,
+    request: () => ({ method: () => method }),
+    json: async () => {
+      if (rejectJson) throw new Error('Target page, context or browser has been closed');
+      return body;
+    },
+  };
+}
+
+test('accepts valid monitored snapshot samples', async () => {
+  const controller = createSnapshotMonitorController(EXPECTED_PATH);
+  controller.handleResponse(fakeResponse(validSnapshot()));
+  const samples = await controller.assertClean({ minSamples: 1 });
+  assert.equal(samples.length, 1);
+});
+
+test('fails loudly when done != passed + failed + not_scored', async () => {
+  const controller = createSnapshotMonitorController(EXPECTED_PATH);
+  controller.handleResponse(
+    fakeResponse(validSnapshot({ done: 3, passed: 1, failed: 1, not_scored: 0 })),
+  );
+  await assert.rejects(
+    () => controller.assertClean({ minSamples: 1 }),
+    /done \(3\) != passed\+failed\+not_scored \(2\)/,
+  );
+});
+
+test('fails loudly when total != queued + running + grading + done + interrupted + not_started', async () => {
+  const controller = createSnapshotMonitorController(EXPECTED_PATH);
+  controller.handleResponse(fakeResponse(validSnapshot({ total: 9 })));
+  await assert.rejects(
+    () => controller.assertClean({ minSamples: 1 }),
+    /total \(9\) != queued\+running\+grading\+done\+interrupted\+not_started \(4\)/,
+  );
+});
+
+test('fails when zero samples were observed', async () => {
+  const controller = createSnapshotMonitorController(EXPECTED_PATH);
+  await assert.rejects(
+    () => controller.assertClean({ minSamples: 1 }),
+    /expected at least 1 sample/,
+  );
+});
+
+test('ignores aborted JSON decode during navigation while still catching later invariant failures', async () => {
+  const controller = createSnapshotMonitorController(EXPECTED_PATH);
+  controller.handleResponse(fakeResponse(null, { rejectJson: true }));
+  controller.handleResponse(fakeResponse(validSnapshot()));
+  const samples = await controller.assertClean({ minSamples: 1 });
+  assert.equal(samples.length, 1);
+
+  controller.handleResponse(fakeResponse(validSnapshot({ done: 0 })));
+  await assert.rejects(
+    () => controller.assertClean({ minSamples: 1 }),
+    /done \(0\) != passed\+failed\+not_scored \(2\)/,
+  );
+});
+
+test('rejects livekit_token, listen_url, JWTs, capability URLs, and sentinels', () => {
+  const sentinel = 'wss://monitor.vapi.example/listen/e2e-sentinel-42';
+  assert.doesNotThrow(() =>
+    validateNoListenUrlLeaked(
+      { events: [{ id: '1', payload: { text: 'hello' } }] },
+      'clean',
+      [sentinel],
+    ),
+  );
+  assert.throws(
+    () => validateNoListenUrlLeaked({ payload: { listen_url: 'https://example.com' } }, 'listen-key'),
+    /forbidden capability key/,
+  );
+  assert.throws(
+    () => validateNoListenUrlLeaked({ payload: { livekit_token: 'abc' } }, 'livekit-key'),
+    /forbidden capability key/,
+  );
+  assert.throws(
+    () =>
+      validateNoListenUrlLeaked(
+        {
+          payload: {
+            nested: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature1234',
+          },
+        },
+        'jwt',
+      ),
+    /leaked JWT/,
+  );
+  assert.throws(
+    () => validateNoListenUrlLeaked({ payload: { url: sentinel } }, 'sentinel', [sentinel]),
+    /leaked capability WebSocket URL|leaked forbidden sentinel/,
+  );
+});

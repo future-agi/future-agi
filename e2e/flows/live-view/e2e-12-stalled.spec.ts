@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { test, expect } from '../../lib/fixtures';
 import { flowAnnotation } from '../../lib/flow-meta';
 import {
+  assertSnapshotInvariants,
   attachSnapshotSampleMonitor,
   captureUiReviewScreenshot,
   configureLiveViewViewport,
@@ -22,6 +23,7 @@ import {
   seedLiveViewEnvironment,
   submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
+  type LiveRunSnapshot,
   type RunSubmitConfirmed,
 } from './helpers';
 import {
@@ -67,12 +69,12 @@ test(
     let testExecutionId: string = randomUUID();
 
     if (mode === LiveViewExecutionMode.STACK) {
-      // Speed 1.5 turns the 30s silence delay in stalled_guest.yaml into 20s, crossing the 15s client threshold before the heartbeat clears it.
       const seeded = seedLiveViewEnvironment({
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.STALLED_GUEST,
         speed: 1.5,
+        preTerminalDelaySeconds: 10,
       });
       environmentId = seeded.environmentId;
       const created = await submitEnvironmentRun(actor.api, seeded);
@@ -82,19 +84,37 @@ test(
       const monitor = attachSnapshotSampleMonitor(page, testExecutionId);
       try {
         await page.goto(runDetailPageUrl(environmentId, runTestId, testExecutionId));
+        await expect(page.getByText(LIVE_VIEW_COPY.chipRunning).first()).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
         await expect(page.getByText(LIVE_VIEW_COPY.stalledLine)).toBeVisible({ timeout: 45_000 });
         await captureUiReviewScreenshot(page, testInfo, 'stalled-no-heartbeat');
 
-        await pollLiveSnapshot(
+        await expect(page.getByText(LIVE_VIEW_COPY.stalledLine)).toHaveCount(0, {
+          timeout: 45_000,
+        });
+        await expect(page.getByText(LIVE_VIEW_COPY.chipRunning).first()).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        const recoveredSnapshot = await actor.api.get<LiveRunSnapshot>(
+          LIVE_VIEW_PATHS.liveSnapshot(testExecutionId),
+        );
+        assertSnapshotInvariants(recoveredSnapshot, 'stalled-recovered-running');
+        expect(recoveredSnapshot.run.status).toBe(LiveRunStatus.RUNNING);
+        await captureUiReviewScreenshot(page, testInfo, 'stalled-recovered-running');
+
+        const terminalSnapshot = await pollLiveSnapshot(
           actor.api,
           testExecutionId,
           (snapshot) => snapshot.run.status === LiveRunStatus.COMPLETED,
+          60_000,
         );
-        await expect(page.getByText(LIVE_VIEW_COPY.stalledLine)).toHaveCount(0);
+        assertSnapshotInvariants(terminalSnapshot, 'stalled-terminal');
         await expect(page.getByText(LIVE_VIEW_COPY.chipCompleted).first()).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
         await captureUiReviewScreenshot(page, testInfo, 'stalled-resumed-completed');
+        await monitor.assertClean({ minSamples: 3 });
       } finally {
         monitor.dispose();
       }
@@ -188,6 +208,7 @@ test(
     controller.advanceSnapshot();
     await expect(page.getByText(LIVE_VIEW_COPY.stalledLine)).toHaveCount(0);
     await captureUiReviewScreenshot(page, testInfo, 'stalled-cleared');
+    await monitor.assertClean({ minSamples: 1 });
     monitor.dispose();
   },
 );

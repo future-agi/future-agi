@@ -70,9 +70,10 @@ test(
       const firstEnv = seedLiveViewEnvironment({
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
-        script: FakeGuestScript.VOICE_VAPI_HAPPY,
+        script: FakeGuestScript.CHAT_CODE_AGENT_HAPPY,
         scenarioCount: 4,
-        speed: 2,
+        speed: 1,
+        preTerminalDelaySeconds: 18,
         name: 'Run Group Billing Env A',
       });
       const secondEnv = seedLiveViewEnvironment({
@@ -80,61 +81,128 @@ test(
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.CHAT_CODE_AGENT_HAPPY,
         scenarioCount: 4,
-        speed: 2,
+        speed: 1,
+        preTerminalDelaySeconds: 18,
         name: 'Run Group Billing Env B',
         agentDefinitionId: firstEnv.agentDefinitionId,
       });
+      const blockedEnv = seedLiveViewEnvironment({
+        organizationId: actor.organizationId,
+        workspaceId: actor.workspaceId,
+        script: FakeGuestScript.CHAT_CODE_AGENT_HAPPY,
+        scenarioCount: 4,
+        name: 'Run Group Blocked Env C',
+        agentDefinitionId: firstEnv.agentDefinitionId,
+        unproved: true,
+      });
 
-      // Verify the Run in more environments picker opens and requires selecting at least one additional environment.
       await page.goto(environmentPageUrl(firstEnv.environmentId));
-      await page.getByRole('button', { name: LIVE_VIEW_COPY.runSimulation }).click({ timeout: UI_READY_TIMEOUT_MS });
+      await page.getByRole('button', { name: LIVE_VIEW_COPY.runSimulation }).click({
+        timeout: UI_READY_TIMEOUT_MS,
+      });
       await page.getByRole('menuitem', { name: LIVE_VIEW_COPY.runInMoreEnvironments }).click({
         timeout: UI_READY_TIMEOUT_MS,
       });
-      await expect(page.getByText(LIVE_VIEW_COPY.pickAtLeastOne)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+
+      const pickerDialog = page.getByRole('dialog');
+      await expect(pickerDialog).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+      await expect(pickerDialog.getByText(LIVE_VIEW_COPY.pickAtLeastOne)).toBeVisible({
+        timeout: UI_READY_TIMEOUT_MS,
+      });
       await captureUiReviewScreenshot(page, testInfo, 'run-group-picker-zero-selected');
 
-      const createdGroup = await actor.api.request<RunGroupCreateResponse>('post', LIVE_VIEW_PATHS.runGroups, {
-        headers: { 'Idempotency-Key': `e2e-group-${randomUUID()}` },
-        data: {
-          environment_ids: [firstEnv.environmentId, secondEnv.environmentId],
-          trials: 1,
-        },
+      // Select BOTH the healthy second environment AND the blocked third environment through the real picker UI.
+      await pickerDialog.getByText(secondEnv.environmentName, { exact: false }).first().click({
+        timeout: UI_READY_TIMEOUT_MS,
       });
-      expect(createdGroup.status).toBe(202);
-      expect(createdGroup.body.runs).toHaveLength(2);
+      await pickerDialog.getByText(blockedEnv.environmentName, { exact: false }).first().click({
+        timeout: UI_READY_TIMEOUT_MS,
+      });
+      await expect(pickerDialog.getByTestId('run-group-selection-summary')).toBeVisible({
+        timeout: UI_READY_TIMEOUT_MS,
+      });
+
+      const groupPostPromise = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === LIVE_VIEW_PATHS.runGroups &&
+          response.request().method() === 'POST',
+        { timeout: UI_READY_TIMEOUT_MS },
+      );
+      await pickerDialog
+        .getByRole('button', { name: /^Run in 3$/i })
+        .click({ timeout: UI_READY_TIMEOUT_MS });
+      const groupPostResponse = await groupPostPromise;
+      expect(groupPostResponse.status()).toBe(202);
+      const createdGroup = (await groupPostResponse.json()) as RunGroupCreateResponse;
+      expect(createdGroup.runs).toHaveLength(3);
+
+      const healthyMembers = createdGroup.runs.filter(
+        (member) =>
+          member.status === RunGroupMemberStatus.QUEUED &&
+          member.run_test_id !== null &&
+          member.test_execution_id !== null,
+      );
+      const failedMembers = createdGroup.runs.filter(
+        (member) => member.status === RunGroupMemberStatus.FAILED,
+      );
+      expect(healthyMembers).toHaveLength(2);
+      expect(failedMembers).toHaveLength(1);
+      expect(failedMembers[0].environment_id).toBe(blockedEnv.environmentId);
 
       const groupDetail = await actor.api.get<RunGroupDetailResponse>(
-        LIVE_VIEW_PATHS.runGroupDetail(createdGroup.body.group_id),
+        LIVE_VIEW_PATHS.runGroupDetail(createdGroup.group_id),
       );
-      expect(groupDetail.member_count).toBe(2);
+      expect(groupDetail.member_count).toBe(3);
       for (const member of groupDetail.members) {
         if (member.counts) {
           assertLiveCountsInvariant(member.counts, `group-member-${member.position}`);
         }
       }
 
-      const healthyMembers = createdGroup.body.runs.filter(
-        (member) =>
-          member.status === RunGroupMemberStatus.QUEUED &&
-          member.run_test_id !== null &&
-          member.test_execution_id !== null,
-      );
-      expect(healthyMembers.length).toBeGreaterThanOrEqual(1);
-      for (const member of healthyMembers) {
-        const memberUrl = runDetailPageUrl(
-          member.environment_id,
-          member.run_test_id as string,
-          member.test_execution_id as string,
+      const firstMemberExecId = healthyMembers[0].test_execution_id as string;
+      const secondMemberExecId = healthyMembers[1].test_execution_id as string;
+      const monitorFirst = attachSnapshotSampleMonitor(page, firstMemberExecId);
+      const monitorSecond = attachSnapshotSampleMonitor(page, secondMemberExecId);
+      try {
+        // Dialog navigates directly to the first started run; verify group bar + partial failure alert on member 1.
+        const firstMemberUrl = runDetailPageUrl(
+          healthyMembers[0].environment_id,
+          healthyMembers[0].run_test_id as string,
+          firstMemberExecId,
         );
-        await page.goto(memberUrl);
-        await expect(page.getByRole('region', { name: LIVE_VIEW_COPY.runGroupRegion })).toBeVisible({
+        await expect(page).toHaveURL(new RegExp(firstMemberUrl), { timeout: UI_READY_TIMEOUT_MS });
+        const groupBar1 = page.getByRole('region', { name: LIVE_VIEW_COPY.runGroupRegion });
+        await expect(groupBar1).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(groupBar1).toContainText(LIVE_VIEW_COPY.runGroupBarTitle(3));
+        await expect(groupBar1).toContainText(/1 failed to start/i);
+        await expect(groupBar1).toContainText(firstEnv.environmentName);
+        await expect(groupBar1).toContainText(secondEnv.environmentName);
+        await expect(groupBar1).toContainText(blockedEnv.environmentName);
+        await expect(groupBar1.getByRole('alert')).toContainText(blockedEnv.environmentName);
+        await captureUiReviewScreenshot(page, testInfo, 'run-group-member-1');
+
+        // Switch to healthy member 2 directly through the group bar link and verify group bar on member 2.
+        const secondMemberUrl = runDetailPageUrl(
+          healthyMembers[1].environment_id,
+          healthyMembers[1].run_test_id as string,
+          secondMemberExecId,
+        );
+        await groupBar1.getByRole('link', { name: new RegExp(secondEnv.environmentName) }).click({
           timeout: UI_READY_TIMEOUT_MS,
         });
-        await expect(page.getByText(LIVE_VIEW_COPY.runGroupBarTitle(2))).toBeVisible({
-          timeout: UI_READY_TIMEOUT_MS,
-        });
-        await captureUiReviewScreenshot(page, testInfo, `run-group-member-${member.environment_id.slice(0, 8)}`);
+        await expect(page).toHaveURL(new RegExp(secondMemberUrl), { timeout: UI_READY_TIMEOUT_MS });
+        const groupBar2 = page.getByRole('region', { name: LIVE_VIEW_COPY.runGroupRegion });
+        await expect(groupBar2).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(groupBar2).toContainText(LIVE_VIEW_COPY.runGroupBarTitle(3));
+        await expect(groupBar2).toContainText(firstEnv.environmentName);
+        await expect(groupBar2).toContainText(secondEnv.environmentName);
+        await expect(groupBar2).toContainText(/Failed to start/i);
+        await captureUiReviewScreenshot(page, testInfo, 'run-group-member-2');
+        await monitorFirst.assertClean({ minSamples: 1 });
+        await monitorSecond.assertClean({ minSamples: 1 });
+      } finally {
+        monitorFirst.dispose();
+        monitorSecond.dispose();
       }
       return;
     }
@@ -267,6 +335,8 @@ test(
     });
 
     expect(controller.counters.snapshotGets).toBeGreaterThanOrEqual(1);
+    await monitorFirst.assertClean({ minSamples: 1 });
+    await monitorSecond.assertClean({ minSamples: 1 });
     monitorFirst.dispose();
     monitorSecond.dispose();
   },

@@ -102,6 +102,7 @@ test(
         });
         await expect(page.getByText(LIVE_VIEW_COPY.chipStopped, { exact: true })).toHaveCount(0);
         await captureUiReviewScreenshot(page, testInfo, 'voice-stop-unconfirmed');
+        await monitor.assertClean({ minSamples: 1 });
       } finally {
         monitor.dispose();
       }
@@ -186,6 +187,7 @@ test(
     await expect(page.getByText(LIVE_VIEW_COPY.stopNotConfirmedLine)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
     await expect(page.getByText(LIVE_VIEW_COPY.chipStopped, { exact: true })).toHaveCount(0);
     await captureUiReviewScreenshot(page, testInfo, 'voice-stop-unconfirmed');
+    await monitor.assertClean({ minSamples: 1 });
     monitor.dispose();
   },
 );

@@ -2,8 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { test, expect } from '../../lib/fixtures';
 import { flowAnnotation } from '../../lib/flow-meta';
 import {
+  assertSnapshotInvariants,
+  attachSnapshotSampleMonitor,
   captureUiReviewScreenshot,
   configureLiveViewViewport,
+  countEnvironmentRuns,
   environmentPageUrl,
   FakeGuestScript,
   installLiveViewRoutes,
@@ -20,6 +23,7 @@ import {
   seedLiveViewEnvironment,
   submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
+  type LiveRunSnapshot,
 } from './helpers';
 import {
   makeCallsV3FromSnapshot,
@@ -64,66 +68,78 @@ test(
       const seeded = seedLiveViewEnvironment({
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
-        script: FakeGuestScript.VOICE_VAPI_HAPPY,
+        script: FakeGuestScript.CHAT_CODE_AGENT_HAPPY,
         scenarioCount: 4,
         speed: 4,
+        preTerminalDelaySeconds: 10,
+        dispatchFaults: ['refuse', 'timeout'],
       });
       const realEnvId = seeded.environmentId;
       const submittedKeys: string[] = [];
-      let submitPhase: 'not_created' | 'unconfirmed' = 'not_created';
-      let realCreatedRunTestId = '';
-      let realCreatedExecId = '';
+      let firstSubmitStatus = 0;
+      let secondSubmitStatus = 0;
       let byKeyLookups = 0;
+      let locatedExecutionId = '';
+      let monitor: ReturnType<typeof attachSnapshotSampleMonitor> | null = null;
 
-      await page.route(new RegExp(`/simulate/api/harness-environments/${realEnvId}/run/$`), async (route) => {
-        if (route.request().method() !== 'POST') return route.continue();
-        const idempotencyKey = route.request().headers()['idempotency-key'] ?? `e2e-11-${randomUUID()}`;
-        submittedKeys.push(idempotencyKey);
-        if (submitPhase === 'not_created') {
-          return route.fulfill({
-            status: 503,
-            json: {
-              code: RunSubmitOutcomeCode.RUN_NOT_CREATED,
-              detail: 'No run created: the scheduler was unavailable before your run started. Nothing was charged.',
-            },
-          });
+      page.on('response', async (response) => {
+        const pathname = new URL(response.url()).pathname;
+        if (pathname === LIVE_VIEW_PATHS.run(realEnvId) && response.request().method() === 'POST') {
+          const idem = response.request().headers()['idempotency-key'] ?? '';
+          if (idem) submittedKeys.push(idem);
+          if (firstSubmitStatus === 0) {
+            firstSubmitStatus = response.status();
+          } else {
+            secondSubmitStatus = response.status();
+          }
         }
-        // Commit the run on the real backend under the browser's idempotency key so Find submitted run resolves it for real.
-        const created = await submitEnvironmentRun(actor.api, seeded, { idempotencyKey });
-        realCreatedRunTestId = created.run_test_id;
-        realCreatedExecId = created.test_execution_id;
-        return route.fulfill({
-          status: 202,
-          json: {
-            code: RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED,
-            idempotency_key: idempotencyKey,
-          },
-        });
-      });
-
-      page.on('response', (response) => {
-        if (new URL(response.url()).pathname === LIVE_VIEW_PATHS.runByIdempotencyKey(realEnvId)) {
+        if (pathname === LIVE_VIEW_PATHS.runByIdempotencyKey(realEnvId) && response.status() === 200) {
           byKeyLookups += 1;
+          try {
+            const body = (await response.json()) as { test_execution_id?: string };
+            if (body.test_execution_id) {
+              locatedExecutionId = body.test_execution_id;
+              if (!monitor) {
+                monitor = attachSnapshotSampleMonitor(page, locatedExecutionId);
+              }
+            }
+          } catch {
+            // ignore teardown
+          }
         }
       });
 
       await page.goto(environmentPageUrl(realEnvId));
-      await page.getByRole('button', { name: LIVE_VIEW_COPY.runSimulation }).click({ timeout: UI_READY_TIMEOUT_MS });
-      await page.getByRole('menuitem', { name: LIVE_VIEW_COPY.runHere }).click({ timeout: UI_READY_TIMEOUT_MS });
+      await page.getByRole('button', { name: LIVE_VIEW_COPY.runSimulation }).click({
+        timeout: UI_READY_TIMEOUT_MS,
+      });
+      await page.getByRole('menuitem', { name: LIVE_VIEW_COPY.runHere }).click({
+        timeout: UI_READY_TIMEOUT_MS,
+      });
       await page.getByRole('button', { name: LIVE_VIEW_COPY.runScenariosButton(4) }).click({
         timeout: UI_READY_TIMEOUT_MS,
       });
 
-      await expect(page.getByText(LIVE_VIEW_COPY.noRunCreated)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
-      await expect(page.getByText(LIVE_VIEW_COPY.nothingWasCharged)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+      await expect.poll(() => firstSubmitStatus, { timeout: UI_READY_TIMEOUT_MS }).toBe(503);
+      await expect(page.getByText(LIVE_VIEW_COPY.noRunCreated)).toBeVisible({
+        timeout: UI_READY_TIMEOUT_MS,
+      });
+      await expect(page.getByText(LIVE_VIEW_COPY.nothingWasCharged)).toBeVisible({
+        timeout: UI_READY_TIMEOUT_MS,
+      });
       await expect(page.getByRole('button', { name: LIVE_VIEW_COPY.tryAgain })).toBeVisible({
         timeout: UI_READY_TIMEOUT_MS,
       });
+      const countsAfterRefusal = countEnvironmentRuns(realEnvId);
+      expect(countsAfterRefusal.jobs).toBe(0);
+      expect(countsAfterRefusal.executions).toBe(0);
+      expect(countsAfterRefusal.attempts).toBe(0);
+      expect(countsAfterRefusal.receipts).toBe(0);
+      expect(countsAfterRefusal.calls).toBe(0);
       await captureUiReviewScreenshot(page, testInfo, 'submit-503-run-not-created');
 
-      submitPhase = 'unconfirmed';
       await page.getByRole('button', { name: LIVE_VIEW_COPY.tryAgain }).click();
-
+      await expect.poll(() => secondSubmitStatus, { timeout: UI_READY_TIMEOUT_MS }).toBe(202);
       await expect(page.getByText(LIVE_VIEW_COPY.couldntConfirmStarted)).toBeVisible({
         timeout: UI_READY_TIMEOUT_MS,
       });
@@ -136,13 +152,41 @@ test(
       await captureUiReviewScreenshot(page, testInfo, 'submit-202-unconfirmed');
 
       await findButton.click();
-      await expect(page).toHaveURL(
-        new RegExp(runDetailPageUrl(realEnvId, realCreatedRunTestId, realCreatedExecId)),
-        { timeout: UI_READY_TIMEOUT_MS },
-      );
-      expect(submittedKeys.length).toBeGreaterThanOrEqual(2);
-      expect(byKeyLookups).toBeGreaterThanOrEqual(1);
-      await captureUiReviewScreenshot(page, testInfo, 'submit-located-run-opened');
+      await expect.poll(() => byKeyLookups, { timeout: UI_READY_TIMEOUT_MS }).toBeGreaterThanOrEqual(1);
+      await expect.poll(() => locatedExecutionId, { timeout: UI_READY_TIMEOUT_MS }).not.toBe('');
+
+      const countsAfterCommit = countEnvironmentRuns(realEnvId);
+      expect(countsAfterCommit.jobs).toBe(1);
+      expect(countsAfterCommit.executions).toBe(1);
+
+      const activeMonitor = monitor ?? attachSnapshotSampleMonitor(page, locatedExecutionId);
+      try {
+        await expect(page).toHaveURL(new RegExp(`/runs/[^/]+/${locatedExecutionId}`), {
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(
+          page
+            .getByTestId('live-run-header')
+            .or(page.getByText(LIVE_VIEW_COPY.chipCompleted).first()),
+        ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        const locatedSnapshot = await actor.api.get<LiveRunSnapshot>(
+          LIVE_VIEW_PATHS.liveSnapshot(locatedExecutionId),
+        );
+        assertSnapshotInvariants(locatedSnapshot, 'submit-located-run');
+        expect(submittedKeys.length).toBeGreaterThanOrEqual(2);
+        await captureUiReviewScreenshot(page, testInfo, 'submit-located-run-opened');
+        if (activeMonitor.samples.length === 0) {
+          await page.reload();
+          await expect(
+            page
+              .getByTestId('live-run-header')
+              .or(page.getByText(LIVE_VIEW_COPY.chipCompleted).first()),
+          ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        }
+        await activeMonitor.assertClean({ minSamples: 1 });
+      } finally {
+        activeMonitor.dispose();
+      }
       return;
     }
 

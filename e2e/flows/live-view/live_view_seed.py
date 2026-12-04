@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import uuid
+from pathlib import Path
 from typing import Any
 
 
@@ -90,10 +91,9 @@ def _authoring_files(
         },
     }
     for document in documents:
-        files[f"scenarios/{document['name']}/scenario.json"] = document
-        files[f"scenarios/{document['name']}/ready.py"] = (
-            "def ready(world):\n    return True\n"
-        )
+        folder = document["name"]
+        files[f"scenarios/{folder}/scenario.json"] = document
+        files[f"scenarios/{folder}/ready.py"] = "def ready(world):\n    return True\n"
     return {
         path: (value if isinstance(value, str) else json.dumps(value)).encode()
         for path, value in files.items()
@@ -167,11 +167,21 @@ def _seed_script_environment(options: dict[str, Any]) -> dict[str, Any]:
     create_run = bool(options.get("create_run", False))
     pre_replay = bool(options.get("pre_replay", False))
     epoch_issue_id = options.get("epoch_issue_id")
+    epoch_review_issue_id = options.get("epoch_review_issue_id")
+    unproved = bool(options.get("unproved", False))
+    pre_terminal_delay_s = float(options.get("pre_terminal_delay_s") or 0.0)
+    post_cancel_delay_s = float(options.get("post_cancel_delay_s") or 0.0)
+    listen_url_sentinel = options.get("listen_url_sentinel")
+    dispatch_faults = list(options.get("dispatch_faults") or [])
 
-    source_kind = str(script.source_kind)
-    connector = str(script.agent_connector)
-    provider_name = str(script.provider_name) if script.provider_name else None
-    modality = str(script.modality)
+    source_kind = str(options.get("source_kind_override") or script.source_kind)
+    connector = str(options.get("connector_override") or script.agent_connector)
+    provider_name = (
+        str(options["provider_override"])
+        if options.get("provider_override")
+        else (str(script.provider_name) if script.provider_name else None)
+    )
+    modality = str(options.get("modality_override") or script.modality)
 
     if source_kind == "github":
         source_payload: dict[str, Any] = {
@@ -195,9 +205,10 @@ def _seed_script_environment(options: dict[str, Any]) -> dict[str, Any]:
     agent_config: dict[str, Any] = {}
     if connector == "vapi":
         agent_config["assistant_id"] = f"asst-fake-vapi-{suffix}"
-    elif source_kind == "github":
+    elif source_kind == "github" and blocker_code != "runtime_native_command_missing":
         agent_config["start_command"] = "python -m billing_agent.server"
-        agent_config["session_id"] = "session_id"
+        if blocker_code != "continuity_session_id_missing":
+            agent_config["session_id"] = "session_id"
 
     tools = ("lookup_order", "issue_refund")
     documents: list[dict[str, Any]] = []
@@ -221,6 +232,14 @@ def _seed_script_environment(options: dict[str, Any]) -> dict[str, Any]:
         "fake_guest_speed": speed,
         "must_pass_scenario_keys": [doc["scenario_key"] for doc in documents[:2]],
     }
+    if pre_terminal_delay_s > 0:
+        metadata["fake_guest_pre_terminal_delay_s"] = pre_terminal_delay_s
+    if post_cancel_delay_s > 0:
+        metadata["fake_guest_post_cancel_delay_s"] = post_cancel_delay_s
+    if isinstance(listen_url_sentinel, str) and listen_url_sentinel.strip():
+        metadata["fake_guest_listen_url"] = listen_url_sentinel.strip()
+    if dispatch_faults:
+        metadata["fake_guest_dispatch_faults"] = [str(f) for f in dispatch_faults]
     if multi_agent:
         metadata["multi_agent"] = True
         metadata["workers"] = [
@@ -370,17 +389,30 @@ def _seed_script_environment(options: dict[str, Any]) -> dict[str, Any]:
     )
     backfill_environment(environment.id)
     environment.refresh_from_db()
-    _prove_all(environment, documents)
+    if not unproved:
+        _prove_all(environment, documents)
 
     if blocker_code:
+        blocker_message = (
+            "No start command found for this repository agent."
+            if blocker_code == "runtime_native_command_missing"
+            else "Session ID field is required to keep multi-turn continuity."
+        )
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
             agent_version_id=environment.agent_version_id
         ).update(
             preflight_status="failed",
             preflight_report={
-                "status": "failed",
-                "code": blocker_code,
-                "message": "No start command found for this repository agent.",
+                "error": blocker_code,
+                "checks": [
+                    {
+                        "id": "packaging",
+                        "label": "Packaging",
+                        "status": "failed",
+                        "code": blocker_code,
+                        "message": blocker_message,
+                    }
+                ],
             },
         )
 
@@ -393,6 +425,126 @@ def _seed_script_environment(options: dict[str, Any]) -> dict[str, Any]:
         "suiteVersionId": str(environment.suite_version_id),
         "scenarioKeys": [doc["scenario_key"] for doc in documents],
     }
+
+    if epoch_review_issue_id:
+        from model_hub.models.ai_model import AIModel
+        from simulate.models import (
+            AgentFixIssueJob,
+            EvidenceImport,
+            EvidenceImportCase,
+        )
+        from simulate.services.evidence_drafts import scenario_key_for
+        from tracer.models.project import Project
+        from tracer.models.trace_error_analysis import TraceErrorGroup
+
+        project = Project.objects.create(
+            name=f"e2e-epoch-project-{suffix}",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+        )
+        definition.production_project = project
+        definition.save(update_fields=["production_project", "updated_at"])
+
+        issue_title = f"Duplicate refund on retry ({epoch_review_issue_id})"
+        source_issue = TraceErrorGroup.objects.create(
+            project=project,
+            cluster_id=str(epoch_review_issue_id),
+            error_type="investigation_finding",
+            title=issue_title,
+            target_type="error_feed",
+        )
+        from simulate.pydantic_schemas.evidence_import import (
+            StoredRedaction,
+            StoredTranscript,
+            StoredTurn,
+        )
+
+        evidence_import = EvidenceImport.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            environment=environment,
+            project=None,
+            source_kind=EvidenceImport.SourceKind.TRANSCRIPT,
+            source_issue=source_issue,
+            redaction=StoredRedaction(method="basic", reason="", total=0).model_dump(
+                mode="json"
+            ),
+        )
+        drafted_case_ids: list[str] = []
+        drafted_docs: list[dict[str, Any]] = []
+        for idx in range(4):
+            stored = StoredTranscript(
+                name=f"Issue {epoch_review_issue_id} trace {idx + 1}",
+                turns=[
+                    StoredTurn(
+                        role="user",
+                        text="I was charged twice on my refund retry.",
+                        truncated=False,
+                    ),
+                    StoredTurn(
+                        role="agent",
+                        text="I issued another refund on that order.",
+                        truncated=False,
+                    ),
+                ],
+                turns_truncated=False,
+                turns_omitted=0,
+                left_out=0,
+            ).model_dump(mode="json")
+            case = EvidenceImportCase.objects.create(
+                evidence_import=evidence_import,
+                position=idx,
+                source_id=f"transcript-epoch-{suffix}-{idx + 1}",
+                source_ref=f"Transcript {idx + 1}",
+                shows=EvidenceImportCase.Shows.FAILURE,
+                status=EvidenceImportCase.Status.PENDING,
+                transcript=stored,
+            )
+            key = scenario_key_for(case)
+            drafted_doc = {
+                "name": key,
+                "scenario_key": key,
+                "persona": {"name": f"Affected customer {idx + 1}"},
+                "instruction": f"Reproduce {epoch_review_issue_id} failure #{idx + 1}",
+                "solution": [{"tool": tools[0], "arguments": {}}],
+                "sub_goals": ["policy_held"],
+                "max_turns": 8,
+            }
+            drafted_docs.append(drafted_doc)
+            proposal_bytes = archives.pack_archive(
+                {
+                    f"scenarios/{key}/scenario.json": json.dumps(
+                        drafted_doc, indent=2
+                    ).encode(),
+                    f"scenarios/{key}/ready.py": b"def ready(world):\n    return True\n",
+                }
+            )
+            proposal_key = archives.suite_key(
+                organization.id, environment.id, proposal_bytes
+            )
+            archives.put_archive(proposal_key, proposal_bytes)
+            EvidenceImportCase.objects.filter(id=case.id).update(
+                status=EvidenceImportCase.Status.DRAFTED,
+                scenario_key=key,
+                scenario_name=drafted_doc["name"],
+                proposal_object_key=proposal_key,
+                environment_hash=environment.environment_version.hash,
+            )
+            drafted_case_ids.append(str(case.id))
+
+        issue_job = AgentFixIssueJob.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            environment=environment,
+            evidence_import=evidence_import,
+        )
+        response["projectId"] = str(project.id)
+        response["clusterId"] = str(epoch_review_issue_id)
+        response["issueTitle"] = issue_title
+        response["issueJobId"] = str(issue_job.id)
+        response["draftedCaseIds"] = drafted_case_ids
 
     if create_run or pre_replay or epoch_issue_id:
         fix_run = None
@@ -494,6 +646,9 @@ def _replay_job(options: dict[str, Any]) -> dict[str, Any]:
         cancel_wait_timeout_s=float(options.get("cancel_timeout_s", 60.0)),
         poll_db_cancel=True,
         resume_launched=True,
+        pre_terminal_delay_s=float(options.get("pre_terminal_delay_s") or 0.0),
+        post_cancel_delay_s=float(options.get("post_cancel_delay_s") or 0.0),
+        listen_url_override=options.get("listen_url_override") or None,
     )
     return {
         "jobId": str(options["job_id"]),
@@ -519,6 +674,349 @@ def _update_job_script(options: dict[str, Any]) -> dict[str, Any]:
     return {"jobId": str(job.id), "script": metadata["fake_guest_script"]}
 
 
+def _set_org_live_view_disabled(options: dict[str, Any]) -> dict[str, Any]:
+    from django.core.cache import cache
+
+    org_id = str(options["organization_id"])
+    disabled = bool(options.get("disabled", True))
+    cache_key = f"e2e:live_view_disabled_org:{org_id}"
+    if disabled:
+        cache.set(cache_key, True, timeout=3600)
+    else:
+        cache.delete(cache_key)
+    return {"organizationId": org_id, "disabled": disabled}
+
+
+def _count_env_runs(options: dict[str, Any]) -> dict[str, Any]:
+    from simulate.models import (
+        CallExecution,
+        HostedHarnessAttempt,
+        HostedHarnessExecution,
+        HostedHarnessJob,
+        TestExecution,
+    )
+
+    env_id = str(options["environment_id"])
+    jobs = HostedHarnessJob.no_workspace_objects.filter(environment_id=env_id)
+    job_ids = list(jobs.values_list("id", flat=True))
+    exec_ids = list(
+        jobs.filter(test_execution_id__isnull=False).values_list(
+            "test_execution_id", flat=True
+        )
+    )
+    return {
+        "environmentId": env_id,
+        "jobs": len(job_ids),
+        "executions": TestExecution.no_workspace_objects.filter(
+            id__in=exec_ids
+        ).count(),
+        "attempts": HostedHarnessAttempt.objects.filter(job_id__in=job_ids).count(),
+        "receipts": HostedHarnessExecution.objects.filter(job_id__in=job_ids).count(),
+        "calls": CallExecution.no_workspace_objects.filter(
+            test_execution_id__in=exec_ids
+        ).count(),
+    }
+
+
+def _settle_blocker_preflight(options: dict[str, Any]) -> dict[str, Any]:
+    from simulate.models import (
+        HarnessAgentVersionRuntime,
+        HostedHarnessJob,
+    )
+
+    env_id = str(options["environment_id"])
+    next_status = str(options["preflight_status"])
+    next_blocker_code = options.get("next_blocker_code")
+    environment = HostedHarnessJob.no_workspace_objects.select_related("run_test").get(
+        id=env_id
+    )
+    definition_id = environment.run_test.agent_definition_id
+    latest_runtime = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition_id=definition_id,
+            deleted=False,
+        )
+        .order_by("-created_at")
+        .first()
+    )
+    if latest_runtime is None:
+        raise RuntimeError(f"No runtime found for environment {env_id}")
+    if next_status == "passed":
+        report = {
+            "checks": [
+                {
+                    "id": "packaging",
+                    "label": "Packaging",
+                    "status": "passed",
+                }
+            ]
+        }
+    else:
+        blocker_code = str(next_blocker_code or "continuity_session_id_missing")
+        report = {
+            "error": blocker_code,
+            "checks": [
+                {
+                    "id": "packaging",
+                    "label": "Packaging",
+                    "status": "failed",
+                    "code": blocker_code,
+                    "message": "Session ID field is required to keep multi-turn continuity.",
+                }
+            ],
+        }
+    latest_runtime.preflight_status = next_status
+    latest_runtime.preflight_report = report
+    latest_runtime.save(
+        update_fields=["preflight_status", "preflight_report", "updated_at"]
+    )
+    if environment.agent_version_id != latest_runtime.agent_version_id:
+        environment.agent_version_id = latest_runtime.agent_version_id
+        environment.save(update_fields=["agent_version", "updated_at"])
+    if next_status == "passed":
+        from simulate.models import HarnessAssembledBundle
+        from simulate.services.harness_versioning.assembly import bundle_key
+
+        # Complete any open validation jobs so readiness transitions out of "validating".
+        HostedHarnessJob.no_workspace_objects.filter(
+            environment_id=environment.id,
+            state__in=[
+                HostedHarnessJob.State.RECEIVED,
+                HostedHarnessJob.State.QUEUED,
+                HostedHarnessJob.State.ADMITTED,
+                HostedHarnessJob.State.PROVISIONING,
+                HostedHarnessJob.State.RUNNING,
+            ],
+        ).update(state=HostedHarnessJob.State.COMPLETED, current_stage="completed")
+
+        # Mark or create a READY HarnessAssembledBundle for the promoted agent version.
+        template_bundle = (
+            HarnessAssembledBundle.no_workspace_objects.filter(
+                job_id=environment.id,
+                state=HarnessAssembledBundle.State.READY,
+                object_key__isnull=False,
+            )
+            .exclude(object_key="")
+            .order_by("-created_at")
+            .first()
+        )
+        assembly_key = bundle_key(
+            latest_runtime,
+            environment.environment_version,
+            environment.suite_version,
+        )
+        fallback_obj_key = (
+            template_bundle.object_key
+            if template_bundle is not None
+            else str(
+                ((environment.payload or {}).get("metadata") or {}).get(
+                    "authoring_object_key"
+                )
+                or "e2e/bundle.tar.gz"
+            )
+        )
+        fallback_digest = (
+            template_bundle.bundle_digest
+            if template_bundle is not None
+            else f"sha256:{'a' * 64}"
+        )
+        HarnessAssembledBundle.no_workspace_objects.update_or_create(
+            job_id=environment.id,
+            assembly_key=assembly_key,
+            defaults={
+                "organization_id": environment.organization_id,
+                "agent_version_id": latest_runtime.agent_version_id,
+                "environment_version_id": environment.environment_version_id,
+                "suite_version_id": environment.suite_version_id,
+                "state": HarnessAssembledBundle.State.READY,
+                "bundle_digest": fallback_digest,
+                "object_key": fallback_obj_key,
+                "sha256": template_bundle.sha256 if template_bundle else "a" * 64,
+                "size": template_bundle.size if template_bundle else 1024,
+                "certificate": (
+                    template_bundle.certificate
+                    if template_bundle and template_bundle.certificate
+                    else {"status": "certified"}
+                ),
+                "error": None,
+            },
+        )
+    return {
+        "environmentId": env_id,
+        "agentVersionId": str(latest_runtime.agent_version_id),
+        "preflightStatus": next_status,
+    }
+
+
+def _inspect_t17_leaks(options: dict[str, Any]) -> dict[str, Any]:
+    import urllib.error
+    import urllib.request
+
+    from simulate.models import HostedHarnessEvent
+
+    execution_id = str(options["execution_id"])
+    trial_id = str(options["trial_id"])
+    sentinel = str(options["sentinel"])
+    base_url = str(options.get("base_url") or "http://127.0.0.1:8199").rstrip("/")
+    log_path = str(options.get("log_path") or "/tmp/lvq2-backend.log")
+
+    forbidden_tokens = (
+        "listen_url",
+        "livekit_token",
+        "livekit_api_key",
+        "livekit_api_secret",
+        sentinel,
+    )
+    persisted_events = list(
+        HostedHarnessEvent.no_workspace_objects.filter(
+            attempt__job__test_execution_id=execution_id
+        ).values("event_id", "event_type", "payload")
+    )
+    leaked_event_ids: list[str] = []
+    for row in persisted_events:
+        serialized = json.dumps(row["payload"], ensure_ascii=False)
+        lowered = serialized.lower()
+        if any(token.lower() in lowered for token in forbidden_tokens):
+            leaked_event_ids.append(str(row["event_id"]))
+
+    log_leaks = 0
+    log_file = Path(log_path)
+    if log_file.is_file():
+        log_text = log_file.read_text(errors="replace")
+        log_leaks = log_text.count(sentinel)
+
+    trial_url = (
+        f"{base_url}/simulate/v3/test-executions/{execution_id}/live/trials/{trial_id}/"
+    )
+
+    def _http_get(headers: dict[str, str]) -> tuple[int, str]:
+        req = urllib.request.Request(trial_url, headers=headers, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                return resp.status, resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as err:
+            return err.code, err.read().decode("utf-8", errors="replace")
+
+    def _http_json(
+        method: str,
+        path: str,
+        body: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> tuple[int, str]:
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        req_headers = {"Content-Type": "application/json", **(headers or {})}
+        req = urllib.request.Request(
+            f"{base_url}{path}", data=data, headers=req_headers, method=method
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                return resp.status, resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as err:
+            return err.code, err.read().decode("utf-8", errors="replace")
+
+    anon_status, anon_body = _http_get({})
+
+    suffix = uuid.uuid4().hex[:10]
+    outsider_email = f"e2e-t17-outsider-{suffix}@futureagi.com"
+    outsider_password = f"E2e-t17-{suffix}!"
+    signup_status, signup_body = _http_json(
+        "POST",
+        "/accounts/e2e/clean-signup/",
+        {
+            "email": outsider_email,
+            "password": outsider_password,
+            "full_name": "E2E T17 Outsider",
+        },
+    )
+    if signup_status >= 400:
+        raise RuntimeError(f"clean-signup failed ({signup_status}): {signup_body}")
+
+    token_status, token_body = _http_json(
+        "POST",
+        "/accounts/token/",
+        {"email": outsider_email, "password": outsider_password, "remember_me": True},
+    )
+    if token_status >= 400:
+        raise RuntimeError(f"token login failed ({token_status}): {token_body}")
+    access_token = str(json.loads(token_body)["access"])
+
+    info_status, info_body = _http_json(
+        "GET",
+        "/accounts/user-info/",
+        headers={"Authorization": f"Bearer {access_token}"},
+    )
+    if info_status >= 400:
+        raise RuntimeError(f"user-info failed ({info_status}): {info_body}")
+    info_json = json.loads(info_body)
+    outsider_org_id = str(info_json["organization"]["id"])
+    outsider_ws_id = str(info_json["default_workspace_id"])
+
+    cross_org_status, cross_org_body = _http_get(
+        {
+            "Authorization": f"Bearer {access_token}",
+            "X-Organization-Id": outsider_org_id,
+            "X-Workspace-Id": outsider_ws_id,
+        }
+    )
+
+    return {
+        "persistedEventsCount": len(persisted_events),
+        "leakedEventIds": leaked_event_ids,
+        "logLeaks": log_leaks,
+        "anonymousStatus": anon_status,
+        "anonymousContainsSentinel": sentinel in anon_body,
+        "crossOrgStatus": cross_org_status,
+        "crossOrgContainsSentinel": sentinel in cross_org_body,
+    }
+
+
+def _get_issue_job_baseline_run(options: dict[str, Any]) -> dict[str, Any]:
+    from simulate.models import AgentFixIssueJob
+    from simulate.selectors.live_epoch import live_epoch_url
+
+    issue_job = AgentFixIssueJob.no_workspace_objects.select_related(
+        "baseline_run__test_execution", "fix_run"
+    ).get(id=options["issue_job_id"])
+    baseline = issue_job.baseline_run
+    fix_run = issue_job.fix_run
+    test_execution = (
+        baseline.test_execution if baseline and baseline.test_execution_id else None
+    )
+    return {
+        "issueJobId": str(issue_job.id),
+        "jobId": str(baseline.id) if baseline else None,
+        "runTestId": (
+            str(test_execution.run_test_id)
+            if test_execution and test_execution.run_test_id
+            else None
+        ),
+        "testExecutionId": (
+            str(baseline.test_execution_id)
+            if baseline and baseline.test_execution_id
+            else None
+        ),
+        "fixRunId": str(fix_run.id) if fix_run else None,
+        "epochUrl": live_epoch_url(fix_run) if fix_run else None,
+    }
+
+
+def _set_job_external_tools(options: dict[str, Any]) -> dict[str, Any]:
+    from simulate.models import HostedHarnessJob
+
+    job = HostedHarnessJob.no_workspace_objects.get(id=options["job_id"])
+    tools = [str(name) for name in (options.get("tools") or []) if str(name).strip()]
+    job.capability_snapshot = {
+        "rows": [
+            {
+                "reason_code": "production_only",
+                "targets": [{"kind": "tool", "name": name} for name in tools],
+            }
+        ]
+    }
+    job.save(update_fields=["capability_snapshot", "updated_at"])
+    return {"jobId": str(job.id), "tools": tools}
+
+
 def main() -> None:
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
     import django
@@ -530,6 +1028,18 @@ def main() -> None:
         result = _update_job_script(options)
     elif action == "replay_job":
         result = _replay_job(options)
+    elif action == "set_org_live_view_disabled":
+        result = _set_org_live_view_disabled(options)
+    elif action == "count_env_runs":
+        result = _count_env_runs(options)
+    elif action == "settle_blocker_preflight":
+        result = _settle_blocker_preflight(options)
+    elif action == "inspect_t17_leaks":
+        result = _inspect_t17_leaks(options)
+    elif action == "get_issue_job_baseline_run":
+        result = _get_issue_job_baseline_run(options)
+    elif action == "set_job_external_tools":
+        result = _set_job_external_tools(options)
     else:
         result = _seed_script_environment(options)
     sys.stdout.write(json.dumps(result) + "\n")

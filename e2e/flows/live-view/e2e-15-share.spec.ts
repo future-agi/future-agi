@@ -7,6 +7,7 @@ import {
   captureUiReviewScreenshot,
   configureLiveViewViewport,
   FakeGuestScript,
+  inspectT17Leaks,
   installLiveViewRoutes,
   LIVE_VIEW_COPY,
   LIVE_VIEW_PATHS,
@@ -19,9 +20,13 @@ import {
   LiveViewExecutionMode,
   liveViewExecutionMode,
   openLoggedOutTab,
+  pollLiveSnapshot,
   runDetailPageUrl,
   seedLiveViewEnvironment,
+  submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
+  type LiveRunEventsResponse,
+  type LiveTrialEvidenceResponse,
   type RunShareResponse,
   type RunSubmitConfirmed,
   type SharedRunReportResponse,
@@ -75,20 +80,96 @@ test(
     const shareToken = `shr_liveview_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
     if (mode === LiveViewExecutionMode.STACK) {
+      const listenSentinel = `wss://monitor.vapi.example/listen/e2e-t17-${randomUUID().replace(/-/g, '').slice(0, 12)}`;
       const seeded = seedLiveViewEnvironment({
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
-        script: FakeGuestScript.LEGACY_GUEST_NO_TURNS,
-        createRun: true,
-        preReplay: true,
+        script: FakeGuestScript.VOICE_PROVIDER_429,
+        speed: 0.15,
+        listenUrlSentinel: listenSentinel,
       });
       environmentId = seeded.environmentId;
-      runTestId = seeded.runTestId as string;
-      testExecutionId = seeded.testExecutionId as string;
+      const created = await submitEnvironmentRun(actor.api, seeded);
+      runTestId = created.run_test_id;
+      testExecutionId = created.test_execution_id;
+
+      // Wait until the live Vapi call has an active listen capability URL.
+      let activeTrialId = '';
+      await expect
+        .poll(
+          async () => {
+            const snapshot = await actor.api.get<{
+              run: { status: string; listen_live: { available: boolean } };
+              trials: Array<{ call_execution_id: string; state: string }>;
+            }>(LIVE_VIEW_PATHS.liveSnapshot(testExecutionId));
+            const runningTrial =
+              snapshot.trials.find((trial) => trial.state === LiveTrialState.RUNNING) ??
+              snapshot.trials[0];
+            if (!runningTrial) return false;
+            const evidence = await actor.api.get<LiveTrialEvidenceResponse>(
+              LIVE_VIEW_PATHS.liveTrial(testExecutionId, runningTrial.call_execution_id),
+            );
+            if (evidence.listen.available && evidence.listen.url === listenSentinel) {
+              activeTrialId = runningTrial.call_execution_id;
+              return true;
+            }
+            return false;
+          },
+          { timeout: 60_000, intervals: [250, 500] },
+        )
+        .toBe(true);
+
+      // T17 active audit: authorized member got sentinel; anonymous & cross-org nonmember MUST be denied; DB & logs MUST have zero leaks.
+      const liveAudit = inspectT17Leaks({
+        executionId: testExecutionId,
+        trialId: activeTrialId,
+        sentinel: listenSentinel,
+      });
+      expect(liveAudit.anonymousStatus).toBe(401);
+      expect(liveAudit.anonymousContainsSentinel).toBe(false);
+      expect([403, 404]).toContain(liveAudit.crossOrgStatus);
+      expect(liveAudit.crossOrgContainsSentinel).toBe(false);
+      expect(liveAudit.persistedEventsCount).toBeGreaterThan(0);
+      expect(liveAudit.leakedEventIds).toEqual([]);
+      expect(liveAudit.logLeaks).toBe(0);
+
+      // Wait for completion, then inspect every page of GET /live/events/ for T17 compliance.
+      await pollLiveSnapshot(
+        actor.api,
+        testExecutionId,
+        (snapshot) => snapshot.run.status === LiveRunStatus.COMPLETED,
+        120_000,
+      );
+
+      let cursor: string | null = null;
+      let eventPagesChecked = 0;
+      while (eventPagesChecked < 20) {
+        const eventsUrl: string = cursor
+          ? `${LIVE_VIEW_PATHS.liveEvents(testExecutionId)}?after=${encodeURIComponent(cursor)}`
+          : LIVE_VIEW_PATHS.liveEvents(testExecutionId);
+        const eventsPage: LiveRunEventsResponse =
+          await actor.api.get<LiveRunEventsResponse>(eventsUrl);
+        assertNoListenUrlLeaked(eventsPage, `live-events-page-${eventPagesChecked + 1}`, [listenSentinel]);
+        eventPagesChecked += 1;
+        if (!eventsPage.has_more || !eventsPage.cursor || eventsPage.cursor === cursor) {
+          break;
+        }
+        cursor = eventsPage.cursor;
+      }
+      expect(eventPagesChecked).toBeGreaterThanOrEqual(1);
+
+      const postAudit = inspectT17Leaks({
+        executionId: testExecutionId,
+        trialId: activeTrialId,
+        sentinel: listenSentinel,
+      });
+      expect(postAudit.leakedEventIds).toEqual([]);
+      expect(postAudit.logLeaks).toBe(0);
 
       await page.goto(runDetailPageUrl(environmentId, runTestId, testExecutionId));
-
-      await page.getByRole('button', { name: LIVE_VIEW_COPY.share }).click({ timeout: UI_READY_TIMEOUT_MS });
+      await page.getByRole('button', { name: LIVE_VIEW_COPY.share }).click({
+        timeout: UI_READY_TIMEOUT_MS,
+      });
       const shareCreatedPromise = page.waitForResponse(
         (response) =>
           new URL(response.url()).pathname === LIVE_VIEW_PATHS.share(testExecutionId) &&
@@ -124,8 +205,11 @@ test(
       expect(sawAuthHeaderOnPublicRead).toBe(false);
       const reportBody = (await reportResponse.json()) as SharedRunReportResponse;
       assertLiveCountsInvariant(reportBody.counts, 'shared-report');
-      assertNoListenUrlLeaked(reportBody, 'shared-report');
+      assertNoListenUrlLeaked(reportBody, 'shared-report', [listenSentinel]);
 
+      await expect(loggedOutTab.getByText('Scenario 01', { exact: false }).first()).toBeVisible({
+        timeout: UI_READY_TIMEOUT_MS,
+      });
       await expect(loggedOutTab.getByRole('button', { name: LIVE_VIEW_COPY.stopButton })).toHaveCount(0);
       await expect(loggedOutTab.getByRole('button', { name: LIVE_VIEW_COPY.runAgain })).toHaveCount(0);
       await expect(loggedOutTab.getByRole('button', { name: LIVE_VIEW_COPY.listenLive })).toHaveCount(0);

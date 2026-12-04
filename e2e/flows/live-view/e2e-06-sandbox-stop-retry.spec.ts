@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { test, expect } from '../../lib/fixtures';
 import { flowAnnotation } from '../../lib/flow-meta';
 import {
+  assertCostSumsToTotal,
+  assertSnapshotInvariants,
   attachSnapshotSampleMonitor,
   captureUiReviewScreenshot,
   configureLiveViewViewport,
@@ -20,11 +22,14 @@ import {
   pollLiveSnapshot,
   runDetailPageUrl,
   seedLiveViewEnvironment,
+  setJobExternalActionTools,
   StopKind,
   StopStatus,
   submitEnvironmentRun,
   updateFakeGuestJobScript,
   UI_READY_TIMEOUT_MS,
+  type LiveTrialEvidenceResponse,
+  type RunCostResponse,
   type RunResumePlanResponse,
   type RunSubmitConfirmed,
 } from './helpers';
@@ -81,55 +86,113 @@ test(
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.SANDBOX_STOP_CLEANUP_OK,
         speed: 4,
+        postCancelDelaySeconds: 7,
         externalActionTools: ['send_refund_email'],
       });
       environmentId = seeded.environmentId;
       const created = await submitEnvironmentRun(actor.api, seeded);
+      setJobExternalActionTools(created.job_id, ['send_refund_email']);
       runTestId = created.run_test_id;
       testExecutionId = created.test_execution_id;
 
       const monitor = attachSnapshotSampleMonitor(page, testExecutionId);
       try {
-        await pollLiveSnapshot(actor.api, testExecutionId, (snapshot) => snapshot.run.counts.done >= 1);
+        await pollLiveSnapshot(
+          actor.api,
+          testExecutionId,
+          (snapshot) =>
+            snapshot.run.counts.done >= 1 && snapshot.run.status === LiveRunStatus.RUNNING,
+        );
         const executionUrl = runDetailPageUrl(environmentId, runTestId, testExecutionId);
         await page.goto(executionUrl);
+        await expect(page.getByText(LIVE_VIEW_COPY.chipRunning).first()).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
 
-        await page.getByRole('button', { name: LIVE_VIEW_COPY.stopButton }).click({ timeout: UI_READY_TIMEOUT_MS });
+        await page.getByRole('button', { name: LIVE_VIEW_COPY.stopButton }).click({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
         await page.getByRole('button', { name: LIVE_VIEW_COPY.stopConfirmAction, exact: true }).click();
+
+        await expect(page.getByText(LIVE_VIEW_COPY.sandboxWaitingLine)).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(page.getByText(LIVE_VIEW_COPY.chipStopped, { exact: true })).toHaveCount(0);
         await captureUiReviewScreenshot(page, testInfo, 'sandbox-stop-requested');
 
+        await expect(page.getByText(LIVE_VIEW_COPY.chipStopped, { exact: true })).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(page.getByText(LIVE_VIEW_COPY.sandboxStoppedLine).first()).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
         const stoppedSnapshot = await pollLiveSnapshot(
           actor.api,
           testExecutionId,
           (snapshot) => snapshot.run.status === LiveRunStatus.STOPPED,
         );
+        assertSnapshotInvariants(stoppedSnapshot, 'sandbox-stop-confirmed');
         expect(stoppedSnapshot.run.stop?.kind).toBe(StopKind.SANDBOX);
         expect(stoppedSnapshot.run.stop?.status).toBe(StopStatus.CONFIRMED);
-        expect(stoppedSnapshot.run.stops.length).toBeGreaterThanOrEqual(1);
+        expect(stoppedSnapshot.run.counts.done).toBe(1);
+        expect(stoppedSnapshot.run.counts.not_started).toBeGreaterThanOrEqual(1);
+        expect(stoppedSnapshot.run.counts.interrupted).toBeGreaterThanOrEqual(1);
+
+        const finishedBefore = stoppedSnapshot.trials.find(
+          (trial) => trial.state === LiveTrialState.DONE,
+        );
+        expect(finishedBefore).toBeDefined();
+        const finishedEvidenceBefore = await actor.api.get<LiveTrialEvidenceResponse>(
+          LIVE_VIEW_PATHS.liveTrial(testExecutionId, finishedBefore!.call_execution_id),
+        );
+        const costBefore = await actor.api.get<RunCostResponse>(
+          LIVE_VIEW_PATHS.cost(testExecutionId),
+        );
+        assertCostSumsToTotal(costBefore);
 
         const resumePlan = await actor.api.get<RunResumePlanResponse>(
           LIVE_VIEW_PATHS.resumePlan(testExecutionId),
         );
-        expect(resumePlan.finished_count).toBe(stoppedSnapshot.run.counts.done);
-        expect(resumePlan.unfinished.length).toBe(
-          stoppedSnapshot.run.counts.interrupted + stoppedSnapshot.run.counts.not_started,
-        );
+        expect(resumePlan.finished_count).toBe(1);
+        expect(resumePlan.unfinished.length).toBe(stoppedSnapshot.run.counts.total - 1);
+        expect(resumePlan.external_action_tools).toContain('send_refund_email');
 
-        await expect(page.getByText(LIVE_VIEW_COPY.sandboxStoppedLine).first()).toBeVisible({
-          timeout: UI_READY_TIMEOUT_MS,
-        });
+        await expect(
+          page.getByText(`1 evaluated of ${stoppedSnapshot.run.counts.total} requested`),
+        ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
         await captureUiReviewScreenshot(page, testInfo, 'sandbox-stop-confirmed');
 
-        // Point the resumed attempt at a completing script so Retry finishes cleanly instead of re-entering await_cancel.
-        updateFakeGuestJobScript(created.job_id, FakeGuestScript.CHAT_CODE_AGENT_HAPPY, 8);
+        updateFakeGuestJobScript(created.job_id, FakeGuestScript.CHAT_CODE_AGENT_HAPPY, 4);
 
-        await page.getByRole('button', { name: LIVE_VIEW_COPY.runAgain }).click({ timeout: UI_READY_TIMEOUT_MS });
-        await page
-          .getByRole('menuitem', { name: LIVE_VIEW_COPY.retryInterruptedMenuItem(resumePlan.unfinished.length) })
-          .click({ timeout: UI_READY_TIMEOUT_MS });
-        await expect(page.getByText(LIVE_VIEW_COPY.retryRestartFromSeed)).toBeVisible({
+        await page.getByRole('button', { name: LIVE_VIEW_COPY.runAgain }).click({
           timeout: UI_READY_TIMEOUT_MS,
         });
+        await page
+          .getByRole('menuitem', {
+            name: LIVE_VIEW_COPY.retryInterruptedMenuItem(resumePlan.unfinished.length),
+          })
+          .click({ timeout: UI_READY_TIMEOUT_MS });
+
+        const retryDialog = page.getByRole('dialog');
+        await expect(retryDialog).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(retryDialog.getByText(LIVE_VIEW_COPY.retryRestartFromSeed)).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(retryDialog.getByText(/aren't charged again/i)).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(retryDialog.getByText('send_refund_email')).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+
+        for (const item of resumePlan.unfinished) {
+          await expect(retryDialog.getByText(item.scenario_name, { exact: false }).first()).toBeVisible({
+            timeout: UI_READY_TIMEOUT_MS,
+          });
+        }
+        await expect(
+          retryDialog.getByText(finishedBefore!.scenario_name, { exact: false }),
+        ).toHaveCount(0);
         await captureUiReviewScreenshot(page, testInfo, 'sandbox-retry-confirm-dialog');
 
         const rerunPromise = page.waitForResponse(
@@ -138,7 +201,7 @@ test(
             response.request().method() === 'POST',
           { timeout: UI_READY_TIMEOUT_MS },
         );
-        await page
+        await retryDialog
           .getByRole('button', { name: new RegExp(`Retry\\s+${resumePlan.unfinished.length}`, 'i') })
           .click();
         const rerunResponse = await rerunPromise;
@@ -147,6 +210,49 @@ test(
           unfinished_only: true,
         });
         await expect(page).toHaveURL(new RegExp(executionUrl), { timeout: UI_READY_TIMEOUT_MS });
+
+        const completedAfterRetry = await pollLiveSnapshot(
+          actor.api,
+          testExecutionId,
+          (snapshot) =>
+            snapshot.run.status === LiveRunStatus.COMPLETED &&
+            snapshot.run.counts.done === stoppedSnapshot.run.counts.total,
+          120_000,
+        );
+        assertSnapshotInvariants(completedAfterRetry, 'sandbox-retry-completed');
+        expect(completedAfterRetry.run.counts.interrupted).toBe(0);
+        expect(completedAfterRetry.run.counts.not_started).toBe(0);
+        await expect(page).toHaveURL(new RegExp(executionUrl), { timeout: UI_READY_TIMEOUT_MS });
+        await expect(
+          page.getByText(
+            `${stoppedSnapshot.run.counts.total} evaluated of ${stoppedSnapshot.run.counts.total} requested`,
+          ),
+        ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await captureUiReviewScreenshot(page, testInfo, 'sandbox-resumed-completed');
+
+        const finishedAfter = completedAfterRetry.trials.find(
+          (trial) => trial.scenario_key === finishedBefore!.scenario_key,
+        );
+        expect(finishedAfter?.call_execution_id).toBe(finishedBefore!.call_execution_id);
+        expect(finishedAfter?.verdict).toBe(finishedBefore!.verdict);
+        const finishedEvidenceAfter = await actor.api.get<LiveTrialEvidenceResponse>(
+          LIVE_VIEW_PATHS.liveTrial(testExecutionId, finishedAfter!.call_execution_id),
+        );
+        expect(finishedEvidenceAfter.turns).toEqual(finishedEvidenceBefore.turns);
+
+        const costAfter = await actor.api.get<RunCostResponse>(
+          LIVE_VIEW_PATHS.cost(testExecutionId),
+        );
+        assertCostSumsToTotal(costAfter);
+        expect(costAfter.credits_total).toBeGreaterThanOrEqual(costBefore.credits_total);
+        const totalBilledCalls = costAfter.by_action
+          .filter((row) => row.action.includes('call') || row.action.includes('conversation'))
+          .reduce((sum, row) => sum + (row.quantity ?? 0), 0);
+        if (totalBilledCalls > 0) {
+          expect(totalBilledCalls).toBeLessThanOrEqual(stoppedSnapshot.run.counts.total);
+        }
+
+        await monitor.assertClean({ minSamples: 3 });
       } finally {
         monitor.dispose();
       }
@@ -328,6 +434,7 @@ test(
     });
     await expect(page).toHaveURL(new RegExp(executionUrl), { timeout: UI_READY_TIMEOUT_MS });
     await expect(page.getByText(LIVE_VIEW_COPY.chipRunning)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+    await monitor.assertClean({ minSamples: 1 });
     monitor.dispose();
   },
 );
