@@ -939,6 +939,39 @@ class TestPartialSavedAwsKeys:
         cred.refresh_from_db()
         assert bytes(cred.encrypted_credentials) == saved
 
+    @pytest.mark.parametrize(
+        ("sent", "missing"),
+        [
+            (
+                {"aws_secret_access_key": "synthetic-aws-secret-0004"},
+                "aws_access_key_id",
+            ),
+            (
+                {
+                    "api_key": "synthetic-api-key-0004",
+                    "aws_session_token": "synthetic-session-0004",
+                },
+                "aws_access_key_id, aws_secret_access_key",
+            ),
+        ],
+    )
+    def test_an_aws_key_beside_an_api_key_needs_the_pair(
+        self, auth_client, organization, sent, missing
+    ):
+        # The api_key alone lets the row sign, so only the pair check stops
+        # a secret or a session token being stored without its key id.
+        cred = _bedrock(organization, {"api_key": "synthetic-api-key-0003"})
+        saved = bytes(cred.encrypted_credentials)
+
+        with patch(GATEWAY_PUSH, return_value=True) as push:
+            response = self._update_bedrock(auth_client, **sent)
+
+        assert response.status_code == 400, response.json()
+        assert f"Missing: {missing}." in response.json()["message"]
+        push.assert_not_called()
+        cred.refresh_from_db()
+        assert bytes(cred.encrypted_credentials) == saved
+
 
 # -- create and PUT need the AWS pair ---------------------------------------
 

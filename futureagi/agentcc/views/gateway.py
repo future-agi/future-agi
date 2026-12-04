@@ -68,6 +68,7 @@ from agentcc.serializers.provider_credential import (
     ProviderBaseURLField,
     allows_keyless_system_one,
     aws_key_id_error,
+    aws_key_pair_error,
     changes_destination,
     credential_name_error,
     credential_type_error,
@@ -1079,6 +1080,14 @@ class AgentccGatewayViewSet(ViewSet):
                     return self._gm.bad_request(
                         "API key or provider credentials are required"
                     )
+                # An AWS key this save sends must leave the row holding the
+                # pair, as create, PATCH and rotate require, so a secret or a
+                # session token is never stored beside an api_key without the
+                # key id it signs with.
+                if any(name in new_cred_values for name in AWS_KEY_NAMES) and (
+                    reason := aws_key_pair_error(credentials)
+                ):
+                    return self._gm.bad_request(reason)
 
                 before = measure_org_payload(org.id)
                 if cred is not None:
