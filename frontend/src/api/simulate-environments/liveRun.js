@@ -11,7 +11,6 @@ import {
   LIVE_LISTEN_UNAVAILABLE_REASON,
   LIVE_POLL_INTERVAL_MS,
   LIVE_RUN_STATUS,
-  LIVE_TERMINAL_STAGE,
   LIVE_TRIAL_STATE,
   LIVE_TRIAL_VERDICT,
   LIVE_VIEW_EVENT_TYPE,
@@ -20,6 +19,7 @@ import {
 
 export {
   LIVE_EVENTS_DEFAULT_LIMIT,
+  LIVE_EVENTS_MAX_PAGES,
   LIVE_LISTEN_UNAVAILABLE_REASON,
   LIVE_POLL_INTERVAL_MS,
   LIVE_RUN_STATUS,
@@ -68,21 +68,6 @@ export const liveTrialEvidenceKey = (executionId, callExecutionId) => [
   callExecutionId,
 ];
 
-/**
- * Parses an opaque numeric cursor string into a non-negative integer sequence.
- * @param {string|number|null|undefined} cursor
- * @returns {number}
- */
-export function parseLiveCursor(cursor) {
-  if (typeof cursor === "number" && Number.isFinite(cursor) && cursor >= 0) {
-    return Math.floor(cursor);
-  }
-  if (typeof cursor === "string" && /^\d+$/.test(cursor.trim())) {
-    return Number.parseInt(cursor.trim(), 10);
-  }
-  return 0;
-}
-
 function maxIsoTimestamp(current, candidate) {
   if (typeof candidate !== "string" || candidate.length === 0) {
     return current;
@@ -113,7 +98,7 @@ function extractScenarioKey(event) {
   return null;
 }
 
-function normalizeOrderedEvents(events, minSeqExclusive = 0) {
+function normalizeOrderedEvents(events, minSeqExclusive = null) {
   const seenSeqs = new Set();
   const filtered = [];
 
@@ -122,7 +107,10 @@ function normalizeOrderedEvents(events, minSeqExclusive = 0) {
     const hasNumericSeq =
       typeof event.seq === "number" && Number.isFinite(event.seq);
     if (hasNumericSeq) {
-      if (event.seq <= minSeqExclusive || seenSeqs.has(event.seq)) continue;
+      if (typeof minSeqExclusive === "number" && event.seq <= minSeqExclusive) {
+        continue;
+      }
+      if (seenSeqs.has(event.seq)) continue;
       seenSeqs.add(event.seq);
     }
     filtered.push(event);
@@ -273,29 +261,59 @@ function mergeLiveTrialTurns(evidence, extraTurns) {
   };
 }
 
+function isSamePause(left, right) {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.provider === right.provider &&
+    left.status_code === right.status_code &&
+    left.retry_after_s === right.retry_after_s &&
+    left.since === right.since
+  );
+}
+
+function isSameListenLive(left, right) {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return left.available === right.available && left.reason === right.reason;
+}
+
 /**
  * Pure reducer that applies ordered live events onto a LiveRunSnapshotApi
- * without mutating the input. Deduplicates by `seq` and `(scenario_key, turn)`,
- * preserves finalized trial receipts, and keeps run count invariants intact.
+ * without mutating the input. Preserves opaque server cursors verbatim (only
+ * updating `cursor` when an authoritative server cursor is passed via
+ * `options.cursor`), deduplicates by `seq` and `(scenario_key, turn)`, keeps
+ * finalized trial receipts immutable, maintains run count invariants, and
+ * leaves terminal `run.status` confirmation to authoritative server snapshots.
  *
  * @param {?Object} snapshot
  * @param {Array<Object>} events
+ * @param {{ lastAppliedSeq?: ?number, cursor?: ?string }} [options]
  * @returns {?Object}
  */
-export function applyLiveEventsToSnapshot(snapshot, events) {
-  if (!snapshot || !Array.isArray(events) || events.length === 0) {
-    return snapshot;
+export function applyLiveEventsToSnapshot(
+  snapshot,
+  events,
+  { lastAppliedSeq = null, cursor = null } = {},
+) {
+  if (!snapshot) return snapshot;
+
+  const nextCursor =
+    typeof cursor === "string" && cursor.length > 0 ? cursor : snapshot.cursor;
+  const cursorChanged = nextCursor !== snapshot.cursor;
+
+  if (!Array.isArray(events) || events.length === 0) {
+    return cursorChanged ? { ...snapshot, cursor: nextCursor } : snapshot;
   }
 
-  const currentCursorSeq = parseLiveCursor(snapshot.cursor);
-  const orderedEvents = normalizeOrderedEvents(events, currentCursorSeq);
+  const orderedEvents = normalizeOrderedEvents(events, lastAppliedSeq);
   if (orderedEvents.length === 0) {
-    return snapshot;
+    return cursorChanged ? { ...snapshot, cursor: nextCursor } : snapshot;
   }
 
-  let nextCursorSeq = currentCursorSeq;
   let nextServerNow = snapshot.server_now;
-  let nextRun = { ...snapshot.run };
+  let nextRun = snapshot.run;
+  let runChanged = false;
   const nextTrials = snapshot.trials.map((trial) => trial);
   const trialIndexByKey = new Map();
   nextTrials.forEach((trial, index) => {
@@ -304,6 +322,14 @@ export function applyLiveEventsToSnapshot(snapshot, events) {
 
   let trialsChanged = false;
   const seenTurns = new Set();
+
+  const patchRun = (patch) => {
+    if (!runChanged) {
+      nextRun = { ...nextRun };
+      runChanged = true;
+    }
+    Object.assign(nextRun, patch);
+  };
 
   const updateTrial = (scenarioKey, updater) => {
     if (!scenarioKey) return;
@@ -320,16 +346,19 @@ export function applyLiveEventsToSnapshot(snapshot, events) {
 
   const promoteQueuedRunToRunning = () => {
     if (nextRun.status === LIVE_RUN_STATUS.QUEUED) {
-      nextRun.status = LIVE_RUN_STATUS.RUNNING;
+      patchRun({ status: LIVE_RUN_STATUS.RUNNING });
     }
   };
 
   for (const event of orderedEvents) {
-    if (typeof event.seq === "number" && event.seq > nextCursorSeq) {
-      nextCursorSeq = event.seq;
-    }
     if (typeof event.at === "string" && event.at.length > 0) {
-      nextRun.last_event_at = maxIsoTimestamp(nextRun.last_event_at, event.at);
+      const updatedLastEventAt = maxIsoTimestamp(
+        nextRun.last_event_at,
+        event.at,
+      );
+      if (updatedLastEventAt !== nextRun.last_event_at) {
+        patchRun({ last_event_at: updatedLastEventAt });
+      }
       nextServerNow = maxIsoTimestamp(nextServerNow, event.at);
     }
 
@@ -454,12 +483,15 @@ export function applyLiveEventsToSnapshot(snapshot, events) {
           payload?.provider &&
           payload.status_code != null
         ) {
-          nextRun.pause = {
+          const nextPause = {
             provider: payload.provider,
             status_code: payload.status_code,
             retry_after_s: payload.retry_after_s,
             since: event.at ?? nextRun.last_event_at ?? nextServerNow,
           };
+          if (!isSamePause(nextRun.pause, nextPause)) {
+            patchRun({ pause: nextPause });
+          }
         }
         break;
       }
@@ -469,7 +501,7 @@ export function applyLiveEventsToSnapshot(snapshot, events) {
           nextRun.pause &&
           (!payload?.provider || nextRun.pause.provider === payload.provider)
         ) {
-          nextRun.pause = null;
+          patchRun({ pause: null });
         }
         break;
       }
@@ -481,33 +513,29 @@ export function applyLiveEventsToSnapshot(snapshot, events) {
         const trialFinalized =
           trialIndex !== undefined && isTrialFinalized(nextTrials[trialIndex]);
         if (!isTerminalLiveRunStatus(nextRun.status) && !trialFinalized) {
-          nextRun.listen_live = {
+          const nextListenLive = {
             available: true,
             reason: null,
           };
+          if (!isSameListenLive(nextRun.listen_live, nextListenLive)) {
+            patchRun({ listen_live: nextListenLive });
+          }
         }
         break;
       }
 
       case LIVE_VIEW_EVENT_TYPE.TERMINAL: {
-        nextRun.pause = null;
-        nextRun.ended_at = nextRun.ended_at ?? event.at ?? null;
-        nextRun.listen_live = {
+        // Guest terminal events are advisory; the platform finalizer owns
+        // terminal run.status and ended_at (after skipped receipts/manifest).
+        if (nextRun.pause !== null) {
+          patchRun({ pause: null });
+        }
+        const endedListenLive = {
           available: false,
           reason: LIVE_LISTEN_UNAVAILABLE_REASON.CALL_ENDED,
         };
-        if (!isTerminalLiveRunStatus(nextRun.status)) {
-          if (payload?.stage === LIVE_TERMINAL_STAGE.COMPLETED) {
-            nextRun.status = LIVE_RUN_STATUS.COMPLETED;
-          } else if (payload?.stage === LIVE_TERMINAL_STAGE.FAILED) {
-            nextRun.status = LIVE_RUN_STATUS.FAILED;
-          } else if (payload?.stage === LIVE_TERMINAL_STAGE.CANCELED) {
-            // Never mark a user-requested stop as confirmed "stopped" before
-            // the authoritative server snapshot confirms provider/sandbox cleanup.
-            if (nextRun.status !== LIVE_RUN_STATUS.STOP_REQUESTED) {
-              nextRun.status = LIVE_RUN_STATUS.INTERRUPTED;
-            }
-          }
+        if (!isSameListenLive(nextRun.listen_live, endedListenLive)) {
+          patchRun({ listen_live: endedListenLive });
         }
         break;
       }
@@ -519,15 +547,16 @@ export function applyLiveEventsToSnapshot(snapshot, events) {
 
   if (trialsChanged && nextTrials.length > 0) {
     const recomputed = computeLiveRunCounts(nextTrials);
-    nextRun = {
-      ...nextRun,
+    patchRun({
       counts: recomputed.counts,
       critical: recomputed.critical,
-    };
+    });
   }
 
-  const nextCursor =
-    nextCursorSeq > currentCursorSeq ? String(nextCursorSeq) : snapshot.cursor;
+  const serverNowChanged = nextServerNow !== snapshot.server_now;
+  if (!cursorChanged && !serverNowChanged && !runChanged && !trialsChanged) {
+    return snapshot;
+  }
 
   return {
     ...snapshot,
@@ -562,7 +591,7 @@ export function applyLiveEventsToTrial(
     return trialEvidence;
   }
 
-  const orderedEvents = normalizeOrderedEvents(events, 0);
+  const orderedEvents = normalizeOrderedEvents(events, null);
   if (orderedEvents.length === 0) {
     return trialEvidence;
   }
@@ -659,15 +688,15 @@ export async function fetchLiveRunSnapshot(executionId, { signal } = {}) {
 /**
  * Fetches one page of live run events after an opaque cursor (`GET .../live/events/`).
  * @param {string} executionId
- * @param {{ after?: string|number, limit?: number, scenarioKey?: string, signal?: AbortSignal }} [options]
+ * @param {{ after?: string, limit?: number, scenarioKey?: string, signal?: AbortSignal }} [options]
  */
 export async function fetchLiveRunEvents(
   executionId,
   { after, limit = LIVE_EVENTS_DEFAULT_LIMIT, scenarioKey, signal } = {},
 ) {
   const params = { limit };
-  if (after !== undefined && after !== null && after !== "") {
-    params.after = String(after);
+  if (typeof after === "string" && after.length > 0) {
+    params.after = after;
   }
   if (scenarioKey) {
     params.scenario_key = scenarioKey;
@@ -680,10 +709,10 @@ export async function fetchLiveRunEvents(
 }
 
 /**
- * Drains `/live/events/?after=<cursor>` across pages while `has_more` is true,
- * bounded to prevent unbounded fan-out or non-advancing cursor loops.
+ * Drains up to `maxPages` of `/live/events/?after=<cursor>` while `has_more`
+ * is true, guarding against abort and non-advancing cursors.
  * @param {string} executionId
- * @param {{ after?: string|number, limit?: number, scenarioKey?: string, maxPages?: number, signal?: AbortSignal }} [options]
+ * @param {{ after?: string, limit?: number, scenarioKey?: string, maxPages?: number, signal?: AbortSignal }} [options]
  */
 export async function fetchAllLiveRunEvents(
   executionId,
@@ -696,8 +725,7 @@ export async function fetchAllLiveRunEvents(
   } = {},
 ) {
   const collectedEvents = [];
-  let cursor =
-    after !== undefined && after !== null && after !== "" ? String(after) : "";
+  let cursor = typeof after === "string" ? after : "";
   let hasMore = true;
   let pagesFetched = 0;
 
@@ -711,14 +739,14 @@ export async function fetchAllLiveRunEvents(
     });
     const pageEvents = Array.isArray(page.events) ? page.events : [];
     collectedEvents.push(...pageEvents);
-    const nextCursor = page.cursor ?? cursor;
-    hasMore = Boolean(page.has_more);
+    const nextCursor = typeof page.cursor === "string" ? page.cursor : cursor;
+    const cursorAdvanced = nextCursor !== cursor;
+    hasMore = Boolean(page.has_more) && cursorAdvanced;
+    cursor = nextCursor;
     pagesFetched += 1;
-    if (!hasMore || nextCursor === cursor) {
-      cursor = nextCursor;
+    if (!hasMore) {
       break;
     }
-    cursor = nextCursor;
   }
 
   return {
@@ -746,6 +774,22 @@ export async function fetchLiveTrialEvidence(
   return response.data;
 }
 
+function invalidateUnsettledTrials(queryClient, executionId, snapshot = null) {
+  const activeCallIds = new Set(
+    (snapshot?.trials ?? EMPTY_TRIALS)
+      .filter((trial) => !isTrialFinalized(trial))
+      .map((trial) => trial.call_execution_id),
+  );
+  queryClient.invalidateQueries({
+    queryKey: liveRunTrialsKeyPrefix(executionId),
+    predicate: (query) => {
+      if (query.state.data?.final !== true) return true;
+      const callExecutionId = query.queryKey[2];
+      return activeCallIds.has(callExecutionId);
+    },
+  });
+}
+
 function isAbortError(error) {
   return (
     error?.name === "AbortError" ||
@@ -757,9 +801,10 @@ function isAbortError(error) {
 /**
  * Live data layer for a simulation run: loads the initial snapshot via
  * react-query, streams incremental updates over WebSocket, catches up via
- * `/live/events/?after=<cursor>` on connect/reconnect/gap/resync, falls back
- * to 3 s snapshot polling when WS is unavailable, and shuts down cleanly at
- * terminal run status or unmount.
+ * `/live/events/?after=<cursor>` on connect/reconnect/gap/resync preserving
+ * opaque server cursors verbatim, falls back to 3 s snapshot polling when WS
+ * is unavailable, and ends streaming only once a server snapshot confirms a
+ * terminal `run.status` (or on unmount).
  *
  * @param {?string} executionId
  * @param {{ enabled?: boolean }} [options]
@@ -767,16 +812,20 @@ function isAbortError(error) {
 export function useLiveRun(executionId, { enabled = true } = {}) {
   const queryClient = useQueryClient();
   const [isPollingFallback, setIsPollingFallback] = useState(false);
+  const [awaitingFinalization, setAwaitingFinalization] = useState(false);
 
   const previousExecutionIdRef = useRef(executionId);
   const lastSeqRef = useRef(null);
   const cursorRef = useRef("");
+  const snapshotRequestIdRef = useRef(0);
+  const latestAppliedSnapshotRequestIdRef = useRef(0);
+  const wasTerminalRef = useRef(false);
   const activeStreamRef = useRef(false);
   const catchUpInFlightRef = useRef(false);
   const catchUpAbortRef = useRef(null);
   const catchUpQueuedRef = useRef({
     force: false,
-    refreshSnapshotOnEmpty: false,
+    refreshAuthoritative: false,
     targetSeq: null,
   });
 
@@ -784,32 +833,40 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
     previousExecutionIdRef.current = executionId;
     lastSeqRef.current = null;
     cursorRef.current = "";
+    snapshotRequestIdRef.current = 0;
+    latestAppliedSnapshotRequestIdRef.current = 0;
+    wasTerminalRef.current = false;
   }
 
   const snapshotQuery = useQuery({
     queryKey: liveRunKey(executionId),
     queryFn: async ({ signal }) => {
+      const requestId = snapshotRequestIdRef.current + 1;
+      snapshotRequestIdRef.current = requestId;
       const freshSnapshot = await fetchLiveRunSnapshot(executionId, { signal });
       const currentSnapshot = queryClient.getQueryData(liveRunKey(executionId));
       if (
         currentSnapshot &&
-        !isTerminalLiveRunStatus(freshSnapshot.run.status) &&
-        parseLiveCursor(freshSnapshot.cursor) <
-          parseLiveCursor(currentSnapshot.cursor)
+        requestId < latestAppliedSnapshotRequestIdRef.current
       ) {
         return currentSnapshot;
+      }
+      latestAppliedSnapshotRequestIdRef.current = requestId;
+      if (typeof freshSnapshot.cursor === "string") {
+        cursorRef.current = freshSnapshot.cursor;
       }
       return freshSnapshot;
     },
     enabled: Boolean(executionId) && enabled,
     staleTime: 0,
     refetchOnMount: true,
-    refetchInterval: isPollingFallback
-      ? (query) =>
-          isTerminalLiveRunStatus(query.state.data?.run?.status)
-            ? false
-            : LIVE_POLL_INTERVAL_MS
-      : false,
+    refetchInterval:
+      isPollingFallback || awaitingFinalization
+        ? (query) =>
+            isTerminalLiveRunStatus(query.state.data?.run?.status)
+              ? false
+              : LIVE_POLL_INTERVAL_MS
+        : false,
     meta: { errorHandled: true },
   });
 
@@ -819,56 +876,94 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
     Boolean(executionId) && enabled && Boolean(snapshot) && !isTerminal;
   activeStreamRef.current = shouldConnectSocket;
 
-  if (snapshot) {
-    const snapshotSeq = parseLiveCursor(snapshot.cursor);
-    if (lastSeqRef.current === null || snapshotSeq > lastSeqRef.current) {
-      lastSeqRef.current = snapshotSeq;
-      cursorRef.current = snapshot.cursor;
-    }
+  if (
+    snapshot &&
+    typeof snapshot.cursor === "string" &&
+    snapshot.cursor.length > 0 &&
+    cursorRef.current.length === 0
+  ) {
+    cursorRef.current = snapshot.cursor;
   }
 
+  const refreshAuthoritativeSnapshot = useCallback(
+    async (signal) => {
+      if (!executionId) return null;
+      const requestId = snapshotRequestIdRef.current + 1;
+      snapshotRequestIdRef.current = requestId;
+      const freshSnapshot = await fetchLiveRunSnapshot(executionId, { signal });
+      if (signal?.aborted) return null;
+      if (requestId >= latestAppliedSnapshotRequestIdRef.current) {
+        latestAppliedSnapshotRequestIdRef.current = requestId;
+        if (typeof freshSnapshot.cursor === "string") {
+          cursorRef.current = freshSnapshot.cursor;
+        }
+        queryClient.setQueryData(liveRunKey(executionId), freshSnapshot);
+        invalidateUnsettledTrials(queryClient, executionId, freshSnapshot);
+        return freshSnapshot;
+      }
+      return queryClient.getQueryData(liveRunKey(executionId)) ?? freshSnapshot;
+    },
+    [executionId, queryClient],
+  );
+
   const applyEventsToCaches = useCallback(
-    (events, nextCursor = null) => {
-      if (!executionId || !Array.isArray(events) || events.length === 0) {
-        return;
+    (events, authoritativeCursor = null) => {
+      if (!executionId) return { sawTerminal: false };
+
+      const hasEvents = Array.isArray(events) && events.length > 0;
+      const hasCursor =
+        typeof authoritativeCursor === "string" &&
+        authoritativeCursor.length > 0;
+      if (!hasEvents && !hasCursor) {
+        return { sawTerminal: false };
       }
 
       const snapshotCacheKey = liveRunKey(executionId);
       const currentSnapshot = queryClient.getQueryData(snapshotCacheKey);
+      const previousLastSeq = lastSeqRef.current;
       let updatedSnapshot = currentSnapshot;
 
       if (currentSnapshot) {
-        updatedSnapshot = applyLiveEventsToSnapshot(currentSnapshot, events);
-        if (
-          nextCursor !== null &&
-          parseLiveCursor(nextCursor) > parseLiveCursor(updatedSnapshot.cursor)
-        ) {
-          updatedSnapshot = {
-            ...updatedSnapshot,
-            cursor: String(nextCursor),
-          };
-        }
+        updatedSnapshot = applyLiveEventsToSnapshot(
+          currentSnapshot,
+          hasEvents ? events : [],
+          {
+            lastAppliedSeq: previousLastSeq,
+            cursor: hasCursor ? authoritativeCursor : null,
+          },
+        );
         if (updatedSnapshot !== currentSnapshot) {
           queryClient.setQueryData(snapshotCacheKey, updatedSnapshot);
         }
       }
 
-      let highestSeq = lastSeqRef.current ?? 0;
-      for (const event of events) {
-        if (typeof event?.seq === "number" && event.seq > highestSeq) {
-          highestSeq = event.seq;
+      if (hasCursor) {
+        cursorRef.current = authoritativeCursor;
+      }
+
+      if (hasEvents) {
+        let highestSeq = lastSeqRef.current;
+        for (const event of events) {
+          if (
+            typeof event?.seq === "number" &&
+            Number.isFinite(event.seq) &&
+            (highestSeq === null || event.seq > highestSeq)
+          ) {
+            highestSeq = event.seq;
+          }
+        }
+        if (highestSeq !== null) {
+          lastSeqRef.current = highestSeq;
         }
       }
-      const nextCursorSeq =
-        nextCursor !== null
-          ? parseLiveCursor(nextCursor)
-          : parseLiveCursor(updatedSnapshot?.cursor);
-      if (nextCursorSeq > highestSeq) {
-        highestSeq = nextCursorSeq;
+
+      if (!hasEvents) {
+        return { sawTerminal: false };
       }
-      if (lastSeqRef.current === null || highestSeq > lastSeqRef.current) {
-        lastSeqRef.current = highestSeq;
-        cursorRef.current = String(highestSeq);
+
+      const unseenEvents = normalizeOrderedEvents(events, previousLastSeq);
+      if (unseenEvents.length === 0) {
+        return { sawTerminal: false };
       }
 
       const trials = updatedSnapshot?.trials ?? EMPTY_TRIALS;
@@ -881,7 +976,7 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
       const monitorTrialsToRefresh = new Set();
       let sawTerminal = false;
 
-      for (const event of events) {
+      for (const event of unseenEvents) {
         if (!event || typeof event !== "object") continue;
         if (event.type === LIVE_VIEW_EVENT_TYPE.TERMINAL) {
           sawTerminal = true;
@@ -915,7 +1010,7 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
           queryClient.setQueryData(trialKey, (previousEvidence) =>
             applyLiveEventsToTrial(
               previousEvidence,
-              events,
+              unseenEvents,
               trial.scenario_key,
             ),
           );
@@ -932,11 +1027,10 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
       }
 
       if (sawTerminal) {
-        queryClient.invalidateQueries({ queryKey: snapshotCacheKey });
-        queryClient.invalidateQueries({
-          queryKey: liveRunTrialsKeyPrefix(executionId),
-        });
+        setAwaitingFinalization(true);
       }
+
+      return { sawTerminal };
     },
     [executionId, queryClient],
   );
@@ -944,7 +1038,7 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
   const requestCatchUp = useCallback(
     async ({
       force = false,
-      refreshSnapshotOnEmpty = false,
+      refreshAuthoritative = false,
       targetSeq = null,
     } = {}) => {
       if (!executionId || !activeStreamRef.current) return;
@@ -952,9 +1046,8 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
       if (catchUpInFlightRef.current) {
         catchUpQueuedRef.current.force =
           catchUpQueuedRef.current.force || force;
-        catchUpQueuedRef.current.refreshSnapshotOnEmpty =
-          catchUpQueuedRef.current.refreshSnapshotOnEmpty ||
-          refreshSnapshotOnEmpty;
+        catchUpQueuedRef.current.refreshAuthoritative =
+          catchUpQueuedRef.current.refreshAuthoritative || refreshAuthoritative;
         if (
           typeof targetSeq === "number" &&
           (catchUpQueuedRef.current.targetSeq === null ||
@@ -971,8 +1064,27 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
 
       try {
         const snapshotCacheKey = liveRunKey(executionId);
-        const currentSnapshot = queryClient.getQueryData(snapshotCacheKey);
 
+        if (refreshAuthoritative) {
+          try {
+            const refreshed = await refreshAuthoritativeSnapshot(
+              controller.signal,
+            );
+            if (controller.signal.aborted || !activeStreamRef.current) return;
+            if (refreshed && isTerminalLiveRunStatus(refreshed.run?.status)) {
+              setAwaitingFinalization(false);
+              return;
+            }
+          } catch (error) {
+            if (controller.signal.aborted || isAbortError(error)) return;
+            logger.warn(
+              "Live run authoritative snapshot refresh failed",
+              error,
+            );
+          }
+        }
+
+        const currentSnapshot = queryClient.getQueryData(snapshotCacheKey);
         if (!currentSnapshot) {
           if (
             queryClient.getQueryState(snapshotCacheKey)?.fetchStatus !==
@@ -983,22 +1095,57 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
           return;
         }
 
-        const afterCursor =
-          cursorRef.current || currentSnapshot.cursor || undefined;
+        let afterCursor = cursorRef.current || currentSnapshot.cursor || "";
+        let hasMore = true;
+        let sawTerminalDuringDrain = false;
 
-        const result = await fetchAllLiveRunEvents(executionId, {
-          after: afterCursor,
-          signal: controller.signal,
-        });
-        if (controller.signal.aborted || !activeStreamRef.current) return;
-
-        if (result.events.length > 0) {
-          applyEventsToCaches(result.events, result.cursor);
-        } else if (refreshSnapshotOnEmpty) {
-          queryClient.invalidateQueries({ queryKey: snapshotCacheKey });
-          queryClient.invalidateQueries({
-            queryKey: liveRunTrialsKeyPrefix(executionId),
+        while (hasMore) {
+          if (controller.signal.aborted || !activeStreamRef.current) return;
+          const batch = await fetchAllLiveRunEvents(executionId, {
+            after: afterCursor || undefined,
+            signal: controller.signal,
           });
+          if (controller.signal.aborted || !activeStreamRef.current) return;
+
+          const nextCursor = batch.cursor || afterCursor;
+          const cursorAdvanced =
+            Boolean(nextCursor) && nextCursor !== afterCursor;
+
+          if (batch.events.length > 0 || cursorAdvanced) {
+            const { sawTerminal } = applyEventsToCaches(
+              batch.events,
+              nextCursor || null,
+            );
+            sawTerminalDuringDrain = sawTerminalDuringDrain || sawTerminal;
+          }
+
+          afterCursor = nextCursor;
+          hasMore = Boolean(batch.hasMore) && cursorAdvanced;
+        }
+
+        if (
+          sawTerminalDuringDrain &&
+          !controller.signal.aborted &&
+          activeStreamRef.current
+        ) {
+          try {
+            const finalSnapshot = await refreshAuthoritativeSnapshot(
+              controller.signal,
+            );
+            if (
+              finalSnapshot &&
+              isTerminalLiveRunStatus(finalSnapshot.run?.status)
+            ) {
+              setAwaitingFinalization(false);
+            }
+          } catch (error) {
+            if (!controller.signal.aborted && !isAbortError(error)) {
+              logger.warn(
+                "Live run post-terminal snapshot refresh failed",
+                error,
+              );
+            }
+          }
         }
       } catch (error) {
         if (!controller.signal.aborted && !isAbortError(error)) {
@@ -1014,30 +1161,37 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
         const needsFollowUp =
           activeStreamRef.current &&
           (queued.force ||
+            queued.refreshAuthoritative ||
             (queued.targetSeq !== null &&
-              queued.targetSeq > (lastSeqRef.current ?? 0)));
+              (lastSeqRef.current === null ||
+                queued.targetSeq > lastSeqRef.current)));
         catchUpQueuedRef.current = {
           force: false,
-          refreshSnapshotOnEmpty: false,
+          refreshAuthoritative: false,
           targetSeq: null,
         };
         if (needsFollowUp) {
           requestCatchUp({
             force: queued.force,
-            refreshSnapshotOnEmpty: queued.refreshSnapshotOnEmpty,
+            refreshAuthoritative: queued.refreshAuthoritative,
             targetSeq: queued.targetSeq,
           });
         }
       }
     },
-    [applyEventsToCaches, executionId, queryClient],
+    [
+      applyEventsToCaches,
+      executionId,
+      queryClient,
+      refreshAuthoritativeSnapshot,
+    ],
   );
 
   const handleSocketOpen = useCallback(
     ({ isReconnect, recoveredFromFailure }) => {
       requestCatchUp({
         force: true,
-        refreshSnapshotOnEmpty: isReconnect || recoveredFromFailure,
+        refreshAuthoritative: isReconnect || recoveredFromFailure,
       });
     },
     [requestCatchUp],
@@ -1067,13 +1221,18 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
         return;
       }
 
-      applyEventsToCaches([event], String(frameSeq));
+      const { sawTerminal } = applyEventsToCaches([event], null);
+      if (sawTerminal) {
+        // Guest terminal is advisory; refresh authoritative snapshot without
+        // prematurely closing the socket before the platform finalizer confirms.
+        requestCatchUp({ force: true, refreshAuthoritative: true });
+      }
     },
     [applyEventsToCaches, requestCatchUp],
   );
 
   const handleSocketResync = useCallback(() => {
-    requestCatchUp({ force: true, refreshSnapshotOnEmpty: true });
+    requestCatchUp({ force: true, refreshAuthoritative: true });
   }, [requestCatchUp]);
 
   const socket = useLiveRunSocket(executionId, {
@@ -1088,6 +1247,28 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
   }, [shouldConnectSocket, socket.isFallbackPolling]);
 
   useEffect(() => {
+    if (isTerminal) {
+      setAwaitingFinalization(false);
+      if (!wasTerminalRef.current && executionId) {
+        invalidateUnsettledTrials(
+          queryClient,
+          executionId,
+          queryClient.getQueryData(liveRunKey(executionId)),
+        );
+      }
+      wasTerminalRef.current = true;
+    } else {
+      wasTerminalRef.current = false;
+    }
+  }, [executionId, isTerminal, queryClient]);
+
+  useEffect(() => {
+    if (!enabled || !executionId) {
+      setAwaitingFinalization(false);
+    }
+  }, [enabled, executionId]);
+
+  useEffect(() => {
     if (shouldConnectSocket) return undefined;
     if (catchUpAbortRef.current) {
       catchUpAbortRef.current.abort();
@@ -1096,7 +1277,7 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
     catchUpInFlightRef.current = false;
     catchUpQueuedRef.current = {
       force: false,
-      refreshSnapshotOnEmpty: false,
+      refreshAuthoritative: false,
       targetSeq: null,
     };
     return undefined;

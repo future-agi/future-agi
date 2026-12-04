@@ -38,7 +38,9 @@ vi.mock("src/utils/logger", () => ({
 }));
 
 const axios = (await import("src/utils/axios")).default;
+const logger = (await import("src/utils/logger")).default;
 const {
+  LIVE_EVENTS_MAX_PAGES,
   LIVE_LISTEN_UNAVAILABLE_REASON,
   LIVE_POLL_INTERVAL_MS,
   LIVE_RUN_STATUS,
@@ -59,7 +61,6 @@ const {
   liveRunSnapshotPath,
   liveTrialEvidenceKey,
   liveTrialEvidencePath,
-  parseLiveCursor,
   useLiveRun,
   useLiveTrialEvidence,
 } = await import("../liveRun");
@@ -177,7 +178,7 @@ describe("liveRun paths, keys, and fetchers", () => {
     ]);
   });
 
-  it("fetches snapshot, events with query params, and trial evidence", async () => {
+  it("fetches snapshot, events with opaque cursor query params, and trial evidence", async () => {
     const executionId = LIVE_VIEW_IDS.testExecutionId;
     const callExecutionId = LIVE_VIEW_IDS.callExecutionRunningId;
 
@@ -195,7 +196,7 @@ describe("liveRun paths, keys, and fetchers", () => {
     );
 
     const events = await fetchLiveRunEvents(executionId, {
-      after: "18",
+      after: "cur_abc_18",
       limit: 50,
       scenarioKey: "cancel-subscription__t1",
     });
@@ -206,7 +207,7 @@ describe("liveRun paths, keys, and fetchers", () => {
       {
         params: {
           limit: 50,
-          after: "18",
+          after: "cur_abc_18",
           scenario_key: "cancel-subscription__t1",
         },
         signal: undefined,
@@ -222,7 +223,7 @@ describe("liveRun paths, keys, and fetchers", () => {
     );
   });
 
-  it("drains fetchAllLiveRunEvents across pages while has_more is true and stops on stagnant cursor", async () => {
+  it("drains fetchAllLiveRunEvents across pages with opaque cursors and stops on stagnant cursor", async () => {
     const executionId = LIVE_VIEW_IDS.testExecutionId;
 
     axios.get
@@ -237,7 +238,7 @@ describe("liveRun paths, keys, and fetchers", () => {
               payload: { active: [], queued: 1 },
             },
           ],
-          cursor: "19",
+          cursor: "cur_abc_19",
           has_more: true,
         },
       })
@@ -252,33 +253,33 @@ describe("liveRun paths, keys, and fetchers", () => {
               payload: { active: [], queued: 1 },
             },
           ],
-          cursor: "20",
+          cursor: "cur_abc_20",
           has_more: false,
         },
       });
 
-    const result = await fetchAllLiveRunEvents(executionId, { after: "18" });
+    const result = await fetchAllLiveRunEvents(executionId, {
+      after: "cur_abc_18",
+    });
     expect(result.events.map((item) => item.seq)).toEqual([19, 20]);
-    expect(result.cursor).toBe("20");
+    expect(result.cursor).toBe("cur_abc_20");
     expect(result.hasMore).toBe(false);
     expect(axios.get).toHaveBeenCalledTimes(2);
 
     // Non-advancing cursor guard prevents infinite loop
     axios.get.mockReset();
     axios.get.mockResolvedValue({
-      data: { events: [], cursor: "20", has_more: true },
+      data: { events: [], cursor: "cur_abc_20", has_more: true },
     });
-    const guarded = await fetchAllLiveRunEvents(executionId, { after: "20" });
+    const guarded = await fetchAllLiveRunEvents(executionId, {
+      after: "cur_abc_20",
+    });
     expect(axios.get).toHaveBeenCalledTimes(1);
-    expect(guarded.cursor).toBe("20");
+    expect(guarded.cursor).toBe("cur_abc_20");
+    expect(guarded.hasMore).toBe(false);
   });
 
-  it("parses cursors and identifies terminal run statuses", () => {
-    expect(parseLiveCursor("18")).toBe(18);
-    expect(parseLiveCursor(24)).toBe(24);
-    expect(parseLiveCursor("")).toBe(0);
-    expect(parseLiveCursor(null)).toBe(0);
-
+  it("identifies terminal and non-terminal run statuses", () => {
     expect(isTerminalLiveRunStatus(LIVE_RUN_STATUS.RUNNING)).toBe(false);
     expect(isTerminalLiveRunStatus(LIVE_RUN_STATUS.QUEUED)).toBe(false);
     expect(isTerminalLiveRunStatus(LIVE_RUN_STATUS.STOP_REQUESTED)).toBe(false);
@@ -294,8 +295,9 @@ describe("liveRun paths, keys, and fetchers", () => {
 });
 
 describe("applyLiveEventsToSnapshot reducer", () => {
-  it("merges lifecycle, turn, pause/resume, monitor, and terminal events while preserving count invariants", () => {
+  it("merges lifecycle, turn, pause/resume, monitor, and advisory terminal events while preserving opaque cursors and count invariants", () => {
     const initial = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    initial.cursor = "cur_opaque_18";
     assertCountInvariants(initial);
 
     const events = [
@@ -351,11 +353,11 @@ describe("applyLiveEventsToSnapshot reducer", () => {
     const updated = applyLiveEventsToSnapshot(initial, events);
     assertCountInvariants(updated);
 
-    // Input snapshot was not mutated
-    expect(initial.cursor).toBe("18");
+    // Input snapshot was not mutated, and opaque cursor was NOT synthesized from event.seq
+    expect(initial.cursor).toBe("cur_opaque_18");
     expect(initial.run.counts.queued).toBe(1);
+    expect(updated.cursor).toBe("cur_opaque_18");
 
-    expect(updated.cursor).toBe("23");
     expect(updated.run.last_event_at).toBe("2026-12-04T10:15:37.000Z");
     expect(updated.run.counts).toEqual({
       total: 4,
@@ -389,33 +391,39 @@ describe("applyLiveEventsToSnapshot reducer", () => {
     expect(addressTrial.state).toBe(LIVE_TRIAL_STATE.RUNNING);
     expect(addressTrial.started_at).toBe("2026-12-04T10:15:31.000Z");
 
-    // Provider resumed clears pause; terminal closes listen and completes run
-    const finished = applyLiveEventsToSnapshot(updated, [
-      {
-        seq: 24,
-        type: LIVE_VIEW_EVENT_TYPE.PROVIDER_RESUMED,
-        at: "2026-12-04T10:16:00.000Z",
-        scenario_key: null,
-        payload: { provider: "vapi" },
-      },
-      {
-        seq: 25,
-        type: LIVE_VIEW_EVENT_TYPE.TERMINAL,
-        at: "2026-12-04T10:16:10.000Z",
-        scenario_key: null,
-        payload: {
-          stage: "completed",
-          reason: null,
-          failure: null,
-          scenario_counts: { passed: 3, failed: 1, errored: 0, skipped: 0 },
+    // Provider resumed clears pause; guest terminal clears pause & listen_live
+    // but leaves terminal run.status and ended_at to platform finalization.
+    const afterGuestTerminal = applyLiveEventsToSnapshot(
+      updated,
+      [
+        {
+          seq: 24,
+          type: LIVE_VIEW_EVENT_TYPE.PROVIDER_RESUMED,
+          at: "2026-12-04T10:16:00.000Z",
+          scenario_key: null,
+          payload: { provider: "vapi" },
         },
-      },
-    ]);
-    assertCountInvariants(finished);
-    expect(finished.run.pause).toBeNull();
-    expect(finished.run.status).toBe(LIVE_RUN_STATUS.COMPLETED);
-    expect(finished.run.ended_at).toBe("2026-12-04T10:16:10.000Z");
-    expect(finished.run.listen_live).toEqual({
+        {
+          seq: 25,
+          type: LIVE_VIEW_EVENT_TYPE.TERMINAL,
+          at: "2026-12-04T10:16:10.000Z",
+          scenario_key: null,
+          payload: {
+            stage: "completed",
+            reason: null,
+            failure: null,
+            scenario_counts: { passed: 3, failed: 1, errored: 0, skipped: 0 },
+          },
+        },
+      ],
+      { lastAppliedSeq: 23, cursor: "cur_opaque_25" },
+    );
+    assertCountInvariants(afterGuestTerminal);
+    expect(afterGuestTerminal.cursor).toBe("cur_opaque_25");
+    expect(afterGuestTerminal.run.pause).toBeNull();
+    expect(afterGuestTerminal.run.status).toBe(LIVE_RUN_STATUS.RUNNING);
+    expect(afterGuestTerminal.run.ended_at).toBeNull();
+    expect(afterGuestTerminal.run.listen_live).toEqual({
       available: false,
       reason: LIVE_LISTEN_UNAVAILABLE_REASON.CALL_ENDED,
     });
@@ -456,10 +464,11 @@ describe("applyLiveEventsToSnapshot reducer", () => {
     assertCountInvariants(updated);
   });
 
-  it("deduplicates by seq and (scenario_key, turn) across out-of-order and overlapping events", () => {
+  it("deduplicates by lastAppliedSeq, seq, and (scenario_key, turn) while keeping opaque cursor intact", () => {
     const initial = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    initial.cursor = "cur_opaque_18";
     const events = [
-      // Stale seq <= 18 is ignored
+      // Stale seq <= 18 is ignored via lastAppliedSeq
       {
         seq: 18,
         type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
@@ -493,59 +502,70 @@ describe("applyLiveEventsToSnapshot reducer", () => {
       },
     ];
 
-    const updated = applyLiveEventsToSnapshot(initial, events);
+    const updated = applyLiveEventsToSnapshot(initial, events, {
+      lastAppliedSeq: 18,
+    });
     const cancelTrial = updated.trials.find(
       (trial) => trial.scenario_key === "cancel-subscription__t1",
     );
-    expect(updated.cursor).toBe("20");
+    expect(updated.cursor).toBe("cur_opaque_18");
     expect(cancelTrial.turn_count).toBe(3);
 
     // Re-applying already-applied seqs returns original reference unchanged
-    expect(applyLiveEventsToSnapshot(updated, events)).toBe(updated);
+    expect(
+      applyLiveEventsToSnapshot(updated, events, { lastAppliedSeq: 20 }),
+    ).toBe(updated);
   });
 
-  it("does not prematurely flip stop_requested to stopped on canceled terminal event", () => {
+  it("keeps stop_requested unchanged when guest emits terminal with stage completed or canceled", () => {
     const stopping = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
     stopping.run.status = LIVE_RUN_STATUS.STOP_REQUESTED;
 
-    const afterCancelTerminal = applyLiveEventsToSnapshot(stopping, [
+    const afterCompletedTerminal = applyLiveEventsToSnapshot(stopping, [
       {
         seq: 19,
         type: LIVE_VIEW_EVENT_TYPE.TERMINAL,
         at: "2026-12-04T10:16:00.000Z",
         scenario_key: null,
         payload: {
-          stage: "canceled",
-          reason: "user_canceled",
+          stage: "completed",
+          reason: null,
           failure: null,
-          scenario_counts: { passed: 1, failed: 1, errored: 0, skipped: 2 },
+          scenario_counts: { passed: 2, failed: 1, errored: 0, skipped: 1 },
         },
       },
     ]);
 
-    expect(afterCancelTerminal.run.status).toBe(LIVE_RUN_STATUS.STOP_REQUESTED);
+    expect(afterCompletedTerminal.run.status).toBe(
+      LIVE_RUN_STATUS.STOP_REQUESTED,
+    );
   });
 
   it("ignores provider_paused on terminal runs and tolerates unknown future event types", () => {
     const terminal = clone(LIVE_VIEW_FIXTURES.snapshotStopped);
-    const updated = applyLiveEventsToSnapshot(terminal, [
-      {
-        seq: 32,
-        type: LIVE_VIEW_EVENT_TYPE.PROVIDER_PAUSED,
-        at: "2026-12-04T10:18:10.000Z",
-        scenario_key: null,
-        payload: LIVE_VIEW_FIXTURES.alkV14Events.provider_paused,
-      },
-      {
-        seq: 33,
-        type: "future_v15_custom_event",
-        at: "2026-12-04T10:18:12.000Z",
-        scenario_key: null,
-        payload: { extra: true },
-      },
-    ]);
+    terminal.cursor = "cur_stopped_31";
+    const updated = applyLiveEventsToSnapshot(
+      terminal,
+      [
+        {
+          seq: 32,
+          type: LIVE_VIEW_EVENT_TYPE.PROVIDER_PAUSED,
+          at: "2026-12-04T10:18:10.000Z",
+          scenario_key: null,
+          payload: LIVE_VIEW_FIXTURES.alkV14Events.provider_paused,
+        },
+        {
+          seq: 33,
+          type: "future_v15_custom_event",
+          at: "2026-12-04T10:18:12.000Z",
+          scenario_key: null,
+          payload: { extra: true },
+        },
+      ],
+      { lastAppliedSeq: 31, cursor: "cur_stopped_33" },
+    );
 
-    expect(updated.cursor).toBe("33");
+    expect(updated.cursor).toBe("cur_stopped_33");
     expect(updated.run.pause).toBeNull();
     expect(updated.run.last_event_at).toBe("2026-12-04T10:18:12.000Z");
   });
@@ -710,6 +730,7 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
 
   it("T5: handles legacy guests with no scenario_turn events cleanly at trial level", async () => {
     const legacySnapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    legacySnapshot.cursor = "cur_legacy_18";
     legacySnapshot.trials[2].turn_count = 0;
 
     axios.get.mockImplementation((url) => {
@@ -795,39 +816,28 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
     });
 
     await waitFor(() => {
-      expect(result.current.liveRun.cursor).toBe("20");
+      expect(result.current.liveRun.run.counts.running).toBe(2);
     });
 
+    // Opaque server cursor is preserved verbatim (never synthesized to "20")
+    expect(result.current.liveRun.cursor).toBe("cur_legacy_18");
     expect(result.current.liveRun.error).toBeNull();
-    expect(result.current.liveRun.run.counts.running).toBe(2);
     expect(result.current.liveRun.run.counts.queued).toBe(0);
     assertCountInvariants(result.current.liveRun.snapshot);
     expect(result.current.trialEvidence.turns).toEqual([]);
     expect(result.current.trialEvidence.error).toBeNull();
   });
 
-  it("T6: detects WS sequence gap, catches up across paginated /live/events without duplicate turns, and handles resync frames", async () => {
+  it("T6: preserves opaque non-numeric cursors across WS gap resync without duplicate turns", async () => {
     const initialSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
-    const updatedSnapshotWithReceipt = clone(
-      LIVE_VIEW_FIXTURES.snapshotRunning,
-    );
-    updatedSnapshotWithReceipt.cursor = "21";
-    updatedSnapshotWithReceipt.trials[2].state = LIVE_TRIAL_STATE.DONE;
-    updatedSnapshotWithReceipt.trials[2].verdict = "passed";
-    updatedSnapshotWithReceipt.run.counts.running = 0;
-    updatedSnapshotWithReceipt.run.counts.done = 3;
-    updatedSnapshotWithReceipt.run.counts.passed = 2;
+    initialSnapshot.cursor = "cur_abc_18";
 
-    let snapshotCalls = 0;
+    const requestedAfterCursors = [];
     let eventsCalls = 0;
 
     axios.get.mockImplementation((url, config) => {
       if (url === liveRunSnapshotPath(executionId)) {
-        snapshotCalls += 1;
-        return Promise.resolve({
-          data:
-            snapshotCalls === 1 ? initialSnapshot : updatedSnapshotWithReceipt,
-        });
+        return Promise.resolve({ data: clone(initialSnapshot) });
       }
       if (url === liveTrialEvidencePath(executionId, runningCallId)) {
         return Promise.resolve({
@@ -837,14 +847,15 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
       if (url === liveRunEventsPath(executionId)) {
         eventsCalls += 1;
         const after = config?.params?.after;
-        // Initial open catch-up returns empty
+        requestedAfterCursors.push(after);
+        // Initial open catch-up returns empty with same opaque cursor
         if (eventsCalls === 1) {
           return Promise.resolve({
-            data: { events: [], cursor: "18", has_more: false },
+            data: { events: [], cursor: "cur_abc_18", has_more: false },
           });
         }
-        // Gap catch-up page 1 (after=18): seq 19 (duplicate turn 1) + seq 20 (turn 2), has_more: true
-        if (after === "18") {
+        // Gap catch-up page 1 (after=cur_abc_18): seq 19 (already seen via WS!) + seq 20 (turn 2), has_more: true
+        if (after === "cur_abc_18") {
           return Promise.resolve({
             data: {
               events: [
@@ -871,13 +882,13 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
                   },
                 },
               ],
-              cursor: "20",
+              cursor: "cur_abc_20",
               has_more: true,
             },
           });
         }
-        // Gap catch-up page 2 (after=20): seq 21 (turn 3), has_more: false
-        if (after === "20") {
+        // Gap catch-up page 2 (after=cur_abc_20): seq 21 (turn 3), has_more: false
+        if (after === "cur_abc_20") {
           return Promise.resolve({
             data: {
               events: [
@@ -894,14 +905,13 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
                   },
                 },
               ],
-              cursor: "21",
+              cursor: "cur_abc_21",
               has_more: false,
             },
           });
         }
-        // Resync frame catch-up after=21 returns empty -> triggers snapshot refresh
         return Promise.resolve({
-          data: { events: [], cursor: "21", has_more: false },
+          data: { events: [], cursor: after, has_more: false },
         });
       }
       return Promise.reject(new Error(`Unexpected GET ${url}`));
@@ -919,7 +929,7 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
     );
 
     await waitFor(() => {
-      expect(result.current.liveRun.cursor).toBe("18");
+      expect(result.current.liveRun.cursor).toBe("cur_abc_18");
       expect(result.current.trialEvidence.turns).toHaveLength(2);
       expect(FakeWebSocket.instances).toHaveLength(1);
     });
@@ -933,7 +943,26 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
       expect(eventsCalls).toBe(1);
     });
 
-    // Drop seq 19 & 20 and deliver seq 21 directly -> triggers cursor catch-up
+    // Deliver seq 19 over WS -> opaque cursor remains "cur_abc_18" (NOT "19")
+    act(() => {
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 19,
+        event: {
+          seq: 19,
+          type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+          at: "2026-12-04T10:15:31.000Z",
+          scenario_key: "cancel-subscription__t1",
+          payload: {
+            ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+            turn: 1,
+          },
+        },
+      });
+    });
+    expect(result.current.liveRun.cursor).toBe("cur_abc_18");
+
+    // Drop seq 20 and deliver seq 21 -> gap detected against WS seq 19 -> fetches after=cur_abc_18
     act(() => {
       socket.emitMessage({
         type: LIVE_WS_FRAME_TYPE.EVENT,
@@ -954,11 +983,17 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
     });
 
     await waitFor(() => {
-      expect(result.current.liveRun.cursor).toBe("21");
+      expect(result.current.liveRun.cursor).toBe("cur_abc_21");
       expect(
         result.current.trialEvidence.turns.map((turn) => turn.turn),
       ).toEqual([0, 1, 2, 3]);
     });
+
+    expect(requestedAfterCursors).toEqual([
+      "cur_abc_18",
+      "cur_abc_18",
+      "cur_abc_20",
+    ]);
 
     const runningTrial = result.current.liveRun.trials.find(
       (trial) => trial.scenario_key === "cancel-subscription__t1",
@@ -985,26 +1020,423 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
     });
     expect(eventsCalls).toBe(callsBeforeDuplicate);
     expect(result.current.trialEvidence.turns).toHaveLength(4);
+  });
 
-    // Resync frame with no new events triggers authoritative snapshot refresh (e.g. receipt landed)
+  it("refreshes authoritative snapshot and mounted trial evidence on resync even when pending events also arrive", async () => {
+    const initialSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    initialSnapshot.cursor = "cur_r_18";
+
+    // Receipt landed for cancel-subscription__t1 at the same time address-change__t1 emitted an event
+    const snapshotAfterReceipt = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    snapshotAfterReceipt.cursor = "cur_r_18";
+    snapshotAfterReceipt.trials[2].state = LIVE_TRIAL_STATE.DONE;
+    snapshotAfterReceipt.trials[2].verdict = "passed";
+    snapshotAfterReceipt.run.counts.running = 0;
+    snapshotAfterReceipt.run.counts.done = 3;
+    snapshotAfterReceipt.run.counts.passed = 2;
+
+    const finalCancelEvidence = clone(LIVE_VIEW_FIXTURES.trialEvidenceFinal);
+    finalCancelEvidence.turns[0].scenario_key = "cancel-subscription__t1";
+
+    let snapshotCalls = 0;
+    let trialEvidenceCalls = 0;
+    let eventsCalls = 0;
+
+    axios.get.mockImplementation((url) => {
+      if (url === liveRunSnapshotPath(executionId)) {
+        snapshotCalls += 1;
+        return Promise.resolve({
+          data: snapshotCalls === 1 ? initialSnapshot : snapshotAfterReceipt,
+        });
+      }
+      if (url === liveTrialEvidencePath(executionId, runningCallId)) {
+        trialEvidenceCalls += 1;
+        return Promise.resolve({
+          data:
+            trialEvidenceCalls === 1
+              ? clone(LIVE_VIEW_FIXTURES.trialEvidenceLive)
+              : finalCancelEvidence,
+        });
+      }
+      if (url === liveRunEventsPath(executionId)) {
+        eventsCalls += 1;
+        if (eventsCalls === 1) {
+          return Promise.resolve({
+            data: { events: [], cursor: "cur_r_18", has_more: false },
+          });
+        }
+        // Pending event on another trial alongside the receipt!
+        return Promise.resolve({
+          data: {
+            events: [
+              {
+                seq: 19,
+                type: LIVE_VIEW_EVENT_TYPE.SCENARIO_STARTED,
+                at: "2026-12-04T10:15:40.000Z",
+                scenario_key: "address-change__t1",
+                payload: {
+                  scenario_key: "address-change__t1",
+                  world_index: 2,
+                  scenario_attempt: 1,
+                },
+              },
+            ],
+            cursor: "cur_r_19",
+            has_more: false,
+          },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    const queryClient = createQueryClient();
+    const { result } = renderHook(
+      () => ({
+        liveRun: useLiveRun(executionId),
+        trialEvidence: useLiveTrialEvidence(executionId, runningCallId),
+      }),
+      { wrapper: createWrapper(queryClient) },
+    );
+
+    await waitFor(() => {
+      expect(FakeWebSocket.instances).toHaveLength(1);
+      expect(result.current.trialEvidence.isFinal).toBe(false);
+    });
+
+    const socket = FakeWebSocket.instances[0];
+    act(() => {
+      socket.emitOpen();
+    });
+    await waitFor(() => {
+      expect(eventsCalls).toBe(1);
+    });
+
     act(() => {
       socket.emitMessage({ type: LIVE_WS_FRAME_TYPE.RESYNC });
     });
 
     await waitFor(() => {
+      // Authoritative receipt verdict, counts, and final trial evidence ALL updated
       expect(result.current.liveRun.run.counts.passed).toBe(2);
+      expect(result.current.trialEvidence.isFinal).toBe(true);
+      // Pending event on the other trial was ALSO applied
+      expect(result.current.liveRun.run.counts.running).toBe(1);
+      expect(result.current.liveRun.cursor).toBe("cur_r_19");
     });
+
+    const finishedTrial = result.current.liveRun.trials.find(
+      (trial) => trial.scenario_key === "cancel-subscription__t1",
+    );
+    expect(finishedTrial.state).toBe(LIVE_TRIAL_STATE.DONE);
+    expect(finishedTrial.verdict).toBe("passed");
     assertCountInvariants(result.current.liveRun.snapshot);
+  });
+
+  it("continues bounded catch-up batches beyond 25 pages while has_more is true with no further WS frames", async () => {
+    const totalPages = LIVE_EVENTS_MAX_PAGES + 3; // 28 pages (> 25)
+    const initialSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    initialSnapshot.cursor = "cur_page_0";
+    initialSnapshot.trials[2].turn_count = 0;
+
+    const terminalSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotStopped);
+    terminalSnapshot.run.status = LIVE_RUN_STATUS.COMPLETED;
+    terminalSnapshot.cursor = `cur_page_${totalPages}`;
+
+    let snapshotCalls = 0;
+    const seenCursors = [];
+
+    axios.get.mockImplementation((url, config) => {
+      if (url === liveRunSnapshotPath(executionId)) {
+        snapshotCalls += 1;
+        return Promise.resolve({
+          data: snapshotCalls === 1 ? initialSnapshot : terminalSnapshot,
+        });
+      }
+      if (url === liveRunEventsPath(executionId)) {
+        const after = config?.params?.after ?? "cur_page_0";
+        seenCursors.push(after);
+        const match = /^cur_page_(\d+)$/.exec(after);
+        const pageIndex = match ? Number.parseInt(match[1], 10) + 1 : 1;
+        if (pageIndex > totalPages) {
+          return Promise.resolve({
+            data: {
+              events: [],
+              cursor: `cur_page_${totalPages}`,
+              has_more: false,
+            },
+          });
+        }
+        const isLastPage = pageIndex === totalPages;
+        const pageEvents = [
+          {
+            seq: pageIndex,
+            type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+            at: `2026-12-04T10:16:${String(pageIndex).padStart(2, "0")}.000Z`,
+            scenario_key: "cancel-subscription__t1",
+            payload: {
+              ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+              turn: pageIndex - 1,
+              text: `Turn ${pageIndex - 1}`,
+            },
+          },
+        ];
+        if (isLastPage) {
+          pageEvents.push({
+            seq: pageIndex + 1,
+            type: LIVE_VIEW_EVENT_TYPE.TERMINAL,
+            at: "2026-12-04T10:17:00.000Z",
+            scenario_key: null,
+            payload: {
+              stage: "completed",
+              reason: null,
+              failure: null,
+              scenario_counts: { passed: 3, failed: 1, errored: 0, skipped: 0 },
+            },
+          });
+        }
+        return Promise.resolve({
+          data: {
+            events: pageEvents,
+            cursor: `cur_page_${pageIndex}`,
+            has_more: !isLastPage,
+          },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    const queryClient = createQueryClient();
+    const { result, unmount } = renderHook(() => useLiveRun(executionId), {
+      wrapper: createWrapper(queryClient),
+    });
+
+    await waitFor(() => {
+      expect(FakeWebSocket.instances).toHaveLength(1);
+    });
+
+    // Open socket and send ZERO WS frames; all 28 pages must drain automatically
+    const socket = FakeWebSocket.instances[0];
+    act(() => {
+      socket.emitOpen();
+    });
+
+    await waitFor(() => {
+      expect(result.current.isTerminal).toBe(true);
+      expect(result.current.cursor).toBe(`cur_page_${totalPages}`);
+    });
+
+    expect(seenCursors).toHaveLength(totalPages);
+    expect(seenCursors[0]).toBe("cur_page_0");
+    expect(seenCursors[totalPages - 1]).toBe(`cur_page_${totalPages - 1}`);
+    expect(snapshotCalls).toBe(2);
+    expect(socket.close).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it("keeps streaming open on guest terminal during delayed finalization and stop_requested races until server snapshot confirms terminal", async () => {
+    vi.useFakeTimers();
+
+    const stopRequestedSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    stopRequestedSnapshot.cursor = "cur_stop_18";
+    stopRequestedSnapshot.run.status = LIVE_RUN_STATUS.STOP_REQUESTED;
+
+    const confirmedStoppedSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotStopped);
+    confirmedStoppedSnapshot.cursor = "cur_stop_20";
+
+    let snapshotCalls = 0;
+    let trialEvidenceCalls = 0;
+
+    axios.get.mockImplementation((url) => {
+      if (url === liveRunSnapshotPath(executionId)) {
+        snapshotCalls += 1;
+        // 1: initial load (stop_requested), 2: immediate refresh after guest terminal (still stop_requested - delayed finalization!), 3: 3s poll confirms stopped
+        if (snapshotCalls <= 2) {
+          return Promise.resolve({ data: clone(stopRequestedSnapshot) });
+        }
+        return Promise.resolve({ data: clone(confirmedStoppedSnapshot) });
+      }
+      if (url === liveRunEventsPath(executionId)) {
+        return Promise.resolve({
+          data: { events: [], cursor: "cur_stop_18", has_more: false },
+        });
+      }
+      if (url === liveTrialEvidencePath(executionId, runningCallId)) {
+        trialEvidenceCalls += 1;
+        return Promise.resolve({
+          data:
+            trialEvidenceCalls === 1
+              ? clone(LIVE_VIEW_FIXTURES.trialEvidenceLive)
+              : clone(LIVE_VIEW_FIXTURES.trialEvidenceFinal),
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    const queryClient = createQueryClient();
+    const { result, unmount } = renderHook(
+      () => ({
+        liveRun: useLiveRun(executionId),
+        trialEvidence: useLiveTrialEvidence(executionId, runningCallId),
+      }),
+      { wrapper: createWrapper(queryClient) },
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.liveRun.run?.status).toBe(
+      LIVE_RUN_STATUS.STOP_REQUESTED,
+    );
+    expect(FakeWebSocket.instances).toHaveLength(1);
+
+    const socket = FakeWebSocket.instances[0];
+    await act(async () => {
+      socket.emitOpen();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    // Guest emits terminal { stage: "completed" } during stop_requested race
+    await act(async () => {
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 19,
+        event: {
+          seq: 19,
+          type: LIVE_VIEW_EVENT_TYPE.TERMINAL,
+          at: "2026-12-04T10:16:50.000Z",
+          scenario_key: null,
+          payload: {
+            stage: "completed",
+            reason: null,
+            failure: null,
+            scenario_counts: { passed: 2, failed: 1, errored: 0, skipped: 1 },
+          },
+        },
+      });
+      await vi.advanceTimersByTimeAsync(1);
+    });
+
+    // Must NOT flip to completed or close WS while platform still reports stop_requested
+    expect(snapshotCalls).toBe(2);
+    expect(result.current.liveRun.run.status).toBe(
+      LIVE_RUN_STATUS.STOP_REQUESTED,
+    );
+    expect(result.current.liveRun.isTerminal).toBe(false);
+    expect(socket.close).not.toHaveBeenCalled();
+
+    // 3 s later, finalization poll confirms stopped -> WS closes and polling stops
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LIVE_POLL_INTERVAL_MS);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+
+    expect(snapshotCalls).toBe(3);
+    expect(result.current.liveRun.isTerminal).toBe(true);
+    expect(result.current.liveRun.run.status).toBe(LIVE_RUN_STATUS.STOPPED);
+    expect(socket.close).toHaveBeenCalledTimes(1);
+
+    // No further polls after server confirms terminal
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LIVE_POLL_INTERVAL_MS * 3);
+    });
+    expect(snapshotCalls).toBe(3);
+    unmount();
+  });
+
+  it("retries authoritative refresh after a failed post-terminal snapshot fetch and closes once confirmed", async () => {
+    vi.useFakeTimers();
+
+    const runningSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    runningSnapshot.cursor = "cur_retry_18";
+    const completedSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotStopped);
+    completedSnapshot.cursor = "cur_retry_20";
+    completedSnapshot.run.status = LIVE_RUN_STATUS.COMPLETED;
+
+    let snapshotCalls = 0;
+
+    axios.get.mockImplementation((url) => {
+      if (url === liveRunSnapshotPath(executionId)) {
+        snapshotCalls += 1;
+        if (snapshotCalls === 1) {
+          return Promise.resolve({ data: clone(runningSnapshot) });
+        }
+        if (snapshotCalls === 2) {
+          return Promise.reject(new Error("503 temporary backend error"));
+        }
+        return Promise.resolve({ data: clone(completedSnapshot) });
+      }
+      return Promise.resolve({
+        data: { events: [], cursor: "cur_retry_18", has_more: false },
+      });
+    });
+
+    const queryClient = createQueryClient();
+    const { result, unmount } = renderHook(() => useLiveRun(executionId), {
+      wrapper: createWrapper(queryClient),
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const socket = FakeWebSocket.instances[0];
+    await act(async () => {
+      socket.emitOpen();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    // Guest terminal triggers immediate refresh which fails with 503
+    await act(async () => {
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 19,
+        event: {
+          seq: 19,
+          type: LIVE_VIEW_EVENT_TYPE.TERMINAL,
+          at: "2026-12-04T10:17:00.000Z",
+          scenario_key: null,
+          payload: {
+            stage: "completed",
+            reason: null,
+            failure: null,
+            scenario_counts: { passed: 3, failed: 1, errored: 0, skipped: 0 },
+          },
+        },
+      });
+      await vi.advanceTimersByTimeAsync(1);
+    });
+
+    expect(snapshotCalls).toBe(2);
+    expect(result.current.isTerminal).toBe(false);
+    expect(socket.close).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalled();
+
+    // 3 s later, retry succeeds with server-confirmed completed status
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LIVE_POLL_INTERVAL_MS);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+
+    expect(snapshotCalls).toBe(3);
+    expect(result.current.isTerminal).toBe(true);
+    expect(result.current.run.status).toBe(LIVE_RUN_STATUS.COMPLETED);
+    expect(socket.close).toHaveBeenCalledTimes(1);
+    unmount();
   });
 
   it("T7: falls back to 3 s snapshot and trial polling when WS is blocked and stops polling on terminal status", async () => {
     vi.useFakeTimers();
 
     const poll1 = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    poll1.cursor = "cur_poll_18";
     const poll2 = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
-    poll2.cursor = "19";
+    poll2.cursor = "cur_poll_19";
     poll2.trials[2].turn_count = 3;
     const poll3Terminal = clone(LIVE_VIEW_FIXTURES.snapshotStopped);
+    poll3Terminal.cursor = "cur_poll_31";
 
     const trialPoll1 = clone(LIVE_VIEW_FIXTURES.trialEvidenceLive);
     const trialPoll2Final = clone(LIVE_VIEW_FIXTURES.trialEvidenceFinal);
@@ -1025,7 +1457,7 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
         });
       }
       return Promise.resolve({
-        data: { events: [], cursor: "18", has_more: false },
+        data: { events: [], cursor: "cur_poll_18", has_more: false },
       });
     });
 
@@ -1043,14 +1475,13 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
       { wrapper },
     );
 
-    // Flush initial snapshot and trial queries
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
 
     expect(snapshotFetchCount).toBe(1);
     expect(trialFetchCount).toBe(1);
-    expect(result.current.liveRun.cursor).toBe("18");
+    expect(result.current.liveRun.cursor).toBe("cur_poll_18");
     expect(FakeWebSocket.instances).toHaveLength(1);
 
     // Block/fail WebSocket (non-auth 1006)
@@ -1070,7 +1501,7 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
       await vi.advanceTimersByTimeAsync(1);
     });
     expect(snapshotFetchCount).toBe(2);
-    expect(result.current.liveRun.cursor).toBe("19");
+    expect(result.current.liveRun.cursor).toBe("cur_poll_19");
     expect(trialFetchCount).toBe(2);
     expect(result.current.trialEvidence.isFinal).toBe(true);
 
@@ -1097,35 +1528,50 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
     expect(FakeWebSocket.instances).toHaveLength(socketCountAtTerminal);
   });
 
-  it("stops fallback polling and catches up from cursor once WS reconnects", async () => {
+  it("stops fallback polling, refreshes authoritative snapshot, and catches up from cursor once WS reconnects", async () => {
     vi.useFakeTimers();
 
     const poll1 = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    poll1.cursor = "cur_rec_18";
     const poll2 = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
-    poll2.cursor = "19";
+    poll2.cursor = "cur_rec_19";
+    const reconnectSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    reconnectSnapshot.cursor = "cur_rec_19";
+    reconnectSnapshot.trials[2].state = LIVE_TRIAL_STATE.DONE;
+    reconnectSnapshot.trials[2].verdict = "passed";
+    reconnectSnapshot.run.counts.running = 0;
+    reconnectSnapshot.run.counts.done = 3;
+    reconnectSnapshot.run.counts.passed = 2;
+
     let snapshotCalls = 0;
     let eventsCalls = 0;
 
     axios.get.mockImplementation((url, config) => {
       if (url === liveRunSnapshotPath(executionId)) {
         snapshotCalls += 1;
-        return Promise.resolve({ data: snapshotCalls === 1 ? poll1 : poll2 });
+        if (snapshotCalls === 1) return Promise.resolve({ data: poll1 });
+        if (snapshotCalls === 2) return Promise.resolve({ data: poll2 });
+        return Promise.resolve({ data: reconnectSnapshot });
       }
       if (url === liveRunEventsPath(executionId)) {
         eventsCalls += 1;
-        expect(config?.params?.after).toBe("19");
+        expect(config?.params?.after).toBe("cur_rec_19");
         return Promise.resolve({
           data: {
             events: [
               {
                 seq: 20,
-                type: LIVE_VIEW_EVENT_TYPE.HEARTBEAT,
+                type: LIVE_VIEW_EVENT_TYPE.SCENARIO_STARTED,
                 at: "2026-12-04T10:15:45.000Z",
-                scenario_key: null,
-                payload: { active: ["cancel-subscription__t1"], queued: 1 },
+                scenario_key: "address-change__t1",
+                payload: {
+                  scenario_key: "address-change__t1",
+                  world_index: 1,
+                  scenario_attempt: 1,
+                },
               },
             ],
-            cursor: "20",
+            cursor: "cur_rec_20",
             has_more: false,
           },
         });
@@ -1156,7 +1602,7 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
       await vi.advanceTimersByTimeAsync(1);
     });
     expect(snapshotCalls).toBe(2);
-    expect(result.current.cursor).toBe("19");
+    expect(result.current.cursor).toBe("cur_rec_19");
     expect(FakeWebSocket.instances.length).toBeGreaterThanOrEqual(2);
 
     const latestSocket =
@@ -1171,13 +1617,16 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
 
     expect(result.current.isConnected).toBe(true);
     expect(result.current.isPollingFallback).toBe(false);
+    expect(snapshotCalls).toBe(3);
     expect(eventsCalls).toBe(1);
-    expect(result.current.cursor).toBe("20");
+    expect(result.current.run.counts.passed).toBe(2);
+    expect(result.current.run.counts.running).toBe(1);
+    expect(result.current.cursor).toBe("cur_rec_20");
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(LIVE_POLL_INTERVAL_MS * 3);
     });
-    expect(snapshotCalls).toBe(2);
+    expect(snapshotCalls).toBe(3);
     unmount();
   });
 
@@ -1226,6 +1675,7 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
 
   it("T8: rehydrates running state cleanly across unmount/remount and fresh-client reload without resetting", async () => {
     const runningSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    runningSnapshot.cursor = "cur_reload_18";
     axios.get.mockImplementation((url) => {
       if (url === liveRunSnapshotPath(executionId)) {
         return Promise.resolve({ data: clone(runningSnapshot) });
@@ -1279,14 +1729,13 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
     });
     await waitFor(() => {
       expect(reloaded.result.current.run?.status).toBe(LIVE_RUN_STATUS.RUNNING);
-      expect(reloaded.result.current.cursor).toBe("18");
+      expect(reloaded.result.current.cursor).toBe("cur_reload_18");
       expect(reloaded.result.current.isTerminal).toBe(false);
     });
     reloaded.unmount();
   });
 
-  it("never opens a WebSocket for an already-terminal run and closes WS immediately on terminal event", async () => {
-    // 1. Already-terminal snapshot
+  it("never opens a WebSocket for an already-terminal run", async () => {
     axios.get.mockResolvedValueOnce({
       data: clone(LIVE_VIEW_FIXTURES.snapshotStopped),
     });
@@ -1301,62 +1750,6 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
     });
     expect(FakeWebSocket.instances).toHaveLength(0);
     terminalHook.unmount();
-
-    // 2. Active run transitions to terminal via WS frame
-    const finalSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotStopped);
-    finalSnapshot.run.status = LIVE_RUN_STATUS.COMPLETED;
-    let snapshotCalls = 0;
-
-    axios.get.mockImplementation((url) => {
-      if (url === liveRunSnapshotPath(executionId)) {
-        snapshotCalls += 1;
-        return Promise.resolve({
-          data:
-            snapshotCalls === 1
-              ? clone(LIVE_VIEW_FIXTURES.snapshotRunning)
-              : finalSnapshot,
-        });
-      }
-      return Promise.resolve({
-        data: { events: [], cursor: "18", has_more: false },
-      });
-    });
-
-    const activeClient = createQueryClient();
-    const activeHook = renderHook(() => useLiveRun(executionId), {
-      wrapper: createWrapper(activeClient),
-    });
-
-    await waitFor(() => {
-      expect(FakeWebSocket.instances).toHaveLength(1);
-    });
-
-    const socket = FakeWebSocket.instances[0];
-    act(() => {
-      socket.emitOpen();
-      socket.emitMessage({
-        type: LIVE_WS_FRAME_TYPE.EVENT,
-        seq: 19,
-        event: {
-          seq: 19,
-          type: LIVE_VIEW_EVENT_TYPE.TERMINAL,
-          at: "2026-12-04T10:17:15.000Z",
-          scenario_key: null,
-          payload: {
-            stage: "completed",
-            reason: null,
-            failure: null,
-            scenario_counts: { passed: 3, failed: 1, errored: 0, skipped: 0 },
-          },
-        },
-      });
-    });
-
-    await waitFor(() => {
-      expect(activeHook.result.current.isTerminal).toBe(true);
-      expect(socket.close).toHaveBeenCalledTimes(1);
-    });
-    activeHook.unmount();
   });
 
   it("refreshes mounted trial evidence via REST when redacted call_monitor event arrives over WS", async () => {

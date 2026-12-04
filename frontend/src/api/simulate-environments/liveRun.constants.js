@@ -69,12 +69,6 @@ export const LIVE_WS_FRAME_TYPE = Object.freeze({
   RESYNC: "resync",
 });
 
-export const LIVE_TERMINAL_STAGE = Object.freeze({
-  COMPLETED: "completed",
-  FAILED: "failed",
-  CANCELED: "canceled",
-});
-
 export const LIVE_SOCKET_STATUS = Object.freeze({
   IDLE: "idle",
   CONNECTING: "connecting",
