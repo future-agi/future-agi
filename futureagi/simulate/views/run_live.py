@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
+import uuid
+
 from rest_framework import status
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
+from accounts.models.workspace import Workspace
+from simulate.selectors.live_events import (
+    InvalidLiveEventsCursorError,
+    list_live_run_events,
+    parse_live_events_cursor,
+    scoped_live_events_execution,
+)
 from simulate.selectors.live_run import get_live_run_snapshot, scoped_live_execution
 from simulate.serializers.harness_job import HARNESS_OPERATION_KEY
 from simulate.serializers.live_view import (
@@ -73,6 +83,34 @@ def _check_live_view_gate(request, *, check_org: bool = True) -> Response | None
     return None
 
 
+def _request_workspace(request):
+    workspace = getattr(request, "workspace", None)
+    if workspace is not None:
+        return workspace
+    workspace_id = request.headers.get("X-Workspace-Id")
+    if not workspace_id:
+        return None
+    try:
+        parsed_workspace_id = uuid.UUID(str(workspace_id))
+    except (ValueError, TypeError):
+        raise PermissionDenied("Access denied to this workspace") from None
+    organization = _request_organization(request)
+    if organization is None:
+        raise PermissionDenied("Access denied to this workspace")
+    workspace = (
+        Workspace.no_workspace_objects.select_related("organization")
+        .filter(
+            id=parsed_workspace_id,
+            organization=organization,
+            is_active=True,
+        )
+        .first()
+    )
+    if workspace is None or not request.user.can_access_workspace(workspace):
+        raise PermissionDenied("Access denied to this workspace")
+    return workspace
+
+
 def _execution_not_found_response() -> Response:
     return Response(
         build_error_envelope(
@@ -123,7 +161,50 @@ class RunLiveEventsView(APIView):
         gate = _check_live_view_gate(request)
         if gate is not None:
             return gate
-        return _not_implemented_response()
+
+        raw_after = request.query_params.get("after")
+        try:
+            parse_live_events_cursor(raw_after)
+        except InvalidLiveEventsCursorError as exc:
+            return Response(
+                build_error_envelope(
+                    str(exc),
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    code="invalid_cursor",
+                    details={"after": [str(exc)]},
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        raw_scenario_key = request.query_params.get("scenario_key")
+        if raw_scenario_key is not None and not raw_scenario_key.strip():
+            return Response(
+                build_error_envelope(
+                    "scenario_key may not be blank.",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    code="invalid",
+                    details={"scenario_key": ["This field may not be blank."]},
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        workspace = _request_workspace(request)
+        execution = scoped_live_events_execution(
+            test_execution_id=test_execution_id,
+            organization=_request_organization(request),
+            workspace=workspace,
+        )
+        if execution is None:
+            return _execution_not_found_response()
+
+        query = request.validated_query_data
+        page = list_live_run_events(
+            execution,
+            after=raw_after,
+            limit=query["limit"],
+            scenario_key=query.get("scenario_key"),
+        )
+        return Response(page, status=status.HTTP_200_OK)
 
 
 class RunLiveTrialView(APIView):

@@ -51,6 +51,13 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.selectors.live_epoch import LiveRunEpoch, resolve_live_epoch
+from simulate.selectors.live_pause import (
+    ActiveProviderPause,
+    LiveRunPause,
+    ProviderPauseTracker,
+    pause_expires_at_from_payload,
+    resolve_live_pause,
+)
 from simulate.selectors.run_resume import (
     INTERRUPTED_JOB_STATES,
     RESUMES,
@@ -208,13 +215,6 @@ class LiveRunCriticalCounts(TypedDict):
     failed: int
 
 
-class LiveRunPause(TypedDict):
-    provider: str
-    status_code: int
-    retry_after_s: int
-    since: str
-
-
 class LiveRunGroupRef(TypedDict):
     id: str
     member_count: int
@@ -300,6 +300,7 @@ class _EventProjection:
     last_event_at: datetime | None
     by_scenario_key: dict[str, _TrialEventState]
     observed_multi_agent: bool
+    active_pauses: tuple[ActiveProviderPause, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -402,8 +403,24 @@ def _read_snapshot_cache(
         {"cursor", "run", "trials"} <= set(snapshot.keys())
     ):
         return None
+    compare_now = (
+        server_now.astimezone(UTC)
+        if server_now.tzinfo is not None
+        else server_now.replace(tzinfo=UTC)
+    )
     listen_expires_at = _parse_timestamp(cached.get("listen_expires_at"))
-    if listen_expires_at is not None and server_now >= listen_expires_at:
+    if listen_expires_at is not None and compare_now >= listen_expires_at:
+        return None
+    run_summary = snapshot.get("run")
+    cached_pause = (
+        run_summary.get("pause") if isinstance(run_summary, Mapping) else None
+    )
+    pause_expires_at = _parse_timestamp(cached.get("pause_expires_at"))
+    if pause_expires_at is None and cached_pause is not None:
+        pause_expires_at = pause_expires_at_from_payload(cached_pause)
+        if pause_expires_at is None:
+            return None
+    if pause_expires_at is not None and compare_now > pause_expires_at:
         return None
     return snapshot  # type: ignore[return-value]
 
@@ -416,9 +433,11 @@ def _write_snapshot_cache(
     *,
     listen_expires_at: datetime | None,
 ) -> None:
+    pause_expires_at = pause_expires_at_from_payload(snapshot["run"]["pause"])
     envelope = {
         "snapshot": snapshot,
         "listen_expires_at": _format_optional_timestamp(listen_expires_at),
+        "pause_expires_at": _format_optional_timestamp(pause_expires_at),
     }
     try:
         cache.set(cache_key, envelope, timeout=ttl_seconds)
@@ -625,7 +644,7 @@ def _build_live_run_snapshot_with_expiry(
     versions = _resolve_versions(execution, job)
     stop, stops = _resolve_stops(job)
     resume = _resolve_resume(execution, job, trial_sources, all_receipts)
-    pause = _resolve_pause(job, attempt, event_projection, now)
+    pause = _resolve_pause(run_status, event_projection, now)
     epoch = _resolve_epoch(job)
     group = _resolve_group(job)
     listen_live, listen_expires_at = _resolve_listen_live(
@@ -744,6 +763,19 @@ def _latest_attempt(job: HostedHarnessJob) -> HostedHarnessAttempt | None:
     )
 
 
+def _is_prior_cycle_attempt(
+    job: HostedHarnessJob | None,
+    attempt: HostedHarnessAttempt,
+) -> bool:
+    if job is None or not isinstance(job.payload, Mapping):
+        return False
+    metadata = job.payload.get("metadata")
+    if not isinstance(metadata, Mapping):
+        return False
+    cycle_start = metadata.get("attempt_cycle_start")
+    return type(cycle_start) is int and attempt.attempt_number < cycle_start
+
+
 def _pending_rerun_keys_for_attempt(
     job: HostedHarnessJob | None,
     attempt: HostedHarnessAttempt,
@@ -792,6 +824,8 @@ def _project_attempt_events(
     by_scenario_key: dict[str, _TrialEventState] = {}
     observed_multi_agent = False
     excluded_rerun_keys = _pending_rerun_keys_for_attempt(job, attempt)
+    prior_cycle_attempt = _is_prior_cycle_attempt(job, attempt)
+    pause_tracker = ProviderPauseTracker()
 
     event_rows = list(
         attempt_events.filter(event_type__in=_LIVE_VIEW_EVENT_TYPES)
@@ -799,6 +833,12 @@ def _project_attempt_events(
         .values_list("event_type", "emitted_at", "payload")
     )
     for event_type, emitted_at, payload in event_rows:
+        if not prior_cycle_attempt and pause_tracker.observe(
+            event_type=event_type,
+            emitted_at=emitted_at,
+            payload=payload,
+        ):
+            continue
         if not isinstance(payload, Mapping):
             continue
         if event_type == LiveViewEventType.SCENARIO_TURN.value and (
@@ -865,6 +905,7 @@ def _project_attempt_events(
         last_event_at=last_event_at,
         by_scenario_key=by_scenario_key,
         observed_multi_agent=observed_multi_agent,
+        active_pauses=pause_tracker.active_pauses(),
     )
 
 
@@ -876,8 +917,8 @@ def _resolve_live_cursor(
 ) -> str:
     # Prefer the platform-assigned contiguous per-run live sequence counter when present on the job.
     raw_seq = getattr(job, "live_event_seq", None) if job is not None else None
-    if isinstance(raw_seq, int) and not isinstance(raw_seq, bool) and raw_seq >= 0:
-        return str(raw_seq) if raw_seq > 0 else ""
+    if isinstance(raw_seq, int) and not isinstance(raw_seq, bool) and raw_seq > 0:
+        return str(raw_seq)
     if job is not None and attempt.attempt_number > 1:
         total_live_events = HostedHarnessEvent.no_workspace_objects.filter(
             attempt__job_id=job.id,
@@ -2046,12 +2087,15 @@ def _receipt_is_billable(receipt: HostedHarnessReceipt) -> bool:
 
 
 def _resolve_pause(
-    job: HostedHarnessJob | None,
-    attempt: HostedHarnessAttempt | None,
+    run_status: LiveRunStatus,
     event_projection: _EventProjection,
     server_now: datetime,
 ) -> LiveRunPause | None:
-    return None
+    return resolve_live_pause(
+        run_status=run_status,
+        active_pauses=event_projection.active_pauses,
+        server_now=server_now,
+    )
 
 
 def _resolve_epoch(job: HostedHarnessJob | None) -> LiveRunEpoch | None:
