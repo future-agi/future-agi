@@ -48,7 +48,16 @@ from simulate.models import (
     HostedHarnessReceipt,
     HostedHarnessScenario,
     SimulateEvalConfig,
+    SimulationRunGroup,
     TestExecution,
+)
+from simulate.selectors.live_epoch import LiveRunEpoch, resolve_live_epoch
+from simulate.selectors.live_pause import (
+    ActiveProviderPause,
+    LiveRunPause,
+    ProviderPauseTracker,
+    pause_expires_at_from_payload,
+    resolve_live_pause,
 )
 from simulate.selectors.run_resume import (
     INTERRUPTED_JOB_STATES,
@@ -59,6 +68,7 @@ from simulate.selectors.runs import user_executions
 from simulate.services.harness_cancel import (
     RunStop,
     cancel_status,
+    stop_history,
     stop_kind,
     stop_summary,
 )
@@ -207,20 +217,6 @@ class LiveRunCriticalCounts(TypedDict):
     failed: int
 
 
-class LiveRunPause(TypedDict):
-    provider: str
-    status_code: int
-    retry_after_s: int
-    since: str
-
-
-class LiveRunEpoch(TypedDict):
-    fix_run_id: str
-    issue_id: str | None
-    step: str
-    url: str
-
-
 class LiveRunGroupRef(TypedDict):
     id: str
     member_count: int
@@ -306,6 +302,7 @@ class _EventProjection:
     last_event_at: datetime | None
     by_scenario_key: dict[str, _TrialEventState]
     observed_multi_agent: bool
+    active_pauses: tuple[ActiveProviderPause, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -408,8 +405,24 @@ def _read_snapshot_cache(
         {"cursor", "run", "trials"} <= set(snapshot.keys())
     ):
         return None
+    compare_now = (
+        server_now.astimezone(UTC)
+        if server_now.tzinfo is not None
+        else server_now.replace(tzinfo=UTC)
+    )
     listen_expires_at = _parse_timestamp(cached.get("listen_expires_at"))
-    if listen_expires_at is not None and server_now >= listen_expires_at:
+    if listen_expires_at is not None and compare_now >= listen_expires_at:
+        return None
+    run_summary = snapshot.get("run")
+    cached_pause = (
+        run_summary.get("pause") if isinstance(run_summary, Mapping) else None
+    )
+    pause_expires_at = _parse_timestamp(cached.get("pause_expires_at"))
+    if pause_expires_at is None and cached_pause is not None:
+        pause_expires_at = pause_expires_at_from_payload(cached_pause)
+        if pause_expires_at is None:
+            return None
+    if pause_expires_at is not None and compare_now > pause_expires_at:
         return None
     return snapshot  # type: ignore[return-value]
 
@@ -422,9 +435,11 @@ def _write_snapshot_cache(
     *,
     listen_expires_at: datetime | None,
 ) -> None:
+    pause_expires_at = pause_expires_at_from_payload(snapshot["run"]["pause"])
     envelope = {
         "snapshot": snapshot,
         "listen_expires_at": _format_optional_timestamp(listen_expires_at),
+        "pause_expires_at": _format_optional_timestamp(pause_expires_at),
     }
     try:
         cache.set(cache_key, envelope, timeout=ttl_seconds)
@@ -436,11 +451,34 @@ def _write_snapshot_cache(
         )
 
 
+_LIVE_EXECUTION_SELECT_RELATED: tuple[str, ...] = (
+    "run_test",
+    "agent_definition",
+    "agent_version",
+    "run_test__agent_version",
+    "hosted_harness_job",
+    "hosted_harness_job__environment",
+    "hosted_harness_job__agent_version",
+    "hosted_harness_job__environment_version",
+    "hosted_harness_job__suite_version",
+    "hosted_harness_job__environment__environment_version",
+    "hosted_harness_job__fix_run",
+    "hosted_harness_job__fix_run__issue_job__evidence_import__source_issue",
+    "hosted_harness_job__run_group",
+)
+
+
 def _workspace_filter(workspace: Any, relation_prefix: str = "run_test") -> Q:
-    if workspace is None:
-        return Q()
     prefix = f"{relation_prefix}__" if relation_prefix else ""
+    if workspace is None:
+        return Q(**{f"{prefix}workspace__isnull": True}) & (
+            Q(hosted_harness_job__isnull=True)
+            | Q(hosted_harness_job__workspace__isnull=True)
+        )
     workspace_query = Q(**{f"{prefix}workspace": workspace})
+    job_workspace_query = Q(hosted_harness_job__isnull=True) | Q(
+        hosted_harness_job__workspace=workspace
+    )
     if getattr(workspace, "is_default", False):
         workspace_query |= Q(
             **{
@@ -448,7 +486,23 @@ def _workspace_filter(workspace: Any, relation_prefix: str = "run_test") -> Q:
                 f"{prefix}workspace__organization_id": workspace.organization_id,
             }
         ) | Q(**{f"{prefix}workspace__isnull": True})
-    return workspace_query
+        job_workspace_query |= Q(
+            hosted_harness_job__workspace__is_default=True,
+            hosted_harness_job__workspace__organization_id=workspace.organization_id,
+        ) | Q(hosted_harness_job__workspace__isnull=True)
+    return workspace_query & job_workspace_query
+
+
+def _load_projection_execution(
+    test_execution_id: uuid.UUID | str,
+) -> TestExecution | None:
+    return (
+        TestExecution.no_workspace_objects.select_related(
+            *_LIVE_EXECUTION_SELECT_RELATED
+        )
+        .filter(id=test_execution_id, run_test__deleted=False)
+        .first()
+    )
 
 
 def scoped_live_execution(
@@ -462,16 +516,7 @@ def scoped_live_execution(
         return None
     return (
         TestExecution.no_workspace_objects.select_related(
-            "run_test",
-            "agent_definition",
-            "agent_version",
-            "run_test__agent_version",
-            "hosted_harness_job",
-            "hosted_harness_job__environment",
-            "hosted_harness_job__agent_version",
-            "hosted_harness_job__environment_version",
-            "hosted_harness_job__suite_version",
-            "hosted_harness_job__environment__environment_version",
+            *_LIVE_EXECUTION_SELECT_RELATED
         )
         .filter(
             _workspace_filter(workspace, "run_test"),
@@ -493,6 +538,7 @@ def get_live_run_snapshot(
     now = server_now or timezone.now()
     execution_id_text = str(execution.id)
     cache_key: str | None = None
+    projection_execution = execution
 
     if use_cache:
         epoch = _read_snapshot_epoch(execution_id_text)
@@ -505,9 +551,16 @@ def get_live_run_snapshot(
                 "run": cached["run"],
                 "trials": cached["trials"],
             }
+        # Reload projection inputs after capturing the cache epoch so a commit between
+        # caller scope lookup and epoch read cannot cache pre-commit state under the new epoch.
+        fresh_execution = _load_projection_execution(execution.id)
+        if fresh_execution is not None:
+            projection_execution = fresh_execution
+        else:
+            cache_key = None
 
     snapshot, listen_expires_at = _build_live_run_snapshot_with_expiry(
-        execution, server_now=now
+        projection_execution, server_now=now
     )
     if use_cache and cache_key is not None:
         run_status = snapshot["run"]["status"]
@@ -594,7 +647,7 @@ def _build_live_run_snapshot_with_expiry(
     versions = _resolve_versions(execution, job)
     stop, stops = _resolve_stops(job)
     resume = _resolve_resume(execution, job, trial_sources, all_receipts)
-    pause = _resolve_pause(job, attempt, event_projection, now)
+    pause = _resolve_pause(run_status, event_projection, now)
     epoch = _resolve_epoch(job)
     group = _resolve_group(job)
     listen_live, listen_expires_at = _resolve_listen_live(
@@ -713,6 +766,40 @@ def _latest_attempt(job: HostedHarnessJob) -> HostedHarnessAttempt | None:
     )
 
 
+def _is_prior_cycle_attempt(
+    job: HostedHarnessJob | None,
+    attempt: HostedHarnessAttempt,
+) -> bool:
+    if job is None or not isinstance(job.payload, Mapping):
+        return False
+    metadata = job.payload.get("metadata")
+    if not isinstance(metadata, Mapping):
+        return False
+    cycle_start = metadata.get("attempt_cycle_start")
+    return type(cycle_start) is int and attempt.attempt_number < cycle_start
+
+
+def _pending_rerun_keys_for_attempt(
+    job: HostedHarnessJob | None,
+    attempt: HostedHarnessAttempt,
+) -> frozenset[str]:
+    if job is None or not isinstance(job.payload, Mapping):
+        return frozenset()
+    metadata = job.payload.get("metadata")
+    if not isinstance(metadata, Mapping):
+        return frozenset()
+    rerun_keys = metadata.get(RERUN_EXECUTION_KEYS)
+    cycle_start = metadata.get("attempt_cycle_start")
+    if (
+        not isinstance(rerun_keys, list)
+        or not rerun_keys
+        or type(cycle_start) is not int
+        or attempt.attempt_number >= cycle_start
+    ):
+        return frozenset()
+    return frozenset(key for key in rerun_keys if isinstance(key, str) and key)
+
+
 def _project_attempt_events(
     job: HostedHarnessJob | None,
     attempt: HostedHarnessAttempt | None,
@@ -739,6 +826,9 @@ def _project_attempt_events(
 
     by_scenario_key: dict[str, _TrialEventState] = {}
     observed_multi_agent = False
+    excluded_rerun_keys = _pending_rerun_keys_for_attempt(job, attempt)
+    prior_cycle_attempt = _is_prior_cycle_attempt(job, attempt)
+    pause_tracker = ProviderPauseTracker()
 
     event_rows = list(
         attempt_events.filter(event_type__in=_LIVE_VIEW_EVENT_TYPES)
@@ -746,10 +836,25 @@ def _project_attempt_events(
         .values_list("event_type", "emitted_at", "payload")
     )
     for event_type, emitted_at, payload in event_rows:
+        if not prior_cycle_attempt and pause_tracker.observe(
+            event_type=event_type,
+            emitted_at=emitted_at,
+            payload=payload,
+        ):
+            continue
         if not isinstance(payload, Mapping):
             continue
+        if event_type == LiveViewEventType.SCENARIO_TURN.value and (
+            payload.get("handoff") is not None
+            or payload.get("role") == LiveTurnRole.WORKER.value
+        ):
+            observed_multi_agent = True
         raw_scenario_key = payload.get("scenario_key")
-        if not isinstance(raw_scenario_key, str) or not raw_scenario_key:
+        if (
+            not isinstance(raw_scenario_key, str)
+            or not raw_scenario_key
+            or raw_scenario_key in excluded_rerun_keys
+        ):
             continue
 
         trial_state = by_scenario_key.setdefault(raw_scenario_key, _TrialEventState())
@@ -783,11 +888,6 @@ def _project_attempt_events(
                 trial_state.turn_indices.add(turn_number)
             else:
                 trial_state.fallback_turn_count += 1
-            if (
-                payload.get("handoff") is not None
-                or payload.get("role") == LiveTurnRole.WORKER.value
-            ):
-                observed_multi_agent = True
         elif event_type == LiveViewEventType.SCENARIO_GRADING.value:
             trial_state.started = True
             trial_state.grading = True
@@ -808,6 +908,7 @@ def _project_attempt_events(
         last_event_at=last_event_at,
         by_scenario_key=by_scenario_key,
         observed_multi_agent=observed_multi_agent,
+        active_pauses=pause_tracker.active_pauses(),
     )
 
 
@@ -1926,8 +2027,7 @@ def _resolve_stops(
 ) -> tuple[RunStop | None, list[RunStop]]:
     if job is None:
         return None, []
-    current_stop = stop_summary(job)
-    return current_stop, ([current_stop] if current_stop is not None else [])
+    return stop_summary(job), stop_history(job)
 
 
 def _resolve_resume(
@@ -1989,20 +2089,49 @@ def _receipt_is_billable(receipt: HostedHarnessReceipt) -> bool:
 
 
 def _resolve_pause(
-    job: HostedHarnessJob | None,
-    attempt: HostedHarnessAttempt | None,
+    run_status: LiveRunStatus,
     event_projection: _EventProjection,
     server_now: datetime,
 ) -> LiveRunPause | None:
-    return None
+    return resolve_live_pause(
+        run_status=run_status,
+        active_pauses=event_projection.active_pauses,
+        server_now=server_now,
+    )
 
 
 def _resolve_epoch(job: HostedHarnessJob | None) -> LiveRunEpoch | None:
-    return None
+    return resolve_live_epoch(job)
 
 
 def _resolve_group(job: HostedHarnessJob | None) -> LiveRunGroupRef | None:
-    return None
+    if job is None or job.run_group_id is None:
+        return None
+    if "run_group" in job._state.fields_cache:
+        group: SimulationRunGroup | None = job._state.fields_cache["run_group"]
+    else:
+        group = SimulationRunGroup.no_workspace_objects.filter(
+            id=job.run_group_id
+        ).first()
+    if group is None or group.deleted or group.organization_id != job.organization_id:
+        return None
+    member_count = group.member_count
+    position = job.run_group_position
+    if (
+        isinstance(member_count, bool)
+        or not isinstance(member_count, int)
+        or member_count < 1
+        or isinstance(position, bool)
+        or not isinstance(position, int)
+        or position < 1
+        or position > member_count
+    ):
+        return None
+    return {
+        "id": str(group.id),
+        "member_count": member_count,
+        "position": position,
+    }
 
 
 def _resolve_listen_live(

@@ -60,9 +60,18 @@ from simulate.services.hosted_harness_validation import (
     validate_jsonb_strings,
 )
 from simulate.services.live_listen_cache import (
-    clear_job_listen_urls,
+    DEFAULT_LISTEN_CALL_LENGTH_SECONDS,
+    clear_job_listen_urls_unlocked,
     clear_listen_url,
+    clear_run_listen_urls,
+    clear_trial_listen_url,
+    listen_cache_lock,
     store_listen_url,
+)
+from simulate.services.live_run_realtime import (
+    build_live_run_event_item,
+    publish_live_run_event,
+    publish_live_run_resync,
 )
 from simulate.tasks.alk_sim import dispatch_worker_read
 from simulate.types import CallCallActors, is_worker_subject
@@ -175,6 +184,25 @@ _DEGRADE_REASONS = {
     "conformance_gate_failed",
 }
 _TERMINAL_STAGES = {"completed", "failed", "canceled"}
+_TERMINAL_OR_STOPPING_JOB_STATES = frozenset(
+    {
+        HostedHarnessJob.State.FINALIZING,
+        HostedHarnessJob.State.CLEANING_UP,
+        HostedHarnessJob.State.COMPLETED,
+        HostedHarnessJob.State.FAILED,
+        HostedHarnessJob.State.CANCELED,
+    }
+)
+_TERMINAL_OR_STOPPING_ATTEMPT_STATES = frozenset(
+    {
+        HostedHarnessAttempt.State.FINALIZING,
+        HostedHarnessAttempt.State.CLEANING_UP,
+        HostedHarnessAttempt.State.SUPERSEDED,
+        HostedHarnessAttempt.State.COMPLETED,
+        HostedHarnessAttempt.State.FAILED,
+        HostedHarnessAttempt.State.CANCELED,
+    }
+)
 _TRIAL_FAILURE_COPY = {
     "agent_exited_before_ready": "The agent stopped before it was ready.",
     "target_agent_stalled": "The agent stopped responding during the trial.",
@@ -265,6 +293,9 @@ def ingest_event_batch(
             .get(id=attempt.id)
         )
         _assert_current_attempt(attempt)
+        from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+        invalidate_live_run_snapshot(attempt.job.test_execution_id)
         if any(event.get("type") in _LIVE_VIEW_EVENT_TYPES for event in events):
             # Lock the job after the attempt (same order as artifact/manifest ingestion)
             # so platform-assigned live_seq stays strictly contiguous across attempts.
@@ -306,15 +337,20 @@ def ingest_event_batch(
         attempt.save(update_fields=update_fields)
         if attempt.job.live_event_seq != initial_live_event_seq:
             attempt.job.save(update_fields=["live_event_seq", "updated_at"])
-        from simulate.selectors.live_run import invalidate_live_run_snapshot
-
-        invalidate_live_run_snapshot(attempt.job.test_execution_id)
         result = {
             "acked_through_sequence": attempt.event_watermark,
             "rejected": rejected,
         }
-        job = attempt.job
-    _apply_pending_listen_ops(job, pending_listen_ops, allow_store=live_delivery)
+        attempt_id = attempt.id
+        job_id = attempt.job_id
+        execution_id = attempt.job.test_execution_id
+    _apply_pending_listen_ops(
+        attempt_id=attempt_id,
+        job_id=job_id,
+        execution_id=execution_id,
+        ops=pending_listen_ops,
+        allow_store=live_delivery,
+    )
     return result
 
 
@@ -475,10 +511,12 @@ def ingest_result_receipt(
         from simulate.selectors.live_run import invalidate_live_run_snapshot
 
         invalidate_live_run_snapshot(attempt.job.test_execution_id)
+        if not duplicate_receipt and execution_id is not None:
+            publish_live_run_resync(execution_id)
         if replay_usage:
             transaction.on_commit(lambda: replay_harness_usage(attempt))
     if execution_id is not None:
-        clear_listen_url(
+        clear_trial_listen_url(
             execution_id=execution_id,
             scenario_key=body["scenario_key"],
         )
@@ -923,8 +961,8 @@ def _redact_call_monitor_payload(payload: dict[str, Any]) -> dict[str, Any]:
 def _trial_already_finished(attempt: HostedHarnessAttempt, scenario_key: str) -> bool:
     if (
         HostedHarnessReceipt.no_workspace_objects.filter(
-            job=attempt.job,
-            attempt_number=attempt.attempt_number,
+            job_id=attempt.job_id,
+            attempt_number__gte=attempt.attempt_number,
         )
         .filter(
             Q(execution__execution_key=scenario_key)
@@ -941,27 +979,105 @@ def _trial_already_finished(attempt: HostedHarnessAttempt, scenario_key: str) ->
     ).exists()
 
 
-def _job_listen_max_seconds(job: HostedHarnessJob) -> int | None:
+def _parse_positive_seconds(raw: object) -> int | None:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        return None
+    try:
+        seconds = float(raw)
+    except ValueError:
+        return None
+    if not math.isfinite(seconds) or seconds <= 0:
+        return None
+    return math.ceil(seconds)
+
+
+def _configured_call_duration_seconds(job: HostedHarnessJob) -> int:
+    """Per-call lifetime ceiling in seconds (never the multi-scenario run budget)."""
     bounds: list[int] = []
-    runtime = (job.payload or {}).get("runtime")
-    if isinstance(runtime, dict):
-        max_duration = runtime.get("max_duration_seconds")
-        if _is_int(max_duration) and max_duration > 0:
-            bounds.append(max_duration)
-    if job.deadline_at is not None:
-        remaining = math.ceil((job.deadline_at - timezone.now()).total_seconds())
-        if remaining > 0:
-            bounds.append(remaining)
-    return min(bounds) if bounds else None
+    agent = (job.payload or {}).get("agent")
+    if isinstance(agent, dict):
+        config = agent.get("config")
+        if isinstance(config, dict):
+            voice_timeout = _parse_positive_seconds(
+                config.get("voice_call_timeout_seconds")
+            )
+            if voice_timeout is not None:
+                bounds.append(voice_timeout)
+    test_execution = getattr(job, "test_execution", None)
+    simulator_agent = (
+        getattr(test_execution, "simulator_agent", None)
+        if test_execution is not None
+        else None
+    )
+    max_minutes = getattr(simulator_agent, "max_call_duration_in_minutes", None)
+    if _is_int(max_minutes) and max_minutes > 0:
+        bounds.append(max_minutes * 60)
+    if bounds:
+        return min(bounds)
+    return DEFAULT_LISTEN_CALL_LENGTH_SECONDS
+
+
+def _monitored_call_started_at(
+    attempt: HostedHarnessAttempt, scenario_key: str
+) -> datetime | None:
+    """Authoritative platform start time for the monitored call on this attempt."""
+    execution = (
+        HostedHarnessExecution.no_workspace_objects.select_related("call_execution")
+        .filter(job_id=attempt.job_id, execution_key=scenario_key)
+        .first()
+    )
+    call = execution.call_execution if execution is not None else None
+    if call is None:
+        registration = (
+            HostedHarnessScenario.no_workspace_objects.select_related("call_execution")
+            .filter(job_id=attempt.job_id, scenario_key=scenario_key)
+            .first()
+        )
+        call = registration.call_execution if registration is not None else None
+    if call is not None and call.started_at is not None:
+        return call.started_at
+    for event_type in (
+        "call_connected",
+        "scenario_started",
+        AlkV14EventType.CALL_MONITOR,
+    ):
+        recorded_at = (
+            HostedHarnessEvent.no_workspace_objects.filter(
+                attempt=attempt,
+                event_type=event_type,
+                accepted=True,
+                payload__scenario_key=scenario_key,
+            )
+            .order_by("sequence")
+            .values_list("created_at", flat=True)
+            .first()
+        )
+        if recorded_at is not None:
+            return recorded_at
+    return None
+
+
+def _run_or_attempt_inactive_for_listen(
+    job: HostedHarnessJob, attempt: HostedHarnessAttempt
+) -> bool:
+    return (
+        job.cancel_requested_at is not None
+        or job.state in _TERMINAL_OR_STOPPING_JOB_STATES
+        or attempt.attempt_number < job.current_attempt_number
+        or attempt.terminal_event_received
+        or attempt.state in _TERMINAL_OR_STOPPING_ATTEMPT_STATES
+    )
 
 
 def _apply_pending_listen_ops(
-    job: HostedHarnessJob,
-    ops: list[tuple[str, str | None, dict[str, Any] | None]],
     *,
+    attempt_id: UUID,
+    job_id: UUID,
+    execution_id: UUID | None,
+    ops: list[tuple[str, str | None, dict[str, Any] | None]],
     allow_store: bool,
 ) -> None:
-    if not ops or job.test_execution_id is None:
+    if not ops or execution_id is None:
         return
     clear_all = False
     to_store: dict[str, dict[str, Any]] = {}
@@ -978,32 +1094,66 @@ def _apply_pending_listen_ops(
             if allow_store:
                 to_clear.discard(scenario_key)
                 to_store[scenario_key] = data
-    if clear_all:
-        clear_job_listen_urls(job)
-    for scenario_key in to_clear:
-        clear_listen_url(
-            execution_id=job.test_execution_id,
-            scenario_key=scenario_key,
-        )
-    if not to_store:
+    if not clear_all and not to_clear and not to_store:
         return
-    max_call_seconds = _job_listen_max_seconds(job)
-    for scenario_key, data in to_store.items():
-        expires_at_raw = data["expires_at"]
-        expires_at = (
-            _parse_rfc3339_datetime(expires_at_raw)
-            if isinstance(expires_at_raw, str)
-            else None
+    with listen_cache_lock(execution_id):
+        if clear_all:
+            clear_job_listen_urls_unlocked(job_id=job_id, execution_id=execution_id)
+        for scenario_key in to_clear:
+            clear_listen_url(
+                execution_id=execution_id,
+                scenario_key=scenario_key,
+            )
+        if not to_store:
+            return
+        fresh_job = (
+            HostedHarnessJob.no_workspace_objects.select_related(
+                "test_execution__simulator_agent"
+            )
+            .filter(id=job_id)
+            .first()
         )
-        store_listen_url(
-            execution_id=job.test_execution_id,
-            scenario_key=scenario_key,
-            listen_url=data["listen_url"],
-            provider=data["provider"],
-            expires_at=expires_at,
-            expires_at_raw=expires_at_raw,
-            max_call_seconds=max_call_seconds,
-        )
+        fresh_attempt = HostedHarnessAttempt.no_workspace_objects.filter(
+            id=attempt_id
+        ).first()
+        if (
+            fresh_job is None
+            or fresh_attempt is None
+            or _run_or_attempt_inactive_for_listen(fresh_job, fresh_attempt)
+        ):
+            clear_run_listen_urls(
+                execution_id=execution_id,
+                scenario_keys=to_store.keys(),
+            )
+            return
+        max_call_seconds = _configured_call_duration_seconds(fresh_job)
+        now = timezone.now()
+        for scenario_key, data in to_store.items():
+            if _trial_already_finished(fresh_attempt, scenario_key):
+                clear_listen_url(
+                    execution_id=execution_id,
+                    scenario_key=scenario_key,
+                )
+                continue
+            call_started_at = _monitored_call_started_at(fresh_attempt, scenario_key)
+            expires_at_raw = data["expires_at"]
+            expires_at = (
+                _parse_rfc3339_datetime(expires_at_raw)
+                if isinstance(expires_at_raw, str)
+                else None
+            )
+            store_listen_url(
+                execution_id=execution_id,
+                scenario_key=scenario_key,
+                listen_url=data["listen_url"],
+                provider=data["provider"],
+                expires_at=expires_at,
+                expires_at_raw=expires_at_raw,
+                max_call_seconds=max_call_seconds,
+                call_started_at=call_started_at,
+                deadline_at=fresh_job.deadline_at,
+                now=now,
+            )
 
 
 def _store_event(
@@ -1043,6 +1193,21 @@ def _store_event(
         rejection_code=rejection and rejection["code"],
         rejection_message=rejection and rejection["message"],
     )
+    if (
+        rejection is None
+        and live_seq is not None
+        and attempt.job.test_execution_id is not None
+    ):
+        publish_live_run_event(
+            attempt.job.test_execution_id,
+            live_seq,
+            build_live_run_event_item(
+                seq=live_seq,
+                event_type=event["type"],
+                emitted_at=event["emitted_at"],
+                payload=stored_payload,
+            ),
+        )
     if rejection is None and event["type"] == "stage_changed":
         attempt.job.current_stage = event["payload"]["to"]
         attempt.job.content_updated_at = timezone.now()

@@ -818,11 +818,23 @@ def test_live_view_endpoints_are_gated_behind_feature_flag(auth_client):
         assert not_found_live.status_code == status.HTTP_404_NOT_FOUND
         assert not_found_live.json()["code"] == "not_found"
 
-        stub_response = auth_client.get(
+        not_found_events = auth_client.get(
             f"/simulate/v3/test-executions/{execution_id}/live/events/"
         )
-        assert stub_response.status_code == status.HTTP_501_NOT_IMPLEMENTED
-        assert stub_response.json()["code"] == "not_implemented"
+        assert not_found_events.status_code == status.HTTP_404_NOT_FOUND
+        assert not_found_events.json()["code"] == "not_found"
+
+        not_found_share = auth_client.get(
+            f"/simulate/v3/test-executions/{execution_id}/share/"
+        )
+        assert not_found_share.status_code == status.HTTP_404_NOT_FOUND
+        assert not_found_share.json()["code"] == "not_found"
+
+        not_found_trial = auth_client.get(
+            f"/simulate/v3/test-executions/{execution_id}/live/trials/{uuid.uuid4()}/"
+        )
+        assert not_found_trial.status_code == status.HTTP_404_NOT_FOUND
+        assert not_found_trial.json()["code"] == "not_found"
 
 
 @pytest.mark.django_db

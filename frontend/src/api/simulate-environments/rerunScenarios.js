@@ -1,7 +1,10 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
+import { apiPath } from "src/api/contracts/api-surface";
 import axios, { endpoints } from "src/utils/axios";
 
+import { liveRunKey, liveRunTrialsKeyPrefix } from "./liveRun";
+import { runCostKey } from "./runCost";
 import {
   callDetailKeyPrefix,
   runAnalyticsKey,
@@ -10,6 +13,44 @@ import {
 
 // The largest page the calls endpoint serves.
 const PAGE_SIZE = 500;
+
+export const runResumePlanKey = (executionId) => [
+  "simulation-run-resume-plan-v3",
+  executionId,
+];
+
+/**
+ * Fetches the retry confirmation plan for an interrupted run: which unfinished
+ * trials will restart from their seed, how many finished trials remain
+ * untouched, and which live-system tools could act again.
+ *
+ * @param {string} executionId
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").RunResumePlanResponseApi>}
+ */
+export async function fetchRunResumePlan(executionId) {
+  const path = apiPath(
+    "/simulate/v3/test-executions/{test_execution_id}/resume-plan/",
+    { test_execution_id: executionId },
+  );
+  const { data } = await axios.get(path);
+  return data;
+}
+
+/**
+ * Loads the resume plan for the Retry interrupted confirmation dialog.
+ *
+ * @param {string} executionId
+ * @param {{ enabled?: boolean }} [options]
+ */
+export function useRunResumePlan(executionId, { enabled = true } = {}) {
+  return useQuery({
+    queryKey: runResumePlanKey(executionId),
+    queryFn: () => fetchRunResumePlan(executionId),
+    enabled: Boolean(executionId) && enabled,
+    staleTime: 0,
+    meta: { errorHandled: true },
+  });
+}
 
 /**
  * The scenarios behind a set of calls, once each. A re-run works per scenario
@@ -78,11 +119,19 @@ export function useRerunCallsInRun(executionId) {
         variant: "error",
       });
     },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: runResultsKey(executionId) });
-      queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
-      queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
-    },
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: runResultsKey(executionId) }),
+        queryClient.invalidateQueries({
+          queryKey: runAnalyticsKey(executionId),
+        }),
+        queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix }),
+        queryClient.invalidateQueries({ queryKey: liveRunKey(executionId) }),
+        queryClient.invalidateQueries({
+          queryKey: liveRunTrialsKeyPrefix(executionId),
+        }),
+        queryClient.invalidateQueries({ queryKey: runCostKey(executionId) }),
+      ]),
   });
 }
 
@@ -113,7 +162,15 @@ export function useResumeRun(executionId) {
         queryClient.invalidateQueries({
           queryKey: runAnalyticsKey(executionId),
         }),
+        queryClient.invalidateQueries({
+          queryKey: runResumePlanKey(executionId),
+        }),
         queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix }),
+        queryClient.invalidateQueries({ queryKey: liveRunKey(executionId) }),
+        queryClient.invalidateQueries({
+          queryKey: liveRunTrialsKeyPrefix(executionId),
+        }),
+        queryClient.invalidateQueries({ queryKey: runCostKey(executionId) }),
       ]),
   });
 }

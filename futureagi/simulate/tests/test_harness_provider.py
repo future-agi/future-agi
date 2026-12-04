@@ -391,12 +391,8 @@ def test_selected_run_creates_independent_scenario_trials_and_preserves_history(
             HTTP_X_WORKSPACE_ID=str(workspace.id),
         )
         assert failed_dispatch.status_code == 503
-        child = environment.simulation_runs.get(scenario_count=2)
-        assert child.state == HostedHarnessJob.State.FAILED
-        assert (
-            child.test_execution.status
-            == SimulationTestExecution.ExecutionStatus.FAILED
-        )
+        assert failed_dispatch.json()["code"] == "run_not_created"
+        assert not environment.simulation_runs.filter(scenario_count=2).exists()
 
         start.side_effect = None
         response = client.post(
@@ -411,8 +407,9 @@ def test_selected_run_creates_independent_scenario_trials_and_preserves_history(
         assert response.json()["trials"] == 2
         assert response.json()["total_calls"] == 2
         assert start.call_count == 2
-        assert start.call_args_list[0].args[0] == str(child.id)
-        assert start.call_args_list[1].args == start.call_args_list[0].args
+        child = environment.simulation_runs.get(scenario_count=2)
+        assert start.call_args_list[1].args[0] == str(child.id)
+        assert start.call_args_list[1].args[0] != start.call_args_list[0].args[0]
         child.refresh_from_db()
         child.test_execution.refresh_from_db()
         assert child.state == HostedHarnessJob.State.QUEUED

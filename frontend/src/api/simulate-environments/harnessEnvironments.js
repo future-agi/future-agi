@@ -22,6 +22,10 @@ const environmentPath = (id) =>
   apiPath("/simulate/api/harness-environments/{id}/", { id });
 const environmentRunPath = (id) =>
   apiPath("/simulate/api/harness-environments/{id}/run/", { id });
+const environmentRunByIdempotencyKeyPath = (id) =>
+  apiPath("/simulate/api/harness-environments/{id}/runs/by-idempotency-key/", {
+    id,
+  });
 const environmentEvaluationsPath = (id) =>
   apiPath("/simulate/api/harness-environments/{id}/evaluations/", { id });
 const environmentEvaluationRequirementPath = (id, evalConfigId) =>
@@ -93,6 +97,16 @@ export const runHarnessEnvironment = async (
 // §8 rename: `name` is the only editable field. The response is the full §6
 // detail body with `overview.name` updated, so callers can seed the detail
 // cache from it rather than refetching.
+export const getRunByIdempotencyKey = async (id, key) =>
+  (
+    await axios.get(environmentRunByIdempotencyKeyPath(id), {
+      params: { key },
+    })
+  ).data;
+
+export const patchHarnessEnvironmentBlockerField = async (id, field, value) =>
+  (await axios.patch(environmentPath(id), { [field]: value })).data;
+
 export const renameHarnessEnvironment = async (id, name) =>
   (await axios.patch(environmentPath(id), { name })).data;
 

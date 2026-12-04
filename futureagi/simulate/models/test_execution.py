@@ -751,6 +751,12 @@ class CallExecutionSnapshot(BaseModel):
 
     # Call execution data at the time of snapshot
     service_provider_call_id = models.CharField(max_length=50, null=True, blank=True)
+    customer_call_id = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        help_text="Customer provider call ID at time of snapshot",
+    )
     status = models.CharField(max_length=20, null=True, blank=True)
     started_at = models.DateTimeField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
