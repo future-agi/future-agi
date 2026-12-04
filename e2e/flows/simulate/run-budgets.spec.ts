@@ -132,7 +132,7 @@ test(
       await page.getByRole('menuitem', { name: RUN_HERE }).click({ timeout: UI_READY });
       await expect(dialog).toBeVisible({ timeout: UI_READY });
 
-      await expect(dialog.getByTestId('run-cost-unavailable')).toContainText(
+      await expect(dialog.getByTestId('run-cost-unavailable-reason')).toContainText(
         "Can't estimate · no earlier run of this environment",
         { timeout: UI_READY },
       );
@@ -147,7 +147,7 @@ test(
       await page.getByRole('menuitem', { name: RUN_HERE }).click({ timeout: UI_READY });
       await expect(dialog).toBeVisible({ timeout: UI_READY });
 
-      await expect(dialog.getByTestId('run-cost-estimate-range')).toContainText('≈ 90–150 credits', {
+      await expect(dialog.getByTestId('run-cost-estimate')).toContainText('≈ 90–150 credits', {
         timeout: UI_READY,
       });
       const stopAt = dialog.getByRole('textbox', { name: 'Stop at credits' });
