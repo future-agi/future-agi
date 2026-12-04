@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from typing import Any, get_args
 
 from django.conf import settings
+from drf_yasg import openapi
 from rest_framework import serializers
 
 from simulate.models.harness_versioning import TaskSplit
@@ -23,6 +24,14 @@ from simulate.services.harness_credentials import agent_version_secret_ref
 from simulate.types import UnprovedNext
 from tfc.utils.api_serializers import StrictInputSerializer
 from tfc.utils.serializer_fields import JsonValueField
+
+HARNESS_OPERATION_KEY = openapi.Parameter(
+    "Idempotency-Key",
+    openapi.IN_HEADER,
+    description="A fresh UUID per build or run; reuse it only to repeat the same operation.",
+    type=openapi.TYPE_STRING,
+    required=True,
+)
 
 # Port-generic loopback pattern for the C4 §7 Channel-1 literal-endpoint scan.
 # The declared fixed port is unknowable platform-side (the bundle is authored
@@ -115,6 +124,20 @@ class RunVersionLabelSerializer(serializers.Serializer):
 
     id = serializers.UUIDField(read_only=True)
     label = serializers.CharField(read_only=True, allow_null=True)
+    git_ref = serializers.CharField(
+        read_only=True, required=False, allow_null=True, default=None
+    )
+    commit_sha = serializers.CharField(
+        read_only=True, required=False, allow_null=True, default=None
+    )
+
+    def to_representation(self, instance: Any) -> dict[str, Any]:
+        data: dict[str, Any] = super().to_representation(instance)
+        if data.get("git_ref") is None:
+            data.pop("git_ref", None)
+        if data.get("commit_sha") is None:
+            data.pop("commit_sha", None)
+        return data
 
 
 class RunLockedVersionLabelSerializer(serializers.Serializer):
@@ -758,6 +781,18 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "source_review_documents",
             "source_review",
             "source_review_id",
+            "design_review",
+            "design_edits",
+            "suggested_evals",
+            # Written only by the build; they name stored archives and its seed.
+            "authoring_object_key",
+            "sealed_bundle_object_key",
+            "authoring_revision",
+            "assembly",
+            "seeded_contract",
+            # Written by builds and default moves; they name each pair's kept archive.
+            "default_pairs",
+            "default_pair_sealed",
         }
         if reserved.intersection(value):
             raise serializers.ValidationError(
@@ -1000,6 +1035,37 @@ def missing_provider_credentials(agent, detected_connectors=()):
     ]
 
 
+# The provider connectors admission may store for an ``auto`` job.
+SETTLED_PROVIDER_CONNECTORS = ("vapi", "retell")
+
+
+def settled_provider_connector(agent, detected_connectors=()) -> str | None:
+    """The provider connector an ``auto`` job is stored with at admission, or ``None``.
+
+    Settled only when the source scan detected the provider, the job carries that
+    provider's complete credential family, the family check above passes, no other
+    detected provider's family is complete as well, and the job carries no LiveKit
+    URL. Credential names alone never settle it: without detection the job stays
+    ``auto``.
+    """
+    if str(agent.get("connector") or "auto").strip().lower() != "auto":
+        return None
+    # A LiveKit URL decides first at launch, so admission never stores a provider
+    # over it.
+    if "LIVEKIT_URL" in present_provider_aliases(agent):
+        return None
+    detected = [name for name in detected_connectors if name in CONNECTOR_ALIASES]
+    if not detected or missing_provider_credentials(
+        {**agent, "connector": "auto"}, detected
+    ):
+        return None
+    complete = set(complete_provider_families(agent))
+    candidates = sorted({name for name in detected if name in complete})
+    if len(candidates) != 1 or candidates[0] not in SETTLED_PROVIDER_CONNECTORS:
+        return None
+    return str(candidates[0])
+
+
 class HarnessDesignCreateSerializer(HarnessJobCreateSerializer):
     """A design job's payload (contract §7.9): no agent and no source, because the harness designs
     the environment rather than testing an agent. `metadata.design` is written by the design
@@ -1065,6 +1131,15 @@ class HarnessRunCreateSerializer(serializers.Serializer):
             "The scenarios to run, at most 1000. Leave it out to run every scenario"
             " of the chosen suite version, or of the split when one is given,"
             " resolved by the server; an empty list is refused."
+        ),
+    )
+    exclude_scenario_ids = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        max_length=1000,
+        required=False,
+        help_text=(
+            "Run every scenario of the chosen suite version but these, at most 1000;"
+            " empty excludes none. Refused with scenario_ids or a split."
         ),
     )
     split = serializers.ChoiceField(
@@ -1391,6 +1466,11 @@ class HarnessJobStatusSerializer(serializers.Serializer):
     stage = serializers.CharField()
     updated_at = serializers.CharField()
     attempt = serializers.IntegerField()
+    attempt_started_at = serializers.CharField(
+        allow_null=True,
+        required=False,
+        help_text="When the current attempt was created; null before the first one.",
+    )
     completed_scenarios = serializers.IntegerField()
     failed_scenarios = serializers.IntegerField()
     active_scenarios = serializers.IntegerField(required=False)
@@ -1410,6 +1490,12 @@ class HarnessJobStatusSerializer(serializers.Serializer):
         required=False,
     )
     failure = serializers.JSONField(allow_null=True)
+    retry_from = serializers.ChoiceField(
+        choices=("start", "checks"),
+        allow_null=True,
+        required=False,
+        help_text="Where trying a stopped build again starts; null when it cannot be tried again.",
+    )
 
 
 class HarnessJobEventSerializer(serializers.Serializer):
@@ -1511,7 +1597,7 @@ class HarnessStageOutputSerializer(serializers.Serializer):
 
 class HarnessScenarioSerializer(serializers.Serializer):
     scenario_key = serializers.CharField()
-    scenario_id = serializers.UUIDField()
+    scenario_id = serializers.UUIDField(allow_null=True)
     name = serializers.CharField(allow_blank=True)
     instruction = serializers.CharField(
         allow_null=True, allow_blank=True, required=False

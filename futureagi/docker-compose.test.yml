@@ -53,6 +53,10 @@ services:
       # The v2 spans table declares `SETTINGS storage_policy = 'tiered'`.
       # Defines the 'tiered' policy with a local cold volume.
       - ./.ci/clickhouse-storage-policy.xml:/etc/clickhouse-server/config.d/001_storage_policy.xml:ro
+      # access_control_improvements pinned to the 25.3 defaults, as the Helm
+      # chart and CI stacks pin it (tracer/sql_workbench/tests/test_clickhouse.py
+      # checks the principals).
+      - ../deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro
     ports:
       - "18123:8123"
       - "19000:9000"

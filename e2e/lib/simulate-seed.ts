@@ -218,10 +218,14 @@ export interface HarnessEnvironmentSeed {
   scenarioKeys: string[];
   refundKeys: string[];
   lookupKeys: string[];
-  /** With `trial`: the finished run and its one trial. */
+  /** With `trial`: the finished run and its one trial. With `chatCalls`: the finished run of chat calls. */
   runTestId?: string;
   testExecutionId?: string;
   callExecutionId?: string;
+  /** With `chatCalls`: each call's id by its scenario key. */
+  callIds?: Record<string, string>;
+  /** With `pendingCheck`: the queued re-check the pairing waits for. */
+  pendingCheckJobId?: string;
 }
 
 /**
@@ -231,7 +235,8 @@ export interface HarnessEnvironmentSeed {
  * certified). Uncertified, the pairing has no bundle and its first check is a
  * validation. `productionOnly` names a tool the contract says reaches production.
  * `failedCheck` names an action an uncertified pairing's last validation failed on,
- * leaving its bundle failed by that check.
+ * leaving its bundle failed by that check. `pendingCheck` starts a re-check of an
+ * uncertified pairing whose workflow never starts, so the pairing stays validating.
  * Refund scenarios use `lookup_order` and `issue_refund`; lookups use only
  * `lookup_order`. See e2e/lib/harness_environment_seed.py.
  */
@@ -243,6 +248,7 @@ export function seedHarnessEnvironment(opts: {
   certified?: boolean;
   productionOnly?: 'lookup_order' | 'issue_refund';
   failedCheck?: 'lookup_order' | 'issue_refund';
+  pendingCheck?: boolean;
   /** The default pair's proofs by key; without it every case is proved. A key left out has no proof. */
   proofs?: Record<string, Record<string, unknown>>;
   /** Keys archived with their content kept. */
@@ -258,6 +264,12 @@ export function seedHarnessEnvironment(opts: {
   workers?: 'sealed' | 'not_fronted' | 'old_seal';
   // Each refund case gives the refund worker a budget, so the case relies on that worker.
   refundWorkerBudget?: boolean;
+  /**
+   * A finished run with one completed chat call per item, the n-th on the n-th scenario (refunds first): its
+   * transcript is the customer's line then `reply` (none at all when `reply` is null), and the run's task checks
+   * ended in `outcome`. Not with `trial`.
+   */
+  chatCalls?: { reply: string | null; outcome: 'passed' | 'failed' }[];
 }): HarnessEnvironmentSeed {
   const suffix = seedSuffix();
   return runSeedScript(
@@ -274,6 +286,7 @@ export function seedHarnessEnvironment(opts: {
         certified: opts.certified ?? true,
         production_only: opts.productionOnly ?? null,
         failed_check: opts.failedCheck ?? null,
+        pending_check: opts.pendingCheck ?? false,
         proofs: opts.proofs ?? null,
         archived: opts.archived ?? [],
         actors: opts.actors ?? false,
@@ -281,6 +294,7 @@ export function seedHarnessEnvironment(opts: {
         tool_detail: opts.toolDetail ?? false,
         workers: opts.workers ?? null,
         refund_worker_budget: opts.refundWorkerBudget ?? false,
+        chat_calls: opts.chatCalls ?? null,
       }),
     },
   ) as HarnessEnvironmentSeed;
@@ -340,6 +354,50 @@ export function seedChatCase(opts: { environmentId: string; userEmail: string })
  */
 export function proveCandidates(opts: { environmentId: string }): { bundleId: string } {
   return runReviewSeed<{ bundleId: string }>('prove_candidates', { SEED_ENVIRONMENT_ID: opts.environmentId });
+}
+
+function runEpochSeed<T>(operation: string, importId: string): T {
+  const suffix = seedSuffix();
+  return runSeedScript(
+    resolveBackendContainer(),
+    fileURLToPath(new URL('./evidence_epoch_seed.py', import.meta.url)),
+    `epoch-seed-${suffix}.py`,
+    { SEED_OPERATION: operation, SEED_IMPORT_ID: importId },
+  ) as T;
+}
+
+/**
+ * Stands in for the builder (the stack runs no builder sandbox): the evidence import's drafting batch ends with one
+ * scenario saved per case, landed through `evidence_drafts.land`, then the settled batch is forgotten. Returns the
+ * case ids it drafted. See e2e/lib/evidence_epoch_seed.py.
+ */
+export function landEvidenceBatch(opts: { importId: string }): { drafted: string[] } {
+  return runEpochSeed<{ drafted: string[] }>('land_batch', opts.importId);
+}
+
+/**
+ * Stands in for the runner (the stack runs no simulation runner): the import's epoch's baseline run fails as one that
+ * could not be scheduled, and `advance_issue_job` ends the job, as its workflow does. See e2e/lib/evidence_epoch_seed.py.
+ */
+/** The import's epoch's baseline run and its dispatch, read in the backend (the probe has no Temporal read). */
+export interface EvidenceBaseline {
+  jobId: string;
+  runId: string;
+  testExecutionId: string | null;
+  state: string;
+  failure: string | null;
+  selected: string[] | null;
+  workflow: { id: string; status: string | null };
+}
+
+export function readEvidenceBaseline(opts: { importId: string }): EvidenceBaseline {
+  return runEpochSeed<EvidenceBaseline>('baseline', opts.importId);
+}
+
+export function endEvidenceBaseline(opts: { importId: string }): {
+  jobId: string; baseline: string; ending: { code: string; message: string } | null;
+} {
+  return runEpochSeed('end_baseline', opts.importId);
 }
 
 /**

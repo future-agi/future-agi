@@ -283,6 +283,60 @@ def test_replay_tombstone_removes_load(http, seeded, ch):
     assert result.data["result"]["skills"] == []
 
 
+def test_denied_via_leaves_page_detail_cohort_and_graph(
+    http, seeded, ch, workspace, monkeypatch
+):
+    seed_ch_spans(
+        [
+            seeded.span(
+                "load",
+                name="skill.load",
+                span_attributes={
+                    **seeded.attrs,
+                    "fi.skill.load.via": "host.claude-code",
+                },
+                cost=1,
+                created_at=START + timedelta(minutes=2),
+            )
+        ],
+        client=ch,
+        version_from_created_at=True,
+    )
+    cohort = {
+        "projection": "cohort",
+        "filters": [skill("version_id", str(seeded.version.pk))],
+        "from": START.isoformat(),
+        "to": (START + timedelta(hours=1)).isoformat(),
+    }
+
+    def visible():
+        page = http(projection="page", trace_ids=[seeded.trace])
+        detail = http(projection="detail", trace_id=seeded.trace)
+        summary = http(**cohort)
+        # The skill-version graph caches its series: the denylist is part of
+        # that cache key, so the second read below is a miss, not a stale hit.
+        graph = http(
+            _url="/tracer/trace/get_graph_methods/", **graph_body(seeded, "traffic")
+        )
+        for response in (page, detail, summary, graph):
+            assert response.status_code == 200, response.data
+        return (
+            len(page.data["result"]["traces"][seeded.trace]["skills"]),
+            len(detail.data["result"]["skills"]),
+            summary.data["result"]["summary"]["traces"],
+            len(graph.data["result"]["series"]),
+        )
+
+    assert visible() == (1, 1, 1, 1)
+    monkeypatch.setattr(
+        settings, "SKILLS_LOAD_VIA_DENYLIST", {str(workspace.pk): ["host.claude-code"]}
+    )
+    assert visible() == (0, 0, 0, 0)
+    # Lifting the entry restores the stored rows at read time.
+    monkeypatch.setattr(settings, "SKILLS_LOAD_VIA_DENYLIST", {})
+    assert visible() == (1, 1, 1, 1)
+
+
 def test_cursor_is_query_bound_and_pages_detail(http, seeded, ch):
     seed_ch_spans(
         [
@@ -418,6 +472,49 @@ def test_graph_cache_identity_is_tenant_project_query_and_metric_bound():
     for field in args:
         changed = [skill("agent", "changed")] if field == "filters" else "changed"
         assert skill_graph_cache_key(**{**args, field: changed}) != key
+
+
+def test_graph_cache_key_unchanged_without_denylist_and_bound_with_one(monkeypatch):
+    import hashlib
+    import json
+
+    from tracer.services.clickhouse.skill_graph import (
+        CACHE_NAMESPACE,
+        skill_graph_cache_key,
+    )
+
+    args = {
+        "project_id": "p",
+        "organization_id": "o",
+        "workspace_id": "w",
+        "filters": [],
+        "interval": "hour",
+        "metric_id": "cost",
+    }
+    pre_b7_identity = {
+        "project": "p",
+        "organization": "o",
+        "workspace": "w",
+        "filters": [],
+        "interval": "hour",
+        "metric": "cost",
+        "split_by": "skill_version",
+    }
+    pre_b7_key = (
+        CACHE_NAMESPACE
+        + ":"
+        + hashlib.sha256(
+            json.dumps(pre_b7_identity, sort_keys=True, default=str).encode()
+        ).hexdigest()
+    )
+    # An empty denylist keeps the pre-B7 key, so a rollout is not a cold cache.
+    monkeypatch.setattr(settings, "SKILLS_LOAD_VIA_DENYLIST", {})
+    assert skill_graph_cache_key(**args) == pre_b7_key
+    # Any entry retires the cached series.
+    monkeypatch.setattr(
+        settings, "SKILLS_LOAD_VIA_DENYLIST", {str(uuid4()): ["host.claude-code"]}
+    )
+    assert skill_graph_cache_key(**args) != pre_b7_key
 
 
 def test_detail_context_closure_is_available_not_loaded(

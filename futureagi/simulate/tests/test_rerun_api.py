@@ -359,6 +359,43 @@ class TestCallExecutionRerunView:
         for key, value in _attempt_keys().items():
             assert call_execution.call_metadata[key] == value
 
+    @pytest.mark.parametrize("chosen", ["select_all", "one_row"])
+    @patch("simulate.temporal.client.rerun_call_executions")
+    def test_an_evals_only_rerun_keeps_the_harness_sub_goal_results(
+        self, mock_rerun, chosen, auth_client, test_execution, call_execution
+    ):
+        # The harness's own sub-goal verdicts share `eval_outputs` with the platform evals; only the
+        # platform evals are re-run, so only theirs may be cleared.
+        mock_rerun.return_value = {"workflow_id": "test-workflow-id", "merged": False}
+        harness = {
+            "name": "refund_outcome_communicated",
+            "output": "Passed",
+            "status": "completed",
+            "source": "harness",
+        }
+        call_execution.eval_outputs = {
+            "h1": harness,
+            "p1": {"name": "coherence", "output": 1.0, "status": "completed"},
+        }
+        call_execution.save(update_fields=["eval_outputs"])
+
+        # The whole run, or one row picked in the chats table: the same view, the same rule.
+        picked = (
+            {"select_all": True}
+            if chosen == "select_all"
+            else {"call_execution_ids": [str(call_execution.id)]}
+        )
+        response = auth_client.post(
+            self.URL_TEMPLATE.format(test_execution.id),
+            {"rerun_type": "eval_only", **picked},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        call_execution.refresh_from_db()
+        assert call_execution.eval_outputs["h1"] == harness
+        assert "p1" not in call_execution.eval_outputs
+
     @patch(
         "simulate.temporal.client.rerun_call_executions",
         side_effect=TimeoutError("temporal dispatch timed out"),
@@ -837,6 +874,17 @@ class TestTestExecutionRerunView:
     ):
         """Test eval_only rerun with select_all=True across multiple test executions."""
         mock_rerun.return_value = {"workflow_id": "test-workflow-id", "merged": False}
+        harness = {
+            "name": "order_inspected",
+            "output": "Passed",
+            "status": "completed",
+            "source": "harness",
+        }
+        call_execution.eval_outputs = {
+            "h1": harness,
+            "p1": {"name": "coherence", "output": 1.0, "status": "completed"},
+        }
+        call_execution.save(update_fields=["eval_outputs"])
         url = self.URL_TEMPLATE.format(run_test.id)
         response = auth_client.post(
             url,
@@ -851,6 +899,9 @@ class TestTestExecutionRerunView:
         assert data["overall_success_count"] == 3  # 2 from te1 + 1 from te2
         assert data["overall_failure_count"] == 0
         assert len(data["results"]) == 2
+        # Only the platform evals are re-run: the harness's own sub-goal result stays.
+        call_execution.refresh_from_db()
+        assert call_execution.eval_outputs == {"h1": harness}
 
         # Verify rerun_call_executions was called for each test execution
         assert mock_rerun.call_count == 2
@@ -1475,6 +1526,8 @@ class TestTestExecutionRuntimeContracts:
             "message": "Cancellation initiated",
             "test_execution_id": str(test_execution.id),
         }
+        test_execution.status = TestExecution.ExecutionStatus.RUNNING
+        test_execution.save(update_fields=["status"])
         url = f"/simulate/test-executions/{test_execution.id}/cancel/"
 
         response = auth_client.post(url, {}, format="json")
@@ -1657,6 +1710,77 @@ class TestTestExecutionRuntimeContracts:
         mock_test_executor.return_value.cancel_test.assert_called_once()
         test_execution.refresh_from_db()
         assert test_execution.status == TestExecution.ExecutionStatus.CANCELLING
+
+    @pytest.mark.parametrize(
+        "finished",
+        [
+            TestExecution.ExecutionStatus.COMPLETED,
+            TestExecution.ExecutionStatus.FAILED,
+            TestExecution.ExecutionStatus.CANCELLED,
+        ],
+    )
+    @patch("simulate.views.run_test.TestExecutor")
+    def test_stopping_a_finished_run_keeps_its_outcome(
+        self, mock_test_executor, finished, auth_client, test_execution
+    ):
+        completed_at = timezone.now() - timedelta(hours=1)
+        test_execution.status = finished
+        test_execution.completed_at = completed_at
+        test_execution.save(update_fields=["status", "completed_at"])
+
+        response = auth_client.post(
+            f"/simulate/test-executions/{test_execution.id}/cancel/",
+            {},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert response.data["message"] == "This run has already finished."
+        mock_test_executor.assert_not_called()
+        test_execution.refresh_from_db()
+        assert test_execution.status == finished
+        assert test_execution.completed_at == completed_at
+
+    def test_a_run_that_finishes_while_it_is_stopped_keeps_its_outcome(
+        self, test_execution
+    ):
+        """The stop was accepted, then the run completed before the stop's
+        final write: the completed outcome and its time stay."""
+        from simulate.services.test_executor import TestExecutor
+
+        completed_at = timezone.now() - timedelta(minutes=1)
+        test_execution.status = TestExecution.ExecutionStatus.COMPLETED
+        test_execution.completed_at = completed_at
+        test_execution.save(update_fields=["status", "completed_at"])
+
+        result = TestExecutor(initialize_voice_service=False).cancel_test(
+            test_execution_id=str(test_execution.id)
+        )
+
+        assert result["success"] is True
+        test_execution.refresh_from_db()
+        assert test_execution.status == TestExecution.ExecutionStatus.COMPLETED
+        assert test_execution.completed_at == completed_at
+
+    def test_stopping_a_running_run_ends_it_cancelled(self, test_execution):
+        from simulate.services.test_executor import TestExecutor
+
+        test_execution.status = TestExecution.ExecutionStatus.CANCELLING
+        test_execution.completed_at = None
+        test_execution.picked_up_by_executor = True
+        test_execution.save(
+            update_fields=["status", "completed_at", "picked_up_by_executor"]
+        )
+
+        result = TestExecutor(initialize_voice_service=False).cancel_test(
+            test_execution_id=str(test_execution.id)
+        )
+
+        assert result["success"] is True
+        test_execution.refresh_from_db()
+        assert test_execution.status == TestExecution.ExecutionStatus.CANCELLED
+        assert test_execution.completed_at is not None
+        assert test_execution.picked_up_by_executor is False
 
     def test_eval_summary_refresh_rejects_unknown_fields(
         self, auth_client, test_execution

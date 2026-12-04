@@ -114,6 +114,7 @@ class FeedListRowSerializer(serializers.Serializer):
         choices=["system", "manual", "legacy_unknown"], required=False
     )
     status_revision = serializers.IntegerField(required=False)
+    status_changed_at = serializers.DateTimeField(allow_null=True, required=False)
     escalation = FeedEscalationSerializer(allow_null=True, required=False)
     escalation_error = serializers.ChoiceField(
         choices=["evidence_unavailable", "calculation_failed"],
@@ -166,6 +167,7 @@ class FeedStatsSerializer(serializers.Serializer):
     total_errors = serializers.IntegerField()
     escalating = serializers.IntegerField()
     for_review = serializers.IntegerField()
+    reopened = serializers.IntegerField()
     acknowledged = serializers.IntegerField()
     resolved = serializers.IntegerField()
     affected_users = serializers.IntegerField()
