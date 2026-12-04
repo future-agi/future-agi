@@ -50,6 +50,7 @@ from simulate.serializers.agent_fix import (
 )
 from simulate.services import agent_fix_engine as engine
 from simulate.services import agent_fix_github
+from simulate.services.agent_epoch_constraints import set_epoch_constraints
 from simulate.services.agent_fix_agents import VersionedSourceAgent
 from simulate.services.agent_fix_runs import close_fix_run, retry_fix_run
 from simulate.services.harness_environment import (
@@ -142,11 +143,13 @@ def browser_client(api_client, user, workspace):
 def _approve_models(source_run, models):
     """Allow ``models`` on ``source_run``'s agent Constraints for tests exercising allowed_models."""
     agent = source_run.agent_version.agent_definition
-    agent.epoch_constraints = {
-        "surfaces": ["prompt", "tools"],
-        "model": {"mode": "approved", "approved": list(models)},
-    }
-    agent.save(update_fields=["epoch_constraints"])
+    set_epoch_constraints(
+        agent,
+        {
+            "surfaces": ["prompt", "tools"],
+            "model": {"mode": "approved", "approved": list(models)},
+        },
+    )
 
 
 def _armed(fix_run, *, expires_in=timedelta(hours=1)):

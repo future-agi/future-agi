@@ -56,7 +56,7 @@ from simulate.services.agent_definition import (
     resolve_stored_api_key,
     sync_provider_credentials,
 )
-from simulate.services.agent_epoch_constraints import merge_epoch_constraints
+from simulate.services.agent_epoch_constraints import set_epoch_constraints
 from simulate.services.agent_overview import (
     agent_must_pass_summary,
     annotate_agent_rows,
@@ -739,7 +739,11 @@ class AgentDefinitionDetailView(APIView):
                     AgentDefinition.objects.all(),
                     workspace=request_workspace(request),
                 )
-                .select_related("observability_provider__project", "production_project")
+                .select_related(
+                    "observability_provider__project",
+                    "production_project",
+                    "epoch_constraints_record",
+                )
                 .get(
                     id=agent_id,
                     organization=getattr(request, "organization", None)
@@ -863,7 +867,7 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixin, ModelViewSet):
         return AgentDefinitionResponseSerializer
 
     def get_queryset(self):
-        return super().get_queryset()
+        return super().get_queryset().select_related("epoch_constraints_record")
 
     @swagger_auto_schema(
         responses={
@@ -1154,13 +1158,13 @@ class EditAgentDefinitionView(APIView):
                     if "knowledge_base" in validated:
                         agent.knowledge_base_id = validated["knowledge_base"]
                         changed_fields.add("knowledge_base")
-                    if "epoch_constraints" in validated:
-                        agent.epoch_constraints = merge_epoch_constraints(
-                            agent.epoch_constraints, validated["epoch_constraints"]
-                        )
-                        changed_fields.add("epoch_constraints")
+                    constraints_updated = "epoch_constraints" in validated
+                    if constraints_updated:
+                        set_epoch_constraints(agent, validated["epoch_constraints"])
                     if changed_fields:
                         agent.save(update_fields=[*changed_fields, "updated_at"])
+                    elif constraints_updated:
+                        agent.save(update_fields=["updated_at"])
                 if validated.get("observability_enabled") is False:
                     set_agent_observability(
                         agent_definition=agent,

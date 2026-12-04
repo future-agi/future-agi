@@ -202,13 +202,6 @@ class AgentDefinition(BaseModel):
     # on its own; until then it is not built or run.
     found_checked_at = models.DateTimeField(null=True, blank=True)
     source_checked_at = models.DateTimeField(null=True, blank=True)
-    # Per-agent rules every Epoch reads and may only narrow, never widen.
-    # Null means safe defaults (Prompt and Tools only, model locked, no locked paths).
-    epoch_constraints = models.JSONField(
-        null=True,
-        blank=True,
-        help_text="Per-agent rules every Epoch reads and may only narrow.",
-    )
 
     class Meta:
         db_table = "simulate_agent_definition"
@@ -297,6 +290,33 @@ class AgentDefinition(BaseModel):
     def get_version_history(self):
         """Get all versions of this agent ordered by version number"""
         return self.versions.order_by("-version_number")
+
+
+class AgentEpochConstraint(models.Model):
+    """Per-agent rules every Epoch reads and may only narrow, never widen.
+
+    Stored out of line from ``AgentDefinition`` because
+    ``simulate_agent_definition`` is replicated to ClickHouse while Epoch
+    constraints are Django control-plane state only. Absence of a row means
+    safe defaults (Prompt and Tools only, model locked, no protected paths).
+    """
+
+    agent_definition = models.OneToOneField(
+        AgentDefinition,
+        on_delete=models.CASCADE,
+        primary_key=True,
+        related_name="epoch_constraints_record",
+    )
+    constraints = models.JSONField(default=dict, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "simulate_agent_epoch_constraint"
+        verbose_name = "Agent Epoch Constraint"
+        verbose_name_plural = "Agent Epoch Constraints"
+
+    def __str__(self) -> str:
+        return f"Epoch constraints for {self.agent_definition_id}"
 
 
 class ProviderCredentials(BaseModel):

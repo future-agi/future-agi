@@ -71,7 +71,7 @@ function serveAgent(
   overrides: Record<string, unknown> = {},
   codeTree: unknown = CODE_TREE_RESPONSE,
 ) {
-  let current = { ...BASE_CODE_AGENT, ...overrides };
+  let current: Record<string, unknown> = { ...BASE_CODE_AGENT, ...overrides };
   axiosGet.mockImplementation((url: string) => {
     if (url.includes("/code/tree/")) {
       return Promise.resolve({ data: codeTree });
@@ -87,7 +87,7 @@ function serveAgent(
       };
     } else {
       const existing = (current.epoch_constraints ??
-        DEFAULT_EPOCH_CONSTRAINTS) as Record<string, unknown>;
+        DEFAULT_EPOCH_CONSTRAINTS) as unknown as Record<string, unknown>;
       current = {
         ...current,
         epoch_constraints: {
@@ -202,7 +202,7 @@ describe("AgentConstraintsTab", () => {
 
   it("applies consecutive edits cleanly from the {message, agent} PUT response before background refetch resolves", async () => {
     const user = userEvent.setup();
-    let current = { ...BASE_CODE_AGENT };
+    let current: Record<string, unknown> = { ...BASE_CODE_AGENT };
     let getCount = 0;
     axiosGet.mockImplementation((url: string) => {
       if (url.includes("/code/tree/")) {
@@ -219,7 +219,7 @@ describe("AgentConstraintsTab", () => {
       (_url: string, body: Record<string, unknown>) => {
         const patch = body.epoch_constraints as Record<string, unknown>;
         const existing = (current.epoch_constraints ??
-          DEFAULT_EPOCH_CONSTRAINTS) as Record<string, unknown>;
+          DEFAULT_EPOCH_CONSTRAINTS) as unknown as Record<string, unknown>;
         current = {
           ...current,
           epoch_constraints: { ...existing, ...patch },

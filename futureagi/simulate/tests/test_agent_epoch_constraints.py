@@ -32,6 +32,11 @@ from simulate.pydantic_schemas.agent_fix import (
 )
 from simulate.pydantic_schemas.agent_fix_issue import IssueLaunch
 from simulate.selectors.agent_fix import base_commit
+from simulate.services.agent_epoch_constraints import (
+    read_epoch_constraints,
+    set_epoch_constraints,
+    stored_epoch_constraints,
+)
 from simulate.services.agent_fix_issue import advance_issue_job, run_issue_job
 from simulate.services.agent_fix_runs import (
     create_fix_run,
@@ -123,7 +128,10 @@ class TestAgentConstraintsApi:
 
     def test_missing_constraints_return_safe_defaults(self, auth_client, environment):
         agent = _agent_of(environment)
-        assert agent.epoch_constraints is None
+        assert stored_epoch_constraints(agent) is None
+        assert "epoch_constraints" not in {
+            field.name for field in AgentDefinition._meta.get_fields()
+        }
 
         response = auth_client.get(f"{AGENTS}/{agent.id}/")
 
@@ -211,7 +219,7 @@ class TestAgentConstraintsApi:
             "reply_latency_margin_pct": 25,
         }
         agent.refresh_from_db()
-        assert agent.epoch_constraints is None
+        assert stored_epoch_constraints(agent) is None
 
     def test_invalid_constraints_rejected_with_400(self, auth_client, environment):
         agent = _agent_of(environment)
@@ -252,6 +260,32 @@ class TestAgentConstraintsApi:
             }
         ]
 
+    def test_select_related_constraints_avoids_extra_queries(
+        self, environment, django_assert_num_queries
+    ):
+        agent = _agent_of(environment)
+        # Missing row case: select_related caches None so reading issues 0 queries.
+        fetched_default = AgentDefinition.no_workspace_objects.select_related(
+            "epoch_constraints_record"
+        ).get(id=agent.id)
+        with django_assert_num_queries(0):
+            assert [
+                s.value for s in read_epoch_constraints(fetched_default).surfaces
+            ] == [
+                "prompt",
+                "tools",
+            ]
+
+        # Stored row case: select_related caches the record so reading issues 0 queries.
+        set_epoch_constraints(agent, {"surfaces": ["prompt"], "locked_paths": ["a.py"]})
+        fetched_saved = AgentDefinition.no_workspace_objects.select_related(
+            "epoch_constraints_record"
+        ).get(id=agent.id)
+        with django_assert_num_queries(0):
+            parsed = read_epoch_constraints(fetched_saved)
+            assert [s.value for s in parsed.surfaces] == ["prompt"]
+            assert parsed.locked_paths == ["a.py"]
+
 
 class TestHardServerSideEnforcement:
     """Every Epoch entry point enforces agent Constraints with HTTP 400
@@ -282,8 +316,7 @@ class TestHardServerSideEnforcement:
         self, auth_client, environment, source_run
     ):
         agent = _agent_of(environment)
-        agent.epoch_constraints = {"locked_paths": ["src/billing.py"]}
-        agent.save(update_fields=["epoch_constraints"])
+        set_epoch_constraints(agent, {"locked_paths": ["src/billing.py"]})
 
         # Launch options exposes the agent's locked_paths in defaults.
         opts = auth_client.get(
@@ -332,10 +365,9 @@ class TestHardServerSideEnforcement:
             assert refused_locked.json()["error"] == "epoch_wider_than_agent"
 
             # Enable approved list with claude-sonnet-4 only -> gemini-2.5-pro still refused.
-            agent.epoch_constraints = {
-                "model": {"mode": "approved", "approved": ["claude-sonnet-4"]}
-            }
-            agent.save(update_fields=["epoch_constraints"])
+            set_epoch_constraints(
+                agent, {"model": {"mode": "approved", "approved": ["claude-sonnet-4"]}}
+            )
 
             refused_off_list = auth_client.post(
                 f"{EPOCHS}/",
@@ -361,8 +393,7 @@ class TestHardServerSideEnforcement:
         self, auth_client, environment, source_run
     ):
         agent = _agent_of(environment)
-        agent.epoch_constraints = {"budget_credits": 1000, "max_minutes": 60}
-        agent.save(update_fields=["epoch_constraints"])
+        set_epoch_constraints(agent, {"budget_credits": 1000, "max_minutes": 60})
 
         opts = auth_client.get(
             f"{EPOCHS}/launch-options/",
@@ -385,12 +416,14 @@ class TestHardServerSideEnforcement:
         self, auth_client, environment, issue, observe_project, user
     ):
         agent = _agent_of(environment)
-        agent.epoch_constraints = {
-            "surfaces": ["prompt"],
-            "locked_paths": ["src/billing.py"],
-            "model": {"mode": "locked", "approved": []},
-        }
-        agent.save(update_fields=["epoch_constraints"])
+        set_epoch_constraints(
+            agent,
+            {
+                "surfaces": ["prompt"],
+                "locked_paths": ["src/billing.py"],
+                "model": {"mode": "locked", "approved": []},
+            },
+        )
         job, case = _in_review(environment, issue, user)
 
         # Detail defaults mirror agent Constraints.
@@ -465,11 +498,9 @@ class TestHardServerSideEnforcement:
         self, environment, issue, user, source_run
     ):
         agent = _agent_of(environment)
-        agent.epoch_constraints = {
-            "surfaces": ["prompt", "tools"],
-            "locked_paths": [],
-        }
-        agent.save(update_fields=["epoch_constraints"])
+        set_epoch_constraints(
+            agent, {"surfaces": ["prompt", "tools"], "locked_paths": []}
+        )
         job, case = _in_review(environment, issue, user)
 
         with (
@@ -492,8 +523,7 @@ class TestHardServerSideEnforcement:
             )
 
         # Tighten agent Constraints while the baseline runs.
-        agent.epoch_constraints = {"surfaces": ["prompt"], "locked_paths": []}
-        agent.save(update_fields=["epoch_constraints"])
+        set_epoch_constraints(agent, {"surfaces": ["prompt"], "locked_paths": []})
 
         assert advance_issue_job(str(job.id)) is True
         job.refresh_from_db()
@@ -505,11 +535,9 @@ class TestHardServerSideEnforcement:
         self, user, workspace, environment, source_run
     ):
         agent = _agent_of(environment)
-        agent.epoch_constraints = {
-            "surfaces": ["prompt"],
-            "locked_paths": ["src/billing.py"],
-        }
-        agent.save(update_fields=["epoch_constraints"])
+        set_epoch_constraints(
+            agent, {"surfaces": ["prompt"], "locked_paths": ["src/billing.py"]}
+        )
 
         # CLI / API-key caller
         key = OrgApiKey.no_workspace_objects.create(
@@ -578,11 +606,9 @@ class TestHardServerSideEnforcement:
         self, auth_client, environment, source_run
     ):
         agent = _agent_of(environment)
-        agent.epoch_constraints = {
-            "surfaces": ["prompt"],
-            "locked_paths": ["agent.py"],
-        }
-        agent.save(update_fields=["epoch_constraints"])
+        set_epoch_constraints(
+            agent, {"surfaces": ["prompt"], "locked_paths": ["agent.py"]}
+        )
         _receipts(
             source_run, {KEYS[0]: {"refunded": False}, KEYS[1]: {"greeted": True}}
         )
@@ -610,8 +636,7 @@ class TestHardServerSideEnforcement:
 
         # If agent allows no surfaces at all, outside verify is refused with 400.
         AgentFixRun.no_workspace_objects.all().delete()
-        agent.epoch_constraints = {"surfaces": [], "locked_paths": []}
-        agent.save(update_fields=["epoch_constraints"])
+        set_epoch_constraints(agent, {"surfaces": [], "locked_paths": []})
         no_surface = auth_client.post(
             f"{EPOCHS}/coding-agent-attempts/",
             {
@@ -629,11 +654,9 @@ class TestHardServerSideEnforcement:
         self, auth_client, environment, source_run, user
     ):
         agent = _agent_of(environment)
-        agent.epoch_constraints = {
-            "surfaces": ["prompt"],
-            "locked_paths": ["src/billing.py"],
-        }
-        agent.save(update_fields=["epoch_constraints"])
+        set_epoch_constraints(
+            agent, {"surfaces": ["prompt"], "locked_paths": ["src/billing.py"]}
+        )
 
         started = launch_fix_run(
             source_run,
@@ -669,11 +692,13 @@ class TestHardServerSideEnforcement:
             state=AgentFixRun.State.FAILED
         )
         started.refresh_from_db()
-        agent.epoch_constraints = {
-            "surfaces": ["tools"],
-            "locked_paths": ["src/billing.py", "src/payments.py"],
-        }
-        agent.save(update_fields=["epoch_constraints"])
+        set_epoch_constraints(
+            agent,
+            {
+                "surfaces": ["tools"],
+                "locked_paths": ["src/billing.py", "src/payments.py"],
+            },
+        )
 
         with pytest.raises(HostedHarnessError) as exc:
             retry_fix_run(started, user=user)
@@ -686,11 +711,9 @@ class TestHardServerSideEnforcement:
         self, environment, source_run, user
     ):
         agent = _agent_of(environment)
-        agent.epoch_constraints = {
-            "surfaces": ["prompt"],
-            "locked_paths": ["src/billing.py"],
-        }
-        agent.save(update_fields=["epoch_constraints"])
+        set_epoch_constraints(
+            agent, {"surfaces": ["prompt"], "locked_paths": ["src/billing.py"]}
+        )
 
         wider_request = FixRequest(
             target_scenario_keys=[KEYS[0]],

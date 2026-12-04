@@ -6,17 +6,22 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from simulate.models import (
-    AgentDefinition,
-    AgentVersion,
-    HostedHarnessJob,
-)
+from django.db import transaction
+
+from simulate.models import AgentDefinition, AgentEpochConstraint
 from simulate.pydantic_schemas.agent_fix import (
     AgentEpochConstraints,
     Surface,
     default_epoch_constraints,
     model_key,
+)
+from simulate.selectors.agent_epoch_constraints import (
+    agent_configured_model,
+    agent_for_environment,
+    agent_for_version,
+    merge_locked_paths,
     read_epoch_constraints,
+    stored_epoch_constraints,
 )
 from simulate.services.hosted_harness import HostedHarnessError
 
@@ -29,7 +34,46 @@ __all__ = [
     "merge_epoch_constraints",
     "merge_locked_paths",
     "read_epoch_constraints",
+    "set_epoch_constraints",
+    "stored_epoch_constraints",
 ]
+
+
+def set_epoch_constraints(
+    agent: AgentDefinition,
+    patch: Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Apply a partial ``patch`` (or ``None`` to reset) to ``agent``'s stored
+    Constraints row inside an atomic transaction."""
+    with transaction.atomic():
+        # Serialize concurrent first-writes on the same agent row; re-locking
+        # inside EditAgentDefinitionView.put's transaction is a no-op.
+        AgentDefinition.no_workspace_objects.select_for_update().filter(
+            pk=agent.pk
+        ).exists()
+        if patch is None:
+            AgentEpochConstraint.objects.filter(agent_definition_id=agent.pk).delete()
+            agent._state.fields_cache["epoch_constraints_record"] = None
+            return None
+        existing = (
+            AgentEpochConstraint.objects.select_for_update()
+            .filter(agent_definition_id=agent.pk)
+            .first()
+        )
+        merged = merge_epoch_constraints(
+            existing.constraints if existing is not None else None,
+            patch,
+        )
+        if merged is None:
+            AgentEpochConstraint.objects.filter(agent_definition_id=agent.pk).delete()
+            agent._state.fields_cache["epoch_constraints_record"] = None
+            return None
+        record, _ = AgentEpochConstraint.objects.update_or_create(
+            agent_definition_id=agent.pk,
+            defaults={"constraints": merged},
+        )
+        agent._state.fields_cache["epoch_constraints_record"] = record
+        return merged
 
 
 def merge_epoch_constraints(
@@ -38,7 +82,7 @@ def merge_epoch_constraints(
 ) -> dict[str, Any] | None:
     """Apply a partial ``patch`` onto ``existing`` constraints and validate.
 
-    Passing ``patch=None`` resets the stored column to ``None`` (safe defaults).
+    Passing ``patch=None`` resets the stored record to safe defaults.
     """
     if patch is None:
         return None
@@ -55,62 +99,6 @@ def merge_epoch_constraints(
         else:
             merged[key] = value
     return AgentEpochConstraints.model_validate(merged).model_dump(mode="json")
-
-
-def merge_locked_paths(
-    agent_locked: Sequence[str],
-    *extra: Sequence[str] | None,
-) -> list[str]:
-    """Combine agent-protected paths with additional locked paths without unlocking
-    any path, preserving first-seen order."""
-    combined: list[str] = list(agent_locked)
-    for group in extra:
-        if group:
-            combined.extend(group)
-    return list(dict.fromkeys(combined))
-
-
-def agent_for_version(base_version_id: Any) -> AgentDefinition | None:
-    """Resolve the ``AgentDefinition`` for ``base_version_id``."""
-    if base_version_id is None:
-        return None
-    version = (
-        AgentVersion.no_workspace_objects.select_related("agent_definition")
-        .filter(id=base_version_id)
-        .first()
-    )
-    return version.agent_definition if version is not None else None
-
-
-def agent_for_environment(
-    environment: HostedHarnessJob | None,
-) -> AgentDefinition | None:
-    """Resolve the ``AgentDefinition`` tested by ``environment``."""
-    if environment is None:
-        return None
-    if environment.agent_version_id is not None:
-        agent = agent_for_version(environment.agent_version_id)
-        if agent is not None:
-            return agent
-    if environment.run_test_id is not None:
-        run_test = getattr(environment, "run_test", None)
-        if run_test is not None and run_test.agent_definition_id is not None:
-            return AgentDefinition.no_workspace_objects.filter(
-                id=run_test.agent_definition_id
-            ).first()
-    return None
-
-
-def agent_configured_model(agent: AgentDefinition | None) -> str | None:
-    """Configured model name on ``agent``, if present."""
-    if agent is None:
-        return None
-    raw = (agent.model or "").strip()
-    if raw:
-        return raw
-    details = agent.model_details if isinstance(agent.model_details, Mapping) else {}
-    detail_model = str(details.get("model") or "").strip()
-    return detail_model or None
 
 
 def _coerce_surface(raw: Surface | str) -> Surface:

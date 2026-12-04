@@ -38,6 +38,10 @@ from simulate.pydantic_schemas.agent_fix_issue import (
     SampleUnit,
 )
 from simulate.selectors.agent_environments import owned_by_any
+from simulate.selectors.agent_epoch_constraints import (
+    agent_for_environment,
+    read_epoch_constraints,
+)
 from simulate.selectors.agent_fix import (
     agent_blocker,
     environment_state_blocker,
@@ -51,10 +55,6 @@ from simulate.selectors.agent_fix import (
 )
 from simulate.selectors.environment_documents import version_contract
 from simulate.selectors.evidence_import import SessionTraces, import_bundle
-from simulate.services.agent_epoch_constraints import (
-    agent_for_environment,
-    read_epoch_constraints,
-)
 from simulate.services.agent_fix_agents import (
     VersionedSourceAgent,
     agent_kind,

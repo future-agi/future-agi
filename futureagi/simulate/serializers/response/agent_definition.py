@@ -4,7 +4,7 @@ from rest_framework import serializers
 
 from agentcc.services.credential_manager import mask_key
 from simulate.models import AgentDefinition, AgentVersion
-from simulate.pydantic_schemas.agent_fix import read_epoch_constraints
+from simulate.selectors.agent_epoch_constraints import read_epoch_constraints
 from simulate.serializers.agent_epoch_constraints import (
     AgentEpochConstraintsSerializer,
     AgentMustPassSummarySerializer,

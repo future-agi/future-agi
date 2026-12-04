@@ -27,7 +27,7 @@ export default function EpochLaunchFields({
       <MayChangeRow
         surfaces={defaults.surfaces}
         value={f.surfaces}
-        onChange={f.setSurfaces}
+        onChange={(next) => f.setSurfaces(next as typeof f.surfaces)}
         modelMode="locked"
       />
       <LaunchLimits

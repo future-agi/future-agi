@@ -92,11 +92,11 @@ from simulate.pydantic_schemas.agent_fix import (
     Surface,
     VerdictTier,
     VerdictTierPart,
-    read_epoch_constraints,
 )
 from simulate.pydantic_schemas.agent_fix import (
     model_key as model_key,
 )
+from simulate.selectors.agent_epoch_constraints import read_epoch_constraints
 from simulate.selectors.evidence_import import evidence_origins
 from simulate.selectors.runs import user_executions, user_runs
 from simulate.services.agent_fix_agents import (
@@ -2748,7 +2748,7 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
     # None with no agent version on the run or its environment: launch_blocker says so.
     version = (
         AgentVersion.no_workspace_objects.select_related(
-            "agent_definition", "harness_runtime"
+            "agent_definition__epoch_constraints_record", "harness_runtime"
         )
         .filter(id=version_id)
         .first()

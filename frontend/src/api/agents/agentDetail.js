@@ -359,7 +359,11 @@ export function useEditVoiceCredentials(agentId) {
   });
 }
 
-// Partial update of agent-level Epoch Constraints (never creates a new agent version).
+/**
+ * Partial update of agent-level Epoch Constraints (never creates a new agent version).
+ * @param {string | undefined} agentId
+ * @returns {import("@tanstack/react-query").UseMutationResult<any, unknown, any>}
+ */
 export function useUpdateAgentConstraints(agentId) {
   const queryClient = useQueryClient();
   return useMutation({

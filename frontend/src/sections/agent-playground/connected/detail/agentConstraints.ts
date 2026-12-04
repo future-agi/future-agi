@@ -194,12 +194,13 @@ export function normalizeConstraints(
   const surfaceSet = new Set(
     raw.surfaces ?? DEFAULT_EPOCH_CONSTRAINTS.surfaces,
   );
+  const approvedModels = raw.model?.approved;
   return {
     surfaces: SURFACE_ORDER.filter((id) => surfaceSet.has(id)),
     locked_paths: Array.isArray(raw.locked_paths) ? raw.locked_paths : [],
     model: {
       mode: raw.model?.mode === "approved" ? "approved" : "locked",
-      approved: Array.isArray(raw.model?.approved) ? raw.model.approved : [],
+      approved: Array.isArray(approvedModels) ? approvedModels : [],
     },
     budget_credits:
       typeof raw.budget_credits === "number"

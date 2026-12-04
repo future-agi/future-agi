@@ -47,6 +47,12 @@ from simulate.pydantic_schemas.agent_fix import (
     OutsideAttempts,
     OutsideCandidate,
 )
+from simulate.selectors.agent_epoch_constraints import (
+    agent_for_environment,
+    agent_for_version,
+    merge_locked_paths,
+    read_epoch_constraints,
+)
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
     base_commit,
@@ -72,12 +78,6 @@ from simulate.selectors.evidence_import import (
     unreadable_case_ids,
 )
 from simulate.selectors.held_back import coding_agent_reader
-from simulate.services.agent_epoch_constraints import (
-    agent_for_environment,
-    agent_for_version,
-    merge_locked_paths,
-    read_epoch_constraints,
-)
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_engine import (
     MAX_PATCH_BYTES,

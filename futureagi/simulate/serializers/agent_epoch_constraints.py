@@ -59,7 +59,7 @@ class AgentEpochConstraintsSerializer(serializers.Serializer):
 
 
 class AgentEpochConstraintsPatchSerializer(StrictInputSerializer):
-    """Partial update shape for ``AgentDefinition.epoch_constraints``."""
+    """Partial update shape for ``AgentEpochConstraint``."""
 
     surfaces = serializers.ListField(
         child=serializers.ChoiceField(choices=SURFACE_CHOICES),

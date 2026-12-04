@@ -93,7 +93,7 @@ const segmentedToggleSx = {
 function HintIcon({ text }: { text?: string }) {
   if (!text) return null;
   return (
-    <CustomTooltip title={text} show arrow size="small">
+    <CustomTooltip title={text} show type="dark" arrow size="small">
       <Box
         component="span"
         aria-label={text}
@@ -354,8 +354,10 @@ function MustPassSection({
 export default function AgentConstraintsTab() {
   const { agentId, agent, query, versionId } = useAgentRoute();
   const { enqueueSnackbar } = useSnackbar();
-  const { role } = useAuthContext();
-  const canEdit = !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
+  const { role } = useAuthContext() as { role?: string };
+  const canEdit = Boolean(
+    role && RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role],
+  );
   const updateConstraints = useUpdateAgentConstraints(agentId);
   const [customModel, setCustomModel] = useState("");
 
@@ -720,6 +722,7 @@ export default function AgentConstraintsTab() {
                   <CustomTooltip
                     key={modelName}
                     show={isCurrent}
+                    type="dark"
                     title="Current model — always allowed"
                     size="small"
                     arrow

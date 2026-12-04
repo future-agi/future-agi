@@ -117,15 +117,16 @@ def default_epoch_constraints() -> AgentEpochConstraints:
     return AgentEpochConstraints()
 
 
-def read_epoch_constraints(raw: object) -> AgentEpochConstraints:
-    """Resolve effective Constraints from an ``AgentDefinition`` or raw JSON dict.
+def parse_epoch_constraints(raw: object) -> AgentEpochConstraints:
+    """Parse stored Constraints JSON into validated ``AgentEpochConstraints``.
 
     Missing or null always resolves to safe defaults (Prompt and Tools only).
     """
-    data = getattr(raw, "epoch_constraints", raw)
-    if data is None:
+    if raw is None:
         return default_epoch_constraints()
-    return AgentEpochConstraints.model_validate(data)
+    if isinstance(raw, AgentEpochConstraints):
+        return raw
+    return AgentEpochConstraints.model_validate(raw)
 
 
 class Ending(StrEnum):
