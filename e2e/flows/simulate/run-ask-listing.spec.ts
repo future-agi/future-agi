@@ -122,9 +122,12 @@ test(
     })).result.id;
 
     // Apply one eval to the run's environment (the run test): the body is pinned from
-    // simulate/serializers/requests/run_test_evals.py EvalConfigDefinitionSerializer (template_id, name).
+    // simulate/serializers/requests/run_test_evals.py EvalConfigDefinitionSerializer (template_id, name, mapping).
+    // The screen always sends a mapping (frontend/src/sections/common/EvalPicker/serializeEvalConfig.js); a row
+    // with none is the harness's own result column and the listing does not count it as applied
+    // (simulate/services/run_asks.py list_run_evaluations). The field it maps to is not read by the listing.
     await actor.api.post(applyRoute(runTestId), {
-      evaluations_config: [{ template_id: appliedId, name: configName }],
+      evaluations_config: [{ template_id: appliedId, name: configName, mapping: { [inputKey]: 'transcript' } }],
     });
     const configs = await probe.pg<{ id: string }>(
       'SELECT id::text FROM simulate_eval_config WHERE run_test_id = $1 AND eval_template_id = $2 AND NOT deleted',
