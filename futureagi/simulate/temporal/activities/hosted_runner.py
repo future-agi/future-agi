@@ -530,9 +530,9 @@ _SIMULATOR_GOOGLE_ENV_OVERLAY = (
     ("HOSTED_SIMULATOR_GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_VERTEXAI"),
 )
 
-# Set once the shared-credential warning has been logged, so a process logs it
-# at most once however many children it starts.
-_simulator_google_shared_warned = False
+# Records that the shared-credential warning has been logged, so a process
+# logs it at most once however many children it starts.
+_SIMULATOR_GOOGLE_SHARED_WARNING = {"logged": False}
 
 
 def _credential_file_digest(path: str) -> str | None:
@@ -557,8 +557,7 @@ def _warn_if_simulator_google_shared(worker_env: dict[str, str]) -> None:
     values are also equal and non-empty. The log carries setting NAMES only,
     never a path, file content, digest or project id. The runner's own
     GOOGLE_* values are read here for this comparison only, never copied."""
-    global _simulator_google_shared_warned
-    if _simulator_google_shared_warned:
+    if _SIMULATOR_GOOGLE_SHARED_WARNING["logged"]:
         return
     simulator_path = worker_env.get("HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS")
     runner_path = worker_env.get("GOOGLE_APPLICATION_CREDENTIALS")
@@ -574,7 +573,7 @@ def _warn_if_simulator_google_shared(worker_env: dict[str, str]) -> None:
     runner_project = worker_env.get("GOOGLE_CLOUD_PROJECT")
     if simulator_project and simulator_project == runner_project:
         shared.append("GOOGLE_CLOUD_PROJECT")
-    _simulator_google_shared_warned = True
+    _SIMULATOR_GOOGLE_SHARED_WARNING["logged"] = True
     logger.warning(
         "hosted_simulator_google_credentials_shared",
         shared_settings=shared,
@@ -886,8 +885,7 @@ def _refuse_unlisted_secret_env_passthrough(ref: dict[str, Any]) -> None:
         return
     label = repr(name) if isinstance(name, str) else type(name).__name__
     raise ApplicationError(
-        f"secret_env ref source {label} is not a worker env var the child may "
-        "receive",
+        f"secret_env ref source {label} is not a worker env var the child may receive",
         type="secret_env_source_refused",
         non_retryable=True,
     )

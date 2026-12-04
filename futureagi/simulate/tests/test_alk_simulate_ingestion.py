@@ -6613,7 +6613,7 @@ def _reset_simulator_google_warning(monkeypatch):
     monkeypatch restores the previous value afterwards."""
     from simulate.temporal.activities import hosted_runner as hr
 
-    monkeypatch.setattr(hr, "_simulator_google_shared_warned", False)
+    monkeypatch.setitem(hr._SIMULATOR_GOOGLE_SHARED_WARNING, "logged", False)
 
 
 def _set_google_credential_files(
