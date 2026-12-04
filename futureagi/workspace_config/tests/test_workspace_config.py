@@ -332,6 +332,63 @@ class TestNormalizeAndRoundTrip:
         assert replan_nested.status_code == 201
         assert replan_nested.data["changes"] == []
 
+        # Verify tool_calls and tool_call_id survive apply -> GET /state/ -> re-plan with 0 changes.
+        tool_spec = {
+            "description": "Prompt with tool call messages",
+            "model": "gpt-4o-mini",
+            "configuration": {"temperature": 0.1},
+            "messages": [
+                {"role": "system", "content": "Use lookup_order when needed."},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {
+                                "name": "lookup_order",
+                                "arguments": '{"order_id":"ord-1"}',
+                            },
+                        }
+                    ],
+                },
+                {
+                    "role": "tool",
+                    "content": '{"status":"shipped"}',
+                    "tool_call_id": "call_1",
+                },
+            ],
+        }
+        tool_doc = _doc({"support-greeting": _prompt_spec(), "tool-prompt": tool_spec})
+        tool_plan = client.post(
+            "/workspace-config/plans/",
+            {"origin": "file", "document": tool_doc},
+            format="json",
+        )
+        assert tool_plan.status_code == 201, tool_plan.data
+        tool_apply = client.post(
+            f"/workspace-config/plans/{tool_plan.data['ref']}/apply/",
+            {},
+            format="json",
+        )
+        assert tool_apply.status_code == 200, tool_apply.data
+
+        state_res = client.get("/workspace-config/state/")
+        assert state_res.status_code == 200, state_res.data
+        pulled_doc = state_res.data["document"]
+        pulled_msgs = pulled_doc["prompts"]["tool-prompt"]["messages"]
+        assert pulled_msgs[1]["tool_calls"][0]["id"] == "call_1"
+        assert pulled_msgs[2]["tool_call_id"] == "call_1"
+
+        replan_pulled = client.post(
+            "/workspace-config/plans/",
+            {"origin": "file", "document": pulled_doc},
+            format="json",
+        )
+        assert replan_pulled.status_code == 201, replan_pulled.data
+        assert replan_pulled.data["changes"] == []
+
     def test_document_validation_collects_errors_and_rejects_unsupported_kinds(
         self, org_setup
     ):
@@ -735,19 +792,28 @@ class TestStaleLockPartialAndRecovery:
         assert conflict.status_code == 409
         assert conflict.data["code"] == "apply_in_progress"
 
-        # Age p1 past 15 minutes -> GET recovers p1 to failed and p2 can now apply.
+        # Age p1 past 15 minutes -> GET reports failed without writing DB, and p2 apply recovers DB & succeeds.
         ConfigPlan.no_workspace_objects.filter(id=p1.data["id"]).update(
             apply_started_at=timezone.now() - timedelta(minutes=16),
         )
         p1_after = client.get(f"/workspace-config/plans/{p1.data['ref']}/")
         assert p1_after.status_code == 200
         assert p1_after.data["status"] == PlanStatus.FAILED
+        # Reads must not mutate the database row.
+        assert (
+            ConfigPlan.no_workspace_objects.get(id=p1.data["id"]).status
+            == PlanStatus.APPLYING
+        )
 
         ok = client.post(
             f"/workspace-config/plans/{p2.data['ref']}/apply/", {}, format="json"
         )
         assert ok.status_code == 200
         assert ok.data["status"] == PlanStatus.APPLIED
+        assert (
+            ConfigPlan.no_workspace_objects.get(id=p1.data["id"]).status
+            == PlanStatus.FAILED
+        )
 
     def test_stop_at_first_failure_partial_apply(self, org_setup):
         owner = org_setup["owner"]

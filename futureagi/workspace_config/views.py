@@ -19,7 +19,6 @@ from workspace_config.selectors import (
     get_plan,
     get_state,
     list_plans,
-    recover_stale_applying_plans,
     resolve_plan_ref,
     serialize_plan_payload,
 )
@@ -38,6 +37,7 @@ from workspace_config.services import (
     create_plan,
     create_promote_plan,
     create_rollback_plan,
+    recover_stale_applying_plans,
 )
 from workspace_config.types import (
     MAX_DOCUMENT_BYTES,

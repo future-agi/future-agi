@@ -65,6 +65,7 @@ test('SET-E2E-007: settings plan applies via deep link, reconciles to no-op, and
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
+  // Multi-step browser + API journey (deep-link apply, PG check, re-plan no-op, console edit, drift reload).
   test.setTimeout(240_000);
 
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;

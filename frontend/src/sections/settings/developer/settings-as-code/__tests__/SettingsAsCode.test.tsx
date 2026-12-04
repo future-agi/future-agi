@@ -460,4 +460,62 @@ describe("SettingsAsCodeSection", () => {
       await screen.findByRole("button", { name: "Roll back" }),
     ).toBeInTheDocument();
   });
+
+  it("shows applied/total count, Partial badge, and Inspect alongside Roll back for partially applied plans, and omits zero summary counts", async () => {
+    const partialPlan = makePlan({
+      id: "00000000-0000-4000-8000-000000000099",
+      ref: "plan-675ec446",
+      status: "partially_applied",
+      can_rollback: true,
+      summary: { add: 2, change: 0, remove: 0, adopt: 0 },
+      results: [
+        {
+          kind: "prompts",
+          key: "refund-policy",
+          status: "applied",
+          error_code: null,
+          message: null,
+          object_id: null,
+          after_hash: "hash-a",
+          new_version_id: null,
+          removed_at: null,
+        },
+        {
+          kind: "prompts",
+          key: "support-greeting",
+          status: "failed",
+          error_code: "name_taken",
+          message: "conflict",
+          object_id: null,
+          after_hash: null,
+          new_version_id: null,
+          removed_at: null,
+        },
+      ],
+    });
+    apiMocks.fetchConfigPlans.mockImplementation(({ applied }) =>
+      Promise.resolve({
+        count: applied ? 1 : 0,
+        results: applied ? [partialPlan] : [],
+      }),
+    );
+    apiMocks.fetchConfigPlanDetail.mockResolvedValue(partialPlan);
+
+    renderWithProviders(<SettingsAsCodeSection />, [
+      "/dashboard/settings/developer",
+    ]);
+
+    expect(await screen.findByText("Partial")).toBeInTheDocument();
+    expect(screen.getByText(/1 of 2 applied/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Inspect" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Roll back" }),
+    ).toBeInTheDocument();
+
+    // Open drawer and confirm zero counts (~0, −0) are omitted from the summary strip.
+    fireEvent.click(screen.getByRole("button", { name: "Inspect" }));
+    expect(await screen.findByText("+2")).toBeInTheDocument();
+    expect(screen.queryByText("~0")).not.toBeInTheDocument();
+    expect(screen.queryByText("−0")).not.toBeInTheDocument();
+  });
 });

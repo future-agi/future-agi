@@ -10,6 +10,7 @@ from uuid import UUID
 
 import structlog
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import status
 
@@ -25,12 +26,12 @@ from workspace_config.selectors import (
     compute_diff_changes,
     compute_staleness,
     find_superseding_plan,
-    recover_stale_applying_plans,
 )
 from workspace_config.types import (
     ABSENT_HASH,
     MAX_DOCUMENT_BYTES,
     MAX_RESOURCES_PER_KIND,
+    STALE_APPLYING_TIMEOUT,
     UNSUPPORTED_KIND_RELEASES,
     ApplyCtx,
     ApplyItemError,
@@ -45,6 +46,23 @@ from workspace_config.types import (
 )
 
 logger = structlog.get_logger(__name__)
+
+
+def recover_stale_applying_plans(workspace: Any) -> int:
+    """Mark any ``applying`` plan older than 15 minutes as ``failed`` (write paths only)."""
+    cutoff = timezone.now() - STALE_APPLYING_TIMEOUT
+    return (
+        ConfigPlan.no_workspace_objects.filter(
+            workspace=workspace,
+            organization_id=workspace.organization_id,
+            status=PlanStatus.APPLYING,
+        )
+        .filter(
+            Q(apply_started_at__lt=cutoff)
+            | Q(apply_started_at__isnull=True, created_at__lt=cutoff)
+        )
+        .update(status=PlanStatus.FAILED)
+    )
 
 
 def normalize_document(raw_document: Any) -> dict[str, Any]:
@@ -371,14 +389,21 @@ def create_rollback_plan(*, plan: ConfigPlan, user: Any) -> ConfigPlan:
             status_code=status.HTTP_409_CONFLICT,
         )
 
-    later_ref, overlap = find_superseding_plan(plan)
+    later_ref, later_origin, overlap = find_superseding_plan(plan)
     if later_ref is not None:
-        raise WorkspaceConfigError(
-            code=ApiErrorCode.SUPERSEDED,
-            message=(
+        if later_origin == PlanOrigin.ROLLBACK:
+            superseded_msg = (
+                f"{later_ref} already rolled back {', '.join(overlap)} after {plan.ref}; "
+                "run fagi settings plan to make further changes."
+            )
+        else:
+            superseded_msg = (
                 f"{later_ref} changed {', '.join(overlap)} after {plan.ref}; "
                 f"roll back {later_ref} first."
-            ),
+            )
+        raise WorkspaceConfigError(
+            code=ApiErrorCode.SUPERSEDED,
+            message=superseded_msg,
             status_code=status.HTTP_409_CONFLICT,
             extra={"superseded_by": later_ref, "keys": overlap},
         )

@@ -194093,6 +194093,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Name",
           type: "string",
         },
+        tool_calls: {
+          type: "array",
+          items: {
+            type: "object",
+          },
+        },
+        tool_call_id: {
+          title: "Tool call id",
+          type: "string",
+        },
       },
     },
     AgentFixCeilingNumbers: {

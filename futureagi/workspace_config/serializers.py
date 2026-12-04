@@ -26,6 +26,8 @@ class PromptSettingMessageSerializer(serializers.Serializer):
     role = serializers.CharField()
     content = serializers.JSONField()
     name = serializers.CharField(required=False, allow_blank=True)
+    tool_calls = serializers.ListField(child=serializers.JSONField(), required=False)
+    tool_call_id = serializers.CharField(required=False, allow_blank=True)
 
 
 class PromptSettingSpecSerializer(serializers.Serializer):

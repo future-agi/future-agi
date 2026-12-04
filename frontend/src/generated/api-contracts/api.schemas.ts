@@ -58869,11 +58869,15 @@ export interface ManagedSettingItemApi {
 
 export type PromptSettingMessageApiContent = { [key: string]: unknown };
 
+export type PromptSettingMessageApiToolCallsItem = { [key: string]: unknown };
+
 export interface PromptSettingMessageApi {
   /** @minLength 1 */
   role: string;
   content: PromptSettingMessageApiContent;
   name?: string;
+  tool_calls?: PromptSettingMessageApiToolCallsItem[];
+  tool_call_id?: string;
 }
 
 export type PromptSettingSpecApiConfiguration = { [key: string]: unknown };

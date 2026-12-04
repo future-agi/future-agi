@@ -316,8 +316,7 @@ class PromptsAdapter:
         ids: Iterable[UUID] = (),
     ) -> dict[str, CurrentResource]:
         key_set = set(keys)
-        id_set = set(ids)
-        if not key_set and not id_set:
+        if not key_set:
             return {}
 
         base_qs = PromptTemplate.no_workspace_objects.filter(
@@ -327,15 +326,8 @@ class PromptsAdapter:
         )
 
         by_name: dict[str, list[PromptTemplate]] = {}
-        if key_set:
-            for tmpl in base_qs.filter(name__in=key_set).order_by("created_at", "id"):
-                by_name.setdefault(tmpl.name, []).append(tmpl)
-
-        if id_set:
-            seen_ids = {t.id for group in by_name.values() for t in group}
-            for tmpl in base_qs.filter(id__in=id_set).order_by("created_at", "id"):
-                if tmpl.id not in seen_ids:
-                    by_name.setdefault(tmpl.name, []).append(tmpl)
+        for tmpl in base_qs.filter(name__in=key_set).order_by("created_at", "id"):
+            by_name.setdefault(tmpl.name, []).append(tmpl)
 
         single_templates = [
             templates[0] for templates in by_name.values() if len(templates) == 1
@@ -461,7 +453,7 @@ class PromptsAdapter:
             if result.code == "DUPLICATE_NAME":
                 raise ApplyItemError(
                     "name_taken",
-                    "A prompt with this name was created while the plan applied.",
+                    "A prompt with this name was created while the plan was applying.",
                 )
             raise ApplyItemError(result.code.lower(), result.message)
         return UpdateOutcome(

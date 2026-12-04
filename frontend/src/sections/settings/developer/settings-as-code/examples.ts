@@ -16,7 +16,7 @@ export function formatProfileSlug(workspaceName?: string | null): string {
 
 export function buildSettingsCommands(workspaceName?: string | null): string {
   const profile = formatProfileSlug(workspaceName);
-  const target = profile === "production" ? "production" : "production";
+  const target = "production";
   const source = profile === "production" ? "staging" : profile;
 
   return `# What would change in the ${profile} workspace — nothing is applied
@@ -29,7 +29,7 @@ fagi settings apply --profile ${profile} --plan plan-7f3a9c21
 fagi settings promote --from ${source} --to ${target}
 
 # Undo a change, where it can be undone
-fagi settings rollback --profile ${target} --plan plan-7f3a9c21`;
+fagi settings rollback --profile ${target} --plan plan-4b18e09a`;
 }
 
 export const SETTINGS_YAML_SAMPLE = `# ${SETTINGS_FILE_NAME}

@@ -52,22 +52,33 @@ export default function ChangeDiffTable({
   }
 
   const counts = [
-    {
-      key: "add",
-      label: `+${summary.add}`,
-      color: summary.add > 0 ? "status.success.fg" : "text.disabled",
-    },
-    {
-      key: "change",
-      label: `~${summary.change + summary.adopt}`,
-      color:
-        summary.change + summary.adopt > 0 ? "text.secondary" : "text.disabled",
-    },
-    {
-      key: "remove",
-      label: `−${summary.remove}`,
-      color: summary.remove > 0 ? "status.danger.fg" : "text.disabled",
-    },
+    ...(summary.add > 0
+      ? [
+          {
+            key: "add",
+            label: `+${summary.add}`,
+            color: "status.success.fg",
+          },
+        ]
+      : []),
+    ...(summary.change + summary.adopt > 0
+      ? [
+          {
+            key: "change",
+            label: `~${summary.change + summary.adopt}`,
+            color: "text.secondary",
+          },
+        ]
+      : []),
+    ...(summary.remove > 0
+      ? [
+          {
+            key: "remove",
+            label: `−${summary.remove}`,
+            color: "status.danger.fg",
+          },
+        ]
+      : []),
   ];
 
   if (changes.length === 0) {

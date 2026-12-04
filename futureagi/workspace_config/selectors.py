@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -10,6 +11,7 @@ from django.db.models import Q
 from django.utils import timezone
 from rest_framework import status
 
+from model_hub.models.run_prompt import PromptVersion
 from tfc.utils.api_errors import ApiErrorCode
 from workspace_config.adapters import ADAPTERS, get_adapter
 from workspace_config.adapters.base import canonical_hash
@@ -38,21 +40,23 @@ from workspace_config.types import (
 SHORT_REF_PATTERN = re.compile(r"^plan-([0-9a-f]{8})$")
 
 
-def recover_stale_applying_plans(workspace: Any) -> int:
-    """Mark any ``applying`` plan older than 15 minutes as ``failed``."""
-    cutoff = timezone.now() - STALE_APPLYING_TIMEOUT
-    return (
-        ConfigPlan.no_workspace_objects.filter(
-            workspace=workspace,
-            organization_id=workspace.organization_id,
-            status=PlanStatus.APPLYING,
-        )
-        .filter(
-            Q(apply_started_at__lt=cutoff)
-            | Q(apply_started_at__isnull=True, created_at__lt=cutoff)
-        )
-        .update(status=PlanStatus.FAILED)
-    )
+def effective_plan_status(
+    plan: ConfigPlan,
+    *,
+    now: datetime | None = None,
+) -> str:
+    """Return the read-time status of ``plan`` without mutating the database.
+
+    An ``applying`` plan older than ``STALE_APPLYING_TIMEOUT`` is reported as
+    ``failed`` on reads; write paths persist the recovery transition.
+    """
+    if plan.status != PlanStatus.APPLYING:
+        return plan.status
+    cutoff = (now or timezone.now()) - STALE_APPLYING_TIMEOUT
+    started = plan.apply_started_at or plan.created_at
+    if started is not None and started < cutoff:
+        return PlanStatus.FAILED
+    return plan.status
 
 
 def _ref_filter(ref: str) -> Q | None:
@@ -292,10 +296,21 @@ def compute_diff_changes(
                     if managed.last_plan is not None
                     else "the last plan"
                 )
-                drift_note = (
-                    f"Edited in the console since {last_ref}; "
-                    "applying puts the file's value back"
-                )
+                if current.hash == target_hash:
+                    summary = (
+                        f"Edited in the console since {last_ref}; "
+                        "live prompt already matches file (re-syncing managed state)"
+                    )
+                else:
+                    drift_note = (
+                        f"Edited in the console since {last_ref}; "
+                        "applying puts the file's value back"
+                    )
+                    summary = adapter.describe_change(
+                        "change", current.spec, spec, drift_note=drift_note
+                    )
+            else:
+                summary = adapter.describe_change("change", current.spec, spec)
             reversible, undo_note = adapter.undo(
                 "change", before_version_label=current.version_label
             )
@@ -304,9 +319,7 @@ def compute_diff_changes(
                     "kind": kind,
                     "key": key,
                     "op": "change",
-                    "summary": adapter.describe_change(
-                        "change", current.spec, spec, drift_note=drift_note
-                    ),
+                    "summary": summary,
                     "object_id": str(current.object_id) if current.object_id else None,
                     "base_hash": current.hash,
                     "target_hash": target_hash,
@@ -325,7 +338,6 @@ def compute_diff_changes(
             managed = managed_by_key[key]
             current = live_by_key.get(key)
             if current is None:
-                reversible, undo_note = adapter.undo("release")
                 removes.append(
                     {
                         "kind": kind,
@@ -373,22 +385,66 @@ def compute_diff_changes(
     return [*non_removes, *removes]
 
 
-def find_superseding_plan(plan: ConfigPlan) -> tuple[str | None, list[str]]:
-    """Return ``(later_plan_ref, overlapping_keys)`` if a later applied plan touched any key applied by ``plan``."""
+def _is_later_applied_plan(later: ConfigPlan, plan: ConfigPlan) -> bool:
+    if later.id == plan.id:
+        return False
+    if plan.applied_at is not None:
+        if later.applied_at is None:
+            return False
+        if later.applied_at > plan.applied_at:
+            return True
+        return (
+            later.applied_at == plan.applied_at and later.created_at > plan.created_at
+        )
+    return later.created_at > plan.created_at
+
+
+def _find_superseding_in_plans(
+    plan: ConfigPlan,
+    candidate_plans: list[ConfigPlan],
+) -> tuple[str | None, str | None, list[str]]:
     applied_keys = {
         (r["kind"], r["key"])
         for r in (plan.results or [])
         if r.get("status") == "applied"
     }
     if not applied_keys:
-        return None, []
+        return None, None, []
 
-    later_qs = ConfigPlan.no_workspace_objects.filter(
-        workspace_id=plan.workspace_id,
-        organization_id=plan.organization_id,
-        status__in=[PlanStatus.APPLIED, PlanStatus.PARTIALLY_APPLIED],
-        deleted=False,
-    ).exclude(id=plan.id)
+    for later in candidate_plans:
+        if not _is_later_applied_plan(later, plan):
+            continue
+        later_keys = {
+            (r["kind"], r["key"])
+            for r in (later.results or [])
+            if r.get("status") == "applied"
+        }
+        overlap = sorted(f"{k}/{key}" for k, key in (applied_keys & later_keys))
+        if overlap:
+            return later.ref, later.origin, overlap
+    return None, None, []
+
+
+def find_superseding_plan(plan: ConfigPlan) -> tuple[str | None, str | None, list[str]]:
+    """Return ``(later_ref, later_origin, overlapping_keys)`` if a later applied plan touched any applied key."""
+    applied_keys = {
+        (r["kind"], r["key"])
+        for r in (plan.results or [])
+        if r.get("status") == "applied"
+    }
+    if not applied_keys:
+        return None, None, []
+
+    later_qs = (
+        ConfigPlan.no_workspace_objects.filter(
+            workspace_id=plan.workspace_id,
+            organization_id=plan.organization_id,
+            status__in=[PlanStatus.APPLIED, PlanStatus.PARTIALLY_APPLIED],
+            deleted=False,
+        )
+        .exclude(id=plan.id)
+        .only("id", "origin", "applied_at", "created_at", "results")
+    )
     if plan.applied_at is not None:
         later_qs = later_qs.filter(
             Q(applied_at__gt=plan.applied_at)
@@ -397,16 +453,8 @@ def find_superseding_plan(plan: ConfigPlan) -> tuple[str | None, list[str]]:
     else:
         later_qs = later_qs.filter(created_at__gt=plan.created_at)
 
-    for later in later_qs.order_by("-applied_at", "-created_at"):
-        later_keys = {
-            (r["kind"], r["key"])
-            for r in (later.results or [])
-            if r.get("status") == "applied"
-        }
-        overlap = sorted(f"{k}/{key}" for k, key in (applied_keys & later_keys))
-        if overlap:
-            return later.ref, overlap
-    return None, []
+    candidates = list(later_qs.order_by("-applied_at", "-created_at"))
+    return _find_superseding_in_plans(plan, candidates)
 
 
 def compute_staleness(plan: ConfigPlan) -> list[StaleItem]:
@@ -418,15 +466,20 @@ def compute_staleness(plan: ConfigPlan) -> list[StaleItem]:
 
     if plan.origin == PlanOrigin.ROLLBACK:
         if plan.source_plan is not None:
-            later_ref, overlap = find_superseding_plan(plan.source_plan)
+            later_ref, later_origin, overlap = find_superseding_plan(plan.source_plan)
             if later_ref is not None:
+                reason_text = (
+                    f"{later_ref} already rolled back this setting after; plan again to make further changes."
+                    if later_origin == PlanOrigin.ROLLBACK
+                    else f"{later_ref} changed this setting after; roll back {later_ref} first."
+                )
                 for path in overlap:
                     kind, _, key = path.partition("/")
                     stale.append(
                         {
                             "kind": kind,
                             "key": key,
-                            "reason": f"{later_ref} changed this setting after; roll back {later_ref} first.",
+                            "reason": reason_text,
                         }
                     )
                 return stale
@@ -527,7 +580,12 @@ def _user_summary(user: Any) -> UserSummaryPayload | None:
     return {"id": str(user.id), "name": display}
 
 
-def _can_plan_be_rolled_back(plan: ConfigPlan) -> bool:
+def _can_plan_be_rolled_back(
+    plan: ConfigPlan,
+    *,
+    applied_candidates: list[ConfigPlan] | None = None,
+    existing_prompt_versions: set[tuple[UUID, UUID]] | None = None,
+) -> bool:
     if plan.origin == PlanOrigin.ROLLBACK:
         return False
     if plan.status not in (PlanStatus.APPLIED, PlanStatus.PARTIALLY_APPLIED):
@@ -547,13 +605,35 @@ def _can_plan_be_rolled_back(plan: ConfigPlan) -> bool:
             continue
         if change["op"] in ("revert", "restore", "release"):
             continue
+        if (
+            existing_prompt_versions is not None
+            and change["kind"] == SettingKind.PROMPTS
+        ):
+            if not change.get("reversible", True):
+                continue
+            op = change["op"]
+            if op == "change" or (
+                op == "adopt" and change.get("base_hash") != change.get("target_hash")
+            ):
+                obj_id = change.get("object_id")
+                ver_id = change.get("before_version_id")
+                if not obj_id or not ver_id:
+                    if op == "change":
+                        continue
+                elif (UUID(obj_id), UUID(ver_id)) not in existing_prompt_versions:
+                    continue
+            has_reversible = True
+            break
         adapter = get_adapter(change["kind"])
         if adapter.is_change_reversible(change):
             has_reversible = True
             break
     if not has_reversible:
         return False
-    later_ref, _ = find_superseding_plan(plan)
+    if applied_candidates is not None:
+        later_ref, _, _ = _find_superseding_in_plans(plan, applied_candidates)
+    else:
+        later_ref, _, _ = find_superseding_plan(plan)
     return later_ref is None
 
 
@@ -562,11 +642,27 @@ def serialize_plan_payload(
     *,
     include_staleness: bool = True,
     include_rollback_check: bool = True,
+    now: datetime | None = None,
+    applied_candidates: list[ConfigPlan] | None = None,
+    existing_prompt_versions: set[tuple[UUID, UUID]] | None = None,
 ) -> PlanPayload:
     changes: list[PlanChange] = list(plan.changes or [])
     results: list[ChangeResult] = list(plan.results or [])
-    stale_items = compute_staleness(plan) if include_staleness else []
-    can_rollback = _can_plan_be_rolled_back(plan) if include_rollback_check else False
+    status_value = effective_plan_status(plan, now=now)
+    stale_items = (
+        compute_staleness(plan)
+        if include_staleness and status_value == PlanStatus.PENDING
+        else []
+    )
+    can_rollback = (
+        _can_plan_be_rolled_back(
+            plan,
+            applied_candidates=applied_candidates,
+            existing_prompt_versions=existing_prompt_versions,
+        )
+        if include_rollback_check
+        else False
+    )
     return {
         "id": str(plan.id),
         "ref": plan.ref,
@@ -587,7 +683,7 @@ def serialize_plan_payload(
         "source_plan_ref": (
             plan.source_plan.ref if plan.source_plan is not None else None
         ),
-        "status": plan.status,
+        "status": status_value,
         "summary": summarize_changes(changes),
         "has_irreversible": any(not c.get("reversible", True) for c in changes),
         "can_rollback": can_rollback,
@@ -603,7 +699,6 @@ def serialize_plan_payload(
 
 
 def get_plan(workspace: Any, ref: str) -> PlanPayload:
-    recover_stale_applying_plans(workspace)
     plan = resolve_plan_ref(workspace, ref)
     return serialize_plan_payload(plan, include_staleness=True)
 
@@ -616,7 +711,13 @@ def list_plans(
     limit: int = 20,
     offset: int = 0,
 ) -> PlanListPayload:
-    recover_stale_applying_plans(workspace)
+    now = timezone.now()
+    cutoff = now - STALE_APPLYING_TIMEOUT
+    stale_applying_q = Q(status=PlanStatus.APPLYING) & (
+        Q(apply_started_at__lt=cutoff)
+        | Q(apply_started_at__isnull=True, created_at__lt=cutoff)
+    )
+
     qs = ConfigPlan.no_workspace_objects.filter(
         workspace=workspace,
         organization_id=workspace.organization_id,
@@ -632,6 +733,16 @@ def list_plans(
         qs = qs.filter(
             status__in=[PlanStatus.APPLIED, PlanStatus.PARTIALLY_APPLIED]
         ).order_by("-applied_at", "-created_at")
+    elif status_filter == PlanStatus.APPLYING:
+        qs = (
+            qs.filter(status=PlanStatus.APPLYING)
+            .exclude(stale_applying_q)
+            .order_by("-created_at")
+        )
+    elif status_filter == PlanStatus.FAILED:
+        qs = qs.filter(Q(status=PlanStatus.FAILED) | stale_applying_q).order_by(
+            "-created_at"
+        )
     elif status_filter:
         qs = qs.filter(status=status_filter).order_by("-created_at")
     else:
@@ -639,6 +750,46 @@ def list_plans(
 
     total = qs.count()
     page = list(qs[offset : offset + limit])
+
+    applied_page_plans = [
+        p
+        for p in page
+        if p.status in (PlanStatus.APPLIED, PlanStatus.PARTIALLY_APPLIED)
+        and p.origin != PlanOrigin.ROLLBACK
+    ]
+    applied_candidates: list[ConfigPlan] | None = None
+    existing_prompt_versions: set[tuple[UUID, UUID]] | None = None
+    if applied_page_plans:
+        applied_candidates = list(
+            ConfigPlan.no_workspace_objects.filter(
+                workspace_id=workspace.id,
+                organization_id=workspace.organization_id,
+                status__in=[PlanStatus.APPLIED, PlanStatus.PARTIALLY_APPLIED],
+                deleted=False,
+            )
+            .only("id", "origin", "applied_at", "created_at", "results")
+            .order_by("-applied_at", "-created_at")
+        )
+        ver_ids: set[UUID] = set()
+        for plan in applied_page_plans:
+            for change in plan.changes or []:
+                if change.get("kind") != SettingKind.PROMPTS:
+                    continue
+                ver_str = change.get("before_version_id")
+                if ver_str:
+                    ver_ids.add(UUID(ver_str))
+        if ver_ids:
+            existing_prompt_versions = {
+                (orig_id, vid)
+                for orig_id, vid in PromptVersion.no_workspace_objects.filter(
+                    id__in=ver_ids,
+                    deleted=False,
+                ).values_list("original_template_id", "id")
+                if orig_id is not None
+            }
+        else:
+            existing_prompt_versions = set()
+
     return {
         "count": total,
         "results": [
@@ -648,6 +799,9 @@ def list_plans(
                 include_rollback_check=(
                     plan.status in (PlanStatus.APPLIED, PlanStatus.PARTIALLY_APPLIED)
                 ),
+                now=now,
+                applied_candidates=applied_candidates,
+                existing_prompt_versions=existing_prompt_versions,
             )
             for plan in page
         ],
@@ -655,7 +809,6 @@ def list_plans(
 
 
 def get_state(workspace: Any) -> WorkspaceStatePayload:
-    recover_stale_applying_plans(workspace)
     managed_rows = list(
         ManagedSetting.no_workspace_objects.filter(
             workspace=workspace,

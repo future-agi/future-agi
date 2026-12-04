@@ -24,6 +24,7 @@ import { ConfirmDialog } from "src/components/custom-dialog";
 import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
 import Section from "src/components/section";
+import StatusBadge from "src/components/status-badge";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import type { ConfigPlan, ManagedSettingItem } from "./api";
@@ -67,7 +68,15 @@ function formatRelativeTime(iso?: string | null): string {
 function formatPlanWhat(plan: ConfigPlan): { heading: string; detail: string } {
   const wsName = plan.workspace.name;
   const total = plan.changes.length;
-  const countText = total === 1 ? "1 change" : `${total} changes`;
+  const appliedCount = plan.results.filter(
+    (r) => r.status === "applied",
+  ).length;
+  const countText =
+    plan.status === "partially_applied"
+      ? `${appliedCount} of ${total} applied`
+      : total === 1
+        ? "1 change"
+        : `${total} changes`;
 
   if (plan.origin === "promote") {
     const fromName = plan.source_workspace?.name ?? "another workspace";
@@ -197,7 +206,10 @@ export default function SettingsAsCodeSection() {
     (wsRole === "workspace_viewer" ||
       wsRole === "workspace viewer" ||
       wsRole === "viewer" ||
-      wsLevel === 1);
+      wsLevel === 1 ||
+      (!wsRole &&
+        typeof wsLevel !== "number" &&
+        (orgRole === "viewer" || orgRole === "member_view_only")));
   const canPlan = !isViewer;
 
   const stateQuery = useWorkspaceConfigState(currentWorkspaceId);
@@ -470,89 +482,133 @@ export default function SettingsAsCodeSection() {
           No settings plans have been applied in this workspace yet.
         </Typography>
       ) : (
-        <TableContainer>
-          <Table size="small" aria-label="Recent changes">
-            <TableHead>
-              <TableRow sx={{ height: TABLE_HEADER_HEIGHT.default }}>
-                <TableCell sx={{ width: 150 }}>Change</TableCell>
-                <TableCell>What</TableCell>
-                <TableCell sx={{ width: 140 }}>Who</TableCell>
-                <TableCell sx={{ width: 120 }}>When</TableCell>
-                <TableCell align="right" sx={{ width: 120 }} />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {appliedPlans.map((plan) => {
-                const what = formatPlanWhat(plan);
-                return (
-                  <TableRow
-                    key={plan.id}
-                    hover
-                    sx={{ height: ROW_HEIGHT.default }}
-                  >
-                    <TableCell sx={{ fontFamily: "monospace" }}>
-                      <Link
-                        component="button"
-                        type="button"
-                        underline="hover"
-                        color="inherit"
-                        onClick={() => openPlan(plan.ref)}
-                        sx={{ fontFamily: "monospace" }}
-                      >
-                        {plan.ref}
-                      </Link>
-                    </TableCell>
-                    <TableCell>
-                      <Typography
-                        component="span"
-                        sx={{ typography: "s1", color: "text.primary" }}
-                      >
-                        {what.heading}
-                      </Typography>
-                      <Typography
-                        component="span"
-                        sx={{ typography: "s3", color: "text.tertiary", ml: 1 }}
-                      >
-                        {what.detail}
-                      </Typography>
-                    </TableCell>
-                    <TableCell sx={{ color: "text.secondary" }}>
-                      {plan.applied_by?.name ?? plan.created_by?.name ?? "—"}
-                    </TableCell>
-                    <TableCell sx={{ color: "text.secondary" }}>
-                      {formatRelativeTime(plan.applied_at ?? plan.created_at)}
-                    </TableCell>
-                    <TableCell align="right">
-                      {plan.can_rollback && canPlan ? (
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          onClick={() => setRollbackTarget(plan)}
-                        >
-                          Roll back
-                        </Button>
-                      ) : plan.status === "partially_applied" ? (
-                        <Button
-                          size="small"
-                          variant="outlined"
+        <Box sx={{ pb: 8 }}>
+          <TableContainer>
+            <Table size="small" aria-label="Recent changes">
+              <TableHead>
+                <TableRow sx={{ height: TABLE_HEADER_HEIGHT.default }}>
+                  <TableCell sx={{ width: 150 }}>Change</TableCell>
+                  <TableCell>What</TableCell>
+                  <TableCell sx={{ width: 150 }}>Who</TableCell>
+                  <TableCell sx={{ width: 110 }}>When</TableCell>
+                  <TableCell align="right" sx={{ width: 184 }} />
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {appliedPlans.map((plan) => {
+                  const what = formatPlanWhat(plan);
+                  const actorName =
+                    plan.applied_by?.name ?? plan.created_by?.name ?? "—";
+                  const isPartial = plan.status === "partially_applied";
+                  return (
+                    <TableRow
+                      key={plan.id}
+                      hover
+                      sx={{ height: ROW_HEIGHT.default }}
+                    >
+                      <TableCell sx={{ fontFamily: "monospace" }}>
+                        <Link
+                          component="button"
+                          type="button"
+                          underline="hover"
+                          color="inherit"
                           onClick={() => openPlan(plan.ref)}
+                          sx={{ fontFamily: "monospace" }}
                         >
-                          Inspect
-                        </Button>
-                      ) : (
-                        <Typography
-                          sx={{ typography: "s3", color: "text.tertiary" }}
+                          {plan.ref}
+                        </Link>
+                      </TableCell>
+                      <TableCell>
+                        <Stack
+                          direction="row"
+                          spacing={1}
+                          alignItems="center"
+                          flexWrap="wrap"
+                          useFlexGap
                         >
-                          {plan.origin === "rollback" ? "Rolled back" : "—"}
-                        </Typography>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </TableContainer>
+                          <Typography
+                            component="span"
+                            sx={{ typography: "s1", color: "text.primary" }}
+                          >
+                            {what.heading}
+                          </Typography>
+                          {isPartial && (
+                            <StatusBadge
+                              role="warning"
+                              variant="dot"
+                              label="Partial"
+                            />
+                          )}
+                          <Typography
+                            component="span"
+                            sx={{ typography: "s3", color: "text.tertiary" }}
+                          >
+                            {what.detail}
+                          </Typography>
+                        </Stack>
+                      </TableCell>
+                      <TableCell
+                        sx={{ maxWidth: 150, color: "text.secondary" }}
+                      >
+                        <Tooltip title={actorName} placement="top">
+                          <Typography
+                            noWrap
+                            sx={{ typography: "s1", color: "text.secondary" }}
+                          >
+                            {actorName}
+                          </Typography>
+                        </Tooltip>
+                      </TableCell>
+                      <TableCell sx={{ color: "text.secondary" }}>
+                        {formatRelativeTime(plan.applied_at ?? plan.created_at)}
+                      </TableCell>
+                      <TableCell align="right">
+                        {isPartial ? (
+                          <Stack
+                            direction="row"
+                            spacing={1}
+                            justifyContent="flex-end"
+                          >
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              onClick={() => openPlan(plan.ref)}
+                            >
+                              Inspect
+                            </Button>
+                            {plan.can_rollback && canPlan && (
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                onClick={() => setRollbackTarget(plan)}
+                              >
+                                Roll back
+                              </Button>
+                            )}
+                          </Stack>
+                        ) : plan.can_rollback && canPlan ? (
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            onClick={() => setRollbackTarget(plan)}
+                          >
+                            Roll back
+                          </Button>
+                        ) : (
+                          <Typography
+                            sx={{ typography: "s3", color: "text.tertiary" }}
+                          >
+                            {plan.origin === "rollback" ? "Rolled back" : "—"}
+                          </Typography>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </Box>
       )}
 
       <PlanDrawer

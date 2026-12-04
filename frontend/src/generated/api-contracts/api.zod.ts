@@ -148870,6 +148870,8 @@ export const WorkspaceConfigStateListResponse = zod.object({
               role: zod.string().min(1),
               content: zod.object({}).passthrough(),
               name: zod.string().optional(),
+              tool_calls: zod.array(zod.object({}).passthrough()).optional(),
+              tool_call_id: zod.string().optional(),
             }),
           ),
           placeholders: zod.array(zod.object({}).passthrough()).optional(),
