@@ -115,8 +115,12 @@ const hubTree = (url) => (
               }
             />
             <Route path="reports" element={<ReportsTab />} />
-            {/* As routes/sections/dashboard.jsx registers it. */}
+            {/* As routes/sections/dashboard.jsx registers them. */}
             <Route path="topics" element={<Tab name="topics" />} />
+            <Route
+              path="topics/:lens/:topicId"
+              element={<Tab name="topic" />}
+            />
           </Route>
         </Routes>
         <LocationProbe />
@@ -441,6 +445,30 @@ describe("InsightsHubPage with the topicsTab flag", () => {
     renderHub("/dashboard/insights/p1/topics?lens=short");
     expect(location()).toBe("/dashboard/insights/p1/topics?lens=short");
     expect(state.mounted).toEqual(["topics"]);
+  });
+
+  it("mounts a topic page under the Topics tab", () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/topics/short/t1?example=u1");
+    expect(location()).toBe("/dashboard/insights/p1/topics/short/t1?example=u1");
+    expect(state.mounted).toEqual(["topic"]);
+  });
+
+  it("goes back to the topic's lens from a topic page through the Topics tab", () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/topics/short/t1");
+    fireEvent.click(within(tabRow()).getByRole("button", { name: "Topics" }));
+    expect(location()).toBe("/dashboard/insights/p1/topics?lens=short");
+    expect(trackEvent).not.toHaveBeenCalledWith(
+      Events.insightsHubTabChanged,
+      expect.anything(),
+    );
+  });
+
+  it("sends a topic page link to Reports while the flag is off", () => {
+    renderHub("/dashboard/insights/p1/topics/short/t1?example=u1");
+    expect(location()).toBe("/dashboard/insights/p1/reports?example=u1");
+    expect(state.mounted).toEqual(["reports"]);
   });
 
   it("sends Topics links to Reports while the flag is off", () => {

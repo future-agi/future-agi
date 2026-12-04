@@ -505,6 +505,11 @@ export const Events = {
   // "pick a project" page), tab; a tab change sends from_tab and to_tab.
   insightsHubViewed: "insights_hub_viewed",
   insightsHubTabChanged: "insights_hub_tab_changed",
+  // Topics (sections/insights-hub/topics). Properties: project_id, lens. A
+  // topic page sends topics_topic_opened however it opens; a hand-off also
+  // sends `to` (ask or reports).
+  topicsTopicOpened: "topics_topic_opened",
+  topicsBridgeClicked: "topics_bridge_clicked",
 
   // Sessions
   observeSessionidClicked: "Observe_sessionid_clicked",

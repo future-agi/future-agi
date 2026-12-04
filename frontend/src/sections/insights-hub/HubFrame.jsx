@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import PropTypes from "prop-types";
 import { Helmet } from "react-helmet-async";
 import { Box, MenuItem, Select } from "@mui/material";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import PageHeader from "src/components/page-header";
 import FixedTab from "src/components/observe-tabs/FixedTab";
 import { useObserveProjectList } from "src/api/errorFeed/error-feed";
@@ -78,6 +78,7 @@ export default function HubFrame({
   children,
 }) {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const instantEvalDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
   const denied = {
@@ -109,16 +110,28 @@ export default function HubFrame({
 
   const handleTab = useCallback(
     (key) => {
-      // Re-clicking the open tab would reset its URL (report, run, question).
-      if (key === activeTab) return;
-      trackEvent(Events.insightsHubTabChanged, {
-        project_id: projectId ?? null,
-        from_tab: activeTab,
-        to_tab: key,
-      });
-      navigate(hubPath(projectId, key));
+      // Re-clicking the open tab would reset its URL (report, run, question);
+      // from a page under the tab (a topic) it goes back to the tab, on the
+      // topic's lens.
+      const tabPath = hubPath(projectId, key);
+      if (pathname === tabPath) return;
+      const lens =
+        key === HUB_TABS.TOPICS && pathname.startsWith(`${tabPath}/`)
+          ? pathname.slice(tabPath.length + 1).split("/")[0]
+          : null;
+      const to = lens
+        ? `${tabPath}?${new URLSearchParams({ lens })}`
+        : tabPath;
+      if (key !== activeTab) {
+        trackEvent(Events.insightsHubTabChanged, {
+          project_id: projectId ?? null,
+          from_tab: activeTab,
+          to_tab: key,
+        });
+      }
+      navigate(to);
     },
-    [navigate, projectId, activeTab],
+    [navigate, pathname, projectId, activeTab],
   );
 
   const context = useMemo(

@@ -1,3 +1,4 @@
+import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
 import { UNITS } from "./observePopulation";
 
 // Hand-offs from the Observe views to Instant eval's Ask page (a question
@@ -80,11 +81,16 @@ export function readHandoff(key) {
  *   question?: string                    // a starting question for the report
  *   source?: string                      // "Instant eval: <question>"
  * }
+ * `{ target: "hub" }` opens the Insights hub's Reports tab instead.
  */
-export function insightsReportLink(projectId, seed) {
+export function insightsReportLink(projectId, seed, { target } = {}) {
   const params = new URLSearchParams({ [INSIGHTS_NEW_PARAM]: "1" });
   params.set(INSIGHTS_SEED_PARAM, stashHandoff(seed));
-  return `/dashboard/observe/${projectId}/insights?${params.toString()}`;
+  const base =
+    target === "hub"
+      ? hubPath(projectId, HUB_TABS.REPORTS)
+      : `/dashboard/observe/${projectId}/insights`;
+  return `${base}?${params.toString()}`;
 }
 
 // The Observe tab bar entry a unit's rows come from. Spans live on the
@@ -111,8 +117,9 @@ export const UNIT_TAB = {
  *   source?: string,                      // where the scope came from, when not a view
  *   questions?: [{question, answerType: "yes_no" | "category", categories?, definitions?}],
  * }
+ * `{ target: "hub" }` opens the Insights hub's Ask tab instead.
  */
-export function askLink(projectId, ask) {
+export function askLink(projectId, ask, { target } = {}) {
   const unit = UNITS[ask?.unit] ? ask.unit : "traces";
   const params = new URLSearchParams({
     [ASK_NEW_PARAM]: "1",
@@ -120,5 +127,9 @@ export function askLink(projectId, ask) {
     unit,
     tab: UNIT_TAB[unit],
   });
-  return `/dashboard/observe/${projectId}/ask?${params.toString()}`;
+  const base =
+    target === "hub"
+      ? hubPath(projectId, HUB_TABS.ASK)
+      : `/dashboard/observe/${projectId}/ask`;
+  return `${base}?${params.toString()}`;
 }

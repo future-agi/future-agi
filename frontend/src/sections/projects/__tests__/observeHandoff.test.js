@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { KEEP_HANDOFFS, readHandoff, stashHandoff } from "../observeHandoff";
+import {
+  KEEP_HANDOFFS,
+  askLink,
+  insightsReportLink,
+  readHandoff,
+  stashHandoff,
+} from "../observeHandoff";
 
 // A session storage holding at most `capacity` characters.
 function boundedStorage(capacity = Infinity) {
@@ -52,5 +58,23 @@ describe("hand-offs in session storage", () => {
     let last;
     for (let i = 0; i < 6; i += 1) last = stashHandoff({ i, ids });
     expect(readHandoff(last)).toEqual({ i: 5, ids });
+  });
+});
+
+describe("hand-off links into the Insights hub", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("opens the hub's tab with the same seed, and Observe by default", () => {
+    vi.stubGlobal("sessionStorage", boundedStorage());
+    const ask = { unit: "sessions", questions: [{ question: "Q?" }] };
+    const hub = new URL(askLink("p1", ask, { target: "hub" }), "http://x");
+    expect(hub.pathname).toBe("/dashboard/insights/p1/ask");
+    expect(readHandoff(hub.searchParams.get("seed"))).toEqual(ask);
+    expect(askLink("p1", ask)).toMatch(/^\/dashboard\/observe\/p1\/ask\?/);
+    const report = insightsReportLink("p1", { question: "Why?" }, { target: "hub" });
+    expect(report).toMatch(/^\/dashboard\/insights\/p1\/reports\?new=1&seed=/);
+    expect(insightsReportLink("p1", {})).toMatch(
+      /^\/dashboard\/observe\/p1\/insights\?new=1&seed=/,
+    );
   });
 });

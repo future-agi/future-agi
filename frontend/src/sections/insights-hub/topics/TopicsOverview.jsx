@@ -17,6 +17,7 @@ import {
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import Section from "src/components/section";
+import { paths } from "src/routes/paths";
 import { isRunActive } from "src/sections/projects/Insights/insightsLenses";
 import {
   formatCount,
@@ -178,13 +179,19 @@ export default function TopicsOverview() {
           <span />
           {measured && <Box sx={NUMBER}>Resolved</Box>}
         </Box>
+        {/* A row opens its topic page, which sends topics_topic_opened. */}
         {topics.map((topic) => (
           <Box
             key={topic.id}
+            component={RouterLink}
+            to={paths.dashboard.insightsHub.topic(observeId, lens.id, topic.id)}
             sx={{
               ...row(measured),
               borderTop: "1px solid",
               borderColor: "divider",
+              color: "text.primary",
+              textDecoration: "none",
+              "&:hover": { bgcolor: "action.hover" },
             }}
           >
             <Typography variant="m3" noWrap>

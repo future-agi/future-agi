@@ -93,6 +93,18 @@ describe("TopicsOverview", () => {
     );
   });
 
+  it("links each row to its topic page", () => {
+    renderAt("?lens=short");
+    expect(
+      screen.getByRole("link", {
+        name: /^Unverified Claims and Fabricated Facts/,
+      }),
+    ).toHaveAttribute(
+      "href",
+      `${HUB}/p1/topics/short/a55e9078defc`,
+    );
+  });
+
   it("keeps to the text budget: labels and numbers, no sentences", () => {
     const { container } = renderAt("?lens=short");
     const words = pageText(container)

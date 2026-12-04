@@ -495,6 +495,9 @@ const InsightsHubPickProject = lazyWithRetry(
 const TopicsOverview = lazyWithRetry(
   () => import("src/sections/insights-hub/topics/TopicsOverview"),
 );
+const TopicPage = lazyWithRetry(
+  () => import("src/sections/insights-hub/topics/TopicPage"),
+);
 const AnnotationLabelsPage = lazyWithRetry(
   () => import("src/pages/dashboard/annotations/labels"),
 );
@@ -1583,6 +1586,14 @@ export const dashboardRoutes = (
               element: (
                 <CapabilityGate feature={CAPABILITY.INSIGHTS}>
                   <TopicsOverview />
+                </CapabilityGate>
+              ),
+            },
+            {
+              path: `${HUB_TABS.TOPICS}/:lens/:topicId`,
+              element: (
+                <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                  <TopicPage />
                 </CapabilityGate>
               ),
             },

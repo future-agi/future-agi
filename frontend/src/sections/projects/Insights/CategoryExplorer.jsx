@@ -954,7 +954,11 @@ export default function CategoryExplorer({
   run,
   lens,
   onBack,
+  embedded = false,
 }) {
+  // `embedded`: the host page (the hub's topic page) brings its own header,
+  // back link and hand-offs, so the back button, the report name and the
+  // Measure / ⋯ actions are left out.
   const navigate = useNavigate();
   const report = useReport();
   const category = report.categoriesById.get(categoryId);
@@ -1067,15 +1071,17 @@ export default function CategoryExplorer({
           pb: 3,
         }}
       >
-        <Button
-          size="small"
-          color="inherit"
-          onClick={onBack}
-          startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
-          sx={{ mb: 1.5, color: "text.secondary" }}
-        >
-          Back to report
-        </Button>
+        {!embedded && (
+          <Button
+            size="small"
+            color="inherit"
+            onClick={onBack}
+            startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+            sx={{ mb: 1.5, color: "text.secondary" }}
+          >
+            Back to report
+          </Button>
+        )}
         <Box sx={{ position: "sticky", top: 12 }}>
           <CategoryTree key={categoryId} categoryId={categoryId} />
         </Box>
@@ -1089,8 +1095,9 @@ export default function CategoryExplorer({
           noWrap
           sx={{ mb: 0.5 }}
         >
-          {reportName}
-          {parent ? ` / ${parent.name}` : ""}
+          {embedded
+            ? (parent?.name ?? "")
+            : `${reportName ?? ""}${parent ? ` / ${parent.name}` : ""}`}
         </Typography>
         <Stack direction="row" alignItems="center" spacing={1.5}>
           <Swatch color={color} size={12} />
@@ -1248,34 +1255,38 @@ export default function CategoryExplorer({
               ? "Click a row to read it with its evidence"
               : "Click a row to open it in Observe"}
           </Typography>
-          <Tooltip
-            arrow
-            describeChild
-            title={
-              askDenied
-                ? "Instant eval is an Enterprise feature."
-                : `Opens Instant eval on ${plural} with this as a yes/no question, to measure it across all your traffic and keep tracking it.`
-            }
-          >
-            <Button
-              size="small"
-              variant="outlined"
-              startIcon={
-                <Iconify icon="solar:magic-stick-3-linear" width={16} />
-              }
-              endIcon={askDenied ? <EnterpriseMark compact /> : undefined}
-              onClick={measure}
-            >
-              Measure with Jev
-            </Button>
-          </Tooltip>
-          <MoreMenu
-            disabled={!stats.count || collecting.state.status === "busy"}
-            busy={collecting.state.status === "busy"}
-            onPatterns={findPatterns}
-            onGrid={openGrid}
-            canGrid={unit !== "users"}
-          />
+          {!embedded && (
+            <>
+              <Tooltip
+                arrow
+                describeChild
+                title={
+                  askDenied
+                    ? "Instant eval is an Enterprise feature."
+                    : `Opens Instant eval on ${plural} with this as a yes/no question, to measure it across all your traffic and keep tracking it.`
+                }
+              >
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={
+                    <Iconify icon="solar:magic-stick-3-linear" width={16} />
+                  }
+                  endIcon={askDenied ? <EnterpriseMark compact /> : undefined}
+                  onClick={measure}
+                >
+                  Measure with Jev
+                </Button>
+              </Tooltip>
+              <MoreMenu
+                disabled={!stats.count || collecting.state.status === "busy"}
+                busy={collecting.state.status === "busy"}
+                onPatterns={findPatterns}
+                onGrid={openGrid}
+                canGrid={unit !== "users"}
+              />
+            </>
+          )}
         </Stack>
         {collecting.state.status === "error" && (
           <Alert severity="error" onClose={collecting.reset} sx={{ mb: 1.25 }}>
@@ -1340,4 +1351,5 @@ CategoryExplorer.propTypes = {
   run: PropTypes.object.isRequired,
   lens: PropTypes.string,
   onBack: PropTypes.func.isRequired,
+  embedded: PropTypes.bool,
 };
