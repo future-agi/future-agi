@@ -3021,6 +3021,7 @@ def _register_attempt(
             provider_ref=provider_ref,
             snapshot_name=snapshot_name,
             snapshot_digest=snapshot_digest,
+            uploaded_tool_traces={},
         )
         job.current_attempt_number = attempt_number
         if attempt_number == 1:
