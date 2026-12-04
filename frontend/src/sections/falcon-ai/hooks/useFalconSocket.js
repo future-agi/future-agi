@@ -14,11 +14,12 @@ const RECONNECT_BASE_DELAY = 1000;
 const MAX_RECONNECT_DELAY = 30000;
 
 // The server refused the connection itself (signed out, no organization,
-// feature not available, organization mismatch, policy). Reconnecting gets
-// the same answer, so stop until the hook reconnects for a new token or
-// workspace. 4003 is a rejected token and has its own refresh path below.
+// feature not available, organization mismatch, no workspace access,
+// policy). Reconnecting gets the same answer, so stop until the hook
+// reconnects for a new token or workspace. 4003 is a rejected token and has
+// its own refresh path below.
 const FALCON_NO_RETRY_CLOSE_CODES = new Set([
-  4001, 4002, 4401, 4402, 4403, 1008,
+  4001, 4002, 4401, 4402, 4403, 4404, 1008,
 ]);
 
 // Exponential backoff, capped. Token rejections back off on their own count:

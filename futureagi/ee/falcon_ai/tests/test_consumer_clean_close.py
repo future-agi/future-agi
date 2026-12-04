@@ -33,6 +33,7 @@ from ee.falcon_ai.consumers import (
 from saml2_auth.tests.ws_helpers import WebsocketCommunicator
 from sockets.tests.test_membership_revalidation import create_organization
 from sockets.unmatched_route_consumer import UnmatchedRouteConsumer
+from tfc.capabilities.errors import CapabilityDenied
 from tfc.ee_gating import FeatureUnavailable
 from tfc.middleware.jwt_auth import JWTAuthMiddleware
 
@@ -167,6 +168,62 @@ def test_feature_unavailable_is_refused_with_a_visible_code(
         assert closed["code"] == FEATURE_UNAVAILABLE_CLOSE_CODE
         # No frame precedes the close, and the application ends cleanly.
         assert await socket.receive_nothing(timeout=0.2)
+        await socket.disconnect()
+
+    asyncio.run(run())
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "denial",
+    [
+        # What the capability service raises when its resolver cannot answer.
+        lambda: CapabilityDenied(
+            feature_id="falcon_ai", reason_code="RESOLVER_UNAVAILABLE"
+        ),
+        # What the legacy entitlement path raises when its lookup fails.
+        lambda: FeatureUnavailable(
+            "falcon_ai", detail="Feature entitlement service is unavailable."
+        ),
+    ],
+    ids=["resolver-unavailable", "legacy-lookup-failed"],
+)
+def test_entitlement_lookup_failure_closes_as_retryable_error(
+    falcon_environment, denial
+):
+    """A lookup that could not answer is an outage, not a refusal.
+
+    It must not send the terminal feature-unavailable code: the client stops
+    reconnecting on that code, and the organization may well have the feature.
+    """
+
+    _, owner, workspace, _ = create_organization()
+    falcon_environment.side_effect = denial()
+
+    async def run():
+        socket = await falcon_socket(owner, f"workspace_id={workspace.pk}")
+        connected, code = await socket.connect(timeout=10)
+        assert (connected, code) == (False, UNEXPECTED_ERROR_CLOSE_CODE)
+        await socket.disconnect()
+
+    asyncio.run(run())
+
+
+@pytest.mark.django_db(transaction=True)
+def test_plan_denial_from_the_capability_service_is_still_a_refusal(
+    falcon_environment,
+):
+    _, owner, workspace, _ = create_organization()
+    falcon_environment.side_effect = CapabilityDenied(
+        feature_id="falcon_ai", reason_code="PLAN_FEATURE_MISSING"
+    )
+
+    async def run():
+        socket = await falcon_socket(owner, f"workspace_id={workspace.pk}")
+        connected, _ = await socket.connect(timeout=10)
+        assert connected
+        closed = await socket.receive_output(timeout=10)
+        assert closed["code"] == FEATURE_UNAVAILABLE_CLOSE_CODE
         await socket.disconnect()
 
     asyncio.run(run())

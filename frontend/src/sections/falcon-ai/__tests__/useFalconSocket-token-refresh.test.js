@@ -330,7 +330,7 @@ describe("useFalconSocket token handling", () => {
     expect(sockets()).toHaveLength(1);
   });
 
-  it.each([4002, 4402, 4403])(
+  it.each([4002, 4402, 4403, 4404])(
     "does not reconnect after the server refuses the connection with %i",
     async (code) => {
       signIn("token-1");

@@ -16,7 +16,7 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from ai_tools.base import ToolContext
 from ee.falcon_ai.agent import AgentLoop
-from ee.falcon_ai.consumers import FalconAIConsumer
+from ee.falcon_ai.consumers import WORKSPACE_ACCESS_CLOSE_CODE, FalconAIConsumer
 from ee.falcon_ai.models import Conversation, FalconMemory, Message, Skill
 from ee.falcon_ai.prompt_builder import PromptBuilder
 from tfc.constants.levels import Level
@@ -182,8 +182,12 @@ def test_member_without_any_workspace_cannot_connect(user, organization, workspa
 
     consumer = _connect(member)
 
-    consumer.close.assert_called_once_with(code=4003)
-    consumer.accept.assert_not_called()
+    # Refused with a code the client does not retry: accepted only so the
+    # browser can read the code, and never joined to the user's group.
+    consumer.accept.assert_called_once()
+    consumer.close.assert_called_once_with(code=WORKSPACE_ACCESS_CLOSE_CODE)
+    assert consumer._refused is True
+    consumer.channel_layer.group_add.assert_not_called()
 
 
 def test_member_of_default_workspace_connects(user, organization, workspace):
@@ -223,7 +227,7 @@ def test_chat_after_workspace_access_ends_closes_socket(user, organization, work
         }
     )
 
-    consumer.close.assert_called_once_with(code=4003)
+    consumer.close.assert_called_once_with(code=WORKSPACE_ACCESS_CLOSE_CODE)
     assert not consumer._agent_runs
     assert not Message.no_workspace_objects.filter(conversation=conversation).exists()
 

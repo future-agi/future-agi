@@ -26,7 +26,12 @@ from sockets.membership import (
 )
 from sockets.org_scope import membership_organization
 from sockets.saml_guard import SamlSocketGuard
-from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
+from tfc.ee_gating import (
+    EEFeature,
+    FeatureUnavailable,
+    check_ee_feature,
+    entitlements_unavailable,
+)
 
 logger = structlog.get_logger(__name__)
 _URL_FETCH_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="falcon-url")
@@ -43,6 +48,9 @@ FEATURE_UNAVAILABLE_CLOSE_CODE = 4402
 # The access token is scoped to a different organization than the one the
 # connection resolved to.
 ORGANIZATION_SCOPE_CLOSE_CODE = 4403
+# The user has no access to the requested workspace, or lost it while
+# connected.
+WORKSPACE_ACCESS_CLOSE_CODE = 4404
 # An unexpected server error. Not a refusal: the client may reconnect with
 # back-off.
 UNEXPECTED_ERROR_CLOSE_CODE = 1011
@@ -193,7 +201,13 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 EEFeature.FALCON_AI,
                 org_id=self.organization_id,
             )
-        except FeatureUnavailable:
+        except FeatureUnavailable as exc:
+            if entitlements_unavailable(exc):
+                # The entitlement service could not answer: not a refusal,
+                # so close as an error and let the client retry.
+                logger.warning("falcon_ai_ws_entitlements_unavailable")
+                await self._close_after_error()
+                return
             await self._refuse(FEATURE_UNAVAILABLE_CLOSE_CODE, "feature_unavailable")
             return
 
@@ -201,7 +215,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         # tools treat a missing workspace as covering the whole organization.
         self.workspace = await self._get_workspace()
         if self.workspace is None and not await self._has_global_workspace_access():
-            await self.close(code=4003)
+            await self._refuse(WORKSPACE_ACCESS_CLOSE_CODE, "no_workspace_access")
             return
 
         # The per-user group lets membership changes close this socket.
@@ -285,7 +299,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         # Check it again before any lookup, fetch, write or agent run.
         if not await self._workspace_still_allowed():
             await self._stop_all_agent_runs()
-            await self.close(code=4003)
+            await self.close(code=WORKSPACE_ACCESS_CLOSE_CODE)
             return
 
         conversation_id = content.get("conversation_id")
