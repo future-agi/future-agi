@@ -13,7 +13,7 @@ from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from django.db import connection
+from django.db import DatabaseError, connection
 from django.test.utils import CaptureQueriesContext
 
 from tracer.services.clickhouse import oss_outbox_cdc as cdc
@@ -142,7 +142,7 @@ def test_trigger_read_error_is_not_caught_up(checker, capture, monkeypatch):
     _seed_mirrors(admin, (600, 600, 600))
 
     def refuse(pg, tables):
-        raise RuntimeError("catalog read refused")
+        raise DatabaseError("catalog read refused")
 
     monkeypatch.setattr(cdc, "capture_state", refuse)
     result = health.get_health_status()

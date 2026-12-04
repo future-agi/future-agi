@@ -8,7 +8,7 @@ from typing import Any
 
 import structlog
 from django.conf import settings
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db import connection as pg_connection
 
 from tracer.services.clickhouse.application_read_policy import application_read_context
@@ -684,7 +684,7 @@ class ConsistencyChecker:
             sources = list(dict.fromkeys(table.pg_table for table in to_sample))
             try:
                 pending_since, broken = self._outbox_head(deadline, sources)
-            except Exception as exc:
+            except (DatabaseError, TimeoutError) as exc:
                 # Fail closed: neither an outbox nor a trigger read error is
                 # evidence that the mirrors are caught up.
                 cancelled = getattr(exc.__cause__, "sqlstate", None) == "57014"
