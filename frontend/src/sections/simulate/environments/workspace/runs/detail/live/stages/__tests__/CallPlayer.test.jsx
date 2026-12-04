@@ -1,0 +1,887 @@
+/* eslint-disable react/prop-types */
+import { createElement } from "react";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { setupServer } from "msw/node";
+
+import {
+  LIVE_VIEW_FIXTURES,
+  LIVE_VIEW_IDS,
+  createLiveViewHandlers,
+} from "src/api/simulate-environments/__mocks__/liveView";
+import { useLiveTrialEvidence } from "src/api/simulate-environments/liveRun";
+import { resetStageRegistry, stageFor } from "../../stageFor";
+import {
+  LIVE_AGENT_CONNECTOR,
+  LIVE_STAGE_TYPE,
+} from "../../stageRegistry.constants";
+import {
+  CALL_PLAYER_COPY,
+  LIVE_TOOL_CALL_STATUS,
+  LIVE_TURN_ROLE,
+} from "../callPlayer.constants";
+import CallPlayer from "../CallPlayer";
+import { registerCallPlayerStage } from "../registerCallPlayer";
+
+const mockSetTime = vi.fn();
+const mockMultiTrackProps = vi.fn();
+const mockUseStereoChannels = vi.fn();
+
+vi.mock(
+  "src/components/multi-track-audio-player/MultiTrackAudioPlayer",
+  () => ({
+    default: function MockMultiTrackAudioPlayer(props) {
+      mockMultiTrackProps(props);
+      return createElement(
+        "div",
+        {
+          "data-testid": "mock-multi-track-audio-player",
+          "data-track-count": String(props.trackUrls?.length ?? 0),
+        },
+        createElement(
+          "button",
+          {
+            type: "button",
+            "data-testid": "mock-register-multitrack-instance",
+            onClick: () =>
+              props.onInstance?.({
+                multitrack: { setTime: mockSetTime },
+                wavesurfers: [{ on: vi.fn(() => vi.fn()) }],
+              }),
+          },
+          "Init player",
+        ),
+        ...(props.trackUrls || []).map((track, index) =>
+          createElement(
+            "span",
+            { key: `${track.name}-${index}` },
+            `${track.name}:${track.url}`,
+          ),
+        ),
+      );
+    },
+    MemoizedBarsIcon: () =>
+      createElement("span", { "data-testid": "mock-bars-icon" }),
+  }),
+);
+
+vi.mock("src/hooks/use-stereo-channels", () => ({
+  default: (...args) => mockUseStereoChannels(...args),
+}));
+
+const testTheme = createTheme({
+  palette: {
+    status: {
+      success: { fg: "#15803D", bg: "#F0FDF4", border: "#BBF7D0" },
+      warning: { fg: "#B45309", bg: "#FFFBEB", border: "#FDE68A" },
+      danger: { fg: "#B91C1C", bg: "#FEF2F2", border: "#FECACA" },
+      info: { fg: "#1D4ED8", bg: "#EFF6FF", border: "#BFDBFE" },
+      neutral: { fg: "#52525B", bg: "#F4F4F5", border: "#E4E4E7" },
+      discovery: { fg: "#573FCC", bg: "#F5F3FF", border: "#D7D0FF" },
+    },
+    border: {
+      default: "#E4E4E7",
+      selected: "#7857FC",
+    },
+    background: {
+      paper: "#FFFFFF",
+      neutral: "#FAFAFA",
+    },
+    text: {
+      primary: "#18181B",
+      secondary: "#52525B",
+      tertiary: "#71717A",
+    },
+  },
+  typography: {
+    s1: { fontSize: "0.75rem", lineHeight: "18px" },
+    s2: { fontSize: "0.6875rem", lineHeight: "16px" },
+    s3: { fontSize: "0.6875rem", lineHeight: "16px" },
+    code_sm: {
+      fontSize: "0.6875rem",
+      lineHeight: "16px",
+      fontFamily: "ui-monospace, Menlo, monospace",
+    },
+  },
+});
+
+const server = setupServer(...createLiveViewHandlers());
+
+beforeAll(() => {
+  server.listen({ onUnhandledRequest: "error" });
+});
+
+afterAll(() => {
+  server.close();
+});
+
+afterEach(() => {
+  server.resetHandlers();
+  vi.clearAllMocks();
+  mockUseStereoChannels.mockReturnValue({
+    assistantUrl: "",
+    customerUrl: "",
+    assistantPeaks: null,
+    customerPeaks: null,
+    loading: false,
+    error: null,
+  });
+});
+
+function renderWithTheme(ui) {
+  return render(createElement(ThemeProvider, { theme: testTheme }, ui));
+}
+
+function createVapiRun(overrides = {}) {
+  return {
+    ...LIVE_VIEW_FIXTURES.snapshotRunning.run,
+    ...overrides,
+  };
+}
+
+function createRunningTrial(overrides = {}) {
+  return {
+    ...LIVE_VIEW_FIXTURES.snapshotRunning.trials[2],
+    ...overrides,
+  };
+}
+
+function createFinishedTrial(overrides = {}) {
+  return {
+    ...LIVE_VIEW_FIXTURES.snapshotRunning.trials[0],
+    ended_reason: {
+      code: "simulator-ended-call",
+      domain: "simulator",
+      text: "Caller ended the call",
+    },
+    ...overrides,
+  };
+}
+
+describe("CallPlayer stage registration", () => {
+  it("registers CallPlayer into stageFor for call stage and re-registers via registerCallPlayerStage", () => {
+    registerCallPlayerStage();
+    expect(
+      stageFor({
+        type_stage: LIVE_STAGE_TYPE.CALL,
+        connector: LIVE_AGENT_CONNECTOR.VAPI,
+      }).Component,
+    ).toBe(CallPlayer);
+
+    resetStageRegistry();
+    expect(
+      stageFor({
+        type_stage: LIVE_STAGE_TYPE.CALL,
+        connector: LIVE_AGENT_CONNECTOR.RETELL,
+      }).Component,
+    ).not.toBe(CallPlayer);
+
+    registerCallPlayerStage();
+    expect(
+      stageFor({
+        type_stage: LIVE_STAGE_TYPE.CALL,
+        connector: LIVE_AGENT_CONNECTOR.PHONE,
+      }).Component,
+    ).toBe(CallPlayer);
+  });
+});
+
+describe("CallPlayer live state and growing turns", () => {
+  it("grows smoothly as live scenario_turn payloads arrive and never displays prototype turn-limit bugs", () => {
+    const run = createVapiRun();
+    const trial = createRunningTrial();
+    const firstEvidence = {
+      ...LIVE_VIEW_FIXTURES.trialEvidenceLive,
+      turns: [LIVE_VIEW_FIXTURES.trialEvidenceLive.turns[0]],
+    };
+
+    const { rerender } = renderWithTheme(
+      createElement(CallPlayer, {
+        run,
+        trial,
+        evidence: firstEvidence,
+        isLive: true,
+      }),
+    );
+
+    expect(screen.getByTestId("call-player-time")).toHaveTextContent(
+      "0:03 · live",
+    );
+    expect(screen.getByTestId("call-active-utterance")).toHaveTextContent(
+      "Hi, I would like to cancel my annual plan and ask about a refund.",
+    );
+    expect(screen.getByText(CALL_PLAYER_COPY.momentsEmpty)).toBeInTheDocument();
+    expect(screen.queryByText(/Hit the turn limit/i)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("call-ended-reason")).not.toBeInTheDocument();
+
+    rerender(
+      createElement(
+        ThemeProvider,
+        { theme: testTheme },
+        createElement(CallPlayer, {
+          run,
+          trial,
+          evidence: LIVE_VIEW_FIXTURES.trialEvidenceLive,
+          isLive: true,
+        }),
+      ),
+    );
+
+    expect(screen.getByTestId("call-player-time")).toHaveTextContent(
+      "0:08 · live",
+    );
+    expect(screen.getByTestId("call-active-utterance")).toHaveTextContent(
+      "I can look up your annual subscription and check refund eligibility now.",
+    );
+    expect(
+      within(screen.getByTestId("call-moments-panel")).getByText(
+        "lookup_subscription · 185 ms",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Hit the turn limit/i)).not.toBeInTheDocument();
+  });
+
+  it("renders lanes for caller, agent, worker, and system turns", () => {
+    const evidence = {
+      turns: [
+        LIVE_VIEW_FIXTURES.trialEvidenceLive.turns[0],
+        LIVE_VIEW_FIXTURES.trialEvidenceLive.turns[1],
+        LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn_handoff,
+        {
+          scenario_key: "billing-escalation__t1",
+          turn: 3,
+          role: LIVE_TURN_ROLE.SYSTEM,
+          participant: "System",
+          start_ms: 13800,
+          end_ms: 14500,
+          text: "Transferred to billing queue.",
+          truncated: true,
+          interrupted: false,
+          tool_calls: [],
+          handoff: null,
+        },
+      ],
+      subgoals: [],
+      evals: [],
+      recording: null,
+      listen: { available: false, url: null, reason: "not_connected" },
+      final: false,
+    };
+
+    const { container } = renderWithTheme(
+      createElement(CallPlayer, {
+        run: createVapiRun(),
+        trial: createRunningTrial(),
+        evidence,
+        isLive: true,
+      }),
+    );
+
+    expect(container.querySelector('[data-lane-role="caller"]')).toBeTruthy();
+    expect(container.querySelector('[data-lane-role="agent"]')).toBeTruthy();
+    expect(container.querySelector('[data-lane-role="worker"]')).toBeTruthy();
+    expect(container.querySelector('[data-lane-role="system"]')).toBeTruthy();
+
+    const momentsPanel = screen.getByTestId("call-moments-panel");
+    expect(
+      within(momentsPanel).getByText(
+        "Support Coordinator → Billing Specialist",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(momentsPanel).getByText(CALL_PLAYER_COPY.cutinMarkerLabel),
+    ).toBeInTheDocument();
+
+    // Live Next flag highlights the flagged cut-in moment cleanly.
+    fireEvent.click(screen.getByTestId("call-next-flag-button"));
+    expect(screen.getByTestId("call-moment-cutin")).toHaveAttribute(
+      "data-active",
+      "true",
+    );
+  });
+
+  it("auto-scrolls live transcript only while near the bottom and respects manual scroll-up", () => {
+    const scrollIntoViewMock = vi.fn();
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoViewMock;
+
+    try {
+      const run = createVapiRun();
+      const trial = createRunningTrial();
+      const firstEvidence = {
+        ...LIVE_VIEW_FIXTURES.trialEvidenceLive,
+        turns: [LIVE_VIEW_FIXTURES.trialEvidenceLive.turns[0]],
+      };
+
+      const { rerender } = renderWithTheme(
+        createElement(CallPlayer, {
+          run,
+          trial,
+          evidence: firstEvidence,
+          isLive: true,
+        }),
+      );
+
+      fireEvent.click(screen.getByTestId("call-toggle-transcript-button"));
+      expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
+      scrollIntoViewMock.mockClear();
+
+      // Simulate user scrolling up away from the bottom.
+      const scrollContainer = screen.getByTestId("call-body-scroll");
+      Object.defineProperty(scrollContainer, "scrollHeight", {
+        configurable: true,
+        value: 800,
+      });
+      Object.defineProperty(scrollContainer, "clientHeight", {
+        configurable: true,
+        value: 200,
+      });
+      Object.defineProperty(scrollContainer, "scrollTop", {
+        configurable: true,
+        value: 40,
+      });
+      fireEvent.scroll(scrollContainer);
+
+      // A new live turn arrives while scrolled up -> must NOT yank user down.
+      rerender(
+        createElement(
+          ThemeProvider,
+          { theme: testTheme },
+          createElement(CallPlayer, {
+            run,
+            trial,
+            evidence: LIVE_VIEW_FIXTURES.trialEvidenceLive,
+            isLive: true,
+          }),
+        ),
+      );
+      expect(scrollIntoViewMock).not.toHaveBeenCalled();
+
+      // User scrolls back near bottom -> next arriving turn resumes auto-scroll.
+      Object.defineProperty(scrollContainer, "scrollTop", {
+        configurable: true,
+        value: 580,
+      });
+      fireEvent.scroll(scrollContainer);
+
+      rerender(
+        createElement(
+          ThemeProvider,
+          { theme: testTheme },
+          createElement(CallPlayer, {
+            run,
+            trial,
+            evidence: {
+              ...LIVE_VIEW_FIXTURES.trialEvidenceLive,
+              turns: [
+                ...LIVE_VIEW_FIXTURES.trialEvidenceLive.turns,
+                {
+                  scenario_key: "cancel-subscription__t1",
+                  turn: 2,
+                  role: LIVE_TURN_ROLE.CALLER,
+                  participant: "Detail-oriented subscriber",
+                  start_ms: 9200,
+                  end_ms: 11000,
+                  text: "Thank you for checking.",
+                  truncated: false,
+                  interrupted: false,
+                  tool_calls: [],
+                  handoff: null,
+                },
+              ],
+            },
+            isLive: true,
+          }),
+        ),
+      );
+      expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
+});
+
+describe("CallPlayer Vapi Listen live and containment", () => {
+  it("enables Listen live only for Vapi with available URL, manages socket lifecycle, and never leaks listen.url", () => {
+    const createdSockets = [];
+    class MockWebSocket {
+      constructor(url) {
+        this.url = url;
+        this.binaryType = "";
+        this.closed = false;
+        createdSockets.push(this);
+      }
+
+      close() {
+        this.closed = true;
+      }
+    }
+    vi.stubGlobal("WebSocket", MockWebSocket);
+    const consoleSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    try {
+      const secretUrl = LIVE_VIEW_FIXTURES.trialEvidenceLive.listen.url;
+      const { container, unmount } = renderWithTheme(
+        createElement(CallPlayer, {
+          run: createVapiRun(),
+          trial: createRunningTrial(),
+          evidence: LIVE_VIEW_FIXTURES.trialEvidenceLive,
+          isLive: true,
+        }),
+      );
+
+      const listenButton = screen.getByTestId("call-listen-live-button");
+      expect(listenButton).toBeEnabled();
+      expect(listenButton).toHaveTextContent(CALL_PLAYER_COPY.listenLiveLabel);
+
+      // Capability URL must never appear in DOM markup or console logs.
+      expect(container.innerHTML).not.toContain(secretUrl);
+      expect(container.innerHTML).not.toContain("sig=exampletoken");
+
+      fireEvent.click(listenButton);
+      expect(createdSockets).toHaveLength(1);
+      expect(createdSockets[0].url).toBe(secretUrl);
+
+      act(() => {
+        createdSockets[0].onopen?.();
+      });
+      expect(listenButton).toHaveTextContent(CALL_PLAYER_COPY.listeningLabel);
+
+      fireEvent.click(listenButton);
+      expect(createdSockets[0].closed).toBe(true);
+      expect(listenButton).toHaveTextContent(CALL_PLAYER_COPY.listenLiveLabel);
+
+      // Starting again then unmounting must close the live audio socket.
+      fireEvent.click(listenButton);
+      expect(createdSockets).toHaveLength(2);
+      unmount();
+      expect(createdSockets[1].closed).toBe(true);
+      expect(consoleSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      consoleSpy.mockRestore();
+    }
+  });
+
+  it("disables Listen live with 'Plays when the call ends' tooltip for non-Vapi connectors", async () => {
+    const retellRun = createVapiRun({
+      agent: {
+        type_stage: LIVE_STAGE_TYPE.CALL,
+        connector: LIVE_AGENT_CONNECTOR.RETELL,
+        provider: LIVE_AGENT_CONNECTOR.RETELL,
+        multi_agent: false,
+      },
+    });
+    const evidenceEvenWithUrl = {
+      ...LIVE_VIEW_FIXTURES.trialEvidenceLive,
+      listen: {
+        available: true,
+        url: "wss://should-never-open.example/stream",
+        reason: null,
+      },
+    };
+
+    renderWithTheme(
+      createElement(CallPlayer, {
+        run: retellRun,
+        trial: createRunningTrial(),
+        evidence: evidenceEvenWithUrl,
+        isLive: true,
+      }),
+    );
+
+    const listenButton = screen.getByTestId("call-listen-live-button");
+    expect(listenButton).toBeDisabled();
+
+    fireEvent.mouseOver(listenButton.parentElement);
+    expect(
+      await screen.findByText(CALL_PLAYER_COPY.listenLiveTooltipUnavailable),
+    ).toBeInTheDocument();
+  });
+
+  it("disables Listen live with 'Plays when the call ends' tooltip when Vapi listen is unavailable", async () => {
+    renderWithTheme(
+      createElement(CallPlayer, {
+        run: createVapiRun(),
+        trial: createRunningTrial(),
+        evidence: {
+          ...LIVE_VIEW_FIXTURES.trialEvidenceLive,
+          listen: { available: false, url: null, reason: "not_connected" },
+        },
+        isLive: true,
+      }),
+    );
+
+    const listenButton = screen.getByTestId("call-listen-live-button");
+    expect(listenButton).toBeDisabled();
+
+    fireEvent.mouseOver(listenButton.parentElement);
+    expect(
+      await screen.findByText(CALL_PLAYER_COPY.listenLiveTooltipUnavailable),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("CallPlayer transcript toggle, Next flag, and finished recording playback", () => {
+  const richFinishedEvidence = {
+    turns: [
+      {
+        scenario_key: "billing-refund-eligible__t1",
+        turn: 0,
+        role: LIVE_TURN_ROLE.CALLER,
+        participant: "Calm returning customer",
+        start_ms: 0,
+        end_ms: 3000,
+        text: "Can I get a refund on my invoice from yesterday?",
+        truncated: false,
+        interrupted: false,
+        tool_calls: [],
+        handoff: null,
+      },
+      {
+        scenario_key: "billing-refund-eligible__t1",
+        turn: 1,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Support Agent",
+        start_ms: 6200,
+        end_ms: 11000,
+        text: "Let me try issuing the refund right now.",
+        truncated: false,
+        interrupted: true,
+        tool_calls: [
+          {
+            id: "tc_err",
+            name: "issue_refund",
+            status: LIVE_TOOL_CALL_STATUS.ERROR,
+            latency_ms: 412,
+            args_preview: '{"invoice_id":"inv_901"}',
+            result_preview: '{"error":"gateway_timeout"}',
+          },
+        ],
+        handoff: null,
+      },
+    ],
+    subgoals: [],
+    evals: [],
+    recording: {
+      combined_url:
+        "https://storage.example/recordings/billing-refund-eligible.mp4",
+      stereo_url: null,
+      customer_url: null,
+      assistant_url: null,
+      duration_ms: 66000,
+    },
+    listen: {
+      available: false,
+      url: null,
+      reason: "call_ended",
+    },
+    final: true,
+  };
+
+  it("toggles transcript, expands inline tool call details, and cycles Next flag across multiple flags", () => {
+    renderWithTheme(
+      createElement(CallPlayer, {
+        run: createVapiRun(),
+        trial: createFinishedTrial(),
+        evidence: richFinishedEvidence,
+        isLive: false,
+      }),
+    );
+
+    expect(screen.getByTestId("call-flag-count")).toHaveTextContent("1 flag");
+    expect(screen.getByTestId("call-player-time")).toHaveTextContent(
+      "0:00 / 1:06",
+    );
+    expect(
+      screen.queryByTestId("call-listen-live-button"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("call-ended-reason")).toHaveTextContent(
+      "Caller ended the call",
+    );
+
+    // Initialize mocked MultiTrackAudioPlayer instance so Next flag seeks it.
+    fireEvent.click(screen.getByTestId("mock-register-multitrack-instance"));
+
+    const nextFlagButton = screen.getByTestId("call-next-flag-button");
+    fireEvent.click(nextFlagButton);
+    expect(mockSetTime).toHaveBeenCalledTimes(1);
+    const firstSeekTime = mockSetTime.mock.calls[0][0];
+
+    fireEvent.click(nextFlagButton);
+    expect(mockSetTime).toHaveBeenCalledTimes(2);
+    const secondSeekTime = mockSetTime.mock.calls[1][0];
+    expect(secondSeekTime).toBeGreaterThan(firstSeekTime);
+
+    fireEvent.click(nextFlagButton);
+    expect(mockSetTime).toHaveBeenCalledTimes(3);
+    const thirdSeekTime = mockSetTime.mock.calls[2][0];
+    expect(thirdSeekTime).toBeGreaterThan(secondSeekTime);
+
+    // Clicking the finished timeline SVG seeks playhead and recording player.
+    const timelineSvg = screen.getByTestId("call-timeline-svg");
+    vi.spyOn(timelineSvg, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      width: 1000,
+      top: 0,
+      height: 150,
+      right: 1000,
+      bottom: 150,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    fireEvent.click(timelineSvg, { clientX: 500 });
+    expect(mockSetTime).toHaveBeenLastCalledWith(33);
+    expect(screen.getByTestId("call-player-time")).toHaveTextContent(
+      "0:33 / 1:06",
+    );
+
+    // Toggle transcript and expand inline tool call details.
+    const toggleButton = screen.getByTestId("call-toggle-transcript-button");
+    expect(toggleButton).toHaveTextContent(
+      CALL_PLAYER_COPY.showTranscriptLabel,
+    );
+    fireEvent.click(toggleButton);
+    expect(toggleButton).toHaveTextContent(
+      CALL_PLAYER_COPY.hideTranscriptLabel,
+    );
+
+    expect(screen.getByTestId("call-transcript-panel")).toBeInTheDocument();
+    expect(
+      screen.getByText(CALL_PLAYER_COPY.interruptedBadge),
+    ).toBeInTheDocument();
+    expect(screen.getByText("issue_refund")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("issue_refund"));
+    expect(screen.getByText('{"invoice_id":"inv_901"}')).toBeInTheDocument();
+    expect(screen.getByText('{"error":"gateway_timeout"}')).toBeInTheDocument();
+
+    fireEvent.click(toggleButton);
+    expect(screen.getByTestId("call-moments-panel")).toBeInTheDocument();
+  });
+
+  it("renders MultiTrackAudioPlayer for combined, separate-track, and stereo finished recordings", () => {
+    const { rerender } = renderWithTheme(
+      createElement(CallPlayer, {
+        run: createVapiRun(),
+        trial: createFinishedTrial(),
+        evidence: richFinishedEvidence,
+        isLive: false,
+      }),
+    );
+
+    expect(screen.getByTestId("mock-multi-track-audio-player")).toHaveAttribute(
+      "data-track-count",
+      "1",
+    );
+
+    const separateTrackEvidence = {
+      ...richFinishedEvidence,
+      recording: {
+        combined_url: null,
+        stereo_url: null,
+        customer_url: "https://storage.example/customer.wav",
+        assistant_url: "https://storage.example/assistant.wav",
+        duration_ms: 42000,
+      },
+    };
+
+    rerender(
+      createElement(
+        ThemeProvider,
+        { theme: testTheme },
+        createElement(CallPlayer, {
+          run: createVapiRun(),
+          trial: createFinishedTrial(),
+          evidence: separateTrackEvidence,
+          isLive: false,
+        }),
+      ),
+    );
+
+    expect(screen.getByTestId("mock-multi-track-audio-player")).toHaveAttribute(
+      "data-track-count",
+      "2",
+    );
+
+    mockUseStereoChannels.mockReturnValue({
+      assistantUrl: "blob:assistant-stereo",
+      customerUrl: "blob:customer-stereo",
+      assistantPeaks: [0.2, 0.8],
+      customerPeaks: [0.1, 0.5],
+      loading: false,
+      error: null,
+    });
+
+    const stereoEvidence = {
+      ...richFinishedEvidence,
+      recording: {
+        combined_url: null,
+        stereo_url: "https://storage.example/stereo.wav",
+        customer_url: null,
+        assistant_url: null,
+        duration_ms: 42000,
+      },
+    };
+
+    rerender(
+      createElement(
+        ThemeProvider,
+        { theme: testTheme },
+        createElement(CallPlayer, {
+          run: createVapiRun(),
+          trial: createFinishedTrial(),
+          evidence: stereoEvidence,
+          isLive: false,
+        }),
+      ),
+    );
+
+    expect(screen.getByTestId("mock-multi-track-audio-player")).toHaveAttribute(
+      "data-track-count",
+      "2",
+    );
+    expect(screen.getByText(/blob:customer-stereo/)).toBeInTheDocument();
+    expect(screen.getByText(/blob:assistant-stereo/)).toBeInTheDocument();
+  });
+
+  it("handles finished calls without a recording cleanly", () => {
+    renderWithTheme(
+      createElement(CallPlayer, {
+        run: createVapiRun(),
+        trial: createFinishedTrial({
+          verdict: "unmeasured",
+          ended_reason: {
+            code: "sandbox-not-ready",
+            domain: "environment",
+            text: "Didn't start — the environment wasn't ready",
+          },
+        }),
+        evidence: {
+          ...richFinishedEvidence,
+          turns: [],
+          recording: null,
+        },
+        isLive: false,
+      }),
+    );
+
+    expect(
+      screen.queryByTestId("mock-multi-track-audio-player"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText(CALL_PLAYER_COPY.recordingUnavailable),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("call-ended-reason")).toHaveTextContent(
+      "Didn't start — the environment wasn't ready",
+    );
+  });
+});
+
+describe("CallPlayer integration with useLiveTrialEvidence (MSW)", () => {
+  function LiveTrialEvidenceHarness({
+    executionId,
+    callExecutionId,
+    run,
+    trial,
+  }) {
+    const { evidence, isLoading } = useLiveTrialEvidence(
+      executionId,
+      callExecutionId,
+    );
+    return createElement(CallPlayer, {
+      run,
+      trial,
+      evidence,
+      isLoading,
+    });
+  }
+
+  it("renders live Vapi evidence fetched through useLiveTrialEvidence", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(
+          ThemeProvider,
+          { theme: testTheme },
+          createElement(LiveTrialEvidenceHarness, {
+            executionId: LIVE_VIEW_IDS.testExecutionId,
+            callExecutionId: LIVE_VIEW_IDS.callExecutionRunningId,
+            run: createVapiRun(),
+            trial: createRunningTrial(),
+          }),
+        ),
+      ),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("call-player-time")).toHaveTextContent(
+        "0:08 · live",
+      );
+    });
+    expect(screen.getByTestId("call-listen-live-button")).toBeEnabled();
+    expect(
+      within(screen.getByTestId("call-moments-panel")).getByText(
+        "lookup_subscription · 185 ms",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("renders finished trial recording fetched through useLiveTrialEvidence", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(
+          ThemeProvider,
+          { theme: testTheme },
+          createElement(LiveTrialEvidenceHarness, {
+            executionId: LIVE_VIEW_IDS.testExecutionId,
+            callExecutionId: LIVE_VIEW_IDS.callExecutionPassedId,
+            run: createVapiRun(),
+            trial: createFinishedTrial(),
+          }),
+        ),
+      ),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("mock-multi-track-audio-player"),
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("call-player-time")).toHaveTextContent(
+      "0:00 / 1:06",
+    );
+    expect(
+      screen.queryByTestId("call-listen-live-button"),
+    ).not.toBeInTheDocument();
+  });
+});
