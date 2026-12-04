@@ -1,0 +1,715 @@
+"""Decide what changed a metric and how sure we are: the family, the verdict,
+one state per lane, the confidence, the chance of noise, the waterfall and
+the checks. Pure functions over what the other why services return; no I/O,
+and the verdict text is templated."""
+
+import math
+from datetime import datetime, timedelta
+
+from tracer.services.why import lanes
+
+# "Very likely" stays off until back-tests on known past incidents show that
+# the timing and same-days checks keep false alarms low. Until then the best
+# a verdict says is "Likely". Turn it on only with that evidence.
+VERY_LIKELY_ENABLED = False
+
+CAUSE = "cause"
+PARTLY = "partly"
+NOT_IT = "not_it"
+AFTER = "after"
+NOT_TESTED = "not_tested"
+NO_CHANGE = "no_change"
+NOT_CONNECTED = "not_connected"
+# Which of a lane's events the lane shows. An unchecked change that fits by
+# timing is an open lead, so it is never hidden behind a ruled-out one.
+LANE_PICK = (CAUSE, PARTLY, NOT_TESTED, NOT_IT, AFTER)
+
+VERY_LIKELY = "very_likely"
+LIKELY = "likely"
+TIMING_ONLY = "timing_only"
+CANT_SEPARATE = "cant_separate"
+
+AGENT = "agent"
+USERS = "users"
+MEASUREMENT = "measurement"
+NOISE = "noise"
+# Every other lane is a change to the agent.
+LANE_FAMILY = {"eval": MEASUREMENT, "traffic": USERS}
+# Events that tie are ordered by time, then by the lane's place in the strip.
+LANE_ORDER = {lane: index for index, lane in enumerate(lanes.LANES)}
+
+# Verdict kinds; a cause verdict uses CAUSE and normal ups and downs NOISE.
+PARTIAL = "partial"
+OVERLAP = "overlap"
+TIMING = "timing"
+UNKNOWN = "unknown"
+
+PASS = "pass"
+FAIL = "fail"
+NOT_APPLICABLE = "not_applicable"
+NOT_AVAILABLE = "not_available"
+
+SIDES = ("with", "without")
+# A change fits by timing when it lands at most this long before the onset,
+# or inside the onset's own bucket. A change from the next bucket on came
+# after the metric started to move.
+FIT_BEFORE = timedelta(days=3)
+STEP = {"hour": timedelta(hours=1), "day": timedelta(days=1)}
+# Unchecked changes on different lanes less than this apart landed together.
+TOGETHER = timedelta(hours=1)
+# A same-days comparison separates the groups below this p-value when its
+# gap points the way the metric moved. Such a gap up to RULE_OUT_ALPHA is not
+# settled, so the change stays an open lead; anything else rules it out.
+SAME_DAYS_ALPHA = 0.01
+RULE_OUT_ALPHA = 0.05
+# The largest part is the cause from half of the change. A cause under 60%
+# of it is "Likely" at most.
+CAUSE_SHARE = 0.5
+STRONG_SHARE = 0.6
+# A "Not explained" rest of at least this share of the change names the
+# open leads: the lanes not checked, otherwise the lanes that came after.
+LEADS_SHARE = 0.15
+# change_points draws the normal band at mean ± 2 sd.
+BAND_SD = 2.0
+# A headline is at most this many words, counting "·" and "+". Labels are cut
+# to fit, and a cut label never ends on one of these words.
+HEADLINE_WORDS = 10
+DANGLING = ("and", "from", "to")
+# How the chance of noise reads, by two-sided p-value.
+ODDS = (
+    (0.0001, "< 1 in 10,000"),
+    (0.001, "1 in 1,000"),
+    (0.01, "1 in 100"),
+    (0.05, "1 in 20"),
+)
+
+
+def odds(p: float) -> str:
+    """The chance that noise alone gives a gap this big, in the page's words:
+    a fixed bucket below 0.05, otherwise "1 in N" with N from 2 to 20."""
+    for limit, text in ODDS:
+        if p < limit:
+            return text
+    return f"1 in {min(20, max(2, int(1 / p + 0.5)))}"
+
+
+def _day(at: datetime) -> str:
+    return f"{at:%b} {at.day}"
+
+
+def _when(at: datetime) -> str:
+    return f"{_day(at)}, {at:%H:%M} UTC"
+
+
+def _num(value: float, sign: bool = False) -> str:
+    """Three significant digits, never in exponent form."""
+    digits = max(0, 2 - math.floor(math.log10(abs(value)))) if value else 0
+    text = f"{value:{'+' if sign else ''}.{digits}f}"
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def _join(names: list[str]) -> str:
+    head = ", ".join(names[:-1])
+    return f"{head} and {names[-1]}" if len(names) > 2 else " and ".join(names)
+
+
+def _labels(events: list[dict]) -> str:
+    return _join([str(event["label"]) for event in events])
+
+
+def _hangs(word: str) -> bool:
+    return word in DANGLING or not any(char.isalnum() for char in word)
+
+
+def _clip(label: str, words: int) -> str:
+    """The first ``words`` words of a label, with no word or arrow left
+    hanging at the end of the cut."""
+    kept = label.split()
+    if len(kept) <= words:
+        return label
+    kept = kept[: max(1, words)]
+    while len(kept) > 1 and _hangs(kept[-1]):
+        kept.pop()
+    return " ".join(kept)
+
+
+def _named(leads: list[dict], points: str) -> str:
+    """The cause or part causes and their points in at most ten words: the
+    labels are cut word by word until the headline fits. The full labels stay
+    in the sentence, the source rows and the waterfall."""
+    names = [str(event["label"]) for event in leads]
+    tail = f" · {points}"
+    if len(names) > 2:
+        names, tail = names[:1], f" and {len(names) - 1} more{tail}"
+    words = max([len(name.split()) for name in names] + [1])
+    while True:
+        headline = " + ".join(_clip(name, words) for name in names) + tail
+        if words <= 1 or len(headline.split()) <= HEADLINE_WORDS:
+            return headline
+        words -= 1
+
+
+def _order(event: dict) -> tuple[datetime, int]:
+    """Time, then the lane's place in the strip: an order that does not
+    depend on the order the events came in."""
+    return lanes.utc(event["at"]), LANE_ORDER.get(event["kind"], len(LANE_ORDER))
+
+
+def _together(events: list[dict]) -> list[list[dict]]:
+    """Events in time order, in runs where each lands less than an hour after
+    the one before."""
+    runs: list[list[dict]] = []
+    for event in sorted(events, key=_order):
+        at = lanes.utc(event["at"])
+        if runs and at - lanes.utc(runs[-1][-1]["at"]) < TOGETHER:
+            runs[-1].append(event)
+        else:
+            runs.append([event])
+    return runs
+
+
+def _before(events: list[dict], at: datetime) -> str:
+    """Reads "just before" the onset, or "as" when one landed in its bucket."""
+    early = all(lanes.utc(event["at"]) < at for event in events)
+    return "just before" if early else "as"
+
+
+def _share_word(share: float) -> str:
+    if share >= 0.9:
+        return "almost all of"
+    if share >= 0.6:
+        return "most of"
+    return "about half of" if share >= 0.4 else "part of"
+
+
+def _sides(cmp: dict) -> list[dict]:
+    return [cmp.get(side) or {} for side in SIDES]
+
+
+def _gap(cmp: dict | None) -> float | None:
+    """The gap between the groups, the reweighted one when they are not
+    alike. None unless both sides have sessions and the p and gap are
+    finite."""
+    if not cmp or not all(side.get("n") for side in _sides(cmp)):
+        return None
+    p = cmp.get("p")
+    if p is None or not math.isfinite(p):
+        return None
+    unlike = (cmp.get("balance") or {}).get("balanced") is False
+    if unlike and cmp.get("reweighted_effect") is not None:
+        gap = float(cmp["reweighted_effect"])
+    elif cmp.get("effect") is not None:
+        gap = float(cmp["effect"])
+    else:
+        values = [side.get("value") for side in _sides(cmp)]
+        if None in values:
+            return None
+        gap = float(values[0] - values[1])
+    return gap if math.isfinite(gap) else None
+
+
+def _weight(cmp: dict) -> float:
+    """How much of the metric the with group holds: the comparison's
+    ``share`` of all the metric's items on the same days when it is a number
+    from 0 to 1, otherwise the with group's share of both groups' sessions.
+    The fallback overstates a change that only part of the traffic could
+    have: a prompt version's without group holds only the template's other
+    versions."""
+    share = cmp.get("share")
+    # NaN and infinities fail the range check, so they read as missing too.
+    if isinstance(share, int | float) and not isinstance(share, bool):
+        if 0.0 <= share <= 1.0:
+            return float(share)
+    n_with, n_without = (float(side["n"]) for side in _sides(cmp))
+    return n_with / (n_with + n_without)
+
+
+def _read(cmp: dict | None, delta: float) -> str:
+    """PARTLY when the comparison separates the groups the way the metric
+    moved, NOT_IT when it rules the change out, otherwise NOT_TESTED."""
+    gap = _gap(cmp)
+    if cmp is None or gap is None:
+        return NOT_TESTED
+    same_way, p = gap * delta > 0, float(cmp["p"])
+    if same_way and p < SAME_DAYS_ALPHA:
+        return PARTLY
+    return NOT_TESTED if same_way and p < RULE_OUT_ALPHA else NOT_IT
+
+
+def _chance(p: float | None, **extra) -> dict | None:
+    """A p-value as its bucket, plus ``extra``; None without a finite p."""
+    if p is None or not math.isfinite(p):
+        return None
+    return {"p": p, "bucket": odds(p), **extra}
+
+
+def _pair_odds(cmp: dict) -> dict | None:
+    """The comparison's p as a bucket, plus the likely range and each side's
+    half-width when both sides carry one."""
+    cis = [side.get("ci") for side in _sides(cmp)]
+    extra: dict = {}
+    if all(isinstance(ci, int | float) for ci in cis):
+        extra["range"] = math.hypot(*cis)
+        extra["half_widths"] = dict(zip(SIDES, cis, strict=True))
+    return _chance(float(cmp["p"]), **extra)
+
+
+def _band_odds(band: dict, value: float | None) -> dict | None:
+    """How far the last point sits from the middle of the normal band. A band
+    of zero width is a flat history: any other value is not noise."""
+    lo, hi = band.get("lo"), band.get("hi")
+    if value is None or lo is None or hi is None:
+        return None
+    centre, half = (lo + hi) / 2, (hi - lo) / 2
+    if half:
+        p = math.erfc(abs(value - centre) / (half / BAND_SD) / math.sqrt(2))
+    else:
+        p = 1.0 if value == centre else 0.0
+    return _chance(p, lo=lo, hi=hi, inside=lo <= value <= hi)
+
+
+def _tangled(fits: list[dict], roles: dict, comparisons: dict) -> list[dict]:
+    """Uncompared changes on two or more lanes, each less than an hour after
+    the one before: no sessions ran with one and not the other. On one lane
+    each session ran one version, so changes there can still be split. Every
+    such run counts, not only the largest."""
+    uncompared = [
+        event
+        for event in fits
+        if roles[event["id"]] == NOT_TESTED
+        and _gap(comparisons.get(event["id"])) is None
+    ]
+    return [
+        event
+        for run in _together(uncompared)
+        if len({e["kind"] for e in run}) >= 2
+        for event in run
+    ]
+
+
+def _decide(
+    fits: list[dict], comparisons: dict[str, dict], delta: float
+) -> tuple[str, str | None, dict[str, str], dict[str, float]]:
+    """``(kind, cause id, roles, parts)`` from the changes that fit by
+    timing. Roles map event ids to lane states; parts map each change whose
+    comparison separates the groups to its effect on the whole metric. A
+    change whose part is zero holds none of the metric and is ruled out."""
+    roles: dict[str, str] = {}
+    parts: dict[str, float] = {}
+    # In time, then lane, order, so parts that tie go to the first of them
+    # however the events came in.
+    for event in sorted(fits, key=_order):
+        cmp = comparisons.get(event["id"])
+        roles[event["id"]] = _read(cmp, delta)
+        gap = _gap(cmp)
+        if roles[event["id"]] == PARTLY and cmp is not None and gap is not None:
+            # The gap between the groups times the with group's share of the
+            # metric. A gap is only set when both sides have sessions, so the
+            # fallback never divides by zero.
+            part = gap * _weight(cmp)
+            if part:
+                parts[event["id"]] = part
+            else:
+                # A change that holds none of the metric explains none of it,
+                # so it is ruled out, as a compared change is when nothing
+                # moved.
+                roles[event["id"]] = NOT_IT
+    # Gaps of changes that overlap can add up to more than the change, so
+    # scale them down to it: the waterfall then ends at After.
+    total = sum(parts.values())
+    if abs(total) > abs(delta):
+        parts = {key: part * delta / total for key, part in parts.items()}
+    if parts:
+        top = max(parts, key=lambda key: abs(parts[key]))
+        cause = top if parts[top] / delta >= CAUSE_SHARE else None
+        if cause:
+            roles[cause] = CAUSE
+        return (CAUSE if cause else PARTIAL), cause, roles, parts
+    tangled = _tangled(fits, roles, comparisons)
+    if tangled:
+        roles.update({event["id"]: PARTLY for event in tangled})
+        return OVERLAP, None, roles, parts
+    if NOT_TESTED in roles.values():
+        return TIMING, None, roles, parts
+    return UNKNOWN, None, roles, parts
+
+
+def _lane(lane, source, events, roles, onset, last_change) -> dict:
+    """The lane's row in the strip. A lane nobody connected reads "Connect",
+    never "no change", and neither does a lane with events in view: with no
+    onset to read them against, it reads its last change."""
+    row = {"source": lane, "origin": source.get("origin", ""), "event_id": None}
+    state = source.get("state", lanes.NOT_CONNECTED)
+    if state == lanes.NOT_CONNECTED:
+        return {**row, "state": NOT_CONNECTED, "word": "Not connected"}
+    if state == lanes.UNAVAILABLE:
+        word = "Could not be read for this window"
+        return {**row, "state": NOT_TESTED, "word": word}
+    mine = [event for event in events if event["kind"] == lane]
+    shown = [event for event in mine if event["id"] in roles]
+    if shown:
+        event = min(
+            shown,
+            key=lambda e: (LANE_PICK.index(roles[e["id"]]), lanes.utc(e["at"])),
+        )
+        state = roles[event["id"]]
+        label, day = event["label"], _day(lanes.utc(event["at"]))
+        tail = {AFTER: ", after it started", NOT_TESTED: ", not checked"}
+        word = f"{label}, {day}{tail.get(state, '')}"
+        return {**row, "state": state, "event_id": event["id"], "word": word}
+    word = "No change"
+    if mine:
+        last = _day(max(lanes.utc(event["at"]) for event in mine))
+        word = f"Last change {last}"
+        if onset is not None:
+            word = f"Nothing near {_day(onset)} · last change {last}"
+    elif lane in last_change:
+        word = f"No change since {_day(lanes.utc(last_change[lane]))}"
+    return {**row, "state": NO_CHANGE, "word": word}
+
+
+def _confidence(kind, strong, share, unchecked) -> str | None:
+    if kind == OVERLAP:
+        return CANT_SEPARATE
+    if kind == TIMING:
+        return TIMING_ONLY
+    if kind not in (CAUSE, PARTIAL):
+        return None
+    # A lane not checked (not connected, or its read ran out of budget) caps
+    # the verdict at "Likely".
+    weak = kind == PARTIAL or not strong or share < STRONG_SHARE
+    if weak or unchecked or not VERY_LIKELY_ENABLED:
+        return LIKELY
+    return VERY_LIKELY
+
+
+def _sources(names: list[str]) -> str:
+    """A count, not the lane keys: the page names lanes per project."""
+    return f"{len(names)} source{'s' if len(names) > 1 else ''}"
+
+
+def _quiet(at, delta, later, unread, missing) -> str:
+    """The sentence when no change fits by timing. It says nothing changed
+    only when every lane was read and nothing landed after the onset;
+    otherwise it names the changes after (the first and how many more) and
+    counts the lanes that could not be read or are not connected."""
+    if not (later or unread or missing):
+        return f"Nothing we track changed around {_day(at)}."
+    seen = "we could see" if unread or missing else "we track"
+    move = "drop" if delta < 0 else "rise"
+    found: list[str] = []
+    if later:
+        names = [str(event["label"]) for event in later]
+        if len(names) > 2:
+            names = [names[0], f"{len(names) - 1} more"]
+        found.append(f"{_join(names)} landed after it started")
+    if unread:
+        found.append(f"{_sources(unread)} could not be read")
+    if missing:
+        verb = "is" if len(missing) == 1 else "are"
+        found.append(f"{_sources(missing)} {verb} not connected")
+    return (
+        f"No change {seen} landed in the {FIT_BEFORE.days} days before the "
+        f"{move}, but {_join(found)}."
+    )
+
+
+def _verdict(
+    kind, leads, fits, roles, parts, at, delta, metric, band, idle, quiet
+) -> dict:
+    """A headline of at most ten words with the numbers, and one sentence.
+    Changes that landed together are named run by run. ``idle`` holds the
+    changes ruled out because they hold none of the metric; ``quiet`` is the
+    sentence when no change fits by timing."""
+    move = "drop" if delta < 0 else "rise"
+    # A cause verdict counts only the cause; a partial one every part.
+    counted = leads[:1] if kind == CAUSE else leads
+    explained = sum(parts.get(event["id"], 0.0) for event in counted)
+    points = f"{_num(abs(explained))} of {_num(abs(delta))} points"
+    if kind == NOISE:
+        headline = "Not a real change"
+        sentence = f"{metric[:1].upper()}{metric[1:]} stays within its normal "
+        sentence += "ups and downs."
+        if band and not band["inside"]:
+            headline = "Not a lasting change"
+            sentence = "The last point is outside its normal range, but no "
+            sentence += "lasting change stands out."
+    elif kind == CAUSE:
+        # Only the cause is named; part causes show on the strip.
+        name, landed = leads[0]["label"], lanes.utc(leads[0]["at"])
+        headline = _named(leads[:1], points)
+        sentence = (
+            f"{name} caused {_share_word(explained / delta)} the {move}: it "
+            f"landed {_when(landed)}, {_before(leads[:1], at)} {metric} started "
+            f"to {move}, and sessions that had it differ from sessions on the "
+            "same days that did not."
+        )
+    elif kind == PARTIAL:
+        headline = _named(leads, points)
+        sentence = f"Sessions that had {_labels(leads)} differ from sessions on "
+        if math.isclose(explained, delta):
+            sentence += "the same days that did not; together they explain the "
+            sentence += f"{move}, but none explains half of it."
+        else:
+            they = "it explains" if len(leads) == 1 else "they explain"
+            sentence += f"the same days that did not, but {they} only part of "
+            sentence += f"the {move}."
+    elif kind == OVERLAP:
+        headline = f"Can't separate yet: {len(leads)} changes landed together"
+        first, *others = _together(leads)
+        sentence = f"{_labels(first)} landed within an hour of each other"
+        for run in others:
+            sentence += f", as did {_labels(run)}"
+        sentence += ", so no sessions ran with one and not the other."
+    else:
+        headline = "Not sure yet"
+        sentence = quiet
+        open_leads = [event for event in fits if roles[event["id"]] == NOT_TESTED]
+        if open_leads:
+            it = "them" if len(open_leads) > 1 else "it"
+            sentence = (
+                f"{_labels(open_leads)} landed {_before(open_leads, at)} "
+                f"{metric} started to {move}; we have no clear same-days "
+                f"comparison for {it} yet."
+            )
+        elif fits:
+            # A change that holds none of the metric may still show a gap.
+            it = "them" if len(fits) > 1 else "it"
+            shown = "explain" if idle else "show"
+            sentence = (
+                f"{_labels(fits)} landed {_before(fits, at)} it moved, but on the "
+                f"same days sessions that had {it} do not {shown} the {move}."
+            )
+    return {"kind": kind, "headline": headline, "sentence": sentence}
+
+
+def _waterfall(change, kind, delta, leads, parts, rows) -> list[dict]:
+    """Before, one step per measured part, the rest not explained, after.
+    Changes that landed together share one step until a replay splits them."""
+    before = float(change["segments"][0]["mean"])
+    steps: list[dict] = [
+        {
+            "kind": "step",
+            "label": event["label"],
+            "d": parts[event["id"]],
+            "event_id": event["id"],
+            "source": event["kind"],
+        }
+        for event in leads
+        if event["id"] in parts
+    ]
+    if kind == OVERLAP:
+        joint = {
+            "kind": "joint",
+            "label": " + ".join(event["label"] for event in leads),
+            "d": delta,
+            "event_ids": [event["id"] for event in leads],
+            "sources": [event["kind"] for event in leads],
+        }
+        steps = [joint]
+    total = sum(step["d"] for step in steps)
+    rest = 0.0 if math.isclose(total, delta) else delta - total
+    open_leads: dict | None = None
+    if abs(rest) >= LEADS_SHARE * abs(delta):
+        for state in (NOT_TESTED, AFTER):
+            found = [row["source"] for row in rows if row["state"] == state]
+            if found:
+                open_leads = {"state": state, "sources": found}
+                break
+    return [
+        {"kind": "anchor", "label": "Before", "value": before},
+        *steps,
+        {"kind": "rest", "label": "Not explained", "d": rest, "leads": open_leads},
+        {"kind": "anchor", "label": "After", "value": before + delta},
+    ]
+
+
+def _checks(kind, fits, leads, roles, lead_cmp, band, at, delta, idle) -> list[dict]:
+    """Timing, the same-days comparison, and replay (not built yet). ``band``
+    is the last point against the normal band, when there is a band; ``idle``
+    holds the changes ruled out because they hold none of the metric."""
+    same = "Same days, side by side"
+    if kind == NOISE:
+        state, text = FAIL, "It stays within its normal ups and downs."
+        if band:
+            limits = f"{_num(band['lo'])} to {_num(band['hi'])}"
+            text = f"It stays within its normal range, {limits}."
+            if not band["inside"]:
+                state = PASS
+                text = f"The last point is outside its normal range, {limits}, "
+                text += "but no lasting change stands out."
+        return _items(
+            ("Outside the normal range", state, text),
+            (same, NOT_APPLICABLE, "Nothing to compare: no change stands out."),
+            ("Replay", NOT_APPLICABLE, "Not needed."),
+        )
+    if fits:
+        named = (leads + [event for event in fits if event not in leads])[:3]
+        text = f"{_labels(named)} landed {_before(named, at)} it moved on {_when(at)}."
+        timing = ("Timing fits", PASS, text)
+    else:
+        text = f"No change landed in the {FIT_BEFORE.days} days before {_when(at)}."
+        timing = ("Timing fits", FAIL, text)
+    ruled = [event for event in fits if roles[event["id"]] == NOT_IT]
+    unsettled = [event for event in fits if roles[event["id"]] == NOT_TESTED]
+    if lead_cmp is not None:
+        # The two groups' values and sizes; the p-value reads as the odds.
+        got, other = _sides(lead_cmp)
+        text = f"Sessions that had it differ by {_num(_gap(lead_cmp) or 0.0, True)}"
+        if got.get("value") is not None and other.get("value") is not None:
+            text = f"With it {_num(got['value'])} vs without {_num(other['value'])}"
+        text += f", same days, {_num(got['n'])} vs {_num(other['n'])} sessions."
+        balanced = (lead_cmp.get("balance") or {}).get("balanced")
+        if balanced is False:
+            text += " The two groups are not alike, so this stays at Likely."
+        elif balanced is None:
+            text += " The two groups were not checked for balance yet."
+        same_days = (same, PASS, text)
+    elif kind == OVERLAP:
+        text = "The changes landed together, so no sessions ran without them."
+        same_days = (same, FAIL, text)
+    elif fits:
+        texts: list[str] = []
+        if unsettled:
+            texts.append(f"No clear comparison yet for {_labels(unsettled)}.")
+        if ruled:
+            move = "drop" if delta < 0 else "rise"
+            text = f"On the same days, sessions that had {_labels(ruled)} do not"
+            shown = "explain" if idle else "show"
+            texts.append(f"{text} {shown} the {move}.")
+        state = NOT_APPLICABLE if unsettled else FAIL
+        same_days = (same, state, " ".join(texts))
+    else:
+        same_days = (same, NOT_APPLICABLE, "No comparison yet.")
+    replay = ("Replay", NOT_AVAILABLE, "Replay is not available yet.")
+    return _items(timing, same_days, replay)
+
+
+def _items(*checks: tuple[str, str, str]) -> list[dict]:
+    keys = ("timing", "same_days", "replay")
+    return [
+        {"id": key, "label": label, "state": state, "text": text}
+        for key, (label, state, text) in zip(keys, checks, strict=True)
+    ]
+
+
+def explain(
+    change: dict,
+    sources: list[dict],
+    events: list[dict],
+    comparisons: dict[str, dict] | None = None,
+    bucket: str = "hour",
+    metric: str = "the number",
+    latest: float | None = None,
+    last_change: dict[str, datetime] | None = None,
+) -> dict:
+    """``{family, verdict, cause_event_id, confidence, confidence_capped_by,
+    odds, replay_confirmed, checks, sources, waterfall}`` for one change.
+
+    ``comparisons`` maps an event id to its same-days comparison. A change
+    that separates the groups explains its gap times the comparison's
+    ``share`` of the metric; without a usable ``share``, the with group's
+    share of both groups' sessions stands in. A part of zero (a ``share`` of
+    0) explains none of the change, so that change is ``not_it``.
+
+    ``bucket`` is ``hour`` or ``day``; ``metric`` names the metric in the text;
+    ``latest``, the last value, is read against the normal band when there is
+    no break; ``last_change`` maps a lane to its last change before the
+    window. ``confidence_capped_by`` lists the lanes not checked that hold a
+    "Likely" verdict there. A change after the onset's bucket is never the
+    cause: it is ``not_it`` when its comparison rules it out, else ``after``.
+    """
+    comparisons = comparisons or {}
+    last_change = last_change or {}
+    by_lane = {row["source"]: row for row in sources}
+    unchecked = [
+        lane
+        for lane in lanes.LANES
+        if by_lane.get(lane, {}).get("state") != lanes.CONNECTED
+    ]
+    onset, segments = change.get("onset"), change.get("segments") or []
+    # The change-point test decides whether anything moved; with no break the
+    # last point is only read against the normal band.
+    noise = bool(change.get("is_noise")) or not (onset and onset.get("delta"))
+    band = _band_odds(change.get("normal_band") or {}, latest) if noise else None
+    ref = (segments[-1]["end"] if segments else None) if noise else onset["t"]
+    at = lanes.utc(ref) if ref is not None else None
+    kind, delta = NOISE, 0.0
+    cause: str | None = None
+    fits: list[dict] = []
+    roles: dict[str, str] = {}
+    parts: dict[str, float] = {}
+    later: list[dict] = []
+    if at is not None:
+        early, late = at - FIT_BEFORE, at + STEP[bucket]
+        fits = [e for e in events if early <= lanes.utc(e["at"]) < late]
+        if noise:
+            # Nothing moved: a compared change is not it, the rest fit only
+            # by timing, and nothing came after.
+            roles = {e["id"]: _read(comparisons.get(e["id"]), 0.0) for e in fits}
+        else:
+            delta = float(onset["delta"])
+            kind, cause, roles, parts = _decide(fits, comparisons, delta)
+            later = sorted(
+                (e for e in events if lanes.utc(e["at"]) >= late), key=_order
+            )
+            for event in events:
+                if event["id"] in roles:
+                    continue
+                if _read(comparisons.get(event["id"]), delta) == NOT_IT:
+                    roles[event["id"]] = NOT_IT
+                elif lanes.utc(event["at"]) >= late:
+                    roles[event["id"]] = AFTER
+    leads = sorted(
+        (event for event in fits if roles[event["id"]] in (CAUSE, PARTLY)),
+        key=lambda e: (e["id"] != cause, -abs(parts.get(e["id"], 0.0)), _order(e)),
+    )
+    share = parts[cause] / delta if cause else 0.0
+    measured = (comparisons.get(e["id"]) for e in leads if e["id"] in parts)
+    lead_cmp = next(measured, None)
+    strong = bool(lead_cmp and (lead_cmp.get("balance") or {}).get("balanced"))
+    if kind == NOISE:
+        # A last point outside the band is not ordinary ups and downs, so no
+        # chance of noise is shown for it.
+        chance = band if band and band["inside"] else None
+    elif kind == OVERLAP:
+        chance = _chance(onset.get("p"))
+    else:
+        chance = _pair_odds(lead_cmp) if lead_cmp else None
+    confidence = _confidence(kind, strong, share, unchecked)
+    rows = [
+        _lane(lane, by_lane.get(lane, {}), events, roles, at, last_change)
+        for lane in lanes.LANES
+    ]
+    family = NOISE if kind == NOISE else None
+    if leads:
+        family = LANE_FAMILY.get(leads[0]["kind"], AGENT)
+    waterfall: list[dict] = []
+    if kind != NOISE:
+        waterfall = _waterfall(change, kind, delta, leads, parts, rows)
+    # Changes ruled out for holding none of the metric, though their groups
+    # differ the way it moved.
+    ruled = (e["id"] for e in fits if roles[e["id"]] == NOT_IT)
+    idle = {key for key in ruled if _read(comparisons.get(key), delta) == PARTLY}
+    unread = [
+        lane
+        for lane in unchecked
+        if by_lane.get(lane, {}).get("state") == lanes.UNAVAILABLE
+    ]
+    missing = [lane for lane in unchecked if lane not in unread]
+    quiet = _quiet(at, delta, later, unread, missing) if at is not None else ""
+    verdict = _verdict(
+        kind, leads, fits, roles, parts, at, delta, metric, band, idle, quiet
+    )
+    return {
+        "family": family,
+        "verdict": verdict,
+        "cause_event_id": cause,
+        "confidence": confidence,
+        "confidence_capped_by": unchecked if confidence == LIKELY else [],
+        "odds": chance,
+        "replay_confirmed": False,
+        "checks": _checks(kind, fits, leads, roles, lead_cmp, band, at, delta, idle),
+        "sources": rows,
+        "waterfall": waterfall,
+    }
