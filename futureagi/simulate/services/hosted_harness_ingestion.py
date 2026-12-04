@@ -67,6 +67,11 @@ from simulate.services.live_listen_cache import (
     listen_cache_lock,
     store_listen_url,
 )
+from simulate.services.live_run_realtime import (
+    build_live_run_event_item,
+    publish_live_run_event,
+    publish_live_run_resync,
+)
 from simulate.tasks.alk_sim import dispatch_worker_read
 from simulate.types import CallCallActors, is_worker_subject
 from simulate.utils.test_execution_utils import is_fix_check_run
@@ -496,6 +501,8 @@ def ingest_result_receipt(
             allocation, body, recovered_artifact_ids=recovered_artifact_ids
         )
         update_execution_counts(attempt.job)
+        if not duplicate_receipt and execution_id is not None:
+            publish_live_run_resync(execution_id)
         if replay_usage:
             transaction.on_commit(lambda: replay_harness_usage(attempt))
     if execution_id is not None:
@@ -1127,6 +1134,21 @@ def _store_event(
         rejection_code=rejection and rejection["code"],
         rejection_message=rejection and rejection["message"],
     )
+    if (
+        rejection is None
+        and live_seq is not None
+        and attempt.job.test_execution_id is not None
+    ):
+        publish_live_run_event(
+            attempt.job.test_execution_id,
+            live_seq,
+            build_live_run_event_item(
+                seq=live_seq,
+                event_type=event["type"],
+                emitted_at=event["emitted_at"],
+                payload=stored_payload,
+            ),
+        )
     if rejection is None and event["type"] == "stage_changed":
         attempt.job.current_stage = event["payload"]["to"]
         attempt.job.content_updated_at = timezone.now()
