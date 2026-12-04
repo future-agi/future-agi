@@ -159,13 +159,20 @@ def _app_jwt() -> str:
     )
 
 
-def _installation_gone(response: requests.Response) -> bool:
+def _installation_gone(installation_id: str, response: requests.Response) -> bool:
     """Whether GitHub's refusal to mint an installation token means the app was
-    removed (404) or suspended (403 mentioning suspension), not another 403 such
-    as permissions, org policy, or IP allowlist."""
+    removed (404) or suspended (403 on an installation GitHub reports as
+    suspended), not another 403 such as permissions, org policy, or IP
+    allowlist."""
     if response.status_code == 404:
         return True
-    return response.status_code == 403 and "suspended" in (response.text or "").lower()
+    if response.status_code != 403:
+        return False
+    try:
+        _account, suspended = _installation_account(installation_id)
+    except GitHubAppError:
+        return False
+    return suspended
 
 
 def installation_token(installation_id: str) -> str:
@@ -184,7 +191,7 @@ def installation_token(installation_id: str) -> str:
             f"GitHub rejected installation {installation_id}",
             retryable=response.status_code >= 500,
             github_status=response.status_code,
-            installation_gone=_installation_gone(response),
+            installation_gone=_installation_gone(installation_id, response),
         )
     try:
         token = response.json().get("token")
