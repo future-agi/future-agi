@@ -9436,6 +9436,11 @@ export const ApiDeploymentInfoListResponse = zod.object({
   result: zod.object({
     mode: zod.enum(["oss", "ee", "cloud"]),
     host_update_status: zod.boolean(),
+    analytics: zod.object({
+      enabled: zod.boolean(),
+      key: zod.string(),
+      host: zod.string(),
+    }),
   }),
 });
 

@@ -16,9 +16,11 @@ Usage in settings.py:
         'tfc.middleware.posthog_middleware.PostHogMiddleware',
     ]
 
-Configuration via env vars:
-    POSTHOG_API_KEY - required, your project API key
-    POSTHOG_HOST - optional, defaults to https://us.i.posthog.com
+Configuration: see analytics/self_hosted.py. On the hosted service,
+POSTHOG_API_KEY turns it on (POSTHOG_HOST defaults to
+https://us.i.posthog.com). A self-hosted install sends unless
+FUTURE_AGI_TELEMETRY_DISABLED is set, and names the route pattern instead of
+the requested path.
 """
 
 import os
@@ -111,6 +113,14 @@ class PostHogMiddleware:
         if resolver_match:
             properties["view_name"] = resolver_match.view_name or ""
             properties["url_name"] = resolver_match.url_name or ""
+
+        if getattr(self.tracker, "self_hosted", False):
+            # A requested path can hold ids and one-time codes; a self-hosted
+            # install sends the route pattern it matched instead.
+            from analytics.self_hosted import route_pattern
+
+            del properties["path"]
+            properties["route"] = route_pattern(resolver_match) or "unmatched"
 
         # Groups for org + workspace analytics
         groups = {}

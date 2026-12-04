@@ -5,18 +5,112 @@ import {
   POSTHOG_KEY,
   POSTHOG_HOST,
 } from "src/config-global";
-import { SESSION_REPLAY_URL_BLOCKLIST } from "src/utils/sessionReplayPolicy";
+import {
+  SESSION_REPLAY_URL_BLOCKLIST,
+  isSessionReplayBlockedPath,
+} from "src/utils/sessionReplayPolicy";
+import {
+  replayPathGuard,
+  resolveSelfHostedPostHog,
+  selfHostedPostHogOptions,
+} from "./selfHosted";
 
 let initialized = false;
+let selfHostedStart = null;
+// A user identified while the self-hosted settings are still being read.
+let pendingIdentify = null;
+// Self-hosted only: pauses replay on blocked pages (./selfHosted.js).
+let replayGuard = null;
+
+/**
+ * A page has rendered (ReplayResumeOnCommit). On a self-hosted install this
+ * is when replay may resume after a blocked page; otherwise it does nothing.
+ */
+export const notifyRouteCommitted = () => {
+  replayGuard?.committed();
+};
+
+const currentPath = () =>
+  typeof window === "undefined" ? "/" : window.location.pathname;
+
+// Do Not Track set in the browser: a self-hosted install starts nothing, so
+// no event, replay, identification or feature-flag request is sent.
+const doNotTrack = () => {
+  if (typeof navigator === "undefined" && typeof window === "undefined") {
+    return false;
+  }
+  const values = [
+    typeof navigator !== "undefined" && navigator.doNotTrack,
+    typeof navigator !== "undefined" && navigator.msDoNotTrack,
+    typeof window !== "undefined" && window.doNotTrack,
+  ];
+  return values.some((value) => value === "1" || value === "yes" || value === 1);
+};
+
+// A self-hosted image is built without VITE_POSTHOG_KEY: the server decides
+// (see ./selfHosted.js). Nothing is sent unless it answers that analytics are
+// on; a failed request means off.
+const initSelfHostedPostHog = async () => {
+  if (doNotTrack()) {
+    logger.debug("PostHog: off, the browser asks not to be tracked");
+    return false;
+  }
+  let analytics;
+  try {
+    // Loaded here: src/utils/axios imports this module.
+    const { default: axios, endpoints } = await import("src/utils/axios");
+    const response = await axios.get(endpoints.settings.v2.deploymentInfo);
+    analytics = response?.data?.result?.analytics;
+  } catch (error) {
+    logger.debug("PostHog: off, deployment settings unavailable", error);
+    return false;
+  }
+  const { key, host } = resolveSelfHostedPostHog(analytics);
+  if (!key) {
+    logger.debug("PostHog: off on this install");
+    return false;
+  }
+  try {
+    posthog.init(key, {
+      ...selfHostedPostHogOptions({
+        host,
+        isBlockedPath: isSessionReplayBlockedPath,
+        currentPath,
+      }),
+      // Started below, once the first page is known not to be blocked.
+      disable_session_recording: true,
+    });
+    initialized = true;
+  } catch (error) {
+    logger.error("Failed to initialize PostHog:", error);
+    return false;
+  }
+  replayGuard = replayPathGuard(
+    posthog,
+    isSessionReplayBlockedPath,
+    currentPath,
+  );
+  replayGuard.check();
+  // Every captured event (page views, clicks, replay batches) re-applies the
+  // rule for the page now showing; resuming waits for notifyRouteCommitted.
+  posthog.on("eventCaptured", () => replayGuard.check());
+  if (pendingIdentify) {
+    const userData = pendingIdentify;
+    pendingIdentify = null;
+    identifyPostHogUser(userData);
+  }
+  return true;
+};
 
 export const initPostHog = () => {
-  if (initialized || !POSTHOG_KEY) {
-    if (!POSTHOG_KEY) {
-      logger.debug(
-        "PostHog: VITE_POSTHOG_KEY not set, skipping initialization",
-      );
+  if (initialized) return Promise.resolve(true);
+  if (!POSTHOG_KEY) {
+    if (!selfHostedStart) {
+      selfHostedStart = initSelfHostedPostHog().finally(() => {
+        if (!initialized) pendingIdentify = null;
+      });
     }
-    return;
+    return selfHostedStart;
   }
 
   try {
@@ -63,13 +157,18 @@ export const initPostHog = () => {
   } catch (error) {
     logger.error("Failed to initialize PostHog:", error);
   }
+  return Promise.resolve(initialized);
 };
 
 /**
  * Identify user + set org & workspace as groups
  */
 export const identifyPostHogUser = (userData = {}) => {
-  if (!initialized || !POSTHOG_KEY) return;
+  if (!initialized) {
+    // Self-hosted settings still loading: identify once PostHog starts.
+    if (selfHostedStart) pendingIdentify = userData;
+    return;
+  }
 
   const {
     id,
@@ -140,6 +239,8 @@ export const identifyPostHogUser = (userData = {}) => {
  * Reset on logout
  */
 export const resetPostHogUser = () => {
+  // A user who signs out while the settings are loading is not identified.
+  pendingIdentify = null;
   if (!initialized) return;
   try {
     posthog.reset();

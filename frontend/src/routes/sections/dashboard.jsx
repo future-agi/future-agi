@@ -8,6 +8,7 @@ import { AuthGuard } from "src/auth/guard";
 import DashboardLayout from "src/layouts/dashboard";
 
 import { LoadingScreen } from "src/components/loading-screen";
+import ReplayResumeOnCommit from "src/utils/PostHog/ReplayResumeOnCommit";
 import EmptyContent from "src/components/empty-content";
 import { Events, getPageViewEvent, trackEvent } from "src/utils/Mixpanel";
 import HarnessToEnvironment from "../components/harness-to-environment";
@@ -612,6 +613,7 @@ const DashboardRoutes = () => {
     <AuthGuard>
       <DashboardLayout>
         <Suspense fallback={<LoadingScreen sx={undefined} />}>
+          <ReplayResumeOnCommit />
           <Outlet />
         </Suspense>
       </DashboardLayout>

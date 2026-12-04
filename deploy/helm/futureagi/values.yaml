@@ -100,7 +100,7 @@ config:
   corsAllowedOrigins: ""
   # -- [EXTRA_CSRF_ORIGINS] in addition to the UI URL, comma-separated.
   extraCsrfOrigins: ""
-  # -- Deployment telemetry: an instance id, the version, admin emails and usage counts every 6 hours, never traces, prompts or other content. `false` sets FUTURE_AGI_TELEMETRY_DISABLED=true (one minimal ping remains).
+  # -- Deployment telemetry: an instance id, the version, admin emails and usage counts every 6 hours, never traces, prompts or other content. Also turns off product analytics and session replays (PostHog), from the backend and the browser. `false` sets FUTURE_AGI_TELEMETRY_DISABLED=true (one minimal ping remains).
   telemetry: true
   # -- [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend image built with VITE_GOOGLE_SITE_KEY (a build-time setting: the published image has none, so its logins fail).
   recaptcha: false

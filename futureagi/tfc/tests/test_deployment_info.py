@@ -57,3 +57,88 @@ def test_host_update_status_capability(
 
     assert response.status_code == 200
     assert response.data["result"]["host_update_status"] is supported
+
+
+class TestBrowserAnalytics:
+    """The browser starts product analytics only when this says so
+    (frontend/src/utils/PostHog/selfHosted.js); analytics/self_hosted.py
+    decides, from the server's own settings."""
+
+    @pytest.fixture
+    def self_hosted(self, monkeypatch):
+        import analytics.self_hosted as self_hosted
+        import tfc.deployment_telemetry.config as telemetry_config
+
+        monkeypatch.setattr(telemetry_config, "is_self_hosted_deployment", lambda: True)
+        monkeypatch.delenv("FUTURE_AGI_TELEMETRY_DISABLED", raising=False)
+        monkeypatch.delenv("POSTHOG_API_KEY", raising=False)
+        monkeypatch.delenv("POSTHOG_HOST", raising=False)
+        monkeypatch.setattr(self_hosted, "SELF_HOSTED_POSTHOG_KEY", "phc_selfhosted")
+        return monkeypatch
+
+    def _analytics(self):
+        response = DeploymentInfoView.as_view()(
+            APIRequestFactory().get("/api/deployment-info/")
+        )
+        assert response.status_code == 200
+        return response.data["result"]["analytics"]
+
+    def test_on_with_the_self_hosted_project(self, self_hosted):
+        import analytics.self_hosted as self_hosted_module
+
+        assert self._analytics() == {
+            "enabled": True,
+            "key": "phc_selfhosted",
+            "host": self_hosted_module.SELF_HOSTED_POSTHOG_HOST,
+        }
+
+    def test_the_switch_turns_the_browser_off_too(self, self_hosted):
+        self_hosted.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "true")
+        self_hosted.setenv("POSTHOG_API_KEY", "phc_own")
+
+        assert self._analytics() == {"enabled": False, "key": "", "host": ""}
+
+    def test_the_installs_own_project_key(self, self_hosted):
+        self_hosted.setenv("POSTHOG_API_KEY", "phc_own")
+        self_hosted.setenv("POSTHOG_HOST", "https://eu.i.posthog.com")
+
+        assert self._analytics() == {
+            "enabled": True,
+            "key": "phc_own",
+            "host": "https://eu.i.posthog.com",
+        }
+
+    def test_a_key_that_is_not_a_project_key_never_reaches_the_browser(
+        self, self_hosted
+    ):
+        self_hosted.setenv("POSTHOG_API_KEY", "phx_personal_synthetic")
+
+        analytics = self._analytics()
+
+        assert analytics["enabled"] is False
+        assert "phx_personal_synthetic" not in repr(analytics)
+
+    def test_off_while_the_release_has_no_project_key(self, self_hosted):
+        import analytics.self_hosted as self_hosted_module
+
+        self_hosted.setattr(self_hosted_module, "SELF_HOSTED_POSTHOG_KEY", "")
+
+        assert self._analytics()["enabled"] is False
+
+    def test_the_hosted_service_gets_nothing_here(self, monkeypatch):
+        import tfc.deployment_telemetry.config as telemetry_config
+
+        monkeypatch.setattr(
+            telemetry_config, "is_self_hosted_deployment", lambda: False
+        )
+        monkeypatch.setenv("POSTHOG_API_KEY", "phc_cloud")
+
+        assert self._analytics() == {"enabled": False, "key": "", "host": ""}
+
+    def test_off_when_the_settings_cannot_be_read(self, monkeypatch):
+        def broken():
+            raise RuntimeError("synthetic")
+
+        monkeypatch.setattr("analytics.self_hosted.browser_analytics_settings", broken)
+
+        assert self._analytics() == {"enabled": False, "key": "", "host": ""}

@@ -6,5 +6,6 @@ export {
   isFeatureEnabled,
   getFeatureFlagPayload,
   onFeatureFlags,
+  notifyRouteCommitted,
   posthog,
 } from "./posthog";

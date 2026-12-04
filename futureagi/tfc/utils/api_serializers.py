@@ -230,9 +230,18 @@ class HealthCheckResponseSerializer(serializers.Serializer):
     result = serializers.CharField()
 
 
+class DeploymentInfoAnalyticsSerializer(serializers.Serializer):
+    """Product analytics for a self-hosted browser (analytics/self_hosted.py)."""
+
+    enabled = serializers.BooleanField()
+    key = serializers.CharField(allow_blank=True)
+    host = serializers.CharField(allow_blank=True)
+
+
 class DeploymentInfoResultSerializer(serializers.Serializer):
     mode = serializers.ChoiceField(choices=("oss", "ee", "cloud"))
     host_update_status = serializers.BooleanField()
+    analytics = DeploymentInfoAnalyticsSerializer()
 
 
 class DeploymentInfoResponseSerializer(serializers.Serializer):

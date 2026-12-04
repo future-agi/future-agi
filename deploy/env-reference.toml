@@ -1033,7 +1033,10 @@ Distributed's `backend` read them too.
   body = '''
 Deployment telemetry is **on** by default, so Future AGI knows how many
 installs run which version. It never sends traces, prompts, completions,
-datasets or any other content. What it sends and when, what the opt-out still
+datasets or any other content. Product analytics and session replays (PostHog)
+follow the same switch. They send to Future AGI's PostHog project starting with
+the release that includes its project key; this release does not, so they are
+sent only to your own project, and only if `POSTHOG_API_KEY` is set. What it sends and when, what the opt-out still
 sends, and how to see what your install sent:
 [Telemetry and outbound connections](/docs/self-hosting/configuration/telemetry).
 '''
@@ -1042,7 +1045,21 @@ sends, and how to see what your install sent:
     keys = ["FUTURE_AGI_TELEMETRY_DISABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]
-    text = '`true` opts out (`1`, `yes` and `on` also work): no email addresses, heartbeats or journey events are sent, and buffered telemetry is deleted; one minimal registration remains ([what it contains](/docs/self-hosting/configuration/telemetry#turn-it-off)). `./bin/install --no-telemetry` (`.\bin\install.ps1 -NoTelemetry`) writes it before anything starts. Helm: `config.telemetry=false`.'
+    text = '`true` opts out (`1`, `yes` and `on` also work): no product analytics or session replays are sent to PostHog, from the backend or the browser, and no email addresses, heartbeats or events are sent to Future AGI; buffered heartbeats and events are deleted; one minimal registration remains ([what it contains](/docs/self-hosting/configuration/telemetry#turn-it-off)). `./bin/install --no-telemetry` (`.\bin\install.ps1 -NoTelemetry`) writes it before anything starts. Helm: `config.telemetry=false`.'
+    tag = "telemetry"
+
+    [[part.section.row]]
+    keys = ["POSTHOG_API_KEY"]
+    default = "empty: Future AGI's project"
+    setups = ["S", "D", "H"]
+    text = "Optional. A PostHog project key (`phc_...`): with `POSTHOG_HOST`, sends the install's product analytics and session replays, from the backend and the browser, to your own PostHog project instead of Future AGI's. `FUTURE_AGI_TELEMETRY_DISABLED=true` wins."
+    tag = "telemetry"
+
+    [[part.section.row]]
+    keys = ["POSTHOG_HOST"]
+    default = "`https://us.i.posthog.com`"
+    setups = ["S", "D", "H"]
+    text = "Your own PostHog project's endpoint, with `POSTHOG_API_KEY`."
     tag = "telemetry"
 
     [[part.section.row]]
@@ -1101,10 +1118,11 @@ These power Future AGI's own cloud service. Leave them empty when you self-host:
 empty means the feature is skipped and nothing is sent.
 '''
   after = '''
-Browser-side analytics (PostHog, Sentry, ad pixels) are build-time settings of
-the UI image. The published images are built without them, so the UI sends
-nothing to those services. `VITE_SESSION_REPLAY_BLOCKED_PATH_PREFIXES` only
-matters in an image built with a PostHog key.
+Browser-side Sentry and ad pixels are build-time settings of the UI image.
+The published images are built without them, so the UI sends nothing to those
+services. Browser product analytics (PostHog) follow the telemetry settings
+above at runtime. `VITE_SESSION_REPLAY_BLOCKED_PATH_PREFIXES` lists pages
+session replay never records.
 '''
 
     [[part.section.row]]
@@ -1124,18 +1142,6 @@ matters in an image built with a PostHog key.
     default = "empty"
     setups = ["S", "D", "H"]
     text = "Slack incoming webhook for selected error reports. Never used with `ENV_TYPE=local`."
-
-    [[part.section.row]]
-    keys = ["POSTHOG_API_KEY"]
-    default = "empty: off"
-    setups = ["S", "D", "H"]
-    text = "Server-side PostHog product analytics."
-
-    [[part.section.row]]
-    keys = ["POSTHOG_HOST"]
-    default = "`https://us.i.posthog.com`"
-    setups = ["S", "D", "H"]
-    text = "PostHog endpoint."
 
     [[part.section.row]]
     keys = ["SENTRY_DSN"]

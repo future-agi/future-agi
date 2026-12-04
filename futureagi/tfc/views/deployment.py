@@ -1,5 +1,6 @@
 import os
 
+import structlog
 from rest_framework.views import APIView
 
 from tfc.ee_loader import is_cloud_env
@@ -10,6 +11,8 @@ from tfc.utils.api_serializers import (
     DeploymentInfoResponseSerializer,
 )
 from tfc.utils.general_methods import GeneralMethods
+
+logger = structlog.get_logger(__name__)
 
 
 class DeploymentInfoView(APIView):
@@ -33,5 +36,21 @@ class DeploymentInfoView(APIView):
             mode = "oss"
         gm = GeneralMethods(request)
         return gm.success_response(
-            {"mode": mode, "host_update_status": supported_installation() is not None}
+            {
+                "mode": mode,
+                "host_update_status": supported_installation() is not None,
+                "analytics": _browser_analytics(),
+            }
         )
+
+
+def _browser_analytics() -> dict:
+    """Product analytics settings for a self-hosted browser; off on any fault,
+    so the browser never sends on a guess."""
+    try:
+        from analytics.self_hosted import browser_analytics_settings
+
+        return browser_analytics_settings()
+    except Exception:  # noqa: BLE001 - deployment-info must always answer
+        logger.debug("browser_analytics_settings_failed", exc_info=True)
+        return {"enabled": False, "key": "", "host": ""}

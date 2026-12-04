@@ -3970,9 +3970,16 @@ export const DeploymentInfoResultApiMode = {
   cloud: "cloud",
 } as const;
 
+export interface DeploymentInfoAnalyticsApi {
+  enabled: boolean;
+  key: string;
+  host: string;
+}
+
 export interface DeploymentInfoResultApi {
   mode: DeploymentInfoResultApiMode;
   host_update_status: boolean;
+  analytics: DeploymentInfoAnalyticsApi;
 }
 
 export interface DeploymentInfoResponseApi {

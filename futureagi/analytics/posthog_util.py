@@ -1,7 +1,11 @@
-import os
-
 import structlog
 from posthog import Posthog
+
+from analytics.self_hosted import (
+    resolve_posthog_settings,
+    scrub_properties,
+    self_hosted_properties,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -9,12 +13,16 @@ _token_warning_logged = False
 
 
 class PostHogTracker:
-    """Server-side PostHog events. Off, with no network call, unless
-    POSTHOG_API_KEY is set — self-hosted installs leave it empty."""
+    """Server-side PostHog events. Off, with no network call, when there is
+    no key to send with: on the hosted service, unless POSTHOG_API_KEY is
+    set; on a self-hosted install, when FUTURE_AGI_TELEMETRY_DISABLED is set
+    or no project key is configured (analytics/self_hosted.py)."""
 
     def __init__(self):
-        self.api_key = (os.getenv("POSTHOG_API_KEY") or "").strip() or None
-        self.host = os.getenv("POSTHOG_HOST") or "https://us.i.posthog.com"
+        settings = resolve_posthog_settings()
+        self.api_key = settings.api_key
+        self.host = settings.host
+        self.self_hosted = settings.self_hosted
         self.client = None
         self._init_client()
 
@@ -22,8 +30,7 @@ class PostHogTracker:
         global _token_warning_logged
         if not self.api_key:
             if not _token_warning_logged:
-                # Running without PostHog is the normal self-hosted setup.
-                logger.debug("posthog_disabled", reason="POSTHOG_API_KEY not set")
+                logger.debug("posthog_disabled", reason="no PostHog project key")
                 _token_warning_logged = True
             return
         self.client = Posthog(self.api_key, host=self.host)
@@ -99,10 +106,16 @@ class PostHogTracker:
             return
         try:
             extra = {} if timestamp is None else {"timestamp": timestamp}
+            properties = properties or {}
+            if self.self_hosted:
+                properties = {
+                    **scrub_properties(properties),
+                    **self_hosted_properties(),
+                }
             self.client.capture(
                 event_name,
                 distinct_id=str(user_id),
-                properties=properties or {},
+                properties=properties,
                 groups=groups or {},
                 **extra,
             )

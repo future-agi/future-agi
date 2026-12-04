@@ -78,7 +78,8 @@ const RecoveryCodesDialog = ({ open, onClose, codes }) => {
           Save your recovery codes
         </Typography>
       </DialogTitle>
-      <DialogContent>
+      {/* ph-no-capture: session replay never records recovery codes. */}
+      <DialogContent className="ph-no-capture">
         <Box
           sx={{
             display: "flex",

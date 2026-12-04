@@ -168,7 +168,9 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
             </Box>
           </ShowComponent>
           <ShowComponent condition={isSecretKey}>
+            {/* ph-no-capture: session replay never records the new keys. */}
             <Box
+              className="ph-no-capture"
               sx={{
                 marginTop: 2,
                 display: "flex",
