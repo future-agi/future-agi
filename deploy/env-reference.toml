@@ -1998,6 +1998,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "`true` lets Falcon AI MCP connectors, and the OAuth endpoints their servers advertise, use addresses on private networks (RFC 1918 addresses, Docker service names, single-label and `.internal` host names), for an install whose MCP servers run beside it. Loopback and link-local addresses stay refused. Anyone who can add a connector can then reach every service on that network, so turn it on only when they are all trusted."
 
     [[part.section.row]]
+    keys = ["INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS"]
+    default = "`false`"
+    setups = ["S", "D"]
+    text = "`true` lets integration connections (a self-hosted Langfuse or PostHog) use host URLs on private networks (RFC 1918 addresses, Docker service names, single-label and `.internal` host names), for an install whose Langfuse or PostHog runs beside it. Loopback, link-local and cloud metadata addresses stay refused. Anyone who can add an integration can then reach every service on that network, so turn it on only when they are all trusted."
+
+    [[part.section.row]]
     keys = ["AGENTCC_HTTP_ENABLED"]
     default = "`true`; Helm: `agentccGateway.tls.httpEnabled`"
     setups = ["D", "H"]
