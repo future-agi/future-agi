@@ -95,7 +95,9 @@ class PlanListQuerySerializer(StrictInputSerializer):
     limit = serializers.IntegerField(
         required=False, min_value=1, max_value=100, default=20
     )
-    offset = serializers.IntegerField(required=False, min_value=0, default=0)
+    offset = serializers.IntegerField(
+        required=False, min_value=0, max_value=1_000_000, default=0
+    )
 
 
 class PlanSummaryCountsSerializer(serializers.Serializer):

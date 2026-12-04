@@ -916,8 +916,17 @@ def apply_plan(
         )
 
     # Re-check staleness while holding the workspace apply lock.
-    plan.status = PlanStatus.PENDING
-    stale_items = compute_staleness(plan)
+    # Release the lock back to PENDING on any error so a transient failure cannot wedge the workspace.
+    try:
+        plan.status = PlanStatus.PENDING
+        stale_items = compute_staleness(plan)
+    except Exception:
+        ConfigPlan.no_workspace_objects.filter(id=plan.id).update(
+            status=PlanStatus.PENDING,
+            apply_started_at=None,
+        )
+        raise
+
     if stale_items:
         ConfigPlan.no_workspace_objects.filter(id=plan.id).update(
             status=PlanStatus.PENDING,
@@ -946,10 +955,11 @@ def apply_plan(
         try:
             with transaction.atomic():
                 item_result = _apply_single_change(plan=plan, ctx=ctx, change=change)
-                results.append(item_result)
+                next_results = [*results, item_result]
                 ConfigPlan.no_workspace_objects.filter(id=plan.id).update(
-                    results=results
+                    results=next_results
                 )
+            results = next_results
         except ApplyItemError as exc:
             failed_index = idx
             results.append(

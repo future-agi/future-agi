@@ -301,6 +301,7 @@ def create_prompt_version(
     set_default=False,
     metadata=None,
     variable_values=None,
+    workspace=None,
 ):
     """Create a new version of a prompt template.
 
@@ -311,11 +312,19 @@ def create_prompt_version(
     from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 
     try:
-        template = PromptTemplate.no_workspace_objects.get(
-            id=template_id,
-            organization=organization,
-            deleted=False,
-        )
+        if workspace is not None:
+            template = PromptTemplate.no_workspace_objects.get(
+                workspace_scope_q(PromptTemplate, workspace),
+                id=template_id,
+                organization=organization,
+                deleted=False,
+            )
+        else:
+            template = PromptTemplate.objects.get(
+                id=template_id,
+                organization=organization,
+                deleted=False,
+            )
     except PromptTemplate.DoesNotExist:
         return ServiceError(f"Prompt template {template_id} not found.", "NOT_FOUND")
 
@@ -355,7 +364,12 @@ def create_prompt_version(
     version = PromptVersion.objects.create(**create_version_kwargs)
 
     if set_default:
-        PromptVersion.objects.filter(
+        version_mgr = (
+            PromptVersion.no_workspace_objects
+            if workspace is not None
+            else PromptVersion.objects
+        )
+        version_mgr.filter(
             original_template=template,
             deleted=False,
         ).exclude(id=version.id).update(is_default=False)

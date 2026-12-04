@@ -61970,6 +61970,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             schema: {
               type: "integer",
               minimum: 0,
+              maximum: 1000000,
               default: 0,
             },
           },

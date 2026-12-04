@@ -112633,6 +112633,7 @@
                         "required": false,
                         "type": "integer",
                         "default": 0,
+                        "maximum": 1000000,
                         "minimum": 0
                     }
                 ],

@@ -14,6 +14,7 @@ from tfc.utils.api_errors import ApiErrorCode
 from workspace_config.adapters import ADAPTERS, get_adapter
 from workspace_config.adapters.base import canonical_hash
 from workspace_config.models import ConfigPlan, ManagedSetting, format_plan_ref
+from workspace_config.permissions import can_read_workspace_settings
 from workspace_config.types import (
     ABSENT_HASH,
     STALE_APPLYING_TIMEOUT,
@@ -76,6 +77,7 @@ def resolve_plan_ref(
     ref: str,
     *,
     allow_org_mismatch_check: bool = False,
+    user: Any = None,
 ) -> ConfigPlan:
     """Resolve a plan by full UUID or ``plan-xxxxxxxx`` short ref.
 
@@ -121,7 +123,7 @@ def resolve_plan_ref(
                 id_q,
                 organization_id=workspace.organization_id,
                 deleted=False,
-            ).select_related("workspace")[:2]
+            ).select_related("workspace", "workspace__organization")[:2]
         )
         if len(org_matches) > 1:
             raise WorkspaceConfigError(
@@ -131,14 +133,15 @@ def resolve_plan_ref(
             )
         if len(org_matches) == 1:
             target = org_matches[0]
-            raise WorkspaceConfigError(
-                code=ApiErrorCode.WORKSPACE_MISMATCH,
-                message=(
-                    f"Plan {target.ref} targets workspace '{target.workspace.name}', "
-                    f"not '{workspace.name}'."
-                ),
-                status_code=status.HTTP_409_CONFLICT,
-            )
+            if user is None or can_read_workspace_settings(user, target.workspace):
+                raise WorkspaceConfigError(
+                    code=ApiErrorCode.WORKSPACE_MISMATCH,
+                    message=(
+                        f"Plan {target.ref} targets workspace '{target.workspace.name}', "
+                        f"not '{workspace.name}'."
+                    ),
+                    status_code=status.HTTP_409_CONFLICT,
+                )
 
     raise WorkspaceConfigError(
         code=ApiErrorCode.NOT_FOUND,

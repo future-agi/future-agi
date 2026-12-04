@@ -149,28 +149,29 @@ def _canonicalize_snapshot(
     return canonical
 
 
+def _pick_default_version(versions: list[PromptVersion]) -> PromptVersion | None:
+    """Pick the active default PromptVersion from versions ordered newest-first."""
+    for version in versions:
+        if version.is_default and not version.is_draft:
+            return version
+    for version in versions:
+        if version.is_default:
+            return version
+    for version in versions:
+        if not version.is_draft:
+            return version
+    return versions[0] if versions else None
+
+
 def _select_default_version(template: PromptTemplate) -> PromptVersion | None:
     """Pick the active default PromptVersion for ``template``."""
-    versions_qs = PromptVersion.no_workspace_objects.filter(
-        original_template=template,
-        deleted=False,
+    versions = list(
+        PromptVersion.no_workspace_objects.filter(
+            original_template=template,
+            deleted=False,
+        ).order_by("-created_at")
     )
-    # Prefer the committed (non-draft) default version.
-    version = (
-        versions_qs.filter(is_default=True, is_draft=False)
-        .order_by("-created_at")
-        .first()
-    )
-    if version is not None:
-        return version
-    # Fall back to a draft default (e.g. a newly created console prompt before commit).
-    version = versions_qs.filter(is_default=True).order_by("-created_at").first()
-    if version is not None:
-        return version
-    version = versions_qs.filter(is_draft=False).order_by("-created_at").first()
-    if version is not None:
-        return version
-    return versions_qs.order_by("-created_at").first()
+    return _pick_default_version(versions)
 
 
 def _diff_reasons(before_spec: dict[str, Any], after_spec: dict[str, Any]) -> list[str]:
@@ -336,6 +337,20 @@ class PromptsAdapter:
                 if tmpl.id not in seen_ids:
                     by_name.setdefault(tmpl.name, []).append(tmpl)
 
+        single_templates = [
+            templates[0] for templates in by_name.values() if len(templates) == 1
+        ]
+        versions_by_template: dict[UUID, list[PromptVersion]] = {}
+        if single_templates:
+            for ver in PromptVersion.no_workspace_objects.filter(
+                original_template_id__in=[t.id for t in single_templates],
+                deleted=False,
+            ).order_by("-created_at"):
+                if ver.original_template_id is not None:
+                    versions_by_template.setdefault(
+                        ver.original_template_id, []
+                    ).append(ver)
+
         result: dict[str, CurrentResource] = {}
         for name, templates in by_name.items():
             if len(templates) > 1:
@@ -349,7 +364,7 @@ class PromptsAdapter:
                 continue
 
             tmpl = templates[0]
-            version = _select_default_version(tmpl)
+            version = _pick_default_version(versions_by_template.get(tmpl.id, []))
             snapshot = version.prompt_config_snapshot if version is not None else {}
             canonical_spec = _canonicalize_snapshot(
                 description=tmpl.description or "",
@@ -467,6 +482,7 @@ class PromptsAdapter:
         result = create_prompt_version(
             template_id=current.object_id,
             organization=ctx.organization,
+            workspace=ctx.workspace,
             prompt_config=self._to_prompt_config(spec),
             commit_message=f"Applied {ctx.plan_ref}",
             set_default=True,
@@ -490,6 +506,7 @@ class PromptsAdapter:
         if current.object_id is None:
             raise ApplyItemError("not_found", "Prompt template no longer exists.")
         template = PromptTemplate.no_workspace_objects.filter(
+            workspace_scope_q(PromptTemplate, ctx.workspace),
             id=current.object_id,
             organization=ctx.organization,
             deleted=False,
@@ -507,6 +524,7 @@ class PromptsAdapter:
         before_spec: dict[str, Any] | None = None,
     ) -> None:
         template = PromptTemplate.no_workspace_objects.filter(
+            workspace_scope_q(PromptTemplate, ctx.workspace),
             id=object_id,
             organization=ctx.organization,
             deleted=False,
@@ -564,7 +582,8 @@ class PromptsAdapter:
             template.deleted = False
             template.deleted_at = None
             template.save(update_fields=["deleted", "deleted_at", "updated_at"])
-            PromptVersion.all_objects.filter(
+            version_qs: QuerySet[PromptVersion] = QuerySet(model=PromptVersion)
+            version_qs.filter(
                 original_template=template,
                 deleted=True,
                 deleted_at=removed_at,

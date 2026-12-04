@@ -229,6 +229,7 @@ class ConfigPlanApplyView(APIView):
                 request.workspace,
                 ref,
                 allow_org_mismatch_check=True,
+                user=request.user,
             )
             self.check_object_permissions(request, plan)
             applied_plan = apply_plan(

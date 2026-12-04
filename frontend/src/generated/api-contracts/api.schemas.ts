@@ -66093,6 +66093,7 @@ export type WorkspaceConfigPlansListParams = {
   limit?: number;
   /**
    * @minimum 0
+   * @maximum 1000000
    */
   offset?: number;
 };

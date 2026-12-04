@@ -147509,6 +147509,7 @@ export const workspaceConfigPlansListQueryLimitMax = 100;
 
 export const workspaceConfigPlansListQueryOffsetDefault = 0;
 export const workspaceConfigPlansListQueryOffsetMin = 0;
+export const workspaceConfigPlansListQueryOffsetMax = 1000000;
 
 export const WorkspaceConfigPlansListQueryParams = zod.object({
   applied: zod.boolean().optional(),
@@ -147523,6 +147524,7 @@ export const WorkspaceConfigPlansListQueryParams = zod.object({
   offset: zod
     .number()
     .min(workspaceConfigPlansListQueryOffsetMin)
+    .max(workspaceConfigPlansListQueryOffsetMax)
     .default(workspaceConfigPlansListQueryOffsetDefault),
 });
 
