@@ -591,6 +591,12 @@ class TestCommitStoredInTheDefaultWorkspace:
         } in checks
 
 
+SECONDARY_LIMIT = (
+    '{"message": "You have exceeded a secondary rate limit. Please wait a few'
+    ' minutes before you try again."}'
+)
+
+
 def _answer(status_code, headers=None, text=""):
     return SimpleNamespace(status_code=status_code, headers=headers or {}, text=text)
 
@@ -639,6 +645,14 @@ class TestGitHubRateLimit:
         assert not isinstance(raised.value, GitHubRateLimited)
         assert raised.value.code == "github_head_unreadable"
         assert raised.value.retryable is False
+
+    def test_a_secondary_limit_without_headers_waits_a_minute(self):
+        before = time.time()
+
+        with pytest.raises(GitHubRateLimited) as raised:
+            _head(_answer(403, text=SECONDARY_LIMIT))
+
+        assert before + 60 <= raised.value.reset_at <= time.time() + 60
 
     def test_a_readable_head_is_its_commit(self):
         assert _head(_answer(200, text=f"{'a' * 40}\n")) == "a" * 40
@@ -709,6 +723,21 @@ class TestGitHubRateLimit:
         assert refused.status_code == status.HTTP_429_TOO_MANY_REQUESTS
         assert refused.retryable is True
         assert 590 <= refused.details["retry_after"] <= 600
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            SECONDARY_LIMIT,
+            '{"message": "API rate limit exceeded for installation ID 42."}',
+        ],
+        ids=["secondary", "primary"],
+    )
+    def test_a_limit_without_headers_on_the_token_request_is_not_revoked(self, body):
+        refused = self._token_refused(_answer(403, text=body))
+
+        assert refused.code == "github_rate_limited"
+        assert refused.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+        assert refused.retryable is True
 
     def test_a_token_outage_stays_retryable(self):
         refused = self._head_of(

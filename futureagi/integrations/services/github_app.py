@@ -708,7 +708,11 @@ def branch_head(
 def _rate_limit_reset(response: requests.Response) -> float | None:
     headers = response.headers
     retry_after = headers.get("Retry-After")
-    limited = headers.get("X-RateLimit-Remaining") == "0" or retry_after is not None
+    limited = (
+        headers.get("X-RateLimit-Remaining") == "0"
+        or retry_after is not None
+        or "rate limit" in (response.text or "").lower()
+    )
     if not limited and response.status_code != 429:
         return None
     try:
