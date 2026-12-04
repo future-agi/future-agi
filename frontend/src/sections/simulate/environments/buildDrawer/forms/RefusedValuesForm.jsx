@@ -64,59 +64,65 @@ function ValuesForm({ rows, atBuild, busy, onSubmit }) {
         </Box>
       </Stack>
       <Stack spacing={1.25} sx={{ px: 1.5, py: 1.25 }}>
-        {rows.map((row) => (
-          <Box key={row.name} data-testid={`value-to-update-${row.name}`}>
-            <Stack
-              direction="row"
-              spacing={1}
-              alignItems="baseline"
-              sx={{ mb: 0.5 }}
-            >
-              <Typography
-                component="label"
-                htmlFor={`value-to-update-${row.name}`}
-                sx={{
-                  ...T12,
-                  fontWeight: 600,
-                  fontFamily: MONO,
-                  overflowWrap: "anywhere",
-                }}
+        <Stack
+          spacing={1.25}
+          data-testid="values-to-update-rows"
+          sx={{ maxHeight: 280, overflowY: "auto" }}
+        >
+          {rows.map((row) => (
+            <Box key={row.name} data-testid={`value-to-update-${row.name}`}>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="baseline"
+                sx={{ mb: 0.5 }}
               >
-                {row.name}
-              </Typography>
-              <Typography sx={{ ...T12, color: "error.main", flexShrink: 0 }}>
-                {REASON_TEXT[row.reason]}
-              </Typography>
-            </Stack>
-            {row.kind === VALUE_KIND.FILE ? (
-              <CredentialFileInput
-                row={row}
-                file={files[row.name]}
-                onFile={(file) =>
-                  setFiles((current) => ({ ...current, [row.name]: file }))
-                }
-              />
-            ) : (
-              <TextField
-                id={`value-to-update-${row.name}`}
-                fullWidth
-                size="small"
-                type="password"
-                autoComplete="new-password"
-                placeholder={`New value for ${row.name}`}
-                value={values[row.name] || ""}
-                onChange={(e) =>
-                  setValues((current) => ({
-                    ...current,
-                    [row.name]: e.target.value,
-                  }))
-                }
-                inputProps={{ spellCheck: false }}
-                sx={INPUT_SX}
-              />
-            )}
-          </Box>
-        ))}
+                <Typography
+                  component="label"
+                  htmlFor={`value-to-update-${row.name}`}
+                  sx={{
+                    ...T12,
+                    fontWeight: 600,
+                    fontFamily: MONO,
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  {row.name}
+                </Typography>
+                <Typography sx={{ ...T12, color: "error.main", flexShrink: 0 }}>
+                  {REASON_TEXT[row.reason]}
+                </Typography>
+              </Stack>
+              {row.kind === VALUE_KIND.FILE ? (
+                <CredentialFileInput
+                  row={row}
+                  file={files[row.name]}
+                  onFile={(file) =>
+                    setFiles((current) => ({ ...current, [row.name]: file }))
+                  }
+                />
+              ) : (
+                <TextField
+                  id={`value-to-update-${row.name}`}
+                  fullWidth
+                  size="small"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder={`New value for ${row.name}`}
+                  value={values[row.name] || ""}
+                  onChange={(e) =>
+                    setValues((current) => ({
+                      ...current,
+                      [row.name]: e.target.value,
+                    }))
+                  }
+                  inputProps={{ spellCheck: false }}
+                  sx={INPUT_SX}
+                />
+              )}
+            </Box>
+          ))}
+        </Stack>
         <Stack direction="row" justifyContent="flex-end">
           <Button
             type="submit"

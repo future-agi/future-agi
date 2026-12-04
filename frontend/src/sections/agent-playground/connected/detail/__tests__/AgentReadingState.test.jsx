@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, fireEvent, render, screen } from "src/utils/test-utils";
+import { act, fireEvent, render, screen, within } from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { agentDetailQueryKey } from "src/api/agents/agentDetail";
 import AgentReadingState from "../AgentReadingState";
@@ -171,6 +171,36 @@ describe("AgentReadingState", () => {
       "password",
     );
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    const rows = within(screen.getByTestId("agent-keys-rows"));
+    expect(rows.getAllByText("Missing")).toHaveLength(2);
+    expect(rows.queryByRole("button", { name: "Save credentials" })).toBeNull();
+  });
+
+  it("asks an editor for new values for the keys the provider rejected", () => {
+    state.list = listOf({
+      ...version("failed"),
+      check_failure: {
+        code: "credentials_rejected",
+        message: "Rejected by the provider: ANTHROPIC_API_KEY",
+        retryable: false,
+        invalid: ["ANTHROPIC_API_KEY"],
+      },
+    });
+    show(new QueryClient());
+
+    const form = within(screen.getByTestId("agent-credentials-form"));
+    expect(form.getByText("Rejected by the provider")).toBeVisible();
+    expect(
+      form.getByText("The provider rejected the agent's keys"),
+    ).toBeVisible();
+    fireEvent.change(form.getByLabelText("ANTHROPIC_API_KEY"), {
+      target: { value: "sk-new" },
+    });
+    fireEvent.click(form.getByRole("button", { name: "Save credentials" }));
+    expect(changeMutate).toHaveBeenCalledWith(
+      { kind: "credentials", secret_values: { ANTHROPIC_API_KEY: "sk-new" } },
+      expect.any(Object),
+    );
   });
 
   it("saves the missing credentials as a credentials change", () => {
@@ -219,7 +249,7 @@ describe("AgentReadingState", () => {
     show(new QueryClient());
     const save = screen.getByRole("button", { name: "Save credentials" });
 
-    expect(document.getElementById(`agent-credential-${FILE}`)).toBeNull();
+    expect(screen.queryByLabelText(FILE)).toBeNull();
     fireEvent.change(screen.getByLabelText("SEARCH_TOKEN"), {
       target: { value: "tok-2" },
     });

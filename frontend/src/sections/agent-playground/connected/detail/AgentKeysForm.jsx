@@ -30,6 +30,8 @@ export default function AgentKeysForm({
   disabled,
   savesOn,
   missingOptional = false,
+  saveLabel = "Save to the agent and continue",
+  onSaved,
 }) {
   const [values, setValues] = useState({});
   const [files, setFiles] = useState({});
@@ -52,7 +54,7 @@ export default function AgentKeysForm({
   useEffect(() => {
     if (version?.check !== "passed" || told.current === version.id) return;
     told.current = version.id;
-    onReady(version);
+    onReady?.(version);
   }, [version, onReady]);
 
   const draft = { set: values };
@@ -98,6 +100,7 @@ export default function AgentKeysForm({
       onSuccess: (data) => {
         const id = data?.version?.id ?? data?.result?.version?.id;
         if (id) setVersionId(id);
+        onSaved?.(data);
       },
       onError: (e) => {
         const held = rejectedOnSave(e, { set: sent });
@@ -299,7 +302,7 @@ export default function AgentKeysForm({
             variant="outlined"
             disabled={!complete || busy}
           >
-            {change.isPending ? "Saving…" : "Save to the agent and continue"}
+            {change.isPending ? "Saving…" : saveLabel}
           </Button>
         </Stack>
       </Stack>
@@ -316,8 +319,10 @@ AgentKeysForm.propTypes = {
       kind: PropTypes.oneOf(Object.values(VALUE_KIND)).isRequired,
     }),
   ).isRequired,
-  onReady: PropTypes.func.isRequired,
+  onReady: PropTypes.func,
   disabled: PropTypes.bool,
   savesOn: PropTypes.string,
   missingOptional: PropTypes.bool,
+  saveLabel: PropTypes.string,
+  onSaved: PropTypes.func,
 };
