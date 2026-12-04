@@ -24,7 +24,9 @@ const PANEL_WIDTH = "min(640px, calc(100vw - 40px))";
 export default function RunPlanDrawer({
   open,
   request,
+  title,
   subtitle,
+  banner = null,
   footer,
   busy = false,
   locked = false,
@@ -212,7 +214,7 @@ export default function RunPlanDrawer({
               component="h2"
               sx={{ typography: "m2", fontWeight: "fontWeightSemiBold" }}
             >
-              {COPY.title}
+              {title || COPY.title}
             </Typography>
             {subtitle && (
               <Typography sx={{ typography: "s3", color: "text.secondary" }}>
@@ -241,6 +243,7 @@ export default function RunPlanDrawer({
         >
           {children(close)}
         </Stack>
+        {banner && <Box sx={{ px: 2, pb: 1.5 }}>{banner}</Box>}
         <Stack
           direction="row"
           spacing={1}
@@ -263,7 +266,9 @@ RunPlanDrawer.propTypes = {
   open: PropTypes.bool,
   // Changes each time the plan is asked for.
   request: PropTypes.number,
+  title: PropTypes.string,
   subtitle: PropTypes.string,
+  banner: PropTypes.node,
   // (close) -> the buttons, and the body; close slides it shut first.
   footer: PropTypes.func.isRequired,
   // Work goes on while it is collapsed, e.g. a fix.

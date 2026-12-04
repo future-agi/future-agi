@@ -1,0 +1,456 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { LIVE_VIEW_FIXTURES } from "src/api/simulate-environments/__mocks__/liveView";
+import {
+  READINESS_LINE_STATUS,
+  RUN_SUBMIT_OUTCOME,
+} from "../run/liveRunPlan.constants";
+
+let keySeq = 0;
+let liveViewAllowed = true;
+
+vi.mock("src/generated/api-contracts/api.zod", () => ({
+  simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax: 50,
+  simulateApiHarnessEnvironmentsVersionsCreateAgentVersionBodyPromptMax: 10000,
+}));
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("src/api/harness/harness", async (orig) => ({
+  ...(await orig()),
+  getHarnessJob: vi.fn(),
+  harnessIdempotencyKey: vi.fn(() => {
+    keySeq += 1;
+    return `key-${keySeq}`;
+  }),
+}));
+vi.mock("src/utils/axios", () => ({
+  default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+}));
+vi.mock("src/api/simulate-environments/prebuilt", () => ({
+  usePrebuiltEnvironments: () => ({ data: [], isPending: false }),
+}));
+vi.mock("src/hooks/useCapabilities", async (orig) => {
+  const actual = await orig();
+  return {
+    ...actual,
+    useCapabilities: () => ({
+      data: {
+        run_limits: { max_executions_per_run: 1000 },
+        features: {
+          [actual.CAPABILITY.SIMULATE_LIVE_VIEW]: {
+            allowed: liveViewAllowed,
+          },
+        },
+      },
+    }),
+    useFeatureAllowed: (featureId) => ({
+      allowed:
+        featureId === actual.CAPABILITY.SIMULATE_LIVE_VIEW
+          ? liveViewAllowed
+          : false,
+      reasonCode: null,
+      isLoading: false,
+      isError: false,
+    }),
+  };
+});
+vi.mock("../../hooks/useSimulationAccess", () => ({
+  default: () => ({ canEdit: true, canRun: true }),
+}));
+vi.mock("../WorkspacePanels", () => ({
+  default: () => <div data-testid="workspace-panels-stub" />,
+}));
+vi.mock("../../buildEnvironment/console/BuilderConsole", () => ({
+  default: () => null,
+}));
+vi.mock("../../buildEnvironment/building/BuildingStage", () => ({
+  default: () => null,
+}));
+vi.mock("src/pages/dashboard/harness/DesignProgress", () => ({
+  default: () => null,
+}));
+vi.mock("../adaptation/ReviewTheDesign", () => ({ default: () => null }));
+vi.mock("../customize/CustomizeTheCopy", () => ({ default: () => null }));
+vi.mock("../designReview/DesignReviewStage", () => ({ default: () => null }));
+vi.mock("../designReview/ReviewSources", () => ({ default: () => null }));
+vi.mock("../designReview/BuildStrip", () => ({ default: () => null }));
+vi.mock("../BuildStoppedStrip", () => ({ default: () => null }));
+vi.mock("../runs/detail/RunDetail", () => ({
+  default: () => <div data-testid="run-detail-page">Run detail view</div>,
+}));
+
+const { getHarnessJob } = await import("src/api/harness/harness");
+const { enqueueSnackbar } = await import("notistack");
+const { default: axios } = await import("src/utils/axios");
+const { default: EnvironmentWorkspace } = await import(
+  "../EnvironmentWorkspace"
+);
+const { default: WorkspaceExecutionDetail } = await import(
+  "../runs/WorkspaceExecutionDetail"
+);
+const { resetEnvironmentsStore } = await import(
+  "../../store/useEnvironmentsStore"
+);
+
+const NOW = "2026-12-04T10:00:00Z";
+const CONNECTED_JOB = {
+  job: {
+    job_id: "job-live",
+    metadata: { name: "Customer Support Line" },
+    scenario_count: 2,
+    agent: { connector: "vapi" },
+  },
+  versioning: { enabled: true },
+  status: { stage: "completed", created_at: NOW },
+  credentials: { detected_connectors: ["vapi"] },
+  platform: { run_test_id: "rt1", test_execution_id: "ex1" },
+  stage_outputs: [],
+  scenarios: [
+    { scenario_key: "s1", name: "Refund request", instruction: "Ask refund" },
+    { scenario_key: "s2", name: "Cancel plan", instruction: "Cancel plan" },
+  ],
+};
+
+const NO_AGENT_JOB = {
+  job: {
+    job_id: "job-no-agent",
+    metadata: { name: "Unconnected Workspace" },
+    scenario_count: 2,
+    agent: null,
+  },
+  versioning: { enabled: true },
+  status: { stage: "completed", created_at: NOW },
+  credentials: { detected_connectors: [] },
+  platform: { run_test_id: "rt1", test_execution_id: "ex1" },
+  stage_outputs: [],
+  scenarios: [],
+};
+
+function LocationProbe() {
+  const location = useLocation();
+  return (
+    <div data-testid="location">{`${location.pathname}${location.search}`}</div>
+  );
+}
+
+const renderWorkspace = (
+  entry = "/dashboard/simulate/environments/job-live",
+) => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, retryDelay: 0 } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[entry]}>
+        <LocationProbe />
+        <Routes>
+          <Route
+            path="/dashboard/simulate/environments/:envId"
+            element={<EnvironmentWorkspace />}
+          >
+            <Route
+              path="runs/:testId/:executionId"
+              element={<WorkspaceExecutionDetail />}
+            />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+};
+
+describe("EnvironmentWorkspace LV-F12 submit outcomes & no-agent run URL", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn();
+    resetEnvironmentsStore();
+    keySeq = 0;
+    liveViewAllowed = true;
+    enqueueSnackbar.mockReset();
+    getHarnessJob.mockReset();
+    axios.get.mockReset();
+    axios.post.mockReset();
+    axios.patch.mockReset();
+
+    axios.get.mockImplementation((url) => {
+      if (url.endsWith("/harness-environments/job-live/")) {
+        return Promise.resolve({
+          data: {
+            id: "job-live",
+            overview: {
+              id: "job-live",
+              name: "Customer Support Line",
+              status: "ready",
+              stage: "completed",
+              scenario_count: 2,
+              agent: { id: "agent-1", name: "Support Agent" },
+              run: { run_test_id: "rt1", test_execution_id: "ex1" },
+            },
+            settings: { agent: { connector: "vapi" } },
+            contract: null,
+          },
+        });
+      }
+      if (url.endsWith("/harness-environments/job-no-agent/")) {
+        return Promise.resolve({
+          data: {
+            id: "job-no-agent",
+            overview: {
+              id: "job-no-agent",
+              name: "Unconnected Workspace",
+              scenario_count: 2,
+              agent: null,
+            },
+            settings: { agent: null },
+            contract: null,
+          },
+        });
+      }
+      if (url.endsWith("/versions/")) {
+        return Promise.resolve({
+          data: {
+            agent: [
+              {
+                id: "a1",
+                label: "v4",
+                status: "active",
+                is_default: true,
+                pickable: true,
+              },
+            ],
+            environment: [
+              { id: "e1", label: "v2", status: "active", is_default: true },
+            ],
+            suite: [
+              { id: "s1", label: "v7", status: "active", is_default: true },
+            ],
+          },
+        });
+      }
+      if (url.endsWith("/members/")) {
+        return Promise.resolve({
+          data: [{ scenario_key: "s1" }, { scenario_key: "s2" }],
+        });
+      }
+      if (url.endsWith("/run-plan/")) {
+        return Promise.resolve({
+          data: {
+            warnings: [],
+            blocked_tools: [],
+            runnable: true,
+            held_back: 0,
+            conversations: 2,
+            readiness_lines: [
+              {
+                check: "cancel",
+                status: READINESS_LINE_STATUS.UNTESTED,
+                detail: "No run of this agent stopped yet.",
+              },
+            ],
+            blockers: [],
+          },
+        });
+      }
+      if (url.endsWith("/capabilities/")) {
+        return Promise.resolve({ data: {} });
+      }
+      return Promise.resolve({ data: { results: [], count: 0 } });
+    });
+  });
+
+  it("handles 503 run_not_created inline with Try again and retries cleanly (T12)", async () => {
+    getHarnessJob.mockResolvedValue(CONNECTED_JOB);
+    axios.post
+      .mockRejectedValueOnce({
+        statusCode: 503,
+        ...LIVE_VIEW_FIXTURES.runNotCreated503,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          run_test_id: "rt1",
+          test_execution_id: "ex-recovered",
+          versions: { agent: null, environment: null, suite: null },
+          warnings: [],
+        },
+      });
+
+    const user = userEvent.setup();
+    renderWorkspace();
+
+    const runSimBtn = await screen.findByRole("button", {
+      name: /Run simulation/,
+    });
+    await waitFor(() => expect(runSimBtn).toBeEnabled(), { timeout: 5000 });
+    await user.click(runSimBtn);
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
+
+    const runScenariosBtn = await screen.findByRole("button", {
+      name: "Run 2 scenarios",
+    });
+    await waitFor(() => expect(runScenariosBtn).toBeEnabled(), {
+      timeout: 5000,
+    });
+    await user.click(runScenariosBtn);
+
+    const banner = await screen.findByTestId("run-submit-not-created");
+    expect(banner).toHaveTextContent(/No run created/);
+    expect(banner).toHaveTextContent(/Nothing was charged\./);
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+
+    const tryAgainBtn = screen.getByRole("button", { name: "Try again" });
+    await user.click(tryAgainBtn);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(
+        "/dashboard/simulate/environments/job-live/runs/rt1/ex-recovered",
+      ),
+    );
+    expect(axios.post).toHaveBeenCalledTimes(2);
+    expect(axios.post.mock.calls[1][2].headers["Idempotency-Key"]).toBe(
+      "key-1",
+    );
+  });
+
+  it("handles 202 run_submit_unconfirmed with disabled Run and Find submitted run lookup (T13)", async () => {
+    getHarnessJob.mockResolvedValue(CONNECTED_JOB);
+    axios.post.mockResolvedValueOnce({
+      data: {
+        code: RUN_SUBMIT_OUTCOME.RUN_SUBMIT_UNCONFIRMED,
+        idempotency_key: "key-1",
+      },
+    });
+
+    const baseGet = axios.get.getMockImplementation();
+    let lookupCalls = 0;
+    axios.get.mockImplementation((url, config) => {
+      if (url.endsWith("/runs/by-idempotency-key/")) {
+        lookupCalls += 1;
+        if (lookupCalls === 1) {
+          return Promise.reject({ statusCode: 404, detail: "Not found" });
+        }
+        return Promise.resolve({
+          data: {
+            run_test_id: "rt1",
+            test_execution_id: "ex-found",
+            status: "running",
+          },
+        });
+      }
+      return baseGet(url, config);
+    });
+
+    const user = userEvent.setup();
+    renderWorkspace();
+
+    const runSimBtn = await screen.findByRole("button", {
+      name: /Run simulation/,
+    });
+    await waitFor(() => expect(runSimBtn).toBeEnabled(), { timeout: 5000 });
+    await user.click(runSimBtn);
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
+
+    const runScenariosBtn = await screen.findByRole("button", {
+      name: "Run 2 scenarios",
+    });
+    await waitFor(() => expect(runScenariosBtn).toBeEnabled(), {
+      timeout: 5000,
+    });
+    await user.click(runScenariosBtn);
+
+    const banner = await screen.findByTestId("run-submit-unconfirmed");
+    expect(banner).toHaveTextContent("Couldn't confirm the run started");
+    expect(
+      screen.getByRole("button", { name: "Run 2 scenarios" }),
+    ).toBeDisabled();
+
+    const findBtn = within(banner).getByRole("button", {
+      name: "Find submitted run",
+    });
+    await user.click(findBtn);
+
+    expect(
+      await within(banner).findByText(
+        "No run found for that submission yet. Check Runs or try again.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Run 2 scenarios" }),
+    ).toBeDisabled();
+
+    // Closing the drawer without resolving keeps Run disabled and shows the workspace lookup banner.
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull(),
+    );
+    const workspaceBanner = await screen.findByTestId("run-submit-unconfirmed");
+    expect(
+      screen.getByRole("button", { name: /Run simulation/ }),
+    ).toBeDisabled();
+
+    await user.click(
+      within(workspaceBanner).getByRole("button", {
+        name: "Find submitted run",
+      }),
+    );
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(
+        "/simulate/api/harness-environments/job-live/runs/by-idempotency-key/",
+        { params: { key: "key-1" } },
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(
+        "/dashboard/simulate/environments/job-live/runs/rt1/ex-found",
+      ),
+    );
+  });
+
+  it("renders no-agent state with Overview link when opening a run URL without a connected agent (F25)", async () => {
+    getHarnessJob.mockResolvedValue(NO_AGENT_JOB);
+    renderWorkspace(
+      "/dashboard/simulate/environments/job-no-agent/runs/rt1/ex1",
+    );
+
+    const noAgent = await screen.findByTestId("run-no-agent-state");
+    expect(noAgent).toHaveTextContent(
+      "Not ready to run · Connect an agent on Overview",
+    );
+    expect(screen.queryByTestId("run-detail-page")).toBeNull();
+
+    const overviewLink = within(noAgent).getByRole("link", {
+      name: "Open Overview",
+    });
+    expect(overviewLink).toHaveAttribute(
+      "href",
+      "/dashboard/simulate/environments/job-no-agent?tab=overview",
+    );
+  });
+
+  it("renders RunDetail normally on a run URL when an agent is connected or flag is off", async () => {
+    getHarnessJob.mockResolvedValue(CONNECTED_JOB);
+    renderWorkspace("/dashboard/simulate/environments/job-live/runs/rt1/ex1");
+    expect(await screen.findByTestId("run-detail-page")).toBeVisible();
+    expect(screen.queryByTestId("run-no-agent-state")).toBeNull();
+  });
+
+  it("preserves flag-off run URL behavior when simulate.liveView is disabled", async () => {
+    liveViewAllowed = false;
+    getHarnessJob.mockResolvedValue(NO_AGENT_JOB);
+    renderWorkspace(
+      "/dashboard/simulate/environments/job-no-agent/runs/rt1/ex1",
+    );
+    expect(await screen.findByTestId("run-detail-page")).toBeVisible();
+    expect(screen.queryByTestId("run-no-agent-state")).toBeNull();
+  });
+});

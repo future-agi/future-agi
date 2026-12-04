@@ -27,7 +27,11 @@ import { useBuildProgress } from "src/api/simulate-environments/buildProgress";
 import { toScenarioRow } from "src/api/simulate-environments/harnessDetail";
 import { useWorkspaceChat } from "src/api/simulate-environments/workspaceChat";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
-import { runHarnessEnvironment } from "src/api/simulate-environments/harnessEnvironments";
+import {
+  getRunByIdempotencyKey,
+  runHarnessEnvironment,
+} from "src/api/simulate-environments/harnessEnvironments";
+import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import {
   refreshAfterRunStart,
   runSimulationTarget,
@@ -74,7 +78,18 @@ import TemplateLockBanner from "./TemplateLockBanner";
 import WorkspacePanels from "./WorkspacePanels";
 import RunDialog from "./run/RunDialog";
 import useFixInChat from "./run/readiness/useFixInChat";
-import { inlineRunError } from "./run/runErrors";
+import {
+  inlineRunError,
+  isRunNotCreatedError,
+  isRunSubmitUnconfirmed,
+} from "./run/runErrors";
+import { RUN_SUBMIT_OUTCOME } from "./run/liveRunPlan.constants";
+import {
+  hasConnectedAgent,
+  isAgentConnectionPending,
+} from "./run/hasConnectedAgent";
+import NoAgentRunState from "./run/NoAgentRunState";
+import RunSubmitOutcomeBanner from "./run/RunSubmitOutcomeBanner";
 import useWorkspaceTab, {
   AGENT_VERSIONS_PARAM,
 } from "./helpers/useWorkspaceTab";
@@ -225,7 +240,11 @@ export default function EnvironmentWorkspace() {
   const queryClient = useQueryClient();
   const pendingSubmission = useRef(null);
   // { ids, trials, initialPicks, seed, request, collapsed } of the run awaiting version picks.
+  const { allowed: liveViewEnabled } = useFeatureAllowed(
+    CAPABILITY.SIMULATE_LIVE_VIEW,
+  );
   const [runDialog, setRunDialog] = useState(null);
+  const [unconfirmedSubmission, setUnconfirmedSubmission] = useState(null);
   const runRequests = useRef(0);
   // Where runs go through the run plan.
   const planned = source === "harness" && Boolean(env?.versioning?.enabled);
@@ -274,7 +293,18 @@ export default function EnvironmentWorkspace() {
       );
     },
     onSuccess: (run) => {
+      if (liveViewEnabled && isRunSubmitUnconfirmed(run)) {
+        const idempotencyKey =
+          run.idempotency_key || pendingSubmission.current?.key || null;
+        findSubmittedRunMutation.reset();
+        setUnconfirmedSubmission({
+          code: RUN_SUBMIT_OUTCOME.RUN_SUBMIT_UNCONFIRMED,
+          idempotencyKey,
+        });
+        return;
+      }
       pendingSubmission.current = null;
+      setUnconfirmedSubmission(null);
       setRunDialog(null);
       refreshAfterRunStart(queryClient, env.id, run.run_test_id);
       navigate(
@@ -300,9 +330,33 @@ export default function EnvironmentWorkspace() {
         refreshReadiness(queryClient, env.id);
       }
       // The open run dialog explains its own refusals.
-      if (picks !== undefined && inlineRunError(error)) return;
+      if (
+        picks !== undefined &&
+        (inlineRunError(error) ||
+          (liveViewEnabled && isRunNotCreatedError(error)))
+      ) {
+        return;
+      }
       handleCreditError(error);
       enqueueSnackbar(errorMessage(error), { variant: "error" });
+    },
+  });
+  const findSubmittedRunMutation = useMutation({
+    meta: { errorHandled: true },
+    mutationFn: (idempotencyKey) =>
+      getRunByIdempotencyKey(env.id, idempotencyKey),
+    onSuccess: (found) => {
+      pendingSubmission.current = null;
+      setUnconfirmedSubmission(null);
+      setRunDialog(null);
+      refreshAfterRunStart(queryClient, env.id, found.run_test_id);
+      navigate(
+        paths.dashboard.simulate.environments.execution(
+          env.id,
+          found.run_test_id,
+          found.test_execution_id,
+        ),
+      );
     },
   });
   // With versioning on, a run first asks which versions to use; a re-run
@@ -314,6 +368,8 @@ export default function EnvironmentWorkspace() {
     }
     if (env?.versioning?.enabled) {
       runMutation.reset();
+      findSubmittedRunMutation.reset();
+      setUnconfirmedSubmission(null);
       runRequests.current += 1;
       setRunDialog({
         ids,
@@ -365,7 +421,9 @@ export default function EnvironmentWorkspace() {
       trials={runDialog.trials || 1}
       initialPicks={runDialog.initialPicks}
       initialSeed={runDialog.seed}
-      onClose={() => setRunDialog(null)}
+      onClose={() => {
+        setRunDialog(null);
+      }}
       onOpenAgentVersions={() => {
         setRunDialog(null);
         setTab("overview", { [AGENT_VERSIONS_PARAM]: "open" });
@@ -395,6 +453,26 @@ export default function EnvironmentWorkspace() {
       }
       submitting={runMutation.isPending}
       error={runMutation.error}
+      submitOutcome={unconfirmedSubmission}
+      onFindSubmittedRun={(idempotencyKey) =>
+        findSubmittedRunMutation.mutate(idempotencyKey)
+      }
+      findingSubmittedRun={findSubmittedRunMutation.isPending}
+      findSubmittedRunError={findSubmittedRunMutation.error}
+      onOpenRunsTab={() => {
+        setRunDialog(null);
+        setUnconfirmedSubmission(null);
+        findSubmittedRunMutation.reset();
+        if (executionMatch) {
+          navigate(
+            `${paths.dashboard.simulate.environments.detail(env.id)}?tab=runs`,
+          );
+        } else {
+          setTab("runs");
+        }
+      }}
+      canEdit={canEdit}
+      liveViewEnabled={liveViewEnabled}
     />
   );
 
@@ -816,6 +894,28 @@ export default function EnvironmentWorkspace() {
   }
 
   if (executionMatch) {
+    if (liveViewEnabled) {
+      if (
+        isAgentConnectionPending({
+          backed,
+          jobData: jobQuery.data,
+          detailLoading: evalDetailQuery.isLoading,
+        })
+      ) {
+        return <LoadingScreen />;
+      }
+      if (
+        !hasConnectedAgent({
+          env,
+          envState,
+          backed,
+          jobData: jobQuery.data,
+          detailData: evalDetailQuery.data,
+        })
+      ) {
+        return <NoAgentRunState envId={env.id} />;
+      }
+    }
     return (
       <Box
         sx={{
@@ -1019,6 +1119,7 @@ export default function EnvironmentWorkspace() {
           !buildFailed &&
           runnable &&
           !runMutation.isPending &&
+          !(liveViewEnabled && Boolean(unconfirmedSubmission)) &&
           !detailBlock
         }
         runBlockedReason={runReason(
@@ -1047,6 +1148,23 @@ export default function EnvironmentWorkspace() {
       />
       {creditBanner}
       {refusalLine}
+      {liveViewEnabled && unconfirmedSubmission && !runDialog && (
+        <Box sx={{ px: 2, pt: 1.5 }}>
+          <RunSubmitOutcomeBanner
+            unconfirmedSubmission={unconfirmedSubmission}
+            findingSubmittedRun={findSubmittedRunMutation.isPending}
+            findSubmittedRunError={findSubmittedRunMutation.error}
+            onFindSubmittedRun={(idempotencyKey) =>
+              findSubmittedRunMutation.mutate(idempotencyKey)
+            }
+            onOpenRunsTab={() => {
+              setUnconfirmedSubmission(null);
+              findSubmittedRunMutation.reset();
+              setTab("runs");
+            }}
+          />
+        </Box>
+      )}
       {building && (
         <BuildStrip
           name={displayEnv.name}
