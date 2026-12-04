@@ -344,7 +344,7 @@ function YourAgentsSection({ resumeAgentId, onAgentDialog }) {
       </Box>
       {buildFor && (
         <BuildEnvironmentDialog
-          agent={buildFor}
+          agent={agents.find((a) => a.id === buildFor.id) || buildFor}
           open
           onClose={() => openFor(null)}
         />

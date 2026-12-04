@@ -115,6 +115,8 @@ import type {
   AgentFixRunDetailApi,
   AgentFixRunListApi,
   AgentFixShipApi,
+  AgentFixVerifyCreateApi,
+  AgentFixVerifyOptionsApi,
   AgentFoundCheckResponseApi,
   AgentPlaygroundErrorResponseApi,
   AgentPlaygroundGraphsExecutionsListParams,
@@ -1226,6 +1228,7 @@ import type {
   PreviewRunPromptApi,
   PricingCalculationResponseApi,
   PricingCardDetailsResponseApi,
+  ProductionProjectConflictResponseApi,
   ProjectApi,
   ProjectDetailResponseApi,
   ProjectGraphDataResponseApi,
@@ -1457,6 +1460,7 @@ import type {
   SimulateApiAgentFixRunsLaunchOptionsParams,
   SimulateApiAgentFixRunsListParams,
   SimulateApiAgentFixRunsSubmitAttemptBody,
+  SimulateApiAgentFixRunsVerifyOptionsParams,
   SimulateApiAgentPromptOptimiserList200,
   SimulateApiAgentPromptOptimiserListParams,
   SimulateApiAlkSimulateCallExecutionsRecordingUploadBody,
@@ -1687,6 +1691,7 @@ import type {
   SkillsLabelOutListResponseApi,
   SkillsLabelOutResponseApi,
   SkillsLatestLoadResultResponseApi,
+  SkillsLimitsResponseApi,
   SkillsManifestResponseApi,
   SkillsMigrationExportResponseApi,
   SkillsMigrationReviewResponseApi,
@@ -1925,6 +1930,7 @@ import type {
   TracerProjectListProjectsParams,
   TracerProjectProjectSdkCode200,
   TracerProjectProjectSdkCodeParams,
+  TracerProjectReadParams,
   TracerProjectVersionGetProjectVersionIds200,
   TracerProjectVersionGetProjectVersionIdsParams,
   TracerProjectVersionGetRunInsights200,
@@ -5532,6 +5538,15 @@ export const getAccountsOrganizationMembersReactivateCreateUrl = () => {
  * Re-activates a deactivated org membership and restores workspace
 memberships that were soft-deactivated during removal.  If no prior
 workspace memberships exist, the user is added to the default workspace.
+
+An account that is off as a whole is turned back on only when this
+organization turned it off (``User.deactivation_source``). With
+``ACCOUNT_REACTIVATE_UNSOURCED`` on, one with no recorded source is also
+turned back on when this organization holds its only membership. One
+turned off by staff never is. Any other such account gets the
+no-deactivated-membership answer, and the only change is that an invite
+still pending for it here is cancelled, along with the membership that
+was waiting on it.
  * @summary POST /accounts/organization/members/reactivate/
  */
 export const accountsOrganizationMembersReactivateCreate = async (
@@ -66134,6 +66149,103 @@ export const modelHubSkillsIntakeReviewCreate = async (
   );
 };
 
+export type modelHubSkillsLimitsListResponse200 = {
+  data: SkillsLimitsResponseApi;
+  status: 200;
+};
+
+export type modelHubSkillsLimitsListResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsLimitsListResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsLimitsListResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsLimitsListResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsLimitsListResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsLimitsListResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsLimitsListResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsLimitsListResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsLimitsListResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsLimitsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428
+  >;
+};
+
+export type modelHubSkillsLimitsListResponseSuccess =
+  modelHubSkillsLimitsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsLimitsListResponseError = (
+  | modelHubSkillsLimitsListResponse400
+  | modelHubSkillsLimitsListResponse401
+  | modelHubSkillsLimitsListResponse403
+  | modelHubSkillsLimitsListResponse404
+  | modelHubSkillsLimitsListResponse409
+  | modelHubSkillsLimitsListResponse410
+  | modelHubSkillsLimitsListResponse413
+  | modelHubSkillsLimitsListResponse422
+  | modelHubSkillsLimitsListResponse428
+  | modelHubSkillsLimitsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsLimitsListResponse =
+  | modelHubSkillsLimitsListResponseSuccess
+  | modelHubSkillsLimitsListResponseError;
+
+export const getModelHubSkillsLimitsListUrl = () => {
+  return `/model-hub/skills/limits/`;
+};
+
+export const modelHubSkillsLimitsList = async (
+  options?: RequestInit,
+): Promise<modelHubSkillsLimitsListResponse> => {
+  return apiMutator<modelHubSkillsLimitsListResponse>(
+    getModelHubSkillsLimitsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type modelHubSkillsLoadsListResponse200 = {
   data: SkillsLatestLoadResultResponseApi;
   status: 200;
@@ -77628,6 +77740,11 @@ export type simulateAgentDefinitionsCreateCreateResponse404 = {
   status: 404;
 };
 
+export type simulateAgentDefinitionsCreateCreateResponse409 = {
+  data: ProductionProjectConflictResponseApi;
+  status: 409;
+};
+
 export type simulateAgentDefinitionsCreateCreateResponse422 = {
   data: ApiErrorWithDetailsResponseApi;
   status: 422;
@@ -77647,7 +77764,7 @@ export type simulateAgentDefinitionsCreateCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<
     HTTPStatusCodes,
-    200 | 201 | 400 | 403 | 404 | 422 | 500 | 503
+    200 | 201 | 400 | 403 | 404 | 409 | 422 | 500 | 503
   >;
 };
 
@@ -77661,6 +77778,7 @@ export type simulateAgentDefinitionsCreateCreateResponseError = (
   | simulateAgentDefinitionsCreateCreateResponse400
   | simulateAgentDefinitionsCreateCreateResponse403
   | simulateAgentDefinitionsCreateCreateResponse404
+  | simulateAgentDefinitionsCreateCreateResponse409
   | simulateAgentDefinitionsCreateCreateResponse422
   | simulateAgentDefinitionsCreateCreateResponse500
   | simulateAgentDefinitionsCreateCreateResponse503
@@ -77923,6 +78041,11 @@ export type simulateAgentDefinitionsEditUpdateResponse404 = {
   status: 404;
 };
 
+export type simulateAgentDefinitionsEditUpdateResponse409 = {
+  data: ProductionProjectConflictResponseApi;
+  status: 409;
+};
+
 export type simulateAgentDefinitionsEditUpdateResponse500 = {
   data: ApiErrorWithDetailsResponseApi;
   status: 500;
@@ -77930,7 +78053,7 @@ export type simulateAgentDefinitionsEditUpdateResponse500 = {
 
 export type simulateAgentDefinitionsEditUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
 };
 
 export type simulateAgentDefinitionsEditUpdateResponseSuccess =
@@ -77941,6 +78064,7 @@ export type simulateAgentDefinitionsEditUpdateResponseError = (
   | simulateAgentDefinitionsEditUpdateResponse400
   | simulateAgentDefinitionsEditUpdateResponse403
   | simulateAgentDefinitionsEditUpdateResponse404
+  | simulateAgentDefinitionsEditUpdateResponse409
   | simulateAgentDefinitionsEditUpdateResponse500
   | simulateAgentDefinitionsEditUpdateResponseDefault
 ) & {
@@ -79686,6 +79810,11 @@ export type simulateAgentsConnectCreateResponse403 = {
   status: 403;
 };
 
+export type simulateAgentsConnectCreateResponse409 = {
+  data: ProductionProjectConflictResponseApi;
+  status: 409;
+};
+
 export type simulateAgentsConnectCreateResponse422 = {
   data: ApiErrorWithDetailsResponseApi;
   status: 422;
@@ -79693,7 +79822,7 @@ export type simulateAgentsConnectCreateResponse422 = {
 
 export type simulateAgentsConnectCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 201 | 400 | 403 | 422>;
+  status: Exclude<HTTPStatusCodes, 200 | 201 | 400 | 403 | 409 | 422>;
 };
 
 export type simulateAgentsConnectCreateResponseSuccess = (
@@ -79705,6 +79834,7 @@ export type simulateAgentsConnectCreateResponseSuccess = (
 export type simulateAgentsConnectCreateResponseError = (
   | simulateAgentsConnectCreateResponse400
   | simulateAgentsConnectCreateResponse403
+  | simulateAgentsConnectCreateResponse409
   | simulateAgentsConnectCreateResponse422
   | simulateAgentsConnectCreateResponseDefault
 ) & {
@@ -81453,6 +81583,114 @@ export const simulateApiAgentFixRunsLaunchOptions = async (
 ): Promise<simulateApiAgentFixRunsLaunchOptionsResponse> => {
   return apiMutator<simulateApiAgentFixRunsLaunchOptionsResponse>(
     getSimulateApiAgentFixRunsLaunchOptionsUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiAgentFixRunsVerifyChangeResponse201 = {
+  data: AgentFixRunApi;
+  status: 201;
+};
+
+export type simulateApiAgentFixRunsVerifyChangeResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type simulateApiAgentFixRunsVerifyChangeResponseSuccess =
+  simulateApiAgentFixRunsVerifyChangeResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiAgentFixRunsVerifyChangeResponseError =
+  simulateApiAgentFixRunsVerifyChangeResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiAgentFixRunsVerifyChangeResponse =
+  | simulateApiAgentFixRunsVerifyChangeResponseSuccess
+  | simulateApiAgentFixRunsVerifyChangeResponseError;
+
+export const getSimulateApiAgentFixRunsVerifyChangeUrl = () => {
+  return `/simulate/api/agent-fix-runs/verify-change/`;
+};
+
+/**
+ * Verify a user-selected agent version (code or hosted) against a finished
+baseline run without spinning up a coding sandbox.
+ */
+export const simulateApiAgentFixRunsVerifyChange = async (
+  agentFixVerifyCreateApi: AgentFixVerifyCreateApi,
+  options?: RequestInit,
+): Promise<simulateApiAgentFixRunsVerifyChangeResponse> => {
+  return apiMutator<simulateApiAgentFixRunsVerifyChangeResponse>(
+    getSimulateApiAgentFixRunsVerifyChangeUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentFixVerifyCreateApi),
+    },
+  );
+};
+
+export type simulateApiAgentFixRunsVerifyOptionsResponse200 = {
+  data: AgentFixVerifyOptionsApi;
+  status: 200;
+};
+
+export type simulateApiAgentFixRunsVerifyOptionsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiAgentFixRunsVerifyOptionsResponseSuccess =
+  simulateApiAgentFixRunsVerifyOptionsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiAgentFixRunsVerifyOptionsResponseError =
+  simulateApiAgentFixRunsVerifyOptionsResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiAgentFixRunsVerifyOptionsResponse =
+  | simulateApiAgentFixRunsVerifyOptionsResponseSuccess
+  | simulateApiAgentFixRunsVerifyOptionsResponseError;
+
+export const getSimulateApiAgentFixRunsVerifyOptionsUrl = (
+  params?: SimulateApiAgentFixRunsVerifyOptionsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/agent-fix-runs/verify-options/?${stringifiedParams}`
+    : `/simulate/api/agent-fix-runs/verify-options/`;
+};
+
+/**
+ * Selectable agent versions, finished baseline runs, and scenario split counts
+for verifying a change without a coding sandbox.
+ */
+export const simulateApiAgentFixRunsVerifyOptions = async (
+  params?: SimulateApiAgentFixRunsVerifyOptionsParams,
+  options?: RequestInit,
+): Promise<simulateApiAgentFixRunsVerifyOptionsResponse> => {
+  return apiMutator<simulateApiAgentFixRunsVerifyOptionsResponse>(
+    getSimulateApiAgentFixRunsVerifyOptionsUrl(params),
     {
       ...options,
       method: "GET",
@@ -113363,8 +113601,27 @@ export type tracerProjectReadResponse =
   | tracerProjectReadResponseSuccess
   | tracerProjectReadResponseError;
 
-export const getTracerProjectReadUrl = (id: string) => {
-  return `/tracer/project/${id}/`;
+export const getTracerProjectReadUrl = (
+  id: string,
+  params?: TracerProjectReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/project/${id}/?${stringifiedParams}`
+    : `/tracer/project/${id}/`;
 };
 
 /**
@@ -113372,12 +113629,16 @@ export const getTracerProjectReadUrl = (id: string) => {
  */
 export const tracerProjectRead = async (
   id: string,
+  params?: TracerProjectReadParams,
   options?: RequestInit,
 ): Promise<tracerProjectReadResponse> => {
-  return apiMutator<tracerProjectReadResponse>(getTracerProjectReadUrl(id), {
-    ...options,
-    method: "GET",
-  });
+  return apiMutator<tracerProjectReadResponse>(
+    getTracerProjectReadUrl(id, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
 };
 
 export type tracerProjectUpdateResponse200 = {

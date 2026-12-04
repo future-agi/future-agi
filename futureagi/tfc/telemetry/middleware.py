@@ -73,6 +73,8 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/simulate/api/agent-fix-runs/coding-agent-attempts/",
     # A Langfuse ingestion batch carries the raw trace input and output.
     "/api/public/ingestion",
+    # A single-span ingest request carries raw span content, before PII redaction.
+    "/tracer/observation-span/create_otel_span/",
 )
 
 

@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1427,
+  endpointCount: 1430,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -896,6 +896,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/skills/intake/{plan_id}/receipts/": ["get"],
       "/model-hub/skills/intake/{plan_id}/reconcile/": ["post"],
       "/model-hub/skills/intake/{plan_id}/review/": ["post"],
+      "/model-hub/skills/limits/": ["get"],
       "/model-hub/skills/loads/": ["get"],
       "/model-hub/skills/native/attempts/{attempt_id}/failure/": ["post"],
       "/model-hub/skills/native/attempts/{attempt_id}/health/": ["post"],
@@ -1087,6 +1088,8 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/agent-fix-runs/coding-agent-attempts/changes/": ["post"],
       "/simulate/api/agent-fix-runs/coding-agent-brief/": ["get"],
       "/simulate/api/agent-fix-runs/launch-options/": ["get"],
+      "/simulate/api/agent-fix-runs/verify-change/": ["post"],
+      "/simulate/api/agent-fix-runs/verify-options/": ["get"],
       "/simulate/api/agent-fix-runs/{id}/": ["get"],
       "/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/make-default/":
         ["post"],
@@ -2679,6 +2682,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/skills/intake/{plan_id}/receipts/": ["get"],
   "/model-hub/skills/intake/{plan_id}/reconcile/": ["post"],
   "/model-hub/skills/intake/{plan_id}/review/": ["post"],
+  "/model-hub/skills/limits/": ["get"],
   "/model-hub/skills/loads/": ["get"],
   "/model-hub/skills/native/attempts/{attempt_id}/failure/": ["post"],
   "/model-hub/skills/native/attempts/{attempt_id}/health/": ["post"],
@@ -2866,6 +2870,8 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/agent-fix-runs/coding-agent-attempts/changes/": ["post"],
   "/simulate/api/agent-fix-runs/coding-agent-brief/": ["get"],
   "/simulate/api/agent-fix-runs/launch-options/": ["get"],
+  "/simulate/api/agent-fix-runs/verify-change/": ["post"],
+  "/simulate/api/agent-fix-runs/verify-options/": ["get"],
   "/simulate/api/agent-fix-runs/{id}/": ["get"],
   "/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/make-default/": [
     "post",
