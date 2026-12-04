@@ -14,11 +14,40 @@ import {
 import { alpha } from "@mui/material/styles";
 
 import Iconify from "src/components/iconify";
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import {
   COMPARE_COPY,
   lockedVersionSplitLabel,
 } from "../../workspace.constants";
 import { compareRunColorValue } from "./compareCells";
+
+// A pill's label in three parts: the run and agent, the environment (muted),
+// then its pass rate and trials.
+const pillText = (run, showTrials) => {
+  const head = `${run.ordinal != null ? `${COMPARE_COPY.run(run.ordinal)} · ` : ""}${
+    run.agentLabel ? COMPARE_COPY.runLabel(run.agentLabel) : ""
+  }`;
+  const environment = run.agentLabel
+    ? run.environmentLabel
+      ? ` × ${COMPARE_COPY.runLabel(null, run.environmentLabel)}`
+      : ""
+    : COMPARE_COPY.runLabel(null, run.environmentLabel);
+  // Scenarios that passed every trial once the server counts them, the run's calls before that.
+  const rate = run.scenarioCounts
+    ? ` · ${run.scenarioPassRate == null ? "-" : `${run.scenarioPassRate}%`}${
+        run.scenarioCounts.scored
+          ? ` ${run.scenarioCounts.passed ?? 0}/${run.scenarioCounts.scored}`
+          : ""
+      }`
+    : ` · ${run.passRate == null ? "-" : `${run.passRate}%`}${
+        run.measured ? ` ${run.passed}/${run.measured}` : ""
+      }`;
+  const trials =
+    showTrials && run.trials != null
+      ? ` · ${COMPARE_COPY.trialCount(run.trials)}`
+      : "";
+  return [head, environment ?? "", `${rate}${trials}`];
+};
 
 const runName = (run) =>
   `${run.label}${run.agentVersion ? ` · agent ${run.agentVersion}` : ""}`;
@@ -40,97 +69,81 @@ export default function CompareRunPills({
   const [anchor, setAnchor] = useState(null);
   return (
     <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1}>
-      {runs.map((run) => (
-        <Stack
-          key={run.id}
-          direction="row"
-          alignItems="center"
-          spacing={0.75}
-          data-testid="compare-run-pill"
-          sx={{
-            pl: 1,
-            pr: canRemove ? 0.25 : 1,
-            py: 0.5,
-            borderRadius: "6px",
-            border: "1px solid",
-            borderColor: (t) => alpha(compareRunColorValue(t, run), 0.35),
-            bgcolor: (t) =>
-              alpha(
-                compareRunColorValue(t, run),
-                t.palette.mode === "dark" ? 0.12 : 0.06,
-              ),
-          }}
-        >
-          <Typography
-            noWrap
-            sx={{ typography: "s3", fontWeight: 600, maxWidth: 280 }}
+      {runs.map((run) => {
+        const [head, environment, rest] = pillText(run, showTrials);
+        return (
+          <Stack
+            key={run.id}
+            direction="row"
+            alignItems="center"
+            spacing={0.75}
+            data-testid="compare-run-pill"
+            sx={{
+              pl: 1,
+              pr: canRemove ? 0.25 : 1,
+              py: 0.5,
+              borderRadius: "6px",
+              border: "1px solid",
+              borderColor: (t) => alpha(compareRunColorValue(t, run), 0.35),
+              bgcolor: (t) =>
+                alpha(
+                  compareRunColorValue(t, run),
+                  t.palette.mode === "dark" ? 0.12 : 0.06,
+                ),
+            }}
           >
-            {run.ordinal != null && `${COMPARE_COPY.run(run.ordinal)} · `}
-            {run.agentLabel && COMPARE_COPY.runLabel(run.agentLabel)}
-            <Box
-              component="span"
-              sx={{ color: "text.tertiary", fontWeight: 500 }}
-            >
-              {run.agentLabel
-                ? run.environmentLabel &&
-                  ` × ${COMPARE_COPY.runLabel(null, run.environmentLabel)}`
-                : COMPARE_COPY.runLabel(null, run.environmentLabel)}
-            </Box>
-            {/* Scenarios that passed every trial once the server counts
-                them, the run's calls before that. */}
-            {run.scenarioCounts ? (
-              <>
-                {` · ${run.scenarioPassRate == null ? "-" : `${run.scenarioPassRate}%`}`}
-                {run.scenarioCounts.scored
-                  ? ` ${run.scenarioCounts.passed ?? 0}/${run.scenarioCounts.scored}`
-                  : ""}
-              </>
-            ) : (
-              <>
-                {` · ${run.passRate == null ? "-" : `${run.passRate}%`}`}
-                {run.measured ? ` ${run.passed}/${run.measured}` : ""}
-              </>
-            )}
-            {showTrials &&
-              run.trials != null &&
-              ` · ${COMPARE_COPY.trialCount(run.trials)}`}
-          </Typography>
-          {/* Outside the cut label above, so the split always shows. */}
-          {(run.split || run.lockedVersion) && (
-            <Typography
-              noWrap
-              data-testid="run-pill-lock"
-              sx={{
-                typography: "s3",
-                fontWeight: 600,
-                color: "text.secondary",
-              }}
-            >
-              {lockedVersionSplitLabel(run.lockedVersion, run.split)}
-            </Typography>
-          )}
-          {run.isBaseline && (
-            <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-              {COMPARE_COPY.baseline}
-            </Typography>
-          )}
-          {canRemove && (
-            <Tooltip arrow title={COMPARE_COPY.removeFromComparison}>
-              <IconButton
-                size="small"
-                aria-label={COMPARE_COPY.removeRun(run.ordinal)}
-                onClick={() => onRemove(run.id)}
+            <OverflowTooltip title={`${head}${environment}${rest}`}>
+              <Typography
+                noWrap
+                sx={{ typography: "s3", fontWeight: 600, maxWidth: 280 }}
               >
-                <Iconify
-                  icon="solar:close-linear"
-                  width={12}
-                  sx={{ color: "text.tertiary" }}
-                />
-              </IconButton>
-            </Tooltip>
-          )}
-        </Stack>
-      ))}
+                {head}
+                <Box
+                  component="span"
+                  sx={{ color: "text.tertiary", fontWeight: 500 }}
+                >
+                  {environment}
+                </Box>
+                {rest}
+              </Typography>
+            </OverflowTooltip>
+            {/* Outside the cut label above, so the split always shows. */}
+            {(run.split || run.lockedVersion) && (
+              <Typography
+                noWrap
+                data-testid="run-pill-lock"
+                sx={{
+                  typography: "s3",
+                  fontWeight: 600,
+                  color: "text.secondary",
+                }}
+              >
+                {lockedVersionSplitLabel(run.lockedVersion, run.split)}
+              </Typography>
+            )}
+            {run.isBaseline && (
+              <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                {COMPARE_COPY.baseline}
+              </Typography>
+            )}
+            {canRemove && (
+              <Tooltip arrow title={COMPARE_COPY.removeFromComparison}>
+                <IconButton
+                  size="small"
+                  aria-label={COMPARE_COPY.removeRun(run.ordinal)}
+                  onClick={() => onRemove(run.id)}
+                >
+                  <Iconify
+                    icon="solar:close-linear"
+                    width={12}
+                    sx={{ color: "text.tertiary" }}
+                  />
+                </IconButton>
+              </Tooltip>
+            )}
+          </Stack>
+        );
+      })}
       <Button
         size="small"
         variant="outlined"
@@ -164,9 +177,11 @@ export default function CompareRunPills({
             sx={{ gap: 1 }}
           >
             <Box sx={{ minWidth: 0 }}>
-              <Typography noWrap title={runName(run)} sx={{ typography: "s2" }}>
-                {runName(run)}
-              </Typography>
+              <OverflowTooltip title={runName(run)}>
+                <Typography noWrap sx={{ typography: "s2" }}>
+                  {runName(run)}
+                </Typography>
+              </OverflowTooltip>
             </Box>
             <Typography
               sx={{
