@@ -1395,6 +1395,52 @@ def check_overrides(bundled: list[dict], overrides: list[dict]) -> list[str]:
     }:
         failed.append("overrides: the MinIO Service does not publish downloadPort 9100")
 
+    # fiCollector.persistence: overrides turns it on, so the collector's data
+    # volume is the chart's own claim and that claim renders; the bundled
+    # render keeps it off, so the data volume is an emptyDir with a surge
+    # rollout. collector_volume_failures checks a claim only when one renders,
+    # so these pin that each render is the shape it should be.
+    for render, docs, persistent in (
+        ("bundled", bundled, False),
+        ("overrides", overrides, True),
+    ):
+        collector = next(
+            (
+                d
+                for d in docs
+                if d["kind"] == "Deployment" and component(d) == "fi-collector"
+            ),
+            None,
+        )
+        if collector is None:
+            failed.append(f"{render}: no fi-collector Deployment rendered")
+            continue
+        data = next(
+            (v for v in pod_spec(collector).get("volumes", []) if v["name"] == "data"),
+            {},
+        )
+        rolling = collector["spec"].get("strategy", {}).get("rollingUpdate", {})
+        claim = f"{collector['metadata']['name']}-data"
+        pvcs = {
+            d["metadata"]["name"] for d in docs if d["kind"] == "PersistentVolumeClaim"
+        }
+        if persistent:
+            if data.get("persistentVolumeClaim", {}).get("claimName") != claim:
+                failed.append(
+                    f"{render}: the collector's data volume is not the claim {claim}"
+                )
+            if claim not in pvcs:
+                failed.append(f"{render}: the collector claim {claim} does not render")
+        else:
+            if "emptyDir" not in data:
+                failed.append(f"{render}: the collector's data volume is not an emptyDir")
+            if claim in pvcs:
+                failed.append(f"{render}: a collector claim renders with persistence off")
+            if (rolling.get("maxSurge"), rolling.get("maxUnavailable")) != (1, 0):
+                failed.append(
+                    f"{render}: the collector without a volume does not roll out with surge 1/0"
+                )
+
     mounts = {
         component(d): {
             m["mountPath"] for m in pod_spec(d)["containers"][0].get("volumeMounts", [])
