@@ -51,8 +51,6 @@ import {
 } from "../../buildDrawer/connectNewAgent";
 import { FORMS_BY_PANEL } from "../../buildDrawer/forms/formsByPanel";
 import HostedForm from "../../buildDrawer/forms/HostedForm";
-import LiveKitForm from "../../buildDrawer/forms/LiveKitForm";
-import PhoneForm from "../../buildDrawer/forms/PhoneForm";
 import { BTN_SX, T12, focusRing } from "../../buildDrawer/drawerStyles";
 import {
   useAdaptedVersion,
@@ -94,14 +92,8 @@ const DRAFT_KEY = "environment-connect";
 const NO_TOOLS = new Set(["livekit", "phone"]);
 
 const TYPE_WORD = { voice: "voice", text: "chat" };
-// Hosted, LiveKit and phone use the forms that can finish a connect; the
-// build drawer's own ones only build.
-const CONNECT_FORMS = {
-  ...FORMS_BY_PANEL,
-  hosted: HostedForm,
-  livekit: LiveKitForm,
-  phone: PhoneForm,
-};
+// Hosted uses the form that can finish a connect; the build drawer's own one only builds.
+const CONNECT_FORMS = { ...FORMS_BY_PANEL, hosted: HostedForm };
 
 function Header({ title, subtitle, uiOnly = false, onBack, onClose }) {
   return (
@@ -697,8 +689,10 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
     [connecting, modality, setPicked],
   );
   // A code agent is a chat agent, so a voice environment has no code ways.
+  // LiveKit and phone agents can't be connected in place yet.
   const connectWays = connectItemsFor(modality, ways.items).filter(
-    (it) => modality === "text" || !LIVE_CODE.has(it.id),
+    (it) =>
+      (modality === "text" || !LIVE_CODE.has(it.id)) && !NO_TOOLS.has(it.id),
   );
   // With one way to connect there's nothing to choose: its form opens straight away.
   const onlyWay =

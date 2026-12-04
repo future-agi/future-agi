@@ -230,6 +230,28 @@ describe("ConnectAgentDrawer", () => {
     fitOf.fit = null;
   });
 
+  it("offers a voice environment no LiveKit or phone number way to connect a new agent", async () => {
+    agents.list = [];
+    render(
+      <ConnectAgentDrawer
+        open
+        env={{ ...env, agentType: "voice" }}
+        onClose={vi.fn()}
+      />,
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: /Connect a new voice agent/ }),
+    );
+    // Search looks across every tab; "phone" names all three voice ways.
+    await userEvent.type(
+      await screen.findByPlaceholderText(/Search ways to connect/),
+      "phone",
+    );
+    expect(await screen.findByText("Vapi")).toBeInTheDocument();
+    expect(screen.queryByText("LiveKit project")).not.toBeInTheDocument();
+    expect(screen.queryByText("Phone number")).not.toBeInTheDocument();
+  });
+
   it("opens at GitHub when the install sends the browser back", async () => {
     agents.list = [];
     reading.on = true;
