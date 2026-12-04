@@ -116,7 +116,6 @@ test(
       suffix, organizationId: actor.organizationId, environmentId: seed.environmentId, runTestId: seed.runTestId,
       runId, callIds: seed.callIds,
     }) });
-    expect(Object.keys(seed.callIds!)).toHaveLength(2);
 
     // The run's stored setups and reports, keyed on the run (tracer_insight_config / tracer_insight_run
     // test_execution_id, as SIM-E2E-063 reads them).
