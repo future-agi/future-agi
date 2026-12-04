@@ -242,4 +242,44 @@ describe("ScenarioEditor Wave 1 — Must pass, Must not, and Edit through the bu
     );
     expect(screen.queryByText("Max turns")).toBeNull();
   });
+
+  it("places Name, Use case, and Branch in a flat read-only summary above Directly editable and separates Must not do", () => {
+    renderWithQuery(
+      <ScenarioEditor
+        open
+        row={scenarioFromApi(API_ROW)}
+        env={ENV}
+        onClose={vi.fn()}
+        onSave={vi.fn(async () => ({ refused: [], failed: false }))}
+        scenarioEditing={SCENARIO_EDITING}
+      />,
+    );
+
+    const summary = screen.getByTestId("scenario-identity-summary");
+    expect(within(summary).getByText(API_ROW.name)).toBeInTheDocument();
+    expect(within(summary).getByText(API_ROW.use_case)).toBeInTheDocument();
+    expect(within(summary).getByText(API_ROW.branch)).toBeInTheDocument();
+    expect(
+      within(summary).getByText("Ask the builder on the left to change these."),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Name")).toBeNull();
+    expect(screen.queryByLabelText("Use case")).toBeNull();
+    expect(screen.queryByLabelText("Branch")).toBeNull();
+
+    const directlyEditable = screen.getByText("Directly editable");
+    const passesWhen = screen.getByLabelText("Passes when");
+    const mustNotDo = screen.getByText("Must not do");
+    expect(
+      summary.compareDocumentPosition(directlyEditable) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      directlyEditable.compareDocumentPosition(passesWhen) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      passesWhen.compareDocumentPosition(mustNotDo) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
 });

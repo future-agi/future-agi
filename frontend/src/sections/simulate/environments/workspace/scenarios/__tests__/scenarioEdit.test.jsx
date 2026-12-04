@@ -1,6 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
 import { configure } from "@testing-library/react";
-import { render, screen, fireEvent, waitFor } from "src/utils/test-utils";
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 
 // Heavy ScenariosStep render — give async utils headroom so these assertions
 // stay load-stable under full-suite parallelism.
@@ -78,13 +84,13 @@ describe("ScenariosStep — edit", () => {
     );
     fireEvent.click(screen.getByRole("menuitem", { name: "Edit scenario" }));
 
-    // Name is proved, not described — it prefills but is read-only (not in the
-    // server's editable_fields).
-    const nameField = screen.getAllByLabelText("Name", {
-      selector: "input",
-    })[0];
-    expect(nameField).toHaveValue(row.name);
-    expect(nameField).toHaveAttribute("readonly");
+    // Name, Use case, and Branch render as read-only identity rows above
+    // "Directly editable" rather than editable inputs.
+    const identitySummary = screen.getByTestId("scenario-identity-summary");
+    expect(within(identitySummary).getByText(row.name)).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("Name", { selector: "input" }),
+    ).toBeNull();
 
     // "Passes when" (tests) IS editable; the save enables only after a change.
     const passesWhen = screen.getByLabelText("Passes when");

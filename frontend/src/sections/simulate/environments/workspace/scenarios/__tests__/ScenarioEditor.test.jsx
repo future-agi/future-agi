@@ -296,12 +296,10 @@ describe("ScenarioEditor test conditions", () => {
     ).toBeInTheDocument();
   });
 
-  it("says a fixed field was set when the scenario was written, not that it was proved", () => {
+  it("says a fixed field is changed via the builder, not that it was proved", () => {
     openEditor();
     expect(
-      screen.getByText(
-        "Read-only — set when the scenario was written. Ask the builder to change it.",
-      ),
+      screen.getByText("Ask the builder on the left to change these."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Proved/)).toBeNull();
     expect(screen.queryByText(/proved, not described/)).toBeNull();

@@ -18,6 +18,7 @@ export interface NegativeControlsEditorProps {
   controls: EditableNegativeControl[];
   subGoals: string[];
   disabled?: boolean;
+  hideHeader?: boolean;
   onChange: (next: EditableNegativeControl[]) => void;
 }
 
@@ -25,6 +26,7 @@ export default function NegativeControlsEditor({
   controls,
   subGoals,
   disabled = false,
+  hideHeader = false,
   onChange,
 }: NegativeControlsEditorProps) {
   const updateControl = (
@@ -85,21 +87,23 @@ export default function NegativeControlsEditor({
 
   return (
     <Stack spacing={1.25} data-testid="negative-controls-editor">
-      <Box>
-        <Typography
-          sx={{
-            typography: "s1",
-            fontWeight: "fontWeightMedium",
-            color: "text.primary",
-          }}
-        >
-          Must not do
-        </Typography>
-        <Typography sx={{ typography: "s3", color: "text.tertiary", mt: 0.25 }}>
-          Wrong tool behaviours this scenario&apos;s checks must catch. Editing
-          these re-proves the scenario.
-        </Typography>
-      </Box>
+      {!hideHeader && (
+        <Box>
+          <Typography
+            sx={{
+              typography: "s1",
+              fontWeight: "fontWeightMedium",
+              color: "text.primary",
+            }}
+          >
+            Must not do
+          </Typography>
+          <Typography sx={{ typography: "s3", color: "text.tertiary", mt: 0.25 }}>
+            Wrong tool behaviours this scenario&apos;s checks must catch. Editing
+            these re-proves the scenario.
+          </Typography>
+        </Box>
+      )}
 
       {controls.map((control, index) => {
         const trimmedName = control.name.trim();

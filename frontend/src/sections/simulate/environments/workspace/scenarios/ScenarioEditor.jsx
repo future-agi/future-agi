@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Autocomplete,
   Box,
+  Divider,
   IconButton,
   Stack,
   Typography,
@@ -46,12 +47,6 @@ import {
   storedFault,
 } from "./testConditions.constants";
 
-const READ_ONLY_NAME_HINT =
-  "Read-only — set when the scenario was written. Ask the builder to change it.";
-const READ_ONLY_USE_CASE_HINT =
-  "Read-only — the use case comes from the scenario pack. Ask the builder to change it.";
-const READ_ONLY_BRANCH_HINT =
-  "Read-only — the branch identifies which sibling this row is inside its use case. Ask the builder to change it.";
 const READ_ONLY_HINT =
   "Read-only — set when the scenario was written. Ask the builder to change it.";
 const REPROOF_HINT = "Editing this re-proves the scenario.";
@@ -383,46 +378,60 @@ export default function ScenarioEditor({
         </Stack>
 
         <Stack spacing={2.5} sx={{ flex: 1, overflow: "auto", p: 2.5 }}>
+          <Stack spacing={0.75} data-testid="scenario-identity-summary">
+            {[
+              { label: "Name", value: draft.name || "—", mono: true },
+              { label: "Use case", value: draft.useCase || "—", mono: false },
+              { label: "Branch", value: draft.branch || "—", mono: false },
+            ].map((item) => (
+              <Stack
+                key={item.label}
+                direction="row"
+                alignItems="baseline"
+                spacing={2}
+              >
+                <Typography
+                  sx={{
+                    typography: "s2",
+                    color: "text.tertiary",
+                    width: 72,
+                    flexShrink: 0,
+                  }}
+                >
+                  {item.label}
+                </Typography>
+                <Typography
+                  sx={{
+                    typography: "s1",
+                    color: "text.primary",
+                    fontWeight: item.mono
+                      ? "fontWeightRegular"
+                      : "fontWeightMedium",
+                    fontFamily: item.mono
+                      ? "ui-monospace, Menlo, monospace"
+                      : undefined,
+                    wordBreak: "break-word",
+                  }}
+                >
+                  {item.value}
+                </Typography>
+              </Stack>
+            ))}
+            <Typography
+              sx={{ typography: "s3", color: "text.tertiary", pt: 0.25 }}
+            >
+              {EDITOR_COPY.identityFootnote}
+            </Typography>
+          </Stack>
+
+          <Divider />
+
           <SectionHeader
             title={EDITOR_COPY.directlyEditableSection}
             hint={EDITOR_COPY.directlyEditableHint}
             tag={EDITOR_COPY.gradingOnly}
             tagHint={EDITOR_COPY.gradingOnlyHint}
             tagIcon="solar:lock-keyhole-linear"
-          />
-
-          <TextField
-            size="small"
-            label="Name"
-            value={draft.name || "—"}
-            helperText={READ_ONLY_NAME_HINT}
-            InputLabelProps={readOnlyLabelProps}
-            InputProps={{
-              readOnly: true,
-              sx: {
-                bgcolor: "transparent",
-                fontFamily: "ui-monospace, Menlo, monospace",
-                "& .MuiInputBase-input": { color: "text.disabled" },
-              },
-            }}
-          />
-
-          <TextField
-            size="small"
-            label="Use case"
-            value={draft.useCase || "—"}
-            helperText={READ_ONLY_USE_CASE_HINT}
-            InputLabelProps={readOnlyLabelProps}
-            InputProps={readOnlyInputProps}
-          />
-
-          <TextField
-            size="small"
-            label="Branch"
-            value={draft.branch || "—"}
-            helperText={READ_ONLY_BRANCH_HINT}
-            InputLabelProps={readOnlyLabelProps}
-            InputProps={readOnlyInputProps}
           />
 
           <TextField
@@ -445,21 +454,36 @@ export default function ScenarioEditor({
 
           {(canEdit("negative_controls") ||
             (draft.negativeControls || []).length > 0) && (
-            <NegativeControlsEditor
-              controls={draft.negativeControls || []}
-              subGoals={normaliseSubTasks(row.subTasks)
-                .map((item) => item.label)
-                .filter(Boolean)}
-              disabled={!canEdit("negative_controls")}
-              onChange={(nextControls) => set("negativeControls")(nextControls)}
-            />
+            <>
+              <Divider />
+              <SectionHeader
+                title={EDITOR_COPY.mustNotDoSection}
+                hint={
+                  canEdit("negative_controls")
+                    ? EDITOR_COPY.mustNotDoHint
+                    : READ_ONLY_HINT
+                }
+                tag={EDITOR_COPY.gradingOnly}
+                tagHint={EDITOR_COPY.gradingOnlyHint}
+                tagIcon="solar:lock-keyhole-linear"
+              />
+              <NegativeControlsEditor
+                hideHeader
+                controls={draft.negativeControls || []}
+                subGoals={normaliseSubTasks(row.subTasks)
+                  .map((item) => item.label)
+                  .filter(Boolean)}
+                disabled={!canEdit("negative_controls")}
+                onChange={(nextControls) => set("negativeControls")(nextControls)}
+              />
+            </>
           )}
 
           {showCallerSection && (
             <>
               <SectionHeader
                 title={EDITOR_COPY.callerSection}
-                hint="Who is on the other end of the run."
+                hint="Who is on the other end of the run. Editing these re-proves the scenario."
                 tag={EDITOR_COPY.simulatedPeopleSee}
                 tagHint={EDITOR_COPY.simulatedPeopleSeeHint}
                 tagIcon="solar:users-group-rounded-linear"
@@ -541,7 +565,9 @@ export default function ScenarioEditor({
                   }}
                   helperText={
                     keywordsEditable
-                      ? "Comma-separated, how the scenario is found."
+                      ? reworkFields.includes("keywords")
+                        ? `Comma-separated, how the scenario is found. ${REPROOF_HINT}`
+                        : "Comma-separated, how the scenario is found."
                       : READ_ONLY_HINT
                   }
                 />

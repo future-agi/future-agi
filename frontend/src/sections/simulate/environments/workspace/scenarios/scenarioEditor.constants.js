@@ -18,6 +18,10 @@ export const EDITOR_COPY = {
   directlyEditableSection: "Directly editable",
   directlyEditableHint:
     "These don't affect verification, so they save directly — as a new version.",
+  identityFootnote: "Ask the builder on the left to change these.",
+  mustNotDoSection: "Must not do",
+  mustNotDoHint:
+    "Wrong tool behaviours this scenario's checks must catch. Editing these re-proves the scenario.",
   scenarioSection: "Scenario",
   personaSection: "Persona",
   callerSection: "Caller",
