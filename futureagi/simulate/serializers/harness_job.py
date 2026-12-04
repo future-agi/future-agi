@@ -1667,25 +1667,15 @@ class HarnessVersioningFlagsSerializer(serializers.Serializer):
 class RunLimitRefusalSerializer(serializers.Serializer):
     """Structured refusal when a run credit limit or workspace policy rejects a request."""
 
-    error = serializers.CharField(
-        help_text=(
-            "Refusal code such as run_limit_over_policy, run_limit_too_low,"
-            " run_limit_reached, run_limit_unpriced, run_limit_unavailable,"
-            " or usage_check_failed."
-        )
-    )
+    # Refusal codes: run_limit_over_policy, run_limit_too_low, run_limit_reached,
+    # run_limit_unpriced, run_limit_unavailable, usage_check_failed.
+    error = serializers.CharField()
     message = serializers.CharField()
     retryable = serializers.BooleanField(required=False, default=False)
-    max_allowed = serializers.IntegerField(
-        required=False,
-        allow_null=True,
-        help_text="run_limit_over_policy: the workspace ceiling in credits.",
-    )
-    current_usage = serializers.FloatField(
-        required=False,
-        allow_null=True,
-        help_text="run_limit_too_low: credits already used on this run.",
-    )
+    # Workspace ceiling in credits (run_limit_over_policy).
+    max_allowed = serializers.IntegerField(required=False, allow_null=True)
+    # Credits already used on this run (run_limit_too_low).
+    current_usage = serializers.FloatField(required=False, allow_null=True)
 
 
 class RunCostByActionSerializer(serializers.Serializer):
@@ -1708,11 +1698,8 @@ class RunCostNotInTotalSerializer(serializers.Serializer):
 class RunCostSummarySerializer(serializers.Serializer):
     """Header-level run cost summary at list rates."""
 
-    credits = serializers.FloatField(
-        allow_null=True,
-        min_value=0,
-        help_text="Total list-rate credits used (provisional until final); null if unavailable.",
-    )
+    # Total list-rate credits used (provisional until final); null if unavailable.
+    credits = serializers.FloatField(allow_null=True, min_value=0)
     basis = serializers.ChoiceField(choices=("list_rate",))
     state = serializers.ChoiceField(choices=("running", "provisional", "final"))
     max_credits = serializers.IntegerField(
@@ -1723,17 +1710,12 @@ class RunCostSummarySerializer(serializers.Serializer):
         choices=("run_limit", "org_limit"), allow_null=True
     )
     not_started = serializers.IntegerField(min_value=0)
-    final_credits = serializers.FloatField(
-        allow_null=True,
-        min_value=0,
-        help_text="Credits locked when the run first finalized; differs from credits if late usage arrived.",
-    )
+    # Credits locked at first finalization; differs from credits if late usage arrived.
+    final_credits = serializers.FloatField(allow_null=True, min_value=0)
     cost_final_at = serializers.DateTimeField(allow_null=True)
     cost_adjusted_at = serializers.DateTimeField(allow_null=True)
-    late_usage_credits = serializers.FloatField(
-        allow_null=True,
-        help_text="Net credit adjustment from late usage arriving after cost_final_at.",
-    )
+    # Net credit adjustment from late usage arriving after cost_final_at.
+    late_usage_credits = serializers.FloatField(allow_null=True)
     reason = serializers.ChoiceField(
         choices=("billing_off", "pricing_unavailable"),
         allow_null=True,
@@ -1746,9 +1728,9 @@ class RunCostDetailSerializer(RunCostSummarySerializer):
 
     by_action = RunCostByActionSerializer(many=True)
     not_in_total = RunCostNotInTotalSerializer(many=True)
+    # Metered items not gated by the per-run credit limit.
     uncounted = serializers.ListField(
-        child=serializers.ChoiceField(choices=("error_localizer", "eval_only_reruns")),
-        help_text="Metered items not gated by the per-run credit limit.",
+        child=serializers.ChoiceField(choices=("error_localizer", "eval_only_reruns"))
     )
 
 

@@ -406,14 +406,8 @@ class RunExecutionSerializer(serializers.Serializer):
             "run was graded; null when unchanged or not re-gradable."
         ),
     )
-    cost = RunCostSummarySerializer(
-        allow_null=True,
-        required=False,
-        help_text=(
-            "List-rate run cost summary (running, provisional or final), limit state, "
-            "and late-usage adjustment; null when not applicable."
-        ),
-    )
+    # List-rate run cost summary (running, provisional or final), limit state, and late-usage adjustment.
+    cost = RunCostSummarySerializer(allow_null=True, required=False)
 
 
 class PersonaDetailsSerializer(serializers.Serializer):

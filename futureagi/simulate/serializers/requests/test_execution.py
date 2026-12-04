@@ -41,14 +41,12 @@ class CallExecutionRerunSerializer(serializers.Serializer):
             "new attempt of the same run. Takes no call ids and no select_all."
         ),
     )
+    # Raise this run's credit limit before resuming; allowed only with unfinished_only.
     max_credits = serializers.IntegerField(
         min_value=1,
         max_value=MAX_RUN_CREDITS,
         required=False,
         allow_null=True,
-        help_text=(
-            "Raise this run's credit limit before resuming; allowed only with unfinished_only."
-        ),
     )
 
     environment_values = serializers.DictField(

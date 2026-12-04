@@ -10,7 +10,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0033_merge_workspace_admins_and_api_key_expiry"),
-        ("simulate", "0142_agent_fix_lifecycle_fields"),
+        ("simulate", "0144_hosted_harness_scenario_batch_index"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

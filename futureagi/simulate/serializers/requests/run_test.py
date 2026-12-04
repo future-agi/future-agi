@@ -181,14 +181,12 @@ class ExecuteRunTestSerializer(StrictInputSerializer):
     )
     simulator_id = serializers.UUIDField(required=False, allow_null=True)
     select_all = serializers.BooleanField(required=False, default=False)
+    # Per-run credit limit at list rates; defaults to the workspace maximum when omitted.
     max_credits = serializers.IntegerField(
         min_value=1,
         max_value=MAX_RUN_CREDITS,
         required=False,
         allow_null=True,
-        help_text=(
-            "Per-run credit limit at list rates; defaults to the workspace maximum when omitted."
-        ),
     )
 
 
