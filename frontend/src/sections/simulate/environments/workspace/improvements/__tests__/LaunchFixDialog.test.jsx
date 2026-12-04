@@ -1241,5 +1241,46 @@ describe("LaunchFixDialog", () => {
       ).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
     });
+
+    it("drops a removed approved model when approved-list options refresh", async () => {
+      const user = userEvent.setup();
+      const stale = fixtureLaunchOptions("te-run-6");
+      stale.defaults.allowed_models = ["openai/gpt-4o-mini"];
+      stale.agent_constraints = {
+        surfaces: ["prompt", "tools"],
+        locked_paths: [],
+        model: {
+          mode: "approved",
+          approved: ["openai/gpt-4o", "claude-sonnet-4"],
+        },
+        budget_credits: 1500,
+        max_minutes: null,
+        cost_margin_pct: 25,
+        reply_latency_margin_pct: 25,
+      };
+      pinOptions(stale);
+      const { update } = renderDialog();
+      expect(
+        await screen.findByTestId("launch-may-change-line"),
+      ).toHaveTextContent("Model: approved list only");
+
+      const fresh = {
+        ...stale,
+        agent_constraints: {
+          ...stale.agent_constraints,
+          model: { mode: "approved", approved: ["openai/gpt-4o"] },
+        },
+      };
+      pinOptions(fresh);
+      update();
+
+      await user.click(screen.getByRole("button", { name: "Run Epoch" }));
+      await waitFor(() => expect(navigate).toHaveBeenCalled());
+      const [, body] = axios.post.mock.calls.at(-1);
+      expect(body.allowed_models).toEqual([
+        "openai/gpt-4o-mini",
+        "openai/gpt-4o",
+      ]);
+    });
   });
 });

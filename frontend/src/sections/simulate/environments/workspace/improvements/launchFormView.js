@@ -136,7 +136,7 @@ export const seenModelsOf = (options) =>
   options?.defaults?.allowed_models ?? [];
 export const seesModels = (options) => seenModelsOf(options).length > 0;
 
-const modelKeyOf = (name) =>
+export const modelKeyOf = (name) =>
   String(name || "")
     .toLowerCase()
     .split("/")
