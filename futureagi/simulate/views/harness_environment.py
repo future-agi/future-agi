@@ -164,6 +164,8 @@ from simulate.serializers.harness_environment import (
     HarnessEnvironmentRunEvaluationsQueuedSerializer,
     HarnessEnvironmentRunEvaluationsSerializer,
     HarnessEnvironmentToolCallEvaluationSerializer,
+    HarnessHistoryQuerySerializer,
+    HarnessHistoryResponseSerializer,
     HarnessLockPreviewSerializer,
     HarnessLockRefusalSerializer,
     HarnessLockVersionSerializer,
@@ -176,12 +178,16 @@ from simulate.serializers.harness_environment import (
     HarnessRunPlanQuerySerializer,
     HarnessRunPlanSerializer,
     HarnessScenarioArchiveSerializer,
+    HarnessScenarioBulkArchiveResponseSerializer,
+    HarnessScenarioBulkArchiveSerializer,
     HarnessScenarioLifecycleResponseSerializer,
     HarnessScenarioRecordsQuerySerializer,
     HarnessScenarioRecordsResponseSerializer,
     HarnessScenarioRestoreSerializer,
     HarnessScenarioRevisionsSerializer,
     HarnessScenarioRunningValidationSerializer,
+    HarnessScenarioRunsQuerySerializer,
+    HarnessScenarioRunsResponseSerializer,
     HarnessScenarioValidateResponseSerializer,
     HarnessScenarioValidateSerializer,
     HarnessScenarioValidationQuerySerializer,
@@ -1613,6 +1619,95 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         return Response(scenario_revisions(job, key))
+
+    @viewer_denied("archive scenarios")
+    @validated_request(
+        request_serializer=HarnessScenarioBulkArchiveSerializer,
+        responses={200: HarnessScenarioBulkArchiveResponseSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_archive_scenarios",
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="scenarios/archive",
+    )
+    def bulk_archive_scenarios(self, request, pk=None):
+        """Archive up to 50 scenarios in one request, returning archived rows and per-key skips."""
+        from simulate.services.harness_scenario_actions import archive_scenarios
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        body = request.validated_data
+        return Response(
+            archive_scenarios(
+                job,
+                body["scenario_keys"],
+                reason=body.get("reason") or "",
+                user=request.user,
+            )
+        )
+
+    @validated_request(
+        query_serializer=HarnessScenarioRunsQuerySerializer,
+        responses={200: HarnessScenarioRunsResponseSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_scenario_runs",
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path=r"scenarios/(?P<key>[^/]{1,255})/runs",
+    )
+    def scenario_runs(self, request, pk=None, key=None):
+        """Bounded per-run trial outcomes for one scenario, newest first."""
+        from simulate.selectors.harness_scenario_runs import scenario_run_history
+
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response(
+            scenario_run_history(
+                job,
+                key,
+                current_suite_version_id=request.validated_query_data.get(
+                    "suite_version_id"
+                ),
+                limit=request.validated_query_data["limit"],
+            )
+        )
+
+    @validated_request(
+        query_serializer=HarnessHistoryQuerySerializer,
+        responses={200: HarnessHistoryResponseSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_scenarios_history",
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="scenarios/history",
+    )
+    def scenarios_history(self, request, pk=None):
+        """Chronological history combining suite/environment versions, runs and evidence imports."""
+        from simulate.selectors.harness_history import environment_history
+
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        query = request.validated_query_data
+        return Response(
+            environment_history(
+                job,
+                kinds=query.get("kind") or None,
+                limit=query["limit"],
+                before=query.get("before"),
+                before_id=query.get("before_id"),
+                versioning_enabled=version_reads.versioning_enabled(),
+            )
+        )
 
     @viewer_denied("save environment drafts")
     @validated_request(

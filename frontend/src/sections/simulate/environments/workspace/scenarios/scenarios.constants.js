@@ -23,6 +23,8 @@ export const ROW_HEIGHTS = {
 
 // Toolbar buttons are the theme's small secondary buttons; this only keeps a
 // label on one line and the button from shrinking.
+export const SCENARIO_TOOLBAR_COMPACT = "@container (max-width: 940px)";
+
 export const scenarioToolbarButtonSx = { whiteSpace: "nowrap", flexShrink: 0 };
 
 export const MAX_TAG_LENGTH = 64;
@@ -31,6 +33,8 @@ export const SCENARIO_TAGS_COPY = {
   tag: "Tag",
   tagTip: "Add or remove a tag on the selected scenarios",
   bulkTitle: (n) => `Tag ${n} scenario${n === 1 ? "" : "s"}`,
+  noNewVersion: "No new version",
+  undo: "Undo",
   search: "Search tags",
   add: "Add",
   remove: "Remove",
@@ -45,7 +49,7 @@ export const SCENARIO_TAGS_COPY = {
 };
 
 export const SCENARIOS_COPY = {
-  searchPlaceholder: "Search scenarios by name, task or use case…",
+  searchPlaceholder: "Search scenarios…",
   addLabel: "Add scenarios",
   addShortLabel: "Add",
   editLabel: "Edit scenario",
@@ -57,6 +61,7 @@ export const SCENARIOS_COPY = {
   compositionEditHint:
     "Change these scenarios in the chat; each change is saved as a new version of the suite.",
   removeArchived: "Archived scenarios don't run. Restore it to remove it.",
+  mustPassArchived: "Restore this scenario before changing must-pass.",
   deleteArchived: "Archived scenarios don't run. Restore them to delete them.",
   filterLabel: "Filter",
   filterTitle: "Filter by use case",
@@ -73,6 +78,9 @@ export const SCENARIOS_COPY = {
   emptyBody:
     "Scenarios are normally derived from your agent when the environment is built.",
   critical: "Must-pass: a failure here blocks shipping",
+  mustPassColumn: "Must pass",
+  organise: "Organise",
+  editInChat: "Edit in chat",
   briefTip: "What the caller is told to do",
   batchSystem: "System",
   batchBuilt: (who) => `${who} built the environment`,
@@ -102,10 +110,14 @@ export const LIFECYCLE_COPY = {
   legacyHover:
     "Saved before checks were recorded, so nothing proved its checks can fail.",
   counts: ({
-    proved = 0,
     kept_as_written: kept = 0,
     not_proved: notProved = 0,
-  }) => `${proved} proved · ${kept} kept as written · ${notProved} not proved`,
+  }) => {
+    const parts = [];
+    if (kept > 0) parts.push(`${kept} kept as written`);
+    if (notProved > 0) parts.push(`${notProved} not proved`);
+    return parts.join(" · ");
+  },
   countsLegacy: (n) => ` · ${n} without a wrong-way example`,
   // Archived scenarios are left out of the list, so the count is also the way to them.
   countsArchived: (n) => `${n} archived`,
@@ -149,6 +161,7 @@ export const LIFECYCLE_COPY = {
     rowHint: "Being proved now. Its state updates when Validate finishes.",
     failed: (reason) =>
       `Validate didn't finish${reason ? `: ${reason.replace(/\.$/, "")}` : ""}. Nothing changed; scenarios keep their state.`,
+    unavailable: "Validation isn't available for this environment right now.",
     startFailed: "Couldn't start the validation. Try again.",
     tryAgain: "Try again",
   },
@@ -249,10 +262,20 @@ export const unsavedCheckboxProps = (row) =>
 
 export const SCENARIO_SOURCE_CHIP = {
   authoring: "Derived",
+  derived: "Derived",
   extend: "Extended",
   chat: "Chat",
   manual: "By hand",
   nudge: "Rebuild",
+  rebuild: "Rebuild",
+  session: "Session",
+  call: "Call",
+  trace: "Trace",
+  transcript: "Transcript",
+  dataset: "Dataset",
+  epoch: "Epoch",
+  release: "Release",
+  backfill: "Backfill",
 };
 
 const newestOf = (versions) =>
@@ -315,9 +338,9 @@ export const evidenceOriginHref = (origin, envId = null) => {
 export const rowSourceLabel = (row, batch) => {
   const fromEvidence = evidenceOriginLabel(row?.evidenceOrigin);
   if (fromEvidence) return fromEvidence;
-  return batch?.only && !isUnsavedAddition(row)
-    ? SCENARIO_SOURCE_CHIP[batch.version?.origin] || null
-    : null;
+  if (isUnsavedAddition(row)) return null;
+  const sourceKey = batch?.only ? batch.version?.origin : row?.batch?.source;
+  return (sourceKey && SCENARIO_SOURCE_CHIP[sourceKey]) || null;
 };
 
 // The three axes a reader scans scenarios by. The trace table on the run view

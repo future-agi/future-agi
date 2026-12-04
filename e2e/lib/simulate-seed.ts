@@ -226,6 +226,40 @@ export interface HarnessEnvironmentSeed {
   callIds?: Record<string, string>;
   /** With `pendingCheck`: the queued re-check the pairing waits for. */
   pendingCheckJobId?: string;
+  /** With `completedRuns`: completed child runs visible to recent_runs, runs/, and history/. */
+  completedRuns?: CompletedRunSeedResult[];
+  /** With `batches`: seeded HarnessScenarioBatch provenance containers. */
+  batches?: ScenarioBatchSeedResult[];
+}
+
+export type TrialOutcomeSeed =
+  | "passed"
+  | "failed"
+  | "inconclusive"
+  | { outcome: "passed" | "failed" | "inconclusive"; comparable?: boolean };
+
+export interface CompletedRunSeedInput {
+  outcomes: Record<string, TrialOutcomeSeed[]>;
+  minutesAgo?: number;
+}
+
+export interface CompletedRunSeedResult {
+  runId: string;
+  testExecutionId: string;
+}
+
+export interface ScenarioBatchSeedInput {
+  source: "derived" | "manual" | "chat" | "extend" | "rebuild" | "session" | "transcript" | "dataset" | "epoch";
+  label?: string;
+  keys: string[];
+  minutesAgo?: number;
+}
+
+export interface ScenarioBatchSeedResult {
+  batchId: string;
+  source: string;
+  label: string;
+  keys: string[];
 }
 
 /**
@@ -240,7 +274,7 @@ export interface HarnessEnvironmentSeed {
  * Refund scenarios use `lookup_order` and `issue_refund`; lookups use only
  * `lookup_order`. See e2e/lib/harness_environment_seed.py.
  */
-export function seedHarnessEnvironment(opts: {
+export interface HarnessEnvironmentSeedOptions {
   organizationId: string;
   workspaceId: string;
   refunds?: number;
@@ -270,7 +304,57 @@ export function seedHarnessEnvironment(opts: {
    * ended in `outcome`. Not with `trial`.
    */
   chatCalls?: { reply: string | null; outcome: 'passed' | 'failed' }[];
-}): HarnessEnvironmentSeed {
+  /** Opt-in completed child runs (HostedHarnessJob + CallExecution + HostedHarnessExecution). */
+  completedRuns?: CompletedRunSeedInput[];
+  /** Opt-in HarnessScenarioBatch provenance groups attached to seeded scenarios. */
+  batches?: ScenarioBatchSeedInput[];
+  /** Opt-in: persist kind="scenarios" HostedHarnessStageOutput so POST /scenarios/amend/ can amend the seeded suite. */
+  editableScenarios?: boolean;
+  /** Opt-in: scenario keys (or "@n" indices) seeded with must_pass=true in the sealed v1 suite. */
+  mustPassKeys?: string[];
+  /** Opt-in: use_case (Goal group) name per scenario key or "@n" index; omitted scenarios stay ungrouped. */
+  useCases?: Record<string, string>;
+}
+
+export function buildHarnessEnvironmentSeedOptions(
+  opts: Omit<HarnessEnvironmentSeedOptions, 'organizationId' | 'workspaceId'>,
+) {
+  return {
+    refunds: opts.refunds ?? 1,
+    lookups: opts.lookups ?? 1,
+    certified: opts.certified ?? true,
+    production_only: opts.productionOnly ?? null,
+    failed_check: opts.failedCheck ?? null,
+    pending_check: opts.pendingCheck ?? false,
+    proofs: opts.proofs ?? null,
+    archived: opts.archived ?? [],
+    actors: opts.actors ?? false,
+    trial: opts.trial ?? false,
+    tool_detail: opts.toolDetail ?? false,
+    workers: opts.workers ?? null,
+    refund_worker_budget: opts.refundWorkerBudget ?? false,
+    chat_calls: opts.chatCalls ?? null,
+    completed_runs: opts.completedRuns
+      ? opts.completedRuns.map((run) => ({
+        outcomes: run.outcomes,
+        ...(run.minutesAgo !== undefined ? { minutes_ago: run.minutesAgo } : {}),
+      }))
+      : null,
+    batches: opts.batches
+      ? opts.batches.map((batch) => ({
+        source: batch.source,
+        ...(batch.label !== undefined ? { label: batch.label } : {}),
+        keys: batch.keys,
+        ...(batch.minutesAgo !== undefined ? { minutes_ago: batch.minutesAgo } : {}),
+      }))
+      : null,
+    editable_scenarios: opts.editableScenarios ?? false,
+    must_pass_keys: opts.mustPassKeys ?? null,
+    use_cases: opts.useCases ?? null,
+  };
+}
+
+export function seedHarnessEnvironment(opts: HarnessEnvironmentSeedOptions): HarnessEnvironmentSeed {
   const suffix = seedSuffix();
   return runSeedScript(
     resolveBackendContainer(),
@@ -280,22 +364,7 @@ export function seedHarnessEnvironment(opts: {
       SEED_ORG_ID: opts.organizationId,
       SEED_WORKSPACE_ID: opts.workspaceId,
       SEED_SUFFIX: suffix,
-      SEED_OPTIONS: JSON.stringify({
-        refunds: opts.refunds ?? 1,
-        lookups: opts.lookups ?? 1,
-        certified: opts.certified ?? true,
-        production_only: opts.productionOnly ?? null,
-        failed_check: opts.failedCheck ?? null,
-        pending_check: opts.pendingCheck ?? false,
-        proofs: opts.proofs ?? null,
-        archived: opts.archived ?? [],
-        actors: opts.actors ?? false,
-        trial: opts.trial ?? false,
-        tool_detail: opts.toolDetail ?? false,
-        workers: opts.workers ?? null,
-        refund_worker_budget: opts.refundWorkerBudget ?? false,
-        chat_calls: opts.chatCalls ?? null,
-      }),
+      SEED_OPTIONS: JSON.stringify(buildHarnessEnvironmentSeedOptions(opts)),
     },
   ) as HarnessEnvironmentSeed;
 }
