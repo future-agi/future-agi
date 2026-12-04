@@ -28,13 +28,18 @@ import {
 } from "../lib/shard.ts";
 import { grepInvertPattern } from "../lib/quarantine.ts";
 import {
-  API_TRIES,
+  API_ATTEMPT_TIMEOUT_SECONDS,
+  API_BACKOFF_CAP_SECONDS,
+  API_RETRY_BUDGET_SECONDS,
+  API_RETRY_CUTOFF_SECONDS,
   annotation,
+  apiBackoff,
   checkParity,
   fileDurations,
   checkStackImages,
   ghDownload,
   ghJson,
+  JOBS_PAGE_SIZE,
   readRuntimeSkips,
   receiptArtifact,
   runAttempt,
@@ -481,57 +486,218 @@ test("a caller's prefix names the shard jobs; without one today's names hold", (
 // Run 45334240608: a paginated read came back cut short ("unexpected end of
 // JSON input") and the verdict failed with every shard green.
 const CUT = "unexpected end of JSON input";
+const BAD_GATEWAY = [1, "", "gh: HTTP 502: Bad Gateway"];
+// gh hung past the attempt timeout: spawnSync killed it.
+const HANG = "hang";
+// Every pause of one read whose tries all fail at once: 300 s in all.
+const FULL = [2, 4, 8, 16, ...Array(9).fill(30)].map((s) => s * 1000);
+// A monotonic clock that moves only when slept on, or when a try runs.
+const fakeClock = () => {
+  const clock = { at: 0, sleeps: [], warnings: [] };
+  clock.now = () => clock.at;
+  clock.sleep = (ms) => {
+    clock.sleeps.push(ms);
+    clock.at += ms;
+  };
+  clock.log = (line) => clock.warnings.push(line);
+  return clock;
+};
+// A try past the results throws a TypeError: the retries must have ended.
 const fakeGh = (...results) => {
+  let clock = null;
+  let took = 0;
+  if (results.at(-1)?.clock) ({ clock, took = 0 } = results.pop());
   const calls = [];
   const run = (command, args, options) => {
     calls.push([command, ...args]);
-    const [status, out, err] = results.shift();
+    assert.equal(options.timeout, 60_000);
+    const next = results.shift();
+    if (next === HANG) {
+      if (clock) clock.at += options.timeout;
+      const error = Object.assign(new Error("spawnSync gh ETIMEDOUT"), {
+        code: "ETIMEDOUT",
+      });
+      return { status: null, signal: "SIGTERM", error, stdout: null, stderr: "" };
+    }
+    if (clock) clock.at += took;
+    const [status, out, err] = next;
     if (options.stdio && out) writeSync(options.stdio[1], out);
     return { status, stdout: options.stdio ? null : out, stderr: err };
   };
   return { run, calls };
 };
+const quiet = (clock) => ({
+  sleep: clock.sleep,
+  now: clock.now,
+  log: clock.log,
+});
 
 test("an API read cut short or failing for a moment is read again from scratch", () => {
-  const sleeps = [];
+  const clock = fakeClock();
   const { run, calls } = fakeGh(
     [1, "", CUT],
     [0, '[{"jobs": [1,', ""],
     [0, '[{"jobs": [1]}]', ""],
   );
-  const sleep = (ms) => sleeps.push(ms);
-  assert.deepEqual(ghJson(["--paginate", "--slurp", "x"], { run, sleep }), [
-    { jobs: [1] },
-  ]);
+  assert.deepEqual(
+    ghJson(["--paginate", "--slurp", "x"], { run, ...quiet(clock) }),
+    [{ jobs: [1] }],
+  );
   assert.equal(calls.length, 3);
   assert.deepEqual(calls[0], ["gh", "api", "--paginate", "--slurp", "x"]);
-  assert.deepEqual(sleeps, [2000, 4000]);
+  assert.deepEqual(clock.sleeps, [2000, 4000]);
+  // Each retry is announced, naming the read, the error and the pause.
+  assert.equal(clock.warnings.length, 2);
+  assert.equal(
+    clock.warnings[0],
+    `::warning title=GitHub API read retried::gh api --paginate --slurp x failed (exit 1): ${CUT}; try 2 in 2 s`,
+  );
+  assert.match(
+    clock.warnings[1],
+    /^::warning title=GitHub API read retried::gh api --paginate --slurp x returned cut-short JSON \(.+\); try 3 in 4 s$/,
+  );
 });
 
-test("other API errors fail at once; retries are bounded and fail closed", () => {
-  const notFound = fakeGh([1, "", "gh: Not Found (HTTP 404)"]);
-  assert.throws(
-    () => ghJson(["x"], { run: notFound.run, sleep: () => {} }),
-    /Not Found \(HTTP 404\), after 1 tries/,
-  );
-  assert.equal(notFound.calls.length, 1);
-  for (const bad of [
-    [1, "", CUT],
-    [1, "", "HTTP 502: Bad Gateway"],
-    [0, "[{", ""],
+test("gh's deadline, stream and connection errors are read again", () => {
+  for (const error of [
+    'Get "https://api.github.com/x": context deadline exceeded',
+    "stream error: stream ID 1; CANCEL; received from peer",
+    "stream error: stream ID 5; INTERNAL_ERROR; received from peer",
+    "error connecting to api.github.com",
   ]) {
-    const always = fakeGh(...Array(API_TRIES).fill(bad));
-    const sleeps = [];
-    assert.throws(
-      () => ghJson(["x"], { run: always.run, sleep: (ms) => sleeps.push(ms) }),
-      new RegExp(`after ${API_TRIES} tries`),
-    );
-    assert.equal(always.calls.length, API_TRIES);
-    assert.deepEqual(sleeps, [2000, 4000, 8000]);
+    const clock = fakeClock();
+    const { run, calls } = fakeGh([1, "", error], [0, "[]", ""]);
+    assert.deepEqual(ghJson(["x"], { run, ...quiet(clock) }), [], error);
+    assert.equal(calls.length, 2, error);
+    assert.deepEqual(clock.sleeps, [2000], error);
   }
 });
 
-test("a download cut short is fetched again until it matches its digest", () => {
+test("other API errors fail at once", () => {
+  for (const error of [
+    "gh: Not Found (HTTP 404)",
+    "gh: Bad credentials (HTTP 401)",
+    "gh: Resource not accessible by integration (HTTP 403)",
+  ]) {
+    const clock = fakeClock();
+    const { run, calls } = fakeGh([1, "", error]);
+    assert.throws(
+      () => ghJson(["x"], { run, ...quiet(clock) }),
+      /\(HTTP 40[134]\), after 1 tries in 0 s$/,
+    );
+    assert.equal(calls.length, 1);
+    assert.deepEqual(clock.sleeps, []);
+  }
+  // Output over maxBuffer would be over it again: not retried.
+  const clock = fakeClock();
+  const buffer = Object.assign(new Error("spawnSync gh ENOBUFS"), {
+    code: "ENOBUFS",
+  });
+  let tries = 0;
+  const run = () => {
+    tries++;
+    return { status: null, error: buffer, stdout: "", stderr: "" };
+  };
+  assert.throws(
+    () => ghJson(["x"], { run, ...quiet(clock) }),
+    /ENOBUFS, after 1 tries/,
+  );
+  assert.equal(tries, 1);
+});
+
+test("a 5xx streak shorter than the budget is read out", () => {
+  // The jobs listing answered HTTP 502 for minutes on 4 Dec 2026; four tries
+  // (14 s) ejected the merge group. A 300 s streak is now read out.
+  const clock = fakeClock();
+  const { run, calls } = fakeGh(...Array(13).fill(BAD_GATEWAY), [0, "[{}]", ""]);
+  assert.deepEqual(ghJson(["x"], { run, ...quiet(clock) }), [{}]);
+  assert.equal(calls.length, 14);
+  assert.deepEqual(clock.sleeps, FULL);
+  assert.equal(clock.warnings.length, 13);
+  assert.match(clock.warnings.at(-1), /HTTP 502: Bad Gateway; try 14 in 30 s$/);
+});
+
+test("a streak longer than the budget fails closed with its tries and time", () => {
+  for (const bad of [
+    [1, "", CUT],
+    BAD_GATEWAY,
+    [1, "", "stream error: stream ID 3; REFUSED_STREAM; received from peer"],
+    [0, "[{", ""],
+  ]) {
+    const clock = fakeClock();
+    const always = fakeGh(...Array(14).fill(bad));
+    assert.throws(
+      () => ghJson(["x"], { run: always.run, ...quiet(clock) }),
+      /, after 14 tries in 300 s$/,
+    );
+    assert.equal(always.calls.length, 14);
+    assert.deepEqual(clock.sleeps, FULL);
+  }
+});
+
+test("the backoff doubles up to its cap, and slow or hung tries count against the budget", () => {
+  assert.deepEqual(
+    [1, 2, 3, 4, 5, 6, 7, 8, 9].map(apiBackoff),
+    [2, 4, 8, 16, 30, 30, 30, 30, 30],
+  );
+  assert.equal(API_BACKOFF_CAP_SECONDS, 30);
+  assert.equal(
+    FULL.reduce((sum, ms) => sum + ms, 0),
+    API_RETRY_BUDGET_SECONDS * 1000,
+  );
+  assert.equal(API_ATTEMPT_TIMEOUT_SECONDS, 60);
+  // Tries of 50 s: 50, +2, 50, +4, 50, +8, 50, +16, 50 = 280 s, and the next
+  // pause would end past 300 s.
+  let clock = fakeClock();
+  const slow = fakeGh(...Array(5).fill([1, "", "HTTP 503: Service Unavailable"]), {
+    clock,
+    took: 50_000,
+  });
+  assert.throws(
+    () => ghJson(["x"], { run: slow.run, ...quiet(clock) }),
+    /after 5 tries in 280 s$/,
+  );
+  assert.deepEqual(clock.sleeps, [2000, 4000, 8000, 16000]);
+  // A hung gh is killed after 60 s and read again.
+  clock = fakeClock();
+  const once = fakeGh(HANG, [0, "[]", ""], { clock });
+  assert.deepEqual(ghJson(["x"], { run: once.run, ...quiet(clock) }), []);
+  assert.deepEqual(clock.sleeps, [2000]);
+  clock = fakeClock();
+  const hung = fakeGh(...Array(5).fill(HANG), { clock });
+  assert.throws(
+    () => ghJson(["x"], { run: hung.run, ...quiet(clock) }),
+    /ETIMEDOUT, after 5 tries in 330 s$/,
+  );
+  assert.deepEqual(clock.sleeps, [2000, 4000, 8000, 16000]);
+});
+
+test("the receipts cutoff ends every read's retries", () => {
+  assert.equal(API_RETRY_CUTOFF_SECONDS, 90 + 300 + 150);
+  // Only `receipts` sets it, from its own start.
+  assert.match(
+    readFileSync(fileURLToPath(new URL("./shard-report.mjs", import.meta.url)), "utf8"),
+    /if \(command === "receipts"\) \{\n    retryDeadline = monotonic\(\) \+ API_RETRY_CUTOFF_SECONDS \* 1000;\n/,
+  );
+  let clock = fakeClock();
+  const cut = fakeGh(...Array(4).fill(BAD_GATEWAY));
+  assert.throws(
+    () => ghJson(["x"], { run: cut.run, ...quiet(clock), deadline: 20_000 }),
+    /after 4 tries in 14 s$/,
+  );
+  assert.deepEqual(clock.sleeps, [2000, 4000, 8000]);
+  // Past the cutoff a transient failure fails at once.
+  clock = fakeClock();
+  clock.at = 25_000;
+  const late = fakeGh(BAD_GATEWAY);
+  assert.throws(
+    () => ghJson(["x"], { run: late.run, ...quiet(clock), deadline: 20_000 }),
+    /after 1 tries in 0 s$/,
+  );
+  assert.deepEqual(clock.sleeps, []);
+});
+
+test("a download cut short is fetched again until it matches its digest, in one budget", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "gh-download-"));
   try {
     const file = path.join(dir, "artifact.zip");
@@ -539,21 +705,44 @@ test("a download cut short is fetched again until it matches its digest", () => 
     const sha = (data) => createHash("sha256").update(data).digest("hex");
     const digest = `sha256:${sha(whole)}`;
     const hash = (target) => sha(readFileSync(target));
-    const sleep = () => {};
+    let clock = fakeClock();
     const { run, calls } = fakeGh(
       [1, "", CUT],
       [0, "whole arch", ""],
       [0, whole, ""],
     );
-    ghDownload(["a/zip"], file, digest, { run, sleep, hash });
+    ghDownload(["a/zip"], file, digest, { run, hash, ...quiet(clock) });
     assert.equal(readFileSync(file, "utf8"), whole);
     assert.equal(calls.length, 3);
-    // It fails closed after the tries and leaves no mismatching file.
-    const short = fakeGh(...Array(API_TRIES).fill([0, "whole arch", ""]));
+    assert.deepEqual(clock.sleeps, [2000, 4000]);
+    // Mismatches and failures share the one budget (never a loop in a loop);
+    // then it fails closed and leaves no mismatching file.
+    clock = fakeClock();
+    const short = fakeGh(
+      ...Array(7).fill([[0, "whole arch", ""], BAD_GATEWAY]).flat(),
+    );
     assert.throws(
       () =>
-        ghDownload(["a/zip"], file, digest, { run: short.run, sleep, hash }),
-      new RegExp(`does not match ${digest}, after ${API_TRIES} tries`),
+        ghDownload(["a/zip"], file, digest, {
+          run: short.run,
+          hash,
+          ...quiet(clock),
+        }),
+      /HTTP 502: Bad Gateway, after 14 tries in 300 s$/,
+    );
+    assert.equal(short.calls.length, 14);
+    assert.deepEqual(clock.sleeps, FULL);
+    assert.equal(existsSync(file), false);
+    clock = fakeClock();
+    const mismatch = fakeGh(...Array(14).fill([0, "whole arch", ""]));
+    assert.throws(
+      () =>
+        ghDownload(["a/zip"], file, digest, {
+          run: mismatch.run,
+          hash,
+          ...quiet(clock),
+        }),
+      new RegExp(`does not match ${digest}, after 14 tries in 300 s$`),
     );
     assert.equal(existsSync(file), false);
   } finally {
@@ -1270,6 +1459,121 @@ test("each stack gets its own shard count, and every leg and report agree on it"
   assert.notEqual(run(["distributed"], { E2E_SHARDS: "0" }).status, 0);
 });
 
+test("the run's creation date is read again while GitHub answers 5xx, then fails closed", (t) => {
+  const { env, jobs } = workflow();
+  const step = jobs.changes.steps.find((s) => s.id === "shards");
+  const dir = mkdtempSync(path.join(tmpdir(), "e2e-created-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, "bin"));
+  const calls = path.join(dir, "calls");
+  const sleeps = path.join(dir, "sleeps");
+  // A fake gh: fails with FAKE_ERROR (exit FAKE_EXIT) for its first
+  // FAKE_FAILURES calls, then answers.
+  writeFileSync(
+    path.join(dir, "bin", "gh"),
+    `#!/usr/bin/env bash\necho "$*" >> "${calls}"\nif [ "$(wc -l < "${calls}")" -le "$FAKE_FAILURES" ]; then echo "$FAKE_ERROR" >&2; exit "$FAKE_EXIT"; fi\necho 2026-11-27T08:00:00Z\n`,
+    { mode: 0o755 },
+  );
+  // A fake sleep: records each pause and returns at once.
+  writeFileSync(
+    path.join(dir, "bin", "sleep"),
+    `#!/usr/bin/env bash\necho "$1" >> "${sleeps}"\n`,
+    { mode: 0o755 },
+  );
+  const lines = (file) =>
+    existsSync(file)
+      ? readFileSync(file, "utf8").split("\n").filter(Boolean)
+      : [];
+  const run = (failures, error, exit = 1) => {
+    rmSync(calls, { force: true });
+    rmSync(sleeps, { force: true });
+    const output = path.join(dir, "output");
+    writeFileSync(output, "");
+    const result = spawnSync("bash", ["-e", "-c", step.run], {
+      encoding: "utf8",
+      env: {
+        PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`,
+        GITHUB_OUTPUT: output,
+        GITHUB_REPOSITORY: "owner/repo",
+        GITHUB_RUN_ID: "1",
+        E2E_SHARDS: env.E2E_SHARDS,
+        E2E_STANDALONE_SHARDS: env.E2E_STANDALONE_SHARDS,
+        ANY: "true",
+        STACKS: '["distributed"]',
+        FALLIBILITY: "false",
+        FAKE_FAILURES: String(failures),
+        FAKE_ERROR: error,
+        FAKE_EXIT: String(exit),
+      },
+    });
+    return {
+      status: result.status,
+      stderr: result.stderr,
+      output: readFileSync(output, "utf8"),
+      calls: lines(calls),
+      sleeps: lines(sleeps).map(Number),
+    };
+  };
+  const pauses = [2, 4, 8, 16, ...Array(9).fill(30)];
+  // HTTP 502 for 300 s of pauses (as on 4 Dec 2026), then the answer.
+  const streak = run(13, "gh: HTTP 502: Bad Gateway");
+  assert.equal(streak.status, 0, streak.stderr);
+  assert.match(streak.output, /^today=2026-11-27$/m);
+  assert.deepEqual(
+    streak.calls,
+    Array(14).fill("api repos/owner/repo/actions/runs/1 --jq .created_at"),
+  );
+  assert.deepEqual(streak.sleeps, pauses);
+  assert.match(
+    streak.stderr,
+    /::warning title=GitHub API read retried::gh api repos\/owner\/repo\/actions\/runs\/1 --jq \.created_at: gh: HTTP 502: Bad Gateway; try 2 in 2 s\n/,
+  );
+  // Still failing when the budget is spent: the plan fails, naming the tries
+  // and the time, with gh's own error, and writes no date.
+  const outage = run(99, "gh: HTTP 502: Bad Gateway");
+  assert.notEqual(outage.status, 0);
+  assert.equal(outage.calls.length, 14);
+  assert.deepEqual(outage.sleeps, pauses);
+  assert.match(outage.stderr, /failed after 14 tries in 300 s: gh: HTTP 502/);
+  assert.doesNotMatch(outage.output, /^today=/m);
+  // Cut short, it is read again.
+  const cut = run(1, `failed to parse jq expression: ${CUT}`);
+  assert.equal(cut.status, 0, cut.stderr);
+  assert.deepEqual(cut.sleeps, [2]);
+  // A try that timeout(1) had to kill (exit 137, nothing on stderr) hung:
+  // it is read again, like one that timed out (124).
+  const killed = run(1, "", 137);
+  assert.equal(killed.status, 0, killed.stderr);
+  assert.deepEqual(killed.sleeps, [2]);
+  assert.match(killed.stderr, /: no answer within 60 s; try 2 in 2 s\n/);
+  // Anything else fails at once.
+  const missing = run(99, "gh: Not Found (HTTP 404)");
+  assert.notEqual(missing.status, 0);
+  assert.equal(missing.calls.length, 1);
+  assert.deepEqual(missing.sleeps, []);
+  // Bash's SECONDS is whole seconds: a boundary may fall inside the one try.
+  assert.match(missing.stderr, /failed after 1 tries in [01] s: gh: Not Found/);
+});
+
+test("the jobs that retry GitHub reads have room for the retries", () => {
+  const { jobs } = workflow();
+  // The shards step: 300 s of pauses and a last 60 s try, the db step's
+  // 2 minutes and about 2 for the rest, inside the changes job.
+  assert.equal(jobs.changes["timeout-minutes"], 15);
+  assert.ok(300 + 60 + 120 + 120 <= 15 * 60);
+  // The receipts step: no retry pause after 540 s, one try in flight and
+  // about 90 s of downloads, inside its own limit and then the job's.
+  const receipts = jobs.report.steps.find(
+    (s) => s.run === "node scripts/shard-report.mjs receipts",
+  );
+  assert.equal(receipts["timeout-minutes"], 13);
+  assert.ok(
+    API_RETRY_CUTOFF_SECONDS + API_ATTEMPT_TIMEOUT_SECONDS + 90 <= 13 * 60,
+  );
+  assert.equal(jobs.report["timeout-minutes"], 25);
+  assert.ok(13 * 60 + 4 * 60 <= 25 * 60);
+});
+
 test("a pull request run also reads its current labels, adds Standalone only, and keeps the event's labels when the read fails", (t) => {
   const changes = workflow().jobs.changes;
   const step = changes.steps.find((s) => s.id === "labels");
@@ -1959,4 +2263,16 @@ test("both workflows record and upload each shard's pulled images under one name
       'if [[ $E2E_STACK == standalone ]]; then built+=("futureagi/standalone:$IMAGE_TAG"); fi',
     ),
   );
+});
+
+test("receipts read the jobs listing thirty to a page", () => {
+  // GitHub answered per_page=100 with HTTP 502 on large runs while
+  // per_page=30 returned every job, so the listing asks for 30.
+  assert.equal(JOBS_PAGE_SIZE, 30);
+  const source = readFileSync(
+    fileURLToPath(new URL("./shard-report.mjs", import.meta.url)),
+    "utf8",
+  );
+  assert.match(source, /jobs\?filter=all&per_page=\$\{JOBS_PAGE_SIZE\}/);
+  assert.doesNotMatch(source, /jobs\?[^`"]*per_page=100/);
 });

@@ -73,7 +73,10 @@ env:
 jobs:
   changes:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # The shards step retries its one GitHub API read for up to 300 s plus a
+    # last 60 s try (360 s); the db step stops at 2 minutes; checkout, the
+    # migration check and planning take about 2: about 10 minutes, 5 short.
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read # immutable creation date for partial reruns
@@ -276,9 +279,53 @@ jobs:
           echo "legs=$legs" >> "$GITHUB_OUTPUT"
           echo "Expected E2E legs: $legs"
           echo "totals=$totals" >> "$GITHUB_OUTPUT"
+          # GitHub REST can answer 5xx for minutes (4 Dec 2026), so this read
+          # is retried as futureagi/.ci/check_collected_ids.py retries its
+          # reads: after a transient failure (gh's stderr matches $transient,
+          # or the 60 s try timed out), pauses of 2, 4, 8, 16, then 30 s, while
+          # the time since the first try plus the next pause stays within
+          # 300 s. Anything else, or a read still failing then, fails the plan
+          # with gh's own error. A cut-short body fails --jq ("unexpected end
+          # of JSON input"), so a partial answer is never used.
+          transient='unexpected end of JSON input|HTTP 5[0-9][0-9]|HTTP 429|rate limit|timed? ?out|connection (reset|refused)|(^|[^[:alnum:]_])EOF([^[:alnum:]_]|$)|TLS handshake|temporarily unavailable|Bad Gateway|Service Unavailable|Gateway Timeout|stream error: stream ID [0-9]+|RST_STREAM|context deadline exceeded|INTERNAL_ERROR|error connecting to'
+          gh_read() {
+            local start=$SECONDS slept=0 delay=2 tries=0 rc out err spent reason stop hung
+            err=$(mktemp)
+            while :; do
+              tries=$((tries + 1))
+              rc=0
+              out=$(timeout -k 5 60 gh api "$@" 2>"$err") || rc=$?
+              if [[ $rc == 0 ]]; then
+                rm -f "$err"
+                printf '%s\n' "$out"
+                return 0
+              fi
+              # A pause sleeps at least its length: the pauses bound the time spent.
+              spent=$((SECONDS - start))
+              if ((slept > spent)); then spent=$slept; fi
+              reason=$(tail -n 1 "$err")
+              # timeout exits 124, or 137 when gh ignored TERM and -k killed it.
+              hung=
+              if [[ $rc == 124 || $rc == 137 ]]; then hung=1; reason="no answer within 60 s"; fi
+              stop=
+              if [[ -z $hung ]] && ! grep -qiE "$transient" "$err"; then stop=1; fi
+              if ((spent + delay > 300)); then stop=1; fi
+              # Messages go to stderr: stdout is the answer.
+              if [[ -n $stop ]]; then
+                echo "::error title=GitHub API::gh api $* failed after $tries tries in $spent s: ${reason//%/%25}" >&2
+                cat "$err" >&2
+                rm -f "$err"
+                return "$rc"
+              fi
+              echo "::warning title=GitHub API read retried::gh api $*: ${reason//%/%25}; try $((tries + 1)) in $delay s" >&2
+              sleep "$delay"
+              slept=$((slept + delay))
+              delay=$((delay >= 16 ? 30 : delay * 2))
+            done
+          }
           # One date for the whole run: a quarantine entry that expires today
           # must be in or out for every shard and for the report job alike.
-          created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          created=$(gh_read "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
           [[ $created =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})T ]]
           echo "today=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
       - name: Find each stack's saved database dump for this commit
@@ -2213,7 +2260,13 @@ jobs:
       matrix:
         stack: ${{ fromJSON(needs.changes.outputs.stacks) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The receipts step retries GitHub API reads (shard-report.mjs: up to
+    # 300 s a read, no retry pause later than 540 s after it starts), so it
+    # has its own 13-minute limit: 540 s + one 60 s try in flight + about 90 s
+    # for up to 17 downloads after recovery = about 690 s (11.5 minutes).
+    # Install, merge, listing, parity and uploads took the rest of the old
+    # 15-minute budget, an estimated 3 to 4 minutes: about 15.5 in all.
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: e2e
@@ -2238,6 +2291,8 @@ jobs:
         run: yarn install --frozen-lockfile
 
       - name: Download verified shard and once-per-stack receipts
+        # A hang fails here, not on the job timeout (arithmetic above).
+        timeout-minutes: 13
         env:
           GH_TOKEN: ${{ github.token }}
           SHARD_TOTAL: ${{ fromJSON(needs.changes.outputs.shard_totals)[matrix.stack] }}
