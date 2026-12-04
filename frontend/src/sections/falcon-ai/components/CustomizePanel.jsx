@@ -28,12 +28,12 @@ import {
   fetchConnectors,
   deleteConnector,
   updateConnectorTools,
-  discoverConnectorTools,
 } from "../hooks/useFalconAPI";
 import useFalconStore from "../store/useFalconStore";
 import ToolsSkeleton from "./ToolsSkeleton";
 import ConnectorDetailError from "./ConnectorDetailError";
 import { useConnectorToolPermissions } from "../hooks/useConnectorToolPermissions";
+import { useConnectorOAuthPopup } from "../hooks/useConnectorOAuthPopup";
 import {
   LAST_ENABLED_TOOL_HINT,
   isOnlyEnabledTool,
@@ -1256,6 +1256,7 @@ function ConnectorDetailPanel({
   isEditing,
   onDisconnect,
   onReauth,
+  onOpenOAuth,
   onToolToggle,
   onToolsAllow,
   toolError,
@@ -1347,11 +1348,7 @@ function ConnectorDetailPanel({
             authResult?.auth_url ||
             authResult?.oauth_url;
           if (authUrl) {
-            window.open(
-              authUrl,
-              "falcon_oauth",
-              "width=600,height=700,popup=yes",
-            );
+            onOpenOAuth?.(authUrl, connectorData.id);
           }
         } catch {
           // Auth will be retried via Re-authenticate button
@@ -1957,6 +1954,7 @@ ConnectorDetailPanel.propTypes = {
   isEditing: PropTypes.bool,
   onDisconnect: PropTypes.func,
   onReauth: PropTypes.func,
+  onOpenOAuth: PropTypes.func,
   onToolToggle: PropTypes.func,
   onToolsAllow: PropTypes.func,
   toolError: PropTypes.string,
@@ -2266,47 +2264,31 @@ export default function CustomizePanel() {
     setIsEditingConnector(false);
   }, [loadConnectors, abandonDetailRequest]);
 
-  // Listen for OAuth callback postMessage from popup
-  useEffect(() => {
-    const handler = async (event) => {
-      if (event.data?.type !== "falcon_oauth_callback") return;
-      if (event.data.status !== "success") return;
+  // Result of the OAuth popup, for the connector the popup was opened for. The
+  // callback has already discovered that connector's tools, so nothing is
+  // discovered here, and a connector selected since is left alone.
+  const handleOAuthComplete = useCallback(
+    async ({ connectorId, status }) => {
+      if (status !== "success") return;
 
-      const connectorId = selectedItem?.id;
-
-      // Refresh the connectors list first
-      await loadConnectors();
-
-      // If we have a selected connector, trigger tool discovery and refresh it
-      if (connectorId) {
-        try {
-          // Backend already discovers tools during OAuth callback, but call
-          // discover again to ensure we have the latest tools and to handle
-          // any race conditions where the callback hasn't finished yet.
-          await discoverConnectorTools(connectorId);
-        } catch {
-          // Tool discovery may have already been done by the backend callback;
-          // if this fails, the connector data from loadConnectors is still valid.
-        }
-
-        // Re-select through handleSelectItem rather than assigning the row:
-        // the list serializer carries neither discovered_tools nor
-        // enabled_tool_names, so assigning it would blank the tools the user
-        // just authorised. handleSelectItem fetches the detail record and
-        // takes a ticket, so a slow response can't land on a newer selection.
-        try {
-          const data = await fetchConnectors();
-          const results = data.results || data || [];
-          const updated = results.find((c) => c.id === connectorId);
-          if (updated) await handleSelectItem(updated);
-        } catch {
-          // silent — loadConnectors already refreshed the list
-        }
+      const refreshes = [loadConnectors()];
+      // Re-select through handleSelectItem rather than assigning the row: the
+      // list serializer carries neither discovered_tools nor
+      // enabled_tool_names, so assigning it would blank the tools the user
+      // just authorised. handleSelectItem fetches the detail record and takes
+      // a ticket, so a slow response can't land on a newer selection.
+      if (
+        selectedTab === "connectors" &&
+        selectedItem?.id != null &&
+        String(selectedItem.id) === String(connectorId)
+      ) {
+        refreshes.push(handleSelectItem(selectedItem));
       }
-    };
-    window.addEventListener("message", handler);
-    return () => window.removeEventListener("message", handler);
-  }, [loadConnectors, selectedItem?.id, handleSelectItem]);
+      await Promise.all(refreshes);
+    },
+    [loadConnectors, handleSelectItem, selectedItem, selectedTab],
+  );
+  const openOAuthPopup = useConnectorOAuthPopup(handleOAuthComplete);
 
   const handleReauth = useCallback(
     async (connectorId) => {
@@ -2322,12 +2304,8 @@ export default function CustomizePanel() {
           result?.result?.authorizationUrl ||
           result?.result?.authorization_url;
         if (authUrl) {
-          window.open(
-            authUrl,
-            "falcon_oauth",
-            "width=600,height=700,popup=yes",
-          );
-          return; // postMessage handler will refresh when popup completes
+          openOAuthPopup(authUrl, connectorId);
+          return; // handleOAuthComplete refreshes when the popup completes
         }
         // Non-OAuth: result contains updated connector
         loadConnectors();
@@ -2348,7 +2326,7 @@ export default function CustomizePanel() {
         }
       }
     },
-    [loadConnectors, connectors],
+    [loadConnectors, connectors, openOAuthPopup],
   );
 
   const handleDisconnect = useCallback(
@@ -2417,6 +2395,7 @@ export default function CustomizePanel() {
             isEditing={isEditingConnector}
             onDisconnect={handleDisconnect}
             onReauth={handleReauth}
+            onOpenOAuth={openOAuthPopup}
             onToolToggle={handleToolToggle}
             onToolsAllow={handleToolsAllow}
             toolError={toolError}
