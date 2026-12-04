@@ -13,16 +13,19 @@ for real.
 
 import json
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import status
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from agent_playground.models.graph import Graph
 from agent_playground.models.node import Node
+from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
 
@@ -66,13 +69,15 @@ class _Copies:
     Honours the real reader's scope: ``newest_trace_project`` picks the newest
     copy among ``project_ids`` (ties broken by project id), ``get_trace_row``
     and ``list_by_trace`` read only the pinned project, and an unpinned span
-    read fails as the real one does.
+    read fails as the real one does. A copy added with ``fail_span_read``
+    raises on its span read, as a ClickHouse error would.
     """
 
     def __init__(self):
         self.copies = []
+        self.span_reads = []
 
-    def add(self, project, trace_id, *, name, version, spans):
+    def add(self, project, trace_id, *, name, version, spans, fail_span_read=False):
         self.copies.append(
             SimpleNamespace(
                 project_id=str(project.id),
@@ -80,6 +85,7 @@ class _Copies:
                 name=name,
                 version=version,
                 spans=spans,
+                fail_span_read=fail_span_read,
             )
         )
 
@@ -117,7 +123,10 @@ class _Copies:
 
     def list_by_trace(self, trace_id, *, project_id=None, **_):
         assert project_id, "unpinned span read"
+        self.span_reads.append((str(trace_id), str(project_id)))
         copy = self._copy(trace_id, project_id)
+        if copy and copy.fail_span_read:
+            raise RuntimeError("clickhouse span read failed")
         return list(copy.spans) if copy else []
 
 
@@ -376,6 +385,107 @@ class TestTraceToGraphAPI:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert response.data["detail"] == NO_LLM_SPANS
         assert not _graphs_from(trace_no_llm).exists()
+
+    def test_postgres_fallback_reads_only_the_resolved_project(
+        self,
+        authenticated_client,
+        clickhouse,
+        project,
+        other_organization,
+        user,
+        llm_node_template,
+    ):
+        """A ClickHouse span-read failure falls back to Postgres spans of the
+        resolved project only, never another organization's legacy rows for the
+        same trace id."""
+        foreign_secret = "org-b-secret-llm-call"
+        foreign_workspace = Workspace.no_workspace_objects.create(
+            name="Legacy Org Workspace",
+            organization=other_organization,
+            is_default=True,
+            is_active=True,
+            created_by=user,
+        )
+        foreign_project = _project(other_organization, foreign_workspace, "Legacy")
+        trace_id = uuid.uuid4()
+        # Org B: a legacy Postgres trace with this id and an LLM span.
+        foreign_trace = Trace.no_workspace_objects.create(
+            id=trace_id, project=foreign_project, name="Legacy", input={}, output={}
+        )
+        now = timezone.now()
+        ObservationSpan.no_workspace_objects.create(
+            id=f"span_{uuid.uuid4().hex[:16]}",
+            project=foreign_project,
+            trace=foreign_trace,
+            name=foreign_secret,
+            observation_type="llm",
+            start_time=now,
+            end_time=now + timedelta(seconds=1),
+            input={"messages": [{"role": "user", "content": foreign_secret}]},
+            output={"choices": [{"message": {"content": foreign_secret}}]},
+            model="gpt-4",
+            model_parameters={},
+            status="OK",
+            span_attributes={},
+        )
+        # Org A (the caller): a ClickHouse copy whose span read fails.
+        clickhouse.add(
+            project,
+            trace_id,
+            name="Own Trace",
+            version=1,
+            spans=[_ch_span("Own LLM")],
+            fail_span_read=True,
+        )
+
+        response = authenticated_client.post(
+            self.URL,
+            data={"trace_id": str(trace_id)},
+            format="json",
+        )
+
+        # The fallback ran, for the caller's project only.
+        assert clickhouse.span_reads == [(str(trace_id), str(project.id))]
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
+        assert response.data["detail"] == NO_LLM_SPANS
+        assert foreign_secret not in response.content.decode()
+        assert not _graphs_from(trace_id).exists()
+        assert not Node.no_workspace_objects.filter(name=foreign_secret).exists()
+
+    def test_project_scope_over_the_trace_detail_cap_is_refused(
+        self, authenticated_client, replayed_trace, llm_node_template, monkeypatch
+    ):
+        # Trace detail's cap, lowered: the caller has two projects in scope.
+        monkeypatch.setattr(
+            "tracer.services.clickhouse.v2.trace_detail_reads._MAX_ACCESSIBLE_PROJECTS",
+            1,
+        )
+
+        unpinned = authenticated_client.post(
+            self.URL,
+            data={"trace_id": str(replayed_trace.trace_id)},
+            format="json",
+        )
+
+        assert unpinned.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert unpinned.data["code"] == "service_unavailable"
+        assert unpinned.data["detail"] == (
+            "Trace details are temporarily unavailable. Please retry."
+        )
+        assert not _graphs_from(replayed_trace.trace_id).exists()
+
+        # A pinned call is one project, under the cap.
+        pinned = authenticated_client.post(
+            self.URL,
+            data={
+                "trace_id": str(replayed_trace.trace_id),
+                "project_id": str(replayed_trace.older.id),
+            },
+            format="json",
+        )
+
+        assert pinned.status_code == status.HTTP_201_CREATED, pinned.data
+        assert _node_names(pinned) == ["older call"]
 
     def test_unauthenticated(self, api_client, trace_with_llm_spans):
         response = api_client.post(
