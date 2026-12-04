@@ -77902,6 +77902,16 @@
                             "train",
                             "test"
                         ]
+                    },
+                    {
+                        "name": "trials",
+                        "in": "query",
+                        "description": "Repeat trials per scenario used to calculate total conversations (1..20, default 1).",
+                        "required": false,
+                        "type": "integer",
+                        "default": 1,
+                        "maximum": 20,
+                        "minimum": 1
                     }
                 ],
                 "responses": {
@@ -77964,7 +77974,69 @@
                     "202": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/HarnessRunCreateResponse"
+                            "$ref": "#/definitions/HarnessRunSubmitResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RunNotCreatedError"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/runs/by-idempotency-key/": {
+            "get": {
+                "operationId": "simulate_api_harness_environments_runs_by_idempotency_key",
+                "description": "Resolve a previously submitted run from its Idempotency-Key header value.",
+                "parameters": [
+                    {
+                        "name": "key",
+                        "in": "query",
+                        "description": "Idempotency-Key header value originally submitted to POST .../run/.",
+                        "required": true,
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RunByIdempotencyKeyResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "501": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
                     "default": {
@@ -83488,6 +83560,124 @@
                 }
             ]
         },
+        "/simulate/api/run-groups/": {
+            "post": {
+                "operationId": "simulate_api_run_groups_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SimulationRunGroupCreateRequest"
+                        }
+                    },
+                    {
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "description": "A fresh UUID per build or run; reuse it only to repeat the same operation.",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SimulationRunGroupCreateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "501": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/run-groups/{group_id}/": {
+            "get": {
+                "operationId": "simulate_api_run_groups_retrieve",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SimulationRunGroupDetailResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "501": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "group_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/run-tests/": {
             "get": {
                 "operationId": "simulate_api_run-tests_list",
@@ -87941,6 +88131,51 @@
                 }
             ]
         },
+        "/simulate/v3/shared-runs/{token}/": {
+            "get": {
+                "operationId": "simulate_v3_shared_run_retrieve",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SharedRunReportResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "501": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "token",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/v3/test-executions/{test_execution_id}/analytics/": {
             "get": {
                 "operationId": "simulate_v3_test_execution_analytics",
@@ -88380,6 +88615,57 @@
                 }
             ]
         },
+        "/simulate/v3/test-executions/{test_execution_id}/cost/": {
+            "get": {
+                "operationId": "simulate_v3_test_execution_cost",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RunCostResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "501": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/v3/test-executions/{test_execution_id}/export/": {
             "post": {
                 "operationId": "simulate_v3_test_execution_export",
@@ -88420,6 +88706,194 @@
                 }
             ]
         },
+        "/simulate/v3/test-executions/{test_execution_id}/live/": {
+            "get": {
+                "operationId": "simulate_v3_test_execution_live",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/LiveRunSnapshot"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "501": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/v3/test-executions/{test_execution_id}/live/events/": {
+            "get": {
+                "operationId": "simulate_v3_test_execution_live_events",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "after",
+                        "in": "query",
+                        "description": "Opaque monotonic cursor; returns events strictly after this position.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 128
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Maximum number of live events to return (1..500, default 200).",
+                        "required": false,
+                        "type": "integer",
+                        "default": 200,
+                        "maximum": 500,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "scenario_key",
+                        "in": "query",
+                        "description": "Optional execution_key filter to return events for a single trial.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/LiveRunEventsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "501": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/v3/test-executions/{test_execution_id}/live/trials/{call_execution_id}/": {
+            "get": {
+                "operationId": "simulate_v3_test_execution_live_trial",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/LiveTrialEvidenceResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "501": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "call_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/v3/test-executions/{test_execution_id}/reliability/": {
             "get": {
                 "operationId": "simulate_v3_test_execution_reliability",
@@ -88442,6 +88916,221 @@
                 "tags": [
                     "simulate"
                 ]
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/v3/test-executions/{test_execution_id}/resume-plan/": {
+            "get": {
+                "operationId": "simulate_v3_test_execution_resume_plan",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RunResumePlanResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "501": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/v3/test-executions/{test_execution_id}/share/": {
+            "get": {
+                "operationId": "simulate_v3_test_execution_share_retrieve",
+                "description": "GET/POST/DELETE: read, create, or revoke a read-only share link for a finished run.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RunShareResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "501": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "simulate_v3_test_execution_share_create",
+                "description": "GET/POST/DELETE: read, create, or revoke a read-only share link for a finished run.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RunShareCreateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RunShareResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "501": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "simulate_v3_test_execution_share_revoke",
+                "description": "GET/POST/DELETE: read, create, or revoke a read-only share link for a finished run.",
+                "parameters": [],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "204": {
+                        "description": "Revoked"
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "501": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -203209,23 +203898,27 @@
                 },
                 "provider": {
                     "title": "Provider",
+                    "description": "Provider display name when kind is provider or LiveKit; null otherwise.",
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
                 },
                 "requested_at": {
                     "title": "Requested at",
+                    "description": "Timestamp when the stop was requested.",
                     "type": "string",
                     "format": "date-time"
                 },
                 "confirmed_at": {
                     "title": "Confirmed at",
+                    "description": "Timestamp when stop confirmation completed, or null while pending.",
                     "type": "string",
                     "format": "date-time",
                     "x-nullable": true
                 },
                 "confirmed_by": {
                     "title": "Confirmed by",
+                    "description": "Mechanism or outcome that settled the stop confirmation, or null while pending.",
                     "type": "string",
                     "enum": [
                         "sandbox_absent",
@@ -203268,6 +203961,7 @@
             "x-nullable": true
         },
         "RunResumeEntry": {
+            "description": "Chronological history of prior resume actions on this run.",
             "required": [
                 "at",
                 "by",
@@ -203277,18 +203971,22 @@
             "properties": {
                 "at": {
                     "title": "At",
+                    "description": "Timestamp when the run was resumed.",
                     "type": "string",
                     "format": "date-time"
                 },
                 "by": {
                     "title": "By",
+                    "description": "User ID who triggered the resume, or null when system-initiated.",
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
                 },
                 "calls": {
                     "title": "Calls",
-                    "type": "integer"
+                    "description": "Number of unfinished calls queued by this resume.",
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },
@@ -203303,19 +204001,25 @@
             "properties": {
                 "resumable": {
                     "title": "Resumable",
+                    "description": "True when the run ended early with at least one unbilled unfinished trial.",
                     "type": "boolean"
                 },
                 "finished": {
                     "title": "Finished",
+                    "description": "Count of finished trials that will not be re-run or re-charged; null unless resumable.",
                     "type": "integer",
+                    "minimum": 0,
                     "x-nullable": true
                 },
                 "unfinished": {
                     "title": "Unfinished",
+                    "description": "Count of unfinished trials eligible to resume; null unless resumable.",
                     "type": "integer",
+                    "minimum": 0,
                     "x-nullable": true
                 },
                 "history": {
+                    "description": "Chronological history of prior resume actions on this run.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/RunResumeEntry"
@@ -209630,6 +210334,84 @@
                 }
             }
         },
+        "HarnessRunPlanReadinessLine": {
+            "description": "Per-check readiness lines sourced from the readiness catalogue, including cancel status.",
+            "required": [
+                "check",
+                "status",
+                "detail"
+            ],
+            "type": "object",
+            "properties": {
+                "check": {
+                    "title": "Check",
+                    "description": "Readiness catalogue check identifier (e.g. start, message, continuity, cancel).",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "description": "Measured readiness status for this check.",
+                    "type": "string",
+                    "enum": [
+                        "supported",
+                        "partial",
+                        "blocked",
+                        "unavailable",
+                        "untested",
+                        "stale"
+                    ]
+                },
+                "detail": {
+                    "title": "Detail",
+                    "description": "Plain-English status detail displayed in the run plan.",
+                    "type": "string",
+                    "maxLength": 500
+                }
+            }
+        },
+        "HarnessRunPlanBlocker": {
+            "description": "Actionable preflight blockers surfaced with optional inline field repair metadata.",
+            "required": [
+                "code",
+                "field",
+                "message",
+                "fix"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "description": "Machine-readable blocker code (e.g. runtime_native_command_missing).",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "field": {
+                    "title": "Field",
+                    "description": "Inline editable agent field name (e.g. start_command, session_id), or null.",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "description": "Plain-English explanation of what blocks this run.",
+                    "type": "string",
+                    "maxLength": 500,
+                    "minLength": 1
+                },
+                "fix": {
+                    "title": "Fix",
+                    "description": "Actionable fix instruction shown beside the inline control, or null.",
+                    "type": "string",
+                    "maxLength": 500,
+                    "x-nullable": true
+                }
+            }
+        },
         "HarnessRunPlan": {
             "required": [
                 "versions",
@@ -209691,6 +210473,26 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "conversations": {
+                    "title": "Conversations",
+                    "description": "Total conversations this run will execute (runnable scenarios multiplied by trials).",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "readiness_lines": {
+                    "description": "Per-check readiness lines sourced from the readiness catalogue, including cancel status.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessRunPlanReadinessLine"
+                    }
+                },
+                "blockers": {
+                    "description": "Actionable preflight blockers surfaced with optional inline field repair metadata.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessRunPlanBlocker"
+                    }
                 }
             }
         },
@@ -209751,86 +210553,208 @@
                 }
             }
         },
-        "HarnessRunCreateResponse": {
+        "HarnessRunSubmitResponse": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "enum": [
+                        "run_submit_unconfirmed"
+                    ],
+                    "description": "Present only when submission confirmation timed out."
+                },
+                "idempotency_key": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "description": "Present only when code is run_submit_unconfirmed."
+                },
+                "environment_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Present on a confirmed run creation."
+                },
+                "job_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Present on a confirmed run creation."
+                },
+                "run_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Present on a confirmed run creation."
+                },
+                "run_test_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Present on a confirmed run creation."
+                },
+                "test_execution_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Present on a confirmed run creation."
+                }
+            },
+            "description": "Either a confirmed HarnessRunCreateResponse or a RunSubmitUnconfirmed outcome when workflow dispatch timed out.",
+            "x-anyOf": [
+                {
+                    "$ref": "#/definitions/HarnessRunCreateResponse"
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                        "code",
+                        "idempotency_key"
+                    ],
+                    "properties": {
+                        "code": {
+                            "type": "string",
+                            "enum": [
+                                "run_submit_unconfirmed"
+                            ],
+                            "description": "Stable code indicating the client should look up the run by idempotency key."
+                        },
+                        "idempotency_key": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 255,
+                            "description": "Idempotency key to pass to GET .../runs/by-idempotency-key/?key=."
+                        }
+                    }
+                }
+            ]
+        },
+        "RunNotCreatedError": {
             "required": [
-                "environment_id",
-                "job_id",
-                "run_id",
-                "run_test_id",
-                "test_execution_id",
-                "scenario_count",
-                "trials",
-                "total_calls",
-                "state",
-                "stage",
-                "versions",
-                "warnings",
-                "selection"
+                "code",
+                "detail"
             ],
             "type": "object",
             "properties": {
-                "environment_id": {
-                    "title": "Environment id",
+                "code": {
+                    "title": "Code",
+                    "description": "Stable refusal code confirming nothing was persisted or charged.",
                     "type": "string",
-                    "format": "uuid"
+                    "enum": [
+                        "run_not_created"
+                    ]
                 },
-                "job_id": {
-                    "title": "Job id",
+                "detail": {
+                    "title": "Detail",
+                    "description": "Plain-English message explaining why the run was not created.",
                     "type": "string",
-                    "format": "uuid"
-                },
-                "run_id": {
-                    "title": "Run id",
-                    "type": "string",
-                    "format": "uuid"
-                },
+                    "maxLength": 500,
+                    "minLength": 1
+                }
+            }
+        },
+        "RunByIdempotencyKeyResponse": {
+            "required": [
+                "run_test_id",
+                "test_execution_id",
+                "status"
+            ],
+            "type": "object",
+            "properties": {
                 "run_test_id": {
                     "title": "Run test id",
+                    "description": "RunTest ID of the submitted run.",
                     "type": "string",
                     "format": "uuid"
                 },
                 "test_execution_id": {
                     "title": "Test execution id",
+                    "description": "TestExecution ID of the submitted run.",
                     "type": "string",
                     "format": "uuid"
                 },
-                "scenario_count": {
-                    "title": "Scenario count",
-                    "type": "integer",
-                    "minimum": 1
-                },
-                "trials": {
-                    "title": "Trials",
-                    "type": "integer",
-                    "maximum": 20,
-                    "minimum": 1
-                },
-                "total_calls": {
-                    "title": "Total calls",
-                    "type": "integer",
-                    "minimum": 1
-                },
-                "state": {
-                    "title": "State",
+                "status": {
+                    "title": "Status",
+                    "description": "Current derived LiveRunStatus of the submitted run.",
                     "type": "string",
-                    "minLength": 1
+                    "enum": [
+                        "queued",
+                        "running",
+                        "stop_requested",
+                        "stopped",
+                        "stop_unconfirmed",
+                        "cleanup_failed",
+                        "completed",
+                        "failed",
+                        "interrupted"
+                    ]
+                }
+            }
+        },
+        "ApiErrorResponse": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
                 },
-                "stage": {
-                    "title": "Stage",
+                "type": {
+                    "title": "Type",
                     "type": "string",
-                    "minLength": 1
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
                 },
-                "versions": {
-                    "$ref": "#/definitions/HarnessRunPinnedVersions"
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
                 },
-                "warnings": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/HarnessRunWarning"
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
                     }
-                },
-                "selection": {
-                    "$ref": "#/definitions/HarnessRunReadinessSelection"
                 }
             }
         },
@@ -212984,6 +213908,89 @@
                     "type": "string",
                     "maxLength": 128,
                     "minLength": 1
+                }
+            }
+        },
+        "HarnessRunCreateResponse": {
+            "required": [
+                "environment_id",
+                "job_id",
+                "run_id",
+                "run_test_id",
+                "test_execution_id",
+                "scenario_count",
+                "trials",
+                "total_calls",
+                "state",
+                "stage",
+                "versions",
+                "warnings",
+                "selection"
+            ],
+            "type": "object",
+            "properties": {
+                "environment_id": {
+                    "title": "Environment id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "job_id": {
+                    "title": "Job id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_test_id": {
+                    "title": "Run test id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "test_execution_id": {
+                    "title": "Test execution id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "scenario_count": {
+                    "title": "Scenario count",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "maximum": 20,
+                    "minimum": 1
+                },
+                "total_calls": {
+                    "title": "Total calls",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "stage": {
+                    "title": "Stage",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "versions": {
+                    "$ref": "#/definitions/HarnessRunPinnedVersions"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessRunWarning"
+                    }
+                },
+                "selection": {
+                    "$ref": "#/definitions/HarnessRunReadinessSelection"
                 }
             }
         },
@@ -217796,6 +218803,371 @@
                     "title": "Regional mix choices",
                     "type": "string",
                     "readOnly": true
+                }
+            }
+        },
+        "SimulationRunGroupCreateRequest": {
+            "required": [
+                "environment_ids"
+            ],
+            "type": "object",
+            "properties": {
+                "environment_ids": {
+                    "description": "One to twenty environment IDs to run together in a group.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 20,
+                    "minItems": 1
+                },
+                "scenario_ids": {
+                    "description": "Optional scenario keys to run in each environment; omit for all scenarios.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 1000
+                },
+                "split": {
+                    "title": "Split",
+                    "description": "Optional locked-version split to run across the group.",
+                    "type": "string",
+                    "enum": [
+                        "train",
+                        "test"
+                    ],
+                    "x-nullable": true
+                },
+                "trials": {
+                    "title": "Trials",
+                    "description": "Number of repeat trials per scenario (1..20, default 1).",
+                    "type": "integer",
+                    "default": 1,
+                    "maximum": 20,
+                    "minimum": 1
+                },
+                "seed": {
+                    "title": "Seed",
+                    "description": "Optional 63-bit unsigned decimal seed shared across group members.",
+                    "type": "string",
+                    "x-nullable": true,
+                    "minLength": 1
+                },
+                "agent_version_id": {
+                    "title": "Agent version id",
+                    "description": "Optional agent version ID override applied to compatible group members.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "environment_version_id": {
+                    "title": "Environment version id",
+                    "description": "Optional environment version ID override.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "suite_version_id": {
+                    "title": "Suite version id",
+                    "description": "Optional scenario suite version ID override.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            }
+        },
+        "SimulationRunGroupMemberError": {
+            "description": "Per-member refusal details when status is failed; null otherwise.",
+            "required": [
+                "code",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "description": "Machine-readable refusal or failure code for this member.",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "description": "Plain-English explanation of why this environment did not start.",
+                    "type": "string",
+                    "maxLength": 500,
+                    "minLength": 1
+                }
+            }
+        },
+        "SimulationRunGroupCreatedRun": {
+            "description": "Per-environment launch outcomes in request order, including any partial failures.",
+            "required": [
+                "environment_id",
+                "run_test_id",
+                "test_execution_id",
+                "status",
+                "error"
+            ],
+            "type": "object",
+            "properties": {
+                "environment_id": {
+                    "title": "Environment id",
+                    "description": "Environment ID requested in the group.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_test_id": {
+                    "title": "Run test id",
+                    "description": "Created RunTest ID, or null if this member failed to start.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "test_execution_id": {
+                    "title": "Test execution id",
+                    "description": "Created TestExecution ID, or null if this member failed to start.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "description": "queued when the member run started; failed when refused.",
+                    "type": "string",
+                    "enum": [
+                        "queued",
+                        "failed"
+                    ]
+                },
+                "error": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/SimulationRunGroupMemberError"
+                        }
+                    ],
+                    "x-nullable": true
+                }
+            }
+        },
+        "SimulationRunGroupCreateResponse": {
+            "required": [
+                "group_id",
+                "runs"
+            ],
+            "type": "object",
+            "properties": {
+                "group_id": {
+                    "title": "Group id",
+                    "description": "Newly created RunGroup ID.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "runs": {
+                    "description": "Per-environment launch outcomes in request order, including any partial failures.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SimulationRunGroupCreatedRun"
+                    }
+                }
+            }
+        },
+        "LiveRunCounts": {
+            "description": "Live trial summary counts for this member, or null if launch failed.",
+            "required": [
+                "total",
+                "queued",
+                "running",
+                "grading",
+                "done",
+                "passed",
+                "failed",
+                "not_scored",
+                "interrupted",
+                "not_started"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "description": "Total trials allocated to this run.",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "queued": {
+                    "title": "Queued",
+                    "description": "Trials waiting to start.",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "running": {
+                    "title": "Running",
+                    "description": "Trials with an active call or conversation.",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "grading": {
+                    "title": "Grading",
+                    "description": "Trials whose call ended and are currently grading.",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "done": {
+                    "title": "Done",
+                    "description": "Completed trials (always equals passed + failed + not_scored).",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "passed": {
+                    "title": "Passed",
+                    "description": "Done trials whose agent verdict is passed.",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "failed": {
+                    "title": "Failed",
+                    "description": "Done trials whose agent verdict is failed.",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "not_scored": {
+                    "title": "Not scored",
+                    "description": "Done trials excluded from agent scoring (unmeasured, inconclusive, no_score, or non-agent error).",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "interrupted": {
+                    "title": "Interrupted",
+                    "description": "Trials started but interrupted by cancellation or non-agent failure.",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "not_started": {
+                    "title": "Not started",
+                    "description": "Trials that never started because the run ended early.",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "SimulationRunGroupMember": {
+            "description": "Ordered list of group members with their live status and counts.",
+            "required": [
+                "environment_id",
+                "environment_name",
+                "position",
+                "run_test_id",
+                "test_execution_id",
+                "status",
+                "counts",
+                "error"
+            ],
+            "type": "object",
+            "properties": {
+                "environment_id": {
+                    "title": "Environment id",
+                    "description": "Environment ID for this group member.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "environment_name": {
+                    "title": "Environment name",
+                    "description": "Display name of the environment.",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "position": {
+                    "title": "Position",
+                    "description": "One-based position of this member in the group.",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "run_test_id": {
+                    "title": "Run test id",
+                    "description": "RunTest ID for this member, or null if launch failed.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "test_execution_id": {
+                    "title": "Test execution id",
+                    "description": "TestExecution ID for this member, or null if launch failed.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "description": "Current derived live status of this member run.",
+                    "type": "string",
+                    "enum": [
+                        "queued",
+                        "running",
+                        "stop_requested",
+                        "stopped",
+                        "stop_unconfirmed",
+                        "cleanup_failed",
+                        "completed",
+                        "failed",
+                        "interrupted"
+                    ]
+                },
+                "counts": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/LiveRunCounts"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "error": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/SimulationRunGroupMemberError"
+                        }
+                    ],
+                    "x-nullable": true
+                }
+            }
+        },
+        "SimulationRunGroupDetailResponse": {
+            "required": [
+                "group_id",
+                "created_at",
+                "member_count",
+                "members"
+            ],
+            "type": "object",
+            "properties": {
+                "group_id": {
+                    "title": "Group id",
+                    "description": "RunGroup ID.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "description": "Timestamp when the run group was created.",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "member_count": {
+                    "title": "Member count",
+                    "description": "Total environments included in this group.",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "members": {
+                    "description": "Ordered list of group members with their live status and counts.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SimulationRunGroupMember"
+                    }
                 }
             }
         },
@@ -227073,6 +228445,333 @@
                 }
             }
         },
+        "LiveRunVersions": {
+            "description": "Pinned version labels for the agent, environment, and suite.",
+            "required": [
+                "agent_label",
+                "environment_label",
+                "suite_label"
+            ],
+            "type": "object",
+            "properties": {
+                "agent_label": {
+                    "title": "Agent label",
+                    "description": "Pinned agent version label, or null when unversioned.",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "environment_label": {
+                    "title": "Environment label",
+                    "description": "Pinned environment version label, or null when unversioned.",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "suite_label": {
+                    "title": "Suite label",
+                    "description": "Pinned scenario suite version label, or null when unversioned.",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "LiveRunCriticalCounts": {
+            "description": "Final critical scenario counts.",
+            "required": [
+                "total",
+                "passed",
+                "failed"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "description": "Total critical trials in this run.",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "passed": {
+                    "title": "Passed",
+                    "description": "Critical trials that passed.",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "failed": {
+                    "title": "Failed",
+                    "description": "Critical trials that failed.",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "LiveTrialEndedReason": {
+            "description": "Mapped ended reason when interrupted, not started, or errored; null otherwise.",
+            "required": [
+                "code",
+                "domain",
+                "text"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "description": "Canonical failure or stop code.",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "domain": {
+                    "title": "Domain",
+                    "description": "Failure attribution domain (agent, connectivity, infrastructure, etc.).",
+                    "type": "string",
+                    "enum": [
+                        "agent",
+                        "simulator",
+                        "environment",
+                        "connectivity",
+                        "infrastructure",
+                        "grading",
+                        "platform_sync",
+                        "artifact"
+                    ]
+                },
+                "text": {
+                    "title": "Text",
+                    "description": "Plain-English explanation rendered in the scenario list.",
+                    "type": "string",
+                    "maxLength": 500,
+                    "minLength": 1
+                }
+            }
+        },
+        "LiveTrialRow": {
+            "description": "Read-only finished trial summary rows (no live listen URLs).",
+            "required": [
+                "call_execution_id",
+                "scenario_id",
+                "scenario_key",
+                "scenario_name",
+                "persona_label",
+                "trial_index",
+                "critical",
+                "state",
+                "verdict",
+                "ended_reason",
+                "started_at",
+                "ended_at",
+                "turn_count"
+            ],
+            "type": "object",
+            "properties": {
+                "call_execution_id": {
+                    "title": "Call execution id",
+                    "description": "CallExecution ID for this trial.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "scenario_id": {
+                    "title": "Scenario id",
+                    "description": "Source scenario registration UUID, or null when absent.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "scenario_key": {
+                    "title": "Scenario key",
+                    "description": "Stable execution_key matching receipts and live events.",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "scenario_name": {
+                    "title": "Scenario name",
+                    "description": "Human-readable scenario title.",
+                    "type": "string",
+                    "maxLength": 512,
+                    "minLength": 1
+                },
+                "persona_label": {
+                    "title": "Persona label",
+                    "description": "Persona label for the simulated caller, or null.",
+                    "type": "string",
+                    "maxLength": 255,
+                    "x-nullable": true
+                },
+                "trial_index": {
+                    "title": "Trial index",
+                    "description": "One-based trial repeat index for this scenario.",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "critical": {
+                    "title": "Critical",
+                    "description": "True when this scenario is marked critical (must-pass).",
+                    "type": "boolean"
+                },
+                "state": {
+                    "title": "State",
+                    "description": "Execution lifecycle state apart from verdict.",
+                    "type": "string",
+                    "enum": [
+                        "queued",
+                        "running",
+                        "grading",
+                        "done",
+                        "interrupted",
+                        "not_started"
+                    ]
+                },
+                "verdict": {
+                    "title": "Verdict",
+                    "description": "Agent verdict once done (passed, failed, unmeasured), or null while unfinished.",
+                    "type": "string",
+                    "enum": [
+                        "passed",
+                        "failed",
+                        "unmeasured"
+                    ],
+                    "x-nullable": true
+                },
+                "ended_reason": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/LiveTrialEndedReason"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "description": "Timestamp when the trial started, or null while queued/not started.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "ended_at": {
+                    "title": "Ended at",
+                    "description": "Timestamp when the trial ended, or null while still running.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "turn_count": {
+                    "title": "Turn count",
+                    "description": "Number of turns observed for this trial so far.",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "SharedRunReportResponse": {
+            "required": [
+                "test_execution_id",
+                "environment_name",
+                "ordinal",
+                "status",
+                "started_at",
+                "ended_at",
+                "versions",
+                "counts",
+                "critical",
+                "stops",
+                "trials",
+                "shared_at",
+                "expires_at"
+            ],
+            "type": "object",
+            "properties": {
+                "test_execution_id": {
+                    "title": "Test execution id",
+                    "description": "Shared TestExecution ID.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "environment_name": {
+                    "title": "Environment name",
+                    "description": "Display name of the simulated environment.",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "ordinal": {
+                    "title": "Ordinal",
+                    "description": "One-based run ordinal within the environment.",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "description": "Final derived status of the shared run.",
+                    "type": "string",
+                    "enum": [
+                        "queued",
+                        "running",
+                        "stop_requested",
+                        "stopped",
+                        "stop_unconfirmed",
+                        "cleanup_failed",
+                        "completed",
+                        "failed",
+                        "interrupted"
+                    ]
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "description": "Timestamp when the run started.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "ended_at": {
+                    "title": "Ended at",
+                    "description": "Timestamp when the run ended.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "versions": {
+                    "$ref": "#/definitions/LiveRunVersions"
+                },
+                "counts": {
+                    "$ref": "#/definitions/LiveRunCounts"
+                },
+                "critical": {
+                    "$ref": "#/definitions/LiveRunCriticalCounts"
+                },
+                "stops": {
+                    "description": "Recorded stop history for this run, newest first.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RunStop"
+                    }
+                },
+                "trials": {
+                    "description": "Read-only finished trial summary rows (no live listen URLs).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/LiveTrialRow"
+                    }
+                },
+                "shared_at": {
+                    "title": "Shared at",
+                    "description": "Timestamp when this share link was created.",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "description": "Expiration timestamp for this share link, or null.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
         "RunDashboardMetric": {
             "required": [
                 "key",
@@ -229946,6 +231645,191 @@
                 }
             }
         },
+        "RunCostActionRow": {
+            "description": "Per-action credit breakdown whose credits sum to credits_total.",
+            "required": [
+                "action",
+                "quantity",
+                "unit",
+                "rate",
+                "credits",
+                "share"
+            ],
+            "type": "object",
+            "properties": {
+                "action": {
+                    "title": "Action",
+                    "description": "Metered action identifier (e.g. voice_call, text_call, grading).",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "quantity": {
+                    "title": "Quantity",
+                    "description": "Measured quantity billed for this action.",
+                    "type": "number",
+                    "minimum": 0.0
+                },
+                "unit": {
+                    "title": "Unit",
+                    "description": "Unit of measurement for quantity (e.g. minutes, tokens, trials).",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "rate": {
+                    "title": "Rate",
+                    "description": "Credits charged per unit.",
+                    "type": "number",
+                    "minimum": 0.0
+                },
+                "credits": {
+                    "title": "Credits",
+                    "description": "Total credits attributed to this action.",
+                    "type": "number",
+                    "minimum": 0.0
+                },
+                "share": {
+                    "title": "Share",
+                    "description": "Fraction of credits_total represented by this action (0.0 to 1.0).",
+                    "type": "number",
+                    "maximum": 1.0,
+                    "minimum": 0.0
+                }
+            }
+        },
+        "RunCostNotInTotalRow": {
+            "description": "External provider or customer-host items excluded from credits_total.",
+            "required": [
+                "item",
+                "status",
+                "amount",
+                "currency"
+            ],
+            "type": "object",
+            "properties": {
+                "item": {
+                    "title": "Item",
+                    "description": "Description of the external or unbilled usage item.",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "description": "Why this item is excluded from credits_total.",
+                    "type": "string",
+                    "enum": [
+                        "billed_by_provider",
+                        "customer_hosted",
+                        "pending",
+                        "not_charged"
+                    ]
+                },
+                "amount": {
+                    "title": "Amount",
+                    "description": "Reported external amount when available, or null.",
+                    "type": "number",
+                    "minimum": 0.0,
+                    "x-nullable": true
+                },
+                "currency": {
+                    "title": "Currency",
+                    "description": "ISO currency code (e.g. USD) when amount is monetary, or null.",
+                    "type": "string",
+                    "maxLength": 16,
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "RunCostHistoryRow": {
+            "description": "Chronological metering and seal events for this run.",
+            "required": [
+                "at",
+                "event",
+                "credits"
+            ],
+            "type": "object",
+            "properties": {
+                "at": {
+                    "title": "At",
+                    "description": "Timestamp of the metering or seal event.",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "event": {
+                    "title": "Event",
+                    "description": "Plain-English description of the cost event.",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "credits": {
+                    "title": "Credits",
+                    "description": "Credits delta or cumulative total recorded at this event.",
+                    "type": "number",
+                    "minimum": 0.0
+                }
+            }
+        },
+        "RunCostResponse": {
+            "required": [
+                "credits_total",
+                "state",
+                "final_reason",
+                "by_action",
+                "not_in_total",
+                "history"
+            ],
+            "type": "object",
+            "properties": {
+                "credits_total": {
+                    "title": "Credits total",
+                    "description": "Actual Future AGI credits accrued for this run.",
+                    "type": "number",
+                    "minimum": 0.0
+                },
+                "state": {
+                    "title": "State",
+                    "description": "provisional until usage is sealed and provider usage settles; then final.",
+                    "type": "string",
+                    "enum": [
+                        "provisional",
+                        "final"
+                    ]
+                },
+                "final_reason": {
+                    "title": "Final reason",
+                    "description": "Explanation of provisional status or finalization basis, or null.",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "by_action": {
+                    "description": "Per-action credit breakdown whose credits sum to credits_total.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RunCostActionRow"
+                    }
+                },
+                "not_in_total": {
+                    "description": "External provider or customer-host items excluded from credits_total.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RunCostNotInTotalRow"
+                    }
+                },
+                "history": {
+                    "description": "Chronological metering and seal events for this run.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RunCostHistoryRow"
+                    }
+                }
+            }
+        },
         "RunExportV3Request": {
             "type": "object",
             "properties": {
@@ -229983,6 +231867,1023 @@
                         "-outcome"
                     ],
                     "default": "-started_at"
+                }
+            }
+        },
+        "LiveRunAgent": {
+            "description": "Stage type, connector, provider, and multi-agent metadata.",
+            "required": [
+                "type_stage",
+                "connector",
+                "provider",
+                "multi_agent"
+            ],
+            "type": "object",
+            "properties": {
+                "type_stage": {
+                    "title": "Type stage",
+                    "description": "Live stage view to render: call, chat, or tool_log.",
+                    "type": "string",
+                    "enum": [
+                        "call",
+                        "chat",
+                        "tool_log"
+                    ]
+                },
+                "connector": {
+                    "title": "Connector",
+                    "description": "Backend agent connector or source kind driving this run.",
+                    "type": "string",
+                    "enum": [
+                        "livekit",
+                        "vapi",
+                        "retell",
+                        "retell_chat",
+                        "phone",
+                        "auto",
+                        "hosted_agent",
+                        "mcp_client",
+                        "remote",
+                        "github",
+                        "archive"
+                    ]
+                },
+                "provider": {
+                    "title": "Provider",
+                    "description": "External voice/chat provider name (e.g. vapi, retell, livekit), or null.",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "multi_agent": {
+                    "title": "Multi agent",
+                    "description": "True when the agent declares workers and should render participant lanes.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "LiveRunPause": {
+            "description": "Active provider rate-limit pause details, or null when not paused.",
+            "required": [
+                "provider",
+                "status_code",
+                "retry_after_s",
+                "since"
+            ],
+            "type": "object",
+            "properties": {
+                "provider": {
+                    "title": "Provider",
+                    "description": "Provider returning throttle responses.",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "status_code": {
+                    "title": "Status code",
+                    "description": "HTTP throttle status code returned by the provider.",
+                    "type": "integer",
+                    "enum": [
+                        429,
+                        503
+                    ]
+                },
+                "retry_after_s": {
+                    "title": "Retry after s",
+                    "description": "Seconds before calls resume.",
+                    "type": "integer",
+                    "maximum": 3600,
+                    "minimum": 0
+                },
+                "since": {
+                    "title": "Since",
+                    "description": "Timestamp when the active pause began.",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "LiveRunEpoch": {
+            "description": "Parent Epoch context when this run is part of an improvement run, else null.",
+            "required": [
+                "fix_run_id",
+                "issue_id",
+                "step",
+                "url"
+            ],
+            "type": "object",
+            "properties": {
+                "fix_run_id": {
+                    "title": "Fix run id",
+                    "description": "ID of the parent AgentFixRun (Epoch).",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "issue_id": {
+                    "title": "Issue id",
+                    "description": "Source Error Feed issue identifier, or null when not launched from an issue.",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "step": {
+                    "title": "Step",
+                    "description": "Epoch stage this run belongs to (e.g. reproduce, verify).",
+                    "type": "string",
+                    "enum": [
+                        "variations",
+                        "reproduce",
+                        "diagnose",
+                        "search",
+                        "verify"
+                    ]
+                },
+                "url": {
+                    "title": "Url",
+                    "description": "App-relative path to the Epoch progress page.",
+                    "type": "string",
+                    "maxLength": 1024,
+                    "minLength": 1
+                }
+            }
+        },
+        "LiveRunGroupRef": {
+            "description": "Parent run group reference when launched across multiple environments, else null.",
+            "required": [
+                "id",
+                "member_count",
+                "position"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "description": "Run group ID.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "member_count": {
+                    "title": "Member count",
+                    "description": "Total number of environment runs in this group.",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "position": {
+                    "title": "Position",
+                    "description": "One-based position of this run inside the group.",
+                    "type": "integer",
+                    "minimum": 1
+                }
+            }
+        },
+        "LiveRunListenCapability": {
+            "description": "Whether live audio listening is currently available for this run.",
+            "required": [
+                "available",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "available": {
+                    "title": "Available",
+                    "description": "True when at least one active call currently has a live listen stream.",
+                    "type": "boolean"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "description": "Why Listen live is unavailable, or null when available is true.",
+                    "type": "string",
+                    "enum": [
+                        "provider_unsupported",
+                        "not_connected",
+                        "call_ended",
+                        "expired",
+                        "unavailable"
+                    ],
+                    "x-nullable": true
+                }
+            }
+        },
+        "LiveRunSummary": {
+            "description": "Derived run-level live metadata, counts, banners, and stop/resume state.",
+            "required": [
+                "test_execution_id",
+                "run_test_id",
+                "environment_id",
+                "ordinal",
+                "status",
+                "started_at",
+                "ended_at",
+                "last_event_at",
+                "agent",
+                "versions",
+                "counts",
+                "critical",
+                "pause",
+                "stop",
+                "stops",
+                "resume",
+                "epoch",
+                "group",
+                "listen_live"
+            ],
+            "type": "object",
+            "properties": {
+                "test_execution_id": {
+                    "title": "Test execution id",
+                    "description": "TestExecution ID for this simulation run.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_test_id": {
+                    "title": "Run test id",
+                    "description": "Parent RunTest ID.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "environment_id": {
+                    "title": "Environment id",
+                    "description": "Harness environment ID, or null for non-environment runs.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "ordinal": {
+                    "title": "Ordinal",
+                    "description": "One-based ordinal of this run within its environment.",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "description": "Derived run lifecycle status.",
+                    "type": "string",
+                    "enum": [
+                        "queued",
+                        "running",
+                        "stop_requested",
+                        "stopped",
+                        "stop_unconfirmed",
+                        "cleanup_failed",
+                        "completed",
+                        "failed",
+                        "interrupted"
+                    ]
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "description": "Timestamp when the run started, or null while queued.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "ended_at": {
+                    "title": "Ended at",
+                    "description": "Timestamp when the run reached a terminal status, or null while active.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_event_at": {
+                    "title": "Last event at",
+                    "description": "Timestamp of the last guest-originated event; never updated by platform polls.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "agent": {
+                    "$ref": "#/definitions/LiveRunAgent"
+                },
+                "versions": {
+                    "$ref": "#/definitions/LiveRunVersions"
+                },
+                "counts": {
+                    "$ref": "#/definitions/LiveRunCounts"
+                },
+                "critical": {
+                    "$ref": "#/definitions/LiveRunCriticalCounts"
+                },
+                "pause": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/LiveRunPause"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "stop": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/RunStop"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "stops": {
+                    "description": "Full stop history for this run, ordered newest first.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RunStop"
+                    }
+                },
+                "resume": {
+                    "$ref": "#/definitions/RunResume"
+                },
+                "epoch": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/LiveRunEpoch"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "group": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/LiveRunGroupRef"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "listen_live": {
+                    "$ref": "#/definitions/LiveRunListenCapability"
+                }
+            }
+        },
+        "LiveRunSnapshot": {
+            "required": [
+                "cursor",
+                "server_now",
+                "run",
+                "trials"
+            ],
+            "type": "object",
+            "properties": {
+                "cursor": {
+                    "title": "Cursor",
+                    "description": "Opaque monotonic cursor for subsequent /live/events/?after= catch-up.",
+                    "type": "string",
+                    "maxLength": 128
+                },
+                "server_now": {
+                    "title": "Server now",
+                    "description": "Authoritative server clock used to compute stalled-heartbeat elapsed time.",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "run": {
+                    "$ref": "#/definitions/LiveRunSummary"
+                },
+                "trials": {
+                    "description": "Per-trial live state and verdict rows in suite/trial order.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/LiveTrialRow"
+                    }
+                }
+            }
+        },
+        "LiveRunEvent": {
+            "description": "Live events in ascending seq order.",
+            "required": [
+                "seq",
+                "type",
+                "at",
+                "scenario_key",
+                "payload"
+            ],
+            "type": "object",
+            "properties": {
+                "seq": {
+                    "title": "Seq",
+                    "description": "Monotonic sequence number within the run's live event stream.",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "type": {
+                    "title": "Type",
+                    "description": "Live-view event type; noisy log events are excluded.",
+                    "type": "string",
+                    "enum": [
+                        "stage_changed",
+                        "parallelism_degraded",
+                        "world_unhealthy",
+                        "scenario_started",
+                        "scenario_retried",
+                        "call_connected",
+                        "heartbeat",
+                        "scenario_turn",
+                        "scenario_grading",
+                        "provider_paused",
+                        "provider_resumed",
+                        "call_monitor",
+                        "terminal"
+                    ]
+                },
+                "at": {
+                    "title": "At",
+                    "description": "Timestamp when the event was recorded.",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "scenario_key": {
+                    "title": "Scenario key",
+                    "description": "Trial execution_key for per-trial events, or null for run-level events.",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "payload": {
+                    "title": "Payload",
+                    "description": "Event-type-specific payload (redacted for call_monitor; never contains listen_url).",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                }
+            }
+        },
+        "LiveRunEventsResponse": {
+            "required": [
+                "events",
+                "cursor",
+                "has_more"
+            ],
+            "type": "object",
+            "properties": {
+                "events": {
+                    "description": "Live events in ascending seq order.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/LiveRunEvent"
+                    }
+                },
+                "cursor": {
+                    "title": "Cursor",
+                    "description": "Opaque monotonic cursor after the last returned event.",
+                    "type": "string",
+                    "maxLength": 128
+                },
+                "has_more": {
+                    "title": "Has more",
+                    "description": "True when additional events exist beyond this page.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "LiveTurnToolCall": {
+            "description": "Inline tool calls executed during this turn (empty list when none).",
+            "required": [
+                "id",
+                "name",
+                "status",
+                "latency_ms",
+                "args_preview",
+                "result_preview"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "description": "Stable identifier for this tool invocation within the trial.",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "description": "Name of the tool invoked by the agent or worker.",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "description": "Execution status of the tool call: pending, ok, or error.",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "ok",
+                        "error"
+                    ]
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "description": "Measured tool execution latency in milliseconds, or null while pending.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "args_preview": {
+                    "title": "Args preview",
+                    "description": "Redacted preview of the tool call arguments, capped at 500 characters.",
+                    "type": "string",
+                    "maxLength": 500
+                },
+                "result_preview": {
+                    "title": "Result preview",
+                    "description": "Redacted preview of the tool call result, capped at 500 characters.",
+                    "type": "string",
+                    "maxLength": 500
+                }
+            }
+        },
+        "LiveTurnHandoff": {
+            "description": "Multi-agent handoff triggered during this turn, or null.",
+            "required": [
+                "from",
+                "to"
+            ],
+            "type": "object",
+            "properties": {
+                "from": {
+                    "title": "From",
+                    "description": "Identifier or label of the participant handing off control.",
+                    "type": "string",
+                    "maxLength": 120,
+                    "minLength": 1
+                },
+                "to": {
+                    "title": "To",
+                    "description": "Identifier or label of the participant receiving control.",
+                    "type": "string",
+                    "maxLength": 120,
+                    "minLength": 1
+                }
+            }
+        },
+        "LiveScenarioTurn": {
+            "description": "Ordered conversation turns (live events while running; receipt transcript once final).",
+            "required": [
+                "scenario_key",
+                "turn",
+                "role",
+                "participant",
+                "start_ms",
+                "end_ms",
+                "text",
+                "truncated",
+                "interrupted",
+                "tool_calls",
+                "handoff"
+            ],
+            "type": "object",
+            "properties": {
+                "scenario_key": {
+                    "title": "Scenario key",
+                    "description": "Trial execution_key matching the receipt's scenario_key.",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "turn": {
+                    "title": "Turn",
+                    "description": "Zero-based monotonic turn index within the trial.",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "role": {
+                    "title": "Role",
+                    "description": "Speaker role for the turn: caller, agent, worker, or system.",
+                    "type": "string",
+                    "enum": [
+                        "caller",
+                        "agent",
+                        "worker",
+                        "system"
+                    ]
+                },
+                "participant": {
+                    "title": "Participant",
+                    "description": "Display name or participant identifier for the speaker.",
+                    "type": "string",
+                    "maxLength": 120
+                },
+                "start_ms": {
+                    "title": "Start ms",
+                    "description": "Monotonic offset in milliseconds from trial start when the turn began.",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "end_ms": {
+                    "title": "End ms",
+                    "description": "Monotonic offset in milliseconds when the turn ended, or null if unknown.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "text": {
+                    "title": "Text",
+                    "description": "Redacted utterance or chat message text, capped at 4000 characters.",
+                    "type": "string",
+                    "maxLength": 4000
+                },
+                "truncated": {
+                    "title": "Truncated",
+                    "description": "True when text or tool previews were truncated to stay within payload limits.",
+                    "type": "boolean"
+                },
+                "interrupted": {
+                    "title": "Interrupted",
+                    "description": "True when the utterance was interrupted by caller barge-in.",
+                    "type": "boolean"
+                },
+                "tool_calls": {
+                    "description": "Inline tool calls executed during this turn (empty list when none).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/LiveTurnToolCall"
+                    }
+                },
+                "handoff": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/LiveTurnHandoff"
+                        }
+                    ],
+                    "x-nullable": true
+                }
+            }
+        },
+        "LiveTrialSubGoal": {
+            "description": "Sub-goal results for this trial (empty list until graded).",
+            "required": [
+                "name",
+                "passed",
+                "result",
+                "reason",
+                "judged"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "description": "Sub-goal name.",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "passed": {
+                    "title": "Passed",
+                    "description": "True if held, false if failed, or null while pending/unmeasured.",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "result": {
+                    "title": "Result",
+                    "description": "Normalized sub-goal result state.",
+                    "type": "string",
+                    "enum": [
+                        "passed",
+                        "failed",
+                        "not_applicable",
+                        "inconclusive",
+                        "unmeasured",
+                        "pending"
+                    ]
+                },
+                "reason": {
+                    "title": "Reason",
+                    "description": "Explanation for why the sub-goal held or failed, or null.",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "judged": {
+                    "title": "Judged",
+                    "description": "True when settled by an LLM judge; false for deterministic checks.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "LiveTrialEval": {
+            "description": "Evaluation results for this trial (empty list until graded).",
+            "required": [
+                "id",
+                "name",
+                "kind",
+                "score",
+                "passed",
+                "reason",
+                "status",
+                "required"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "description": "Evaluation identifier.",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "description": "Human-readable evaluation name.",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "description": "Evaluation kind: metric, checkpoint, or evaluation.",
+                    "type": "string",
+                    "enum": [
+                        "metric",
+                        "checkpoint",
+                        "evaluation"
+                    ]
+                },
+                "score": {
+                    "title": "Score",
+                    "description": "Numeric evaluation score when applicable, else null.",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "passed": {
+                    "title": "Passed",
+                    "description": "Boolean pass verdict when applicable, else null.",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "reason": {
+                    "title": "Reason",
+                    "description": "Evaluation explanation text, or null.",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "description": "Scoring status of this evaluation.",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "succeeded",
+                        "failed",
+                        "timed_out",
+                        "skipped"
+                    ]
+                },
+                "required": {
+                    "title": "Required",
+                    "description": "True when failing this evaluation fails the trial.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "LiveTrialRecording": {
+            "description": "Recording tracks once artifacts are sealed, or null while live.",
+            "required": [
+                "combined_url",
+                "stereo_url",
+                "customer_url",
+                "assistant_url",
+                "duration_ms"
+            ],
+            "type": "object",
+            "properties": {
+                "combined_url": {
+                    "title": "Combined url",
+                    "description": "Signed URL for the combined call recording, or null.",
+                    "type": "string",
+                    "format": "uri",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "stereo_url": {
+                    "title": "Stereo url",
+                    "description": "Signed URL for the stereo recording (caller left, agent right), or null.",
+                    "type": "string",
+                    "format": "uri",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "customer_url": {
+                    "title": "Customer url",
+                    "description": "Signed URL for the isolated caller audio track, or null.",
+                    "type": "string",
+                    "format": "uri",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "assistant_url": {
+                    "title": "Assistant url",
+                    "description": "Signed URL for the isolated agent audio track, or null.",
+                    "type": "string",
+                    "format": "uri",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "duration_ms": {
+                    "title": "Duration ms",
+                    "description": "Monotonic recording duration in milliseconds, or null.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                }
+            }
+        },
+        "LiveTrialListen": {
+            "description": "Live audio monitoring availability and capability URL (members only).",
+            "required": [
+                "available",
+                "url"
+            ],
+            "type": "object",
+            "properties": {
+                "available": {
+                    "title": "Available",
+                    "description": "True when an active listen stream URL is ready for this trial.",
+                    "type": "boolean"
+                },
+                "url": {
+                    "title": "Url",
+                    "description": "Ephemeral capability WebSocket URL while live; null otherwise. Never logged or shared.",
+                    "type": "string",
+                    "maxLength": 2048,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "reason": {
+                    "title": "Reason",
+                    "description": "Why live listening is unavailable, or null when available.",
+                    "type": "string",
+                    "enum": [
+                        "provider_unsupported",
+                        "not_connected",
+                        "call_ended",
+                        "expired",
+                        "unavailable"
+                    ],
+                    "x-nullable": true
+                }
+            }
+        },
+        "LiveTrialEvidenceResponse": {
+            "required": [
+                "turns",
+                "subgoals",
+                "evals",
+                "recording",
+                "listen",
+                "final"
+            ],
+            "type": "object",
+            "properties": {
+                "turns": {
+                    "description": "Ordered conversation turns (live events while running; receipt transcript once final).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/LiveScenarioTurn"
+                    }
+                },
+                "subgoals": {
+                    "description": "Sub-goal results for this trial (empty list until graded).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/LiveTrialSubGoal"
+                    }
+                },
+                "evals": {
+                    "description": "Evaluation results for this trial (empty list until graded).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/LiveTrialEval"
+                    }
+                },
+                "recording": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/LiveTrialRecording"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "listen": {
+                    "$ref": "#/definitions/LiveTrialListen"
+                },
+                "final": {
+                    "title": "Final",
+                    "description": "True once the trial's receipt has landed and overrides live turn projections.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ResumePlanTrial": {
+            "description": "Unfinished trials that will restart from their seed.",
+            "required": [
+                "scenario_name",
+                "trial_index"
+            ],
+            "type": "object",
+            "properties": {
+                "scenario_key": {
+                    "title": "Scenario key",
+                    "description": "Execution scenario_key of the unfinished trial.",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "scenario_name": {
+                    "title": "Scenario name",
+                    "description": "Human-readable name of the scenario to restart.",
+                    "type": "string",
+                    "maxLength": 512,
+                    "minLength": 1
+                },
+                "trial_index": {
+                    "title": "Trial index",
+                    "description": "One-based trial repeat index that will restart from its seed.",
+                    "type": "integer",
+                    "minimum": 1
+                }
+            }
+        },
+        "RunResumePlanResponse": {
+            "required": [
+                "unfinished",
+                "finished_count",
+                "external_action_tools"
+            ],
+            "type": "object",
+            "properties": {
+                "unfinished": {
+                    "description": "Unfinished trials that will restart from their seed.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ResumePlanTrial"
+                    }
+                },
+                "finished_count": {
+                    "title": "Finished count",
+                    "description": "Finished trials that will remain untouched and will not be charged again.",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "external_action_tools": {
+                    "description": "Tools flagged as reaching live external systems that could repeat on retry.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "RunShareResponse": {
+            "required": [
+                "token",
+                "url",
+                "expires_at",
+                "created_at"
+            ],
+            "type": "object",
+            "properties": {
+                "token": {
+                    "title": "Token",
+                    "description": "Opaque share token resolving the public read-only report.",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "url": {
+                    "title": "Url",
+                    "description": "Shareable read-only report URL.",
+                    "type": "string",
+                    "format": "uri",
+                    "minLength": 1
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "description": "Expiration timestamp for this link, or null when it does not expire automatically.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "description": "Timestamp when the share link was created.",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "RunShareCreateRequest": {
+            "type": "object",
+            "properties": {
+                "expires_in_days": {
+                    "title": "Expires in days",
+                    "description": "Optional expiration window in days (1..365); null creates a non-expiring link until revoked.",
+                    "type": "integer",
+                    "maximum": 365,
+                    "minimum": 1,
+                    "x-nullable": true
                 }
             }
         },
@@ -230048,77 +232949,6 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/RunTrace"
-                    }
-                }
-            }
-        },
-        "ApiErrorResponse": {
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": false
-                },
-                "type": {
-                    "title": "Type",
-                    "type": "string",
-                    "enum": [
-                        "validation_error",
-                        "authentication_error",
-                        "payment_required",
-                        "entitlement_error",
-                        "permission_error",
-                        "not_found",
-                        "conflict",
-                        "client_error",
-                        "rate_limit",
-                        "server_error",
-                        "service_unavailable",
-                        "timeout",
-                        "api_error"
-                    ],
-                    "x-nullable": true
-                },
-                "code": {
-                    "title": "Code",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "detail": {
-                    "title": "Detail",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "result": {
-                    "title": "Result",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "message": {
-                    "title": "Message",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "error": {
-                    "title": "Error",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "attr": {
-                    "title": "Attr",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "details": {
-                    "title": "Details",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "array",
-                        "items": {
-                            "type": "string",
-                            "minLength": 1
-                        }
                     }
                 }
             }

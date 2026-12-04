@@ -189,12 +189,17 @@ from simulate.serializers.harness_environment import (
 )
 from simulate.serializers.harness_job import (
     HARNESS_OPERATION_KEY,
-    HarnessRunCreateResponseSerializer,
     HarnessRunCreateSerializer,
 )
 from simulate.serializers.harness_run_report import (
     HarnessRunReportQuerySerializer,
     HarnessRunReportSerializer,
+)
+from simulate.serializers.live_view import (
+    HarnessRunSubmitResponseSerializer,
+    RunByIdempotencyKeyQuerySerializer,
+    RunByIdempotencyKeyResponseSerializer,
+    RunNotCreatedErrorSerializer,
 )
 from simulate.serializers.response.run_test import SimulateEvalConfigResponseSerializer
 from simulate.services import (
@@ -246,10 +251,12 @@ from simulate.services.harness_verify import (
 )
 from simulate.services.harness_versioning import read as version_reads
 from simulate.services.hosted_harness import HostedHarnessError, VersionPicks
+from simulate.services.live_view_flag import live_view_enabled
 from simulate.views.harness_starting_records import HarnessStartingRecordsMixin
 from tfc.utils.api_contracts import ManagementAPIAutoSchema, validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import (
+    ApiErrorResponseSerializer,
     ApiErrorWithDetailsResponseSerializer,
     EmptyRequestSerializer,
 )
@@ -2814,13 +2821,47 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     @validated_request(
         request_serializer=HarnessRunCreateSerializer,
         manual_parameters=[HARNESS_OPERATION_KEY],
-        responses={202: HarnessRunCreateResponseSerializer},
+        responses={
+            202: HarnessRunSubmitResponseSerializer,
+            503: RunNotCreatedErrorSerializer,
+        },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"])
     def run(self, request, pk=None):
         """Create one new Run for the selected scenarios and trial count."""
         return get_harness_provider().run(request, pk)
+
+    @validated_request(
+        query_serializer=RunByIdempotencyKeyQuerySerializer,
+        responses={
+            200: RunByIdempotencyKeyResponseSerializer,
+            404: ApiErrorResponseSerializer,
+            501: ApiErrorResponseSerializer,
+        },
+        operation_id="simulate_api_harness_environments_runs_by_idempotency_key",
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["get"], url_path="runs/by-idempotency-key")
+    def runs_by_idempotency_key(self, request, pk=None):
+        """Resolve a previously submitted run from its Idempotency-Key header value."""
+        if not live_view_enabled(org=request_organization(request)):
+            return Response(
+                build_error_envelope(
+                    "Simulation live view is not enabled for this organization.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    code="live_view_disabled",
+                ),
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(
+            build_error_envelope(
+                "Simulation live view runtime handler is pending implementation.",
+                status_code=status.HTTP_501_NOT_IMPLEMENTED,
+                code="not_implemented",
+            ),
+            status=status.HTTP_501_NOT_IMPLEMENTED,
+        )
 
     @validated_request(
         query_serializer=HarnessRunReportQuerySerializer,

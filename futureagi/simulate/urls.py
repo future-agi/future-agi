@@ -168,6 +168,17 @@ from .views.run_asks import (
     RunAskStopView,
     RunAsksView,
 )
+from .views.run_live import (
+    RunCostView,
+    RunLiveEventsView,
+    RunLiveSnapshotView,
+    RunLiveTrialView,
+    RunResumePlanView,
+    RunShareView,
+    SharedRunReportView,
+    SimulationRunGroupDetailView,
+    SimulationRunGroupListCreateView,
+)
 from .views.run_results_v3 import (
     CallExecutionV3DetailView,
     CallExecutionV3WorkersView,
@@ -307,6 +318,51 @@ urlpatterns = [
         "v3/test-executions/<uuid:test_execution_id>/asks/<uuid:ask_id>/stop/",
         RunAskStopView.as_view(),
         name="v3-test-execution-ask-stop",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/live/",
+        RunLiveSnapshotView.as_view(),
+        name="v3-test-execution-live",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/live/events/",
+        RunLiveEventsView.as_view(),
+        name="v3-test-execution-live-events",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/live/trials/<uuid:call_execution_id>/",
+        RunLiveTrialView.as_view(),
+        name="v3-test-execution-live-trial",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/resume-plan/",
+        RunResumePlanView.as_view(),
+        name="v3-test-execution-resume-plan",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/cost/",
+        RunCostView.as_view(),
+        name="v3-test-execution-cost",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/share/",
+        RunShareView.as_view(),
+        name="v3-test-execution-share",
+    ),
+    path(
+        "v3/shared-runs/<str:token>/",
+        SharedRunReportView.as_view(),
+        name="v3-shared-run-detail",
+    ),
+    path(
+        "api/run-groups/",
+        SimulationRunGroupListCreateView.as_view(),
+        name="api-run-groups-create",
+    ),
+    path(
+        "api/run-groups/<uuid:group_id>/",
+        SimulationRunGroupDetailView.as_view(),
+        name="api-run-groups-detail",
     ),
     path(
         "api/harness/ingress/<str:token>/",

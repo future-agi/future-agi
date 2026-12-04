@@ -68,6 +68,7 @@ from simulate.serializers.response.run_test import (
     RunVersionLabelSerializer,
 )
 from simulate.serializers.run_dashboard_v3 import RunDashboardV3Serializer
+from simulate.serializers.run_resume import RunResumeSerializer
 from simulate.serializers.test_execution import CallExecutionDetailSerializer
 from simulate.serializers.trial_pass import TrialPassFieldsSerializer
 from simulate.services.harness_cancel import stop_summary
@@ -291,21 +292,6 @@ class RunFixRunSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     # The engine's name for the run ("baseline", "c2-target").
     label = serializers.CharField(allow_blank=True)
-
-
-class RunResumeEntrySerializer(serializers.Serializer):
-    at = serializers.DateTimeField()
-    by = serializers.UUIDField(allow_null=True)
-    calls = serializers.IntegerField()
-
-
-class RunResumeSerializer(serializers.Serializer):
-    # True when the run's job stopped or failed with a call left unfinished.
-    resumable = serializers.BooleanField()
-    # Calls that finished and calls that did not; null unless the run can resume.
-    finished = serializers.IntegerField(allow_null=True)
-    unfinished = serializers.IntegerField(allow_null=True)
-    history = RunResumeEntrySerializer(many=True)
 
 
 class RunRegradeEvalChangeSerializer(serializers.Serializer):
