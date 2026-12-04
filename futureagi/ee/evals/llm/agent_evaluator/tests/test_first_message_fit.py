@@ -51,7 +51,9 @@ def few_shots(size, count=1):
     blocks = [{"type": "text", "text": "Learn from these corrected examples."}]
     for i in range(1, count + 1):
         blocks.append({"type": "text", "text": f"FEWSHOT{i}-" + "f" * size})
-        blocks.append({"type": "text", "text": "Feedback: wrong, Corrected Label: Fail"})
+        blocks.append(
+            {"type": "text", "text": "Feedback: wrong, Corrected Label: Fail"}
+        )
     return blocks
 
 
@@ -198,10 +200,11 @@ def test_the_record_counts_each_feedback_example_that_gave_way(grade):
 
 def test_both_kinds_give_way_in_one_grading_and_each_is_counted(grade):
     answer = answer_of(70_000)
+    # Each reference example alone, with the input, is over the cap.
     run = grade(
         answer=answer,
         few_shots=few_shots(4_000, count=2),
-        ground_truth_blocks=ground_truth([6_000, 6_000]),
+        ground_truth_blocks=ground_truth([10_000, 10_000]),
     )
 
     assert run.error is None, run.error
@@ -216,8 +219,10 @@ def test_both_kinds_give_way_in_one_grading_and_each_is_counted(grade):
 
 
 def test_a_message_exactly_at_the_cap_is_sent_whole_once_its_example_goes(grade):
-    probe = grade(answer="x")
-    overhead = len(first_user(probe.calls[0])) - 1
+    # The input data section repeats each value up to 500 characters, so the
+    # overhead is measured with a value past that.
+    probe = grade(answer="x" * 1_000)
+    overhead = len(first_user(probe.calls[0])) - 1_000
     answer = answer_of(PER_MESSAGE_CHARS_CAP - overhead)
 
     run = grade(answer=answer, ground_truth_blocks=ground_truth([100]))
@@ -243,9 +248,9 @@ def test_the_system_prompt_announces_reference_examples_only_when_one_is_sent(
     from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
 
     def system_of(run):
-        return next(
-            m for m in run.calls[0]["messages"] if m.get("role") == "system"
-        )["content"]
+        return next(m for m in run.calls[0]["messages"] if m.get("role") == "system")[
+            "content"
+        ]
 
     kept = grade(answer=answer_of(1_000), ground_truth_blocks=ground_truth([100]))
     all_gone = grade(
