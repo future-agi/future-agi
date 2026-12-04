@@ -1339,5 +1339,126 @@ describe("participants.utils", () => {
     expect(invoiceToolSteps).toHaveLength(1);
     expect(invoiceToolSteps[0].parent).toBe(redelegatedHandoffs[0].n);
     expect(redelegatedSeq.problems).toEqual([]);
+
+    // 8. A text-empty worker turn completing pending tools belonging to TWO distinct
+    // returned delegations settles both without inventing a 3rd delegation (live & final).
+    const multiOwnerSettledTurns = [
+      ...returnWhilePendingTurns,
+      {
+        scenario_key: "multi-owner-settle__t1",
+        turn: 4,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Front desk",
+        start_ms: 6100,
+        end_ms: 6600,
+        text: "Please also verify credit eligibility with Billing.",
+        tool_calls: [],
+        handoff: {
+          from: "Front desk",
+          to: "Billing",
+          reason: "Credit check",
+        },
+      },
+      {
+        scenario_key: "multi-owner-settle__t1",
+        turn: 5,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Billing",
+        start_ms: 6800,
+        end_ms: 7400,
+        text: "Submitted credit eligibility check.",
+        tool_calls: [
+          {
+            id: "credit_check",
+            name: "check_credit",
+            status: LIVE_TOOL_CALL_STATUS.PENDING,
+          },
+        ],
+        handoff: null,
+      },
+      {
+        scenario_key: "multi-owner-settle__t1",
+        turn: 6,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Front desk",
+        start_ms: 7600,
+        end_ms: 8200,
+        text: "Waiting for both Billing lookups to complete.",
+        tool_calls: [],
+        handoff: { from: "Billing", to: "Front desk" },
+      },
+      {
+        scenario_key: "multi-owner-settle__t1",
+        turn: 7,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Billing",
+        start_ms: 8400,
+        end_ms: 9000,
+        text: "",
+        tool_calls: [
+          {
+            id: "invoice",
+            name: "lookup_invoice",
+            status: LIVE_TOOL_CALL_STATUS.OK,
+          },
+          {
+            id: "credit_check",
+            name: "check_credit",
+            status: LIVE_TOOL_CALL_STATUS.OK,
+          },
+        ],
+        handoff: null,
+      },
+    ];
+
+    const multiOwnerLiveModel = deriveLiveParticipantsModel({
+      run: liveRun,
+      trial: liveTrial,
+      evidence: { turns: multiOwnerSettledTurns, final: false },
+      isLive: true,
+    });
+    const multiOwnerBilling = multiOwnerLiveModel.workers.find(
+      (worker) => worker.name === "Billing",
+    );
+    expect(multiOwnerBilling.returned).toBe(true);
+    expect(multiOwnerBilling.state).toBe(LIVE_PARTICIPANT_STATE.DONE);
+
+    const multiOwnerLiveSeq = buildLiveSequenceModel({
+      run: liveRun,
+      trial: liveTrial,
+      evidence: { turns: multiOwnerSettledTurns, final: false },
+      isLive: true,
+    });
+    const multiOwnerLiveHandoffs = multiOwnerLiveSeq.steps.filter(
+      (step) => step.kind === "handoff",
+    );
+    expect(multiOwnerLiveHandoffs).toHaveLength(2);
+    expect(multiOwnerLiveHandoffs[0].answer?.kind).toBe("answer");
+    expect(multiOwnerLiveHandoffs[0].answer?.full).toBe(
+      "Submitted invoice lookup.",
+    );
+    expect(multiOwnerLiveHandoffs[1].answer?.kind).toBe("answer");
+    expect(multiOwnerLiveHandoffs[1].answer?.full).toBe(
+      "Submitted credit eligibility check.",
+    );
+    expect(multiOwnerLiveSeq.problems).toEqual([]);
+
+    const multiOwnerFinalSeq = buildLiveSequenceModel({
+      run: liveRun,
+      trial: {
+        persona_label: "Margaret Whitaker",
+        state: LIVE_TRIAL_STATE.DONE,
+        verdict: LIVE_TRIAL_VERDICT.PASSED,
+      },
+      evidence: { turns: multiOwnerSettledTurns, final: true },
+      isLive: false,
+    });
+    const multiOwnerFinalHandoffs = multiOwnerFinalSeq.steps.filter(
+      (step) => step.kind === "handoff",
+    );
+    expect(multiOwnerFinalHandoffs).toHaveLength(2);
+    expect(multiOwnerFinalHandoffs[0].answer?.kind).toBe("answer");
+    expect(multiOwnerFinalHandoffs[1].answer?.kind).toBe("answer");
+    expect(multiOwnerFinalSeq.problems).toEqual([]);
   });
 });

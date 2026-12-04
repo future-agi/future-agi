@@ -957,33 +957,6 @@ export function buildLiveSequenceModel({
     }
   };
 
-  const findPriorBlockForToolUpdate = (
-    workerKey,
-    rawToolCalls,
-    text,
-    handoff,
-  ) => {
-    if (handoff || rawToolCalls.length === 0) return null;
-    const matchedBlocks = new Set();
-    for (let idx = 0; idx < rawToolCalls.length; idx += 1) {
-      const rawId = rawToolCalls[idx]?.id;
-      if (rawId == null) return null;
-      const ownerBlock = blockByWorkerToolId.get(
-        `${workerKey}::${String(rawId)}`,
-      );
-      if (!ownerBlock) return null;
-      matchedBlocks.add(ownerBlock);
-    }
-    if (matchedBlocks.size !== 1) return null;
-    const [candidateBlock] = matchedBlocks;
-    const hasMatchingPendingTool = rawToolCalls.some(
-      (toolCall) =>
-        candidateBlock._toolStatuses.get(String(toolCall.id)) ===
-        LIVE_TOOL_CALL_STATUS.PENDING,
-    );
-    return !text || hasMatchingPendingTool ? candidateBlock : null;
-  };
-
   const recordWorkerTurnActivity = (
     round,
     turn,
@@ -999,70 +972,134 @@ export function buildLiveSequenceModel({
   ) => {
     const workerKey = normalizeParticipantKey(workerName);
     const rawToolCalls = Array.isArray(turn?.tool_calls) ? turn.tool_calls : [];
-    const priorToolBlock = findPriorBlockForToolUpdate(
-      workerKey,
-      rawToolCalls,
-      text,
-      handoff,
-    );
-    const block =
-      priorToolBlock ||
-      getOrCreateBlockForSpeakingWorker(round, workerName, {
-        delegatedAt: startSeconds ?? round.at,
-        task: round.request || LIVE_PARTICIPANTS_COPY.defaultWorkerName,
-        sourceTurnIndex,
-      });
 
-    const workerCalls = mapToolCallsForSequence(
-      rawToolCalls,
-      block.key,
-      startSeconds ?? block.delegatedAt ?? round.at,
-      turnKey,
-    );
-    workerCalls.forEach((call, callIndex) => {
-      const rawTool = rawToolCalls[callIndex];
+    // Phase 1: apply any known tool-call updates directly to their owning
+    // delegation blocks before deciding whether remaining activity needs a block.
+    const matchedOwnerBlocks = new Set();
+    const pendingSettledOwners = new Set();
+    const unmatchedRawTools = [];
+    const settledAt = endSeconds ?? startSeconds;
+
+    rawToolCalls.forEach((rawTool, toolIndex) => {
       const rawToolId = rawTool?.id != null ? String(rawTool.id) : null;
       const ownerBlock =
         rawToolId != null
-          ? blockByWorkerToolId.get(`${workerKey}::${rawToolId}`) || block
-          : block;
-      const statusKey = rawToolId || call.id;
-      ownerBlock._toolStatuses.set(
-        statusKey,
-        rawTool?.status || LIVE_TOOL_CALL_STATUS.OK,
-      );
-      if (rawToolId) {
-        blockByWorkerToolId.set(`${workerKey}::${rawToolId}`, ownerBlock);
-        const existingIndex = ownerBlock.calls.findIndex(
-          (candidate) => candidate._rawToolId === rawToolId,
-        );
-        const callWithRawId = {
-          ...call,
-          parentKey: ownerBlock.key,
-          _rawToolId: rawToolId,
-        };
-        if (existingIndex >= 0) {
-          callWithRawId.id = ownerBlock.calls[existingIndex].id;
-          ownerBlock.calls[existingIndex] = callWithRawId;
-          sourceTurnIndexByKey.set(callWithRawId.id, sourceTurnIndex);
-          if (ownerBlock !== block) {
-            const settledAt = endSeconds ?? startSeconds;
-            if (settledAt != null) {
-              ownerBlock._observedEnd = Math.max(
-                ownerBlock._observedEnd ?? settledAt,
-                settledAt,
-              );
-            }
-          }
-          return;
-        }
-        sourceTurnIndexByKey.set(callWithRawId.id, sourceTurnIndex);
-        ownerBlock.calls.push(callWithRawId);
+          ? blockByWorkerToolId.get(`${workerKey}::${rawToolId}`) || null
+          : null;
+      if (!ownerBlock) {
+        unmatchedRawTools.push({ rawTool, toolIndex });
         return;
       }
-      sourceTurnIndexByKey.set(call.id, sourceTurnIndex);
-      ownerBlock.calls.push(call);
+
+      matchedOwnerBlocks.add(ownerBlock);
+      const wasPending =
+        ownerBlock._toolStatuses.get(rawToolId) ===
+        LIVE_TOOL_CALL_STATUS.PENDING;
+      if (wasPending) {
+        pendingSettledOwners.add(ownerBlock);
+      }
+
+      const [mappedCall] = mapToolCallsForSequence(
+        [rawTool],
+        ownerBlock.key,
+        startSeconds ?? ownerBlock.delegatedAt ?? round.at,
+        `${turnKey}-known-${toolIndex}`,
+      );
+      ownerBlock._toolStatuses.set(
+        rawToolId,
+        rawTool?.status || LIVE_TOOL_CALL_STATUS.OK,
+      );
+      const existingIndex = ownerBlock.calls.findIndex(
+        (candidate) => candidate._rawToolId === rawToolId,
+      );
+      const callWithRawId = {
+        ...mappedCall,
+        parentKey: ownerBlock.key,
+        _rawToolId: rawToolId,
+      };
+      if (existingIndex >= 0) {
+        callWithRawId.id = ownerBlock.calls[existingIndex].id;
+        ownerBlock.calls[existingIndex] = callWithRawId;
+      } else {
+        ownerBlock.calls.push(callWithRawId);
+      }
+      sourceTurnIndexByKey.set(callWithRawId.id, sourceTurnIndex);
+      ownerBlock._hasWorkerActivity = true;
+      if (settledAt != null) {
+        ownerBlock._observedEnd = Math.max(
+          ownerBlock._observedEnd ?? settledAt,
+          settledAt,
+        );
+      }
     });
+
+    // Pure status-only update spanning one or more existing owner blocks:
+    // never invent a new delegation.
+    if (
+      !text &&
+      !handoff &&
+      unmatchedRawTools.length === 0 &&
+      matchedOwnerBlocks.size > 0
+    ) {
+      return null;
+    }
+
+    // Text-bearing completion settling pending tool(s) on already-returned block(s)
+    // when no open delegation exists: attach text to settled owner(s) without
+    // inventing a new delegation.
+    if (
+      text &&
+      !handoff &&
+      !openWorkerBlocks.has(workerKey) &&
+      unmatchedRawTools.length === 0 &&
+      pendingSettledOwners.size > 0
+    ) {
+      pendingSettledOwners.forEach((ownerBlock) => {
+        ownerBlock._progressText.push(text);
+        if (settledAt != null) {
+          ownerBlock._observedEnd = Math.max(
+            ownerBlock._observedEnd ?? settledAt,
+            settledAt,
+          );
+        }
+      });
+      return null;
+    }
+
+    // Phase 2: attach remaining new worker activity to the open block (or open one).
+    const block = getOrCreateBlockForSpeakingWorker(round, workerName, {
+      delegatedAt: startSeconds ?? round.at,
+      task: round.request || LIVE_PARTICIPANTS_COPY.defaultWorkerName,
+      sourceTurnIndex,
+    });
+
+    if (unmatchedRawTools.length > 0) {
+      const unmatchedCalls = mapToolCallsForSequence(
+        unmatchedRawTools.map((entry) => entry.rawTool),
+        block.key,
+        startSeconds ?? block.delegatedAt ?? round.at,
+        turnKey,
+      );
+      unmatchedCalls.forEach((call, idx) => {
+        const { rawTool } = unmatchedRawTools[idx];
+        const rawToolId = rawTool?.id != null ? String(rawTool.id) : null;
+        const statusKey = rawToolId || call.id;
+        block._toolStatuses.set(
+          statusKey,
+          rawTool?.status || LIVE_TOOL_CALL_STATUS.OK,
+        );
+        if (rawToolId) {
+          blockByWorkerToolId.set(`${workerKey}::${rawToolId}`, block);
+          const callWithRawId = { ...call, _rawToolId: rawToolId };
+          sourceTurnIndexByKey.set(callWithRawId.id, sourceTurnIndex);
+          block.calls.push(callWithRawId);
+          return;
+        }
+        sourceTurnIndexByKey.set(call.id, sourceTurnIndex);
+        block.calls.push(call);
+      });
+    }
+
     block._hasWorkerActivity = true;
 
     if (text) {
@@ -1070,11 +1107,7 @@ export function buildLiveSequenceModel({
     }
 
     const turnObservedEnd =
-      endSeconds != null
-        ? endSeconds
-        : text || priorToolBlock
-          ? startSeconds
-          : null;
+      endSeconds != null ? endSeconds : text ? startSeconds : null;
     if (turnObservedEnd != null) {
       block._observedEnd = Math.max(
         block._observedEnd ?? turnObservedEnd,
