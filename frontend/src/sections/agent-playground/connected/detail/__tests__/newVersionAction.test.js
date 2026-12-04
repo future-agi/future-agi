@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { newVersionAction } from "../newVersionAction";
 
 describe("newVersionAction", () => {
-  it.each(["phone", "livekit"])(
+  it.each(["phone", "livekit", "livekit_bridge"])(
     "adds a %s agent's version by hand",
     (source) => {
       expect(newVersionAction({ source })).toMatchObject({

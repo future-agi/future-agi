@@ -167,6 +167,27 @@ describe("sourceRows", () => {
     expect(rows["LiveKit agent"].value).toBe("front-desk");
     expect(rows["LiveKit API key"].value).toBe("APIa...7f");
   });
+
+  it("adds the LiveKit fields for a LiveKit bridge agent", () => {
+    const rows = byLabel(
+      sourceRows(
+        factsOf(
+          {},
+          {
+            config: {
+              provider: "livekit_bridge",
+              livekit_url: "wss://lk.example.com",
+              livekit_agent_name: "front-desk",
+            },
+          },
+        ),
+        { isCode: false },
+      ),
+    );
+    expect(rows["Lives in"].value).toBe("LiveKit");
+    expect(rows["LiveKit URL"].value).toBe("wss://lk.example.com");
+    expect(rows["LiveKit agent"].value).toBe("front-desk");
+  });
 });
 
 describe("reachRows", () => {

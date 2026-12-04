@@ -1,7 +1,7 @@
 import json
 import re
 from datetime import datetime
-from typing import cast
+from typing import Any, cast
 
 import requests
 import structlog
@@ -988,7 +988,7 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixin, ModelViewSet):
 
                 model = assistant_json.get("model") or {}
                 messages = model.get("messages") or []
-                system_object = next(
+                system_object: dict[str, Any] = next(
                     (
                         message
                         for message in messages
