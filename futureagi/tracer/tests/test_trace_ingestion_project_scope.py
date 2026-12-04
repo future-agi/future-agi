@@ -4,7 +4,9 @@ A batch whose span names a trace id that another project already owns must not
 attach the span to that trace or overwrite the trace's input, output or
 session. ``create_single_otel_span`` refuses such a span ("Trace does not
 belong to the resolved project"); the bulk activity skips it, logs counts and
-stores the rest of the batch. All data here is synthetic.
+stores the rest of the batch. A span naming a soft-deleted trace, of any
+project, is skipped the same way: the deleted row is neither edited nor
+created again on its id. All data here is synthetic.
 """
 
 import inspect
@@ -293,3 +295,101 @@ def test_race_path_still_reuses_own_project_trace(monkeypatch, observe_project, 
     stored = set(_spans().filter(trace_id=a_trace.id).values_list("id", flat=True))
     assert stored == {root, child}
     assert emit.call_args.kwargs["num_spans"] == 2
+
+
+def _deleted_trace(project):
+    """A soft-deleted trace of ``project`` with known input, output, session."""
+    trace = _owned_trace(project)
+    trace.delete()
+    return trace
+
+
+def _assert_deleted_untouched(trace, owner):
+    """Still one deleted row on this id, as it was, with no span attached."""
+    rows = Trace.all_objects.using("default").filter(id=trace.id)
+    assert rows.count() == 1
+    current = rows.get()
+    assert current.deleted is True
+    assert current.project_id == owner.id
+    assert current.input == A_INPUT
+    assert current.output == A_OUTPUT
+    assert current.session_id == trace.session_id
+    assert not _spans().filter(trace_id=trace.id).exists()
+
+
+def _deleted_trace_batch(monkeypatch, observe_project, user, foreign_owner):
+    """Run one ``observe_project`` batch: a live root and child on a new
+    trace, plus root and child spans (with input, output and a session) on a
+    deleted trace of ``foreign_owner`` and one of ``observe_project``."""
+    own_deleted = _deleted_trace(observe_project)
+    foreign_deleted = _deleted_trace(foreign_owner)
+    fresh_trace_id = uuid.uuid4()
+    root, child = _span_id(), _span_id()
+    skipped = [_span_id() for _ in range(4)]
+
+    emit = _run_batch(
+        monkeypatch,
+        observe_project,
+        user,
+        [
+            _span(fresh_trace_id, root, session="a-next-session"),
+            _span(foreign_deleted.id, skipped[0], session="a-next-session"),
+            _span(foreign_deleted.id, skipped[1], parent=skipped[0]),
+            _span(own_deleted.id, skipped[2], session="a-next-session"),
+            _span(own_deleted.id, skipped[3], parent=skipped[2]),
+            _span(fresh_trace_id, child, parent=root),
+        ],
+    )
+
+    stored = set(_spans().filter(trace_id=fresh_trace_id).values_list("id", flat=True))
+    assert stored == {root, child}
+    fresh = Trace.objects.using("default").get(id=fresh_trace_id)
+    assert fresh.project_id == observe_project.id
+    assert fresh.input == BATCH_INPUT
+    assert not _spans().filter(id__in=skipped).exists()
+    _assert_deleted_untouched(foreign_deleted, foreign_owner)
+    _assert_deleted_untouched(own_deleted, observe_project)
+    assert emit.call_args.kwargs["num_spans"] == 2
+    assert emit.call_args.kwargs["num_traces"] == 1
+
+
+@pytest.mark.parametrize("project_b", ["same_org_project", "other_org_project"])
+def test_deleted_traces_are_skipped_not_fatal(
+    request, monkeypatch, observe_project, user, project_b
+):
+    """Spans naming a deleted trace, of another project or of the batch's
+    own, are skipped; the rest of the batch is stored and nothing raises."""
+    project_b = request.getfixturevalue(project_b)
+    _deleted_trace_batch(monkeypatch, observe_project, user, project_b)
+
+
+@pytest.mark.parametrize("project_b", ["same_org_project", "other_org_project"])
+def test_race_path_skips_deleted_traces(
+    request, monkeypatch, observe_project, user, project_b
+):
+    """The first lookup misses, so the COPY collides with the deleted rows'
+    ids. The read-back returns those rows (not new ones) and their spans are
+    skipped."""
+    project_b = request.getfixturevalue(project_b)
+    calls = _miss_first_lookup(monkeypatch)
+
+    _deleted_trace_batch(monkeypatch, observe_project, user, project_b)
+
+    assert len(calls) == 2
+
+
+def test_lookup_returns_deleted_rows(observe_project):
+    """Deleted rows are found, so no batch creates them again on their id."""
+    deleted = _deleted_trace(observe_project)
+    fresh_trace_id = uuid.uuid4()
+
+    traces = trace_ingestion._fetch_or_create_traces(
+        [
+            {"trace": str(deleted.id), "project": observe_project},
+            {"trace": str(fresh_trace_id), "project": observe_project},
+        ]
+    )
+
+    assert traces[deleted.id].deleted is True
+    assert traces[fresh_trace_id].deleted is False
+    _assert_deleted_untouched(deleted, observe_project)

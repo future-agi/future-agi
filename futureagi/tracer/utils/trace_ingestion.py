@@ -243,11 +243,13 @@ def _bulk_create_with_copy(model: models.Model, objects: list[models.Model]):
 def _traces_by_id(trace_ids) -> dict[uuid.UUID, Trace]:
     """The Trace rows with these ids, read from the primary.
 
-    Rows are keyed by id alone, whichever project owns them. A caller must
-    check ``project_id`` before it attaches a span to a row or edits one.
+    Rows are keyed by id alone, whichever project owns them, and soft-deleted
+    rows are included: a deleted row still holds its id, so the batch must not
+    create it again. A caller must check ``project_id`` and ``deleted`` before
+    it attaches a span to a row or edits one.
     """
     return {
-        t.id: t for t in Trace.objects.using("default").filter(id__in=trace_ids)
+        t.id: t for t in Trace.all_objects.using("default").filter(id__in=trace_ids)
     }
 
 
@@ -259,9 +261,9 @@ def _fetch_or_create_traces(
     returning a dictionary of all relevant traces.
 
     A trace id is unique across projects, so a returned row may belong to a
-    project other than the one a span resolved to. Such a row is returned (so
-    it is not created again) and must not be used for that span:
-    ``_prepare_observation_spans_and_trace_updates`` refuses the span.
+    project other than the one a span resolved to, or be soft-deleted. Such a
+    row is returned (so it is not created again) and must not be used for that
+    span: ``_prepare_observation_spans_and_trace_updates`` skips the span.
     """
     trace_ids = {uuid.UUID(d["trace"]) for d in parsed_data_list if d.get("trace")}
     if not trace_ids:
@@ -312,8 +314,9 @@ def _fetch_or_create_traces(
             # Race: another worker created some of these ids after the lookup
             # above. The COPY was all-or-nothing, so insert the ids nobody
             # holds and read every id back from the primary. A row read back
-            # can belong to another project; it is returned like any existing
-            # row, and the per-span project check refuses spans that name it.
+            # can belong to another project or be soft-deleted; it is returned
+            # like any existing row, and the per-span check skips spans that
+            # name it.
             logger.warning(
                 "trace_copy_pk_violation_refetching",
                 batch_size=len(new_traces_to_create),
@@ -670,11 +673,15 @@ def _prepare_observation_spans_and_trace_updates(
     the rule ``create_single_otel_span`` applies ("Trace does not belong to the
     resolved project"); a batch has no per-span error to return, so the span
     is skipped and counted instead of failing the other spans of the batch.
+    A span whose trace is soft-deleted is skipped and counted the same way:
+    the deleted row keeps its id, so it can be neither reused nor recreated.
     """
     spans_to_create = []
     traces_to_update = defaultdict(dict)
     refused_spans = 0
     refused_traces: set[uuid.UUID] = set()
+    deleted_spans = 0
+    deleted_traces: set[uuid.UUID] = set()
 
     for parsed_data in parsed_data_list:
         trace_id_str = parsed_data.get("trace")
@@ -692,6 +699,10 @@ def _prepare_observation_spans_and_trace_updates(
         if trace.project_id != parsed_data["project"].id:
             refused_spans += 1
             refused_traces.add(trace_id)
+            continue
+        if trace.deleted:
+            deleted_spans += 1
+            deleted_traces.add(trace_id)
             continue
 
         observation_span_data = parsed_data["observation_span"]
@@ -720,6 +731,13 @@ def _prepare_observation_spans_and_trace_updates(
             "trace_ingestion_foreign_project_spans_refused",
             refused_spans=refused_spans,
             refused_traces=len(refused_traces),
+        )
+    if deleted_spans:
+        # Counts only, like the refusal above.
+        logger.warning(
+            "trace_ingestion_deleted_trace_spans_skipped",
+            skipped_spans=deleted_spans,
+            skipped_traces=len(deleted_traces),
         )
 
     return spans_to_create, traces_to_update
@@ -773,9 +791,9 @@ def _bulk_update_traces(
     ``bulk_update``'s ``update_fields`` needs the FIELD NAME — so map
     ``session_id`` → ``session`` for the update-field set.
 
-    ``traces_to_update`` holds only traces staged by spans of the owning
+    ``traces_to_update`` holds only live traces staged by spans of the owning
     project: ``_prepare_observation_spans_and_trace_updates`` stages nothing
-    for a span it refuses.
+    for a span it refuses or skips.
     """
     # attname (used for setattr) → model field name (used by bulk_update).
     _UPDATE_FIELD_NAMES = {"session_id": "session"}
@@ -1048,8 +1066,8 @@ def bulk_create_observation_span_task(
             _bulk_update_traces(traces_to_update, all_traces)
 
             # The traces this batch wrote a span to. A trace another project
-            # owns had its spans refused above and is left out of the mirror
-            # and the usage count.
+            # owns, or a deleted one, had its spans skipped above and is left
+            # out of the mirror and the usage count.
             written_trace_ids = {
                 str(span.trace_id) for span in observation_spans_to_create
             }
