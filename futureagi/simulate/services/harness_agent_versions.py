@@ -2161,16 +2161,78 @@ def agent_pick_allowed(
     return str(version_id) in {str(one) for one in lineage}
 
 
+def _outside_own_lineage(
+    environment: HostedHarnessJob, version_id: Any, definition_id: Any
+) -> bool:
+    """Whether a version of the environment's environment-owned agent is in its
+    workspace and organization, and only its lineage leaves the version out: one
+    another environment holds. A version refused for its scope (deleted, or of
+    another workspace) is not."""
+    from simulate.services.harness_versioning.read import version_in_scope
+
+    if not version_in_scope(environment, version_id):
+        return False
+    allowed = lineage_version_ids(environment, definition_id)
+    return allowed is not None and str(version_id) not in allowed
+
+
+def _agent_refusal_reason(
+    environment: HostedHarnessJob,
+    version_id: Any,
+    runtime: HarnessAgentVersionRuntime | None,
+) -> str:
+    """The server-side reason code for a refused agent pick, read only once the
+    pick is refused: outside the agent's lineage (another environment's version,
+    for an agent environments share), else a check that has not passed, else a
+    legacy or pre-versioning version outside the default's lineage."""
+    from simulate.services.harness_versioning.read import (
+        _agent_definition_id,
+        agent_in_lineage,
+    )
+    from simulate.services.hosted_harness import (
+        PICK_HELD_BY_OTHER_ENV,
+        PICK_NOT_PASSED,
+        PICK_OUT_OF_LINEAGE,
+    )
+
+    if not agent_in_lineage(environment, version_id):
+        definition_id = runtime.agent_definition_id if runtime is not None else None
+        if (
+            definition_id is not None
+            and str(definition_id) == str(_agent_definition_id(environment))
+            and _outside_own_lineage(environment, version_id, definition_id)
+        ):
+            return PICK_HELD_BY_OTHER_ENV
+        return PICK_OUT_OF_LINEAGE
+    status = runtime.preflight_status if runtime is not None else None
+    if status not in (None, Status.PASSED, Status.LEGACY):
+        return PICK_NOT_PASSED
+    return PICK_OUT_OF_LINEAGE
+
+
 def require_agent_pick(
     environment: HostedHarnessJob, version_id: Any, *, refusal: str, lock: bool = False
 ) -> None:
     """Refuse a version a run may not pick or a move may not make the default."""
-    from simulate.services.hosted_harness import agent_version_pickable, not_pickable
+    from simulate.services.hosted_harness import (
+        agent_version_pickable,
+        log_pick_refusal,
+        not_pickable,
+    )
 
     runtime = _side_row(version_id, lock=lock)
     if not agent_version_pickable(environment, version_id):
-        raise not_pickable("agent")
+        raise not_pickable(
+            "agent",
+            job_id=environment.id,
+            reason=_agent_refusal_reason(environment, version_id, runtime),
+        )
     if not agent_pick_allowed(environment, version_id, runtime):
+        log_pick_refusal(
+            environment.id,
+            "agent",
+            _agent_refusal_reason(environment, version_id, runtime),
+        )
         # TODO: run a legacy agent version from the payload it was recorded with;
         # until then it would run the current payload under its older label.
         raise HostedHarnessError(
