@@ -53,9 +53,10 @@ const LOAD_OLDER = "load-older-versions";
 
 const refusedKeysOf = (e) => {
   const body = e?.response?.data || e;
-  const invalid = body?.preflight_report?.invalid;
-  return body?.error === "agent_preflight_failed" && Array.isArray(invalid)
-    ? invalid.map(String)
+  const report = body?.preflight_report;
+  const refused = report?.rejected ?? report?.invalid;
+  return body?.error === "agent_preflight_failed" && Array.isArray(refused)
+    ? refused.map(String)
     : [];
 };
 
@@ -382,7 +383,9 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
               ? errorMessage(preflight.error)
               : preflight.data && !preflight.data.ok
                 ? "Fix what the preflight found first"
-                : "";
+                : rejectedKeys.length
+                  ? "Replace the rejected keys first"
+                  : "";
   const canBuild =
     !lacksTracingProject &&
     !waitingForDetail &&

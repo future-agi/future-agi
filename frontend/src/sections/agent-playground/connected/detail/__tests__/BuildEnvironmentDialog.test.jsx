@@ -621,6 +621,34 @@ describe("BuildEnvironmentDialog", () => {
     expect(mintKey).toHaveBeenCalledTimes(2);
   });
 
+  it("reads the build's rejected keys and says why Build is off", async () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    mockCreateJob.mockRejectedValue({
+      error: "agent_preflight_failed",
+      preflight_report: { missing: [], rejected: [KEY], checks: [] },
+      agent_definition_id: "a1",
+    });
+    renderDialog();
+
+    fireEvent.click(buildButton());
+
+    const form = await screen.findByTestId("agent-keys-form");
+    expect(within(form).getByLabelText(KEY)).toBeInTheDocument();
+    expect(buildButton()).toBeDisabled();
+    await expectSubmitTooltip("Replace the rejected keys first");
+  });
+
+  it("does not offer a viewer the agent keys form", async () => {
+    auth.role = "Viewer";
+    preflight.current = rejected();
+    renderDialog();
+
+    expect(
+      await screen.findByText(`The provider rejected ${KEY}`),
+    ).toBeVisible();
+    expect(screen.queryByTestId("agent-keys-form")).toBeNull();
+  });
+
   it("blocks building when unlinked, places the project note below preflight, and resolves the real server-assigned project after inline create", async () => {
     preflight.current = {
       data: {
