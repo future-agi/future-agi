@@ -17,6 +17,7 @@ from django.db import transaction
 from django.db.models import QuerySet
 from django.utils import timezone
 
+from simulate.models.agent_definition import AgentDefinition
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
 from tracer.models.insights import InsightConfig, InsightRun, InsightUnit
@@ -80,7 +81,7 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
     # PG response evidence only; source tombstones/privacy remain owner-owned.
     with cooperative_pg_response_writer(), transaction.atomic():
         # Match analysis materialization's project -> config/run lock order.
-        list(
+        deleted_ids = list(
             projects.order_by("pk")
             .select_for_update(no_key=True, of=("self",))
             .values_list("pk", flat=True)
@@ -124,6 +125,10 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
         )
         eval_configs.update(deleted=True, deleted_at=now)
         projects.update(deleted=True, deleted_at=now)
+        if deleted_ids:
+            AgentDefinition.no_workspace_objects.filter(
+                production_project_id__in=deleted_ids
+            ).update(production_project=None, updated_at=now)
 
     transaction.on_commit(lambda: publish_project_invalidation(project_ids))
     # A setting cached for a deleted project's name must not apply to the next

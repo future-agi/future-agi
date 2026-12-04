@@ -27,6 +27,7 @@ import re
 import subprocess
 import sys
 import tarfile
+import threading
 from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -123,6 +124,108 @@ def command_environment():
     return {key: value for key, value in os.environ.items() if key != RELEASE_TOKEN_ENV}
 
 
+# Job-log progress markers. The unittest child's output goes to test-output.log,
+# so only this process can show progress. Each line is a fixed prefix plus
+# closed tokens and numbers computed here: never argv, paths, stderr or
+# exception text.
+HEARTBEAT_SECONDS = 300
+# A snapshot older than two heartbeats no longer says what runs now.
+PHASE_STALE_SECONDS = 2*HEARTBEAT_SECONDS
+PHASE_READ_BYTES = 16*1024*1024
+PHASE_SNAPSHOT_ROOT = ('acceptance/fagi-upd-e2e-real-publisher-*/v*/qualification/'
+                       'milestones/qualification/*/')
+# The interruption suite writes its snapshots one directory deeper.
+PHASE_SNAPSHOTS = (PHASE_SNAPSHOT_ROOT+'diagnostics.json',
+                   PHASE_SNAPSHOT_ROOT+'interruption-*/diagnostics.json')
+# Closed vocabulary: the qualification operations, the milestone STAGES and
+# BOUNDED_MILESTONES, and the shipping driver's own phase names. Any other
+# value is printed as 'other'.
+KNOWN_PHASES = frozenset((
+    'assemble_authenticated_source', 'install_and_boot_source', 'seed_product_witnesses',
+    'observe_authenticated_source', 'prefetch_exact_target', 'probe_pending_scope',
+    'seed_registered_reference', 'source_snapshot', 'verify_cold_hold',
+    'recheck_cold_target_plan', 'source_assertions', 'migration_readiness_and_failure_restore',
+    'interruption_restore', 'backup_integrity', 'capture_complete_evidence',
+    'assemble_retained_a', 'install_and_boot_a', 'seed_and_enumerate', 'observe_source',
+    'target_readiness', 'failure_restore',
+    'provision_and_first_boot', 'source_compose_up', 'source_first_boot',
+))
+
+
+def progress(line):
+    """Print one fixed-format marker; a closed or broken stream is ignored."""
+    try:
+        print('update-e2e: '+line, file=sys.stderr, flush=True)
+    except Exception:
+        pass
+
+
+def active_phase(out):
+    """active_phase of the newest qualification milestone snapshot.
+
+    'running' when there is no fresh, readable snapshot with a string
+    active_phase; 'other' when that string is not a known phase name.
+    """
+    try:
+        newest = None
+        for pattern in PHASE_SNAPSHOTS:
+            for path in Path(out).glob(pattern):
+                try:
+                    if path.is_symlink() or not path.is_file():
+                        continue
+                    stamp = path.stat().st_mtime
+                except OSError:
+                    continue
+                if newest is None or stamp > newest[0]:
+                    newest = (stamp, path)
+        if newest is None:
+            return 'running'
+        # File times are wall-clock times. A stale snapshot is not the phase now.
+        if not time.time()-newest[0] <= PHASE_STALE_SECONDS:
+            return 'running'
+        with newest[1].open('rb') as stream:
+            raw = stream.read(PHASE_READ_BYTES+1)
+        if len(raw) > PHASE_READ_BYTES:
+            return 'running'
+        # Written in place while qualification runs: a partial read is expected.
+        value = json.loads(raw)
+        phase = value.get('active_phase') if isinstance(value, dict) else None
+        if isinstance(phase, str):
+            return phase if phase in KNOWN_PHASES else 'other'
+    except Exception:
+        pass
+    return 'running'
+
+
+class Heartbeat:
+    """Daemon thread: '+<seconds>s phase=<token>' every HEARTBEAT_SECONDS until stop()."""
+    def __init__(self, out, started):
+        self._out, self._started = out, started
+        self._interval = HEARTBEAT_SECONDS
+        self._stop = threading.Event()
+        self.thread = threading.Thread(target=self._run, name='update-e2e-heartbeat', daemon=True)
+        try:
+            self.thread.start()
+        except Exception:
+            # Progress is optional: a thread that cannot start never fails the run.
+            self.thread = None
+
+    def _run(self):
+        try:
+            while not self._stop.wait(self._interval):
+                phase = active_phase(self._out)
+                if self._stop.is_set():
+                    break
+                progress('+%ds phase=%s' % (int(time.monotonic()-self._started), phase))
+        except Exception:
+            pass
+
+    def stop(self):
+        self._stop.set()
+        if self.thread is not None:
+            self.thread.join(timeout=10)
+
+
 def layout_file_sha256(layout, name):
     """sha256 of one regular file in a single-image OCI layout, read from its layers.
 
@@ -205,9 +308,16 @@ def plan(mode):
         wall_clock_seconds=JOB_SECONDS, known_blockers=[])
 
 
+SCENARIOS = ('forward','restore')
+
+
 class NativeAcceptance:
-    def __init__(self,out):
+    def __init__(self,out,scenario=None):
+        if scenario is not None and scenario not in SCENARIOS:
+            raise ValueError('unknown upgrade scenario')
         self.out = home_path(out)
+        # One upgrade scenario for this run, or None for every scenario of the mode.
+        self.scenario = scenario
         self.commands=[]
         self.diagnostics=[]
         self._secret_values = {value for key, value in os.environ.items()
@@ -243,6 +353,11 @@ class NativeAcceptance:
             raise
         finally:
             entry['seconds'] = round(time.monotonic()-started, 3)
+            # One closed job-log line per external command: never argv or stderr.
+            tool = entry['executable']
+            progress('command index=%d tool=%s outcome=%s seconds=%.1f' % (index,
+                tool if re.fullmatch(r'[a-z0-9_.-]{1,32}', tool) else 'other',
+                'passed' if entry['outcome'] == 'passed' else 'failed', entry['seconds']))
             # This file is uploaded publicly, so it follows the real harness's rules
             # (tail_operation): a tail only for a docker tool with a fixed operation
             # other than exec or run, filtered, at most 20 lines and 4 KiB. Other
@@ -650,6 +765,8 @@ class NativeAcceptance:
                 continue
 
     def run_tests(self,mode,registry):
+        if self.scenario is not None and mode != 'upgrade':
+            raise ValueError('a scenario can only be chosen in upgrade mode')
         versions=['v1.53.0','v1.54.0','v1.55.0']
         if mode == 'upgrade':
             source=os.environ.get(UPGRADE_SOURCE_ENV,'')
@@ -671,16 +788,28 @@ class NativeAcceptance:
             versions.append(target['version']); candidates[target['version']]=target
             deployments[target['version']]=str(ROOT)
         config=self.out/'inputs.json'
+        # `scenarios` is written only when one was chosen, so a run without
+        # --scenario writes the same inputs as before and runs every scenario.
         config.write_bytes(canonical_json(dict(mode=mode,versions=versions,candidates=candidates,deployment_dirs=deployments,
             base=str(self.out/'acceptance'),run_id=int(os.environ['GITHUB_RUN_ID']),
-            deadline_monotonic=self.deadline,collector_binary=self.collector_binary)))
+            deadline_monotonic=self.deadline,collector_binary=self.collector_binary,
+            **({'scenarios':[self.scenario]} if self.scenario is not None else {}))))
         config.chmod(0o600)
         env=dict(command_environment(),FUTURE_AGI_UPDATE_E2E='1',FAGI_UPDATE_ACCEPTANCE_INPUTS=str(config))
+        progress('acceptance start mode=%s' % (mode if mode in ('a-b-c','upgrade') else 'other'))
+        started=time.monotonic()
+        # -1: the child raised (for example its timeout) before returning a code.
+        returncode=-1
+        heartbeat=Heartbeat(self.out,started)
         try:
             with (self.out/'test-output.log').open('wb') as output:
                 result=subprocess.run([sys.executable,'-m','unittest','discover','-s','deploy/tests',
                     '-p','test_update_e2e_automatic.py','-v'],cwd=ROOT,env=env,stdout=output,stderr=subprocess.STDOUT,timeout=max(1,self.deadline-time.monotonic()))
+            if type(result.returncode) is int:
+                returncode=result.returncode
         finally:
+            heartbeat.stop()
+            progress('acceptance end rc=%d seconds=%d' % (returncode,int(time.monotonic()-started)))
             self.report_collector_identity()
         if result.returncode == 0:
             if (self.out/'test-output.log').stat().st_size > 8*1024*1024:
@@ -724,7 +853,12 @@ def main(argv=None):
     parser.add_argument('--mode',choices=('a-b-c','upgrade'),required=True)
     parser.add_argument('--out',type=Path)
     parser.add_argument('--plan',action='store_true')
+    # One upgrade scenario per run, so CI can run each on its own runner.
+    # Without it, upgrade mode runs forward and then restore, as before.
+    parser.add_argument('--scenario',choices=SCENARIOS)
     args=parser.parse_args(argv)
+    if args.scenario is not None and args.mode != 'upgrade':
+        parser.error('--scenario applies only to --mode upgrade')
     if args.plan:
         print(json.dumps(plan(args.mode),indent=2)); return 0
     if not native_ci() or args.out is None:
@@ -734,7 +868,7 @@ def main(argv=None):
     os.umask(0o077)
     status=1
     try:
-        run=NativeAcceptance(out)
+        run=NativeAcceptance(out,scenario=args.scenario)
         if run.command(['docker','--context',CONTEXT,'info','--format','{{.Architecture}}']).decode().strip() not in ('x86_64','amd64'):
             raise ValueError('native amd64 Docker required')
         run.command(['systemctl','is-active','--quiet','cron.service'])
@@ -752,7 +886,7 @@ def main(argv=None):
     finally:
         (out/'summary.json').write_bytes(canonical_json(dict(schema_version=1,mode=args.mode,
             status='passed' if status == 0 else 'failed',product_acceptance_passed=status == 0,
-            phase_1_complete=False)))
+            phase_1_complete=False,**({'scenario':args.scenario} if args.scenario is not None else {}))))
     return status
 
 

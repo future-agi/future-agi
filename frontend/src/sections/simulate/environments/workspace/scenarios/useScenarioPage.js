@@ -2,6 +2,7 @@ import { useMemo } from "react";
 
 import { useHarnessScenarios } from "src/api/simulate-environments/scenariosHooks";
 import { selectableRowIds } from "./scenarios.constants";
+import { ageGroupLabel } from "./personaLabels";
 
 /**
  * The server-pagination seam.
@@ -35,7 +36,15 @@ export default function useScenarioPage({
   page = 0,
   pageSize = PAGE_SIZE,
 } = {}) {
-  const query = useHarnessScenarios({ jobId, page, pageSize, search, groupBy, ordering, filters });
+  const query = useHarnessScenarios({
+    jobId,
+    page,
+    pageSize,
+    search,
+    groupBy,
+    ordering,
+    filters,
+  });
   const data = query.data;
 
   const rows = useMemo(() => data?.rows ?? [], [data]);
@@ -65,9 +74,18 @@ export default function useScenarioPage({
       const name = row.group ?? "";
       const last = out[out.length - 1];
       if (last && last.name === name) last.rows.push(row);
-      else out.push({ id: `${appliedGroupBy}:${name}`, name, label: levelLabels[name] ?? name, rows: [row] });
+      else {
+        const label =
+          appliedGroupBy === "age"
+            ? ageGroupLabel(name)
+            : levelLabels[name] ?? name;
+        out.push({ id: `${appliedGroupBy}:${name}`, name, label, rows: [row] });
+      }
     }
-    return out.map((g) => ({ ...g, totalInGroup: groupCounts[g.name] ?? g.rows.length }));
+    return out.map((g) => ({
+      ...g,
+      totalInGroup: groupCounts[g.name] ?? g.rows.length,
+    }));
   }, [rows, appliedGroupBy, groupCounts, levelLabels]);
 
   // Rows only the unsaved changes add can't be selected, so the page's

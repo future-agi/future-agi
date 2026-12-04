@@ -42,6 +42,9 @@ from tracer.services.clickhouse.eval_logger_table import (
     eval_logger_source,
     eval_logger_version_column,
 )
+from tracer.services.clickhouse.query_builders.base import (
+    filtered_window_statement,
+)
 from tracer.services.clickhouse.query_builders.expressions import (
     annotation_numeric_value_expr,
     nullable_score_project_expr,
@@ -898,23 +901,36 @@ class DashboardQueryBuilder:
                     metric_name,
                     role="metric",
                 )
-            return self._build_system_metric_query(
+            sql, params = self._build_system_metric_query(
                 metric_name, aggregation, bucket_fn, per_metric_filters, params
             )
         elif metric_type == "eval_metric":
-            return self._build_eval_metric_query(
+            sql, params = self._build_eval_metric_query(
                 metric, aggregation, bucket_fn, per_metric_filters, params
             )
         elif metric_type == "annotation_metric":
-            return self._build_annotation_metric_query(
+            sql, params = self._build_annotation_metric_query(
                 metric, aggregation, bucket_fn, per_metric_filters, params
             )
         elif metric_type == "custom_attribute":
-            return self._build_custom_attr_query(
+            sql, params = self._build_custom_attr_query(
                 metric, aggregation, bucket_fn, per_metric_filters, params
             )
         else:
             raise ValueError(f"Unknown metric type: {metric_type}")
+
+        # The same request window scopes both the result and any nested
+        # candidate/replay scans. Render it after composing those sources so
+        # an empty-text attribute match cannot disappear in an inner query.
+        return filtered_window_statement(
+            sql,
+            params,
+            (
+                item["canonical_filter"]
+                for item in self.global_filters + per_metric_filters
+                if isinstance(item.get("canonical_filter"), dict)
+            ),
+        )
 
     def _build_skill_cohort_metric(
         self, metric: dict, dimensions: list[dict]

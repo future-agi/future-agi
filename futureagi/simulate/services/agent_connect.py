@@ -29,6 +29,10 @@ from simulate.services.harness_agent_versions import (
     uploaded_fingerprint,
 )
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.production_project import (
+    ProductionProjectSelection,
+    apply_production_project_selection,
+)
 
 if TYPE_CHECKING:
     from integrations.services.source_hosts import Repository
@@ -585,11 +589,13 @@ def connect_checked_source(
     secret_files: list | None = None,
     queue_check: bool = True,
     source_fingerprint: str | None = None,
+    project_selection: ProductionProjectSelection | None = None,
 ) -> Connected:
     """Make the agent and its first version from a source already checked, under the
     lock every connect of it takes; the agent that already stands for it is answered
     instead. Without ``queue_check`` the version's check is left to the caller."""
     workspace_id = getattr(workspace, "id", None)
+    user_id = str(getattr(user, "pk", "") or "") or None
     default_branch = _warm_default_branch(organization.id, workspace_id, source)
     can_retry_outside_lock = not connection.in_atomic_block
     while True:
@@ -608,7 +614,16 @@ def connect_checked_source(
                     raise_on_uncached=can_retry_outside_lock,
                 )
                 if found is not None:
-                    return Connected(*found, created=False)
+                    definition, version = found
+                    if project_selection is not None and project_selection.has_any:
+                        apply_production_project_selection(
+                            agent_definition=definition,
+                            selection=project_selection,
+                            workspace=workspace,
+                            user_id=user_id,
+                            existing_agent=True,
+                        )
+                    return Connected(definition, version, created=False)
                 definition = AgentDefinition.no_workspace_objects.create(
                     organization=organization,
                     workspace=workspace,
@@ -635,6 +650,14 @@ def connect_checked_source(
                     activate=queue_check,
                     source_fingerprint=source_fingerprint,
                 )
+                if project_selection is not None and project_selection.has_any:
+                    apply_production_project_selection(
+                        agent_definition=definition,
+                        selection=project_selection,
+                        workspace=workspace,
+                        user_id=user_id,
+                        existing_agent=False,
+                    )
                 break
         except _DefaultBranchUncached:
             default_branch = _default_branch(organization.id, workspace_id, source)
@@ -658,6 +681,7 @@ def connect_agent(
     source: Mapping[str, Any],
     name: str,
     env_values: Mapping[str, str] | None = None,
+    project_selection: ProductionProjectSelection | None = None,
 ) -> Connected:
     """Make the agent and its first version from a source, and start the version's
     reading. The same repository, folder and branch connected again answers the
@@ -666,11 +690,21 @@ def connect_agent(
 
     _require_reading()
     workspace_id = getattr(workspace, "id", None)
+    user_id = str(getattr(user, "pk", "") or "") or None
     cleaned = _clean_source(source)
     cleaned = _check_source(organization.id, workspace_id, cleaned)
     found = existing_connected_agent(organization.id, workspace_id, cleaned, claim=True)
     if found is not None:
         definition, version = found
+        if project_selection is not None and project_selection.has_any:
+            with transaction.atomic():
+                apply_production_project_selection(
+                    agent_definition=definition,
+                    selection=project_selection,
+                    workspace=workspace,
+                    user_id=user_id,
+                    existing_agent=True,
+                )
         logger.info(
             "agent_connect_exists",
             agent_definition_id=str(definition.id),
@@ -687,6 +721,7 @@ def connect_agent(
         name=name,
         secret_values=env_values,
         source_fingerprint=uploaded_fingerprint(organization.id, cleaned),
+        project_selection=project_selection,
     )
 
 
