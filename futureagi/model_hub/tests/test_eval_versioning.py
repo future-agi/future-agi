@@ -1889,8 +1889,9 @@ class TestMaybePinNewVersion:
         )
         uem.save()
         assert uem.pinned_version_id != v1.id
-        # First column edit on a versionless template seeds v1 from the row as
-        # the template's default before pinning the column's edits as v2 and v3.
+        # On a versionless template, the first column edit seeds the row's
+        # default version (version 1) before pinning the two column edits as
+        # versions 2 (local `v1`) and 3.
         count_before_switch = EvalTemplateVersion.objects.filter(
             eval_template=user_template
         ).count()

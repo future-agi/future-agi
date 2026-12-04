@@ -163,6 +163,67 @@ def test_the_same_through_the_edit_and_run_view(
     assert list(_flagged(user_template).values_list("id", flat=True)) == [v1.id]
 
 
+def test_edit_and_run_view_with_save_as_template_seeds_row_default_and_pins_column(
+    auth_client, organization, workspace, user
+):
+    system_template = EvalTemplate.no_workspace_objects.create(
+        name="default-ver-system-source",
+        organization=None,
+        workspace=None,
+        owner=OwnerChoices.SYSTEM.value,
+        config={"output": "Pass/Fail"},
+        eval_tags=["llm"],
+        criteria="Check {{response}}",
+        model="turing_large",
+        visible_ui=True,
+    )
+    uem = _make_uem(organization, workspace, user, system_template)
+    output_column = Column.objects.create(
+        name="Output Column",
+        dataset=uem.dataset,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.OTHERS.value,
+    )
+    uem.dataset.column_order.append(str(output_column.id))
+    uem.dataset.save()
+
+    payload = {
+        "name": "copied_column_eval",
+        "save_as_template": True,
+        "output_column_id": str(output_column.id),
+        "config": {
+            "config": {"system_prompt": "edited after copy"},
+            "mapping": {"response": str(output_column.id)},
+        },
+    }
+
+    with patch("model_hub.views.develop_dataset.run_evaluation_task.apply_async"):
+        response = auth_client.post(
+            f"/model-hub/develops/{uem.dataset_id}/edit_and_run_user_eval/{uem.id}/",
+            payload,
+            format="json",
+        )
+
+    assert response.status_code == 200, response.data
+    uem.refresh_from_db()
+    assert uem.template_id != system_template.id
+    copied = EvalTemplate.all_objects.get(id=uem.template_id)
+
+    live = list(
+        EvalTemplateVersion.objects.filter(
+            eval_template=copied, deleted=False
+        ).order_by("version_number")
+    )
+    assert len(live) == 2
+    v1, v2 = live
+    assert v1.version_number == 1
+    assert v2.version_number == 2
+    assert list(_flagged(copied).values_list("id", flat=True)) == [v1.id]
+    assert differing_graded_fields(copied, v1) == []
+    assert v2.is_default is False
+    assert uem.pinned_version_id == v2.id
+
+
 def test_every_caller_states_make_default():
     calls = []
     for path, relative in _iter_source_files():
@@ -200,6 +261,7 @@ def test_every_caller_states_make_default():
     "case",
     [
         "versions_exist_none_flagged",
+        "soft_deleted_default_with_unflagged_live",
         "single_no_version",
         "composite_no_live_version",
         "no_config_change",
@@ -228,6 +290,53 @@ def test_a_column_edit_leaves_one_default_and_it_is_not_the_columns(
         EvalTemplateVersion.objects.filter(eval_template=user_template).update(
             is_default=False
         )
+
+        uem = _make_uem(organization, workspace, user, user_template)
+        maybe_pin_new_version(
+            uem,
+            {"config": {"config": {"system_prompt": "edited for this column"}}},
+            user=user,
+            organization=organization,
+            workspace=workspace,
+        )
+        uem.save()
+
+        flagged = list(_flagged(user_template))
+        assert len(flagged) == 1
+        assert flagged[0].id == v2.id
+        column_version = uem.pinned_version
+        assert column_version is not None
+        column_version.refresh_from_db()
+        assert column_version.id != v2.id
+        assert column_version.is_default is False
+        assert EvalTemplateVersion.objects.get_default(user_template).id == v2.id
+
+    elif case == "soft_deleted_default_with_unflagged_live":
+        EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="v1",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+        )
+        v2 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="v2",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+        )
+        v3 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="v3",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+        )
+        EvalTemplateVersion.all_objects.filter(pk=v3.pk).update(deleted=True)
 
         uem = _make_uem(organization, workspace, user, user_template)
         maybe_pin_new_version(
@@ -720,6 +829,8 @@ def test_every_path_leaves_exactly_one_default(
 def test_maybe_pin_new_version_locks_template_before_checking_live(
     organization, workspace, user, user_template
 ):
+    # Single-connection SQL-order regression marker: ensures the parent
+    # EvalTemplate row lock is taken before reading EvalTemplateVersion.
     uem = _make_uem(organization, workspace, user, user_template)
     with CaptureQueriesContext(connection) as ctx:
         maybe_pin_new_version(
@@ -743,3 +854,30 @@ def test_maybe_pin_new_version_locks_template_before_checking_live(
     assert lock_idx is not None
     assert version_select_idx is not None
     assert lock_idx < version_select_idx
+
+
+def test_maybe_pin_new_version_saves_first_version_from_locked_template_row(
+    organization, workspace, user, user_template
+):
+    uem = _make_uem(organization, workspace, user, user_template)
+    # Update the template row directly in DB without refreshing uem.template so
+    # maybe_pin_new_version must use the freshly locked row when seeding v1.
+    EvalTemplate.all_objects.filter(pk=user_template.pk).update(
+        criteria="Updated in DB {{response}}"
+    )
+
+    maybe_pin_new_version(
+        uem,
+        {"config": {"config": {"system_prompt": "column edit after db update"}}},
+        user=user,
+        organization=organization,
+        workspace=workspace,
+    )
+    uem.save()
+
+    v1 = EvalTemplateVersion.objects.get(
+        eval_template=user_template, version_number=1, deleted=False
+    )
+    fresh_row = EvalTemplate.all_objects.get(pk=user_template.pk)
+    assert v1.criteria == "Updated in DB {{response}}"
+    assert differing_graded_fields(fresh_row, v1) == []

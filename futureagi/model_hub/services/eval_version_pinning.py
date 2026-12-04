@@ -78,15 +78,14 @@ def maybe_pin_new_version(eval_metric, request_data, user, organization, workspa
     )
 
     with transaction.atomic():
-        EvalTemplate.no_workspace_objects.select_for_update().filter(pk=tpl.pk).first()
+        tpl = EvalTemplate.no_workspace_objects.select_for_update().get(pk=tpl.pk)
         live = EvalTemplateVersion.objects.filter(eval_template=tpl, deleted=False)
         if live.exists():
             if not live.filter(is_default=True).exists():
                 current = EvalTemplateVersion.objects.get_default(tpl)
-                if current is not None:
-                    EvalTemplateVersion.objects.filter(pk=current.pk).update(
-                        is_default=True
-                    )
+                EvalTemplateVersion.objects.filter(pk=current.pk).update(
+                    is_default=True
+                )
             column_is_default = False
         elif tpl.template_type == COMPOSITE:
             column_is_default = True
