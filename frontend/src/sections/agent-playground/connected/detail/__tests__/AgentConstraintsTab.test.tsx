@@ -79,17 +79,26 @@ function serveAgent(
     return Promise.resolve({ data: { result: current } });
   });
   axiosPut.mockImplementation((_url: string, body: Record<string, unknown>) => {
-    const patch = (body.epoch_constraints ?? {}) as Record<string, unknown>;
-    const existing = (current.epoch_constraints ??
-      DEFAULT_EPOCH_CONSTRAINTS) as Record<string, unknown>;
-    current = {
-      ...current,
-      epoch_constraints: {
-        ...existing,
-        ...patch,
-      },
-    };
-    return Promise.resolve({ data: { result: current } });
+    const patch = body.epoch_constraints as Record<string, unknown> | null;
+    if (patch === null) {
+      current = {
+        ...current,
+        epoch_constraints: DEFAULT_EPOCH_CONSTRAINTS,
+      };
+    } else {
+      const existing = (current.epoch_constraints ??
+        DEFAULT_EPOCH_CONSTRAINTS) as Record<string, unknown>;
+      current = {
+        ...current,
+        epoch_constraints: {
+          ...existing,
+          ...patch,
+        },
+      };
+    }
+    return Promise.resolve({
+      data: { message: "Agent updated", agent: current },
+    });
   });
 }
 
@@ -187,7 +196,54 @@ describe("AgentConstraintsTab", () => {
     await waitFor(() => expect(axiosPut).toHaveBeenCalledTimes(2));
     expect(axiosPut).toHaveBeenLastCalledWith(
       "/simulate/agent-definitions/agent-1/edit/",
-      { epoch_constraints: DEFAULT_EPOCH_CONSTRAINTS },
+      { epoch_constraints: null },
+    );
+  });
+
+  it("applies consecutive edits cleanly from the {message, agent} PUT response before background refetch resolves", async () => {
+    const user = userEvent.setup();
+    let current = { ...BASE_CODE_AGENT };
+    let getCount = 0;
+    axiosGet.mockImplementation((url: string) => {
+      if (url.includes("/code/tree/")) {
+        return Promise.resolve({ data: CODE_TREE_RESPONSE });
+      }
+      getCount += 1;
+      if (getCount === 1) {
+        return Promise.resolve({ data: { result: current } });
+      }
+      // Keep background invalidation GETs pending so consecutive edits must rely on setQueryData.
+      return new Promise(() => {});
+    });
+    axiosPut.mockImplementation(
+      (_url: string, body: Record<string, unknown>) => {
+        const patch = body.epoch_constraints as Record<string, unknown>;
+        const existing = (current.epoch_constraints ??
+          DEFAULT_EPOCH_CONSTRAINTS) as Record<string, unknown>;
+        current = {
+          ...current,
+          epoch_constraints: { ...existing, ...patch },
+        };
+        return Promise.resolve({
+          data: { message: "Agent updated", agent: current },
+        });
+      },
+    );
+
+    renderTab();
+    const toolsToggle = await screen.findByRole("checkbox", {
+      name: "Tools may change",
+    });
+    await user.click(toolsToggle);
+    await waitFor(() => expect(toolsToggle).not.toBeChecked());
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "Settings may change" }),
+    );
+    await waitFor(() => expect(axiosPut).toHaveBeenCalledTimes(2));
+    expect(axiosPut).toHaveBeenLastCalledWith(
+      "/simulate/agent-definitions/agent-1/edit/",
+      { epoch_constraints: { surfaces: ["prompt", "settings"] } },
     );
   });
 

@@ -364,34 +364,37 @@ export function useUpdateAgentConstraints(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: async (patch) =>
-      unwrap(
+    mutationFn: async (patch) => {
+      const payload = unwrap(
         (
           await axios.put(endpoints.agentDefinitions.edit(agentId), {
             epoch_constraints: patch,
           })
         ).data,
-      ),
-    onSuccess: (updated) => {
-      if (updated && typeof updated === "object") {
+      );
+      return payload?.agent ?? payload;
+    },
+    onSuccess: (agent) => {
+      if (
+        agent &&
+        typeof agent === "object" &&
+        agent.epoch_constraints !== undefined
+      ) {
         queryClient.setQueryData(agentDetailQueryKey(agentId), (prev) =>
           prev
             ? {
                 ...prev,
-                epoch_constraints:
-                  updated.epoch_constraints ?? prev.epoch_constraints,
+                epoch_constraints: agent.epoch_constraints,
               }
-            : updated,
+            : prev,
         );
       }
-      return Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: agentDetailQueryKey(agentId),
-        }),
-        queryClient.invalidateQueries({
-          queryKey: ["agent-fix-launch-options"],
-        }),
-      ]);
+      queryClient.removeQueries({
+        queryKey: ["agent-fix-launch-options"],
+      });
+      return queryClient.invalidateQueries({
+        queryKey: agentDetailQueryKey(agentId),
+      });
     },
   });
 }

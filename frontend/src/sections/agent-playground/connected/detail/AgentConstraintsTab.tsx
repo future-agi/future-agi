@@ -37,7 +37,6 @@ import {
 import {
   CONSTRAINT_BUDGET_STEPS,
   CONSTRAINT_MINUTE_STEPS,
-  DEFAULT_EPOCH_CONSTRAINTS,
   constraintsReadOnlyReason,
   isCodeAgentForConstraints,
   isCustomConstraints,
@@ -410,7 +409,7 @@ export default function AgentConstraintsTab() {
   const modelOptions = modelOptionsFor(agent.model, constraints.model.approved);
 
   const savePatch = (
-    patch: AgentEpochConstraintsPatch,
+    patch: AgentEpochConstraintsPatch | null,
     successToast?: string,
   ) => {
     updateConstraints.mutate(patch, {
@@ -489,7 +488,7 @@ export default function AgentConstraintsTab() {
   };
 
   const handleReset = () => {
-    savePatch(DEFAULT_EPOCH_CONSTRAINTS, "Reset to safe defaults");
+    savePatch(null, "Reset to safe defaults");
   };
 
   return (

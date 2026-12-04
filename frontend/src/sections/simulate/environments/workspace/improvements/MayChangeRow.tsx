@@ -99,7 +99,7 @@ export default function MayChangeRow({
                 verticalAlign: "baseline",
               }}
             >
-              {narrowOpen ? "Done" : "Narrow for this epoch"}
+              {narrowOpen ? "Hide" : "Narrow for this epoch"}
             </Link>
           </>
         )}

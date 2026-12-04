@@ -28,7 +28,7 @@ export default function EpochLaunchFields({
         surfaces={defaults.surfaces}
         value={f.surfaces}
         onChange={f.setSurfaces}
-        modelMode={defaults.agent_constraints?.model?.mode ?? "locked"}
+        modelMode="locked"
       />
       <LaunchLimits
         limits={defaults}

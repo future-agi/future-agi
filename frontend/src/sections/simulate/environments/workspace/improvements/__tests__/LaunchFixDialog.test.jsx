@@ -367,7 +367,9 @@ describe("LaunchFixDialog", () => {
     pinOptions(noneAllowed);
     renderDialog();
     expect(
-      await screen.findByText("Pick at least one part it may change."),
+      await screen.findByText(
+        "No editable surfaces are enabled for this agent. Open Edit agent rules to turn one on.",
+      ),
     ).toBeInTheDocument();
   });
 
@@ -1153,6 +1155,90 @@ describe("LaunchFixDialog", () => {
       renderDialog({ initialTargets: ["refund-over-200", "identity-phone"] });
 
       expect(await screen.findByText(/in the test split/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
+    });
+  });
+
+  describe("agent Constraints reconciliation", () => {
+    it("reconciles stale cached options when fresher agent Constraints arrive before submit", async () => {
+      const user = userEvent.setup();
+      const stale = fixtureLaunchOptions("te-run-6");
+      stale.surfaces = [
+        { id: "prompt", label: "Instructions", allowed: true, reason: null },
+        { id: "tools", label: "Tools", allowed: true, reason: null },
+        { id: "settings", label: "Settings", allowed: false, reason: "Off" },
+        { id: "code", label: "Code", allowed: false, reason: "Off" },
+      ];
+      stale.defaults.surfaces = ["prompt", "tools"];
+      stale.defaults.locked_paths = [];
+      stale.agent_constraints = {
+        surfaces: ["prompt", "tools"],
+        locked_paths: [],
+        model: { mode: "locked", approved: [] },
+        budget_credits: 1500,
+        max_minutes: null,
+        cost_margin_pct: 25,
+        reply_latency_margin_pct: 25,
+      };
+      pinOptions(stale);
+      const { update } = renderDialog();
+      expect(
+        await screen.findByTestId("launch-may-change-line"),
+      ).toHaveTextContent("Instructions, tools · Model locked");
+
+      const fresh = {
+        ...stale,
+        surfaces: [
+          { id: "prompt", label: "Instructions", allowed: true, reason: null },
+          { id: "tools", label: "Tools", allowed: false, reason: "Off" },
+          { id: "settings", label: "Settings", allowed: false, reason: "Off" },
+          { id: "code", label: "Code", allowed: false, reason: "Off" },
+        ],
+        defaults: {
+          ...stale.defaults,
+          surfaces: ["prompt"],
+          locked_paths: ["src/billing.py"],
+        },
+        agent_constraints: {
+          ...stale.agent_constraints,
+          surfaces: ["prompt"],
+          locked_paths: ["src/billing.py"],
+        },
+      };
+      pinOptions(fresh);
+      update();
+
+      await waitFor(() =>
+        expect(screen.getByTestId("launch-may-change-line")).toHaveTextContent(
+          "Instructions · Model locked",
+        ),
+      );
+      await user.click(screen.getByRole("button", { name: "Run Epoch" }));
+      await waitFor(() => expect(navigate).toHaveBeenCalled());
+      const [, body] = axios.post.mock.calls.at(-1);
+      expect(body.surfaces).toEqual(["prompt"]);
+      expect(body.locked_paths).toEqual(["src/billing.py"]);
+    });
+
+    it("shows clean zero-surface copy when every surface is off in agent Constraints", async () => {
+      const options = fixtureLaunchOptions("te-run-6");
+      options.surfaces = options.surfaces.map((s) => ({
+        ...s,
+        allowed: false,
+        reason: "Off in this agent's Constraints.",
+      }));
+      options.defaults.surfaces = [];
+      pinOptions(options);
+      renderDialog();
+
+      expect(
+        await screen.findByText(/with no editable surfaces enabled/),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "No editable surfaces are enabled for this agent. Open Edit agent rules to turn one on.",
+        ),
+      ).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
     });
   });

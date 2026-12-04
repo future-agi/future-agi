@@ -36,6 +36,7 @@ import {
   tracesUnreadable,
   guardsError,
   launchError,
+  modelKeyOf,
   mustPassSummaryLine,
   reviewSentence,
   testSplitKeys,
@@ -215,25 +216,56 @@ export function LaunchFixSetup({
       if (!open || seededRun.current !== sourceRunId) seededRun.current = null;
       return;
     }
-    if (seededRun.current === sourceRunId) return;
-    seededRun.current = sourceRunId;
-    setPicking(false);
-    setTargets(
-      initialTargets?.length
-        ? initialTargets
-        : options.suggested.target_scenario_keys,
+    if (seededRun.current !== sourceRunId) {
+      seededRun.current = sourceRunId;
+      setPicking(false);
+      setTargets(
+        initialTargets?.length
+          ? initialTargets
+          : options.suggested.target_scenario_keys,
+      );
+      setProtectedKeys(options.suggested.protected_scenario_keys);
+      setSurfaces(options.defaults.surfaces);
+      setLocked(options.defaults.locked_paths ?? []);
+      setBudget(options.defaults.budget_credits);
+      setMinutes(options.defaults.max_minutes);
+      setModels(initialAllowedModels(options));
+      // `?? 0` (No increase) only covers a backend older than dev, which leaves the
+      // margin defaults out; remove once every environment runs current dev.
+      setLatencyMargin(options.defaults.reply_latency_margin_pct ?? 0);
+      setCostMargin(options.defaults.cost_margin_pct ?? 0);
+      setCostLimit("");
+      return;
+    }
+    // Reconcile against refreshed options (for example after Edit agent rules)
+    // so stale cached rules can never widen surfaces, locks, or models on submit.
+    const allowedIds = new Set(
+      options.surfaces.filter((s) => s.allowed).map((s) => s.id),
     );
-    setProtectedKeys(options.suggested.protected_scenario_keys);
-    setSurfaces(options.defaults.surfaces);
-    setLocked(options.defaults.locked_paths ?? []);
-    setBudget(options.defaults.budget_credits);
-    setMinutes(options.defaults.max_minutes);
-    setModels(initialAllowedModels(options));
-    // `?? 0` (No increase) only covers a backend older than dev, which leaves the
-    // margin defaults out; remove once every environment runs current dev.
-    setLatencyMargin(options.defaults.reply_latency_margin_pct ?? 0);
-    setCostMargin(options.defaults.cost_margin_pct ?? 0);
-    setCostLimit("");
+    setSurfaces((prev) => {
+      const kept = prev.filter((id) => allowedIds.has(id));
+      if (kept.length) return kept;
+      return options.defaults.surfaces.filter((id) => allowedIds.has(id));
+    });
+    const requiredLocks = options.defaults.locked_paths ?? [];
+    if (requiredLocks.length) {
+      setLocked((prev) => [...new Set([...requiredLocks, ...prev])]);
+    }
+    const freshMode = options.agent_constraints?.model?.mode ?? null;
+    const freshApproved = approvedModelsOf(options);
+    const freshSeen = seenModelsOf(options);
+    if (freshMode === "locked") {
+      setModels(initialAllowedModels(options));
+    } else if (Array.isArray(freshApproved)) {
+      const permitted = new Set([
+        ...freshSeen.map(modelKeyOf),
+        ...freshApproved.map(modelKeyOf),
+      ]);
+      setModels((prev) => {
+        const kept = prev.filter((name) => permitted.has(modelKeyOf(name)));
+        return kept.length ? kept : initialAllowedModels(options);
+      });
+    }
   }, [options, open, initialTargets, sourceRunId]);
 
   if (!options) {
@@ -296,6 +328,7 @@ export function LaunchFixSetup({
     targets,
     protectedKeys,
     surfaces,
+    hasAllowedSurfaces: options.surfaces.some((s) => s.allowed),
     limits,
     models,
     seenModels,

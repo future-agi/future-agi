@@ -93,11 +93,14 @@ export function reviewSentence({
   const labels = all
     .filter((s) => surfaces.includes(s.id))
     .map((s) => s.label.toLowerCase());
+  const scope = labels.length
+    ? `, changing ${listOf(labels)} only`
+    : ", with no editable surfaces enabled";
   return `Fix ${plural(targets, "failing case", "failing cases")} without breaking ${plural(
     protectedCount,
     "must-pass case",
     "must-pass cases",
-  )}, changing ${listOf(labels)} only, up to ${formatCredits(budget)} or ${formatMinutes(minutes)}.`;
+  )}${scope}, up to ${formatCredits(budget)} or ${formatMinutes(minutes)}.`;
 }
 
 const BUDGET_STEPS = [500, 1000, 1500, 2500, 5000, 10000, 25000, 50000];
@@ -201,6 +204,7 @@ export function launchError({
   targets,
   protectedKeys,
   surfaces,
+  hasAllowedSurfaces = true,
   limits,
   models = [],
   seenModels = [],
@@ -231,7 +235,11 @@ export function launchError({
   if (protectedKeys.some((k) => targets.includes(k))) {
     return "A case can't be both a target and must-pass.";
   }
-  if (!surfaces.length) return "Pick at least one part it may change.";
+  if (!surfaces.length) {
+    return hasAllowedSurfaces
+      ? "Pick at least one part it may change."
+      : "No editable surfaces are enabled for this agent. Open Edit agent rules to turn one on.";
+  }
   return guardsError({ models, seenModels, approvedModels, costLimit });
 }
 
