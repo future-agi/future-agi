@@ -1545,6 +1545,88 @@ class TestSimulateFakeGuestCommand:
         assert summary["final_job_state"] == str(ExpectedJobState.COMPLETED)
         assert summary["manifest_sent"] is True
 
+    def test_command_without_base_url_honors_db_cancel_during_upload(
+        self, organization, workspace, storage
+    ):
+        script = load_script("chat_code_agent_happy")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="cli-db-cancel"
+        )
+        execution_keys = _ordered_execution_keys(run_job)
+        trial0_key = execution_keys[0]
+        original_put_bytes = DjangoClientTransport.put_bytes
+        cancel_triggered = False
+
+        def _request_db_cancel_on_trial0_upload(
+            transport_self: DjangoClientTransport,
+            path: str,
+            raw_bytes: bytes,
+            *,
+            token: str,
+            fence: str,
+            content_type: str,
+            headers: dict[str, str] | None = None,
+        ):
+            nonlocal cancel_triggered
+            response = original_put_bytes(
+                transport_self,
+                path,
+                raw_bytes,
+                token=token,
+                fence=fence,
+                content_type=content_type,
+                headers=headers,
+            )
+            if (
+                not cancel_triggered
+                and (headers or {}).get("X-Artifact-Kind") == "transcript"
+                and (headers or {}).get("X-Scenario-Key") == trial0_key
+            ):
+                cancel_triggered = True
+                request_cancellation(run_job, "user_canceled")
+            return response
+
+        stdout = io.StringIO()
+        with patch.object(
+            DjangoClientTransport, "put_bytes", _request_db_cancel_on_trial0_upload
+        ):
+            call_command(
+                "simulate_fake_guest",
+                "--job",
+                str(run_job.id),
+                "--script",
+                "chat_code_agent_happy",
+                "--speed",
+                "0",
+                stdout=stdout,
+            )
+
+        assert cancel_triggered is True
+        summary = json.loads(stdout.getvalue())
+        assert summary["final_job_state"] == str(ExpectedJobState.CANCELED)
+        assert summary["final_cancel_status"] == "confirmed"
+        assert summary["cancel_received"] is True
+
+        run_job.refresh_from_db()
+        assert run_job.state == HostedHarnessJob.State.CANCELED
+        assert cancel_status(run_job) == "confirmed"
+
+        receipts_by_key = {
+            receipt.body["scenario_key"]: receipt
+            for receipt in HostedHarnessReceipt.no_workspace_objects.filter(job=run_job)
+        }
+        assert len(receipts_by_key) == 4
+        assert not any(
+            receipt.status in {str(ReceiptStatus.PASSED), str(ReceiptStatus.FAILED)}
+            for receipt in receipts_by_key.values()
+        )
+        trial0_receipt = receipts_by_key[trial0_key]
+        assert trial0_receipt.status == str(ReceiptStatus.ERRORED)
+        assert (trial0_receipt.body.get("failure") or {}).get("code") == "user_canceled"
+        assert trial0_receipt.body["call"]["turns"] == 2
+        for skipped_key in execution_keys[1:]:
+            assert receipts_by_key[skipped_key].status == str(ReceiptStatus.SKIPPED)
+
     def test_command_rejects_invalid_args_and_prod_env(self):
         with pytest.raises(CommandError, match="--job is required"):
             call_command("simulate_fake_guest", "--script", "legacy_guest_no_turns")

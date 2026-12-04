@@ -100,7 +100,7 @@ class Command(BaseCommand):
                 script_name,
                 base_url=options["base_url"],
                 speed=speed,
-                poll_db_cancel=bool(options["base_url"]),
+                poll_db_cancel=True,
                 cancel_wait_timeout_s=cancel_timeout,
                 auto_provision_if_empty=bool(options["auto_provision"]),
             )
