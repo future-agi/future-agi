@@ -292,6 +292,8 @@ function SourceReviewEditor({
         idempotency_key: keyFor(body),
       })
       .then((result) => {
+        // An answer that skips reading leaves no re-read for the button to own.
+        if (result.state !== "reading") onReprepare(false);
         const fixed = (body.schema_repairs || []).flatMap((repair) => {
           const remaining =
             result.preview?.destination_schema?.repair_choices || [];

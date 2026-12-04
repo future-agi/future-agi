@@ -1,5 +1,9 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  focusManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import SourceReviewPanel from "../SourceReviewPanel";
 import { sourceReviewKey } from "src/api/simulate-environments/sourceImports";
@@ -572,6 +576,35 @@ describe("Prebuild source review", () => {
       ).toBeNull(),
     );
     busy();
+  });
+
+  it("forgets Prepare again once its answer skips reading, so a later read isn't the button's", async () => {
+    api.post.mockImplementationOnce(async () => {
+      serverReview = { ...repair, revision: 3 };
+      return { data: serverReview };
+    });
+    mount();
+    fireEvent.mouseDown(
+      await screen.findByRole("combobox", { name: "Identify records by" }),
+    );
+    fireEvent.click(screen.getByRole("option", { name: "order_id" }));
+    fireEvent.keyDown(screen.getByRole("option", { name: "order_id" }), {
+      key: "Escape",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Prepare again" }));
+    await vi.waitFor(() => expect(api.post).toHaveBeenCalled());
+    try {
+      act(() => focusManager.setFocused(false));
+      serverReview = { ...repair, state: "reading", revision: 4 };
+      // Coming back to the tab refetches; the review is now being read for another reason.
+      act(() => focusManager.setFocused(true));
+      expect(await screen.findByText("Reading sources…")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Prepare again/ }),
+      ).toBeNull();
+    } finally {
+      focusManager.setFocused(undefined);
+    }
   });
 
   it("a personal data Apply re-reads without bringing up Prepare again", async () => {
