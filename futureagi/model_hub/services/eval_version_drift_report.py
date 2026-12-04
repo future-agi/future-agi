@@ -1,3 +1,4 @@
+import uuid
 from collections import Counter
 
 from django.db.models import Count, Exists, OuterRef, Q
@@ -43,6 +44,15 @@ def _iter_chunks(qs, *, pk_field: str = "id", chunk_size: int = _CHUNK_SIZE):
             return
         last = batch[-1]
         last_pk = last[pk_field] if isinstance(last, dict) else getattr(last, pk_field)
+
+
+def _normalize_uuid(raw) -> str | None:
+    if raw is None:
+        return None
+    try:
+        return str(uuid.UUID(str(raw)))
+    except (ValueError, TypeError, AttributeError):
+        return None
 
 
 def _blank_fields(version: EvalTemplateVersion) -> list[str]:
@@ -150,11 +160,12 @@ def build_report() -> dict:
             for question in questions:
                 if not isinstance(question, dict):
                     continue
-                raw_tid = question.get("eval_template_id")
-                if raw_tid is None:
-                    continue
-                tid = str(raw_tid)
-                if tid in differing_template_ids and tid not in seen:
+                tid = _normalize_uuid(question.get("eval_template_id"))
+                if (
+                    tid is not None
+                    and tid in differing_template_ids
+                    and tid not in seen
+                ):
                     seen.add(tid)
                     matched.append(tid)
             if matched:
@@ -175,6 +186,7 @@ def build_report() -> dict:
     bindings_qs = (
         UserEvalMetric.no_workspace_objects.filter(
             deleted=False,
+            column_deleted=False,
             dataset__deleted=False,
             pinned_version__isnull=False,
             pinned_version__deleted=False,

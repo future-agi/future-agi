@@ -592,3 +592,107 @@ def test_iter_chunks_paginates_across_multiple_pages(organization, workspace):
     assert len(ctx.captured_queries) == 3
     for query in ctx.captured_queries:
         assert query["sql"].strip().upper().startswith("SELECT")
+
+
+def test_report_excludes_column_deleted_bindings(organization, workspace, user):
+    from model_hub.services.eval_version_drift_report import build_report
+
+    ds = Dataset.no_workspace_objects.create(
+        name="column-deleted-binding-ds",
+        organization=organization,
+        workspace=workspace,
+    )
+    template = _make_full_template(
+        organization, workspace, name="column-deleted-binding-template"
+    )
+    old_version = _create_full_version(
+        template,
+        user,
+        organization,
+        workspace,
+        criteria="",
+        pass_threshold=None,
+    )
+    # Newer aligned, complete default so old_version is non-default.
+    _create_full_version(template, user, organization, workspace)
+
+    deleted_col_binding = UserEvalMetric.objects.create(
+        name="column-deleted-pin-binding",
+        template=template,
+        dataset=ds,
+        organization=organization,
+        workspace=workspace,
+        config={},
+        pinned_version=old_version,
+        column_deleted=True,
+    )
+
+    report = build_report()
+    sec6_ids = {item["id"] for item in report["pins_that_differ_from_the_row"]["items"]}
+    assert str(deleted_col_binding.id) not in sec6_ids
+
+    sec4a_vids = {item["version_id"] for item in report["versions_that_blank"]["items"]}
+    assert str(old_version.id) not in sec4a_vids
+
+    sec4b = report["versions_with_a_kept_from_row_hole"]
+    assert sec4b["pinned"] == 0
+    assert sec4b["other"] == 1
+
+
+def test_report_matches_ask_template_ids_across_uuid_formats_and_skips_invalid(
+    organization, workspace, user
+):
+    from model_hub.services.eval_version_drift_report import build_report
+
+    diff_template = _make_full_template(
+        organization, workspace, name="uuid-format-diff-template"
+    )
+    _create_full_version(
+        diff_template,
+        user,
+        organization,
+        workspace,
+        criteria="Drifted criteria {{response}}",
+    )
+
+    ask_upper = SimulateAsk.objects.create(
+        organization=organization,
+        workspace=workspace,
+        selection={"run_ids": []},
+        questions=[{"key": "q1", "eval_template_id": str(diff_template.id).upper()}],
+        shown={},
+        asked_by=user,
+        status=SimulateAsk.Status.RUNNING,
+    )
+    ask_compact = SimulateAsk.objects.create(
+        organization=organization,
+        workspace=workspace,
+        selection={"run_ids": []},
+        questions=[{"key": "q1", "eval_template_id": diff_template.id.hex}],
+        shown={},
+        asked_by=user,
+        status=SimulateAsk.Status.FINISHED,
+    )
+    ask_invalid = SimulateAsk.objects.create(
+        organization=organization,
+        workspace=workspace,
+        selection={"run_ids": []},
+        questions=[
+            {"key": "q1", "eval_template_id": "not-a-uuid"},
+            {"key": "q2", "eval_template_id": 12345},
+        ],
+        shown={},
+        asked_by=user,
+        status=SimulateAsk.Status.RUNNING,
+    )
+
+    report = build_report()
+    sec3 = report["asks_on_differing_templates"]
+    by_id = {item["ask_id"]: item for item in sec3["items"]}
+
+    assert str(ask_upper.id) in by_id
+    assert by_id[str(ask_upper.id)]["template_ids"] == [str(diff_template.id)]
+    assert str(ask_compact.id) in by_id
+    assert by_id[str(ask_compact.id)]["template_ids"] == [str(diff_template.id)]
+    assert str(ask_invalid.id) not in by_id
+    assert sec3["running_count"] == 1

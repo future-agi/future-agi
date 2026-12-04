@@ -1,4 +1,6 @@
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from model_hub.management.commands.backfill_eval_usage_version import (
     _ensure_default_version,
@@ -83,6 +85,9 @@ def test_p1_create_v2_gives_the_row_back(auth_client, name_suffix, overrides):
     assert new_version is not None
 
     fresh_row = EvalTemplate.all_objects.get(id=template_id)
+    if name_suffix == "deterministic":
+        assert fresh_row.choices
+        assert new_version.choices == fresh_row.choices
     assert differing_graded_fields(fresh_row, new_version) == []
 
 
@@ -377,3 +382,65 @@ def test_saving_the_row_as_first_version_gives_the_row_back(
     with pytest.raises(ValueError, match="a composite's first version is not its row"):
         save_row_as_first_version(composite, user=user)
     assert _live_versions(composite.id).count() == 0
+
+
+def test_save_row_as_first_version_locks_template_before_checking_exists(
+    organization, workspace, user
+):
+    template = EvalTemplate.no_workspace_objects.create(
+        name="first-version-lock-order-eval",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config={"output": "Pass/Fail"},
+        criteria="Check {{response}}",
+        model="turing_large",
+        visible_ui=True,
+    )
+
+    with CaptureQueriesContext(connection) as first_ctx:
+        created = save_row_as_first_version(template, user=user)
+
+    first_sql = [q["sql"].upper() for q in first_ctx.captured_queries]
+    lock_idx = next(
+        (i for i, sql in enumerate(first_sql) if "FOR UPDATE" in sql),
+        None,
+    )
+    exists_idx = next(
+        (
+            i
+            for i, sql in enumerate(first_sql)
+            if "MODEL_HUB_EVAL_TEMPLATE_VERSION" in sql and sql.startswith("SELECT")
+        ),
+        None,
+    )
+    assert lock_idx is not None
+    assert exists_idx is not None
+    assert lock_idx < exists_idx
+
+    # Mutating template.config in memory must not mutate the stored snapshot.
+    template.config["mutated"] = True
+    assert "mutated" not in created.config_snapshot
+
+    # Duplicate call also locks the template row before raising ValueError.
+    with CaptureQueriesContext(connection) as second_ctx:
+        with pytest.raises(ValueError, match="already has a live version"):
+            save_row_as_first_version(template, user=user)
+
+    second_sql = [q["sql"].upper() for q in second_ctx.captured_queries]
+    second_lock_idx = next(
+        (i for i, sql in enumerate(second_sql) if "FOR UPDATE" in sql),
+        None,
+    )
+    second_exists_idx = next(
+        (
+            i
+            for i, sql in enumerate(second_sql)
+            if "MODEL_HUB_EVAL_TEMPLATE_VERSION" in sql and sql.startswith("SELECT")
+        ),
+        None,
+    )
+    assert second_lock_idx is not None
+    assert second_exists_idx is not None
+    assert second_lock_idx < second_exists_idx
+    assert _live_versions(template.id).count() == 1

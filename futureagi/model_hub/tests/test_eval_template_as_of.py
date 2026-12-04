@@ -455,15 +455,15 @@ def test_a_composite_as_of_any_version_is_its_row(
     assert create_resp.status_code == 200, create_resp.data
     composite_id = create_resp.data["result"]["id"]
 
+    live_qs = EvalTemplateVersion.objects.filter(
+        eval_template_id=composite_id, deleted=False
+    )
+    assert live_qs.count() == 1
+
     if kind == "create_composite":
-        version = (
-            EvalTemplateVersion.objects.filter(
-                eval_template_id=composite_id, deleted=False
-            )
-            .order_by("-version_number")
-            .first()
-        )
+        version = live_qs.order_by("-version_number").first()
     elif kind == "update_composite":
+        before_count = live_qs.count()
         patch_resp = auth_client.patch(
             f"/model-hub/eval-templates/{composite_id}/composite/",
             {
@@ -473,14 +473,10 @@ def test_a_composite_as_of_any_version_is_its_row(
             format="json",
         )
         assert patch_resp.status_code == 200, patch_resp.data
-        version = (
-            EvalTemplateVersion.objects.filter(
-                eval_template_id=composite_id, deleted=False
-            )
-            .order_by("-version_number")
-            .first()
-        )
+        assert live_qs.count() == before_count + 1
+        version = live_qs.order_by("-version_number").first()
     else:
+        before_count = live_qs.count()
         composite_row = EvalTemplate.all_objects.get(id=composite_id)
         uem = _make_uem(organization, workspace, composite_row)
         maybe_pin_new_version(
@@ -490,6 +486,7 @@ def test_a_composite_as_of_any_version_is_its_row(
             organization=organization,
             workspace=workspace,
         )
+        assert live_qs.count() == before_count + 1
         version = uem.pinned_version
 
     assert version is not None

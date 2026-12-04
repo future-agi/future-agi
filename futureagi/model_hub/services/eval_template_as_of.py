@@ -3,6 +3,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from django.db import transaction
+
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 
 COMPOSITE = "composite"
@@ -229,18 +231,22 @@ def save_row_as_first_version(
     """Save a single template's current row as its first live version."""
     if template.template_type == COMPOSITE:
         raise ValueError("a composite's first version is not its row")
-    if EvalTemplateVersion.objects.filter(
-        eval_template=template, deleted=False
-    ).exists():
-        raise ValueError("template already has a live version")
-    cfg = copy.deepcopy(template.config or {})
-    return EvalTemplateVersion.objects.create_version(
-        eval_template=template,
-        prompt_messages=cfg.get("messages") or [],
-        config_snapshot=cfg,
-        criteria=template.criteria or "",
-        model=template.model or "",
-        user=user,
-        organization=template.organization,
-        workspace=getattr(template, "workspace", None),
-    )
+    with transaction.atomic():
+        EvalTemplate.no_workspace_objects.select_for_update().filter(
+            pk=template.pk
+        ).first()
+        if EvalTemplateVersion.objects.filter(
+            eval_template=template, deleted=False
+        ).exists():
+            raise ValueError("template already has a live version")
+        cfg = copy.deepcopy(template.config or {})
+        return EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            prompt_messages=cfg.get("messages") or [],
+            config_snapshot=cfg,
+            criteria=template.criteria or "",
+            model=template.model or "",
+            user=user,
+            organization=template.organization,
+            workspace=getattr(template, "workspace", None),
+        )
