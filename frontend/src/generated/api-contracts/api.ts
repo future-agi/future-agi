@@ -100,6 +100,8 @@ import type {
   AgentFixCheckRunRequestApi,
   AgentFixCodingAgentBriefApi,
   AgentFixCodingAgentChangesApi,
+  AgentFixContinueApi,
+  AgentFixDispositionApi,
   AgentFixEngineReportApi,
   AgentFixEngineStateApi,
   AgentFixIssueCreateApi,
@@ -110,7 +112,10 @@ import type {
   AgentFixLaunchApi,
   AgentFixLaunchOptionsApi,
   AgentFixMakeDefaultApi,
+  AgentFixNotifyApi,
+  AgentFixNotifyResponseApi,
   AgentFixPullRequestApi,
+  AgentFixRecheckRequestApi,
   AgentFixRunApi,
   AgentFixRunDetailApi,
   AgentFixRunListApi,
@@ -81884,6 +81889,190 @@ export const simulateApiAgentFixRunsCandidatesPullRequest = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(agentFixShipApi),
+    },
+  );
+};
+
+export type simulateApiAgentFixRunsContinueRunResponse201 = {
+  data: AgentFixRunApi;
+  status: 201;
+};
+
+export type simulateApiAgentFixRunsContinueRunResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type simulateApiAgentFixRunsContinueRunResponseSuccess =
+  simulateApiAgentFixRunsContinueRunResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiAgentFixRunsContinueRunResponseError =
+  simulateApiAgentFixRunsContinueRunResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiAgentFixRunsContinueRunResponse =
+  | simulateApiAgentFixRunsContinueRunResponseSuccess
+  | simulateApiAgentFixRunsContinueRunResponseError;
+
+export const getSimulateApiAgentFixRunsContinueRunUrl = (id: string) => {
+  return `/simulate/api/agent-fix-runs/${id}/continue/`;
+};
+
+/**
+ * Continue an out-of-budget Epoch with a higher total lineage budget.
+ */
+export const simulateApiAgentFixRunsContinueRun = async (
+  id: string,
+  agentFixContinueApi: AgentFixContinueApi,
+  options?: RequestInit,
+): Promise<simulateApiAgentFixRunsContinueRunResponse> => {
+  return apiMutator<simulateApiAgentFixRunsContinueRunResponse>(
+    getSimulateApiAgentFixRunsContinueRunUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentFixContinueApi),
+    },
+  );
+};
+
+export type simulateApiAgentFixRunsDispositionResponse200 = {
+  data: AgentFixRunApi;
+  status: 200;
+};
+
+export type simulateApiAgentFixRunsDispositionResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiAgentFixRunsDispositionResponseSuccess =
+  simulateApiAgentFixRunsDispositionResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiAgentFixRunsDispositionResponseError =
+  simulateApiAgentFixRunsDispositionResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiAgentFixRunsDispositionResponse =
+  | simulateApiAgentFixRunsDispositionResponseSuccess
+  | simulateApiAgentFixRunsDispositionResponseError;
+
+export const getSimulateApiAgentFixRunsDispositionUrl = (id: string) => {
+  return `/simulate/api/agent-fix-runs/${id}/disposition/`;
+};
+
+/**
+ * Mark a finished unshipped Epoch superseded or dismissed, or reopen it.
+ */
+export const simulateApiAgentFixRunsDisposition = async (
+  id: string,
+  agentFixDispositionApi: AgentFixDispositionApi,
+  options?: RequestInit,
+): Promise<simulateApiAgentFixRunsDispositionResponse> => {
+  return apiMutator<simulateApiAgentFixRunsDispositionResponse>(
+    getSimulateApiAgentFixRunsDispositionUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentFixDispositionApi),
+    },
+  );
+};
+
+export type simulateApiAgentFixRunsNotifyResponse200 = {
+  data: AgentFixNotifyResponseApi;
+  status: 200;
+};
+
+export type simulateApiAgentFixRunsNotifyResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiAgentFixRunsNotifyResponseSuccess =
+  simulateApiAgentFixRunsNotifyResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiAgentFixRunsNotifyResponseError =
+  simulateApiAgentFixRunsNotifyResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiAgentFixRunsNotifyResponse =
+  | simulateApiAgentFixRunsNotifyResponseSuccess
+  | simulateApiAgentFixRunsNotifyResponseError;
+
+export const getSimulateApiAgentFixRunsNotifyUrl = (id: string) => {
+  return `/simulate/api/agent-fix-runs/${id}/notify/`;
+};
+
+/**
+ * Subscribe, unsubscribe, or toggle the completion email for the current user.
+ */
+export const simulateApiAgentFixRunsNotify = async (
+  id: string,
+  agentFixNotifyApi: AgentFixNotifyApi,
+  options?: RequestInit,
+): Promise<simulateApiAgentFixRunsNotifyResponse> => {
+  return apiMutator<simulateApiAgentFixRunsNotifyResponse>(
+    getSimulateApiAgentFixRunsNotifyUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentFixNotifyApi),
+    },
+  );
+};
+
+export type simulateApiAgentFixRunsRecheckResponse201 = {
+  data: AgentFixRunApi;
+  status: 201;
+};
+
+export type simulateApiAgentFixRunsRecheckResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type simulateApiAgentFixRunsRecheckResponseSuccess =
+  simulateApiAgentFixRunsRecheckResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiAgentFixRunsRecheckResponseError =
+  simulateApiAgentFixRunsRecheckResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiAgentFixRunsRecheckResponse =
+  | simulateApiAgentFixRunsRecheckResponseSuccess
+  | simulateApiAgentFixRunsRecheckResponseError;
+
+export const getSimulateApiAgentFixRunsRecheckUrl = (id: string) => {
+  return `/simulate/api/agent-fix-runs/${id}/recheck/`;
+};
+
+/**
+ * Re-check a stale winner's patch on the environment's current agent version.
+ */
+export const simulateApiAgentFixRunsRecheck = async (
+  id: string,
+  agentFixRecheckRequestApi: AgentFixRecheckRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiAgentFixRunsRecheckResponse> => {
+  return apiMutator<simulateApiAgentFixRunsRecheckResponse>(
+    getSimulateApiAgentFixRunsRecheckUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentFixRecheckRequestApi),
     },
   );
 };
