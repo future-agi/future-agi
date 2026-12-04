@@ -578,7 +578,9 @@ def test_non_resumable_status_read_is_the_pre_change_gate(op, value):
         bounded_internal_scan=True,
     )
     assert target._bounded_resumable_read is False
-    old = builder(item, cls=OldGate, resumable=False)
+    # The old gate with the flag ON: only its hook override turns the lane off,
+    # so this compares the flag-off path with the pre-change contract.
+    old = builder(item, cls=OldGate)
     sql, params = seed(target)
     assert (sql, params) == seed(old)
     assert "1 = 1" in sql
@@ -1091,7 +1093,7 @@ def test_engine_non_resumable_status_read_completes_like_the_old_gate(
     target = builder(STATUS, end=end, resumable=False)
     page, seed_sql = _recorded_page(execute, target, **options)
     old_page, old_seed_sql = _recorded_page(
-        execute, builder(STATUS, end=end, cls=OldGate, resumable=False), **options
+        execute, builder(STATUS, end=end, cls=OldGate), **options
     )
 
     for result in (page, old_page):
@@ -1142,15 +1144,17 @@ def test_engine_dataset_select_all_page_is_the_old_gate(status_engine):
     assert target.filter_seed_width_policy() is None
     page, seed_sql = _recorded_page(execute, target, **options)
     old_page, old_seed_sql = _recorded_page(
-        execute, builder(STATUS, end=end, cls=OldGate, resumable=False), **options
+        execute, builder(STATUS, end=end, cls=OldGate), **options
     )
 
-    assert [r["id"] for r in page.rows] == [r["id"] for r in old_page.rows]
-    assert (page.complete, page.has_more, page.error_code) == (
-        old_page.complete,
-        old_page.has_more,
-        old_page.error_code,
-    )
+    # Absolute, not only against the twin: the 1h-doubling walk to the
+    # two-day ceiling covers the 90-day window well inside 64 seeds.
+    for result in (page, old_page):
+        assert result.complete, result.error_code
+        assert result.has_more is False
+    expected = ["err-c", "err-b", "err-a"]
+    assert [r["id"] for r in page.rows] == expected
+    assert [r["id"] for r in old_page.rows] == expected
     assert seed_sql == old_seed_sql
     assert seed_sql and all("1 = 1" in sql for sql in seed_sql)
     assert not any("lowerUTF8(toString(status))" in sql for sql in seed_sql)
