@@ -17,9 +17,6 @@ from django.db.models import F
 
 from simulate.constants.live_view import (
     TERMINAL_LIVE_RUN_STATUSES,
-    CallMonitorProvider,
-    LiveAgentConnector,
-    LiveListenUnavailableReason,
     LiveRunStatus,
     LiveToolCallStatus,
     LiveTrialEvalKind,
@@ -59,6 +56,12 @@ from simulate.services.hosted_harness_ingestion import (
     graded_call_receipt,
     graded_receipt,
     sub_goal_result,
+)
+from simulate.services.live_listen import (
+    LiveTrialListenPayload,
+)
+from simulate.services.live_listen import (
+    resolve_trial_listen as resolve_live_trial_listen,
 )
 from simulate.services.run_results_v3 import eval_rows
 from simulate.services.run_results_v3_scoring import EvalScoringSpec
@@ -164,10 +167,7 @@ class LiveTrialRecording(TypedDict):
     duration_ms: int | None
 
 
-class LiveTrialListen(TypedDict):
-    available: bool
-    url: str | None
-    reason: str | None
+LiveTrialListen = LiveTrialListenPayload
 
 
 class LiveTrialEvidence(TypedDict):
@@ -228,50 +228,24 @@ def resolve_trial_listen(
     run_status: LiveRunStatus,
     agent: LiveRunAgent,
 ) -> LiveTrialListen:
-    """Hook for per-trial live audio listen availability.
-
-    Never reads cached listen capability URLs in this base selector; gated listen
-    passthrough layers on top of this hook.
-    """
-    if (
-        is_final
-        or trial_state
-        in {
-            LiveTrialState.DONE,
-            LiveTrialState.GRADING,
-            LiveTrialState.INTERRUPTED,
-        }
-        or run_status in TERMINAL_LIVE_RUN_STATUSES
-    ):
-        return {
-            "available": False,
-            "url": None,
-            "reason": LiveListenUnavailableReason.CALL_ENDED.value,
-        }
-    is_vapi = (
-        agent["connector"] == LiveAgentConnector.VAPI.value
-        or agent["provider"] == CallMonitorProvider.VAPI.value
+    """Resolve member-only live audio listen availability and capability/token handle."""
+    del (
+        connected
+    )  # Listen availability is governed by active running state + monitor cache.
+    trial_is_running = (
+        not is_final
+        and trial_state == LiveTrialState.RUNNING
+        and run_status not in TERMINAL_LIVE_RUN_STATUSES
     )
-    if not is_vapi:
-        return {
-            "available": False,
-            "url": None,
-            "reason": LiveListenUnavailableReason.PROVIDER_UNSUPPORTED.value,
-        }
-    if (
-        trial_state in {LiveTrialState.QUEUED, LiveTrialState.NOT_STARTED}
-        or not connected
-    ):
-        return {
-            "available": False,
-            "url": None,
-            "reason": LiveListenUnavailableReason.NOT_CONNECTED.value,
-        }
-    return {
-        "available": False,
-        "url": None,
-        "reason": LiveListenUnavailableReason.UNAVAILABLE.value,
-    }
+    return resolve_live_trial_listen(
+        job,
+        call_execution,
+        execution,
+        trial_is_running=trial_is_running,
+        scenario_key=scenario_key,
+        agent=agent,
+        trial_state=trial_state,
+    )
 
 
 def get_live_trial_evidence(

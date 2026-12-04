@@ -62,7 +62,6 @@ from simulate.services.hosted_harness_ingestion import (
     ingest_event_batch,
     ingest_result_receipt,
 )
-from simulate.services.live_listen_cache import store_listen_url
 from simulate.services.scoring_status import EVAL_STATUSES
 from simulate.testing.fake_guest import FakeGuestReplayer, load_script
 from simulate.tests.test_fake_guest import (
@@ -380,8 +379,13 @@ class TestLiveTrialEvidencePreReceipt:
         assert payload["recording"] is None
         assert payload["listen"] == {
             "available": False,
+            "mode": None,
+            "provider": None,
             "url": None,
-            "reason": LiveListenUnavailableReason.UNAVAILABLE.value,
+            "livekit_url": None,
+            "livekit_token": None,
+            "expires_at": None,
+            "reason": LiveListenUnavailableReason.NOT_READY.value,
         }
         assert [turn["turn"] for turn in payload["turns"]] == [0, 1, 2]
         assert payload["turns"][0]["text"] == "Please check my refund eligibility."
@@ -569,26 +573,53 @@ class TestLiveTrialEvidencePreReceipt:
                 ),
             ],
         )
-        # Also populate the listen cache directly to verify LV-B5 never reads it.
-        store_listen_url(
-            execution_id=job.test_execution_id,
-            scenario_key=target.execution_key,
-            listen_url=secret_url,
-            provider=CallMonitorProvider.VAPI.value,
-        )
-
+        # Authenticated member calling /live/trials/{id}/ receives the active Vapi WS handle (no-store).
         with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
             response = auth_client.get(
                 _trial_evidence_url(job.test_execution_id, target.call_execution_id)
             )
         assert response.status_code == status.HTTP_200_OK
-        body_text = response.content.decode("utf-8")
-        assert "topsecret999" not in body_text
-        assert "wss://" not in body_text
+        assert response.headers.get("Cache-Control") == "no-store"
         payload = response.json()
         _assert_valid_evidence(payload)
-        assert payload["listen"]["available"] is False
-        assert payload["listen"]["url"] is None
+        assert payload["listen"]["available"] is True
+        assert payload["listen"]["mode"] == "vapi_ws"
+        assert payload["listen"]["provider"] == CallMonitorProvider.VAPI.value
+        assert payload["listen"]["url"] == secret_url
+
+        # T17: stored event row NEVER contains the capability URL.
+        stored_monitor = HostedHarnessEvent.no_workspace_objects.get(
+            attempt=attempt, sequence=3
+        )
+        assert "topsecret999" not in json.dumps(stored_monitor.payload)
+
+        # Once grading starts, listen URL is cleared and /live/trials/{id}/ returns call_ended.
+        ingest_event_batch(
+            attempt,
+            [
+                _make_signed_event(
+                    attempt,
+                    sequence=4,
+                    event_type=LiveViewEventType.SCENARIO_GRADING.value,
+                    stage="running",
+                    payload={"scenario_key": target.execution_key},
+                )
+            ],
+        )
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            ended_response = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, target.call_execution_id)
+            )
+        assert ended_response.status_code == status.HTTP_200_OK
+        assert "topsecret999" not in ended_response.content.decode("utf-8")
+        ended_payload = ended_response.json()
+        _assert_valid_evidence(ended_payload)
+        assert ended_payload["listen"]["available"] is False
+        assert ended_payload["listen"]["url"] is None
+        assert (
+            ended_payload["listen"]["reason"]
+            == LiveListenUnavailableReason.CALL_ENDED.value
+        )
 
     def test_higher_live_seq_wins_even_when_attempt_sequence_is_lower(
         self, auth_client, organization, workspace
@@ -654,13 +685,18 @@ class TestLiveTrialEvidencePreReceipt:
         url = _trial_evidence_url(job.test_execution_id, target.call_execution_id)
 
         with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
-            # Queued Vapi trial -> not_connected.
+            # Queued Vapi trial -> not_ready.
             queued = auth_client.get(url).json()
             _assert_valid_evidence(queued)
             assert queued["listen"] == {
                 "available": False,
+                "mode": None,
+                "provider": None,
                 "url": None,
-                "reason": LiveListenUnavailableReason.NOT_CONNECTED.value,
+                "livekit_url": None,
+                "livekit_token": None,
+                "expires_at": None,
+                "reason": LiveListenUnavailableReason.NOT_READY.value,
             }
 
             # Grading Vapi trial -> call_ended.
@@ -681,28 +717,38 @@ class TestLiveTrialEvidencePreReceipt:
             _assert_valid_evidence(grading)
             assert grading["listen"] == {
                 "available": False,
+                "mode": None,
+                "provider": None,
                 "url": None,
+                "livekit_url": None,
+                "livekit_token": None,
+                "expires_at": None,
                 "reason": LiveListenUnavailableReason.CALL_ENDED.value,
             }
 
-        # Non-Vapi running trial -> provider_unsupported.
+        # Non-voice running trial (GitHub chat agent) -> not_supported_for_provider.
         job.payload = {
             **(job.payload or {}),
-            "agent": {"connector": LiveAgentConnector.RETELL.value},
+            "agent": {"connector": LiveAgentConnector.GITHUB.value},
         }
         job.save(update_fields=["payload", "updated_at"])
-        retell_target = executions[1]
+        chat_target = executions[1]
         with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
-            retell_payload = auth_client.get(
+            chat_payload = auth_client.get(
                 _trial_evidence_url(
-                    job.test_execution_id, retell_target.call_execution_id
+                    job.test_execution_id, chat_target.call_execution_id
                 )
             ).json()
-            _assert_valid_evidence(retell_payload)
-            assert retell_payload["listen"] == {
+            _assert_valid_evidence(chat_payload)
+            assert chat_payload["listen"] == {
                 "available": False,
+                "mode": None,
+                "provider": None,
                 "url": None,
-                "reason": LiveListenUnavailableReason.PROVIDER_UNSUPPORTED.value,
+                "livekit_url": None,
+                "livekit_token": None,
+                "expires_at": None,
+                "reason": LiveListenUnavailableReason.NOT_SUPPORTED_FOR_PROVIDER.value,
             }
 
 
@@ -994,7 +1040,12 @@ class TestLiveTrialEvidenceReceiptAuthority:
         )
         assert post_payload["listen"] == {
             "available": False,
+            "mode": None,
+            "provider": None,
             "url": None,
+            "livekit_url": None,
+            "livekit_token": None,
+            "expires_at": None,
             "reason": LiveListenUnavailableReason.CALL_ENDED.value,
         }
 
@@ -1139,7 +1190,12 @@ class TestLiveTrialEvidenceReceiptAuthority:
         assert payload["recording"] is None
         assert payload["listen"] == {
             "available": False,
+            "mode": None,
+            "provider": None,
             "url": None,
+            "livekit_url": None,
+            "livekit_token": None,
+            "expires_at": None,
             "reason": LiveListenUnavailableReason.CALL_ENDED.value,
         }
         assert len(payload["turns"]) == 2

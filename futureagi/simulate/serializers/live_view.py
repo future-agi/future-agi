@@ -13,6 +13,7 @@ from simulate.constants.live_view import (
     CallMonitorProvider,
     LiveAgentConnector,
     LiveEpochStep,
+    LiveListenMode,
     LiveListenUnavailableReason,
     LiveRunStatus,
     LiveStageType,
@@ -233,7 +234,7 @@ class AlkProviderResumedPayloadSerializer(serializers.Serializer):
 
 
 class AlkCallMonitorPayloadSerializer(serializers.Serializer):
-    """Guest-submitted monitor payload; listen_url MUST be redacted before DB storage."""
+    """Guest-submitted monitor payload; sensitive monitor fields MUST be redacted before DB storage."""
 
     scenario_key = serializers.CharField(
         min_length=1,
@@ -242,18 +243,69 @@ class AlkCallMonitorPayloadSerializer(serializers.Serializer):
     )
     provider = serializers.ChoiceField(
         choices=CallMonitorProvider.choices,
-        help_text="Monitor provider (only vapi is supported in v1).",
+        help_text="Monitor provider (vapi or livekit).",
     )
     listen_url = serializers.RegexField(
         r"^wss?://",
         min_length=1,
         max_length=2048,
-        help_text="Ephemeral capability WebSocket URL for live listening; never stored in clear.",
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="Ephemeral Vapi capability WebSocket URL for live listening; never stored in clear.",
+    )
+    room_name = serializers.CharField(
+        min_length=1,
+        max_length=255,
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="LiveKit room name for universal live listening; redacted before DB storage.",
+    )
+    livekit_url = serializers.RegexField(
+        r"^wss?://",
+        min_length=1,
+        max_length=2048,
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="LiveKit WebSocket server origin for universal live listening; redacted before DB storage.",
     )
     expires_at = serializers.DateTimeField(
         allow_null=True,
-        help_text="Timestamp when the listen URL expires, or null if tied to call lifetime.",
+        help_text="Timestamp when the listen monitor expires, or null if tied to call lifetime.",
     )
+
+    def validate(self, attrs):
+        provider = attrs.get("provider")
+        listen_url = attrs.get("listen_url")
+        room_name = attrs.get("room_name")
+        livekit_url = attrs.get("livekit_url")
+        if provider == CallMonitorProvider.VAPI.value:
+            if not listen_url:
+                raise serializers.ValidationError(
+                    {"listen_url": "listen_url is required when provider is vapi."}
+                )
+            if room_name is not None or livekit_url is not None:
+                raise serializers.ValidationError(
+                    "room_name and livekit_url are not allowed when provider is vapi."
+                )
+        elif provider == CallMonitorProvider.LIVEKIT.value:
+            if not room_name:
+                raise serializers.ValidationError(
+                    {"room_name": "room_name is required when provider is livekit."}
+                )
+            if not livekit_url:
+                raise serializers.ValidationError(
+                    {"livekit_url": "livekit_url is required when provider is livekit."}
+                )
+            if listen_url is not None:
+                raise serializers.ValidationError(
+                    {
+                        "listen_url": "listen_url is not allowed when provider is livekit."
+                    }
+                )
+        return attrs
 
 
 class LiveCallMonitorRedactedPayloadSerializer(serializers.Serializer):
@@ -266,14 +318,14 @@ class LiveCallMonitorRedactedPayloadSerializer(serializers.Serializer):
     )
     provider = serializers.ChoiceField(
         choices=CallMonitorProvider.choices,
-        help_text="Monitor provider (only vapi is supported in v1).",
+        help_text="Monitor provider (vapi or livekit).",
     )
     expires_at = serializers.DateTimeField(
         allow_null=True,
-        help_text="Timestamp when the listen URL expires, or null if tied to call lifetime.",
+        help_text="Timestamp when the listen monitor expires, or null if tied to call lifetime.",
     )
     redacted = serializers.BooleanField(
-        help_text="Always true; confirms listen_url was stripped before persistence and broadcast.",
+        help_text="Always true; confirms capability URLs and LiveKit monitor details were stripped before persistence and broadcast.",
     )
 
 
@@ -896,15 +948,45 @@ class LiveTrialRecordingSerializer(serializers.Serializer):
 
 
 class LiveTrialListenSerializer(serializers.Serializer):
-    """Live audio monitoring handle for an active Vapi trial (members only)."""
+    """Live audio monitoring handle for an active voice trial (members only)."""
 
     available = serializers.BooleanField(
-        help_text="True when an active listen stream URL is ready for this trial.",
+        help_text="True when an active live listen stream or room token is ready for this trial.",
+    )
+    mode = serializers.ChoiceField(
+        choices=LiveListenMode.choices,
+        allow_null=True,
+        required=False,
+        help_text="Live audio transport mode (vapi_ws or livekit), or null when unavailable.",
+    )
+    provider = serializers.ChoiceField(
+        choices=CallMonitorProvider.choices,
+        allow_null=True,
+        required=False,
+        help_text="Monitor provider (vapi or livekit), or null when unavailable.",
     )
     url = serializers.CharField(
         allow_null=True,
+        required=False,
         max_length=2048,
-        help_text="Ephemeral capability WebSocket URL while live; null otherwise. Never logged or shared.",
+        help_text="Ephemeral Vapi capability WebSocket URL while live; null otherwise. Never logged or shared.",
+    )
+    livekit_url = serializers.CharField(
+        allow_null=True,
+        required=False,
+        max_length=2048,
+        help_text="LiveKit WebSocket server origin for subscribe-only live listening; null otherwise.",
+    )
+    livekit_token = serializers.CharField(
+        allow_null=True,
+        required=False,
+        max_length=4096,
+        help_text="Short-lived subscribe-only hidden LiveKit viewer JWT; null otherwise. Never logged or shared.",
+    )
+    expires_at = serializers.DateTimeField(
+        allow_null=True,
+        required=False,
+        help_text="RFC 3339 UTC timestamp when the listen URL or viewer token expires, or null.",
     )
     reason = serializers.ChoiceField(
         choices=LiveListenUnavailableReason.choices,

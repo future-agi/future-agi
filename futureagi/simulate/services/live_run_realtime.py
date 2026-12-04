@@ -14,7 +14,11 @@ from channels.layers import get_channel_layer
 from django.db import models, transaction
 from django.utils.dateparse import parse_datetime
 
-from simulate.constants.live_view import LiveViewEventType, LiveWsFrameType
+from simulate.constants.live_view import (
+    SENSITIVE_LISTEN_FIELD_KEYS,
+    LiveViewEventType,
+    LiveWsFrameType,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -22,7 +26,7 @@ ALLOWED_LIVE_VIEW_EVENT_TYPES: frozenset[str] = frozenset(LiveViewEventType.valu
 CALL_MONITOR_ALLOWED_PAYLOAD_KEYS: frozenset[str] = frozenset(
     {"scenario_key", "provider", "expires_at"}
 )
-_SENSITIVE_LISTEN_URL_KEY = "listenurl"
+_SENSITIVE_FIELD_KEYS: frozenset[str] = SENSITIVE_LISTEN_FIELD_KEYS
 
 
 class LiveRunChannelMessageType(models.TextChoices):
@@ -38,7 +42,7 @@ def live_run_group_name(test_execution_id: UUID | str) -> str:
 def _is_sensitive_field_name(key: object) -> bool:
     if not isinstance(key, str):
         return False
-    return key.lower().replace("_", "").replace("-", "") == _SENSITIVE_LISTEN_URL_KEY
+    return key.lower().replace("_", "").replace("-", "") in _SENSITIVE_FIELD_KEYS
 
 
 def _sanitize_value(value: Any) -> tuple[Any, bool]:
