@@ -204,27 +204,32 @@ ValuesForm.propTypes = {
 
 export default function RefusedValuesForm({ build, canEdit }) {
   const rows = build.valuesToFix || [];
-  if (!canEdit || !rows.length || !build.updateValues) return null;
-  if (build.keysAgentId) {
-    const names = rows.map((row) => row.name);
-    return (
-      <AgentKeysForm
-        key={names.join(",")}
-        agentId={build.keysAgentId}
-        names={names}
-        onReady={build.agentKeysSaved}
-        disabled={build.status === "running" || build.committing}
-      />
-    );
-  }
+  const agentRows = build.agentValuesToFix || [];
+  const busy = build.status === "running" || build.committing;
+  if (!canEdit || !build.updateValues) return null;
+  const showAgent = build.keysAgentId && agentRows.length > 0;
+  if (!rows.length && !showAgent) return null;
   return (
-    <ValuesForm
-      key={rows.map((row) => `${row.name}:${row.reason}`).join(",")}
-      rows={rows}
-      atBuild={!!build.valuesRefusedAtBuild}
-      busy={build.status === "running" || build.committing}
-      onSubmit={build.updateValues}
-    />
+    <Stack spacing={1.5}>
+      {showAgent && (
+        <AgentKeysForm
+          key={agentRows.map((row) => row.name).join(",")}
+          agentId={build.keysAgentId}
+          names={agentRows.map((row) => row.name)}
+          onReady={build.agentKeysSaved}
+          disabled={busy}
+        />
+      )}
+      {rows.length > 0 && (
+        <ValuesForm
+          key={rows.map((row) => `${row.name}:${row.reason}`).join(",")}
+          rows={rows}
+          atBuild={!!build.valuesRefusedAtBuild}
+          busy={busy}
+          onSubmit={build.updateValues}
+        />
+      )}
+    </Stack>
   );
 }
 RefusedValuesForm.propTypes = {

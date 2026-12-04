@@ -1411,7 +1411,7 @@ def _check_connected_agent_keys(runtime, payload, checks, credentials):
         {
             alias
             for item in extra
-            if not item.get("ok") and not item.get("retryable")
+            if item.get("rejected")
             for alias in item.get("aliases") or []
         }
     )

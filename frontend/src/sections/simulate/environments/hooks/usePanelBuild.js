@@ -14,9 +14,22 @@ import useBuildSources from "../buildDrawer/forms/shared/useBuildSources";
 import { clearBuildDrafts } from "../buildDrawer/buildDraft";
 import {
   agentOfCreateError,
+  splitByOrigin,
   valuesFromCreateError,
   valuesFromPreflight,
 } from "../buildDrawer/forms/refusedValues";
+
+const sourceIdentity = (draft) =>
+  JSON.stringify(
+    Object.fromEntries(
+      Object.entries(draft ?? {}).filter(
+        ([key]) =>
+          key !== "secretFiles" &&
+          key !== "secret_refs" &&
+          key !== "parallelism",
+      ),
+    ),
+  );
 
 /**
  * The inline build machine shared by every Build environment drawer form. A
@@ -59,7 +72,10 @@ export default function usePanelBuild() {
   const submittedSourceSelection = useRef(null);
   const lastSource = useRef(null);
   const typedValues = useRef({});
+  const typedBase = useRef({});
+  const typedSource = useRef(null);
   const typedFiles = useRef([]);
+  const [sentNames, setSentNames] = useState([]);
   const buildAfterCheck = useRef(false);
   const [createRefusal, setCreateRefusal] = useState([]);
   const [refusedAgentId, setRefusedAgentId] = useState(null);
@@ -72,6 +88,27 @@ export default function usePanelBuild() {
   const [parallelismInput, setParallelismInput] = useState("1");
   const parallelism = clampParallelism(parallelismInput);
   const parallelismEnabled = preflight.data?.parallelism_enabled !== false;
+
+  const dropStaleTyped = useCallback((draft, formValues) => {
+    const identity = sourceIdentity(draft);
+    if (typedSource.current !== null && typedSource.current !== identity) {
+      typedValues.current = {};
+      typedBase.current = {};
+      typedFiles.current = [];
+    }
+    Object.keys(typedValues.current).forEach((name) => {
+      if (!(name in typedBase.current)) {
+        typedBase.current[name] = formValues[name];
+      } else if (typedBase.current[name] !== formValues[name]) {
+        delete typedValues.current[name];
+        delete typedBase.current[name];
+      }
+    });
+    typedSource.current =
+      Object.keys(typedValues.current).length || typedFiles.current.length
+        ? identity
+        : null;
+  }, []);
 
   const runPreflight = useCallback(
     async (source) => {
@@ -109,6 +146,7 @@ export default function usePanelBuild() {
       // Superseded by an edit (resetPreflight) or a newer run meanwhile.
       if (seq !== runSeq.current) return;
       setPreparing(false);
+      dropStaleTyped(result.draft, result.credentialValues);
       // Only the redacted draft is staged for build; the raw credentialValues
       // ride the preflight and create requests (write-only) and are never persisted.
       setPrepared(result.draft);
@@ -116,6 +154,7 @@ export default function usePanelBuild() {
         ...result.credentialValues,
         ...typedValues.current,
       };
+      setSentNames(Object.keys(credentialValues));
       const buildValues =
         result.buildCredentialValues ?? result.credentialValues;
       heldValues.current =
@@ -129,7 +168,7 @@ export default function usePanelBuild() {
         credentialValues,
       });
     },
-    [preflight, parallelism],
+    [preflight, parallelism, dropStaleTyped],
   );
 
   const resetPreflight = useCallback(() => {
@@ -143,6 +182,7 @@ export default function usePanelBuild() {
     if (preflight.data || preflight.error || preflight.isPending)
       preflight.reset();
     setPrepared(null);
+    setSentNames([]);
     heldValues.current = null;
     buildKey.current = null;
   }, [preflight]);
@@ -280,12 +320,15 @@ export default function usePanelBuild() {
     runPreflight(lastSource.current);
   }, [createRefusal.length, runPreflight]);
 
-  const valuesToFix = createRefusal.length
+  const refusedRows = createRefusal.length
     ? createRefusal
     : valuesFromPreflight(preflight.data);
   const keysAgentId = createRefusal.length
     ? refusedAgentId
     : preflight.data?.agent_definition_id ?? null;
+  const { formRows, agentRows } = keysAgentId
+    ? splitByOrigin(refusedRows, sentNames)
+    : { formRows: refusedRows, agentRows: [] };
 
   const status =
     preparing || preflight.isPending
@@ -314,10 +357,11 @@ export default function usePanelBuild() {
     runPreflight,
     resetPreflight,
     commitBuild,
-    valuesToFix,
+    valuesToFix: formRows,
+    agentValuesToFix: agentRows,
     valuesRefusedAtBuild: createRefusal.length > 0,
     updateValues,
-    keysAgentId: valuesToFix.length ? keysAgentId : null,
+    keysAgentId: agentRows.length ? keysAgentId : null,
     agentKeysSaved,
     creditExhaustion: {
       error: exhaustionError,

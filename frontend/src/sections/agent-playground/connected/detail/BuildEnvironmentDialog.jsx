@@ -319,7 +319,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   // The text outlives `errorOpen` so the alert keeps it while it collapses.
   const [error, setError] = useState("");
   const [errorOpen, setErrorOpen] = useState(false);
-  const [refusedAtBuild, setRefusedAtBuild] = useState([]);
+  const [refusedAtBuild, setRefusedAtBuild] = useState(null);
   const chosen =
     versionId || versions.find((v) => v.isActive)?.id || versions[0]?.id || "";
   // The chosen version may be past the first page of the list: its own read
@@ -341,15 +341,15 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     enabled: !!chosen || !list.isLoading,
   });
   const blocked = !preflight.data?.ok;
-  const found = refusedAtBuild.length
-    ? refusedAtBuild
-    : preflight.data?.invalid ?? [];
-  const [heldKeys, setHeldKeys] = useState([]);
-  const foundKey = found.join(",");
-  useEffect(() => {
-    if (foundKey) setHeldKeys(foundKey.split(","));
-  }, [foundKey]);
-  const rejectedKeys = heldKeys.length ? heldKeys : found;
+  const rejectedKeys =
+    refusedAtBuild?.versionId === chosen
+      ? refusedAtBuild.names
+      : preflight.data?.invalid ?? [];
+  const production = versions.find((v) => v.isActive);
+  const savesOn =
+    version && !version.isActive && production
+      ? `Paste new values. They are saved on production (${production.label}) as a new version, and this build then uses that new version instead of ${version.label}.`
+      : undefined;
   const managedDetails = useAgentDetail(agent.id, { enabled: open }).data;
   const managed = managedDetails?.managedByEnvironment
     ? managedDetails.managedBy ?? {
@@ -358,8 +358,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
       }
     : null;
   const keysSaved = (saved) => {
-    setHeldKeys([]);
-    setRefusedAtBuild([]);
+    setRefusedAtBuild(null);
     setErrorOpen(false);
     setVersionId(saved.id);
     preflight.refetch();
@@ -421,7 +420,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
       const refused = refusedKeysOf(e);
       if (refused.length) {
         buildKey.current = harnessIdempotencyKey();
-        setRefusedAtBuild(refused);
+        setRefusedAtBuild({ versionId: chosen, names: refused });
         return;
       }
       setError(spent ? SPENT_KEY_TEXT : errorMessage(e));
@@ -607,6 +606,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
               names={rejectedKeys}
               onReady={keysSaved}
               disabled={building}
+              savesOn={savesOn}
             />
           )}
 

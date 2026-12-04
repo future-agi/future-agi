@@ -14,15 +14,32 @@ import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { MONO } from "./format";
 import { rejectedOnSave, stillRejected } from "./agentValues";
 
-export default function AgentKeysForm({ agentId, names, onReady, disabled }) {
+const CHECK_LIMIT_MS = 3 * 60 * 1000;
+const CHECK_OUTCOMES = ["pending", "passed", "failed"];
+
+export default function AgentKeysForm({
+  agentId,
+  names,
+  onReady,
+  disabled,
+  savesOn,
+}) {
   const [values, setValues] = useState({});
+  const [timedOut, setTimedOut] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [rejected, setRejected] = useState(null);
   const [error, setError] = useState(null);
   const [versionId, setVersionId] = useState(null);
   const change = useChangeVersion(agentId);
-  const saved = useAgentVersion(agentId, versionId, { pollCheck: true });
+  const saved = useAgentVersion(agentId, versionId, { pollCheck: !timedOut });
   const version = versionId ? saved.data : null;
   const told = useRef(null);
+
+  useEffect(() => {
+    if (!versionId) return undefined;
+    const timer = setTimeout(() => setTimedOut(true), CHECK_LIMIT_MS);
+    return () => clearTimeout(timer);
+  }, [versionId, attempt]);
 
   useEffect(() => {
     if (version?.check !== "passed" || told.current === version.id) return;
@@ -31,8 +48,18 @@ export default function AgentKeysForm({ agentId, names, onReady, disabled }) {
   }, [version, onReady]);
 
   const draft = { set: values };
-  const checking = !!versionId && (!version || version.check === "pending");
+  const unfinished = !!versionId && (!version || version.check === "pending");
+  const unreadable = !!versionId && !version && saved.isError;
+  const stalled = unfinished && !unreadable && timedOut;
+  const checking = unfinished && !unreadable && !stalled;
   const failed = version?.check === "failed";
+  const unknownOutcome =
+    !!version && !CHECK_OUTCOMES.includes(String(version.check));
+  const recheck = () => {
+    setTimedOut(false);
+    setAttempt((count) => count + 1);
+    saved.refetch();
+  };
   const busy = disabled || change.isPending || checking;
   const complete = names.every((name) => values[name]?.trim());
 
@@ -45,6 +72,7 @@ export default function AgentKeysForm({ agentId, names, onReady, disabled }) {
     setError(null);
     setRejected(null);
     setVersionId(null);
+    setTimedOut(false);
     change.mutate(
       { kind: "credentials", secret_values: sent },
       {
@@ -61,15 +89,28 @@ export default function AgentKeysForm({ agentId, names, onReady, disabled }) {
     );
   };
 
-  const status = checking
-    ? "Saved as a new version. Checking it…"
-    : failed
-      ? `${version.label} didn't pass its check: ${
-          version.checkFailure?.message || "see the agent's Versions tab"
-        }`
-      : version?.check === "passed"
-        ? `${version.label} passed its check.`
-        : null;
+  const trouble = failed || unreadable || stalled || unknownOutcome;
+  const statusText = () => {
+    if (checking) return "Saved as a new version. Checking it…";
+    if (unreadable) {
+      return "Saved as a new version, but its check could not be read.";
+    }
+    if (stalled) {
+      return "Saved as a new version. Its check is taking longer than expected.";
+    }
+    if (unknownOutcome) {
+      return `${version.label} was saved, but its check did not finish. See the agent's Versions tab.`;
+    }
+    if (failed) {
+      return `${version.label} didn't pass its check: ${
+        version.checkFailure?.message || "see the agent's Versions tab"
+      }`;
+    }
+    if (version?.check === "passed")
+      return `${version.label} passed its check.`;
+    return null;
+  };
+  const status = statusText();
 
   return (
     <Box
@@ -99,8 +140,8 @@ export default function AgentKeysForm({ agentId, names, onReady, disabled }) {
             The provider rejected the agent&apos;s keys
           </Typography>
           <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-            Paste new values. They are saved to the agent as a new version, and
-            the build uses it once its check passes.
+            {savesOn ||
+              "Paste new values. They are saved to the agent as a new version, and the build uses it once its check passes."}
           </Typography>
         </Box>
       </Stack>
@@ -164,14 +205,27 @@ export default function AgentKeysForm({ agentId, names, onReady, disabled }) {
           <Stack direction="row" spacing={1} alignItems="center">
             {checking && <CircularProgress size={12} thickness={5} />}
             <Typography
-              role={failed ? "alert" : "status"}
+              role={trouble ? "alert" : "status"}
               sx={{
                 typography: "s2",
-                color: failed ? "status.danger.fg" : "text.secondary",
+                color: trouble ? "status.danger.fg" : "text.secondary",
+                flex: 1,
+                minWidth: 0,
               }}
             >
               {status}
             </Typography>
+            {(unreadable || stalled) && (
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                onClick={recheck}
+                sx={{ flexShrink: 0 }}
+              >
+                Check again
+              </Button>
+            )}
           </Stack>
         )}
         <Stack direction="row" justifyContent="flex-end">
@@ -194,4 +248,5 @@ AgentKeysForm.propTypes = {
   names: PropTypes.arrayOf(PropTypes.string).isRequired,
   onReady: PropTypes.func.isRequired,
   disabled: PropTypes.bool,
+  savesOn: PropTypes.string,
 };

@@ -90,6 +90,7 @@ class ProbeResult:
     # labelled by it instead of by the opaque ID the user pasted.
     target_name: str = ""
     retryable: bool = False
+    rejected: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         result = {
@@ -103,6 +104,8 @@ class ProbeResult:
             result["target_name"] = self.target_name
         if self.retryable:
             result["retryable"] = True
+        if self.rejected:
+            result["rejected"] = True
         return result
 
 
@@ -488,6 +491,7 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             spec.aliases,
             False,
             f"{spec.label}{at} rejected {named} (HTTP {response.status_code})",
+            rejected=True,
         )
     if _is_transient_status(response.status_code):
         logger.warning(
@@ -551,7 +555,9 @@ def probe_livekit_agent(
     ):
         return None
 
-    def result(ok: bool, message: str, retryable: bool = False) -> ProbeResult:
+    def result(
+        ok: bool, message: str, retryable: bool = False, rejected: bool = False
+    ) -> ProbeResult:
         return ProbeResult(
             "livekit_target",
             "LiveKit agent",
@@ -560,6 +566,7 @@ def probe_livekit_agent(
             message,
             agent_name if ok else "",
             retryable,
+            rejected,
         )
 
     try:
@@ -641,6 +648,7 @@ def probe_livekit_agent(
             return result(
                 False,
                 f"LiveKit rejected LIVEKIT_API_KEY + LIVEKIT_API_SECRET (HTTP {status})",
+                rejected=True,
             )
         logger.warning("livekit_agent_probe_http_error", status=status, exc_info=True)
         return result(
@@ -818,7 +826,9 @@ def probe_livekit_phone_routing(
     ):
         return None
 
-    def result(ok: bool, message: str, retryable: bool = False) -> ProbeResult:
+    def result(
+        ok: bool, message: str, retryable: bool = False, rejected: bool = False
+    ) -> ProbeResult:
         return ProbeResult(
             "livekit_routing",
             "LiveKit phone routing",
@@ -827,6 +837,7 @@ def probe_livekit_phone_routing(
             message,
             agent_name if ok else "",
             retryable,
+            rejected,
         )
 
     try:
@@ -880,6 +891,7 @@ def probe_livekit_phone_routing(
             return result(
                 False,
                 f"LiveKit rejected LIVEKIT_API_KEY + LIVEKIT_API_SECRET (HTTP {status})",
+                rejected=True,
             )
         logger.warning("livekit_routing_probe_http_error", status=status, exc_info=True)
         return result(
@@ -978,6 +990,7 @@ def probe_provider_target(
             aliases,
             False,
             f"{label} lookup rejected {alias} (HTTP {response.status_code})",
+            rejected=True,
         )
     if response.status_code >= 400:
         return ProbeResult(

@@ -869,7 +869,7 @@ export function FormCard({
       (!countOk
         ? `Scenarios to generate: 1 to ${MAX_SCENARIOS.toLocaleString()}`
         : !build.readyToSubmit
-          ? build.valuesToFix?.length
+          ? build.valuesToFix?.length || build.agentValuesToFix?.length
             ? "Update the values above to continue"
             : build.status === "done" || build.status === "error"
               ? "Fix what preflight found, then run it again"

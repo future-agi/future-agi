@@ -400,7 +400,7 @@ def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] 
     if report.get("error"):
         return {"code": str(report["error"]), "message": "", "retryable": True}
     missing = sorted(str(name) for name in report.get("missing") or [])
-    invalid = sorted(str(name) for name in report.get("invalid") or [])
+    invalid = sorted(str(name) for name in report.get("rejected") or [])
     if missing:
         return {
             "code": "credentials_missing",

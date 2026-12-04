@@ -13,7 +13,8 @@ import BuildEnvironmentDialog from "../BuildEnvironmentDialog";
 const mockNavigate = vi.fn();
 const mockSnackbar = vi.fn();
 const mockCreateJob = vi.fn();
-const preflight = { current: {} };
+const preflight = { current: {}, byVersion: {} };
+const pickedVersions = { current: [] };
 const versionsPage = { hasNextPage: false, fetchNextPage: vi.fn() };
 
 vi.mock("react-router-dom", async (importOriginal) => ({
@@ -40,6 +41,7 @@ vi.mock("src/api/agent-definition/agent-definition-version", () => ({
               preflight_status: "passed",
               source: { kind: "github", repository: "acme/agent" },
             },
+            ...pickedVersions.current,
           ],
         },
       ],
@@ -73,7 +75,7 @@ vi.mock("src/api/agents/agentDetail", async (importOriginal) => ({
   useChangeVersion: () => ({ mutate: mockChangeVersion, isPending: false }),
   useBuildPreflight: (...args) => {
     mockPreflightArgs(...args);
-    return preflight.current;
+    return preflight.byVersion[args[1]] ?? preflight.current;
   },
   useLinkObserveProject: () => ({ mutate: mockLinkMutate, isPending: false }),
   useSetObservability: () => ({ mutate: mockObsMutate, isPending: false }),
@@ -139,6 +141,8 @@ beforeEach(() => {
   mockObsMutate.mockReset();
   mockFetchDetailRaw.mockReset();
   agentDetail.current = null;
+  preflight.byVersion = {};
+  pickedVersions.current = [];
   mintKey.mockClear();
   for (const id of Object.keys(savedVersions)) delete savedVersions[id];
 });
@@ -487,11 +491,11 @@ describe("BuildEnvironmentDialog", () => {
       expect.any(Object),
     );
 
-    preflight.current = { data: { ok: true, checks: [] }, refetch };
     act(() =>
       mockChangeVersion.mock.calls[0][1].onSuccess({ version: { id: "v2" } }),
     );
     rerender(dialog());
+    expect(screen.getByTestId("agent-keys-form")).toBeInTheDocument();
     expect(
       screen.getByText("Saved as a new version. Checking it…"),
     ).toBeInTheDocument();
@@ -499,12 +503,102 @@ describe("BuildEnvironmentDialog", () => {
 
     savedVersions.v2 = { id: "v2", label: "v2", check: "passed" };
     rerender(dialog());
+    preflight.current = { data: { ok: true, checks: [] }, refetch };
+    rerender(dialog());
 
     expect(screen.queryByTestId("agent-keys-form")).toBeNull();
     expect(refetch).toHaveBeenCalled();
     expect(mockPreflightArgs).toHaveBeenLastCalledWith("a1", "v2", {
       enabled: true,
     });
+  });
+
+  const olderVersion = () => {
+    pickedVersions.current = [
+      {
+        id: "v0",
+        version_number: 0,
+        version_name_display: "v0",
+        is_active: false,
+        preflight_status: "passed",
+        source: { kind: "github", repository: "acme/agent" },
+      },
+    ];
+  };
+
+  const pickVersion = (label) => {
+    fireEvent.mouseDown(screen.getByRole("combobox"));
+    fireEvent.click(screen.getByRole("option", { name: new RegExp(label) }));
+  };
+
+  it("lets an older version with working keys build while production's key is rejected", async () => {
+    olderVersion();
+    preflight.current = rejected();
+    preflight.byVersion = { v0: { data: { ok: true, checks: [] } } };
+    renderDialog();
+    expect(await screen.findByTestId("agent-keys-form")).toBeInTheDocument();
+    expect(buildButton()).toBeDisabled();
+
+    pickVersion("v0");
+
+    expect(screen.queryByTestId("agent-keys-form")).toBeNull();
+    expect(buildButton()).toBeEnabled();
+  });
+
+  it("asks for keys again when production is picked back", async () => {
+    olderVersion();
+    preflight.current = rejected();
+    preflight.byVersion = { v0: { data: { ok: true, checks: [] } } };
+    renderDialog();
+    pickVersion("v0");
+
+    pickVersion("v1");
+
+    expect(await screen.findByTestId("agent-keys-form")).toBeInTheDocument();
+  });
+
+  it("holds a build-time refusal against the version it was refused for", async () => {
+    olderVersion();
+    preflight.current = { data: { ok: true, checks: [] } };
+    mockCreateJob.mockRejectedValue({
+      error: "agent_preflight_failed",
+      preflight_report: { missing: [], invalid: [KEY], checks: [] },
+      agent_definition_id: "a1",
+    });
+    renderDialog();
+    fireEvent.click(buildButton());
+    expect(await screen.findByTestId("agent-keys-form")).toBeInTheDocument();
+
+    pickVersion("v0");
+
+    expect(screen.queryByTestId("agent-keys-form")).toBeNull();
+    expect(buildButton()).toBeEnabled();
+  });
+
+  it("says before saving that new keys go onto production when an older version is picked", async () => {
+    olderVersion();
+    preflight.current = { data: { ok: true, checks: [] } };
+    preflight.byVersion = { v0: rejected() };
+    renderDialog();
+
+    pickVersion("v0");
+
+    const form = await screen.findByTestId("agent-keys-form");
+    expect(form).toHaveTextContent(
+      "saved on production (v1) as a new version, and this build then uses that new version instead of v0",
+    );
+  });
+
+  it("keeps the standard note when production is the version picked", async () => {
+    preflight.current = rejected();
+    renderDialog();
+
+    const form = await screen.findByTestId("agent-keys-form");
+
+    expect(form).toHaveTextContent(
+      "They are saved to the agent as a new version",
+    );
+    expect(form).not.toHaveTextContent("saved on production");
   });
 
   it("asks for new keys when the build itself finds them rejected", async () => {

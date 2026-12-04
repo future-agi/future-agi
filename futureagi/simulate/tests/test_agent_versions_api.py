@@ -1288,6 +1288,7 @@ def _probes(*, retryable=False):
                 ok=values["ANTHROPIC_API_KEY"] != "sk-dead",
                 message="invalid x-api-key",
                 retryable=retryable,
+                rejected=values["ANTHROPIC_API_KEY"] == "sk-dead" and not retryable,
             )
         ]
 

@@ -1903,6 +1903,14 @@ def _report(
                 for alias in item.get("aliases") or []
             }
         ),
+        "rejected": sorted(
+            {
+                str(alias)
+                for item in probe
+                if item.get("rejected")
+                for alias in item.get("aliases") or []
+            }
+        ),
         "error": error,
     }
 
@@ -1994,7 +2002,7 @@ def rejected_value_names(
     wanted = None if among is None else {str(name).upper() for name in among}
     rejected: set[str] = set()
     for result in _probe_values(tried):
-        if result.ok or result.retryable:
+        if not result.rejected:
             continue
         if wanted is not None and not wanted.intersection(result.aliases):
             continue
@@ -2050,7 +2058,12 @@ def refuse_rejected_values(
         "The provider rejected the agent's keys: " + ", ".join(rejected),
         status_code=422,
         details={
-            "preflight_report": {"missing": [], "invalid": rejected, "checks": []},
+            "preflight_report": {
+                "missing": [],
+                "invalid": rejected,
+                "rejected": rejected,
+                "checks": [],
+            },
             "agent_definition_id": version_definition_id(runtime),
         },
     )

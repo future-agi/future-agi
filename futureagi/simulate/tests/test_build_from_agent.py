@@ -671,6 +671,7 @@ def _dead_key(values):
             aliases=("ANTHROPIC_API_KEY",),
             ok=False,
             message="invalid x-api-key",
+            rejected=True,
         )
     ]
 

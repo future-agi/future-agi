@@ -39,7 +39,7 @@ export function valuesFromCreateError(error) {
     const report = body.preflight_report || {};
     return valuesToUpdate(
       report.missing,
-      report.invalid,
+      report.rejected ?? report.invalid,
       failedCheckNames(report.checks, "credential_files"),
     );
   }
@@ -59,7 +59,7 @@ export function agentOfCreateError(error) {
 export function valuesFromPreflight(result) {
   if (!result || result.ready_to_submit) return [];
   const rejected = (result.credentials?.probe || [])
-    .filter((probe) => !probe.ok && !probe.retryable && KEY_PROBE(probe))
+    .filter((probe) => probe.rejected && KEY_PROBE(probe))
     .flatMap((probe) => names(probe.aliases));
   const fileNames = failedCheckNames(result.checks, "credential_files");
   const missing = [
@@ -67,4 +67,14 @@ export function valuesFromPreflight(result) {
     ...fileNames,
   ];
   return valuesToUpdate(missing, rejected, fileNames);
+}
+
+export function splitByOrigin(rows, sentNames) {
+  const sent = new Set(names(sentNames).map((name) => name.toUpperCase()));
+  const own = (row) =>
+    row.reason === VALUE_REASON.REJECTED && sent.has(row.name.toUpperCase());
+  return {
+    formRows: rows.filter(own),
+    agentRows: rows.filter((row) => !own(row)),
+  };
 }
