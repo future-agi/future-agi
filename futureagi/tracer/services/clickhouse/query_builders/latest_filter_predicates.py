@@ -602,12 +602,18 @@ def _normalize_value(
         str(config.get("filter_op") or config.get("filterOp") or "")
     )
     raw = config.get("filter_value", config.get("filterValue"))
+    empty_is_value = coerce is _strict_text and operation in {
+        "equals",
+        "not_equals",
+        "in",
+        "not_in",
+    }
     if operation in {"is_null", "is_not_null"}:
         return operation, None
     if operation in {"in", "not_in"}:
         if not isinstance(raw, list) or not raw:
             raise UnsupportedFilterShapeError(f"{operation} requires values")
-        if any(value is None or value == "" for value in raw):
+        if any(value is None or (value == "" and not empty_is_value) for value in raw):
             raise UnsupportedFilterShapeError(f"{operation} requires non-empty values")
         return operation, tuple(coerce(value) for value in raw)
     if operation in {"between", "not_between"}:
@@ -616,7 +622,7 @@ def _normalize_value(
         if any(value is None or value == "" for value in raw):
             raise UnsupportedFilterShapeError(f"{operation} requires non-empty values")
         return operation, tuple(coerce(value) for value in raw)
-    if raw is None or raw == "":
+    if raw is None or (raw == "" and not empty_is_value):
         raise UnsupportedFilterShapeError(f"{operation} requires a value")
     return operation, coerce(raw)
 
@@ -640,29 +646,24 @@ def _missing_typed_map_default_can_match(
 
     if operation == "is_not_null":
         return False
-    if map_column == "span_attr_str":
-        # Value normalization rejects empty operands for these operations, so
-        # the missing-key default (empty string) cannot satisfy them. Keep
-        # ordering/range operations conservative because their collation
-        # semantics are delegated to ClickHouse.
-        return operation not in {
-            "equals",
-            "in",
-            "contains",
-            "starts_with",
-            "ends_with",
-        }
-    if map_column not in {"span_attr_num", "span_attr_bool"}:
+    if map_column not in {"span_attr_str", "span_attr_num", "span_attr_bool"}:
         return True
 
     bound_value_param = value_param or f"latest_filter_param_{index}"
     value = params.get(bound_value_param)
-    default: object = 0.0 if map_column == "span_attr_num" else False
+    default = {"span_attr_str": "", "span_attr_num": 0.0, "span_attr_bool": False}[
+        map_column
+    ]
     try:
         if operation == "equals":
             return default == value
         if operation == "in":
             return default in value
+        if map_column == "span_attr_str":
+            # Empty equality/membership can match a missing lookup's default.
+            # Other accepted text needles are non-empty; keep text ordering
+            # conservative because ClickHouse decides its collation.
+            return operation not in {"contains", "starts_with", "ends_with"}
         if operation == "between":
             low = params[f"{bound_value_param}_low"]
             high = params[f"{bound_value_param}_high"]
@@ -1075,7 +1076,7 @@ def _mixed_typed_attribute_plan(
             raise UnsupportedFilterShapeError(
                 "attribute value type must be string, number, or boolean"
             )
-        if raw_value is None or raw_value == "":
+        if raw_value is None or (raw_value == "" and storage_type != "string"):
             raise UnsupportedFilterShapeError(f"{operation} requires non-empty values")
         grouped_values.setdefault(storage_type, []).append(raw_value)
 
@@ -1213,8 +1214,8 @@ def _mixed_typed_attribute_plan(
         # The picker adds storage provenance and suffixed parameters, but its
         # positive membership semantics are otherwise identical to scalar IN.
         # Narrow each storage branch by value unless a missing Map key's
-        # physical default (numeric zero or false) could satisfy it. Unsafe
-        # branches retain key presence, so a mixed picker stays exhaustive
+        # physical default (empty text, numeric zero or false) could satisfy it.
+        # Unsafe branches retain key presence, so a mixed picker stays exhaustive
         # without forcing every safe long-string branch back to key-only.
         raw_graph_value_witness_predicate = f"({' OR '.join(typed_graph_witnesses)})"
         raw_witness_rank = 0
@@ -1701,12 +1702,50 @@ def compile_span_attribute_row_predicate(
     return f"({source_exists}) AND ({core})", params
 
 
+def filters_compare_empty_text(filters: list[Any] | None) -> bool:
+    """True when any filter compares a text value against stored empty text.
+
+    Empty-text operands are newly accepted, so they have no historical statement
+    shape to preserve: they always take the latest-winner replay, which keeps a
+    superseded empty value from matching. This mirrors the compiler's own
+    acceptance rule (``empty_is_value`` in ``_normalize_value``): a text or
+    string leaf whose operator is equals, not_equals, in or not_in. Every other
+    filter keeps the historical whole-second SQL byte for byte.
+    """
+    for item in filters or []:
+        if not isinstance(item, dict):
+            continue
+        config = item.get("filter_config", item.get("filterConfig")) or {}
+        if not isinstance(config, dict):
+            continue
+        value = config.get("filter_value", config.get("filterValue"))
+        # The compiler's own type normalization ("str", "Text", ...). Column
+        # family is not gated: the legacy attribute fallback for other
+        # families accepts empty text through the same coercion.
+        filter_type = normalize_span_attribute_filter_type(
+            str(config.get("filter_type") or config.get("filterType") or ""),
+            value,
+        )
+        if filter_type not in ("", "text", "string"):
+            continue
+        operation = normalize_filter_op(
+            str(config.get("filter_op") or config.get("filterOp") or "")
+        )
+        if operation not in {"equals", "not_equals", "in", "not_in"}:
+            continue
+        if value == "" or (isinstance(value, list | tuple) and "" in value):
+            return True
+    return False
+
+
 def compile_exact_graph_filter_predicates(
     filters: list[dict[str, Any]],
     *,
     project_id: str,
     observe_type: str,
     annotation_label_ids: list[str] | tuple[str, ...] | None = None,
+    exact_trace_membership: bool = False,
+    trace_membership_identity_scope: str = "",
 ) -> tuple[str, dict[str, Any]]:
     """Compile exact graph filters, including overflow JSON arrays/maps.
 
@@ -1716,9 +1755,13 @@ def compile_exact_graph_filter_predicates(
     domains (missing/null/wrong-type never masquerade as an empty value).
 
     Span graphs apply each structured predicate to the contributing physical
-    row. Trace graphs wrap each predicate in its own latest-live full-window
-    trace-membership selector, matching the scalar any-span contract even when
-    separate filters are satisfied by different sibling spans.
+    row. Trace graphs can wrap each predicate in its own latest-live
+    full-window trace-membership selector, matching the scalar any-span
+    contract even when separate filters are satisfied by different sibling
+    spans. The default ``exact_trace_membership=False`` retains the historical
+    direct scalar subquery, so whole-second requests keep dev's statement.
+    Callers opt in to the replay only for fractional bounds or an empty-text
+    operand (``filters_compare_empty_text``).
     """
 
     normalized_observe_type = str(observe_type or "trace").strip().lower()
@@ -1728,6 +1771,7 @@ def compile_exact_graph_filter_predicates(
     # Lazy imports avoid the base-filter <-> v2-filter module cycle.
     from tracer.services.clickhouse.v2.query_builders.filters import (
         ClickHouseFilterBuilderV2,
+        ExactGraphTraceFilterBuilderV2,
         rewrite_v1_sql_to_v2,
     )
 
@@ -1773,19 +1817,27 @@ def compile_exact_graph_filter_predicates(
                 continue
         ordinary_filters.append(item)
 
-    query_mode = (
-        ClickHouseFilterBuilderV2.QUERY_MODE_SPAN
-        if normalized_observe_type == "span"
-        else ClickHouseFilterBuilderV2.QUERY_MODE_TRACE
+    use_exact_trace_membership = (
+        normalized_observe_type == "trace" and exact_trace_membership
     )
-    builder = ClickHouseFilterBuilderV2(
-        table="spans",
-        project_id=project_id,
-        query_mode=query_mode,
-        span_date_scope=True,
-        annotation_label_ids=list(annotation_label_ids or ()),
-        annotation_label_set_known=annotation_label_ids is not None,
+    builder_cls = (
+        ExactGraphTraceFilterBuilderV2
+        if use_exact_trace_membership
+        else ClickHouseFilterBuilderV2
     )
+    builder_kwargs: dict[str, Any] = {
+        "table": "spans",
+        "project_id": project_id,
+        "query_mode": normalized_observe_type,
+        "span_date_scope": True,
+        "annotation_label_ids": list(annotation_label_ids or ()),
+        "annotation_label_set_known": annotation_label_ids is not None,
+    }
+    if use_exact_trace_membership:
+        builder_kwargs["trace_membership_identity_scope"] = (
+            trace_membership_identity_scope
+        )
+    builder = builder_cls(**builder_kwargs)
     ordinary_clause, params = builder.translate(ordinary_filters)
     clauses = [ordinary_clause] if ordinary_clause else []
     params = dict(params)
@@ -1876,7 +1928,7 @@ def compile_exact_graph_filter_predicates(
 
 
 def latest_span_membership_source_sql(
-    *, predicate: str = "1", identity_scope: str = ""
+    *, predicate: str = "1", identity_scope: str = "", adjacent_days: bool = False
 ) -> str:
     """Stream live, in-window physical winners for internal graph membership.
 
@@ -1886,7 +1938,11 @@ def latest_span_membership_source_sql(
     a plain FINAL/WHERE or optimizer setting alone can revive an older part.
     This buffers one tuple per row, not the complete window in groupArray.
     """
-    return f"""
+    if not adjacent_days:
+        # Keep the annotation membership statement byte-identical to the
+        # historical source. The exact bound renderer replaces only the two
+        # snapshot placeholders when a caller supplies fractional datetimes.
+        return f"""
         SELECT winner.1 AS trace_id, winner.2 AS id, winner.5 AS matched
         FROM (
             SELECT tuple(trace_id, id, start_time, is_deleted,
@@ -1902,6 +1958,30 @@ def latest_span_membership_source_sql(
         ARRAY JOIN [membership_state] AS winner
         WHERE winner.3 >= %(snapshot_start_date)s
           AND winner.3 < %(snapshot_end_date)s AND winner.4 = 0
+    """
+
+    start = "%(snapshot_start_date)s"
+    end = "%(snapshot_end_date)s"
+    replay_start = f"toDateTime64({start}, 6, 'UTC')"
+    replay_end = f"toDateTime64({end}, 6, 'UTC')"
+    # Ordinary scalar trace filters historically allow a sibling witness one
+    # day on either side. Widen the replay and the winner check alike.
+    start = replay_start = f"{replay_start} - INTERVAL 1 DAY"
+    end = replay_end = f"{replay_end} + INTERVAL 1 DAY"
+    return f"""
+        SELECT winner.1 AS trace_id, winner.2 AS id, winner.5 AS matched
+        FROM (
+            SELECT tuple(trace_id, id, start_time, is_deleted,
+                         toUInt8({predicate})) AS membership_state
+            FROM spans FINAL
+            PREWHERE project_id = toUUID(%(project_id)s)
+              AND toStartOfHour(start_time) >= toStartOfHour({replay_start})
+              AND toStartOfHour(start_time) < {replay_end}
+              {identity_scope}
+        )
+        ARRAY JOIN [membership_state] AS winner
+        WHERE winner.3 >= {start}
+          AND winner.3 < {end} AND winner.4 = 0
     """
 
 
