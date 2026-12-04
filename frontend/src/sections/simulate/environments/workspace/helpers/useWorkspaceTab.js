@@ -19,13 +19,13 @@ export default function useWorkspaceTab() {
 
   // `extra` rides along as more params (the History tab's `version` or `kind`).
   // A new link drops the last one's, so the newest always wins.
-  const setTab = (next, extra = {}) => {
+  const setTab = (next, extra = {}, { replace = false } = {}) => {
     const q = new URLSearchParams(params);
     q.delete("version");
     q.delete("kind");
     q.set("tab", next);
     Object.entries(extra).forEach(([key, value]) => q.set(key, value));
-    setParams(q, { replace: true });
+    setParams(q, { replace });
   };
 
   return { tab, setTab };

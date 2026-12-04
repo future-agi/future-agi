@@ -43,6 +43,8 @@ export function FoundAgents({
   onManual,
   manualLabel = "Not in the list? Name its folder",
   failedManualLabel = "Name the agent's folder yourself",
+  rootLabel = "repository root",
+  readingLabel = "Reading the upload for agents",
   loadError = null,
   onRetry,
 }) {
@@ -74,7 +76,7 @@ export function FoundAgents({
         <Typography sx={{ typography: "s1" }}>
           {scan?.repository
             ? `Reading ${scan.repository}${scan.ref ? ` at ${scan.ref}` : ""} for agents`
-            : "Reading the upload for agents"}
+            : readingLabel}
         </Typography>
       </Stack>
     );
@@ -160,7 +162,7 @@ export function FoundAgents({
                   fontFamily: MONO,
                 }}
               >
-                {agent.subfolder ? `${agent.subfolder}/` : "repository root"}
+                {agent.subfolder ? `${agent.subfolder}/` : rootLabel}
                 {agent.entry ? ` · ${agent.entry}` : ""}
               </Typography>
               {estimateLine(agent) && (
@@ -195,6 +197,8 @@ FoundAgents.propTypes = {
   onManual: PropTypes.func.isRequired,
   manualLabel: PropTypes.string,
   failedManualLabel: PropTypes.string,
+  rootLabel: PropTypes.string,
+  readingLabel: PropTypes.string,
   loadError: PropTypes.object,
   onRetry: PropTypes.func,
 };

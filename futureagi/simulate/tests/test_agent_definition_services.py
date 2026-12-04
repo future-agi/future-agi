@@ -195,40 +195,37 @@ class TestSyncProviderCredentials:
             ProviderCredentialsInput(
                 provider="vapi",
                 api_key="updated-key",
-                assistant_id="asst_updated",
+                assistant_id="asst_original",
                 provider_was_provided=True,
             ),
         )
         creds = ProviderCredentials.objects.get(agent_version=agent_version)
         assert creds.get_api_key() == "updated-key"
-        assert creds.assistant_id == "asst_updated"
+        assert creds.assistant_id == "asst_original"
         assert (
             ProviderCredentials.objects.filter(agent_version=agent_version).count() == 1
         )
 
-    def test_switches_provider_clears_old_secrets(self, agent_version):
+    def test_in_place_switch_does_not_reinterpret_a_key(self, agent_version):
         sync_provider_credentials(
             agent_version,
             ProviderCredentialsInput(
-                provider="vapi",
-                api_key="sk-vapi-key",
-                provider_was_provided=True,
+                provider="vapi", api_key="example-vapi-key", assistant_id="a"
             ),
         )
-        sync_provider_credentials(
+        successor = sync_provider_credentials(
             agent_version,
             ProviderCredentialsInput(
                 provider="livekit",
-                livekit_api_key="lk-new-key",
-                livekit_api_secret="lk-new-secret",
-                livekit_url="https://new.example.com",
-                livekit_agent_name="new-agent",
-                provider_was_provided=True,
+                livekit_api_key="example-key",
+                livekit_api_secret="example-secret",
+                livekit_agent_name="b",
             ),
         )
-        creds = ProviderCredentials.objects.get(agent_version=agent_version)
-        assert creds.provider_type == ProviderCredentials.ProviderType.LIVEKIT
-        assert creds.server_url == "https://new.example.com"
+        assert successor.pk != agent_version.pk
+        assert agent_version.agent_definition.active_version == successor
+        assert successor.credentials.get_api_secret() == "example-secret"
+        assert agent_version.credentials.get_api_key() == "example-vapi-key"
 
     def test_masked_key_does_not_overwrite(self, agent_version):
         sync_provider_credentials(
@@ -262,7 +259,7 @@ class TestSyncProviderCredentials:
             agent_version=agent_version
         ).exists()
 
-    def test_adopts_legacy_credentials(self, agent_version):
+    def test_does_not_adopt_markerless_shared_storage(self, agent_version):
         agent = agent_version.agent_definition
         ProviderCredentials.objects.create(
             agent_definition=agent,
@@ -277,8 +274,8 @@ class TestSyncProviderCredentials:
                 provider_was_provided=False,
             ),
         )
-        legacy = ProviderCredentials.objects.get(agent_version=agent_version)
-        assert legacy.agent_definition is None
+        legacy = ProviderCredentials.objects.get(agent_definition=agent)
+        assert legacy.agent_version_id is None
         assert legacy.get_api_key() == "sk-legacy-key"
 
 

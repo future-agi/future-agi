@@ -787,6 +787,17 @@ def emit_builder_turn_usage(turn: HostedHarnessBuilderTurnUsage, report: dict) -
     )
 
 
+def is_cloud_billing_active() -> bool:
+    """Whether cloud AI credit estimates apply in this deployment."""
+    if is_oss():
+        return False
+    try:
+        from ee.usage.deployment import DeploymentMode
+    except ImportError:
+        return False
+    return bool(DeploymentMode.is_cloud())
+
+
 def billed_ai_usd(usd: Decimal) -> Decimal:
     """What a model call bills the organization, in US dollars: its cost at the AI markup."""
     if is_oss():

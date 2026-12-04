@@ -10,7 +10,9 @@ import AnnotationFieldWrapper from "src/sections/develop-detail/Annotations/Crea
 import { useForm } from "react-hook-form";
 import _ from "lodash";
 import { Events, trackEvent } from "src/utils/Mixpanel";
+import { enqueueSnackbar } from "notistack";
 
+import { getAnnotationSaveFailure } from "../annotationSaveResult";
 import { OutlinedButton } from "../ProjectDetailComponents";
 
 const AnnotateSection = ({
@@ -23,8 +25,19 @@ const AnnotateSection = ({
   const { projectId } = useParams();
 
   const { mutate: addAnnotationValues } = useMutation({
+    // onError reports the failure; skip the app-level MutationCache toast.
+    meta: { errorHandled: true },
     mutationFn: (data) =>
       axios.post(endpoints.project.addAnnotationValues(), data),
+    onSuccess: (response) => {
+      const failure = getAnnotationSaveFailure(response, annotationLabels);
+      if (failure) {
+        enqueueSnackbar(failure.message, { variant: failure.variant });
+      }
+    },
+    onError: () => {
+      enqueueSnackbar("Failed to save annotation", { variant: "error" });
+    },
   });
 
   const getDefaultValues = () => {

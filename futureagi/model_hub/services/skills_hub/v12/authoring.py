@@ -42,6 +42,7 @@ from model_hub.services.skills_hub.v12.compiler import (
     check_context_files,
     compile_context,
     validate_links,
+    with_configured_bounds,
 )
 from model_hub.services.skills_hub.v12.credentials import canonical_digest
 from model_hub.services.skills_hub.v12.resolution_leases import (
@@ -215,8 +216,15 @@ def locked_context_graph(
             return
 
 
-def compile_owned_draft(*, context: HubSkill, draft: HubSkillDraft) -> CompiledContext:
-    """Compile authorized retained versions, including ordinarily retired leaves."""
+def compile_owned_draft(
+    *, context: HubSkill, draft: HubSkillDraft, stored: bool
+) -> CompiledContext:
+    """Compile authorized retained versions, including ordinarily retired leaves.
+
+    ``stored`` is True when reading, reviewing or testing the stored draft and
+    its stored leaves (STORED_MAX_* bounds), and False when the compilation
+    becomes a new version (configured bounds), as for skill publish and restore.
+    """
     snapshots = {}
     for link in draft.resolved_lock.get("links", []):
         version = (
@@ -250,6 +258,7 @@ def compile_owned_draft(*, context: HubSkill, draft: HubSkillDraft) -> CompiledC
         spec=draft.context_spec,
         lock=draft.resolved_lock,
         child_snapshots=snapshots,
+        stored=stored,
     )
 
 
@@ -432,7 +441,7 @@ def get_compiled_draft(
         principal=principal, context_id=context_id, write=False
     ) as (context, draft, _):
         draft = require_draft_revision(draft, revision)
-        return compile_owned_draft(context=context, draft=draft)
+        return compile_owned_draft(context=context, draft=draft, stored=True)
 
 
 def dependency_changes(before: list[LockedLink], after: list[LockedLink]) -> list[dict]:
@@ -576,7 +585,7 @@ def _dependency_plan(
     proposed = deepcopy(draft)
     proposed.context_spec = {**draft.context_spec, "links": links}
     proposed.resolved_lock = {"schema": 1, "links": accepted}
-    compiled = compile_owned_draft(context=context, draft=proposed)
+    compiled = compile_owned_draft(context=context, draft=proposed, stored=True)
     plan_identity = {
         "context_id": str(context.pk),
         "revision": draft.revision,
@@ -594,7 +603,8 @@ def _dependency_plan(
         "changes": dependency_changes(
             draft.resolved_lock["links"], compiled.lock["links"]
         ),
-        "checks": compiled.checks,
+        # The plan reads the stored draft, but publish applies the configured bounds.
+        "checks": with_configured_bounds(checks=compiled.checks, files=compiled.files),
     }
 
 
@@ -721,7 +731,7 @@ def review_context_head(
         principal=principal, context_id=context_id, write=False
     ) as (context, draft, _):
         draft = require_draft_revision(draft, revision)
-        compiled = compile_owned_draft(context=context, draft=draft)
+        compiled = compile_owned_draft(context=context, draft=draft, stored=True)
         return head_review(skill=context, draft=draft, candidate_digest=compiled.digest)
 
 
@@ -740,7 +750,7 @@ def acknowledge_context_head(
         _,
     ):
         draft = require_draft_revision(draft, revision)
-        compiled = compile_owned_draft(context=context, draft=draft)
+        compiled = compile_owned_draft(context=context, draft=draft, stored=True)
         if compiled.digest != expected_digest:
             raise SkillsHubError(
                 "candidate_changed", "The candidate changed; review again.", status=409
@@ -883,7 +893,8 @@ def publish_context_draft(
                 "The reviewed origin or publication head changed.",
                 status=409,
             )
-        compiled = compile_owned_draft(context=context, draft=draft)
+        # Publishing writes a new version, so it keeps the configured bounds.
+        compiled = compile_owned_draft(context=context, draft=draft, stored=False)
         if compiled.digest != expected_digest:
             raise SkillsHubError(
                 "candidate_changed", "The saved candidate changed.", status=409
@@ -1011,7 +1022,8 @@ def restore_context(
             },
             resolved_lock={"schema": 1, "links": definition["links"]},
         )
-        compiled = compile_owned_draft(context=context, draft=temporary)
+        # Restoring writes a new version, so it keeps the configured bounds.
+        compiled = compile_owned_draft(context=context, draft=temporary, stored=False)
         if compiled.digest != original.digest or original.digest != expected_digest:
             raise SkillsHubError(
                 "candidate_changed",

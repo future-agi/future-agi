@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
 
 // WebhookGuardrail calls an external HTTP endpoint for guardrail checks.
@@ -68,13 +69,14 @@ func (wr *webhookResponse) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// New creates a WebhookGuardrail from rule config.
+// New creates a WebhookGuardrail from rule config. It never follows a
+// redirect, so its headers reach only the url's host.
 func New(name string, cfg map[string]interface{}) *WebhookGuardrail {
 	g := &WebhookGuardrail{
 		name:   name,
 		method: "POST",
 		retry:  0,
-		client: &http.Client{Timeout: 10 * time.Second},
+		client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: netguard.RefuseRedirect},
 	}
 
 	if cfg != nil {
@@ -104,6 +106,17 @@ func New(name string, cfg map[string]interface{}) *WebhookGuardrail {
 		}
 	}
 
+	return g
+}
+
+// NewForOrg creates a WebhookGuardrail from an organization's own rule config.
+// Its requests go through netguard, so a url that is or resolves to a
+// loopback, link-local or metadata address (or a private one, unless
+// allowPrivate) is refused before anything is sent. As with New, a redirect
+// is never followed.
+func NewForOrg(name string, cfg map[string]interface{}, allowPrivate bool) *WebhookGuardrail {
+	g := New(name, cfg)
+	g.client.Transport = netguard.SharedTransport(allowPrivate)
 	return g
 }
 
