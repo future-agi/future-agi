@@ -23805,6 +23805,7 @@ export const modelHubEvalPlaygroundCreateBodyModelMax = 100;
 export const modelHubEvalPlaygroundCreateBodyErrorLocalizerDefault = false;
 export const modelHubEvalPlaygroundCreateBodyConfigDefault = {};
 export const modelHubEvalPlaygroundCreateBodyParamsDefault = {};
+export const modelHubEvalPlaygroundCreateBodyUseWorkingCopyDefault = false;
 
 export const ModelHubEvalPlaygroundCreateBody = zod.object({
   template_id: zod.string().uuid(),
@@ -23837,6 +23838,10 @@ export const ModelHubEvalPlaygroundCreateBody = zod.object({
   session_id: zod.string().uuid().optional(),
   call_id: zod.string().uuid().optional(),
   run_test_id: zod.string().uuid().optional(),
+  use_working_copy: zod
+    .boolean()
+    .default(modelHubEvalPlaygroundCreateBodyUseWorkingCopyDefault),
+  version_number: zod.number().min(1).optional(),
 });
 
 export const ModelHubEvalPlaygroundCreateResponse = zod.object({
@@ -23850,6 +23855,7 @@ export const ModelHubEvalPlaygroundCreateResponse = zod.object({
     log_id: zod.string().uuid().optional(),
     error_localizer: zod.object({}).passthrough().optional(),
     error_details: zod.object({}).passthrough().optional(),
+    ran_working_copy: zod.boolean().optional(),
   }),
 });
 
@@ -24621,6 +24627,7 @@ export const ModelHubEvalTemplatesDetailListResponse = zod.object({
     created_by_name: zod.string().min(1),
     version_count: zod.number(),
     current_version: zod.string().min(1),
+    has_unsaved_changes: zod.boolean(),
     tags: zod.array(zod.string().min(1)),
     check_internet: zod.boolean(),
     error_localizer_enabled: zod.boolean(),
@@ -53551,6 +53558,7 @@ export const ModelHubTestEvaluationCreateResponse = zod.object({
     log_id: zod.string().uuid().optional(),
     error_localizer: zod.object({}).passthrough().optional(),
     error_details: zod.object({}).passthrough().optional(),
+    ran_working_copy: zod.boolean().optional(),
   }),
 });
 

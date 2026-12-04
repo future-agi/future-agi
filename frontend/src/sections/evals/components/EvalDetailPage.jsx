@@ -228,6 +228,7 @@ const EvalDetailPage = () => {
   const [testPassed, setTestPassed] = useState(false);
   const [testError, setTestError] = useState(null);
   const [isTesting, setIsTesting] = useState(false);
+  const [testRanWorkingCopy, setTestRanWorkingCopy] = useState(false);
   const [isPlaygroundReady, setIsPlaygroundReady] = useState(false);
   // Variable→column mapping from the active test-panel tab. Used by the
   // InstructionEditor / LLMPromptEditor to highlight mapped variables in
@@ -249,6 +250,7 @@ const EvalDetailPage = () => {
 
   const handleTestResult = useCallback((success, result) => {
     setTestPassed(true);
+    setTestRanWorkingCopy(Boolean(success && result?.ran_working_copy));
     setTestError(
       success
         ? null
@@ -269,6 +271,7 @@ const EvalDetailPage = () => {
       setActiveTab(val);
       setTestError(null);
       setTestPassed(false);
+      setTestRanWorkingCopy(false);
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
@@ -294,6 +297,7 @@ const EvalDetailPage = () => {
       setIsDirty(true);
       setTestError(null);
       setTestPassed(false);
+      setTestRanWorkingCopy(false);
     }
   }, []);
 
@@ -601,7 +605,12 @@ const EvalDetailPage = () => {
           return;
         }
       }
-      if (isCustom && !urlVersion && !initialLoadDone.current) {
+      if (
+        isCustom &&
+        !urlVersion &&
+        !evalData.has_unsaved_changes &&
+        !initialLoadDone.current
+      ) {
         if (!versionsData) return;
         if (defaultVersion) {
           initialLoadDone.current = true;
@@ -1105,6 +1114,7 @@ const EvalDetailPage = () => {
     setIsTesting(true);
     setTestError(null);
     setTestPassed(false);
+    setTestRanWorkingCopy(false);
     try {
       // Save current config to the template so the eval runner uses the latest
       // state.
@@ -1138,6 +1148,18 @@ const EvalDetailPage = () => {
           messages: evalType === "llm" ? messages : undefined,
           few_shot_examples: evalType === "llm" ? fewShotExamples : undefined,
         });
+        if (viewingVersion) {
+          setViewingVersion(null);
+          setSearchParams(
+            (prev) => {
+              if (!prev.has("v")) return prev;
+              const next = new URLSearchParams(prev);
+              next.delete("v");
+              return next;
+            },
+            { replace: true },
+          );
+        }
       }
       // Composite evals: save current children/weights/aggregation config
       // before testing so the execute endpoint picks up the latest state.
@@ -1204,6 +1226,8 @@ const EvalDetailPage = () => {
     compositeChildAxis,
     compositeChildren,
     compositeChildWeights,
+    viewingVersion,
+    setSearchParams,
   ]);
 
   // Delete
@@ -1258,6 +1282,12 @@ const EvalDetailPage = () => {
     );
   }
 
+  const hasServerUnsavedChanges = Boolean(
+    !isSystemEval && !isComposite && evalData?.has_unsaved_changes,
+  );
+  const hasUnsavedChanges =
+    isDirty || (!viewingVersion && hasServerUnsavedChanges);
+
   const typeRole = isComposite
     ? "info"
     : evalType === "code"
@@ -1306,6 +1336,22 @@ const EvalDetailPage = () => {
                 : evalData.current_version || "V1"
             }
           />
+          {hasUnsavedChanges && !isSystemEval && (
+            <Box
+              data-testid="unsaved-changes-badge"
+              sx={{
+                px: 1,
+                py: 0.25,
+                borderRadius: "4px",
+                fontSize: "12px",
+                fontWeight: 600,
+                backgroundColor: "status.warning.bg",
+                color: "status.warning.fg",
+              }}
+            >
+              Unsaved changes
+            </Box>
+          )}
           <Box
             sx={{
               px: 1,
@@ -2036,12 +2082,15 @@ const EvalDetailPage = () => {
                     onSourceTabChange={() => {
                       setTestError(null);
                       setTestPassed(false);
+                      setTestRanWorkingCopy(false);
                     }}
                     onClearResult={() => {
                       setTestError(null);
                       setTestPassed(false);
+                      setTestRanWorkingCopy(false);
                     }}
                     onReadyChange={handlePlaygroundReadyChange}
+                    useWorkingCopy={!isSystemEval && !isComposite}
                   />
                 </Box>
 
@@ -2089,20 +2138,11 @@ const EvalDetailPage = () => {
                         color="status.success.fg"
                         sx={{ fontSize: "12px" }}
                       >
-                        Test completed
+                        {testRanWorkingCopy
+                          ? "Test completed (working copy)"
+                          : "Test completed"}
                       </Typography>
                     </Box>
-                  )}
-                  {isDirty && (
-                    <Typography
-                      variant="caption"
-                      sx={{
-                        fontSize: "12px",
-                        color: "status.warning.fg",
-                      }}
-                    >
-                      Unsaved changes
-                    </Typography>
                   )}
 
                   <Tooltip
@@ -2162,7 +2202,7 @@ const EvalDetailPage = () => {
                           disabled={
                             Boolean(jevError) ||
                             isSaving ||
-                            !isDirty ||
+                            !hasUnsavedChanges ||
                             needsTemplateVariable ||
                             !canEditEvals
                           }

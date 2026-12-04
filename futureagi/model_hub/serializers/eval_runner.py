@@ -258,12 +258,24 @@ class EvalPlayGroundSerializer(serializers.Serializer):
     session_id = serializers.UUIDField(required=False, allow_null=True)
     call_id = serializers.UUIDField(required=False, allow_null=True)
     run_test_id = serializers.UUIDField(required=False, allow_null=True)
+    use_working_copy = serializers.BooleanField(required=False, default=False)
+    version_number = serializers.IntegerField(
+        required=False, allow_null=True, min_value=1
+    )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
         if attrs.get("call_id") is not None and attrs.get("run_test_id") is None:
             raise serializers.ValidationError(
                 {"run_test_id": ("run_test_id is required when call_id is provided.")}
+            )
+        if attrs.get("use_working_copy") and attrs.get("version_number") is not None:
+            raise serializers.ValidationError(
+                {
+                    "version_number": (
+                        "Cannot specify version_number when use_working_copy is true."
+                    )
+                }
             )
         return attrs
 

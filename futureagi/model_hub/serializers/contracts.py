@@ -1933,6 +1933,7 @@ class EvalTemplateDetailResponseResultSerializer(serializers.Serializer):
     created_by_name = serializers.CharField()
     version_count = serializers.IntegerField()
     current_version = serializers.CharField()
+    has_unsaved_changes = serializers.BooleanField()
     tags = serializers.ListField(child=serializers.CharField())
     check_internet = serializers.BooleanField()
     error_localizer_enabled = serializers.BooleanField()
@@ -2478,6 +2479,7 @@ class EvalExecutionResponseResultSerializer(serializers.Serializer):
     log_id = serializers.UUIDField(required=False)
     error_localizer = serializers.JSONField(required=False)
     error_details = serializers.JSONField(required=False)
+    ran_working_copy = serializers.BooleanField(required=False)
 
 
 class EvalExecutionResponseSerializer(serializers.Serializer):
