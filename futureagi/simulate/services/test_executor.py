@@ -3945,8 +3945,14 @@ class TestExecutor:
 
             # Calculate cost: $0.25 per minute
             cost_per_minute = Decimal("0.25")
-            duration_minutes = Decimal(str(call_execution.duration_seconds)) / Decimal(
-                "60"
+            duration_seconds = call_execution.duration_seconds or 0
+            # A voice call that reaches billing with no duration (a completed
+            # call with a transcript) is charged one minute, the same floor the
+            # VOICE_CALL usage event below applies.
+            duration_minutes = (
+                Decimal(str(duration_seconds)) / Decimal("60")
+                if duration_seconds
+                else Decimal("1")
             )
             total_cost = duration_minutes * cost_per_minute
 

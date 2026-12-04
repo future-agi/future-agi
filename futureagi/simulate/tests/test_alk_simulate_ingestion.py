@@ -1641,6 +1641,316 @@ class TestResultIngest:
         assert (call.call_metadata or {}).get("cost_deducted") is True
         assert call.duration_seconds == 15
 
+    @staticmethod
+    def _voice_call_amounts(emit):
+        return [
+            one.args[0].amount
+            for one in emit.call_args_list
+            if one.args and getattr(one.args[0], "event_type", None) == "voice_call"
+        ]
+
+    @pytest.mark.requires_ee
+    @pytest.mark.parametrize("reported_duration", [1795, 1805])
+    def test_voice_billing_uses_start_and_end_times_over_reported_duration(
+        self, auth_client, run_test, reported_duration
+    ):
+        """A voice result whose start and end are 30 minutes apart is stored
+        and billed as 30 minutes when the duration_seconds it reports is within
+        five seconds of that."""
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        call_id = call_ids[0]
+        body = {
+            "status": "completed",
+            "started_at": "2026-12-02T10:00:00Z",
+            "ended_at": "2026-12-02T10:30:00Z",
+            "duration_seconds": reported_duration,
+            "transcript": _transcript_payload(),
+        }
+
+        with (
+            patch("simulate.services.test_executor.deduct_cost_for_request"),
+            patch("ee.usage.services.emitter.emit") as emit,
+        ):
+            resp = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call_id}/result/", body, format="json"
+            )
+        assert resp.status_code == 200, resp.content
+
+        call = CallExecution.objects.get(id=call_id)
+        assert call.duration_seconds == 1800
+        assert self._voice_call_amounts(emit) == [30]
+
+    @pytest.mark.requires_ee
+    def test_completed_voice_call_with_transcript_is_billed_at_least_one_minute(
+        self, auth_client, run_test
+    ):
+        """A completed voice call with a transcript and a zero duration is
+        still charged one minute, on the wallet charge and on the VOICE_CALL
+        usage event."""
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        call_id = call_ids[0]
+        body = {
+            "status": "completed",
+            "duration_seconds": 0,
+            "transcript": _transcript_payload(),
+        }
+
+        with (
+            patch("simulate.services.test_executor.deduct_cost_for_request") as deduct,
+            patch("ee.usage.services.emitter.emit") as emit,
+        ):
+            resp = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call_id}/result/", body, format="json"
+            )
+        assert resp.status_code == 200, resp.content
+
+        call = CallExecution.objects.get(id=call_id)
+        assert call.duration_seconds == 0
+        assert (call.call_metadata or {}).get("cost_deducted") is True
+        assert deduct.call_count == 1
+        assert deduct.call_args.kwargs["config"]["duration_minutes"] == "1"
+        assert self._voice_call_amounts(emit) == [1]
+
+    def test_voice_duration_comes_from_start_and_end_times(self, auth_client, run_test):
+        """A completed voice result with start and end 30 minutes apart is
+        rejected when it reports a duration_seconds of 0, and is stored as 1800
+        seconds when it reports none."""
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        call_id = call_ids[0]
+        endpoint = f"{ALK_BASE}/call-executions/{call_id}/result/"
+        body = {
+            "status": "completed",
+            "started_at": "2026-12-02T10:00:00Z",
+            "ended_at": "2026-12-02T10:30:00Z",
+            "transcript": _transcript_payload(),
+        }
+
+        with patch(
+            "simulate.services.test_executor.TestExecutor._deduct_call_cost"
+        ) as deduct:
+            rejected = auth_client.patch(
+                endpoint, {**body, "duration_seconds": 0}, format="json"
+            )
+            assert rejected.status_code == 400, rejected.content
+            assert "duration_seconds must match" in rejected.content.decode()
+            assert deduct.call_count == 0
+
+            resp = auth_client.patch(endpoint, body, format="json")
+            assert resp.status_code == 200, resp.content
+            assert deduct.call_count == 1
+
+        call = CallExecution.objects.get(id=call_id)
+        assert call.status == CallExecution.CallStatus.COMPLETED
+        assert call.transcript_available is True
+        assert call.duration_seconds == 1800
+
+    def test_voice_duration_is_capped_at_the_run_max_call_duration(
+        self, auth_client, run_test, simulator_agent
+    ):
+        """A voice result whose start and end are further apart than the run's
+        max call duration is stored at that max call duration."""
+        simulator_agent.max_call_duration_in_minutes = 10
+        simulator_agent.save(update_fields=["max_call_duration_in_minutes"])
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        call_id = call_ids[0]
+        call = CallExecution.objects.get(id=call_id)
+        assert call.call_metadata["max_call_duration_in_minutes"] == 10
+        assert call.call_metadata["max_call_seconds"] == 600
+        body = {
+            "status": "completed",
+            "started_at": "2026-12-02T10:00:00Z",
+            "ended_at": "2026-12-02T10:30:00Z",
+            "transcript": _transcript_payload(),
+            # The run's max call duration is not the caller's to change.
+            "call_metadata": {
+                "max_call_duration_in_minutes": 1000,
+                "max_call_seconds": 60000,
+            },
+        }
+
+        with patch(
+            "simulate.services.test_executor.TestExecutor._deduct_call_cost"
+        ) as deduct:
+            resp = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call_id}/result/", body, format="json"
+            )
+        assert resp.status_code == 200, resp.content
+        assert deduct.call_count == 1
+
+        call.refresh_from_db()
+        assert call.duration_seconds == 600
+        assert call.call_metadata["max_call_duration_in_minutes"] == 10
+        assert call.call_metadata["max_call_seconds"] == 600
+
+    def test_voice_duration_cap_follows_the_run_simulator_agent(
+        self, auth_client, run_test, scenario, organization, workspace
+    ):
+        """The cap is the call ceiling the hosted runner gives the run (the
+        run's simulator agent), not the scenario's own simulator agent."""
+        scenario.simulator_agent = SimulatorAgent.objects.create(
+            name="Scenario Simulator",
+            prompt="You are a customer.",
+            voice_provider="livekit",
+            voice_name="alk-simulator",
+            model="gpt-4o",
+            initial_message="Hi!",
+            max_call_duration_in_minutes=5,
+            organization=organization,
+            workspace=workspace,
+        )
+        scenario.save(update_fields=["simulator_agent"])
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        call_id = call_ids[0]
+        call = CallExecution.objects.get(id=call_id)
+        assert call.call_metadata["max_call_duration_in_minutes"] == 5
+        assert call.call_metadata["max_call_seconds"] == 1800
+        body = {
+            "status": "completed",
+            "started_at": "2026-12-02T10:00:00Z",
+            "ended_at": "2026-12-02T10:12:00Z",
+            "transcript": _transcript_payload(),
+        }
+
+        with patch("simulate.services.test_executor.TestExecutor._deduct_call_cost"):
+            resp = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call_id}/result/", body, format="json"
+            )
+        assert resp.status_code == 200, resp.content
+
+        call.refresh_from_db()
+        assert call.duration_seconds == 720
+
+    @pytest.mark.parametrize(
+        ("ended_at", "expected"),
+        [
+            ("2026-12-02T10:01:50Z", 110),
+            ("2026-12-02T10:05:00Z", 120),
+        ],
+    )
+    def test_voice_duration_cap_is_never_below_two_minutes(
+        self, auth_client, run_test, simulator_agent, ended_at, expected
+    ):
+        """A one-minute simulator agent gets the runner's two-minute minimum,
+        so a call within two minutes is stored at its full length."""
+        simulator_agent.max_call_duration_in_minutes = 1
+        simulator_agent.save(update_fields=["max_call_duration_in_minutes"])
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        call_id = call_ids[0]
+        body = {
+            "status": "completed",
+            "started_at": "2026-12-02T10:00:00Z",
+            "ended_at": ended_at,
+            "transcript": _transcript_payload(),
+        }
+
+        with patch("simulate.services.test_executor.TestExecutor._deduct_call_cost"):
+            resp = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call_id}/result/", body, format="json"
+            )
+        assert resp.status_code == 200, resp.content
+
+        call = CallExecution.objects.get(id=call_id)
+        assert call.call_metadata["max_call_seconds"] == 120
+        assert call.duration_seconds == expected
+
+    def test_voice_duration_is_capped_after_a_rerun_reset(
+        self, auth_client, run_test, simulator_agent
+    ):
+        """A rerun reset clears call_metadata; when /batch adopts the row again
+        it gets its call ceiling back, so the rerun result is capped too."""
+        from simulate.services.alk_simulate_ingestion import (
+            create_alk_sim_call_execution_batch,
+        )
+        from simulate.services.call_rerun import clear_call_for_rerun
+
+        simulator_agent.max_call_duration_in_minutes = 10
+        simulator_agent.save(update_fields=["max_call_duration_in_minutes"])
+        te_id, call_ids = _start_and_batch(auth_client, run_test)
+        call = CallExecution.objects.get(id=call_ids[0])
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.save(update_fields=["status"])
+
+        clear_call_for_rerun(call)
+        call.refresh_from_db()
+        assert "max_call_seconds" not in (call.call_metadata or {})
+
+        execution = SimTestExecution.objects.get(id=te_id)
+        batch = create_alk_sim_call_execution_batch(execution)
+        assert str(call.id) in [str(cid) for cid in batch.call_execution_ids]
+        call.refresh_from_db()
+        assert call.call_metadata["max_call_seconds"] == 600
+
+        body = {
+            "status": "completed",
+            "started_at": "2026-12-02T10:00:00Z",
+            "ended_at": "2026-12-02T10:30:00Z",
+            "transcript": _transcript_payload(),
+        }
+        with patch("simulate.services.test_executor.TestExecutor._deduct_call_cost"):
+            resp = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call.id}/result/", body, format="json"
+            )
+        assert resp.status_code == 200, resp.content
+
+        call.refresh_from_db()
+        assert call.duration_seconds == 600
+
+    @pytest.mark.parametrize(
+        ("call_metadata", "expected"),
+        [
+            ({"max_call_seconds": 600}, 600),
+            ({"max_call_seconds": "600"}, 600),
+            ({"max_call_seconds": None}, None),
+            ({"max_call_seconds": 0}, None),
+            ({"max_call_seconds": "ten"}, None),
+            ({"max_call_seconds": True}, None),
+            ({"max_call_duration_in_minutes": 10}, None),
+            ({}, None),
+            (None, None),
+        ],
+    )
+    def test_max_call_duration_seconds_reads_the_row_value(
+        self, call_metadata, expected
+    ):
+        from simulate.services.alk_simulate_ingestion import (
+            _max_call_duration_seconds,
+        )
+
+        call = SimpleNamespace(call_metadata=call_metadata)
+        assert _max_call_duration_seconds(call) == expected
+
+    def test_result_with_end_before_start_is_rejected(self, auth_client, run_test):
+        """A result whose ended_at is earlier than its started_at is rejected
+        and leaves the call unchanged."""
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        call_id = call_ids[0]
+        before = CallExecution.objects.get(id=call_id)
+        body = {
+            "status": "completed",
+            "started_at": "2026-12-02T10:30:00Z",
+            "ended_at": "2026-12-02T10:00:00Z",
+            "transcript": _transcript_payload(),
+        }
+
+        with patch(
+            "simulate.services.test_executor.TestExecutor._deduct_call_cost"
+        ) as deduct:
+            resp = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call_id}/result/", body, format="json"
+            )
+        assert resp.status_code == 400, resp.content
+        assert "ended_at must not be earlier than started_at" in resp.content.decode()
+        assert deduct.call_count == 0
+
+        after = CallExecution.objects.get(id=call_id)
+        assert after.status == before.status
+        assert after.started_at == before.started_at
+        assert after.ended_at == before.ended_at
+        assert after.duration_seconds == before.duration_seconds
+        assert after.transcript_available == before.transcript_available
+        assert after.call_metadata == before.call_metadata
+        assert not CallTranscript.objects.filter(call_execution_id=call_id).exists()
+
     def test_hosted_rerun_reset_clears_batch_claim_for_readoption(
         self, auth_client, run_test
     ):
@@ -2090,6 +2400,32 @@ class TestTextModeIngestion:
         # turn_count = number of ASSISTANT rows (one agent turn in the fixture).
         cmd = call.conversation_metrics_data or {}
         assert cmd.get("turn_count") == 1
+
+    def test_text_result_duration_is_not_capped_at_the_voice_max_call_duration(
+        self, auth_client, text_run_test, simulator_agent
+    ):
+        """A text call is not limited by the simulator agent's max call
+        duration, so its stored duration is the full span of the chat."""
+        simulator_agent.max_call_duration_in_minutes = 10
+        simulator_agent.save(update_fields=["max_call_duration_in_minutes"])
+        _, call_ids = _start_and_batch(auth_client, text_run_test)
+        call = CallExecution.objects.get(id=call_ids[0])
+        assert "max_call_seconds" not in call.call_metadata
+
+        resp = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+            {
+                "status": "completed",
+                "started_at": "2026-12-02T10:00:00Z",
+                "ended_at": "2026-12-02T10:45:00Z",
+                "transcript": _transcript_payload(),
+            },
+            format="json",
+        )
+        assert resp.status_code == 200, resp.content
+
+        call.refresh_from_db()
+        assert call.duration_seconds == 2700
 
     def test_text_result_ingest_keeps_the_receipt_times_on_chat_messages(
         self, auth_client, text_run_test

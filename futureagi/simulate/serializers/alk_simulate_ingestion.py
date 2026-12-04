@@ -9,6 +9,9 @@ ALLOWED_INGESTION_STATUSES = (
     CallExecutionStatus.CANCELLED.value,
 )
 
+# How far a reported duration_seconds may differ from ended_at - started_at.
+DURATION_TOLERANCE_SECONDS = 5
+
 
 class ALKSimulateTranscriptSegmentSerializer(serializers.Serializer):
     speaker_role = serializers.ChoiceField(choices=CallTranscript.SpeakerRole.values)
@@ -86,6 +89,25 @@ class ALKSimulateResultSerializer(serializers.Serializer):
         if value and set(value.keys()).issubset(SupportedProviders):
             return value
         return value
+
+    def validate(self, attrs):
+        started_at = attrs.get("started_at")
+        ended_at = attrs.get("ended_at")
+        if started_at is None or ended_at is None:
+            return attrs
+        if ended_at < started_at:
+            raise serializers.ValidationError(
+                "ended_at must not be earlier than started_at"
+            )
+        duration = attrs.get("duration_seconds")
+        if duration is not None:
+            elapsed = (ended_at - started_at).total_seconds()
+            if abs(duration - elapsed) > DURATION_TOLERANCE_SECONDS:
+                raise serializers.ValidationError(
+                    "duration_seconds must match the time between started_at "
+                    f"and ended_at to within {DURATION_TOLERANCE_SECONDS} seconds"
+                )
+        return attrs
 
 
 class ALKSimulateResultOutcomeSerializer(serializers.Serializer):

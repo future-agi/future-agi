@@ -2309,6 +2309,7 @@ class TestDeductCallCost:
         mock_deduct_cost.assert_called_once()
         config = mock_deduct_cost.call_args.kwargs["config"]
         assert config["duration_seconds"] == 0
+        assert config["duration_minutes"] == "1"
 
     def test_deduct_cost_is_static_method(self):
         """_deduct_call_cost should be callable without instance."""
