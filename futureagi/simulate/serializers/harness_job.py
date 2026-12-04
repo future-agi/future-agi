@@ -1157,6 +1157,15 @@ class HarnessRunCreateSerializer(serializers.Serializer):
     agent_version_id = serializers.UUIDField(required=False, allow_null=True)
     environment_version_id = serializers.UUIDField(required=False, allow_null=True)
     suite_version_id = serializers.UUIDField(required=False, allow_null=True)
+    max_credits = serializers.IntegerField(
+        min_value=1,
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Per-run credit limit at list rates. Omitting it uses the workspace maximum "
+            "if one is configured; a value above the workspace maximum is refused."
+        ),
+    )
 
 
 class HarnessRunPinnedVersionsSerializer(serializers.Serializer):
@@ -1287,6 +1296,11 @@ class HarnessRunCreateResponseSerializer(serializers.Serializer):
     total_calls = serializers.IntegerField(min_value=1)
     state = serializers.CharField()
     stage = serializers.CharField()
+    max_credits = serializers.IntegerField(
+        allow_null=True,
+        required=False,
+        help_text="Resolved per-run credit limit at list rates; null when unlimited.",
+    )
     versions = HarnessRunPinnedVersionsSerializer()
     warnings = HarnessRunWarningSerializer(many=True)
     selection = HarnessRunReadinessSelectionSerializer(
@@ -1639,6 +1653,92 @@ class HarnessVersioningFlagsSerializer(serializers.Serializer):
     nudges_enabled = serializers.BooleanField()
 
 
+class RunLimitRefusalSerializer(serializers.Serializer):
+    """Structured refusal when a run credit limit or workspace policy rejects a request."""
+
+    error = serializers.CharField(
+        help_text=(
+            "Refusal code such as run_limit_over_policy, run_limit_too_low,"
+            " run_limit_reached, run_limit_unpriced, run_limit_unavailable,"
+            " or usage_check_failed."
+        )
+    )
+    message = serializers.CharField()
+    retryable = serializers.BooleanField(required=False, default=False)
+    max_allowed = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        help_text="run_limit_over_policy: the workspace ceiling in credits.",
+    )
+    current_usage = serializers.FloatField(
+        required=False,
+        allow_null=True,
+        help_text="run_limit_too_low: credits already used on this run.",
+    )
+
+
+class RunCostByActionSerializer(serializers.Serializer):
+    """One metered action line in a run's Cost drawer (simulation or evaluations)."""
+
+    action = serializers.ChoiceField(choices=("simulation", "evaluations"))
+    quantity = serializers.FloatField(allow_null=True, min_value=0)
+    unit = serializers.ChoiceField(choices=("tokens", "minutes"), allow_null=True)
+    rate_credits = serializers.FloatField(allow_null=True, min_value=0)
+    credits = serializers.FloatField(min_value=0)
+
+
+class RunCostNotInTotalSerializer(serializers.Serializer):
+    """Uncharged calls excluded from the run's credit total."""
+
+    item = serializers.ChoiceField(choices=("not_started", "platform_failure"))
+    count = serializers.IntegerField(min_value=0)
+
+
+class RunCostSummarySerializer(serializers.Serializer):
+    """Header-level run cost summary at list rates."""
+
+    credits = serializers.FloatField(
+        allow_null=True,
+        min_value=0,
+        help_text="Total list-rate credits used (provisional until final); null if unavailable.",
+    )
+    basis = serializers.ChoiceField(choices=("list_rate",))
+    state = serializers.ChoiceField(choices=("running", "provisional", "final"))
+    max_credits = serializers.IntegerField(allow_null=True, min_value=1)
+    limit_reached_at = serializers.DateTimeField(allow_null=True)
+    stopped_by = serializers.ChoiceField(
+        choices=("run_limit", "org_limit"), allow_null=True
+    )
+    not_started = serializers.IntegerField(min_value=0)
+    final_credits = serializers.FloatField(
+        allow_null=True,
+        min_value=0,
+        help_text="Credits locked when the run first finalized; differs from credits if late usage arrived.",
+    )
+    cost_final_at = serializers.DateTimeField(allow_null=True)
+    cost_adjusted_at = serializers.DateTimeField(allow_null=True)
+    late_usage_credits = serializers.FloatField(
+        allow_null=True,
+        help_text="Net credit adjustment from late usage arriving after cost_final_at.",
+    )
+    reason = serializers.ChoiceField(
+        choices=("billing_off", "pricing_unavailable"),
+        allow_null=True,
+        required=False,
+    )
+
+
+class RunCostDetailSerializer(RunCostSummarySerializer):
+    """Full Cost drawer breakdown for a hosted run."""
+
+    by_action = RunCostByActionSerializer(many=True)
+    not_in_total = RunCostNotInTotalSerializer(many=True)
+    uncounted = serializers.ListField(
+        child=serializers.ChoiceField(choices=("error_localizer", "eval_only_reruns")),
+        help_text="Metered items not gated by the per-run credit limit.",
+    )
+
+
 class HarnessJobReadSerializer(serializers.Serializer):
     """Consolidated public read DTO for list/create/retrieve/cancel/poll."""
 
@@ -1653,6 +1753,7 @@ class HarnessJobReadSerializer(serializers.Serializer):
     parallelism = HarnessParallelismSerializer(required=False)
     conversation = HarnessConversationReadSerializer(allow_null=True, required=False)
     consumption = HarnessConsumptionSerializer(required=False, allow_null=True)
+    cost = RunCostDetailSerializer(required=False, allow_null=True)
     usage_limit = serializers.JSONField(required=False, allow_null=True)
     versioning = HarnessVersioningFlagsSerializer(required=False)
 

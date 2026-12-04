@@ -72874,6 +72874,12 @@ export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionR
 
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionRegradeAvailableScenarioCountMin = 0;
 
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneCreditsOneMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneNotStartedMin = 0;
+
+export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneFinalCreditsOneMin = 0;
+
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryScoringNotApplicableMin = 0;
 
 export const simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemSummaryScoringPendingMin = 0;
@@ -73682,6 +73688,77 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
           .describe(
             "Re-gradable eval edits or tool-call evaluation turned on since this run was graded; null when unchanged or not re-gradable.",
           ),
+        cost: zod
+          .union([
+            zod
+              .object({
+                credits: zod.union([
+                  zod
+                    .number()
+                    .min(
+                      simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneCreditsOneMin,
+                    )
+                    .describe(
+                      "Total list-rate credits used (provisional until final); null if unavailable.",
+                    ),
+                  zod.null(),
+                ]),
+                basis: zod.enum(["list_rate"]),
+                state: zod.enum(["running", "provisional", "final"]),
+                max_credits: zod.union([zod.number().min(1), zod.null()]),
+                limit_reached_at: zod.union([
+                  zod.string().datetime({ offset: true }),
+                  zod.null(),
+                ]),
+                stopped_by: zod.union([
+                  zod.enum(["run_limit", "org_limit"]),
+                  zod.null(),
+                ]),
+                not_started: zod
+                  .number()
+                  .min(
+                    simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneNotStartedMin,
+                  ),
+                final_credits: zod.union([
+                  zod
+                    .number()
+                    .min(
+                      simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCostOneFinalCreditsOneMin,
+                    )
+                    .describe(
+                      "Credits locked when the run first finalized; differs from credits if late usage arrived.",
+                    ),
+                  zod.null(),
+                ]),
+                cost_final_at: zod.union([
+                  zod.string().datetime({ offset: true }),
+                  zod.null(),
+                ]),
+                cost_adjusted_at: zod.union([
+                  zod.string().datetime({ offset: true }),
+                  zod.null(),
+                ]),
+                late_usage_credits: zod.union([
+                  zod
+                    .number()
+                    .describe(
+                      "Net credit adjustment from late usage arriving after cost_final_at.",
+                    ),
+                  zod.null(),
+                ]),
+                reason: zod
+                  .union([
+                    zod.enum(["billing_off", "pricing_unavailable"]),
+                    zod.null(),
+                  ])
+                  .optional(),
+              })
+              .describe(
+                "List-rate run cost summary (running, provisional or final), limit state, and late-usage adjustment; null when not applicable.",
+              ),
+            zod.null(),
+          ])
+          .optional(),
       }),
       is_baseline: zod.boolean(),
       comparability: zod
@@ -83557,6 +83634,9 @@ export const SimulateApiHarnessEnvironmentsRunPlanParams = zod.object({
   id: zod.string(),
 });
 
+export const simulateApiHarnessEnvironmentsRunPlanQueryTrialsDefault = 1;
+export const simulateApiHarnessEnvironmentsRunPlanQueryTrialsMax = 20;
+
 export const SimulateApiHarnessEnvironmentsRunPlanQueryParams = zod.object({
   agent_version_id: zod.string().uuid().optional(),
   environment_version_id: zod.string().uuid().optional(),
@@ -83573,9 +83653,27 @@ export const SimulateApiHarnessEnvironmentsRunPlanQueryParams = zod.object({
     .describe(
       "The split of the locked version the run would run; absent previews the scenarios selected.",
     ),
+  trials: zod
+    .number()
+    .min(1)
+    .max(simulateApiHarnessEnvironmentsRunPlanQueryTrialsMax)
+    .default(simulateApiHarnessEnvironmentsRunPlanQueryTrialsDefault)
+    .describe(
+      "Trials per selected scenario, used to compute the credit estimate.",
+    ),
 });
 
 export const simulateApiHarnessEnvironmentsRunPlanResponseHeldBackMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseCostLowOneMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseCostHighOneMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseCostPerCallLowOneMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseCostPerCallHighOneMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseCostBasisRunsMin = 0;
 
 export const SimulateApiHarnessEnvironmentsRunPlanResponse = zod.object({
   versions: zod.object({
@@ -83677,6 +83775,56 @@ export const SimulateApiHarnessEnvironmentsRunPlanResponse = zod.object({
     .describe(
       "The scenarios a run of the split would run, in suite order; absent without a split.",
     ),
+  cost: zod
+    .object({
+      available: zod.boolean(),
+      reason: zod.union([
+        zod.enum(["no_history", "no_price", "billing_off"]),
+        zod.null(),
+      ]),
+      low: zod.union([
+        zod
+          .number()
+          .min(simulateApiHarnessEnvironmentsRunPlanResponseCostLowOneMin),
+        zod.null(),
+      ]),
+      high: zod.union([
+        zod
+          .number()
+          .min(simulateApiHarnessEnvironmentsRunPlanResponseCostHighOneMin),
+        zod.null(),
+      ]),
+      per_call_low: zod.union([
+        zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsRunPlanResponseCostPerCallLowOneMin,
+          ),
+        zod.null(),
+      ]),
+      per_call_high: zod.union([
+        zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsRunPlanResponseCostPerCallHighOneMin,
+          ),
+        zod.null(),
+      ]),
+      basis_runs: zod
+        .number()
+        .min(simulateApiHarnessEnvironmentsRunPlanResponseCostBasisRunsMin),
+      assumptions: zod.array(zod.string().min(1)),
+      max_allowed: zod.union([
+        zod
+          .number()
+          .min(1)
+          .describe("Workspace maximum credits per run, or null when unset."),
+        zod.null(),
+      ]),
+    })
+    .describe(
+      "List-rate credit estimate from earlier runs of this environment, or why no estimate is available.",
+    ),
 });
 
 /**
@@ -83727,6 +83875,17 @@ export const SimulateApiHarnessEnvironmentsRunBody = zod.object({
   agent_version_id: zod.string().uuid().nullish(),
   environment_version_id: zod.string().uuid().nullish(),
   suite_version_id: zod.string().uuid().nullish(),
+  max_credits: zod
+    .union([
+      zod
+        .number()
+        .min(1)
+        .describe(
+          "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+        ),
+      zod.null(),
+    ])
+    .optional(),
 });
 
 /**
@@ -87233,6 +87392,20 @@ export const simulateApiHarnessJobsListResponseConsumptionAiCreditsMin = 0;
 
 export const simulateApiHarnessJobsListResponseConsumptionSandboxSecondsMin = 0;
 
+export const simulateApiHarnessJobsListResponseCostOneCreditsOneMin = 0;
+
+export const simulateApiHarnessJobsListResponseCostOneNotStartedMin = 0;
+
+export const simulateApiHarnessJobsListResponseCostOneFinalCreditsOneMin = 0;
+
+export const simulateApiHarnessJobsListResponseCostOneByActionItemQuantityOneMin = 0;
+
+export const simulateApiHarnessJobsListResponseCostOneByActionItemRateCreditsOneMin = 0;
+
+export const simulateApiHarnessJobsListResponseCostOneByActionItemCreditsMin = 0;
+
+export const simulateApiHarnessJobsListResponseCostOneNotInTotalItemCountMin = 0;
+
 export const SimulateApiHarnessJobsListResponseItem = zod.object({
   job: zod.object({
     job_id: zod.string().uuid(),
@@ -87477,6 +87650,104 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
         .number()
         .min(simulateApiHarnessJobsListResponseConsumptionSandboxSecondsMin),
     })
+    .optional(),
+  cost: zod
+    .union([
+      zod.object({
+        credits: zod.union([
+          zod
+            .number()
+            .min(simulateApiHarnessJobsListResponseCostOneCreditsOneMin)
+            .describe(
+              "Total list-rate credits used (provisional until final); null if unavailable.",
+            ),
+          zod.null(),
+        ]),
+        basis: zod.enum(["list_rate"]),
+        state: zod.enum(["running", "provisional", "final"]),
+        max_credits: zod.union([zod.number().min(1), zod.null()]),
+        limit_reached_at: zod.union([
+          zod.string().datetime({ offset: true }),
+          zod.null(),
+        ]),
+        stopped_by: zod.union([
+          zod.enum(["run_limit", "org_limit"]),
+          zod.null(),
+        ]),
+        not_started: zod
+          .number()
+          .min(simulateApiHarnessJobsListResponseCostOneNotStartedMin),
+        final_credits: zod.union([
+          zod
+            .number()
+            .min(simulateApiHarnessJobsListResponseCostOneFinalCreditsOneMin)
+            .describe(
+              "Credits locked when the run first finalized; differs from credits if late usage arrived.",
+            ),
+          zod.null(),
+        ]),
+        cost_final_at: zod.union([
+          zod.string().datetime({ offset: true }),
+          zod.null(),
+        ]),
+        cost_adjusted_at: zod.union([
+          zod.string().datetime({ offset: true }),
+          zod.null(),
+        ]),
+        late_usage_credits: zod.union([
+          zod
+            .number()
+            .describe(
+              "Net credit adjustment from late usage arriving after cost_final_at.",
+            ),
+          zod.null(),
+        ]),
+        reason: zod
+          .union([zod.enum(["billing_off", "pricing_unavailable"]), zod.null()])
+          .optional(),
+        by_action: zod.array(
+          zod.object({
+            action: zod.enum(["simulation", "evaluations"]),
+            quantity: zod.union([
+              zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsListResponseCostOneByActionItemQuantityOneMin,
+                ),
+              zod.null(),
+            ]),
+            unit: zod.union([zod.enum(["tokens", "minutes"]), zod.null()]),
+            rate_credits: zod.union([
+              zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsListResponseCostOneByActionItemRateCreditsOneMin,
+                ),
+              zod.null(),
+            ]),
+            credits: zod
+              .number()
+              .min(
+                simulateApiHarnessJobsListResponseCostOneByActionItemCreditsMin,
+              ),
+          }),
+        ),
+        not_in_total: zod.array(
+          zod.object({
+            item: zod.enum(["not_started", "platform_failure"]),
+            count: zod
+              .number()
+              .min(
+                simulateApiHarnessJobsListResponseCostOneNotInTotalItemCountMin,
+              ),
+          }),
+        ),
+        uncounted: zod
+          .array(zod.enum(["error_localizer", "eval_only_reruns"]))
+          .describe("Metered items not gated by the per-run credit limit."),
+      }),
+      zod.null(),
+    ])
     .optional(),
   usage_limit: zod.object({}).passthrough().optional(),
   versioning: zod
@@ -88501,6 +88772,20 @@ export const simulateApiHarnessJobsReadResponseConsumptionAiCreditsMin = 0;
 
 export const simulateApiHarnessJobsReadResponseConsumptionSandboxSecondsMin = 0;
 
+export const simulateApiHarnessJobsReadResponseCostOneCreditsOneMin = 0;
+
+export const simulateApiHarnessJobsReadResponseCostOneNotStartedMin = 0;
+
+export const simulateApiHarnessJobsReadResponseCostOneFinalCreditsOneMin = 0;
+
+export const simulateApiHarnessJobsReadResponseCostOneByActionItemQuantityOneMin = 0;
+
+export const simulateApiHarnessJobsReadResponseCostOneByActionItemRateCreditsOneMin = 0;
+
+export const simulateApiHarnessJobsReadResponseCostOneByActionItemCreditsMin = 0;
+
+export const simulateApiHarnessJobsReadResponseCostOneNotInTotalItemCountMin = 0;
+
 export const SimulateApiHarnessJobsReadResponse = zod.object({
   job: zod.object({
     job_id: zod.string().uuid(),
@@ -88746,6 +89031,104 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
         .min(simulateApiHarnessJobsReadResponseConsumptionSandboxSecondsMin),
     })
     .optional(),
+  cost: zod
+    .union([
+      zod.object({
+        credits: zod.union([
+          zod
+            .number()
+            .min(simulateApiHarnessJobsReadResponseCostOneCreditsOneMin)
+            .describe(
+              "Total list-rate credits used (provisional until final); null if unavailable.",
+            ),
+          zod.null(),
+        ]),
+        basis: zod.enum(["list_rate"]),
+        state: zod.enum(["running", "provisional", "final"]),
+        max_credits: zod.union([zod.number().min(1), zod.null()]),
+        limit_reached_at: zod.union([
+          zod.string().datetime({ offset: true }),
+          zod.null(),
+        ]),
+        stopped_by: zod.union([
+          zod.enum(["run_limit", "org_limit"]),
+          zod.null(),
+        ]),
+        not_started: zod
+          .number()
+          .min(simulateApiHarnessJobsReadResponseCostOneNotStartedMin),
+        final_credits: zod.union([
+          zod
+            .number()
+            .min(simulateApiHarnessJobsReadResponseCostOneFinalCreditsOneMin)
+            .describe(
+              "Credits locked when the run first finalized; differs from credits if late usage arrived.",
+            ),
+          zod.null(),
+        ]),
+        cost_final_at: zod.union([
+          zod.string().datetime({ offset: true }),
+          zod.null(),
+        ]),
+        cost_adjusted_at: zod.union([
+          zod.string().datetime({ offset: true }),
+          zod.null(),
+        ]),
+        late_usage_credits: zod.union([
+          zod
+            .number()
+            .describe(
+              "Net credit adjustment from late usage arriving after cost_final_at.",
+            ),
+          zod.null(),
+        ]),
+        reason: zod
+          .union([zod.enum(["billing_off", "pricing_unavailable"]), zod.null()])
+          .optional(),
+        by_action: zod.array(
+          zod.object({
+            action: zod.enum(["simulation", "evaluations"]),
+            quantity: zod.union([
+              zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsReadResponseCostOneByActionItemQuantityOneMin,
+                ),
+              zod.null(),
+            ]),
+            unit: zod.union([zod.enum(["tokens", "minutes"]), zod.null()]),
+            rate_credits: zod.union([
+              zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsReadResponseCostOneByActionItemRateCreditsOneMin,
+                ),
+              zod.null(),
+            ]),
+            credits: zod
+              .number()
+              .min(
+                simulateApiHarnessJobsReadResponseCostOneByActionItemCreditsMin,
+              ),
+          }),
+        ),
+        not_in_total: zod.array(
+          zod.object({
+            item: zod.enum(["not_started", "platform_failure"]),
+            count: zod
+              .number()
+              .min(
+                simulateApiHarnessJobsReadResponseCostOneNotInTotalItemCountMin,
+              ),
+          }),
+        ),
+        uncounted: zod
+          .array(zod.enum(["error_localizer", "eval_only_reruns"]))
+          .describe("Metered items not gated by the per-run credit limit."),
+      }),
+      zod.null(),
+    ])
+    .optional(),
   usage_limit: zod.object({}).passthrough().optional(),
   versioning: zod
     .object({
@@ -88813,6 +89196,20 @@ export const simulateApiHarnessJobsCancelResponseConsumptionVoiceSimMinutesMin =
 export const simulateApiHarnessJobsCancelResponseConsumptionAiCreditsMin = 0;
 
 export const simulateApiHarnessJobsCancelResponseConsumptionSandboxSecondsMin = 0;
+
+export const simulateApiHarnessJobsCancelResponseCostOneCreditsOneMin = 0;
+
+export const simulateApiHarnessJobsCancelResponseCostOneNotStartedMin = 0;
+
+export const simulateApiHarnessJobsCancelResponseCostOneFinalCreditsOneMin = 0;
+
+export const simulateApiHarnessJobsCancelResponseCostOneByActionItemQuantityOneMin = 0;
+
+export const simulateApiHarnessJobsCancelResponseCostOneByActionItemRateCreditsOneMin = 0;
+
+export const simulateApiHarnessJobsCancelResponseCostOneByActionItemCreditsMin = 0;
+
+export const simulateApiHarnessJobsCancelResponseCostOneNotInTotalItemCountMin = 0;
 
 export const SimulateApiHarnessJobsCancelResponse = zod.object({
   job: zod.object({
@@ -89059,6 +89456,104 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
         .min(simulateApiHarnessJobsCancelResponseConsumptionSandboxSecondsMin),
     })
     .optional(),
+  cost: zod
+    .union([
+      zod.object({
+        credits: zod.union([
+          zod
+            .number()
+            .min(simulateApiHarnessJobsCancelResponseCostOneCreditsOneMin)
+            .describe(
+              "Total list-rate credits used (provisional until final); null if unavailable.",
+            ),
+          zod.null(),
+        ]),
+        basis: zod.enum(["list_rate"]),
+        state: zod.enum(["running", "provisional", "final"]),
+        max_credits: zod.union([zod.number().min(1), zod.null()]),
+        limit_reached_at: zod.union([
+          zod.string().datetime({ offset: true }),
+          zod.null(),
+        ]),
+        stopped_by: zod.union([
+          zod.enum(["run_limit", "org_limit"]),
+          zod.null(),
+        ]),
+        not_started: zod
+          .number()
+          .min(simulateApiHarnessJobsCancelResponseCostOneNotStartedMin),
+        final_credits: zod.union([
+          zod
+            .number()
+            .min(simulateApiHarnessJobsCancelResponseCostOneFinalCreditsOneMin)
+            .describe(
+              "Credits locked when the run first finalized; differs from credits if late usage arrived.",
+            ),
+          zod.null(),
+        ]),
+        cost_final_at: zod.union([
+          zod.string().datetime({ offset: true }),
+          zod.null(),
+        ]),
+        cost_adjusted_at: zod.union([
+          zod.string().datetime({ offset: true }),
+          zod.null(),
+        ]),
+        late_usage_credits: zod.union([
+          zod
+            .number()
+            .describe(
+              "Net credit adjustment from late usage arriving after cost_final_at.",
+            ),
+          zod.null(),
+        ]),
+        reason: zod
+          .union([zod.enum(["billing_off", "pricing_unavailable"]), zod.null()])
+          .optional(),
+        by_action: zod.array(
+          zod.object({
+            action: zod.enum(["simulation", "evaluations"]),
+            quantity: zod.union([
+              zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsCancelResponseCostOneByActionItemQuantityOneMin,
+                ),
+              zod.null(),
+            ]),
+            unit: zod.union([zod.enum(["tokens", "minutes"]), zod.null()]),
+            rate_credits: zod.union([
+              zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsCancelResponseCostOneByActionItemRateCreditsOneMin,
+                ),
+              zod.null(),
+            ]),
+            credits: zod
+              .number()
+              .min(
+                simulateApiHarnessJobsCancelResponseCostOneByActionItemCreditsMin,
+              ),
+          }),
+        ),
+        not_in_total: zod.array(
+          zod.object({
+            item: zod.enum(["not_started", "platform_failure"]),
+            count: zod
+              .number()
+              .min(
+                simulateApiHarnessJobsCancelResponseCostOneNotInTotalItemCountMin,
+              ),
+          }),
+        ),
+        uncounted: zod
+          .array(zod.enum(["error_localizer", "eval_only_reruns"]))
+          .describe("Metered items not gated by the per-run credit limit."),
+      }),
+      zod.null(),
+    ])
+    .optional(),
   usage_limit: zod.object({}).passthrough().optional(),
   versioning: zod
     .object({
@@ -89285,6 +89780,17 @@ export const SimulateApiHarnessJobsRunsBody = zod.object({
   agent_version_id: zod.string().uuid().nullish(),
   environment_version_id: zod.string().uuid().nullish(),
   suite_version_id: zod.string().uuid().nullish(),
+  max_credits: zod
+    .union([
+      zod
+        .number()
+        .min(1)
+        .describe(
+          "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+        ),
+      zod.null(),
+    ])
+    .optional(),
 });
 
 /**
@@ -93632,6 +94138,68 @@ export const simulateApiPersonasDuplicateBodyNameMax = 255;
 
 export const SimulateApiPersonasDuplicateBody = zod.object({
   name: zod.string().min(1).max(simulateApiPersonasDuplicateBodyNameMax),
+});
+
+/**
+ * Return the current workspace's per-run simulation credit ceiling.
+ */
+
+export const SimulateApiRunPolicyListResponse = zod.object({
+  max_run_credits: zod.union([
+    zod
+      .number()
+      .min(1)
+      .describe(
+        "Workspace maximum credits per simulation run at list rates; null means no ceiling.",
+      ),
+    zod.null(),
+  ]),
+  updated_at: zod.union([zod.string().datetime({ offset: true }), zod.null()]),
+  can_edit: zod
+    .boolean()
+    .describe(
+      "Whether the current user can change the workspace run credit limit.",
+    ),
+  billing_active: zod
+    .boolean()
+    .describe("Whether cloud billing is active in this deployment."),
+});
+
+/**
+ * Set or clear the current workspace's per-run simulation credit ceiling.
+ */
+
+export const SimulateApiRunPolicyUpdateBody = zod.object({
+  max_run_credits: zod.union([
+    zod
+      .number()
+      .min(1)
+      .describe(
+        "Maximum credits per run at list rates; null removes the ceiling.",
+      ),
+    zod.null(),
+  ]),
+});
+
+export const SimulateApiRunPolicyUpdateResponse = zod.object({
+  max_run_credits: zod.union([
+    zod
+      .number()
+      .min(1)
+      .describe(
+        "Workspace maximum credits per simulation run at list rates; null means no ceiling.",
+      ),
+    zod.null(),
+  ]),
+  updated_at: zod.union([zod.string().datetime({ offset: true }), zod.null()]),
+  can_edit: zod
+    .boolean()
+    .describe(
+      "Whether the current user can change the workspace run credit limit.",
+    ),
+  billing_active: zod
+    .boolean()
+    .describe("Whether cloud billing is active in this deployment."),
 });
 
 /**
@@ -98394,6 +98962,17 @@ export const SimulateRunTestsExecuteCreateBody = zod.object({
   select_all: zod
     .boolean()
     .default(simulateRunTestsExecuteCreateBodySelectAllDefault),
+  max_credits: zod
+    .union([
+      zod
+        .number()
+        .min(1)
+        .describe(
+          "Per-run credit limit at list rates; defaults to the workspace maximum when omitted.",
+        ),
+      zod.null(),
+    ])
+    .optional(),
 });
 
 export const SimulateRunTestsExecuteCreateResponse = zod.object({
@@ -98404,6 +98983,7 @@ export const SimulateRunTestsExecuteCreateResponse = zod.object({
   total_scenarios: zod.number().optional(),
   total_calls: zod.number().optional(),
   scenario_ids: zod.array(zod.string().uuid()).optional(),
+  max_credits: zod.union([zod.number(), zod.null()]).optional(),
 });
 
 /**
@@ -100610,6 +101190,17 @@ export const SimulateTestExecutionsRerunCallsCreateBody = zod.object({
     .describe(
       "Resume an interrupted run: re-run only the calls that did not finish, as a new attempt of the same run. Takes no call ids and no select_all.",
     ),
+  max_credits: zod
+    .union([
+      zod
+        .number()
+        .min(1)
+        .describe(
+          "Raise this run's credit limit before resuming; allowed only with unfinished_only.",
+        ),
+      zod.null(),
+    ])
+    .optional(),
   environment_values: zod
     .record(
       zod.string(),
@@ -104026,6 +104617,12 @@ export const simulateV3TestExecutionCallsResponseExecutionRegradeAvailableRegrad
 
 export const simulateV3TestExecutionCallsResponseExecutionRegradeAvailableScenarioCountMin = 0;
 
+export const simulateV3TestExecutionCallsResponseExecutionCostOneCreditsOneMin = 0;
+
+export const simulateV3TestExecutionCallsResponseExecutionCostOneNotStartedMin = 0;
+
+export const simulateV3TestExecutionCallsResponseExecutionCostOneFinalCreditsOneMin = 0;
+
 export const simulateV3TestExecutionCallsResponseSummaryScoringNotApplicableMin = 0;
 
 export const simulateV3TestExecutionCallsResponseSummaryScoringPendingMin = 0;
@@ -104819,6 +105416,77 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
       .describe(
         "Re-gradable eval edits or tool-call evaluation turned on since this run was graded; null when unchanged or not re-gradable.",
       ),
+    cost: zod
+      .union([
+        zod
+          .object({
+            credits: zod.union([
+              zod
+                .number()
+                .min(
+                  simulateV3TestExecutionCallsResponseExecutionCostOneCreditsOneMin,
+                )
+                .describe(
+                  "Total list-rate credits used (provisional until final); null if unavailable.",
+                ),
+              zod.null(),
+            ]),
+            basis: zod.enum(["list_rate"]),
+            state: zod.enum(["running", "provisional", "final"]),
+            max_credits: zod.union([zod.number().min(1), zod.null()]),
+            limit_reached_at: zod.union([
+              zod.string().datetime({ offset: true }),
+              zod.null(),
+            ]),
+            stopped_by: zod.union([
+              zod.enum(["run_limit", "org_limit"]),
+              zod.null(),
+            ]),
+            not_started: zod
+              .number()
+              .min(
+                simulateV3TestExecutionCallsResponseExecutionCostOneNotStartedMin,
+              ),
+            final_credits: zod.union([
+              zod
+                .number()
+                .min(
+                  simulateV3TestExecutionCallsResponseExecutionCostOneFinalCreditsOneMin,
+                )
+                .describe(
+                  "Credits locked when the run first finalized; differs from credits if late usage arrived.",
+                ),
+              zod.null(),
+            ]),
+            cost_final_at: zod.union([
+              zod.string().datetime({ offset: true }),
+              zod.null(),
+            ]),
+            cost_adjusted_at: zod.union([
+              zod.string().datetime({ offset: true }),
+              zod.null(),
+            ]),
+            late_usage_credits: zod.union([
+              zod
+                .number()
+                .describe(
+                  "Net credit adjustment from late usage arriving after cost_final_at.",
+                ),
+              zod.null(),
+            ]),
+            reason: zod
+              .union([
+                zod.enum(["billing_off", "pricing_unavailable"]),
+                zod.null(),
+              ])
+              .optional(),
+          })
+          .describe(
+            "List-rate run cost summary (running, provisional or final), limit state, and late-usage adjustment; null when not applicable.",
+          ),
+        zod.null(),
+      ])
+      .optional(),
   }),
   summary: zod.object({
     total: zod.number(),

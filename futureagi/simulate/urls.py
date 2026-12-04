@@ -168,6 +168,7 @@ from .views.run_asks import (
     RunAskStopView,
     RunAsksView,
 )
+from .views.run_policy import SimulationRunPolicyView
 from .views.run_results_v3 import (
     CallExecutionV3DetailView,
     CallExecutionV3WorkersView,
@@ -238,6 +239,11 @@ router.register(
 
 urlpatterns = [
     path("api/", include(router.urls)),
+    path(
+        "api/run-policy/",
+        SimulationRunPolicyView.as_view(),
+        name="simulation-run-policy",
+    ),
     path(
         "api/agent-fix-engine/<uuid:pk>/v1/chat/completions",
         AgentFixModelView.as_view(),

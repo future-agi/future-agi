@@ -40,6 +40,14 @@ class CallExecutionRerunSerializer(serializers.Serializer):
             "new attempt of the same run. Takes no call ids and no select_all."
         ),
     )
+    max_credits = serializers.IntegerField(
+        min_value=1,
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Raise this run's credit limit before resuming; allowed only with unfinished_only."
+        ),
+    )
 
     environment_values = serializers.DictField(
         child=serializers.CharField(
@@ -96,6 +104,12 @@ class CallExecutionRerunSerializer(serializers.Serializer):
                     "'unfinished_only' resumes inside the same run, which takes no environment_values"
                 )
             return data
+        if not data.get("unfinished_only") and data.get("max_credits") is not None:
+            raise serializers.ValidationError(
+                {
+                    "max_credits": "'max_credits' can only be provided with 'unfinished_only'"
+                }
+            )
         if not data.get("select_all") and not data.get("call_execution_ids"):
             raise serializers.ValidationError(
                 "Either 'select_all' must be True or 'call_execution_ids' must be provided"

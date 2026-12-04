@@ -191,6 +191,7 @@ from simulate.serializers.harness_job import (
     HARNESS_OPERATION_KEY,
     HarnessRunCreateResponseSerializer,
     HarnessRunCreateSerializer,
+    RunLimitRefusalSerializer,
 )
 from simulate.serializers.harness_run_report import (
     HarnessRunReportQuerySerializer,
@@ -2605,6 +2606,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 scenario_keys=query.get("scenario_keys"),
                 hidden=hidden,
                 split=query.get("split"),
+                trials=query.get("trials", 1),
             )
         )
 
@@ -2819,7 +2821,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     @validated_request(
         request_serializer=HarnessRunCreateSerializer,
         manual_parameters=[HARNESS_OPERATION_KEY],
-        responses={202: HarnessRunCreateResponseSerializer},
+        responses={
+            202: HarnessRunCreateResponseSerializer,
+            422: RunLimitRefusalSerializer,
+        },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"])

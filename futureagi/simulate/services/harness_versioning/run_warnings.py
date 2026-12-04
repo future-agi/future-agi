@@ -360,13 +360,21 @@ def preview_run(
     scenario_keys: list[str] | None = None,
     hidden: tuple[str, ...] = (),
     split: str | None = None,
+    trials: int = 1,
 ) -> dict[str, Any]:
     """The versions a run of ``picks`` would use, its warnings, whether its bundle
-    is cached (``None`` when the run is not assembled) and ``run_verdict`` for
-    ``scenario_keys``; without versioning only the verdict is filled. A ``split`` the
-    run could not take is refused as the run would refuse it; one it could take names
-    the scenarios it would run."""
-    from simulate.services.harness_tool_reach import run_verdict
+    is cached (``None`` when the run is not assembled), ``run_verdict`` for
+    ``scenario_keys``, and the history-based credit estimate; without versioning only
+    the verdict and estimate are filled. A ``split`` the run could not take is refused
+    as the run would refuse it; one it could take names the scenarios it would run."""
+    from simulate.selectors.run_cost import estimate_run
+    from simulate.services.harness_tool_reach import (
+        _version_documents,
+        _version_scenarios,
+        run_verdict,
+    )
+    from simulate.services.harness_versioning.diffs import scenario_key
+    from simulate.services.hosted_harness import _resolve_scenario_modality
 
     pins = resolve_run_pins(environment, picks=picks)
     locked_version = None
@@ -374,14 +382,38 @@ def preview_run(
         selection = select_split(environment, pins, split, scenario_keys)
         locked_version = selection.locked_version
         scenario_keys = selection.scenario_keys
+    verdict = run_verdict(environment, pins, scenario_keys=scenario_keys, hidden=hidden)
+    if scenario_keys is not None:
+        selected_count = len([key for key in scenario_keys if key not in hidden])
+    else:
+        doc_scenarios = _version_scenarios(
+            environment, _version_documents(environment, pins)
+        )
+        if doc_scenarios:
+            selected_count = len(
+                [
+                    key
+                    for one in doc_scenarios
+                    if (key := scenario_key(one)) and key not in hidden
+                ]
+            )
+        else:
+            selected_count = environment.scenario_registrations.exclude(
+                scenario_key__in=hidden
+            ).count()
+    voice = _resolve_scenario_modality(environment, {}) == "voice"
+    cost = estimate_run(
+        environment, calls=max(0, selected_count) * max(1, int(trials)), voice=voice
+    )
     return {
         "versions": _versions(pins, split, locked_version),
         "warnings": run_warnings(environment, pins),
         "bundle_cached": (
             pins.cached if pins is not None and _assembles(pins) else None
         ),
-        **run_verdict(environment, pins, scenario_keys=scenario_keys, hidden=hidden),
+        **verdict,
         **({"scenario_keys": scenario_keys} if split is not None else {}),
+        "cost": cost,
     }
 
 

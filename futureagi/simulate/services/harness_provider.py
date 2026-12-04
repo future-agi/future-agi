@@ -42,6 +42,7 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.selectors.agent_environments import in_scope, listed_environment_jobs
+from simulate.selectors.run_cost import run_cost_detail
 from simulate.selectors.runs import user_runs
 from simulate.services.canonical_json import canonical_digest
 from simulate.services.hosted_harness_conversation import serialize_conversation
@@ -875,6 +876,7 @@ def serialize_job(
         "receipts": receipts,
         "runtime": runtime,
         "consumption": harness_consumption(job, turn_totals=turn_totals),
+        "cost": run_cost_detail(job),
         "usage_limit": (job.payload.get("metadata") or {}).get("usage_limit"),
         "adjustments": list(
             (job.payload.get("metadata") or {}).get("adjustments") or []
@@ -3037,6 +3039,8 @@ class HostedHarnessProvider:
                 seed=request.validated_data.get("seed"),
                 picks=picks,
                 coding_agent_key_id=str(coder.id) if coder is not None else None,
+                max_credits=request.validated_data.get("max_credits"),
+                apply_policy=True,
             )
             retry_dispatch = False
             if (
@@ -3142,6 +3146,7 @@ class HostedHarnessProvider:
                 "total_calls": len(manifest),
                 "state": child.state,
                 "stage": child.current_stage,
+                "max_credits": child.max_credits,
                 # Readiness names the suite's cases, held-back ones included.
                 "selection": (
                     None
@@ -3490,6 +3495,20 @@ class HostedHarnessProvider:
             if environment_values
             else None
         )
+        from simulate.services.harness_usage import (
+            is_cloud_billing_active,
+            workspace_max_run_credits,
+        )
+
+        inherited_max_credits: int | None = None
+        if job.environment_id is not None and job.max_credits is not None:
+            if is_cloud_billing_active():
+                policy_max = workspace_max_run_credits(environment.workspace_id)
+                inherited_max_credits = (
+                    min(job.max_credits, policy_max)
+                    if policy_max is not None
+                    else job.max_credits
+                )
         child, _ = create_selected_harness_run(
             environment,
             scenario_keys=scenario_keys,
@@ -3502,6 +3521,8 @@ class HostedHarnessProvider:
                 if credentials_agent is not None
                 else None
             ),
+            max_credits=inherited_max_credits,
+            apply_policy=True,
         )
 
         if environment_values and credentials_agent is None:

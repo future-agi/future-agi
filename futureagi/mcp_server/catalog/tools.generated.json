@@ -12985,6 +12985,13 @@
               "test"
             ],
             "description": "The split of the locked version the run would run; absent previews the scenarios selected."
+          },
+          "trials": {
+            "type": "integer",
+            "default": 1,
+            "minimum": 1,
+            "maximum": 20,
+            "description": "Trials per selected scenario, used to compute the credit estimate."
           }
         },
         "additionalProperties": false,
@@ -13010,7 +13017,8 @@
             "environment_version_id",
             "suite_version_id",
             "scenario_keys",
-            "split"
+            "split",
+            "trials"
           ],
           "body": []
         }
@@ -13114,6 +13122,19 @@
               }
             ]
           },
+          "max_credits": {
+            "anyOf": [
+              {
+                "title": "Max credits",
+                "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "idempotency_key": {
             "type": "string",
             "minLength": 1,
@@ -13148,7 +13169,8 @@
             "seed",
             "agent_version_id",
             "environment_version_id",
-            "suite_version_id"
+            "suite_version_id",
+            "max_credits"
           ],
           "headers": {
             "idempotency_key": "Idempotency-Key"

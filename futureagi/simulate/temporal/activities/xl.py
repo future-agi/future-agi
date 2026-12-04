@@ -48,7 +48,7 @@ from simulate.utils.eval_summary import derive_kpi_output_type
 from simulate.utils.processing_outcomes import build_skipped_eval_output_payload
 from simulate.utils.stored_transcript_roles import call_actor_label
 from simulate.utils.test_execution_utils import (
-    accrue_check_run_eval_cost,
+    accrue_run_eval_cost,
     eval_source,
 )
 from simulate.utils.verdicts import has_stored_verdict
@@ -1097,11 +1097,7 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
             workspace=call_execution.test_execution.run_test.workspace,
             source=source,
             call_context=_call_context,
-            on_billed=(
-                partial(accrue_check_run_eval_cost, call_execution.test_execution_id)
-                if check_run
-                else None
-            ),
+            on_billed=partial(accrue_run_eval_cost, call_execution.test_execution_id),
         )
 
         if isinstance(eval_result, str):
@@ -1970,6 +1966,7 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
                             },
                         )
                     )
+                    accrue_run_eval_cost(test_execution.id, credits)
                 except Exception:
                     pass  # Metering failure must not break the action
 

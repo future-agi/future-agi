@@ -112,10 +112,10 @@ async def update_call_status(input: UpdateCallStatusInput) -> None:
                     f"(all calls are analyzing or complete)"
                 )
 
-    except CallExecution.DoesNotExist:
+    except CallExecution.DoesNotExist as err:
         activity.logger.error(f"Call not found: {input.call_id}")
         activity.logger.exception(f"Call not found: {input.call_id}")
-        raise Exception(f"Call not found: {input.call_id}")
+        raise Exception(f"Call not found: {input.call_id}") from err
 
     except Exception as e:
         activity.logger.error(f"Failed to update call status: {str(e)}")
@@ -184,9 +184,9 @@ async def persist_processing_skip_state(input: PersistProcessingSkipStateInput) 
             call.call_metadata = call_metadata
             await call.asave(update_fields=list(set(update_fields)))
 
-    except CallExecution.DoesNotExist:
+    except CallExecution.DoesNotExist as err:
         activity.logger.error(f"Call not found while setting outcomes: {input.call_id}")
-        raise Exception(f"Call not found: {input.call_id}")
+        raise Exception(f"Call not found: {input.call_id}") from err
     except Exception as e:
         activity.logger.error(f"Failed to set call processing outcomes: {str(e)}")
         activity.logger.exception(f"Failed to set call processing outcomes: {str(e)}")
@@ -217,16 +217,37 @@ async def check_call_balance(input: CheckBalanceInput) -> CheckBalanceOutput:
             check_usage = None
 
         # Check voice_call limit (covers both voice and text — both are sim calls)
-        result = await sync_to_async(check_usage)(input.org_id, "voice_call")
+        if check_usage is not None:
+            result = await sync_to_async(check_usage)(input.org_id, "voice_call")
 
-        if not result.allowed:
-            activity.logger.warning(
-                f"Call blocked for org {input.org_id}: {result.reason}"
+            if not result.allowed:
+                activity.logger.warning(
+                    f"Call blocked for org {input.org_id}: {result.reason}"
+                )
+                return CheckBalanceOutput(
+                    sufficient=False,
+                    error=result.reason or "Usage limit exceeded",
+                    error_code=getattr(result, "error_code", None),
+                )
+
+        if input.test_execution_id:
+            from simulate.services.harness_usage import check_native_run_usage
+
+            run_decision = await sync_to_async(check_native_run_usage)(
+                input.test_execution_id, call_id=input.call_id
             )
-            return CheckBalanceOutput(
-                sufficient=False,
-                error=result.reason or "Usage limit exceeded",
-            )
+            if not run_decision.get("allowed", True):
+                activity.logger.warning(
+                    "Call blocked by native run limit for test_execution=%s: %s",
+                    input.test_execution_id,
+                    run_decision.get("reason"),
+                )
+                return CheckBalanceOutput(
+                    sufficient=False,
+                    error=run_decision.get("reason")
+                    or "This run reached its credit limit.",
+                    error_code=run_decision.get("error_code"),
+                )
 
         return CheckBalanceOutput(sufficient=True)
 

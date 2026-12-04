@@ -319,7 +319,7 @@ from simulate.utils.processing_outcomes import (
     set_processing_skip_metadata,
 )
 from simulate.utils.test_execution_utils import (
-    accrue_check_run_eval_cost,
+    accrue_run_eval_cost,
     eval_source,
     generate_simulator_agent_prompt,
     is_fix_check_run,
@@ -704,7 +704,12 @@ class TestExecutor:
         logger.info("Test executor stopped")
 
     def execute_test(
-        self, run_test_id: str, user_id: str, scenario_ids, simulator_id=None
+        self,
+        run_test_id: str,
+        user_id: str,
+        scenario_ids,
+        simulator_id=None,
+        max_credits: int | None = None,
     ) -> dict[str, Any]:
         """
         Execute a test run with all its scenarios
@@ -754,6 +759,19 @@ class TestExecutor:
                 else:
                     simulator_agent = run_test.simulator_agent
 
+                from simulate.services.harness_usage import (
+                    NATIVE_RUN_BUDGET_KEY,
+                    is_cloud_billing_active,
+                )
+
+                exec_meta: dict[str, Any] = {
+                    GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
+                }
+                if max_credits is not None or is_cloud_billing_active():
+                    exec_meta[NATIVE_RUN_BUDGET_KEY] = {
+                        "max_credits": max_credits,
+                        "eval_cost_usd": "0.0000",
+                    }
                 test_execution_record = TestExecution.objects.create(
                     run_test=run_test,
                     status=TestExecution.ExecutionStatus.PENDING,
@@ -764,9 +782,7 @@ class TestExecutor:
                     simulator_agent=simulator_agent,
                     agent_definition=agent_definition,
                     agent_version=agent_version,
-                    execution_metadata={
-                        GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
-                    },
+                    execution_metadata=exec_meta,
                 )
             except Exception as e:
                 logger.error(f"Error creating TestExecution record: {str(e)}")
@@ -2637,6 +2653,18 @@ class TestExecutor:
             has_sufficient_balance, current_balance, estimated_cost, balance_error = (
                 self._check_call_balance(organization)
             )
+            if has_sufficient_balance:
+                from simulate.services.harness_usage import check_native_run_usage
+
+                run_decision = check_native_run_usage(
+                    call_execution.test_execution_id, call_id=call_execution.id
+                )
+                if not run_decision.get("allowed", True):
+                    has_sufficient_balance = False
+                    balance_error = (
+                        run_decision.get("reason")
+                        or "This run reached its credit limit."
+                    )
 
             if not has_sufficient_balance:
                 # Update call execution status to failed
@@ -4388,6 +4416,17 @@ class TestExecutor:
                         "simulate_run_cancel_settled",
                         test_execution_id=str(test_execution_id),
                     )
+                    try:
+                        from simulate.services.harness_usage import (
+                            finalize_run_cost_for_execution,
+                        )
+
+                        finalize_run_cost_for_execution(test_execution_id)
+                    except Exception:
+                        logger.exception(
+                            "simulate_run_cost_finalize_failed",
+                            test_execution_id=str(test_execution_id),
+                        )
                     return True
 
             if (
@@ -4414,6 +4453,17 @@ class TestExecutor:
                     logger.info(
                         f"Test execution {test_execution_id} marked as completed - all evaluations done"
                     )
+                    try:
+                        from simulate.services.harness_usage import (
+                            finalize_run_cost_for_execution,
+                        )
+
+                        finalize_run_cost_for_execution(test_execution_id)
+                    except Exception:
+                        logger.exception(
+                            "simulate_run_cost_finalize_failed",
+                            test_execution_id=str(test_execution_id),
+                        )
 
                     # After commit, so the summary reads the completed run.
                     def _after_completion():
@@ -5649,12 +5699,8 @@ class TestExecutor:
                 workspace=call_execution.test_execution.run_test.workspace,
                 source=source,
                 call_context=_call_context,
-                on_billed=(
-                    partial(
-                        accrue_check_run_eval_cost, call_execution.test_execution_id
-                    )
-                    if check_run
-                    else None
+                on_billed=partial(
+                    accrue_run_eval_cost, call_execution.test_execution_id
                 ),
             )
 
@@ -6304,6 +6350,29 @@ class TestExecutor:
                     logger.info(
                         f"Successfully evaluated {column_name} for call {call_execution.id}: {result_status}"
                     )
+                    try:
+                        from simulate.services.harness_usage import (
+                            is_cloud_billing_active,
+                        )
+
+                        if is_cloud_billing_active():
+                            from ee.usage.services.config import BillingConfig
+
+                            actual_cost = (
+                                getattr(agent.llm, "cost", {}).get("total_cost", 0)
+                                if hasattr(agent, "llm") and agent.llm
+                                else 0
+                            )
+                            tool_credits = BillingConfig.get().calculate_ai_credits(
+                                actual_cost
+                            )
+                            if tool_credits:
+                                accrue_run_eval_cost(test_execution.id, tool_credits)
+                    except Exception:
+                        logger.exception(
+                            "simulate_tool_eval_cost_accrual_failed",
+                            test_execution_id=str(test_execution.id),
+                        )
 
                 except Exception as e:
                     logger.error(

@@ -41,6 +41,7 @@ from simulate.selectors.call_detail import (
 from simulate.selectors.call_workers import call_workers, scenario_trial_routes
 from simulate.selectors.debug_failures import connected_call_count
 from simulate.selectors.held_back import coding_agent_key
+from simulate.selectors.run_cost import run_cost_summary
 from simulate.selectors.run_resume import ResumeState, resume_state
 from simulate.selectors.runs import user_executions
 from simulate.serializers.call_detail_v3 import (
@@ -60,6 +61,7 @@ from simulate.serializers.call_workers_v3 import (
 from simulate.serializers.harness_environment import HarnessCapabilityReportSerializer
 from simulate.serializers.harness_job import (
     HarnessRunReadinessSelectionSerializer,
+    RunCostSummarySerializer,
     RunStopSerializer,
 )
 from simulate.serializers.hosted_harness import HARNESS_FAILURE_DOMAINS
@@ -402,6 +404,14 @@ class RunExecutionSerializer(serializers.Serializer):
         help_text=(
             "Re-gradable eval edits or tool-call evaluation turned on since this "
             "run was graded; null when unchanged or not re-gradable."
+        ),
+    )
+    cost = RunCostSummarySerializer(
+        allow_null=True,
+        required=False,
+        help_text=(
+            "List-rate run cost summary (running, provisional or final), limit state, "
+            "and late-usage adjustment; null when not applicable."
         ),
     )
 
@@ -949,6 +959,7 @@ def _execution_payload(
         if job is not None
         else None,
         "regrade_available": None if coding_agent else regrade_available,
+        "cost": run_cost_summary(execution, job),
     }
 
 
