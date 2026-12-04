@@ -108,7 +108,6 @@ from model_hub.views.utils.utils import (
     sanitize_uuid_for_jinja,
     sanitize_uuids_in_template,
 )
-from tfc.constants.levels import Level
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
 from tfc.utils.error_codes import (
@@ -444,6 +443,8 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     def _org_key_refusal(self, request, instance):
         """Every workspace falls back to the organization-level key (no
         workspace), so only an organization admin may change or remove it."""
+        from tfc.constants.levels import Level
+
         if instance.workspace_id is not None:
             return None
         organization = (
