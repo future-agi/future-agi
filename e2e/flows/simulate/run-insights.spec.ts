@@ -13,15 +13,19 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 // Each run is seeded with ONE finished call, so the estimate's count is 1; what the flow does not show is
 // that unfinished calls are left out of the count (a backend test does).
 //
-// Deliberate failures, one run per check; each run must fail on that check and no earlier one:
-// 1. the save: the saved setup comes back with another lens than the one sent.
-// 2. the estimate: it counts one call more than the run holds.
-// 3. the rows: the Postgres read looks the setup up under another name (a one-sided change in the probe).
-// 4. the launch: it answers with the report's id where the setup's id is expected.
-// 5. the report: it is served with a status outside the four the view serves.
-// 6. the list: the run's list leaves the report out of the setup's latest run.
-// 7. separation: the report is found through another run's address.
-// 8. Observe: Observe's config route finds the run's setup (its lookup loses "not a run's").
+// Deliberate failures, at least one run per backend check (the annotation's checks 1 to 6); each run must fail on
+// that check and no earlier one:
+// 1. (check 1) the save: the saved setup comes back with another lens than the one sent.
+// 2. (check 2) the estimate: it counts one call more than the run holds.
+// 3. (check 3) the rows: the Postgres read looks the setup up under another name. This one changes the probe, not
+//    the product: a product change that moves these rows is seen first by check 1 or the launch, which read them.
+// 4. (check 4) the launch: it answers with the report's id where the setup's id is expected.
+// 5. (check 4) the report: it is served with a status outside the four the view serves.
+// 6. (check 5) the list: the run's list leaves the report out of the setup's latest run.
+// 7. (check 6) separation: the report is found through another run's address.
+// 8. (check 6) Observe: Observe's config route finds the run's setup (its lookup loses "not a run's").
+// 9. (check 4) the start: the report's workflow is not started (tracer/views/insights.py _start raises before
+//    start_insight_run): the report ends failed with an empty workflow_id.
 
 // Routes, pinned from simulate/urls.py (the insights routes, tracer/views/run_insights.py), under /simulate/.
 const insights = (run: string) => `/simulate/v3/test-executions/${run}/insights/`;
@@ -61,7 +65,7 @@ test(
       id: 'SIM-E2E-063',
       area: 'simulate',
       userGoal:
-        'A person with a finished run saves an Insights report setup over its calls, sees how many calls it would read, starts it, and finds the report kept under that run: listed on the run, found through its own address and no other run\'s, and never shown in Observe. The report\'s contents are not claimed: a report cannot finish on the E2E stack.',
+        'API-level: no screen offers a run\'s Insights report yet, so the flow drives its routes and does not claim what a screen shows. A person with a finished run saves an Insights report setup over its calls, sees how many calls it would read, starts it, and finds the report kept under that run: listed on the run, found through its own address and no other run\'s, and never shown in Observe. The report\'s contents are not claimed: a report cannot finish on the E2E stack.',
       steps: [
         'seed two finished runs, each with one finished call (lib/simulate-seed.ts, seedHarnessEnvironment with a trial)',
         'save a report setup on the first run (configs/ POST)',
@@ -74,7 +78,7 @@ test(
         'the setup is saved with 200: unit calls, the minted name, the lens and question sent; the run\'s list holds it and nothing else',
         'the estimate answers 200: calls 1 (the one finished call seeded), max_calls 500',
         'Postgres: the minted config name has one row of unit calls whose test_execution_id is the first run\'s and the actor\'s organisation; the report row is of unit calls, of that config and of the first run',
-        'the launch answers 200 with a run_id and the saved config\'s id; the report is served on the first run with unit calls and its config; its status is one the view serves and leaves pending within the async-job budget',
+        'the launch answers 200 with a run_id and the saved config\'s id; the report is served on the first run with unit calls and its config; its status is one the view serves and leaves pending within the async-job budget, and its row holds the started workflow\'s id',
         'the run\'s list shows the report as the setup\'s latest run',
         'separation: the second run\'s address finds neither the report nor the setup (404) and its list is empty; Observe\'s list does not find the first run\'s hidden project (404: Observe\'s project lookup leaves simulation projects out) and Observe finds neither the report nor the setup (404)',
       ],
@@ -163,6 +167,12 @@ test(
     }, POLL.ASYNC_JOB).toBe('started');
     await testInfo.attach('report', { contentType: 'application/json', body: JSON.stringify(report) });
     expect(report).toMatchObject({ id: reportId, config_id: configId, unit: 'calls', project_id: hiddenProjectId });
+    // Leaving pending is not enough: a report whose workflow never started is marked failed at once, with no
+    // workflow id (tracer/views/insights.py _start). This one was started (InsightRun.workflow_id).
+    const started = await probe.pg<{ workflow_id: string }>(
+      'SELECT workflow_id FROM tracer_insight_run WHERE id = $1', [reportId]);
+    expect(started).toHaveLength(1);
+    expect(started[0].workflow_id).not.toBe('');
 
     // Check 5: the run's list shows the report as the setup's latest run.
     const listed = await send<Envelope<ConfigList>>('get', configsRoute(runId));
