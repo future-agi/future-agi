@@ -808,6 +808,9 @@ describe("EnvironmentWorkspace route shell", () => {
       if (url.endsWith("/versions/")) {
         return { data: { agent: [], environment: [], suite: [] } };
       }
+      if (url.endsWith("/named-suites/")) {
+        return { data: { suites: [] } };
+      }
       if (url.endsWith("/run-plan/")) {
         return {
           data: {
@@ -828,7 +831,7 @@ describe("EnvironmentWorkspace route shell", () => {
     await user.click(first);
     await user.click(second);
     const runSelection = () =>
-      screen.getByText("Run simulation (2)", { selector: "button" });
+      screen.getByText("Run selected", { selector: "button" });
     await user.click(runSelection());
 
     const plan = () =>
