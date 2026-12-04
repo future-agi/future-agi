@@ -25,7 +25,7 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { CustomTabs } from "src/components/tabs/tabs";
+import { CustomTabs, SegmentedTabs } from "src/components/tabs/tabs";
 import { paths } from "src/routes/paths";
 import { protoRunId } from "../_mock/executionAdapter";
 import { runListCount } from "../_mock/runList";
@@ -216,7 +216,7 @@ import NeedsRepairStrip from "../environments/NeedsRepairStrip";
 import { DESIGN_PARK_MS } from "../_mock/builder";
 import { getBuilderMode } from "../_mock/builderModeBus";
 import { envLabelOf } from "../_mock/envVersionKinds";
-import { isConnectOnly, rulesOf } from "../_mock/envModel";
+import { rulesOf } from "../_mock/envModel";
 import {
   currentEnvSnapshot,
   snapshotNameOf,
@@ -310,31 +310,32 @@ const TABS = [
 ];
 
 /*
-  Each tab opens straight on its content — a heading that repeated the tab
-  name was spent height. What that heading used to say is the tab's hover
-  hint instead. Overview has none: its description is content.
+  The rail groups sibling views so it stays short as features land. Setup
+  holds what defines the environment; Runs holds everything that ran against
+  it (simulations, epochs, RL training). A group with more than one view shows
+  them as a second row. Settings is a gear at the end of the rail, and History
+  opens from the version pill ("See full history"). Every view keeps its own
+  step in the URL, so old links still land on the same page.
 */
-const tabHintOf = (id, env) =>
-  ({
-    world: isConnectOnly(env)
-      ? "What a run of this environment stands on. The environment version is the contract alone."
-      : "What your agent talks to during a run: the data and the tools that answer its calls.",
-    contract:
-      "The agent's rules and purpose, and how a conversation runs and is scored. Editing makes a new environment version; affected scenarios are marked Re-check.",
-    scenarios:
-      "Each scenario is one task for your agent, with its own caller. Every agent version runs the same suite.",
-    evals:
-      "Sub-goals decide pass or fail. Mark an evaluation required to let it fail a conversation; the rest score it.",
-    runs: "Every simulation of this environment and how it scored. Select two or more runs to compare them scenario by scenario.",
-    improvements:
-      "Every epoch this environment scored, wherever it started: a run, an Error Feed issue or a goal.",
-    rl: "Train your own model or agent on this environment. We run the world and grade each attempt.",
-    actors:
-      "The other people in a conversation, such as a manager or colleague, each with their own goal.",
-    history:
-      "Every environment and agent version, newest first. Roll back makes a new version from an older one.",
-    settings: "How this environment is built and how runs behave inside it.",
-  })[id] || "";
+const TAB_GROUPS = [
+  { id: "overview", label: "Overview", children: ["overview"] },
+  { id: "setup", label: "Setup", children: ["world", "contract", "actors"] },
+  {
+    id: "scenarios",
+    label: "Scenarios",
+    children: ["scenarios"],
+    badge: "scenarios",
+  },
+  { id: "evals", label: "Evaluations", children: ["evals"], badge: "evals" },
+  {
+    id: "runs",
+    label: "Runs",
+    children: ["runs", "improvements", "rl"],
+    badge: "runs",
+  },
+];
+/* Inside a group, a view can read differently than it did as a tab. */
+const SUB_TAB_LABEL = { runs: "Simulations" };
 
 const PANEL_IDS = TABS.map((t) => t.id);
 /* Tabs that need a built environment — hidden until the first build finishes. */
@@ -1548,6 +1549,16 @@ export default function EnvironmentWorkspace() {
   const activeTab = visibleTabs.some((t) => t.id === panel)
     ? panel
     : "overview";
+  /* The rail shows groups; a group appears while any of its views can. */
+  const visibleGroups = TAB_GROUPS.map((g) => ({
+    ...g,
+    kids: g.children
+      .map((id) => visibleTabs.find((t) => t.id === id))
+      .filter(Boolean),
+  })).filter((g) => g.kids.length);
+  /* History and Settings sit outside the rail, so none is lit for them. */
+  const activeGroup =
+    visibleGroups.find((g) => g.kids.some((t) => t.id === activeTab)) || null;
 
   const counts = {
     /* Scenarios in the set — the same count Overview and the version bar show. */
@@ -4848,57 +4859,88 @@ export default function EnvironmentWorkspace() {
                 borderColor: "divider",
               }}
             >
-              <Box sx={{ px: 2.5 }}>
+              <Stack direction="row" alignItems="center" sx={{ px: 2.5 }}>
                 <CustomTabs
-                  value={activeTab}
+                  value={activeGroup?.id ?? false}
                   onChange={(_, v) => {
                     /* Picking a tab stops the page following a first build. */
                     followBuild.current = false;
-                    go(v);
+                    /* A group opens on its first view. */
+                    const g = visibleGroups.find((one) => one.id === v);
+                    if (g) go(g.kids[0].id);
                   }}
                   variant="scrollable"
                   scrollButtons={false}
                   /* The full-width border above draws the rail. */
-                  sx={{ boxShadow: "none" }}
+                  sx={{ boxShadow: "none", flex: 1, minWidth: 0 }}
                 >
-                  {/* The Tooltip forwards the props Tabs clones onto its child
-                  (value, selected, onChange…) to the Tab inside it. */}
-                  {visibleTabs.map((t) => (
-                    <Tooltip
-                      classes={{ tooltip: "ds-hovercard" }}
-                      key={t.id}
-                      value={t.id}
-                      arrow
-                      placement="bottom"
-                      enterDelay={400}
-                      enterNextDelay={200}
-                      title={
-                        tabHintOf(t.id, worldEnv) ||
-                        gapsByStep[t.id]?.length ? (
-                          <TabHint
-                            hint={tabHintOf(t.id, worldEnv)}
-                            gaps={gapsByStep[t.id]}
-                          />
-                        ) : (
-                          ""
-                        )
+                  {/* No hover hints on the rail: they fired on every pass of
+                  the cursor. A red count's list opens from the count itself. */}
+                  {visibleGroups.map((g) => (
+                    <Tab
+                      key={g.id}
+                      value={g.id}
+                      label={
+                        <TabLabel
+                          tab={g}
+                          counts={counts}
+                          gaps={g.kids.flatMap((t) => gapsByStep[t.id] || [])}
+                          changed={g.kids.some((t) => changedTabs.has(t.id))}
+                        />
                       }
-                      slotProps={{ tooltip: { sx: { maxWidth: 320 } } }}
-                    >
-                      <Tab
-                        label={
-                          <TabLabel
-                            tab={t}
-                            counts={counts}
-                            gaps={gapsByStep[t.id]}
-                            changed={changedTabs.has(t.id)}
-                          />
-                        }
-                      />
-                    </Tooltip>
+                    />
                   ))}
                 </CustomTabs>
-              </Box>
+                <IconButton
+                  size="small"
+                  aria-label="Settings"
+                  aria-current={panel === "settings" ? "page" : undefined}
+                  onClick={() => {
+                    followBuild.current = false;
+                    go("settings");
+                  }}
+                  sx={{
+                    flexShrink: 0,
+                    ml: 1,
+                    color:
+                      panel === "settings" ? "text.primary" : "text.secondary",
+                    bgcolor:
+                      panel === "settings" ? "action.selected" : "transparent",
+                  }}
+                >
+                  <Iconify icon="solar:settings-linear" width={16} />
+                </IconButton>
+              </Stack>
+            </Box>
+          )}
+
+          {/* The group's views, when it has more than one. */}
+          {!designPage && activeGroup && activeGroup.kids.length > 1 && (
+            <Box sx={{ flexShrink: 0, px: 2.5, pt: 1.5 }}>
+              <SegmentedTabs
+                value={activeTab}
+                onChange={(_, v) => {
+                  followBuild.current = false;
+                  go(v);
+                }}
+                aria-label={`${activeGroup.label} views`}
+              >
+                {activeGroup.kids.map((t) => (
+                  <Tab
+                    key={t.id}
+                    value={t.id}
+                    label={
+                      <TabLabel
+                        small
+                        tab={{ ...t, label: SUB_TAB_LABEL[t.id] || t.label }}
+                        counts={counts}
+                        gaps={gapsByStep[t.id]}
+                        changed={changedTabs.has(t.id)}
+                      />
+                    }
+                  />
+                ))}
+              </SegmentedTabs>
             </Box>
           )}
 
@@ -5103,11 +5145,18 @@ export default function EnvironmentWorkspace() {
 
 /* ── one horizontal tab's label — name + optional count + gap badge ─────── */
 
-function TabLabel({ tab, counts, gaps, changed = false }) {
+function TabLabel({ tab, counts, gaps, changed = false, small = false }) {
   const count = tab.badge ? counts[tab.id] : null;
   return (
     <Stack direction="row" alignItems="center" spacing={0.75}>
-      <Typography component="span" sx={{ typography: "s2", color: "inherit" }}>
+      <Typography
+        component="span"
+        sx={{
+          typography: small ? "s3" : "s2",
+          ...(small && { fontWeight: "inherit" }),
+          color: "inherit",
+        }}
+      >
         {tab.label}
       </Typography>
       {/* Part of a new version is building here, or new and not yet seen —
@@ -5136,41 +5185,50 @@ function TabLabel({ tab, counts, gaps, changed = false }) {
           {count}
         </Typography>
       )}
-      {/* What needs input is listed in the tab's hover hint. */}
+      {/* What needs input opens from the count itself, never from the tab,
+          so moving the cursor across the rail shows nothing. */}
       {gaps?.length > 0 && (
-        <Box
-          sx={{
-            display: "grid",
-            placeItems: "center",
-            flexShrink: 0,
-            minWidth: 16,
-            height: 16,
-            px: "5px",
-            borderRadius: "8px",
-            bgcolor: "status.danger.bg",
-            color: "status.danger.fg",
-            typography: "s3",
-            fontWeight: 600,
-            lineHeight: 1,
-            fontVariantNumeric: "tabular-nums",
-            fontSize: 12,
-          }}
+        <Tooltip
+          classes={{ tooltip: "ds-hovercard" }}
+          arrow
+          placement="bottom"
+          title={<TabHint gaps={gaps} />}
+          slotProps={{ tooltip: { sx: { maxWidth: 320 } } }}
         >
-          {gaps.length}
-        </Box>
+          <Box
+            sx={{
+              display: "grid",
+              placeItems: "center",
+              flexShrink: 0,
+              minWidth: 16,
+              height: 16,
+              px: "5px",
+              borderRadius: "8px",
+              bgcolor: "status.danger.bg",
+              color: "status.danger.fg",
+              typography: "s3",
+              fontWeight: 600,
+              lineHeight: 1,
+              fontVariantNumeric: "tabular-nums",
+              fontSize: 12,
+            }}
+          >
+            {gaps.length}
+          </Box>
+        </Tooltip>
       )}
     </Stack>
   );
 }
 TabLabel.propTypes = {
   changed: PropTypes.bool,
+  small: PropTypes.bool,
   tab: PropTypes.object,
   counts: PropTypes.object,
   gaps: PropTypes.array,
 };
 
-/* A tab's hover hint — what the page is for, and what still needs input
-   on it before a run. Empty (no tooltip) when there's neither. */
+/* What still needs input on a tab before a run — shown from its red count. */
 function TabHint({ hint, gaps }) {
   if (!hint && !gaps?.length) return null;
   return (
