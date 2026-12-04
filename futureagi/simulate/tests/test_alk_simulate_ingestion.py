@@ -2219,6 +2219,235 @@ class TestTextModeIngestion:
         assert (call.conversation_metrics_data or {}).get("turn_count") == 1
 
 
+# ---------------------------------------------------------------------------
+# Run routes resolve the run inside the caller's workspace
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def pending_text_call(text_run_test):
+    """One unclaimed PENDING chat call on a run in the default workspace."""
+    from simulate.services.alk_simulate_ingestion import (
+        create_alk_sim_test_execution,
+        precreate_alk_sim_call_executions,
+    )
+
+    test_execution = create_alk_sim_test_execution(text_run_test)
+    (call_id,) = precreate_alk_sim_call_executions(test_execution)
+    return CallExecution.objects.get(id=call_id)
+
+
+@pytest.fixture
+def member_elsewhere(organization, workspace):
+    """A viewer in the run's workspace who is a member of a second workspace."""
+    from accounts.models import Workspace
+    from accounts.models.workspace import WorkspaceMembership
+    from accounts.tests.test_rbac_regressions import _make_workspace_user
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    user = _make_workspace_user(
+        organization,
+        workspace,
+        org_role=OrganizationRoles.MEMBER_VIEW_ONLY,
+        org_level=Level.VIEWER,
+        ws_role=OrganizationRoles.WORKSPACE_VIEWER,
+        ws_level=Level.WORKSPACE_VIEWER,
+        prefix="alk-two-workspaces",
+    )
+    elsewhere = Workspace.no_workspace_objects.create(
+        name="elsewhere", organization=organization, created_by=user
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=user,
+        workspace=elsewhere,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        is_active=True,
+    )
+    return user, elsewhere
+
+
+def _call_state(call):
+    call.refresh_from_db()
+    return call.status, call.call_metadata, call.eval_outputs
+
+
+def _assert_run_routes_not_found(client, call):
+    """Every run route answers 404 and leaves the call as it was."""
+    from unittest.mock import MagicMock
+
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    before = _call_state(call)
+    siblings = CallExecution.objects.filter(test_execution_id=call.test_execution_id)
+    calls_before = siblings.count()
+    call_base = f"{ALK_BASE}/call-executions/{call.id}"
+    storage = MagicMock()
+    with (
+        patch(
+            "simulate.services.alk_simulate_ingestion.get_storage_client",
+            return_value=storage,
+        ),
+        patch(
+            "simulate.services.alk_simulate_ingestion.get_object_url",
+            return_value="https://storage.example.com/recording.wav",
+        ),
+    ):
+        responses = {
+            "result": client.patch(
+                f"{call_base}/result/",
+                {"status": "completed", "transcript": _transcript_payload()},
+                format="json",
+            ),
+            "batch": client.post(
+                f"{ALK_BASE}/test-executions/{call.test_execution_id}/batch/",
+                {},
+                format="json",
+            ),
+            "status": client.patch(
+                f"{call_base}/status/", {"status": "ongoing"}, format="json"
+            ),
+            "recording": client.post(
+                f"{call_base}/recording/",
+                {"file": SimpleUploadedFile("call.wav", b"RIFFaudio")},
+                format="multipart",
+            ),
+        }
+
+    for route, response in responses.items():
+        assert response.status_code == 404, (route, response.content)
+    assert _call_state(call) == before
+    assert call.status == CallExecution.CallStatus.PENDING
+    assert siblings.count() == calls_before
+    storage.put_object.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestRunRoutesWorkspaceScope:
+    def test_member_of_another_workspace_gets_404(
+        self, organization, member_elsewhere, pending_text_call
+    ):
+        from accounts.tests.test_rbac_regressions import _jwt_client
+
+        user, elsewhere = member_elsewhere
+        client = _jwt_client(user, organization, elsewhere)
+
+        _assert_run_routes_not_found(client, pending_text_call)
+
+    def test_user_key_for_another_workspace_gets_404(
+        self, organization, member_elsewhere, pending_text_call
+    ):
+        from rest_framework.test import APIClient
+
+        from accounts.models import OrgApiKey
+        from tfc.middleware.workspace_context import clear_workspace_context
+
+        user, elsewhere = member_elsewhere
+        key = OrgApiKey.no_workspace_objects.create(
+            name="elsewhere-key",
+            organization=organization,
+            workspace=elsewhere,
+            user=user,
+            type="user",
+        )
+        client = APIClient()
+        client.defaults.update(
+            HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key
+        )
+        # A request starts with no workspace in context; the test's default one
+        # would hide a key bound to another workspace from the key lookup.
+        clear_workspace_context()
+
+        _assert_run_routes_not_found(client, pending_text_call)
+
+    def test_member_of_the_run_workspace_still_reaches_the_call(
+        self, organization, workspace, pending_text_call
+    ):
+        from accounts.tests.test_rbac_regressions import _member_client
+
+        client = _member_client(organization, workspace)
+
+        response = client.patch(
+            f"{ALK_BASE}/call-executions/{pending_text_call.id}/status/",
+            {"status": "ongoing"},
+            format="json",
+        )
+
+        assert response.status_code == 200, response.content
+        assert response.json()["result"]["updated"] is True
+        pending_text_call.refresh_from_db()
+        assert pending_text_call.status == CallExecution.CallStatus.ONGOING
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestHostedTextRunChatTimeout:
+    def test_chat_timeout_sweep_leaves_hosted_trials_to_their_runner(
+        self, auth_client, text_run_test, scenario
+    ):
+        """A hosted text Run's pre-created trials are not the native chat
+        timeout's to fail, however long the Run lasts: a waiting or running
+        trial stays open, so one result cannot close the Run early."""
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from simulate.services.alk_simulate_ingestion import (
+            create_alk_sim_test_execution,
+            mark_alk_sim_call_ongoing,
+            precreate_alk_sim_call_executions,
+        )
+        from simulate.services.scoring_status import TRANSPORT_RUN_STATUSES
+        from simulate.tasks.chat_sim import monitor_chat_timeout_call_executions
+
+        execution = create_alk_sim_test_execution(text_run_test)
+        assert execution.picked_up_by_executor is True
+        execution.execution_metadata = {
+            "harness_executions": [
+                {
+                    "scenario_id": str(scenario.id),
+                    "execution_key": f"trial-{index}",
+                    "scenario_key": "late-refund",
+                    "trial_index": index,
+                }
+                for index in range(3)
+            ]
+        }
+        execution.save(update_fields=["execution_metadata"])
+        call_ids = precreate_alk_sim_call_executions(execution)
+        calls = CallExecution.objects.filter(id__in=call_ids)
+        assert len(call_ids) == 3
+        assert {call.simulation_call_type for call in calls} == {"text"}
+        old = timezone.now() - timedelta(minutes=31)
+        calls.update(created_at=old, updated_at=old)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        assert sorted(call.status for call in calls.all()) == ["pending"] * 3
+
+        # A trial that has started is still the runner's, not the sweep's.
+        assert mark_alk_sim_call_ongoing(CallExecution.objects.get(id=call_ids[1]))
+        monitor_chat_timeout_call_executions._original_func()
+        assert (
+            CallExecution.objects.get(id=call_ids[1]).status
+            == CallExecution.CallStatus.ONGOING
+        )
+
+        resp = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+            {"status": "completed", "transcript": _transcript_payload()},
+            format="json",
+        )
+        assert resp.status_code == 200, resp.content
+
+        execution.refresh_from_db()
+        assert execution.status in TRANSPORT_RUN_STATUSES
+
+
 @pytest.mark.integration
 @pytest.mark.django_db
 class TestBuildRunnerJob:
@@ -6309,6 +6538,28 @@ class TestAlkVoiceCsatScoring:
         assert execution.status == SimTestExecution.ExecutionStatus.COMPLETED
         events = [line["event"] for line in logs]
         assert events.count("alk_csat_skipped_no_evidence") == 1
+
+    def test_csat_skips_a_call_that_is_not_completed(self, auth_client, run_test):
+        from simulate.services.scoring_status import REASON_CSAT_NOT_CONNECTED
+        from simulate.tasks import alk_sim
+
+        call = self._completed_voice_call(auth_client, run_test)
+        call.status = CallExecution.CallStatus.FAILED
+        call.save(update_fields=["status"])
+        assert call.recording_url
+
+        with (
+            patch("simulate.tasks.alk_sim.close_old_connections"),
+            patch.object(alk_sim, "_run_agent_csat", return_value=5.0) as scorer,
+        ):
+            alk_sim.calculate_alk_voice_csat_score._original_func(str(call.id))
+
+        scorer.assert_not_called()
+        call.refresh_from_db()
+        assert call.call_metadata["csat_status"] == "skipped"
+        assert call.call_metadata["csat_error"] == REASON_CSAT_NOT_CONNECTED
+        assert "csat_score" not in (call.conversation_metrics_data or {})
+        assert call.overall_score is None
 
     def test_text_call_falls_back_to_call_transcript(self, auth_client, run_test):
         from simulate.tasks import alk_sim

@@ -31,6 +31,7 @@ from simulate.utils.processing_outcomes import (
     build_skipped_eval_output_payload,
     set_processing_skip_metadata,
 )
+from simulate.utils.verdicts import store_eval_row
 
 
 @activity.defn(name="update_call_status")
@@ -166,11 +167,14 @@ async def persist_processing_skip_state(input: PersistProcessingSkipStateInput) 
             ).values("id", "name")
 
             async for eval_config in eval_configs:
-                eval_outputs[str(eval_config["id"])] = (
+                # A skipped row never replaces a harness result.
+                store_eval_row(
+                    eval_outputs,
+                    str(eval_config["id"]),
                     build_skipped_eval_output_payload(
                         eval_name=eval_config["name"],
                         reason=skip_reason,
-                    )
+                    ),
                 )
 
             call.eval_outputs = eval_outputs

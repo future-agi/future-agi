@@ -4,6 +4,7 @@ limits, and the summary, rows and export endpoints aggregating in SQL."""
 import csv
 import hashlib
 import io
+import json
 import sys
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -2989,12 +2990,238 @@ def test_rows_read_messages_and_labels_without_the_ee_tree():
         ),
         ('{"input": {"messages": []}}', '{"input": {"messages": []}}'),
         ({"query": "a dict"}, "a dict"),
+        # A user message with no content reads its parts, never "null".
+        (
+            '[{"role": "user", "parts": [{"type": "text", "content": "x"}]}]',
+            "x",
+        ),
+        ('[{"role": "user", "parts": [{"type": "tool_call", "name": "f"}]}]', ""),
+        ('[{"role": "user", "content": null}]', ""),
+        # So does one user message object that is the whole input: its content,
+        # or its parts' text, never its JSON or "null".
+        ('{"role": "user", "content": "where is it?"}', "where is it?"),
+        ('{"role": "user", "parts": [{"type": "text", "content": "x"}]}', "x"),
+        ('{"role": "user", "parts": [{"text": "x"}]}', "x"),
+        ('{"role": "user", "content": null}', ""),
+        ('{"role": "user"}', ""),
+        (
+            '{"role": "user", "content": [{"type": "text", "text": "x"}]}',
+            '[{"type": "text", "text": "x"}]',
+        ),
     ):
         assert rows_service.message_text(value) == text, value
     # Cut-off JSON comes back as the very string it was, which is how the
     # excerpt knows to look for a user message the parser couldn't reach.
     cut = '[{"role": "user", "content": "cut'
     assert rows_service.message_text(cut) is cut
+    # So does JSON nested too deep to parse, rather than raising.
+    deep = "[" * 5000 + "]" * 5000
+    assert rows_service.message_text(deep) is deep
+
+
+@pytest.mark.parametrize(
+    ("value", "reply"),
+    [
+        (None, ""),
+        ("plain text", "plain text"),
+        ('{"content": "plain reply"}', "plain reply"),
+        ('{"input": "Q", "output": {"answer": "A"}}', "A"),
+        ('{"input": "Q", "output": [{"role": "assistant", "content": "A"}]}', "A"),
+        ('{"input": "Q", "output": {"role": "user", "content": "Q"}}', ""),
+        ('{"input": "Q", "foo": 1}', '{"foo": 1}'),
+        ('{"query": "Q", "result": {"score": 1}}', '{"score": 1}'),
+        ('{"role": "assistant", "content": "A"}', "A"),
+        ('{"role": "user", "content": "Q"}', ""),
+        ('{"role": "user", "parts": [{"text": "Q"}]}', ""),
+        ('{"type": "ai", "content": "A"}', "A"),
+        ('{"type": "human", "content": "Q"}', ""),
+        (
+            '{"lc": 1, "type": "constructor", "id": ["langchain", "schema",'
+            ' "messages", "AIMessage"], "kwargs": {"content": "A"}}',
+            "A",
+        ),
+        (
+            '{"lc": 1, "type": "constructor", "id": ["langchain", "schema",'
+            ' "messages", "HumanMessage"], "kwargs": {"content": "Q"}}',
+            "",
+        ),
+        (
+            '{"lc": 1, "type": "constructor", "id": ["langchain", "schema",'
+            ' "document", "Document"], "kwargs": {"page_content": "doc",'
+            ' "type": "Document"}}',
+            None,
+        ),
+        ('{"messages": ["doc"], "role": "user"}', None),
+        ('{"input": "Q", "output": [{"input": "Q", "output": "A"}]}', "A"),
+        ('[{"input": "Q", "output": "A"}]', "A"),
+        ('[{"input": "Q", "output": "A"}, {"input": "Q", "score": 1}]', "A"),
+        ('[{"input": "Q", "output": {"role": "user", "content": "Q"}}]', ""),
+        (
+            '{"input": "Q", "result": {"score": 1, "request": {"query": "Q"}}}',
+            '{"score": 1, "request": {}}',
+        ),
+        ('[{"input": "Q", "score": 1}]', '[{"score": 1}]'),
+        ('{"input": "Q", "result": {"note": "café"}}', '{"note": "café"}'),
+        (
+            '{"text": {"format": {"type": "text"}},'
+            ' "output": [{"role": "assistant", "content": "Hi"}]}',
+            "Hi",
+        ),
+        ('{"content": "", "output": {"answer": "A"}}', "A"),
+        ('{"role": "assistant", "text": "A"}', "A"),
+        ('{"role": "assistant", "output": "A"}', "A"),
+        ('{"role": "assistant", "content": "", "text": "A"}', "A"),
+        ('{"role": "assistant", "content": null}', ""),
+        ('{"role": "user", "text": "Q"}', ""),
+        ('{"input": "Q"}', ""),
+        ('{"input": "Q", "output": null}', ""),
+        ('{"input": "Q", "output": {"query": "Q"}, "score": null}', ""),
+        ('{"role": "Assistant", "content": "A"}', "A"),
+        ('{"role": "ASSISTANT", "content": "A"}', "A"),
+        ('{"role": "Researcher", "output": "A"}', "A"),
+        ('{"role": "CHATBOT", "message": "Hi"}', "Hi"),
+        ('{"id": 7, "name": "Ada", "role": "admin"}', None),
+        ('{"id": 7, "name": "Ada", "role": "User"}', None),
+        ('{"name": "Ann", "role": "Agent", "team": "Support"}', None),
+        ('{"result": {"id": 7, "name": "Ada", "role": "admin"}}', None),
+        (
+            '{"input": "Q", "output": {"name": "Ada", "role": "admin"}}',
+            '{"name": "Ada", "role": "admin"}',
+        ),
+        ('{"role": "system", "content": "S"}', ""),
+        ('{"role": "tool", "content": "T"}', ""),
+        (
+            '{"text": {"format": {"type": "text"}},'
+            ' "output": [{"type": "function_call", "name": "f", "arguments": "{}"}]}',
+            None,
+        ),
+        ('{"text": {"format": {"type": "text"}}, "output": []}', None),
+        ('{"result": {"rows": [1]}, "explanation": "Top customers"}', None),
+        (
+            '{"input": "Q", "result": {"score": 1}, "error": "timeout"}',
+            '{"result": {"score": 1}, "error": "timeout"}',
+        ),
+        (
+            '{"query": "Q", "output": [{"type": "function_call", "name": "f"}],'
+            ' "text": {"format": {"type": "text"}}}',
+            '{"output": [{"type": "function_call", "name": "f"}],'
+            ' "text": {"format": {"type": "text"}}}',
+        ),
+    ],
+    ids=[
+        "none",
+        "plain-text",
+        "content-key",
+        "nested-agent-field",
+        "nested-chat",
+        "nested-user-message",
+        "question-dropped-from-raw",
+        "query-dropped-nested-raw",
+        "single-agent-message",
+        "single-user-message",
+        "single-user-message-parts",
+        "single-langchain-ai",
+        "single-langchain-human",
+        "single-constructor-ai",
+        "single-constructor-human",
+        "non-message-constructor",
+        "messages-key-is-not-a-single-message",
+        "nested-array-item-reply",
+        "top-level-array-item-reply",
+        "array-last-item-that-reads",
+        "array-item-user-message",
+        "query-dropped-at-every-depth",
+        "array-raw-question-dropped",
+        "raw-keeps-non-ascii",
+        "responses-api-shape",
+        "empty-content-then-nested-field",
+        "agent-message-text-field",
+        "agent-message-output-field",
+        "agent-message-empty-content-then-text",
+        "agent-message-null-content",
+        "user-message-text-field",
+        "question-only",
+        "question-and-null-output",
+        "question-and-nulls-only",
+        "capitalised-agent-role",
+        "upper-case-agent-role",
+        "unknown-role-agent-field",
+        "unknown-role-message-field",
+        "unknown-role-raw",
+        "record-with-capitalised-user-role-raw",
+        "record-with-capitalised-agent-role-raw",
+        "unknown-role-nested-raw",
+        "unknown-role-nested-beside-question",
+        "single-system-message",
+        "single-tool-message",
+        "responses-no-assistant-item-raw",
+        "responses-empty-output-raw",
+        "agent-field-and-sibling-raw",
+        "question-dropped-siblings-kept",
+        "responses-no-assistant-item-question-dropped",
+    ],
+)
+def test_agent_text_never_reads_the_users_side(value, reply):
+    """The agent's side of an output: nothing for no output, a nested agent
+    field read as the output is, and one message object read by its role,
+    matched exactly; an object whose role is not a message role (including a
+    record's capitalised ``User`` or ``Agent``) reads as any other object.
+    The user's ``input`` or ``query`` is never the reply,
+    and the JSON left without them keeps every sibling field unless one agent
+    field is all that holds a value. None: the raw text."""
+    found = rows_service.agent_text(value)
+
+    assert found == (value if reply is None else reply)
+    assert "Q" not in found
+
+
+def test_agent_text_reads_a_deeply_nested_output_as_its_raw_text():
+    deep = "[" * 5000 + "]" * 5000
+    assert rows_service.agent_text(deep) is deep
+
+
+def test_agent_text_follows_nested_fields_in_one_pass(monkeypatch):
+    """Following agent fields down a deep output works out which parts hold a
+    value once (``_holding``), then reads only each level's own fields, not a
+    walk of the remaining output at every level. An output without the
+    user's question is not walked for values at all."""
+    node = [1] + [None] * 200
+    values = len(node)
+    for _ in range(60):
+        node = {"result": node, "score": None}
+        values += 2
+    output = json.dumps({"input": "Q", "result": node})
+    plain = json.dumps({"result": node})
+    passes, checks = [], []
+    holding, held = rows_service._holding, rows_service._held
+
+    def counted_holding(root):
+        passes.append(1)
+        return holding(root)
+
+    def counted_held(value, found):
+        checks.append(1)
+        return held(value, found)
+
+    monkeypatch.setattr(rows_service, "_holding", counted_holding)
+    monkeypatch.setattr(rows_service, "_held", counted_held)
+
+    reply = rows_service.agent_text(output)
+
+    # The innermost array holds only a number and nulls: no reply, so its JSON.
+    assert "Q" not in reply
+    assert reply.startswith("[1, null")
+    # One pass over the output; then each level checks only its own fields,
+    # so the value checks stay within twice the values the output holds; a
+    # walk of the remaining output per level goes past that.
+    assert len(passes) == 1
+    assert len(checks) <= 2 * values
+
+    passes.clear()
+    checks.clear()
+
+    assert rows_service.agent_text(plain) is plain
+    assert passes == [] and checks == []
 
 
 @pytest.mark.django_db

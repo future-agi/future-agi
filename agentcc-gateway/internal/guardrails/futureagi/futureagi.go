@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
 
 // FutureAGIGuardrail calls Future AGI's evaluation API for ML-based guardrail checks.
@@ -64,15 +66,112 @@ type evaluation struct {
 	EvalID     string      `json:"evalId"`
 }
 
-// New creates a FutureAGIGuardrail from rule config.
+// defaultBaseURL is the evaluation API a config without base_url uses.
+const defaultBaseURL = "https://api.futureagi.com"
+
+// New creates a FutureAGIGuardrail from the operator's rule config
+// (config.yaml). api_key, secret_key and base_url written as "${NAME}" are
+// replaced with the environment value NAME, and the keys and base_url the
+// config leaves out come from FI_API_KEY, FI_SECRET_KEY and FI_BASE_URL.
 func New(name string, cfg map[string]interface{}) *FutureAGIGuardrail {
+	return newGuardrail(name, cfg, true, nil)
+}
+
+// NewForOrg creates a FutureAGIGuardrail from an organization's own rule
+// config. Values are used as written: nothing is read from the gateway's
+// environment, so a config without both keys makes the check unavailable
+// (the organization's fail_open setting decides) and never sends the
+// gateway's own keys. Requests go through netguard: a base_url that is or
+// resolves to a loopback, link-local or metadata address (or a private one,
+// unless allowPrivate) is refused before anything is sent. No request follows
+// a redirect, so the keys reach only base_url's host.
+//
+// The one exception is the platform's own evaluation API. The control plane
+// fills an organization's check with its own base URL, which on a self-hosted
+// install is often http://localhost:8000. When base_url is exactly one of
+// platformOrigins or https://api.futureagi.com (scheme, host and port, with no
+// path, user information, query or fragment), the check connects the way the
+// operator's checks do, and FI_BASE_URL replaces https://api.futureagi.com as
+// it does for them. The keys are still only the organization's own.
+func NewForOrg(name string, cfg map[string]interface{}, allowPrivate bool, platformOrigins ...string) *FutureAGIGuardrail {
+	g := newGuardrail(name, cfg, false, netguard.SharedTransport(allowPrivate))
+	if isPlatformOrigin(g.baseURL, append([]string{defaultBaseURL}, platformOrigins...)) {
+		g.client.Transport = nil
+		if g.baseURL == defaultBaseURL {
+			if envURL := os.Getenv("FI_BASE_URL"); envURL != "" {
+				g.baseURL = envURL
+			}
+		}
+	}
+	return g
+}
+
+// isPlatformOrigin reports whether raw names exactly one of origins: the same
+// scheme, host and port, with nothing else in raw but an optional "/" path.
+// A "?" or "#" anywhere, even with nothing after it, is something else.
+// Loopback hosts (localhost, 127.0.0.0/8, ::1) count as one host.
+func isPlatformOrigin(raw string, origins []string) bool {
+	if strings.ContainsAny(raw, "?#") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery ||
+		(u.Path != "" && u.Path != "/") || u.Opaque != "" {
+		return false
+	}
+	key, ok := originKey(u)
+	if !ok {
+		return false
+	}
+	for _, origin := range origins {
+		o, err := url.Parse(strings.TrimSpace(origin))
+		if err != nil || o.User != nil {
+			continue
+		}
+		if k, ok := originKey(o); ok && k == key {
+			return true
+		}
+	}
+	return false
+}
+
+// originKey is scheme://host:port with the scheme's default port filled in,
+// the host lower-cased without a trailing dot, and any loopback host written
+// as "loopback".
+func originKey(u *url.URL) (string, bool) {
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if (scheme != "http" && scheme != "https") || host == "" {
+		return "", false
+	}
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[scheme]
+	}
+	if host == "localhost" {
+		host = "loopback"
+	} else if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		host = "loopback"
+	}
+	return scheme + "://" + host + ":" + port, true
+}
+
+// newGuardrail builds the guardrail from cfg. operator says cfg is the
+// operator's own config, which may read the environment. transport, when not
+// nil, carries every request the guardrail makes. No request follows a
+// redirect.
+func newGuardrail(name string, cfg map[string]interface{}, operator bool, transport http.RoundTripper) *FutureAGIGuardrail {
 	g := &FutureAGIGuardrail{
 		name:      name,
-		baseURL:   "https://api.futureagi.com",
+		baseURL:   defaultBaseURL,
 		callType:  "protect",
 		maxTokens: 10,
 		retry:     0,
-		client:    &http.Client{Timeout: 15 * time.Second},
+		client:    &http.Client{Timeout: 15 * time.Second, Transport: transport, CheckRedirect: netguard.RefuseRedirect},
+	}
+	value := func(s string) string { return s }
+	if operator {
+		value = expandEnv
 	}
 
 	if cfg == nil {
@@ -101,13 +200,13 @@ func New(name string, cfg map[string]interface{}) *FutureAGIGuardrail {
 		}
 	}
 	if v, ok := cfg["api_key"].(string); ok {
-		g.apiKey = expandEnv(v)
+		g.apiKey = value(v)
 	}
 	if v, ok := cfg["secret_key"].(string); ok {
-		g.secretKey = expandEnv(v)
+		g.secretKey = value(v)
 	}
 	if v, ok := cfg["base_url"].(string); ok && v != "" {
-		g.baseURL = expandEnv(v)
+		g.baseURL = value(v)
 	}
 	if v, ok := cfg["call_type"].(string); ok && v != "" {
 		g.callType = v
@@ -134,14 +233,18 @@ func New(name string, cfg map[string]interface{}) *FutureAGIGuardrail {
 		}
 	}
 
-	// Fallback to env vars for keys.
+	if !operator {
+		return g
+	}
+
+	// The operator's config falls back to the environment for keys and URL.
 	if g.apiKey == "" {
 		g.apiKey = os.Getenv("FI_API_KEY")
 	}
 	if g.secretKey == "" {
 		g.secretKey = os.Getenv("FI_SECRET_KEY")
 	}
-	if g.baseURL == "https://api.futureagi.com" {
+	if g.baseURL == defaultBaseURL {
 		if envURL := os.Getenv("FI_BASE_URL"); envURL != "" {
 			g.baseURL = envURL
 		}

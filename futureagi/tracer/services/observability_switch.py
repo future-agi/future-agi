@@ -18,11 +18,13 @@ from typing import TYPE_CHECKING
 
 import structlog
 from django.db import connection, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from accounts.models.workspace import Workspace
 from simulate.models import AgentDefinition
 from simulate.services import agent_setup
+from simulate.services.voice_binding import MARKER
 from tfc.utils.api_errors import build_error_envelope
 from tracer.models.observability_provider import (
     ObservabilityProvider,
@@ -129,6 +131,8 @@ def snapshot_as_shown(snapshot, agent_definition: AgentDefinition):
     user deleted the old one. So a stored on reads off while the link is off or
     dead. A stored off is never turned on. The stored value is not rewritten.
     """
+    if isinstance(snapshot, dict) and MARKER in snapshot:
+        snapshot = {k: v for k, v in snapshot.items() if k != MARKER}
     if not isinstance(snapshot, dict) or not snapshot.get("observability_enabled"):
         return snapshot
     if observability_is_on(agent_definition):
@@ -233,6 +237,24 @@ def _resolved_workspace_id(organization: Organization, workspace, agent_id: str)
     except Workspace.DoesNotExist as error:
         raise _project_error(agent_id, "no_default_workspace") from error
     return str(default.id)
+
+
+def _org_project_links_lock_key(organization_id: uuid.UUID) -> int:
+    # Postgres takes a signed 64-bit key.
+    digest = hashlib.blake2b(
+        f"production_project:org_links:{organization_id}".encode(),
+        digest_size=8,
+    ).digest()
+    return int.from_bytes(digest, "big", signed=True)
+
+
+def lock_org_project_links(organization_id: uuid.UUID) -> None:
+    """Serialize project-link, move, unlink, and hosted re-enable ops per org."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(%s)",
+            [_org_project_links_lock_key(organization_id)],
+        )
 
 
 def _workspace_lock_key(organization: Organization, workspace_id: str) -> int:
@@ -344,11 +366,34 @@ def set_agent_observability(
         row = None
     if row is not None:
         if enabled and not row.enabled:
-            check_observability_prerequisites(agent_definition)
-        # Only these columns, so any other column written meanwhile is kept.
-        row.enabled = enabled
-        row.save(update_fields=["enabled", "updated_at"])
-        return row
+            summary = _agent_summary(agent_definition.id)
+            _check_prerequisites(agent_definition, summary)
+            if summary.kind != "source":
+                reused_or_enabled = _reenable_hosted_observability(
+                    agent_definition=agent_definition,
+                    organization=organization,
+                )
+                if reused_or_enabled is not None:
+                    return reused_or_enabled
+                row = None
+        if row is not None:
+            with transaction.atomic():
+                live_row = (
+                    ObservabilityProvider.no_workspace_objects.using("default")
+                    .select_for_update(no_key=True)
+                    .filter(pk=row.pk, deleted=False)
+                    .first()
+                )
+                if live_row is None:
+                    agent_definition.observability_provider = None
+                    if not enabled:
+                        return None
+                    row = None
+                else:
+                    # Only these columns, so any other column written meanwhile is kept.
+                    row.enabled = enabled
+                    row.save(update_fields=["enabled", "updated_at"])
+                    return row
     if not enabled:
         return None
     # Read once: the check and the row's provider word both need it.
@@ -372,15 +417,32 @@ def set_agent_observability(
                 organization=organization,
                 workspace=workspace,
             )
+        reused_project = (
+            Project.no_workspace_objects.using("default")
+            .filter(
+                pk=locked.production_project_id,
+                organization_id=organization.id,
+                trace_type="observe",
+                deleted=False,
+            )
+            .first()
+            if summary.kind != "source" and locked.production_project_id is not None
+            else None
+        )
         row = create_observability_provider(
             enabled=True,
             user_id=user_id,
             organization=organization,
             workspace=workspace,
-            project_name=_project_name_for_new_row(
-                agent_definition, organization, workspace
+            project_name=(
+                reused_project.name
+                if reused_project is not None
+                else _project_name_for_new_row(
+                    agent_definition, organization, workspace
+                )
             ),
             provider=provider,
+            project=reused_project,
         )
         if not isinstance(row, ObservabilityProvider):
             # The helper returns its errors instead of raising. Their text can
@@ -393,10 +455,134 @@ def set_agent_observability(
             raise ObservabilityProjectError(
                 "observability project could not be created"
             )
+        if (
+            summary.kind != "source"
+            and reused_project is None
+            and AgentDefinition.no_workspace_objects.using("default")
+            .filter(deleted=False, production_project_id=row.project_id)
+            .exclude(pk=locked.pk)
+            .exists()
+        ):
+            logger.error(
+                "observability_switch_project_ownership_conflict",
+                agent_definition_id=str(agent_definition.id),
+                project_id=str(row.project_id),
+            )
+            raise ObservabilityProjectError(
+                "observability project could not be created"
+            )
         agent_definition.observability_provider = row
-        # Only the link, so the caller's stale copy of other fields is not written.
-        agent_definition.save(update_fields=["observability_provider", "updated_at"])
+        # Only the link columns, so the caller's stale copy of other fields is not written.
+        if summary.kind != "source" and reused_project is None:
+            agent_definition.production_project = row.project
+            agent_definition.save(
+                update_fields=[
+                    "observability_provider",
+                    "production_project",
+                    "updated_at",
+                ]
+            )
+        else:
+            if reused_project is not None:
+                agent_definition.production_project = reused_project
+            agent_definition.save(
+                update_fields=["observability_provider", "updated_at"]
+            )
     return row
+
+
+def _reenable_hosted_observability(
+    *,
+    agent_definition: AgentDefinition,
+    organization: Organization,
+) -> ObservabilityProvider | None:
+    """Re-enable a hosted agent's provider under the org project-link lock.
+
+    Returns the enabled ``ObservabilityProvider``, or ``None`` if the prior
+    provider was concurrently deleted or its project was claimed by another
+    agent (so the caller falls through to create a fresh project and row).
+    """
+    with transaction.atomic():
+        lock_org_project_links(organization.id)
+        locked = AgentDefinition.no_workspace_objects.select_for_update(
+            no_key=True
+        ).get(pk=agent_definition.pk)
+        locked_row = (
+            ObservabilityProvider.no_workspace_objects.using("default")
+            .select_related("project")
+            .filter(pk=locked.observability_provider_id)
+            .first()
+            if locked.observability_provider_id is not None
+            else None
+        )
+        if locked_row is None or _is_dead(locked_row):
+            if locked.observability_provider_id is not None:
+                AgentDefinition.no_workspace_objects.using("default").filter(
+                    pk=locked.pk,
+                    observability_provider_id=locked.observability_provider_id,
+                ).update(observability_provider=None, updated_at=timezone.now())
+            agent_definition.observability_provider = None
+            return None
+        if locked_row.enabled:
+            agent_definition.observability_provider = locked_row
+            return locked_row
+
+        live_project = (
+            Project.no_workspace_objects.using("default")
+            .filter(
+                pk=locked.production_project_id,
+                organization_id=organization.id,
+                trace_type="observe",
+                deleted=False,
+            )
+            .first()
+            if locked.production_project_id is not None
+            else None
+        )
+        now = timezone.now()
+        if live_project is not None:
+            locked_row.enabled = True
+            if locked_row.project_id != live_project.id:
+                locked_row.project = live_project
+                locked_row.save(update_fields=["project", "enabled", "updated_at"])
+            else:
+                locked_row.save(update_fields=["enabled", "updated_at"])
+            agent_definition.observability_provider = locked_row
+            agent_definition.production_project = live_project
+            return locked_row
+
+        claimed_by_other = (
+            AgentDefinition.no_workspace_objects.using("default")
+            .filter(deleted=False)
+            .filter(
+                Q(production_project_id=locked_row.project_id)
+                | Q(
+                    observability_provider__project_id=locked_row.project_id,
+                    observability_provider__enabled=True,
+                    observability_provider__deleted=False,
+                )
+            )
+            .exclude(pk=locked.pk)
+            .exists()
+        )
+        if claimed_by_other:
+            ObservabilityProvider.no_workspace_objects.using("default").filter(
+                pk=locked_row.pk, enabled=False, deleted=False
+            ).update(deleted=True, deleted_at=now, updated_at=now)
+            AgentDefinition.no_workspace_objects.using("default").filter(
+                pk=locked.pk, observability_provider_id=locked_row.pk
+            ).update(observability_provider=None, updated_at=now)
+            agent_definition.observability_provider = None
+            return None
+
+        locked_row.enabled = True
+        locked_row.save(update_fields=["enabled", "updated_at"])
+        AgentDefinition.no_workspace_objects.using("default").filter(
+            pk=locked.pk
+        ).update(production_project_id=locked_row.project_id, updated_at=now)
+        agent_definition.observability_provider = locked_row
+        agent_definition.production_project = locked_row.project
+        return locked_row
 
 
 def _error_summary(errors) -> dict:

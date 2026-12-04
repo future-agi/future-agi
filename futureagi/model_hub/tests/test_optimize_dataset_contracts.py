@@ -285,7 +285,7 @@ def test_legacy_optimize_dataset_result_routes_scope_and_tolerate_empty_clickhou
     auth_client, organization, workspace, user, monkeypatch
 ):
     class EmptyClickHouseClient:
-        def execute_read(self, query):
+        def execute_read(self, query, params=None):
             if "COUNT(*)" in query:
                 return [(0,)]
             return []
@@ -347,7 +347,7 @@ def test_legacy_optimize_dataset_result_routes_tolerate_clickhouse_read_errors(
     auth_client, organization, workspace, monkeypatch
 ):
     class MissingEventsClickHouseClient:
-        def execute_read(self, query):
+        def execute_read(self, query, params=None):
             raise RuntimeError("ClickHouse events table is unavailable")
 
     monkeypatch.setattr(
@@ -485,6 +485,111 @@ def test_legacy_optimize_dataset_model_create_scopes_model_and_metrics(
             "Blocked other model",
         ],
     ).exists()
+
+
+def _template_create_payload(model, metric, **overrides):
+    payload = {
+        "name": "Template optimize run",
+        "start_date": "2026-01-01T00:00:00",
+        "end_date": "2026-01-02T00:00:00",
+        "model": str(model.id),
+        "optimize_type": OptimizeDataset.OptimizeType.TEMPLATE,
+        "environment": OptimizeDataset.EnvTypes.TRAINING,
+        "version": "v1",
+        "metrics": [str(metric.id)],
+    }
+    payload.update(overrides)
+    return payload
+
+
+@pytest.fixture
+def template_dispatches(monkeypatch):
+    dispatched = []
+    monkeypatch.setattr(
+        "model_hub.views.optimize_dataset.check_valid_metrics",
+        lambda *args, **kwargs: (True, ""),
+    )
+    monkeypatch.setattr(
+        "model_hub.views.optimize_dataset.get_topk_prompts.apply_async",
+        lambda *args, **kwargs: dispatched.append((args, kwargs)),
+    )
+    return dispatched
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("environment", "expected_environment"),
+    [
+        (1, "1"),
+        ("3", "3"),
+        (OptimizeDataset.EnvTypes.PRODUCTION, "Production"),
+        ("Corpus", "Corpus"),
+    ],
+)
+def test_optimize_dataset_create_accepts_environment_label_or_code(
+    auth_client,
+    organization,
+    workspace,
+    template_dispatches,
+    environment,
+    expected_environment,
+):
+    model = create_ai_model(organization, workspace)
+    metric = create_metric(model)
+    version = "v" * 255
+
+    response = auth_client.post(
+        f"/model-hub/optimize-dataset/{model.id}/",
+        _template_create_payload(
+            model, metric, environment=environment, version=version
+        ),
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    created = OptimizeDataset.no_workspace_objects.get(id=response.json()["data"]["id"])
+    assert created.environment == expected_environment
+    assert created.version == version
+    assert len(template_dispatches) == 1
+    _, kwargs = template_dispatches[0]
+    args = kwargs["args"]
+    # Seven positional args: a worker that has not rolled yet must accept them.
+    assert len(args) == 7
+    assert args[0] == str(model.id)
+    assert args[1] == expected_environment
+    assert args[2] == version
+    assert str(organization.id) not in args
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("overrides", "field"),
+    [
+        ({"environment": "Staging"}, "environment"),
+        ({"environment": "production"}, "environment"),
+        ({"environment": ""}, "environment"),
+        ({"environment": "5"}, "environment"),
+        ({"environment": "1 OR 1=1"}, "environment"),
+        ({"environment": "Training' OR '1'='1"}, "environment"),
+        ({"version": "v" * 256}, "version"),
+    ],
+)
+def test_optimize_dataset_create_rejects_invalid_environment_or_version(
+    auth_client, organization, workspace, template_dispatches, overrides, field
+):
+    model = create_ai_model(organization, workspace)
+    metric = create_metric(model)
+
+    response = auth_client.post(
+        f"/model-hub/optimize-dataset/{model.id}/",
+        _template_create_payload(model, metric, **overrides),
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert field in response.json()["details"]
+    assert not OptimizeDataset.no_workspace_objects.filter(model=model).exists()
+    assert template_dispatches == []
 
 
 @pytest.mark.django_db

@@ -32,6 +32,13 @@ export default function ConnectAgentPage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const source = params.get("source");
+  const prefillProjectId = params.get("projectId") || null;
+  const prefillProjectName = params.get("projectName") || null;
+  const withPrefill = (next = {}) => ({
+    ...(prefillProjectId ? { projectId: prefillProjectId } : {}),
+    ...(prefillProjectName ? { projectName: prefillProjectName } : {}),
+    ...next,
+  });
   const onGitHub = source === GITHUB_SOURCE;
   const onUpload = source === UPLOAD_SOURCE;
   const onPlatform = PLATFORM_SOURCES.includes(source);
@@ -43,18 +50,18 @@ export default function ConnectAgentPage() {
       setConfirmClose(true);
       return;
     }
-    setParams({});
+    setParams(withPrefill());
   };
   // A folder dropped on the page is already uploaded and being read, so the
-  // drawer opens on the agents it found, not on picking a folder again.
+  // drawer opens with the agents it found listed under the folder.
   const openScanned = ({ folder, scanId }) => {
-    saveConnectDraft({ stage: "agents", folder, scanId }, UPLOAD_SOURCE);
-    setParams({ source: UPLOAD_SOURCE });
+    saveConnectDraft({ stage: "pick", folder, scanId }, UPLOAD_SOURCE);
+    setParams(withPrefill({ source: UPLOAD_SOURCE }));
   };
   const discard = () => {
     clearConnectDraft(source);
     setConfirmClose(false);
-    setParams({});
+    setParams(withPrefill());
   };
 
   return (
@@ -78,7 +85,7 @@ export default function ConnectAgentPage() {
       <ConnectSection
         head={false}
         items={AGENT_CONNECT_ITEMS}
-        onPick={(item) => setParams({ source: item.id })}
+        onPick={(item) => setParams(withPrefill({ source: item.id }))}
         sdkSlot={<SoonFrameworks items={SOON_FRAMEWORKS} />}
         uploadSlot={
           <UploadDropZone onScanned={openScanned} disabled={drawerOpen} />
@@ -118,12 +125,22 @@ export default function ConnectAgentPage() {
             </Stack>
             <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
               {onPlatform ? (
-                <PlatformConnectFlow key={source} platform={source} />
+                <PlatformConnectFlow
+                  key={source}
+                  platform={source}
+                  prefillProjectId={prefillProjectId}
+                  prefillProjectName={prefillProjectName}
+                />
               ) : onUpload ? (
-                <UploadConnectFlow />
+                <UploadConnectFlow
+                  prefillProjectId={prefillProjectId}
+                  prefillProjectName={prefillProjectName}
+                />
               ) : (
                 <GitHubConnectFlow
                   outcome={params.get("github") || undefined}
+                  prefillProjectId={prefillProjectId}
+                  prefillProjectName={prefillProjectName}
                 />
               )}
             </Box>

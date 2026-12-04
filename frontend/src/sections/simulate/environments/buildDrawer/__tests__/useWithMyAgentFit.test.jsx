@@ -28,9 +28,27 @@ vi.mock("src/api/agents/connectedAgents", () => ({
   useConnectedAgents: () => ({
     data: {
       items: [
-        { id: "a1", name: "ShopMate", modality: "text", source: "retell" },
-        { id: "a2", name: "Returns", modality: "text", source: "retell" },
-        { id: "a3", name: "Unread", modality: "text", source: "retell" },
+        {
+          id: "a1",
+          name: "ShopMate",
+          modality: "text",
+          source: "retell",
+          observeProject: { id: "p-1", name: "shopmate" },
+        },
+        {
+          id: "a2",
+          name: "Returns",
+          modality: "text",
+          source: "retell",
+          observeProject: { id: "p-2", name: "returns" },
+        },
+        {
+          id: "a3",
+          name: "Unread",
+          modality: "text",
+          source: "retell",
+          observeProject: { id: "p-3", name: "unread" },
+        },
       ],
       total: 3,
     },
