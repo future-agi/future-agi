@@ -15,7 +15,7 @@ vi.mock('src/contexts/WorkspaceContext', () => ({ useWorkspace: () => ({ isReady
 vi.mock('src/api/skills/testing', async (importOriginal) => ({ ...(await importOriginal()), useSkillTestingOptions: () => ({ data: { assistEnabled: false } }) }));
 vi.mock('src/api/skills/context-skill-inventory', () => ({ useLinkedSkillUpstream: () => ({}) }));
 const legacy = vi.hoisted(() => ({ save: vi.fn(), discard: vi.fn() }));
-vi.mock('src/api/skills', () => ({ useSaveSkillDraft: () => ({ mutateAsync: legacy.save }), useDiscardSkillDraft: () => ({ mutateAsync: legacy.discard }), getSkillErrorCode: (error) => error.code }));
+vi.mock('src/api/skills', () => ({ useSaveSkillDraft: () => ({ mutateAsync: legacy.save }), useDiscardSkillDraft: () => ({ mutateAsync: legacy.discard }), getSkillErrorCode: (error) => error.code, useSkillsLimits: () => ({ data: undefined }) }));
 vi.mock('./SkillFileEditor', () => ({ default: ({ file, readOnly, onChange }) => <textarea aria-label="Context file source" value={file.content} readOnly={readOnly} onChange={(event) => onChange(event.target.value)} /> }));
 vi.mock('./PublishDialog', () => ({ default: () => null }));
 vi.mock('../tests/EditorTestsPanel', () => ({ default: () => null }));

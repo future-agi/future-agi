@@ -7,7 +7,7 @@ import SkillEditorSession from './SkillEditorSession';
 vi.mock('src/api/skills/context-skill-inventory', () => ({ useLinkedSkillUpstream: () => ({}) }));
 
 const legacy = vi.hoisted(() => ({ save: vi.fn(), discard: vi.fn() }));
-vi.mock('src/api/skills', () => ({ useSaveSkillDraft: () => ({ mutateAsync: legacy.save }), useDiscardSkillDraft: () => ({ mutateAsync: legacy.discard }), getSkillErrorCode: (error) => error.code }));
+vi.mock('src/api/skills', () => ({ useSaveSkillDraft: () => ({ mutateAsync: legacy.save }), useDiscardSkillDraft: () => ({ mutateAsync: legacy.discard }), getSkillErrorCode: (error) => error.code, useSkillsLimits: () => ({ data: undefined }) }));
 vi.mock('src/api/skills/testing', () => ({ useSkillV11Scope: () => ({ identity: 'org:workspace:user:context', enabled: true }), useSkillTestingOptions: () => ({ data: { assistEnabled: false } }) }));
 const checkpoints = vi.hoisted(() => ({ list: null, remove: null, refetch: null, checkpoint: null, rows: [] }));
 vi.mock('src/api/skills/r3-intake', () => ({
