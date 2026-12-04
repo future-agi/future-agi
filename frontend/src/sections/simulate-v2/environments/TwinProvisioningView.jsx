@@ -1,7 +1,16 @@
 import PropTypes from "prop-types";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Box, Stack, Typography, CircularProgress } from "@mui/material";
+import {
+  Box,
+  Stack,
+  Typography,
+  CircularProgress,
+  IconButton,
+  Tooltip,
+} from "@mui/material";
+import { useNavigate } from "react-router-dom";
 import Iconify from "src/components/iconify";
+import { paths } from "src/routes/paths";
 import AssistantConsole from "../assistant/AssistantConsole";
 import { SectionCard } from "../components/primitives";
 import BuildStreamNote from "./BuildStreamNote";
@@ -69,6 +78,7 @@ const STEP_MS = 320;
  * "ready" which swaps this view for the review layout.
  */
 export default function TwinProvisioningView({ env, envState, onDone }) {
+  const navigate = useNavigate();
   const rawServices = envState?.twinBacking?.services;
   const services = useMemo(() => rawServices || [], [rawServices]);
   const [phaseIdx, setPhaseIdx] = useState(0);
@@ -174,6 +184,15 @@ export default function TwinProvisioningView({ env, envState, onDone }) {
           flexShrink: 0,
         }}
       >
+        <Tooltip arrow title="Back to environments">
+          <IconButton
+            size="small"
+            onClick={() => navigate(paths.dashboard.simulate.environments)}
+            aria-label="Back to environments"
+          >
+            <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+          </IconButton>
+        </Tooltip>
         <Box flex={1} minWidth={0}>
           <Stack direction="row" alignItems="center" spacing={1}>
             <Typography noWrap sx={{ typography: "s1_2", fontWeight: 600 }}>

@@ -1560,6 +1560,45 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
           flexShrink: 0,
         }}
       >
+        {fromIssue ? (
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={() =>
+              navigate(paths.dashboard.errorFeed.detail(fromIssue))
+            }
+            startIcon={
+              <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+            }
+            sx={{
+              fontFamily: "ui-monospace, Menlo, monospace",
+              flexShrink: 0,
+              minWidth: 0,
+            }}
+          >
+            {fromIssue}
+          </Button>
+        ) : (
+          <IconButton
+            size="small"
+            onClick={() => {
+              /* Back to the page that opened it when that page said so (an
+                 improvement's trials); otherwise the environment's Runs tab.
+                 Not history: after visiting an improvement from this run's
+                 tab, history's previous page is that improvement. */
+              navigate(
+                location.state?.back?.to ||
+                  paths.dashboard.simulate.environmentStep(envId, "runs"),
+              );
+            }}
+          >
+            <Iconify
+              icon="solar:alt-arrow-left-linear"
+              width={20}
+              sx={{ color: "text.tertiary" }}
+            />
+          </IconButton>
+        )}
         <Box flex={1} minWidth={0}>
           <Stack direction="row" alignItems="center" spacing={1}>
             {trialMeta ? (

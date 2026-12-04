@@ -10,6 +10,7 @@ import {
   Stack,
   Typography,
   Button,
+  IconButton,
   Tooltip,
   TextField,
   Divider,
@@ -847,6 +848,11 @@ function HardFailPage({
           flexShrink: 0,
         }}
       >
+        <Tooltip title="Back" arrow>
+          <IconButton size="small" onClick={onChangeSource}>
+            <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+          </IconButton>
+        </Tooltip>
         <Typography
           sx={{
             typography: "s2",

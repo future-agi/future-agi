@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Box, Stack, Typography } from "@mui/material";
+import { Box, IconButton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { observeProjectById } from "../_mock/connectAgent";
@@ -10,6 +10,7 @@ import ConnectAgentPicker from "./connect/ConnectAgentPicker";
 import IssueConnectCard from "./connect/IssueConnectCard";
 import { detectedRequestOf } from "./connect/detectedRequest";
 import { useSaveConnectedAgent } from "./connect/useSaveConnectedAgent";
+import { TextLink } from "./connect/connectBits";
 import { ConnectSubmitContext, CONNECT_LABEL } from "./connect/connectSubmit";
 import { holdBuild } from "../_mock/pendingBuildFiles";
 
@@ -55,6 +56,13 @@ export default function ConnectAgentPage() {
     be connected. Leaving without connecting drops that part.
   */
   const returnTo = safeReturn(params.get("return"));
+  const returnBare = returnTo
+    ? returnTo.replace(/[?&][a-z]+=\{agent\}/i, "")
+    : null;
+  const leave = useCallback(
+    () => navigate(returnBare || `${paths.dashboard.agents}?tab=connected`),
+    [navigate, returnBare],
+  );
   /*
     Opened on one source — from an environment build's directory or paste,
     or from Integrations → GitHub with a scanned repository:
@@ -140,6 +148,9 @@ export default function ConnectAgentPage() {
         spacing={1}
         sx={{ mb: 2.5 }}
       >
+        <IconButton size="small" onClick={leave} sx={{ mt: 0.25 }}>
+          <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+        </IconButton>
         <Box>
           <Typography typography="m2" fontWeight="fontWeightMedium">
             New agent
@@ -175,6 +186,7 @@ export default function ConnectAgentPage() {
               Connecting an agent for a new environment — once it&apos;s
               connected, its environment starts building.
             </Typography>
+            <TextLink onClick={leave}>Back to Environments</TextLink>
           </Stack>
         )}
       {/* Sent here from New improvement: say why, and that it comes back. */}
@@ -204,6 +216,7 @@ export default function ConnectAgentPage() {
               improvement opens with it picked. GitHub and Upload a folder can
               be changed and proven; the others end in a suggested change.
             </Typography>
+            <TextLink onClick={leave}>Back to Epochs</TextLink>
           </Stack>
         )}
       {prefill && traced && (
@@ -215,6 +228,13 @@ export default function ConnectAgentPage() {
             onAnotherWay={() => setShowAll((v) => !v)}
             anotherWayLabel={
               showAll ? "Hide other ways" : "Connect another way"
+            }
+            aside={
+              returnTo ? (
+                <TextLink onClick={() => navigate(returnTo)}>
+                  Back to the issue
+                </TextLink>
+              ) : null
             }
           />
         </Box>
@@ -253,6 +273,13 @@ export default function ConnectAgentPage() {
                 : "Pick the Observe project its traces land in."}
             </Typography>
           </Box>
+          {returnTo && (
+            <TextLink onClick={() => navigate(returnTo)}>
+              {prefill.issue || !prefill.projectName
+                ? "Back to the issue"
+                : "Back to the project"}
+            </TextLink>
+          )}
         </Stack>
       )}
       {/* From Environments the connect button also starts the build, and says so. */}

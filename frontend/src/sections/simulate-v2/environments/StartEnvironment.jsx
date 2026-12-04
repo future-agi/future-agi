@@ -388,6 +388,19 @@ export default function StartEnvironment({ entry = false }) {
               : "Build a simulated world for your agent, then run callers against it and read the failures."
             : "Tell us where the agent lives, or start blank."
         }
+        back={
+          !entry ? (
+            <Tooltip arrow title="Back to environments">
+              <IconButton
+                size="small"
+                onClick={() => navigate(paths.dashboard.simulate.environments)}
+                sx={{ mt: 0.25 }}
+              >
+                <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+              </IconButton>
+            </Tooltip>
+          ) : null
+        }
         actions={
           entry && (hasEnvs || tab !== "my") ? (
             /* One click to a new environment from either tab: a drawer over

@@ -1904,23 +1904,21 @@ function Header({
         flexShrink: 0,
       }}
     >
-      {/* Past the source picker, the one way to pick another source. The
-          picker itself has no back: the sidebar leaves the page. */}
-      {source && (
-        <Tooltip title={backLabel} arrow>
-          <Button
-            onClick={onBack}
-            sx={{
-              minWidth: 32,
-              width: 32,
-              color: "text.subtitle",
-              flexShrink: 0,
-            }}
-          >
-            <Iconify icon="solar:alt-arrow-left-linear" width={20} />
-          </Button>
-        </Tooltip>
-      )}
+      {/* Past the source picker it picks another source ("Change source");
+          on the picker it goes back to All environments. */}
+      <Tooltip title={backLabel} arrow>
+        <Button
+          onClick={onBack}
+          sx={{
+            minWidth: 32,
+            width: 32,
+            color: "text.subtitle",
+            flexShrink: 0,
+          }}
+        >
+          <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+        </Button>
+      </Tooltip>
 
       {!source ? (
         <Box flex={1} minWidth={0}>

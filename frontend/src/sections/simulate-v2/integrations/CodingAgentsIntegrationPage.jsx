@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import {
   Box,
@@ -13,6 +14,7 @@ import {
 } from "@mui/material";
 import Section from "src/components/section";
 import Iconify from "src/components/iconify";
+import { paths } from "src/routes/paths";
 import {
   CLOUD_CODING_AGENTS,
   CODING_AGENTS,
@@ -54,6 +56,7 @@ const createdLabel = (iso) =>
 
 /** Settings → Integrations → IDE — named as the product names it ("Connect your IDE" on MCP Server). */
 export default function CodingAgentsIntegrationPage() {
+  const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
   const integrations = useIntegrations();
   const { codingAgents = {}, briefHandoffs = [] } = integrations;
@@ -69,6 +72,18 @@ export default function CodingAgentsIntegrationPage() {
 
   return (
     <Box>
+      <Button
+        size="small"
+        variant="outlined"
+        startIcon={
+          <Iconify icon="solar:arrow-left-linear" width={16} height={16} />
+        }
+        onClick={() => navigate(paths.dashboard.settings.integrations)}
+        sx={{ mb: 2 }}
+      >
+        Back to Integrations
+      </Button>
+
       <Section variant="panel" sx={{ mb: 3, p: 3 }}>
         <Stack direction="row" alignItems="center" spacing={2}>
           <BrandMark brand={primary ? primary.id : "coding-agents"} size={48} />

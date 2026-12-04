@@ -11,6 +11,7 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
+  IconButton,
   Link,
   Stack,
   Switch,
@@ -148,6 +149,8 @@ export default function ImprovementRunsView({
   envState,
   record,
   patch,
+  onBack,
+  backLabel,
   onVerify,
   onShip,
   onRecheck,
@@ -819,13 +822,23 @@ export default function ImprovementRunsView({
       }}
     >
       <Box sx={{ mb: 2, flexShrink: 0 }}>
-        {/* Two lines: name · status, then versions · where · the issue it fixes. */}
+        {/* Two lines: back · name · status, then versions · where · the issue it fixes. */}
         <Stack direction="row" alignItems="center" spacing={1.5}>
           <Box flex={1} minWidth={0}>
             <Stack direction="row" alignItems="center" spacing={1}>
+              <Tooltip arrow title={`Back to ${backLabel}`}>
+                <IconButton
+                  size="small"
+                  aria-label={`Back to ${backLabel}`}
+                  onClick={onBack}
+                  sx={{ color: "text.secondary", ml: -0.5 }}
+                >
+                  <Iconify icon="solar:arrow-left-linear" width={16} />
+                </IconButton>
+              </Tooltip>
               {/* Where it lives: its environment and that environment's
                   Epochs tab — never the issue or cluster it was started
-                  from. */}
+                  from (the back arrow still returns there). */}
               {[
                 {
                   label: env.name,
@@ -913,6 +926,7 @@ export default function ImprovementRunsView({
                 sx={{
                   typography: "s2",
                   color: "text.subtitle",
+                  pl: 4.5,
                   width: "fit-content",
                   maxWidth: "100%",
                 }}
@@ -2256,6 +2270,8 @@ ImprovementRunsView.propTypes = {
   envState: PropTypes.object,
   record: PropTypes.object.isRequired,
   patch: PropTypes.func.isRequired,
+  onBack: PropTypes.func.isRequired,
+  backLabel: PropTypes.string,
   /* Runs the chosen winner on the full suite. */
   onVerify: PropTypes.func,
   /* Opens Ship for a verified winner. */

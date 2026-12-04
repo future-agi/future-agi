@@ -1,8 +1,16 @@
 import PropTypes from "prop-types";
 import { useEffect, useMemo, useState } from "react";
-import { Box, Link, Stack, Tooltip, Typography } from "@mui/material";
+import {
+  Box,
+  IconButton,
+  Link,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import { useNavigate } from "react-router-dom";
 import { paths } from "src/routes/paths";
+import Iconify from "src/components/iconify";
 import { useConnectedAgents } from "../store";
 import { improverSessionFor, useIntegrations } from "../_mock/integrations";
 import { ATTEMPT_BUDGET, coderStatusOf } from "../_mock/improverAttempts";
@@ -25,6 +33,8 @@ export default function CodingAgentImprovementView({
   envState,
   record,
   patch,
+  onBack,
+  backLabel,
   handoff,
 }) {
   const { agents, state: simState } = useConnectedAgents();
@@ -71,7 +81,7 @@ export default function CodingAgentImprovementView({
         flexDirection: "column",
       }}
     >
-      {/* The same header as every Epoch page (25 Nov): crumb, name,
+      {/* The same header as every Epoch page (25 Nov): back, crumb, name,
           state; under it only the versions — the rest on hover. */}
       <Box sx={{ mb: 2, flexShrink: 0 }}>
         <Stack
@@ -80,6 +90,16 @@ export default function CodingAgentImprovementView({
           spacing={1}
           sx={{ minWidth: 0 }}
         >
+          <Tooltip arrow title={`Back to ${backLabel}`}>
+            <IconButton
+              size="small"
+              onClick={onBack}
+              aria-label={`Back to ${backLabel}`}
+              sx={{ ml: -0.75 }}
+            >
+              <Iconify icon="solar:arrow-left-linear" width={16} />
+            </IconButton>
+          </Tooltip>
           {[
             {
               label: env.name,
@@ -144,6 +164,7 @@ export default function CodingAgentImprovementView({
             sx={{
               typography: "s2",
               color: "text.subtitle",
+              pl: 4.5,
               width: "fit-content",
               maxWidth: "100%",
             }}
@@ -271,5 +292,7 @@ CodingAgentImprovementView.propTypes = {
   envState: PropTypes.object,
   record: PropTypes.object.isRequired,
   patch: PropTypes.func,
+  onBack: PropTypes.func,
+  backLabel: PropTypes.string,
   handoff: PropTypes.object,
 };

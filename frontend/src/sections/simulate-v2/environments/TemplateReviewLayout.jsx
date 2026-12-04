@@ -1,7 +1,14 @@
 import PropTypes from "prop-types";
 import { useState, useMemo, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
-import { Box, Stack, Typography, Button, Tooltip } from "@mui/material";
+import {
+  Box,
+  Stack,
+  Typography,
+  Button,
+  IconButton,
+  Tooltip,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { useEnvState } from "../store";
@@ -400,6 +407,11 @@ export default function TemplateReviewLayout({
           flexShrink: 0,
         }}
       >
+        <Tooltip arrow title="Back to environments">
+          <IconButton size="small" onClick={onBack}>
+            <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+          </IconButton>
+        </Tooltip>
         <Box flex={1} minWidth={0}>
           <Stack direction="row" alignItems="center" spacing={1}>
             <Typography noWrap sx={{ typography: "s1_2", fontWeight: 600 }}>

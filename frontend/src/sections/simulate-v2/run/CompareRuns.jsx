@@ -1,5 +1,10 @@
 import { useMemo, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import {
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { alpha, useTheme } from "@mui/material/styles";
 import ReactApexChart from "../components/SafeApexChart";
 import { useSnackbar } from "notistack";
@@ -121,6 +126,8 @@ const scenarioPassText = (r, ctx) => {
 export default function CompareRuns() {
   const { envId } = useParams();
   const navigate = useNavigate();
+  /* Opened from an improvement's runs, Back goes there; else the Runs tab. */
+  const from = useLocation().state?.back || null;
   const theme = useTheme();
   const { enqueueSnackbar } = useSnackbar();
   const [params, setParams] = useSearchParams();
@@ -541,6 +548,11 @@ export default function CompareRuns() {
       }),
     [rows, view.group, view.sort, view.view, comparison.runs, env, envState],
   );
+
+  const back = () =>
+    from?.to
+      ? navigate(from.to, { state: from.state })
+      : navigate(paths.dashboard.simulate.environmentStep(envId, "runs"));
   const setRuns = (ids) =>
     setParams({ runs: ids.join(",") }, { replace: true });
 
@@ -608,6 +620,16 @@ export default function CompareRuns() {
             finishedRuns < 2
               ? `Comparing needs two finished runs; this environment has ${finishedRuns}. Run it, then compare.`
               : "Pick two or more runs from the summary and press Compare."
+          }
+          action={
+            <Button
+              variant="contained"
+              color="primary"
+              size="small"
+              onClick={back}
+            >
+              Back to runs
+            </Button>
           }
         />
       </Box>
@@ -740,6 +762,23 @@ export default function CompareRuns() {
           spacing={1.5}
           sx={{ px: 2, pt: 1.5, pb: 1 }}
         >
+          {/* Back is a labelled button rather than a bare arrow — the previous
+              icon-only affordance was easy to miss, and this screen is a
+              detour off the Runs list. */}
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={back}
+            startIcon={
+              <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+            }
+            sx={{ flexShrink: 0, minWidth: 0 }}
+          >
+            {from?.label ? `Back to ${from.label}` : "Back to runs"}
+          </Button>
+          <Box
+            sx={{ height: 20, width: "1px", bgcolor: "divider", flexShrink: 0 }}
+          />
           <Box minWidth={0}>
             <Typography noWrap sx={{ typography: "m2", fontWeight: 600 }}>
               {env.name}

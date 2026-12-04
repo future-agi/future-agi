@@ -171,6 +171,26 @@ export default function AgentViewPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const [params, setParams] = useSearchParams();
+  /* Opened from an environment's View agent: back names it and goes there. */
+  const fromEnv =
+    location.state?.from === "environment" && location.state?.envId
+      ? {
+          id: location.state.envId,
+          name: location.state.envName || "the environment",
+          /* Sent from a run plan's Fix: back reopens that plan. */
+          back: location.state.back || null,
+          backLabel: location.state.backLabel || null,
+        }
+      : null;
+  const goBack = () =>
+    fromEnv
+      ? navigate(
+          fromEnv.back ||
+            paths.dashboard.simulate.environmentDetail(fromEnv.id),
+        )
+      : location.state?.from
+        ? navigate(-1)
+        : navigate(`${paths.dashboard.agents}?tab=connected`);
   const {
     agents,
     removeAgent,
@@ -424,6 +444,18 @@ export default function AgentViewPage() {
           icon="solar:danger-triangle-linear"
           title="Agent not found"
           body="It may have been deleted, or the link is out of date."
+          action={
+            <Button
+              variant="contained"
+              color="primary"
+              size="small"
+              onClick={() =>
+                navigate(`${paths.dashboard.agents}?tab=connected`)
+              }
+            >
+              Back to agents
+            </Button>
+          }
         />
       </Box>
     );
@@ -642,6 +674,32 @@ export default function AgentViewPage() {
 
       {/* ── header ── */}
       <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 1.5 }}>
+        {fromEnv ? (
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={goBack}
+            startIcon={
+              <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+            }
+            sx={{ flexShrink: 0, maxWidth: 220 }}
+          >
+            <Box
+              component="span"
+              sx={{
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {fromEnv.backLabel || fromEnv.name}
+            </Box>
+          </Button>
+        ) : (
+          <IconButton size="small" onClick={goBack} aria-label="Back">
+            <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+          </IconButton>
+        )}
         <Box flex={1} minWidth={0}>
           <Stack direction="row" alignItems="center" spacing={1}>
             <Typography noWrap sx={{ typography: "m3", fontWeight: 600 }}>

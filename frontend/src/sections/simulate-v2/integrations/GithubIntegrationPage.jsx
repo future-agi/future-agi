@@ -153,6 +153,18 @@ export default function GithubIntegrationPage() {
 
   return (
     <Box>
+      <Button
+        size="small"
+        variant="outlined"
+        startIcon={
+          <Iconify icon="solar:arrow-left-linear" width={16} height={16} />
+        }
+        onClick={() => navigate(paths.dashboard.settings.integrations)}
+        sx={{ mb: 2 }}
+      >
+        Back to Integrations
+      </Button>
+
       <Section variant="panel" sx={{ mb: 3, p: 3 }}>
         <Stack direction="row" alignItems="center" spacing={2}>
           <BrandMark brand="github" size={48} />

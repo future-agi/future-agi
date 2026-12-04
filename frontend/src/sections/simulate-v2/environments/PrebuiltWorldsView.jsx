@@ -12,6 +12,7 @@ import {
   Select,
   Stack,
   Tab,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -361,6 +362,7 @@ export default function PrebuiltWorldsView({
 
   return (
     <Box sx={{ pb: 4 }}>
+      {/* Back sits beside the title, as on the other Environments sub-pages. */}
       {!bare && (
         <Stack
           direction="row"
@@ -368,6 +370,16 @@ export default function PrebuiltWorldsView({
           spacing={1.5}
           sx={{ mb: 2 }}
         >
+          <Tooltip arrow title="Back to build environment">
+            <IconButton
+              size="small"
+              onClick={onBack}
+              aria-label="Back to build environment"
+              sx={{ mt: 0.25 }}
+            >
+              <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+            </IconButton>
+          </Tooltip>
           <Box minWidth={0}>
             <Typography
               component="h2"

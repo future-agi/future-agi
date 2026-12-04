@@ -1,7 +1,7 @@
 import PropTypes from "prop-types";
 import { CustomTabs } from "src/components/tabs/tabs";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   Box,
   Button,
@@ -19,6 +19,7 @@ import {
 } from "@mui/material";
 import { CopyField } from "../components/primitives";
 import Iconify from "src/components/iconify";
+import { paths } from "src/routes/paths";
 import ClosableDialog from "../components/ClosableDialog";
 import SideDrawer from "../components/SideDrawer";
 import { useConnectedAgents, useSimStore } from "../store";
@@ -2088,6 +2089,7 @@ InstallTab.propTypes = {
 
 export default function SkillPage() {
   const { skillId } = useParams();
+  const navigate = useNavigate();
   const { state, dispatch } = useSimStore();
   const { agents } = useConnectedAgents();
   const settings = state.workspaceSettings;
@@ -2157,6 +2159,13 @@ export default function SkillPage() {
         <Typography sx={{ typography: "s1" }}>
           This skill isn&apos;t in the library.
         </Typography>
+        <Button
+          size="small"
+          sx={{ mt: 1 }}
+          onClick={() => navigate(paths.dashboard.simulate.skills)}
+        >
+          Back to Skills
+        </Button>
       </Box>
     );
 
@@ -2180,6 +2189,15 @@ export default function SkillPage() {
 
   return (
     <Box sx={{ px: 3, py: 2.5, height: "100%", overflow: "auto" }}>
+      <Button
+        size="small"
+        color="inherit"
+        startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
+        onClick={() => navigate(paths.dashboard.simulate.skills)}
+        sx={{ color: "text.secondary", ml: -1, mb: 1 }}
+      >
+        Skills
+      </Button>
       <Stack direction="row" alignItems="flex-start" spacing={2}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Stack direction="row" alignItems="center" spacing={1}>

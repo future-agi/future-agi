@@ -14,6 +14,7 @@ import {
   Stack,
   Switch,
   Typography,
+  Tooltip,
   IconButton,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -132,7 +133,7 @@ const PREP_STEPS = [
   { id: "limits", label: "Applying the agent's limits", ms: 500 },
 ];
 
-export default function FixPage({ issue, rootCause = null }) {
+export default function FixPage({ onClose, issue, rootCause = null }) {
   /* A page is open while it's shown — the sheet's effects key off this. */
   const open = true;
   const navigate = useNavigate();
@@ -587,9 +588,20 @@ export default function FixPage({ issue, rootCause = null }) {
     >
       {/* Full width, the improvement page's gutters — no centred column. */}
       <Box sx={{ px: { xs: 2, md: 2.5 }, pt: 2, pb: 6 }}>
-        {/* Two lines, like the issue page: what's being fixed, then the issue's ID, kind, size and severity. */}
+        {/* Two lines, like the issue page: back to the issue · what's being
+            fixed, then the issue's ID, kind, size and severity. */}
         <Box sx={{ mb: 2.5, minWidth: 0 }}>
           <Stack direction="row" alignItems="center" gap={1} minWidth={0}>
+            <Tooltip title="Back to the issue" arrow>
+              <IconButton
+                size="small"
+                aria-label="Back to the issue"
+                onClick={onClose}
+                sx={{ color: "text.secondary", ml: -0.5 }}
+              >
+                <Iconify icon="solar:arrow-left-linear" width={16} />
+              </IconButton>
+            </Tooltip>
             <Typography
               noWrap
               sx={{
@@ -602,7 +614,10 @@ export default function FixPage({ issue, rootCause = null }) {
               {`Run Epoch · ${issue?.error?.name || "this issue"}`}
             </Typography>
           </Stack>
-          <Typography noWrap sx={{ typography: "s2", color: "text.tertiary" }}>
+          <Typography
+            noWrap
+            sx={{ typography: "s2", color: "text.tertiary", pl: 4 }}
+          >
             {meta}
           </Typography>
         </Box>
@@ -623,6 +638,7 @@ export default function FixPage({ issue, rootCause = null }) {
                 Connect agent
               </Button>
             }
+            onCancel={onClose}
           >
             <ConnectAgentDialog
               open={connecting}
@@ -651,6 +667,7 @@ export default function FixPage({ issue, rootCause = null }) {
                 View epoch
               </Button>
             }
+            onCancel={onClose}
           />
         )}
 
@@ -1503,6 +1520,14 @@ export default function FixPage({ issue, rootCause = null }) {
                     >
                       {startNote}
                     </Typography>
+                    <Button
+                      fullWidth
+                      size="small"
+                      onClick={onClose}
+                      sx={{ mt: 0.5, color: "text.secondary" }}
+                    >
+                      Back to the issue
+                    </Button>
                   </Box>
                 </Box>
               </Box>
@@ -1585,8 +1610,8 @@ export default function FixPage({ issue, rootCause = null }) {
 }
 
 FixPage.propTypes = {
-  /* Kept for callers; the page has no back button. */
-  onClose: PropTypes.func,
+  /* Back to the issue. */
+  onClose: PropTypes.func.isRequired,
   issue: PropTypes.object,
   rootCause: PropTypes.object,
 };
@@ -1868,7 +1893,7 @@ Callout.propTypes = {
 };
 
 /* A page with one thing to do: why, and the way forward. */
-function Notice({ icon, title, body, action, children }) {
+function Notice({ icon, title, body, action, onCancel, children }) {
   return (
     <Box
       sx={{
@@ -1896,6 +1921,13 @@ function Notice({ icon, title, body, action, children }) {
           </Typography>
           <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
             {action}
+            <Button
+              size="small"
+              onClick={onCancel}
+              sx={{ color: "text.secondary" }}
+            >
+              Back to the issue
+            </Button>
           </Stack>
         </Box>
       </Stack>
@@ -1908,5 +1940,6 @@ Notice.propTypes = {
   title: PropTypes.string,
   body: PropTypes.string,
   action: PropTypes.node,
+  onCancel: PropTypes.func,
   children: PropTypes.node,
 };
