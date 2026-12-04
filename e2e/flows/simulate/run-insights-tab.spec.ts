@@ -40,9 +40,17 @@ const INSIGHTS_TAB = 'Insights';
 // The rest are pinned from frontend/src/sections/simulate/environments/workspace/runs/detail/insights/, written
 // insights/ below.
 // src/sections/projects/Insights/InsightsEmpty.jsx: the empty state's action; insights/RunReportRail.jsx: the rail
-// (a nav named "Run reports") with its own New report button, each saved report a button beside it.
+// (a nav named "Run reports") with its own New report button, each saved report a button (its name and a line
+// under it), and under "Start from a template" one button per template whose text is the template's title alone
+// (insights/runInsightsModel.js RUN_TEMPLATES). A saved report is a rail button that is neither of those.
 const NEW_REPORT = 'New report';
 const RAIL = 'Run reports';
+const TEMPLATE_TITLES = [
+  'Where is the agent failing?', 'What are callers asking for?', 'How do conversations end?', 'Ask your own question',
+];
+const NOT_A_REPORT = new RegExp(
+  `^(${[NEW_REPORT, ...TEMPLATE_TITLES].map(text => text.replace(/[?]/g, '\\?')).join('|')})$`,
+);
 // insights/RunInsightsTab.jsx: the empty state's description on a run.
 const EMPTY_DESCRIPTION =
   "A report reads this run's trials, groups them into categories and cites the trials behind every number.";
@@ -131,7 +139,7 @@ test(
 
     // Step 2.
     const rail = page.getByRole('navigation', { name: RAIL });
-    const reportsInRail = rail.getByRole('button').filter({ hasNotText: NEW_REPORT });
+    const reportsInRail = rail.getByRole('button').filter({ hasNotText: NOT_A_REPORT });
     await test.step('open the run and its Insights tab', async () => {
       await page.goto(runPage(seed.environmentId, seed.runTestId!, runId));
       await page.getByRole('tab', { name: INSIGHTS_TAB, exact: true }).click({ timeout: UI_READY });
