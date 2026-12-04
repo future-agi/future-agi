@@ -1,6 +1,6 @@
 /* eslint-disable react/prop-types */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -10,9 +10,9 @@ import {
   LIVE_VIEW_FIXTURES,
   LIVE_VIEW_IDS,
 } from "src/api/simulate-environments/__mocks__/liveView";
+import { LIVE_RUN_STATUS } from "src/api/simulate-environments/liveRun.constants";
 import RunDetail from "../RunDetail";
 
-const SIMULATE_LIVE_VIEW_CAPABILITY = "simulate.liveView";
 const RUN_SUMMARY_KEY = (executionId) => [
   "simulation-run-results-v3",
   executionId,
@@ -38,6 +38,7 @@ vi.mock("src/hooks/useCapabilities", () => ({
 const mockUseLiveRun = vi.fn();
 const mockUseLiveTrialEvidence = vi.fn();
 vi.mock("src/api/simulate-environments/liveRun", () => ({
+  liveRunKey: (executionId) => ["simulate-live-run", executionId],
   useLiveRun: (...args) => mockUseLiveRun(...args),
   useLiveTrialEvidence: (...args) => mockUseLiveTrialEvidence(...args),
 }));
@@ -104,6 +105,25 @@ vi.mock("src/sections/simulate/environments/hooks/useSimulationAccess", () => ({
 vi.mock("src/sections/common/simulation/hooks/useCancelExecution", () => ({
   useCancelExecution: () => ({ mutate: vi.fn(), isPending: false }),
 }));
+
+vi.mock("src/hooks/use-stereo-channels", () => ({
+  default: () => ({
+    assistantUrl: "",
+    customerUrl: "",
+    assistantPeaks: null,
+    customerPeaks: null,
+    loading: false,
+    error: null,
+  }),
+}));
+
+vi.mock(
+  "src/components/multi-track-audio-player/MultiTrackAudioPlayer",
+  () => ({
+    default: () => <div data-testid="mock-multi-track-audio-player" />,
+    MemoizedBarsIcon: () => <span data-testid="mock-bars-icon" />,
+  }),
+);
 
 vi.mock("../trace/RunTraceTable", () => ({
   default: () => <div data-testid="legacy-run-trace-table">Trace table</div>,
@@ -198,7 +218,9 @@ const STATS = {
 function renderRunDetail(queryClient) {
   const client =
     queryClient ||
-    new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
   return {
     queryClient: client,
     ...render(
@@ -218,30 +240,43 @@ function renderRunDetail(queryClient) {
   };
 }
 
-describe("RunDetail simulate.liveView gating", () => {
+describe("RunDetail liveView feature gate and production mounts", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockUseLiveTrialEvidence.mockReturnValue({
       evidence: LIVE_VIEW_FIXTURES.trialEvidenceLive,
       turns: LIVE_VIEW_FIXTURES.trialEvidenceLive.turns,
-      subgoals: [],
-      evals: [],
+      subgoals: LIVE_VIEW_FIXTURES.trialEvidenceLive.subgoals,
+      evals: LIVE_VIEW_FIXTURES.trialEvidenceLive.evals,
       recording: null,
       listen: LIVE_VIEW_FIXTURES.trialEvidenceLive.listen,
       isFinal: false,
       isLoading: false,
+      isFetching: false,
       error: null,
+      refetch: vi.fn(),
     });
   });
 
-  it("E2E-17: renders existing RunDetail unchanged and disables useLiveRun when simulate.liveView is OFF", () => {
-    mockUseFeatureAllowed.mockImplementation((feature) => ({
-      allowed: feature === SIMULATE_LIVE_VIEW_CAPABILITY ? false : true,
+  it("keeps existing RunDetail unchanged and renders LiveStopBanner under run-stop-notice when simulate.liveView is OFF (E2E-17)", () => {
+    mockUseFeatureAllowed.mockReturnValue({
+      allowed: false,
       isLoading: false,
       isError: false,
-    }));
+    });
     mockUseRunDetail.mockReturnValue({
-      identity: RUNNING_IDENTITY,
+      identity: {
+        ...COMPLETED_IDENTITY,
+        status: "cancelled",
+        runState: "stop_requested",
+        stop: {
+          status: "requested",
+          kind: "endpoint",
+          requested_at: "2026-12-04T10:03:00Z",
+          confirmed_at: null,
+          confirmed_by: null,
+        },
+      },
       stats: STATS,
       isLoading: false,
     });
@@ -263,12 +298,38 @@ describe("RunDetail simulate.liveView gating", () => {
     });
     expect(screen.queryByTestId("live-run-view")).toBeNull();
     expect(screen.getByTestId("legacy-run-trace-table")).toBeInTheDocument();
+    const stopNotice = screen.getByTestId("run-stop-notice");
+    expect(stopNotice).toHaveTextContent(
+      "This agent runs at its own URL, so we can't see it stop.",
+    );
     expect(
-      screen.getByRole("button", { name: "Stop simulation" }),
-    ).toHaveTextContent("Stop simulation");
+      within(stopNotice).getByTestId("live-stop-banner"),
+    ).toBeInTheDocument();
   });
 
-  it("renders LiveRunView when simulate.liveView is ON and the run is active without polling runSummaryKey", () => {
+  it("mounts real CallPlayer, LiveScenarioList, LiveEpochBar, and LiveStopBanner on the normal RunDetail route without liveSlots", () => {
+    const snapshotWithMounts = {
+      ...LIVE_VIEW_FIXTURES.snapshotRunning,
+      run: {
+        ...LIVE_VIEW_FIXTURES.snapshotRunning.run,
+        status: LIVE_RUN_STATUS.STOP_REQUESTED,
+        epoch: {
+          fix_run_id: LIVE_VIEW_IDS.fixRunId,
+          issue_id: "ISS-4603",
+          step: "reproduce",
+          url: `/dashboard/simulate/environments/${LIVE_VIEW_IDS.environmentId}/improvements/${LIVE_VIEW_IDS.fixRunId}`,
+        },
+        stop: {
+          status: "requested",
+          kind: "provider",
+          provider: "Vapi",
+          requested_at: "2026-12-04T10:15:25.000Z",
+          confirmed_at: null,
+          confirmed_by: null,
+        },
+      },
+    };
+
     mockUseFeatureAllowed.mockReturnValue({
       allowed: true,
       isLoading: false,
@@ -280,10 +341,10 @@ describe("RunDetail simulate.liveView gating", () => {
       isLoading: false,
     });
     mockUseLiveRun.mockReturnValue({
-      snapshot: LIVE_VIEW_FIXTURES.snapshotRunning,
-      run: LIVE_VIEW_FIXTURES.snapshotRunning.run,
-      trials: LIVE_VIEW_FIXTURES.snapshotRunning.trials,
-      serverNow: LIVE_VIEW_FIXTURES.snapshotRunning.server_now,
+      snapshot: snapshotWithMounts,
+      run: snapshotWithMounts.run,
+      trials: snapshotWithMounts.trials,
+      serverNow: snapshotWithMounts.server_now,
       isTerminal: false,
       isLoading: false,
       isPollingFallback: false,
@@ -295,13 +356,113 @@ describe("RunDetail simulate.liveView gating", () => {
     expect(mockUseLiveRun).toHaveBeenCalledWith(LIVE_VIEW_IDS.testExecutionId, {
       enabled: true,
     });
-    expect(mockUseRunDetail).toHaveBeenCalledWith(
-      LIVE_VIEW_IDS.runTestId,
-      LIVE_VIEW_IDS.testExecutionId,
-      { envName: ENV.name, callsShown: true },
-    );
     expect(screen.getByTestId("live-run-view")).toBeInTheDocument();
     expect(screen.queryByTestId("legacy-run-trace-table")).toBeNull();
+
+    expect(screen.getByTestId("live-call-player")).toBeInTheDocument();
+    expect(screen.queryByTestId("live-stage-slot-call")).toBeNull();
+
+    expect(screen.getByTestId("live-scenario-list")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Search scenarios")).toBeInTheDocument();
+
+    const notesRow = screen.getByTestId("live-notes-row");
+    expect(within(notesRow).getByTestId("live-epoch-bar")).toHaveTextContent(
+      "Epoch for ISS-4603",
+    );
+    expect(
+      within(notesRow).getByTestId("live-epoch-progress-link"),
+    ).toBeInTheDocument();
+
+    expect(screen.getByTestId("live-stop-banner")).toHaveAttribute(
+      "data-stop-status",
+      "requested",
+    );
+    expect(
+      screen.getByRole("button", { name: "Stop simulation" }),
+    ).toBeDisabled();
+  });
+
+  it("renders real ThreadView for chat agents and real ToolLog for MCP tool_log agents via production stage registration", () => {
+    mockUseFeatureAllowed.mockReturnValue({
+      allowed: true,
+      isLoading: false,
+      isError: false,
+    });
+    mockUseRunDetail.mockReturnValue({
+      identity: RUNNING_IDENTITY,
+      stats: STATS,
+      isLoading: false,
+    });
+
+    const chatSnapshot = {
+      ...LIVE_VIEW_FIXTURES.snapshotRunning,
+      run: {
+        ...LIVE_VIEW_FIXTURES.snapshotRunning.run,
+        agent: {
+          connector: "github",
+          type_stage: "chat",
+          provider: null,
+          multi_agent: false,
+        },
+      },
+    };
+
+    mockUseLiveRun.mockReturnValue({
+      snapshot: chatSnapshot,
+      run: chatSnapshot.run,
+      trials: chatSnapshot.trials,
+      serverNow: chatSnapshot.server_now,
+      isTerminal: false,
+      isLoading: false,
+      isPollingFallback: false,
+      error: null,
+    });
+
+    const { rerender, queryClient } = renderRunDetail();
+    expect(screen.getByTestId("live-stage-chat")).toBeInTheDocument();
+    expect(screen.queryByTestId("live-stage-slot-chat")).toBeNull();
+
+    const mcpSnapshot = {
+      ...LIVE_VIEW_FIXTURES.snapshotRunning,
+      run: {
+        ...LIVE_VIEW_FIXTURES.snapshotRunning.run,
+        agent: {
+          connector: "mcp_client",
+          type_stage: "tool_log",
+          provider: null,
+          multi_agent: false,
+        },
+      },
+    };
+
+    mockUseLiveRun.mockReturnValue({
+      snapshot: mcpSnapshot,
+      run: mcpSnapshot.run,
+      trials: mcpSnapshot.trials,
+      serverNow: mcpSnapshot.server_now,
+      isTerminal: false,
+      isLoading: false,
+      isPollingFallback: false,
+      error: null,
+    });
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter>
+            <RunDetail
+              env={ENV}
+              backed
+              testId={LIVE_VIEW_IDS.runTestId}
+              executionId={LIVE_VIEW_IDS.testExecutionId}
+            />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByTestId("live-stage-tool-log")).toBeInTheDocument();
+    expect(screen.queryByTestId("live-stage-slot-tool_log")).toBeNull();
   });
 
   it("transitions in place to results and invalidates shared runSummaryKey when the live run becomes terminal", () => {

@@ -141,6 +141,12 @@ export const LIVE_RUN_COPY = Object.freeze({
     evalsTitle: "Evals",
     evalsPending: "Evaluations score once the scenario finishes.",
     evalsEmpty: "No evals applied",
+    loadingAriaLabel: "Loading scenario evidence",
+    errorTitle: "Couldn't load scenario evidence",
+    errorBody:
+      "Sub-goals and evaluations could not be loaded for this scenario.",
+    retryLabel: "Retry",
+    retryingLabel: "Retrying…",
     evalAfterStage: Object.freeze({
       [LIVE_STAGE_TYPE.CALL]: "After the call",
       [LIVE_STAGE_TYPE.CHAT]: "After the conversation",

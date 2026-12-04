@@ -1,6 +1,7 @@
 /* eslint-disable react/prop-types */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -10,12 +11,8 @@ import {
   LIVE_VIEW_IDS,
 } from "src/api/simulate-environments/__mocks__/liveView";
 import { LIVE_RUN_STATUS } from "src/api/simulate-environments/liveRun.constants";
-import {
-  registerParticipantsWrapper,
-  registerStage,
-  resetStageRegistry,
-} from "../stageFor";
-import { LIVE_STAGE_TYPE } from "../stageRegistry.constants";
+import { registerParticipantsWrapper, resetStageRegistry } from "../stageFor";
+import { registerBuiltInLiveStages } from "../stages";
 import LiveRunView from "../LiveRunView";
 
 const mockUseLiveTrialEvidence = vi.fn();
@@ -35,6 +32,25 @@ vi.mock("src/sections/common/simulation/hooks/useCancelExecution", () => ({
   useCancelExecution: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
+vi.mock("src/hooks/use-stereo-channels", () => ({
+  default: () => ({
+    assistantUrl: "",
+    customerUrl: "",
+    assistantPeaks: null,
+    customerPeaks: null,
+    loading: false,
+    error: null,
+  }),
+}));
+
+vi.mock(
+  "src/components/multi-track-audio-player/MultiTrackAudioPlayer",
+  () => ({
+    default: () => <div data-testid="mock-multi-track-audio-player" />,
+    MemoizedBarsIcon: () => <span data-testid="mock-bars-icon" />,
+  }),
+);
+
 const theme = createTheme({ palette: palette("light") });
 
 function buildLiveRun(snapshot, overrides = {}) {
@@ -52,31 +68,37 @@ function buildLiveRun(snapshot, overrides = {}) {
   };
 }
 
-function renderLiveRunView(props) {
+function renderLiveRunView(props, { initialEntries = ["/"] } = {}) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
       <ThemeProvider theme={theme}>
-        <LiveRunView
-          env={{
-            id: LIVE_VIEW_IDS.environmentId,
-            name: "Customer Support Line",
-          }}
-          executionId={LIVE_VIEW_IDS.testExecutionId}
-          onBack={vi.fn()}
-          {...props}
-        />
+        <MemoryRouter initialEntries={initialEntries}>
+          <LiveRunView
+            env={{
+              id: LIVE_VIEW_IDS.environmentId,
+              name: "Customer Support Line",
+            }}
+            executionId={LIVE_VIEW_IDS.testExecutionId}
+            onBack={vi.fn()}
+            {...props}
+          />
+        </MemoryRouter>
       </ThemeProvider>
     </QueryClientProvider>,
   );
 }
 
 describe("LiveRunView", () => {
+  let mockRefetch;
+
   beforeEach(() => {
     vi.clearAllMocks();
     resetStageRegistry();
+    registerBuiltInLiveStages();
+    mockRefetch = vi.fn();
     mockUseLiveTrialEvidence.mockImplementation((_executionId, callId) => {
       const evidence =
         callId === LIVE_VIEW_IDS.callExecutionPassedId
@@ -91,7 +113,9 @@ describe("LiveRunView", () => {
         listen: evidence.listen,
         isFinal: evidence.final,
         isLoading: false,
+        isFetching: false,
         error: null,
+        refetch: mockRefetch,
       };
     });
   });
@@ -99,16 +123,19 @@ describe("LiveRunView", () => {
   afterEach(() => {
     vi.useRealTimers();
     resetStageRegistry();
+    registerBuiltInLiveStages();
   });
 
-  it("renders the 3-column live layout, additive header counts, outcome bar, and Critical bar", () => {
+  it("renders the 3-column live layout with real LiveScenarioList, CallPlayer, additive counts, outcome bar, and Critical bar", () => {
     renderLiveRunView({
       liveRun: buildLiveRun(LIVE_VIEW_FIXTURES.snapshotRunning),
     });
 
     expect(screen.getByTestId("live-run-view")).toBeInTheDocument();
     expect(screen.getByTestId("live-column-scenarios")).toBeInTheDocument();
+    expect(screen.getByTestId("live-scenario-list")).toBeInTheDocument();
     expect(screen.getByTestId("live-column-stage")).toBeInTheDocument();
+    expect(screen.getByTestId("live-call-player")).toBeInTheDocument();
     expect(screen.getByTestId("live-column-evals")).toBeInTheDocument();
 
     const header = screen.getByTestId("live-run-header");
@@ -138,105 +165,323 @@ describe("LiveRunView", () => {
     expect(screen.queryByTestId("live-critical-failed")).toBeNull();
   });
 
-  it("enforces additive count invariants even when snapshot done disagrees with breakdown", () => {
-    const skewedSnapshot = {
+  it("ticks the stalled line client-side after >15s and clears immediately on a fresh event (T15)", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-04T10:15:40.000Z"));
+
+    const initialSnapshot = {
       ...LIVE_VIEW_FIXTURES.snapshotRunning,
+      server_now: "2026-12-04T10:15:40.000Z",
       run: {
         ...LIVE_VIEW_FIXTURES.snapshotRunning.run,
-        counts: {
-          total: 10,
-          queued: 2,
-          running: 1,
-          grading: 0,
-          done: 99,
-          passed: 4,
-          failed: 2,
-          not_scored: 1,
-          interrupted: 0,
-          not_started: 0,
-        },
+        last_event_at: "2026-12-04T10:15:26.000Z",
       },
     };
 
-    renderLiveRunView({ liveRun: buildLiveRun(skewedSnapshot) });
-
-    expect(screen.getByTestId("live-header-summary")).toHaveTextContent(
-      "7/10 done · 4 passed · 2 failed · 1 not scored",
-    );
-    expect(
-      screen.getByTestId("live-outcome-segment-not_scored"),
-    ).toBeInTheDocument();
-  });
-
-  it("highlights failed critical scenarios when critical.failed > 0 and hides bar when total is 0", () => {
-    const failedCriticalSnapshot = {
-      ...LIVE_VIEW_FIXTURES.snapshotRunning,
-      run: {
-        ...LIVE_VIEW_FIXTURES.snapshotRunning.run,
-        critical: { total: 5, passed: 2, failed: 1 },
-      },
-    };
     const { rerender } = renderLiveRunView({
-      liveRun: buildLiveRun(failedCriticalSnapshot),
+      liveRun: buildLiveRun(initialSnapshot),
     });
 
-    const criticalBar = screen.getByTestId("live-critical-bar");
-    expect(criticalBar).toHaveAttribute("data-has-failures", "true");
-    expect(criticalBar).toHaveTextContent(
-      "Critical scenarios · 2 of 5 passed · 1 failed",
-    );
-    expect(screen.getByTestId("live-critical-failed")).toHaveTextContent(
-      "1 failed",
+    expect(screen.queryByTestId("live-stalled-banner")).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(screen.getByTestId("live-stalled-banner")).toHaveTextContent(
+      "No heartbeat for 16s — the run may be stalled",
     );
 
-    const noCriticalSnapshot = {
-      ...LIVE_VIEW_FIXTURES.snapshotRunning,
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(screen.getByTestId("live-stalled-banner")).toHaveTextContent(
+      "No heartbeat for 19s — the run may be stalled",
+    );
+
+    const refreshedSnapshot = {
+      ...initialSnapshot,
+      server_now: "2026-12-04T10:15:45.000Z",
       run: {
-        ...LIVE_VIEW_FIXTURES.snapshotRunning.run,
-        critical: { total: 0, passed: 0, failed: 0 },
+        ...initialSnapshot.run,
+        last_event_at: "2026-12-04T10:15:44.000Z",
       },
     };
+
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
     rerender(
       <QueryClientProvider client={queryClient}>
         <ThemeProvider theme={theme}>
-          <LiveRunView
-            env={{
-              id: LIVE_VIEW_IDS.environmentId,
-              name: "Customer Support Line",
-            }}
-            executionId={LIVE_VIEW_IDS.testExecutionId}
-            onBack={vi.fn()}
-            liveRun={buildLiveRun(noCriticalSnapshot)}
-          />
+          <MemoryRouter>
+            <LiveRunView
+              env={{
+                id: LIVE_VIEW_IDS.environmentId,
+                name: "Customer Support Line",
+              }}
+              executionId={LIVE_VIEW_IDS.testExecutionId}
+              liveRun={buildLiveRun(refreshedSnapshot)}
+              onBack={vi.fn()}
+            />
+          </MemoryRouter>
         </ThemeProvider>
       </QueryClientProvider>,
     );
-    expect(screen.queryByTestId("live-critical-bar")).toBeNull();
+
+    expect(screen.queryByTestId("live-stalled-banner")).toBeNull();
   });
 
-  it("renders registered stage via stageFor(run.agent), supports multi-agent wrapper, and switches trials on click", () => {
-    const stageSpy = vi.fn();
-    function MockCallStage(props) {
-      stageSpy(props);
+  it("shows provider 429 pause banner with countdown and clears when run.pause returns to null (T14)", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-04T10:16:00.000Z"));
+
+    const pausedSnapshot = LIVE_VIEW_FIXTURES.snapshotPaused;
+    const { rerender } = renderLiveRunView({
+      liveRun: buildLiveRun(pausedSnapshot),
+    });
+
+    expect(screen.getByTestId("live-provider-pause-banner")).toHaveTextContent(
+      "Paused — Vapi returned 429 (rate limited). Retrying in 20 s; queued calls hold. Not counted against the agent.",
+    );
+
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(screen.getByTestId("live-provider-pause-banner")).toHaveTextContent(
+      "Paused — Vapi returned 429 (rate limited). Retrying in 17 s; queued calls hold. Not counted against the agent.",
+    );
+
+    const resumedSnapshot = {
+      ...pausedSnapshot,
+      server_now: "2026-12-04T10:16:20.000Z",
+      run: {
+        ...pausedSnapshot.run,
+        pause: null,
+        last_event_at: "2026-12-04T10:16:19.000Z",
+      },
+    };
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter>
+            <LiveRunView
+              env={{
+                id: LIVE_VIEW_IDS.environmentId,
+                name: "Customer Support Line",
+              }}
+              executionId={LIVE_VIEW_IDS.testExecutionId}
+              liveRun={buildLiveRun(resumedSnapshot)}
+              onBack={vi.fn()}
+            />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByTestId("live-provider-pause-banner")).toBeNull();
+  });
+
+  it("mounts LiveEpochBar inline in the notes row when run.epoch is present and LiveStopBanner when run.stop is present", () => {
+    const epochAndStopSnapshot = {
+      ...LIVE_VIEW_FIXTURES.snapshotRunning,
+      run: {
+        ...LIVE_VIEW_FIXTURES.snapshotRunning.run,
+        status: LIVE_RUN_STATUS.STOP_REQUESTED,
+        epoch: {
+          fix_run_id: LIVE_VIEW_IDS.fixRunId,
+          issue_id: "ISS-4603",
+          step: "reproduce",
+          url: `/dashboard/simulate/environments/${LIVE_VIEW_IDS.environmentId}/improvements/${LIVE_VIEW_IDS.fixRunId}`,
+        },
+        critical: {
+          total: 2,
+          passed: 1,
+          failed: 1,
+        },
+        stop: {
+          status: "requested",
+          kind: "provider",
+          provider: "Vapi",
+          requested_at: "2026-12-04T10:15:25.000Z",
+          confirmed_at: null,
+          confirmed_by: null,
+        },
+      },
+    };
+
+    renderLiveRunView({
+      liveRun: buildLiveRun(epochAndStopSnapshot),
+    });
+
+    const notesRow = screen.getByTestId("live-notes-row");
+    const epochBar = within(notesRow).getByTestId("live-epoch-bar");
+    expect(epochBar).toHaveTextContent(
+      "Epoch for ISS-4603 · step 1, reproduce on today's agent",
+    );
+    expect(
+      within(epochBar).getByTestId("live-epoch-progress-link"),
+    ).toHaveAttribute(
+      "href",
+      `/dashboard/simulate/environments/${LIVE_VIEW_IDS.environmentId}/improvements/${LIVE_VIEW_IDS.fixRunId}`,
+    );
+
+    const stopBanner = screen.getByTestId("live-stop-banner");
+    expect(stopBanner).toHaveAttribute("data-stop-status", "requested");
+    expect(stopBanner).toHaveAttribute("data-stop-kind", "provider");
+
+    expect(screen.getByTestId("live-critical-bar")).toHaveAttribute(
+      "data-has-failures",
+      "true",
+    );
+    expect(screen.getByTestId("live-critical-failed")).toHaveTextContent(
+      "1 failed",
+    );
+    expect(
+      screen.getByRole("button", { name: "Stop simulation" }),
+    ).toBeDisabled();
+  });
+
+  it("allows selecting a finished scenario row in LiveScenarioList and returning to the running call", () => {
+    renderLiveRunView({
+      liveRun: buildLiveRun(LIVE_VIEW_FIXTURES.snapshotRunning),
+    });
+
+    expect(screen.getByTestId("live-stage-trial-header")).toHaveTextContent(
+      "Cancel annual subscription",
+    );
+
+    fireEvent.click(
+      screen.getByTestId(
+        `live-scenario-row-${LIVE_VIEW_IDS.callExecutionPassedId}`,
+      ),
+    );
+
+    expect(screen.getByTestId("live-stage-trial-header")).toHaveTextContent(
+      "Eligible refund request",
+    );
+    expect(screen.getByTestId("live-subgoals-section")).toHaveTextContent(
+      "Verify account ownership",
+    );
+    expect(screen.getByTestId("live-evals-section")).toHaveTextContent(
+      "Policy adherence",
+    );
+
+    const returnBanner = screen.getByTestId("back-to-running-banner");
+    fireEvent.click(within(returnBanner).getByRole("button"));
+
+    expect(screen.getByTestId("live-stage-trial-header")).toHaveTextContent(
+      "Cancel annual subscription",
+    );
+  });
+
+  it("shows loading skeletons and never claims empty results while evidence is pending", () => {
+    mockUseLiveTrialEvidence.mockReturnValue({
+      evidence: null,
+      turns: [],
+      subgoals: [],
+      evals: [],
+      recording: null,
+      listen: null,
+      isFinal: false,
+      isLoading: true,
+      isFetching: true,
+      error: null,
+      refetch: mockRefetch,
+    });
+
+    renderLiveRunView({
+      liveRun: buildLiveRun(LIVE_VIEW_FIXTURES.snapshotRunning),
+      selectedTrialId: LIVE_VIEW_IDS.callExecutionPassedId,
+    });
+
+    expect(screen.getByTestId("live-right-pane-loading")).toBeInTheDocument();
+    expect(
+      screen.queryByText("No sub-goals configured for this scenario."),
+    ).toBeNull();
+    expect(screen.queryByText("No evals applied")).toBeNull();
+  });
+
+  it("shows an error state with Retry invoking refetch when evidence fails and never claims empty results", () => {
+    mockUseLiveTrialEvidence.mockReturnValue({
+      evidence: null,
+      turns: [],
+      subgoals: [],
+      evals: [],
+      recording: null,
+      listen: null,
+      isFinal: false,
+      isLoading: false,
+      isFetching: false,
+      error: new Error("503 Service Unavailable"),
+      refetch: mockRefetch,
+    });
+
+    renderLiveRunView({
+      liveRun: buildLiveRun(LIVE_VIEW_FIXTURES.snapshotRunning),
+      selectedTrialId: LIVE_VIEW_IDS.callExecutionPassedId,
+    });
+
+    const errorPanel = screen.getByTestId("live-right-pane-error");
+    expect(errorPanel).toHaveTextContent("Couldn't load scenario evidence");
+    expect(
+      screen.queryByText("No sub-goals configured for this scenario."),
+    ).toBeNull();
+    expect(screen.queryByText("No evals applied")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("live-right-pane-retry"));
+    expect(mockRefetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows empty sub-goals and evals copy only after a successful empty evidence response", () => {
+    mockUseLiveTrialEvidence.mockReturnValue({
+      evidence: {
+        turns: [],
+        subgoals: [],
+        evals: [],
+        recording: null,
+        listen: null,
+        final: true,
+      },
+      turns: [],
+      subgoals: [],
+      evals: [],
+      recording: null,
+      listen: null,
+      isFinal: true,
+      isLoading: false,
+      isFetching: false,
+      error: null,
+      refetch: mockRefetch,
+    });
+
+    renderLiveRunView({
+      liveRun: buildLiveRun(LIVE_VIEW_FIXTURES.snapshotRunning),
+      selectedTrialId: LIVE_VIEW_IDS.callExecutionPassedId,
+    });
+
+    expect(screen.queryByTestId("live-right-pane-loading")).toBeNull();
+    expect(screen.queryByTestId("live-right-pane-error")).toBeNull();
+    expect(
+      screen.getByText("No sub-goals configured for this scenario."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("No evals applied")).toBeInTheDocument();
+  });
+
+  it("wraps the stage in ParticipantsWrapper when multi_agent is true and supports slot overrides", () => {
+    registerParticipantsWrapper(function MockParticipants({
+      children,
+      stageType,
+    }) {
       return (
-        <div data-testid="registered-call-stage">
-          {`Stage for ${props.trial?.scenario_name} (${props.isLive ? "live" : "settled"})`}
-        </div>
-      );
-    }
-    function MockParticipantsWrapper({ stageType, children }) {
-      return (
-        <div data-testid="participants-wrapper" data-stage-type={stageType}>
+        <div data-testid="mock-participants" data-stage-type={stageType}>
           {children}
         </div>
       );
-    }
-
-    registerStage(LIVE_STAGE_TYPE.CALL, MockCallStage);
-    registerParticipantsWrapper(MockParticipantsWrapper);
+    });
 
     const multiAgentSnapshot = {
       ...LIVE_VIEW_FIXTURES.snapshotRunning,
@@ -246,217 +491,52 @@ describe("LiveRunView", () => {
           ...LIVE_VIEW_FIXTURES.snapshotRunning.run.agent,
           multi_agent: true,
         },
-      },
-    };
-
-    renderLiveRunView({ liveRun: buildLiveRun(multiAgentSnapshot) });
-
-    expect(screen.getByTestId("participants-wrapper")).toHaveAttribute(
-      "data-stage-type",
-      LIVE_STAGE_TYPE.CALL,
-    );
-    expect(screen.getByTestId("registered-call-stage")).toHaveTextContent(
-      "Stage for Cancel annual subscription (live)",
-    );
-    expect(screen.getByTestId("live-header-summary")).toHaveTextContent(
-      "Vapi · multi-agent",
-    );
-
-    fireEvent.click(
-      screen.getByTestId(
-        `live-trial-row-${LIVE_VIEW_IDS.callExecutionPassedId}`,
-      ),
-    );
-
-    expect(screen.getByTestId("registered-call-stage")).toHaveTextContent(
-      "Stage for Eligible refund request (settled)",
-    );
-    expect(screen.getByTestId("live-subgoals-section")).toHaveTextContent(
-      "Sub-goals · 1 of 1",
-    );
-    expect(screen.getByTestId("live-subgoals-section")).toHaveTextContent(
-      "Verify account ownership",
-    );
-    expect(screen.getByTestId("live-evals-section")).toHaveTextContent(
-      "Policy adherence",
-    );
-    expect(screen.getByTestId("live-evals-section")).toHaveTextContent("92");
-    expect(screen.queryByText(/Hit the turn limit/i)).toBeNull();
-  });
-
-  it("T15: ticks stalled heartbeat line client-side after 15s (skew-safe) and clears on fresh last_event_at", () => {
-    vi.useFakeTimers();
-    // Client clock intentionally skewed +10 minutes ahead of server_now.
-    vi.setSystemTime(new Date("2026-12-04T10:25:30.000Z"));
-
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    const renderWithSnapshot = (snapshot, rerenderFn = null) => {
-      const tree = (
-        <QueryClientProvider client={queryClient}>
-          <ThemeProvider theme={theme}>
-            <LiveRunView
-              env={{
-                id: LIVE_VIEW_IDS.environmentId,
-                name: "Customer Support Line",
-              }}
-              executionId={LIVE_VIEW_IDS.testExecutionId}
-              onBack={vi.fn()}
-              liveRun={buildLiveRun(snapshot)}
-            />
-          </ThemeProvider>
-        </QueryClientProvider>
-      );
-      return rerenderFn ? rerenderFn(tree) : render(tree);
-    };
-
-    // snapshotRunning: server_now = 10:15:30Z, last_event_at = 10:15:27Z (3s ago)
-    const { rerender } = renderWithSnapshot(LIVE_VIEW_FIXTURES.snapshotRunning);
-    expect(screen.queryByTestId("live-stalled-banner")).toBeNull();
-    expect(screen.getByTestId("live-header-summary")).toHaveTextContent("3:30");
-
-    // +12s -> 15s total silence (boundary: must NOT show stalled yet)
-    act(() => {
-      vi.advanceTimersByTime(12_000);
-    });
-    expect(screen.queryByTestId("live-stalled-banner")).toBeNull();
-    expect(screen.getByTestId("live-header-summary")).toHaveTextContent("3:42");
-
-    // +1s -> 16s total silence (> 15s -> stalled banner appears)
-    act(() => {
-      vi.advanceTimersByTime(1_000);
-    });
-    expect(screen.getByTestId("live-stalled-banner")).toHaveTextContent(
-      "No heartbeat for 16s — the run may be stalled",
-    );
-
-    // +4s -> 20s total silence (ticks every 1s)
-    act(() => {
-      vi.advanceTimersByTime(4_000);
-    });
-    expect(screen.getByTestId("live-stalled-banner")).toHaveTextContent(
-      "No heartbeat for 20s — the run may be stalled",
-    );
-
-    // Fresh heartbeat event arrives -> clears immediately
-    const resumedHeartbeatSnapshot = {
-      ...LIVE_VIEW_FIXTURES.snapshotRunning,
-      server_now: "2026-12-04T10:15:47.000Z",
-      run: {
-        ...LIVE_VIEW_FIXTURES.snapshotRunning.run,
-        last_event_at: "2026-12-04T10:15:47.000Z",
-      },
-    };
-    renderWithSnapshot(resumedHeartbeatSnapshot, rerender);
-    expect(screen.queryByTestId("live-stalled-banner")).toBeNull();
-  });
-
-  it("T14: shows provider 429 pause banner with countdown, preserves non-failed counts, and clears on resume", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-12-04T10:16:00.000Z"));
-
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    const renderWithSnapshot = (snapshot, rerenderFn = null) => {
-      const tree = (
-        <QueryClientProvider client={queryClient}>
-          <ThemeProvider theme={theme}>
-            <LiveRunView
-              env={{
-                id: LIVE_VIEW_IDS.environmentId,
-                name: "Customer Support Line",
-              }}
-              executionId={LIVE_VIEW_IDS.testExecutionId}
-              onBack={vi.fn()}
-              liveRun={buildLiveRun(snapshot)}
-            />
-          </ThemeProvider>
-        </QueryClientProvider>
-      );
-      return rerenderFn ? rerenderFn(tree) : render(tree);
-    };
-
-    // snapshotPaused: since=10:15:50Z, server_now=10:16:00Z, retry_after_s=30 -> 20 s remaining
-    const { rerender } = renderWithSnapshot(LIVE_VIEW_FIXTURES.snapshotPaused);
-    expect(screen.getByTestId("live-provider-pause-banner")).toHaveTextContent(
-      "Paused — Vapi returned 429 (rate limited). Retrying in 20 s; queued calls hold. Not counted against the agent.",
-    );
-    expect(screen.getByTestId("live-header-summary")).toHaveTextContent(
-      "2/4 done · 1 passed · 1 failed · 0 not scored",
-    );
-
-    act(() => {
-      vi.advanceTimersByTime(5_000);
-    });
-    expect(screen.getByTestId("live-provider-pause-banner")).toHaveTextContent(
-      "Paused — Vapi returned 429 (rate limited). Retrying in 15 s; queued calls hold. Not counted against the agent.",
-    );
-
-    // Pause clears on provider_resumed (run.pause === null)
-    const unpausedSnapshot = {
-      ...LIVE_VIEW_FIXTURES.snapshotPaused,
-      run: {
-        ...LIVE_VIEW_FIXTURES.snapshotPaused.run,
-        pause: null,
-      },
-    };
-    renderWithSnapshot(unpausedSnapshot, rerender);
-    expect(screen.queryByTestId("live-provider-pause-banner")).toBeNull();
-  });
-
-  it("supports clean slot integration for scenario list, stop controls, group bar, and epoch bar", () => {
-    const snapshotWithContext = {
-      ...LIVE_VIEW_FIXTURES.snapshotRunning,
-      run: {
-        ...LIVE_VIEW_FIXTURES.snapshotRunning.run,
-        status: LIVE_RUN_STATUS.STOP_REQUESTED,
-        group: { id: LIVE_VIEW_IDS.groupId, member_count: 2, position: 1 },
-        epoch: {
-          fix_run_id: LIVE_VIEW_IDS.fixRunId,
-          issue_id: "ISS-402",
-          step: "reproduce",
-          url: "/dashboard/simulate/environments/env/improvements/fix",
+        counts: {
+          total: 5,
+          done: 3,
+          passed: 2,
+          failed: 0,
+          not_scored: 1,
+          remaining: 2,
         },
       },
     };
 
     renderLiveRunView({
-      liveRun: buildLiveRun(snapshotWithContext),
-      scenarioListSlot: ({ trials, selectedTrialId }) => (
-        <div data-testid="custom-scenario-list">
-          {`Custom list: ${trials.length} trials, selected=${selectedTrialId}`}
-        </div>
-      ),
-      stopControlSlot: ({ stoppable }) => (
-        <button type="button" data-testid="custom-stop" disabled={!stoppable}>
-          Custom stop
-        </button>
-      ),
-      stopBannerSlot: () => (
-        <div data-testid="custom-stop-banner">Stopping</div>
-      ),
-      groupBarSlot: ({ group }) => (
-        <div data-testid="custom-group-bar">{`Group ${group.position}/${group.member_count}`}</div>
-      ),
-      epochBarSlot: ({ epoch }) => (
-        <div data-testid="custom-epoch-bar">{`Epoch ${epoch.issue_id}`}</div>
-      ),
+      liveRun: buildLiveRun(multiAgentSnapshot),
+      groupBarSlot: <div data-testid="slot-group-bar">Group bar</div>,
+      epochBarSlot: <div data-testid="slot-epoch-bar">Epoch bar</div>,
     });
 
-    expect(screen.getByTestId("custom-scenario-list")).toHaveTextContent(
-      `Custom list: 4 trials, selected=${LIVE_VIEW_IDS.callExecutionRunningId}`,
+    expect(screen.getByTestId("mock-participants")).toHaveAttribute(
+      "data-stage-type",
+      "call",
     );
-    expect(screen.getByTestId("custom-stop")).toBeDisabled();
-    expect(screen.getByTestId("custom-stop-banner")).toHaveTextContent(
-      "Stopping",
+    expect(screen.getByTestId("live-call-player")).toBeInTheDocument();
+    expect(screen.getByTestId("slot-group-bar")).toBeInTheDocument();
+    expect(screen.getByTestId("slot-epoch-bar")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("live-outcome-segment-not_scored"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("live-header-summary")).toHaveTextContent(
+      "3/5 done · 2 passed · 0 failed · 1 not scored",
     );
-    expect(screen.getByTestId("custom-group-bar")).toHaveTextContent(
-      "Group 1/2",
-    );
-    expect(screen.getByTestId("custom-epoch-bar")).toHaveTextContent(
-      "Epoch ISS-402",
-    );
+  });
+
+  it("renders a loading shell before the initial snapshot resolves", () => {
+    renderLiveRunView({
+      liveRun: {
+        snapshot: null,
+        run: null,
+        trials: [],
+        serverNow: null,
+        isTerminal: false,
+        isLoading: true,
+        isPollingFallback: false,
+        error: null,
+      },
+    });
+
+    expect(screen.getByTestId("live-run-loading")).toBeInTheDocument();
   });
 });

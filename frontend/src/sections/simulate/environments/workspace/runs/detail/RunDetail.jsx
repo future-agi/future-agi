@@ -50,7 +50,7 @@ import {
 import StatusChip from "../StatusChip";
 import { kpisQueryOptions } from "src/hooks/useKpis";
 import { ACTIVE_EXECUTION_STATUSES, runColorValue } from "../runs.constants";
-import { stopLiveLineOf, stopNoteOf, stopTipOf } from "../runStop";
+import { stopTipOf } from "../runStop";
 import StopRunControl from "../StopRunControl";
 import AgentDiffersTag from "../../run/AgentDiffersTag";
 import AddEvaluationDrawer from "../../evals/AddEvaluationDrawer";
@@ -92,6 +92,11 @@ import {
 } from "src/sections/test-detail/debugFailuresRule";
 import "./live/stages";
 import LiveRunView from "./live/LiveRunView";
+import LiveStopBanner from "./live/LiveStopBanner";
+import {
+  LIVE_STOP_BANNER_VARIANT,
+  resolveStopBannerModel,
+} from "./live/liveStop.constants";
 
 /**
  * The designer-style run/execution detail page.
@@ -256,7 +261,16 @@ export default function RunDetail({
     identity?.status === "running" || identity?.status === "cancelling";
   const showLiveView =
     liveSnapshotActive || (liveSnapshotPending && (!identity || live));
-  const stopNotice = stopNoticeOf(identity, live);
+  const stopBannerVariant = live
+    ? LIVE_STOP_BANNER_VARIANT.LIVE
+    : LIVE_STOP_BANNER_VARIANT.RESULTS;
+  const hasStopNotice = Boolean(
+    identity?.stop &&
+      resolveStopBannerModel(identity.stop, {
+        voice: Boolean(identity?.voice),
+        variant: stopBannerVariant,
+      }),
+  );
   // A new diagnosis needs enough connected calls and a failing one; the server
   // refuses the rest. Judged once the run has loaded; until then the server's refusal
   // is the guard, and the drawer shows it. An unknown connected count fails closed
@@ -473,6 +487,7 @@ export default function RunDetail({
               <StopRunControl
                 executionId={executionId}
                 stoppable={!!identity?.stoppable}
+                runStatus={identity?.status}
                 label="Stop simulation"
               />
             )}
@@ -688,52 +703,17 @@ export default function RunDetail({
         />
       )}
 
-      {stopNotice?.live && (
-        <Typography
+      {hasStopNotice && (
+        <Box
           data-testid="run-stop-notice"
-          sx={{
-            mx: 2,
-            mt: 1.5,
-            px: 1.5,
-            py: 1,
-            border: "1px solid",
-            borderColor: "divider",
-            borderRadius: "8px",
-            typography: "s2",
-            color: "text.secondary",
-            flexShrink: 0,
-          }}
+          sx={{ mx: 2, mt: 1.5, flexShrink: 0 }}
         >
-          {stopNotice.body}
-        </Typography>
-      )}
-      {stopNotice && !stopNotice.live && (
-        <Alert
-          data-testid="run-stop-notice"
-          severity={stopNotice.bad ? "warning" : "info"}
-          icon={
-            <Iconify
-              icon={
-                stopNotice.bad
-                  ? "solar:danger-triangle-linear"
-                  : "solar:stop-circle-linear"
-              }
-              width={16}
-            />
-          }
-          sx={{
-            mx: 2,
-            mt: 1.5,
-            flexShrink: 0,
-          }}
-        >
-          <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-            {stopNotice.title}
-          </Typography>
-          <Typography sx={{ typography: "s2", mt: 0.25 }}>
-            {stopNotice.body}
-          </Typography>
-        </Alert>
+          <LiveStopBanner
+            stop={identity.stop}
+            voice={Boolean(identity?.voice)}
+            variant={stopBannerVariant}
+          />
+        </Box>
       )}
 
       <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
@@ -1025,17 +1005,3 @@ RunDetail.propTypes = {
   creditBanner: PropTypes.node,
   liveSlots: PropTypes.object,
 };
-
-function stopNoticeOf(identity, live) {
-  const stop = identity?.stop;
-  if (!stop) return null;
-  const voice = Boolean(identity?.voice);
-  if (live) return { live: true, body: stopLiveLineOf(stop, { voice }) };
-  const note = stopNoteOf(stop, { voice });
-  return note
-    ? {
-        ...note,
-        bad: ["unconfirmed", "cleanup_failed"].includes(stop.status),
-      }
-    : null;
-}

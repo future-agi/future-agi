@@ -5,9 +5,9 @@ import { Box, IconButton, Stack, Tooltip, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import { LIVE_RUN_STATUS } from "src/api/simulate-environments/liveRun.constants";
-import StatusChip from "../../StatusChip";
 import StopRunControl from "../../StopRunControl";
-import { stopTipOf } from "../../runStop";
+import LiveEpochBar from "./LiveEpochBar";
+import { LiveStopStatusChip } from "./LiveStopBanner";
 import {
   LIVE_RUN_COPY,
   STOPPABLE_LIVE_RUN_STATUSES,
@@ -182,7 +182,7 @@ export default function LiveRunHeader({
   onBack,
   stopControlSlot,
   headerActionsSlot = null,
-  epochBarSlot = null,
+  epochBarSlot,
 }) {
   const counts = normalizeLiveCounts(run?.counts);
   const elapsedLabel = formatElapsedSeconds(elapsedSeconds);
@@ -235,6 +235,27 @@ export default function LiveRunHeader({
         label={LIVE_RUN_COPY.header.stopRunLabel}
       />
     );
+
+  const hasEpoch = Boolean(run?.epoch && typeof run.epoch === "object");
+  const resolvedEpochBar =
+    epochBarSlot !== undefined ? (
+      resolveSlot(epochBarSlot, { epoch: run?.epoch ?? null, run })
+    ) : hasEpoch ? (
+      <Box
+        sx={{
+          display: "inline-flex",
+          minWidth: 0,
+          "& > [data-testid='live-epoch-bar']": {
+            px: 0,
+            py: 0,
+            borderBottom: 0,
+            bgcolor: "inherit",
+          },
+        }}
+      >
+        <LiveEpochBar epoch={run.epoch} />
+      </Box>
+    ) : null;
 
   const livenessDotColor = isStalled
     ? "status.danger.solid"
@@ -291,14 +312,14 @@ export default function LiveRunHeader({
                 {LIVE_RUN_COPY.header.runTitle(run?.ordinal)}
               </Typography>
               {run?.status && (
-                <StatusChip
-                  status={run.status}
+                <LiveStopStatusChip
+                  runStatus={run.status}
+                  stop={run.stop}
                   label={
                     run.status === LIVE_RUN_STATUS.INTERRUPTED
                       ? LIVE_RUN_COPY.header.interruptedChipLabel
                       : undefined
                   }
-                  tip={stopTipOf(run.stop)}
                 />
               )}
               {runIdentifier && (
@@ -397,14 +418,7 @@ export default function LiveRunHeader({
         <OutcomeBar counts={counts} />
       </Box>
 
-      <LiveRunNotesRow
-        critical={run?.critical}
-        epochBar={
-          epochBarSlot
-            ? resolveSlot(epochBarSlot, { epoch: run?.epoch ?? null, run })
-            : null
-        }
-      />
+      <LiveRunNotesRow critical={run?.critical} epochBar={resolvedEpochBar} />
     </>
   );
 }

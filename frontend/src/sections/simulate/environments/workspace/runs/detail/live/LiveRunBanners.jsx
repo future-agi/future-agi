@@ -3,8 +3,9 @@ import { Box, Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import { isTerminalLiveRunStatus } from "src/api/simulate-environments/liveRun.constants";
-import { stopLiveLineOf } from "../../runStop";
 import { LIVE_STAGE_TYPE } from "./stageRegistry.constants";
+import LiveStopBanner from "./LiveStopBanner";
+import { resolveStopBannerModel } from "./liveStop.constants";
 import { LIVE_RUN_COPY, formatProviderName } from "./liveRunView.constants";
 
 function resolveSlot(slot, context) {
@@ -18,51 +19,34 @@ export default function LiveRunBanners({
   pauseRetrySeconds = null,
   creditBanner = null,
   groupBarSlot = null,
-  epochBarSlot = null,
   stopBannerSlot,
 }) {
   if (!run) return null;
 
   const isTerminal = isTerminalLiveRunStatus(run.status);
+  const isVoiceRun = run.agent?.type_stage === LIVE_STAGE_TYPE.CALL;
+
   const groupBar = groupBarSlot
-    ? resolveSlot(groupBarSlot, { group: run.group, run })
-    : null;
-  const epochBar = epochBarSlot
-    ? resolveSlot(epochBarSlot, { epoch: run.epoch, run })
+    ? resolveSlot(groupBarSlot, { group: run.group ?? null, run })
     : null;
 
-  const isVoiceRun = run.agent?.type_stage === LIVE_STAGE_TYPE.CALL;
-  const defaultStopLine = run.stop
-    ? stopLiveLineOf(run.stop, { voice: isVoiceRun })
-    : null;
+  const hasDefaultStopBanner = Boolean(
+    run.stop &&
+      resolveStopBannerModel(run.stop, {
+        runStatus: run.status,
+        voice: isVoiceRun,
+      }),
+  );
+
   const stopBanner =
     stopBannerSlot !== undefined ? (
       resolveSlot(stopBannerSlot, { stop: run.stop, run })
-    ) : defaultStopLine ? (
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={1}
-        role="status"
-        data-testid="live-stop-banner"
-        sx={{
-          px: 1.75,
-          py: 1,
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius: "8px",
-          bgcolor: "background.paper",
-        }}
-      >
-        <Iconify
-          icon="solar:stop-circle-linear"
-          width={16}
-          sx={{ color: "text.secondary", flexShrink: 0 }}
-        />
-        <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-          {defaultStopLine}
-        </Typography>
-      </Stack>
+    ) : hasDefaultStopBanner ? (
+      <LiveStopBanner
+        stop={run.stop}
+        runStatus={run.status}
+        voice={isVoiceRun}
+      />
     ) : null;
 
   const showPauseBanner = !isTerminal && Boolean(run.pause);
@@ -71,14 +55,13 @@ export default function LiveRunBanners({
     stopBanner || showPauseBanner || showStalledBanner,
   );
 
-  if (!groupBar && !epochBar && !creditBanner && !hasInsetBanners) {
+  if (!groupBar && !creditBanner && !hasInsetBanners) {
     return null;
   }
 
   return (
     <Box data-testid="live-run-banners" sx={{ flexShrink: 0 }}>
       {groupBar}
-      {epochBar}
       {creditBanner}
 
       {hasInsetBanners && (
@@ -185,7 +168,6 @@ LiveRunBanners.propTypes = {
       since: PropTypes.string,
     }),
     stop: PropTypes.object,
-    epoch: PropTypes.object,
     group: PropTypes.object,
   }),
   isStalled: PropTypes.bool,
@@ -193,6 +175,5 @@ LiveRunBanners.propTypes = {
   pauseRetrySeconds: PropTypes.number,
   creditBanner: PropTypes.node,
   groupBarSlot: PropTypes.oneOfType([PropTypes.node, PropTypes.func]),
-  epochBarSlot: PropTypes.oneOfType([PropTypes.node, PropTypes.func]),
   stopBannerSlot: PropTypes.oneOfType([PropTypes.node, PropTypes.func]),
 };
