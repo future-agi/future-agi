@@ -20981,6 +20981,22 @@ export interface SkillsMigrationReviewResponseApi {
   result: SkillsContextMigrationReviewApi;
 }
 
+export interface SkillsHubLimitsApi {
+  max_tags: number;
+  max_files: number;
+  max_file_bytes: number;
+  max_version_bytes: number;
+  max_zip_bytes: number;
+  max_unzipped_bytes: number;
+  max_import_skills: number;
+  max_loose_files: number;
+}
+
+export interface SkillsLimitsResponseApi {
+  status: boolean;
+  result: SkillsHubLimitsApi;
+}
+
 export type LoadAgentApiNameSource =
   (typeof LoadAgentApiNameSource)[keyof typeof LoadAgentApiNameSource];
 
@@ -33378,6 +33394,25 @@ export interface RunFixRunApi {
   label: string;
 }
 
+export interface RunRegradeEvalChangeApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+/**
+ * Re-gradable eval edits or tool-call evaluation turned on since this run was graded; null when unchanged or not re-gradable.
+ */
+export interface RunRegradeAvailableApi {
+  changed_evals: RunRegradeEvalChangeApi[];
+  tool_evaluation_added: boolean;
+  /** @minimum 0 */
+  regrade_call_count: number;
+  /** @minimum 0 */
+  scenario_count: number;
+  estimated_credits: number;
+}
+
 export interface RunExecutionApi {
   id: string;
   run_test_id: string;
@@ -33418,6 +33453,7 @@ export interface RunExecutionApi {
   summary: RunSummaryApi;
   fix_run?: RunFixRunApi;
   must_pass_failed?: string[];
+  regrade_available?: RunRegradeAvailableApi;
 }
 
 export type HarnessCompareRunComparabilityApiReasonsItem =
@@ -36109,7 +36145,6 @@ export interface HarnessEnvironmentRunEvaluationQueuedApi {
 }
 
 export interface HarnessEnvironmentRunEvaluationsApi {
-  /** @minItems 1 */
   eval_config_ids: string[];
   /** Saved on the environment before grading starts; left as it is when absent. */
   enable_tool_evaluation?: boolean;
@@ -42103,6 +42138,24 @@ export interface DebugAnalysisFindingApi {
   evidence: DebugAnalysisEvidenceApi[];
 }
 
+export type DebugAnalysisCostApiStatus =
+  (typeof DebugAnalysisCostApiStatus)[keyof typeof DebugAnalysisCostApiStatus];
+
+export const DebugAnalysisCostApiStatus = {
+  estimated: "estimated",
+  actual: "actual",
+  unavailable: "unavailable",
+} as const;
+
+export interface DebugAnalysisCostApi {
+  status: DebugAnalysisCostApiStatus;
+  credits: number;
+  credits_max: number;
+  /** @minimum 0 */
+  calls_count: number;
+  already_run: boolean;
+}
+
 export interface DebugAnalysisSummaryApi {
   measured_call_count: number;
   broken_goal_count: number;
@@ -42135,6 +42188,26 @@ export interface DebugAnalysisGoalApi {
   unexplained_call_ids: string[];
 }
 
+export type DebugAnalysisScoringWarningApiKind =
+  (typeof DebugAnalysisScoringWarningApiKind)[keyof typeof DebugAnalysisScoringWarningApiKind];
+
+export const DebugAnalysisScoringWarningApiKind = {
+  tool_evaluation_disabled: "tool_evaluation_disabled",
+} as const;
+
+export interface DebugAnalysisScoringWarningApi {
+  kind: DebugAnalysisScoringWarningApiKind;
+  affected_call_ids: string[];
+  /** @minimum 1 */
+  affected_call_count: number;
+  affected_goals: string[];
+  /** @minLength 1 */
+  message: string;
+  estimated_regrade_credits: number;
+  /** @minimum 0 */
+  regrade_call_count: number;
+}
+
 export interface TestExecutionDebugAnalysisResponseApi {
   test_execution_id: string;
   status: TestExecutionDebugAnalysisResponseApiStatus;
@@ -42144,9 +42217,11 @@ export interface TestExecutionDebugAnalysisResponseApi {
   error_message: string;
   report: DebugAnalysisReportApi;
   findings: DebugAnalysisFindingApi[];
+  cost: DebugAnalysisCostApi;
   summary: DebugAnalysisSummaryApi;
   goals: DebugAnalysisGoalApi[];
   one_offs: DebugAnalysisWayApi[];
+  scoring_warning: DebugAnalysisScoringWarningApi;
 }
 
 export interface TestExecutionDebugAnalysisNotFoundApi {
@@ -54046,6 +54121,12 @@ export interface ProjectListMetadataApi {
   total_pages: number;
 }
 
+export interface LinkedAgentRefApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
 export interface ProjectListItemApi {
   id: string;
   /** @minLength 1 */
@@ -54067,6 +54148,7 @@ export interface ProjectListItemApi {
   /** @minimum 0 */
   issues: number;
   tags: string[];
+  linked_agent?: LinkedAgentRefApi;
 }
 
 export interface ProjectListResultApi {
@@ -54169,6 +54251,8 @@ export interface ProjectDetailResultApi {
   /** Any valid JSON value. */
   tags?: ProjectDetailResultApiTags;
   sampling_rate: number;
+  linked_agent?: LinkedAgentRefApi;
+  has_traces?: boolean;
 }
 
 export interface ProjectDetailResponseApi {
@@ -56932,7 +57016,19 @@ export interface UserAlertMonitorEntitlementResponseApi {
   upgrade_cta?: UserAlertMonitorEntitlementResponseApiUpgradeCta;
 }
 
+export type UserAlertMonitorBulkMuteRequestApiStatusItem =
+  (typeof UserAlertMonitorBulkMuteRequestApiStatusItem)[keyof typeof UserAlertMonitorBulkMuteRequestApiStatusItem];
+
+export const UserAlertMonitorBulkMuteRequestApiStatusItem = {
+  triggered: "triggered",
+  healthy: "healthy",
+} as const;
+
 export interface UserAlertMonitorBulkMuteRequestApi {
+  search_text?: string;
+  project_id?: string[];
+  status?: UserAlertMonitorBulkMuteRequestApiStatusItem[];
+  metric_type?: string[];
   ids?: string[];
   is_mute?: boolean;
   select_all?: boolean;
@@ -64835,6 +64931,10 @@ export type TracerProjectProjectSdkCode200 = {
   next?: string;
   previous?: string;
   results: ProjectApi[];
+};
+
+export type TracerProjectReadParams = {
+  include_has_traces?: boolean;
 };
 
 export type TracerSavedSqlQueryListParams = {

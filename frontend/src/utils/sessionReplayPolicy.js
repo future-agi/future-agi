@@ -5,6 +5,7 @@ const DEFAULT_BLOCKED_PATH_PREFIXES = [
   "/dashboard/tasks",
   "/dashboard/annotations",
   "/dashboard/error-feed",
+  "/dashboard/insights",
 ];
 
 const runtimeBlockedPrefixes =
