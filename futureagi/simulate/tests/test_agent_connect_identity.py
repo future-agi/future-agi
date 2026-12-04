@@ -3,7 +3,7 @@ upload is its own agent, an upload carries no GitHub fields, and a private
 repository is known by the id GitHub gives it."""
 
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from unittest.mock import patch
 
 import pytest
@@ -530,8 +530,11 @@ class TestOneAgentPerBranch:
         assert seen == [(False, False)]
 
     @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize(
+        "in_transaction", [False, True], ids=["outside-transaction", "in-transaction"]
+    )
     def test_connect_checked_source_releases_lock_before_github_lookup_on_race(
-        self, organization, workspace, user, github
+        self, organization, workspace, user, github, in_transaction
     ):
         cache.delete(default_branch_key(workspace.id, "acme/agent"))
         github.reset_mock()
@@ -586,6 +589,7 @@ class TestOneAgentPerBranch:
                 seen.append((lock_depth is not None, connection.in_atomic_block))
             return answer(repository, credential=credential, purpose=purpose)
 
+        outer = real_atomic() if in_transaction else nullcontext()
         github.side_effect = record
         with (
             patch.object(
@@ -595,6 +599,7 @@ class TestOneAgentPerBranch:
             patch.object(
                 agent_connect.transaction, "atomic", side_effect=tracked_atomic
             ),
+            outer,
         ):
             again = connect_checked_source(
                 organization=organization,
@@ -608,7 +613,7 @@ class TestOneAgentPerBranch:
         assert competing is not None
         assert again.created is False
         assert again.definition.id == competing.definition.id
-        assert seen == [(False, False)]
+        assert seen == [(in_transaction, in_transaction)]
         assert (
             AgentDefinition.no_workspace_objects.filter(
                 organization=organization

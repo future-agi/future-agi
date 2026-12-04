@@ -610,7 +610,7 @@ def connect_checked_source(
                     source,
                     claim=True,
                     default_branch=default_branch,
-                    allow_network=False,
+                    allow_network=not can_retry_outside_lock,
                     raise_on_uncached=can_retry_outside_lock,
                 )
                 if found is not None:
