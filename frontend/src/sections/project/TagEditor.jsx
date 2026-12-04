@@ -74,7 +74,14 @@ const confirmedByProject = new Map();
 // a projectId in their variables.
 const TAG_SAVE_KEY = ["project-tags", "save"];
 
-const TagEditor = ({ projectId, tags: listTags }) => {
+const TagEditor = ({
+  projectId,
+  projectName,
+  tags: listTags,
+  variant,
+  listRefreshFailed = false,
+  onRetryList,
+}) => {
   const [opened, setOpened] = useState(false);
   const queryClient = useQueryClient();
 
@@ -85,7 +92,12 @@ const TagEditor = ({ projectId, tags: listTags }) => {
   // shared project detail once.
   const hasListTags = Array.isArray(listTags);
 
-  const { data: detailTags, isError: isDetailError } = useQuery({
+  const {
+    data: detailTags,
+    isError: isDetailError,
+    isFetching: isDetailFetching,
+    refetch: refetchDetail,
+  } = useQuery({
     queryKey: projectQueryKey,
     queryFn: () => fetchProjectDetail(projectId),
     select: selectProjectTags,
@@ -284,10 +296,21 @@ const TagEditor = ({ projectId, tags: listTags }) => {
   // empty, and a save would replace the project's tags with only the new one.
   const headerNotLoaded = !hasListTags && detailTags === undefined;
 
+  // Whether the tags on screen are known and current. A failed refresh keeps
+  // the last-known tags (the query keeps its data) but pauses edits.
+  let status = "ready";
+  if (hasListTags) {
+    if (listRefreshFailed) status = "stale";
+  } else if (headerNotLoaded) {
+    status = isDetailError ? "unavailable" : "loading";
+  } else if (isDetailError) {
+    status = "stale";
+  }
+
   const save = (next) => {
     // A picker left open while the header switched to a project whose tags
-    // have not loaded must not save either.
-    if (headerNotLoaded) return;
+    // have not loaded must not save either, nor one whose refresh failed.
+    if (status !== "ready") return;
     mutation.mutate({
       projectId,
       tags: next,
@@ -296,6 +319,8 @@ const TagEditor = ({ projectId, tags: listTags }) => {
     });
   };
 
+  // The list cell shows loading and failure in place and still opens its
+  // read-only view; the header keeps its disabled trigger until tags load.
   return (
     <TagPicker
       tags={tags}
@@ -305,17 +330,28 @@ const TagEditor = ({ projectId, tags: listTags }) => {
       knownError={isKnownTagsError}
       knownFetching={isKnownTagsFetching}
       onRetryKnown={() => refetchKnownTags()}
-      disabled={headerNotLoaded}
+      disabled={headerNotLoaded && variant !== "list"}
       disabledReason={
         isDetailError ? "Tags could not be loaded" : "Loading tags"
       }
+      variant={variant}
+      projectName={projectName}
+      status={status}
+      onRetryTags={hasListTags ? onRetryList : () => refetchDetail()}
+      tagsFetching={!hasListTags && isDetailFetching}
     />
   );
 };
 
 TagEditor.propTypes = {
   projectId: PropTypes.string.isRequired,
+  projectName: PropTypes.string,
   tags: PropTypes.arrayOf(PropTypes.string),
+  // "list" for the Observe project list cell; see TagPicker.
+  variant: PropTypes.oneOf(["picker", "list"]),
+  // The list read behind `tags` failed to refresh; its last rows are shown.
+  listRefreshFailed: PropTypes.bool,
+  onRetryList: PropTypes.func,
 };
 
 export default TagEditor;
