@@ -309,7 +309,6 @@ def ingest_result_receipt(
                 _apply_receipt_to_call(
                     allocation, body, recovered_artifact_ids=recovered_artifact_ids
                 )
-                _sync_receipt_status_from_benchmark_verdict(existing, allocation)
                 update_execution_counts(attempt.job)
                 if replay_usage:
                     transaction.on_commit(lambda: replay_harness_usage(attempt))
@@ -374,7 +373,6 @@ def ingest_result_receipt(
         _apply_receipt_to_call(
             allocation, body, recovered_artifact_ids=recovered_artifact_ids
         )
-        _sync_receipt_status_from_benchmark_verdict(receipt, allocation)
         update_execution_counts(attempt.job)
         if replay_usage:
             transaction.on_commit(lambda: replay_harness_usage(attempt))
@@ -1372,25 +1370,8 @@ def _authoritative_benchmark_status(verdict: dict[str, Any]) -> str:
     if str(verdict.get("grading_status") or "") == "ungraded" or bool(
         verdict.get("nl_assertions_ungraded")
     ):
-        return "errored"
+        return "ungraded"
     return "passed" if bool(verdict.get("passed")) else "failed"
-
-
-def _sync_receipt_status_from_benchmark_verdict(
-    receipt: HostedHarnessReceipt, allocation: Any
-) -> None:
-    """Sync receipt status to the authoritative server-side benchmark verdict whenever graded."""
-    call = getattr(allocation, "call_execution", None)
-    call_meta = getattr(call, "call_metadata", None) or {}
-    verdict = call_meta.get("benchmark_grader") if isinstance(call_meta, dict) else None
-    if not isinstance(verdict, dict):
-        return
-    if receipt.status not in _NEUTRAL_RECEIPT_STATUSES and not verdict:
-        return
-    authoritative = _authoritative_benchmark_status(verdict)
-    if receipt.status != authoritative:
-        receipt.status = authoritative
-        receipt.save(update_fields=["status", "updated_at"])
 
 
 def _call_lifecycle_status(body: dict[str, Any]) -> str:

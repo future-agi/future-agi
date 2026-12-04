@@ -274,13 +274,17 @@ export function harnessDetailToEnvironment(detail) {
       seedServices: services?.length ? "real" : "mock",
       scenarios: detail.scenarios?.length ? "real" : "mock",
     },
-    benchmarkRelease: benchmarkReleaseFromApi(detail.benchmark_release),
-    upstreamUpdate: upstreamUpdateFromApi(detail.upstream_update),
+    benchmarkRelease: benchmarkReleaseFromApi(
+      overview?.benchmark_release ?? detail.benchmark_release,
+    ),
+    upstreamUpdate: upstreamUpdateFromApi(
+      overview?.upstream_update ?? detail.upstream_update,
+    ),
     // A composition or locked public benchmark is assembled from a sealed release and has no contract of its own.
     detailReady:
       contract != null ||
       detail.composition != null ||
-      detail.benchmark_release != null,
+      (overview?.benchmark_release ?? detail.benchmark_release) != null,
   };
 
   const scenarios = Array.isArray(detail.scenarios)

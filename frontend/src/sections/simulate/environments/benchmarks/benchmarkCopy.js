@@ -46,12 +46,14 @@ export function metricLabelForRepeats(repeats) {
 }
 
 export function formatRepeatsMetric(repeats, metricName) {
-  const count = repeats ?? 1;
+  if (repeats == null) {
+    return metricName || "—";
+  }
   const resolved =
     metricName === "pass^k"
-      ? `pass^${count}`
-      : metricName || metricLabelForRepeats(count);
-  return `${count} (${resolved})`;
+      ? `pass^${repeats}`
+      : metricName || metricLabelForRepeats(repeats);
+  return `${repeats} (${resolved})`;
 }
 
 export function subsetNoticeOf({ isSubset, subsetLabel, count, total }) {
@@ -87,13 +89,11 @@ export function lockedParitySummaryOf(parity) {
 
 const VERIFICATION_MODE_LABELS = {
   live_upstream_world_replay: "Live upstream world replay",
-  pinned_reference_replay: "Pinned reference replay",
 };
 
 const SOURCE_MODE_LABELS = {
   upstream_checkout: "Upstream checkout",
   pinned_archive: "Pinned archive",
-  bundled_fixtures: "Pinned reference fixtures",
 };
 
 const WORLD_RUNTIME_LABELS = {

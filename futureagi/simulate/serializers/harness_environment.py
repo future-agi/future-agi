@@ -1313,12 +1313,6 @@ class HarnessEnvironmentDetailSerializer(serializers.Serializer):
         allow_null=True,
         help_text="edit: the cast is edited on the Actors tab; list: its actors are listed read-only; null: no tab.",
     )
-    benchmark_release = HarnessBenchmarkReleaseMetadataSerializer(
-        allow_null=True, required=False
-    )
-    upstream_update = HarnessBenchmarkUpstreamUpdateSerializer(
-        allow_null=True, required=False
-    )
 
 
 class HarnessScenarioFaultSerializer(serializers.Serializer):

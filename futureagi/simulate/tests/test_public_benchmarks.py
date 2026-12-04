@@ -62,11 +62,7 @@ from simulate.services.hosted_harness import (
 )
 from simulate.services.hosted_harness_ingestion import (
     _apply_receipt_to_call,
-    _sync_receipt_status_from_benchmark_verdict,
-)
-from simulate.services.public_benchmark_fixtures import (
-    TAU2_JUDGE_MODEL_ID,
-    TAU2_NL_JUDGE_PROMPT_DIGEST,
+    _authoritative_benchmark_status,
 )
 from simulate.services.public_benchmark_runtime import (
     BENCHMARK_GRADER_PROOF_ENGINE,
@@ -77,7 +73,6 @@ from simulate.services.public_benchmark_runtime import (
     SOURCE_MODE_PINNED_ARCHIVE,
     TRUSTED_VERDICT_REQUIRED_REASON,
     VERIFICATION_MODE_LIVE_WORLD_REPLAY,
-    VERIFICATION_MODE_PINNED_REPLAY,
     WORLD_RUNTIME_TAU2_BENCH,
     WORLD_RUNTIME_TAU_BENCH,
     benchmark_job_egress_domains,
@@ -211,11 +206,7 @@ def _write_parity_result(
         "known_failure_task": spec.known_failure_task,
         "known_failure_matched": True,
         "reference_agent": "pinned-reference-agent",
-        "verification_mode": (
-            VERIFICATION_MODE_LIVE_WORLD_REPLAY
-            if spec.id in ("tau-bench-retail", "tau-bench-airline", "tau2-bench")
-            else VERIFICATION_MODE_PINNED_REPLAY
-        ),
+        "verification_mode": VERIFICATION_MODE_LIVE_WORLD_REPLAY,
         "source_mode": SOURCE_MODE_PINNED_ARCHIVE,
         "world_runtime": (
             WORLD_RUNTIME_TAU_BENCH
@@ -597,13 +588,20 @@ class TestBenchmarkCatalogAndOrgScopedPrivateRepos:
         tau2 = by_id["tau2-bench"]
         assert tau2["world_runtime"] == WORLD_RUNTIME_TAU2_BENCH
         assert tau2["determinism"] == "pinned_nondeterministic"
-        assert (
-            tau2["non_deterministic_pinning"]["judge_model_id"] == TAU2_JUDGE_MODEL_ID
+        assert tau2["access_status"] == "needs_access"
+        assert tau2["non_deterministic_pinning"]["judge_model_id"]
+        assert tau2["non_deterministic_pinning"]["judge_prompt_digest"].startswith(
+            "sha256:"
         )
-        assert (
-            tau2["non_deterministic_pinning"]["judge_prompt_digest"]
-            == TAU2_NL_JUDGE_PROMPT_DIGEST
-        )
+        assert by_id["terminal-bench"]["access_status"] == "needs_access"
+
+        # Phase B / dual-control benchmarks marked needs_access cannot be imported yet
+        for gated_id in ("tau2-bench", "terminal-bench"):
+            denied = auth_client.post(
+                IMPORTS_URL, {"benchmark_id": gated_id}, format="json"
+            )
+            assert denied.status_code == 403
+            assert denied.json()["error"] == "benchmark_needs_access"
 
     def test_private_benchmark_listing_is_org_scoped_and_refuses_import(
         self, auth_client, organization
@@ -937,7 +935,7 @@ class TestE2BJobFailureAndReconciliation:
         created = auth_client.post(
             IMPORTS_URL,
             {
-                "benchmark_id": "tau2-bench",
+                "benchmark_id": "tau-bench-retail",
                 "task_selection_mode": "subset",
                 "subset_size": 5,
             },
@@ -1222,6 +1220,8 @@ class TestBenchmarkVerdictIngestionAndOfficialScores:
         assert stored["grader_kind"] == "tau_bench_db_hash"
         assert call.call_metadata["harness_outcome_status"] == "failed"
 
+        # Receipt stays immutable after ingestion so its digest remains valid;
+        # authoritative benchmark grading outcome lives on call_metadata.
         receipt = HostedHarnessReceipt.no_workspace_objects.create(
             job=run_job,
             attempt=attempt,
@@ -1232,9 +1232,23 @@ class TestBenchmarkVerdictIngestionAndOfficialScores:
             digest=canonical_digest(body),
             body=body,
         )
-        _sync_receipt_status_from_benchmark_verdict(receipt, allocation)
         receipt.refresh_from_db()
-        assert receipt.status == "failed"
+        assert receipt.status == "pending_grading"
+        assert receipt.digest == canonical_digest(receipt.body)
+
+        # Ungraded infrastructure/rubric faults stay "ungraded" (never masked as agent "errored")
+        assert (
+            _authoritative_benchmark_status(
+                {"passed": False, "errored": False, "grading_status": "ungraded"}
+            )
+            == "ungraded"
+        )
+        assert (
+            _authoritative_benchmark_status(
+                {"passed": False, "errored": True, "grading_status": "ungraded"}
+            )
+            == "errored"
+        )
 
     def test_mismatched_verdict_nl_ungraded_and_missing_verdict_fail_closed(
         self, auth_client, dispatch_spy, tmp_path
@@ -1242,12 +1256,23 @@ class TestBenchmarkVerdictIngestionAndOfficialScores:
         locked = _import_and_lock_via_e2b(
             auth_client,
             tmp_path,
-            benchmark_id="tau2-bench",
+            benchmark_id="tau-bench-retail",
             task_selection_mode="subset",
-            selected_task_ids=["telecom-1"],
+            selected_task_ids=["retail-1"],
             repeats=4,
         )
         env_job = HostedHarnessJob.no_workspace_objects.get(id=locked["environment_id"])
+        # Validate tau2_dual_control verdict handling via locked benchmark metadata
+        tau2_spec = get_benchmark_spec("tau2-bench")
+        env_job.payload["metadata"]["benchmark_release"] = {
+            **env_job.payload["metadata"]["benchmark_release"],
+            "benchmark_id": tau2_spec.id,
+            "benchmark_name": tau2_spec.name,
+            "grader_kind": tau2_spec.grader_kind,
+            "grader_label": tau2_spec.grader_label,
+            "upstream_revision": tau2_spec.default_revision,
+        }
+        env_job.save(update_fields=["payload"])
 
         class _StubCall:
             def __init__(self):
@@ -1262,7 +1287,7 @@ class TestBenchmarkVerdictIngestionAndOfficialScores:
             verdict={
                 "grader_kind": "tau_bench_db_hash",
                 "benchmark_id": "tau2-bench",
-                "upstream_revision": locked["upstream_revision"],
+                "upstream_revision": tau2_spec.default_revision,
                 "passed": True,
             },
             trusted_runner_receipt=True,
@@ -1281,7 +1306,7 @@ class TestBenchmarkVerdictIngestionAndOfficialScores:
             verdict={
                 "grader_kind": "tau2_dual_control",
                 "benchmark_id": "tau2-bench",
-                "upstream_revision": locked["upstream_revision"],
+                "upstream_revision": tau2_spec.default_revision,
                 "passed": True,
                 "nl_assertions_ungraded": True,
             },
@@ -1331,7 +1356,7 @@ class TestBenchmarkVerdictIngestionAndOfficialScores:
             verdict={
                 "grader_kind": "tau2_dual_control",
                 "benchmark_id": "tau2-bench",
-                "upstream_revision": locked["upstream_revision"],
+                "upstream_revision": tau2_spec.default_revision,
                 "passed": False,
                 "errored": True,
                 "reason": "agent crashed mid-trial",
@@ -1360,7 +1385,7 @@ class TestBenchmarkVerdictIngestionAndOfficialScores:
             verdict={
                 "grader_kind": "tau2_dual_control",
                 "benchmark_id": "tau2-bench",
-                "upstream_revision": locked["upstream_revision"],
+                "upstream_revision": tau2_spec.default_revision,
                 "passed": True,
             },
             trusted_runner_receipt=False,
@@ -1378,28 +1403,39 @@ class TestBenchmarkVerdictIngestionAndOfficialScores:
             "benchmark_verdict" in alk_simulate_ingestion._RESERVED_CALL_METADATA_KEYS
         )
 
-    def test_terminal_bench_pure_python_pytest_observations_without_subprocess(
+    def test_platform_never_grades_terminal_bench_artifacts_in_process(
         self, auth_client, dispatch_spy, tmp_path
     ):
         locked = _import_and_lock_via_e2b(
             auth_client,
             tmp_path,
-            benchmark_id="terminal-bench",
+            benchmark_id="tau-bench-airline",
             task_selection_mode="subset",
-            selected_task_ids=["git-bisect-fix"],
+            selected_task_ids=["airline-1"],
             repeats=1,
         )
         env_job = HostedHarnessJob.no_workspace_objects.get(id=locked["environment_id"])
+        tbench_spec = get_benchmark_spec("terminal-bench")
+        env_job.payload["metadata"]["benchmark_release"] = {
+            **env_job.payload["metadata"]["benchmark_release"],
+            "benchmark_id": tbench_spec.id,
+            "benchmark_name": tbench_spec.name,
+            "grader_kind": tbench_spec.grader_kind,
+            "grader_label": tbench_spec.grader_label,
+            "upstream_revision": tbench_spec.default_revision,
+        }
+        env_job.save(update_fields=["payload"])
 
         class _StubCall:
             def __init__(self):
                 self.pk = None
                 self.call_metadata: dict[str, Any] = {}
 
-        c_pass = _StubCall()
-        v_pass = record_hosted_benchmark_verdict(
+        # Raw artifacts without an authenticated E2B benchmark_verdict fail closed
+        c_raw = _StubCall()
+        v_raw = record_hosted_benchmark_verdict(
             env_job,
-            c_pass,
+            c_raw,
             artifacts={
                 "pytest_exit_code": 0,
                 "failed_tests": [],
@@ -1408,21 +1444,32 @@ class TestBenchmarkVerdictIngestionAndOfficialScores:
             trusted_runner_receipt=True,
             save=False,
         )
-        assert v_pass is not None
-        assert v_pass["passed"] is True
-        assert v_pass["errored"] is False
+        assert v_raw is not None
+        assert v_raw["passed"] is False
+        assert v_raw["errored"] is False
+        assert v_raw["grading_status"] == "ungraded"
+        assert v_raw["reason"] == TRUSTED_VERDICT_REQUIRED_REASON
 
-        c_fail = _StubCall()
-        v_fail = record_hosted_benchmark_verdict(
+        # Authenticated E2B verdict is validated and persisted
+        c_verdict = _StubCall()
+        v_ok = record_hosted_benchmark_verdict(
             env_job,
-            c_fail,
-            artifacts={"pytest_exit_code": 1, "failed_tests": ["test_git_bisect"]},
+            c_verdict,
+            verdict={
+                "schema_version": BENCHMARK_VERDICT_SCHEMA,
+                "grader_kind": tbench_spec.grader_kind,
+                "benchmark_id": tbench_spec.id,
+                "upstream_revision": tbench_spec.default_revision,
+                "passed": True,
+                "reward": 1.0,
+                "reason": "container verification tests passed",
+            },
             trusted_runner_receipt=True,
             save=False,
         )
-        assert v_fail is not None
-        assert v_fail["passed"] is False
-        assert "test_git_bisect" in v_fail["reason"]
+        assert v_ok is not None
+        assert v_ok["passed"] is True
+        assert v_ok["grading_status"] == "graded"
 
     def test_official_pass_k_math_excludes_ungraded_and_counts_errored_as_failed(
         self, auth_client, dispatch_spy, tmp_path
@@ -1493,9 +1540,29 @@ class TestBenchmarkVerdictIngestionAndOfficialScores:
         assert math.isclose(score["score"], 0.5, rel_tol=1e-6)
         assert score["passed"] == 1
         assert score["total"] == 2
+        assert score["graded_tasks"] == 2
+        assert score["excluded_tasks"] == 0
         assert score["errored_trials"] == 1
         assert score["ungraded_trials"] == 1
         assert score["grading_status"] == "partial"
+        assert "—" not in score["note"]
+        assert "not directly comparable" in score["note"]
+
+        # When any task has fewer than k graded trials, withhold score instead of inflating
+        partial_rows = rows[:2]  # only retail-1 has 2 graded trials; retail-2 has 0
+        withheld = compute_run_official_benchmark_score(
+            env_job,
+            None,
+            partial_rows,
+            selected_keys=["retail-1", "retail-2"],
+            repeats=2,
+        )
+        assert withheld is not None
+        assert withheld["score"] is None
+        assert withheld["grading_status"] == "partial"
+        assert withheld["graded_tasks"] == 1
+        assert withheld["excluded_tasks"] == 1
+        assert withheld["total"] == 2
 
 
 # =============================================================================================
@@ -1657,12 +1724,25 @@ class TestRound1ReviewRegressions:
         locked = _import_and_lock_via_e2b(
             auth_client,
             tmp_path,
-            benchmark_id="tau2-bench",
-            upstream_revision="c339866",
+            benchmark_id="tau-bench-retail",
+            upstream_revision="59a200c",
             task_selection_mode="subset",
-            selected_task_ids=["telecom-1"],
+            selected_task_ids=["retail-1"],
         )
         env_job = HostedHarnessJob.no_workspace_objects.get(id=locked["environment_id"])
+        tau2_spec = get_benchmark_spec("tau2-bench")
+        pinning = tau2_spec.non_deterministic_pinning or {}
+        judge_model_id = str(pinning["judge_model_id"])
+        judge_prompt_digest = str(pinning["judge_prompt_digest"])
+        env_job.payload["metadata"]["benchmark_release"] = {
+            **env_job.payload["metadata"]["benchmark_release"],
+            "benchmark_id": tau2_spec.id,
+            "benchmark_name": tau2_spec.name,
+            "grader_kind": tau2_spec.grader_kind,
+            "grader_label": tau2_spec.grader_label,
+            "upstream_revision": "c339866",
+        }
+        env_job.save(update_fields=["payload"])
 
         class _StubCall:
             def __init__(self):
@@ -1677,8 +1757,8 @@ class TestRound1ReviewRegressions:
             "benchmark_id": "tau2-bench",
             "upstream_revision": "c339866a1b2c3d4e5f678901234567890abcdef1",
             "passed": True,
-            "judge_model_id": TAU2_JUDGE_MODEL_ID,
-            "judge_prompt_digest": TAU2_NL_JUDGE_PROMPT_DIGEST,
+            "judge_model_id": judge_model_id,
+            "judge_prompt_digest": judge_prompt_digest,
             "details": {
                 "checked_count": 3,
                 "nested_list": [
@@ -1702,8 +1782,8 @@ class TestRound1ReviewRegressions:
         )
         assert v_full is not None
         assert v_full["passed"] is True
-        assert v_full["judge_model_id"] == TAU2_JUDGE_MODEL_ID
-        assert v_full["judge_prompt_digest"] == TAU2_NL_JUDGE_PROMPT_DIGEST
+        assert v_full["judge_model_id"] == judge_model_id
+        assert v_full["judge_prompt_digest"] == judge_prompt_digest
         assert v_full["details"] == {"checked_count": 3, "nested_list": [{"ok": True}]}
 
         # "local-checkout" and omitted identity fields never match pinned revision
@@ -1748,15 +1828,15 @@ class TestRound1ReviewRegressions:
         assert not bad_art.is_valid()
         assert "env_assertion_checks" in bad_art.errors
 
-    def test_untrusted_sdk_refuses_terminal_bench_pass_and_strips_hosted_receipt(
+    def test_untrusted_sdk_refuses_benchmark_pass_and_strips_hosted_receipt(
         self, auth_client, dispatch_spy, tmp_path
     ):
         locked = _import_and_lock_via_e2b(
             auth_client,
             tmp_path,
-            benchmark_id="terminal-bench",
+            benchmark_id="tau-bench-airline",
             task_selection_mode="subset",
-            selected_task_ids=["git-bisect-fix"],
+            selected_task_ids=["airline-1"],
         )
         env_job = HostedHarnessJob.no_workspace_objects.get(id=locked["environment_id"])
 
@@ -1922,10 +2002,10 @@ class TestRound1ReviewRegressions:
             id=l_resp.json()["lock_job_id"]
         )
         imp.refresh_from_db()
-        # Mutate parity_report copy passed only to _write_seal_result so archive claims bundled mode
+        # Mutate parity_report copy passed only to _write_seal_result so archive claims non-live mode
         imp.parity_report = {
             **imp.parity_report,
-            "verification_mode": VERIFICATION_MODE_PINNED_REPLAY,
+            "verification_mode": "pinned_reference_replay",
         }
         drifted_seal_dir = _write_seal_result(
             tmp_path / "seal-drifted-mode", benchmark_import=imp

@@ -18,9 +18,12 @@ const formatFractionPercent = (score) => `${Math.round(score * 1000) / 10}%`;
 export default function OfficialBenchmarkScoreCard({ officialScore, sx }) {
   if (!officialScore) return null;
 
+  const isPartialWithheld =
+    officialScore.gradingStatus === "partial" && officialScore.score == null;
   const isUngraded =
-    officialScore.gradingStatus === "ungraded" || officialScore.score == null;
-  const isPartial = !isUngraded && officialScore.gradingStatus === "partial";
+    !isPartialWithheld &&
+    (officialScore.gradingStatus === "ungraded" || officialScore.score == null);
+  const isPartial = officialScore.gradingStatus === "partial";
 
   const subsetLine = subsetNoticeOf({
     isSubset: officialScore.isSubset,
@@ -37,6 +40,8 @@ export default function OfficialBenchmarkScoreCard({ officialScore, sx }) {
     officialScore.gradedTasks != null &&
       officialScore.total != null &&
       `${officialScore.gradedTasks} of ${officialScore.total} tasks graded`,
+    officialScore.excludedTasks > 0 &&
+      `${officialScore.excludedTasks} task${officialScore.excludedTasks === 1 ? "" : "s"} excluded`,
     officialScore.erroredTrials > 0 &&
       `${officialScore.erroredTrials} errored trial${officialScore.erroredTrials === 1 ? "" : "s"}`,
     officialScore.ungradedTrials > 0 &&
@@ -82,12 +87,17 @@ export default function OfficialBenchmarkScoreCard({ officialScore, sx }) {
                 typography: "m1",
                 fontWeight: 600,
                 fontVariantNumeric: "tabular-nums",
-                color: isUngraded ? "text.secondary" : "text.primary",
+                color:
+                  isUngraded || isPartialWithheld
+                    ? "text.secondary"
+                    : "text.primary",
               }}
             >
-              {isUngraded
-                ? "Pending benchmark grader"
-                : formatFractionPercent(officialScore.score)}
+              {isPartialWithheld
+                ? "Score withheld (partial)"
+                : isUngraded
+                  ? "Pending benchmark grader"
+                  : formatFractionPercent(officialScore.score)}
             </Typography>
             <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
               {formatRepeatsMetric(
@@ -160,6 +170,7 @@ OfficialBenchmarkScoreCard.propTypes = {
     passed: PropTypes.number,
     total: PropTypes.number,
     gradedTasks: PropTypes.number,
+    excludedTasks: PropTypes.number,
     erroredTrials: PropTypes.number,
     ungradedTrials: PropTypes.number,
     gradingStatus: PropTypes.string,

@@ -860,12 +860,12 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
     );
   });
 
-  it("renders Pinned reference replay and honest E2B loading copy on ParityCheckStep", () => {
+  it("renders Live upstream world replay and honest E2B loading copy on ParityCheckStep", () => {
     const { rerender } = render(
       <ParityCheckStep
         importDetail={{
           id: "imp-initial",
-          sourceMode: "bundled_fixtures",
+          sourceMode: "pinned_archive",
           parity: null,
         }}
         checking
@@ -917,20 +917,20 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
     rerender(
       <ParityCheckStep
         importDetail={{
-          id: "imp-pinned",
-          benchmarkName: "Terminal-Bench",
-          upstream: "laude-institute/terminal-bench",
-          upstreamRevision: "v0.2.1",
-          graderLabel: "Terminal-Bench pytest harness",
-          upstreamTotalTasks: 80,
-          sourceMode: "bundled_fixtures",
+          id: "imp-live",
+          benchmarkName: "τ-bench · Retail",
+          upstream: "sierra-research/tau-bench",
+          upstreamRevision: "59a200c",
+          graderLabel: "τ-bench DB-hash grader",
+          upstreamTotalTasks: 115,
+          sourceMode: "pinned_archive",
           parity: {
             matched: 20,
             total: 20,
             isMatched: true,
             knownFailures: 1,
             referenceAgent: "gpt-4o-ref",
-            verificationMode: "pinned_reference_replay",
+            verificationMode: "live_upstream_world_replay",
             worldRuntime: null,
             rows: [],
             mismatch: null,
@@ -943,7 +943,7 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
       />,
     );
 
-    expect(screen.getByText("Pinned reference replay")).toBeInTheDocument();
+    expect(screen.getByText("Live upstream world replay")).toBeInTheDocument();
   });
 
   it("polls async E2B parity check (202 checking_parity -> Running parity in E2B sandbox -> parity_passed enables Continue to lock)", async () => {

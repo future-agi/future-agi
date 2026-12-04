@@ -1,12 +1,10 @@
 """Pure-Django benchmark verdict validation and storage for locked public benchmarks.
 
-Platform is a thin control plane: all τ-bench / τ²-bench world replay and grading
-runs exclusively inside E2B sandboxes via ALK. This module validates authenticated
+Platform is a thin control plane: all benchmark world replay and grading runs
+exclusively inside E2B sandboxes via ALK. This module validates authenticated
 E2B ``benchmark_verdict`` payloads against locked release metadata, enforces
-non-deterministic NL assertion honesty, supports structured Phase-B
-``terminal_bench`` pytest observation grading (integers/strings only — zero
-subprocesses), and fails closed whenever a trusted E2B verdict is missing or
-mismatched.
+non-deterministic NL assertion honesty, and fails closed whenever a trusted E2B
+verdict is missing or mismatched.
 """
 
 from __future__ import annotations
@@ -16,26 +14,20 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+import structlog
 from django.utils import timezone
 
 from simulate.models import HostedHarnessJob
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 
+logger = structlog.get_logger(__name__)
+
 BENCHMARK_VERDICT_SCHEMA = "futureagi.benchmark-verdict.v1"
 
-VERIFICATION_MODE_PINNED_REPLAY = "pinned_reference_replay"
-VERIFICATION_MODE_PINNED_TRAJECTORY_REPLAY = "pinned_reference_trajectory_replay"
 VERIFICATION_MODE_LIVE_WORLD_REPLAY = "live_upstream_world_replay"
-VALID_VERIFICATION_MODES = frozenset(
-    {
-        VERIFICATION_MODE_LIVE_WORLD_REPLAY,
-        VERIFICATION_MODE_PINNED_REPLAY,
-        VERIFICATION_MODE_PINNED_TRAJECTORY_REPLAY,
-    }
-)
+VALID_VERIFICATION_MODES = frozenset({VERIFICATION_MODE_LIVE_WORLD_REPLAY})
 SOURCE_MODE_UPSTREAM_CHECKOUT = "upstream_checkout"
 SOURCE_MODE_PINNED_ARCHIVE = "pinned_archive"
-SOURCE_MODE_BUNDLED_FIXTURES = "bundled_fixtures"
 WORLD_RUNTIME_TAU_BENCH = "tau_bench_world"
 WORLD_RUNTIME_TAU2_BENCH = "tau2_bench_world"
 DB_HASH_ALGO_TAU_BENCH = "tau_bench_consistent_hash"
@@ -49,10 +41,6 @@ SUPPORTED_PARITY_FIX_ACTIONS = frozenset(
     {FIX_ACTION_RAISE_LIMIT, FIX_ACTION_MATCH_UPSTREAM}
 )
 REFERENCE_AGENT_NAME = "pinned-reference-agent"
-
-TERMINAL_BENCH_GRADER_KINDS = frozenset(
-    {"terminal_bench_container_tests", "terminal_bench_pytest"}
-)
 
 TRUSTED_VERDICT_REQUIRED_REASON = (
     "Trusted E2B benchmark verdict is required; Platform never runs ALK graders "
@@ -146,67 +134,6 @@ def safe_task_slug(task_id: str) -> str:
     prefix = re.sub(r"[^A-Za-z0-9._-]+", "_", task_id).strip("._-")[:48] or "task"
     digest = hashlib.sha256(task_id.encode("utf-8")).hexdigest()[:12]
     return f"{prefix}__{digest}"
-
-
-def grade_terminal_bench_runtime(
-    artifacts: Mapping[str, Any],
-    runtime_config: Mapping[str, Any] | None = None,
-    spec: Any = None,
-) -> tuple[bool, str, bool]:
-    """Evaluate structured E2B sandbox container test results (NEVER spawns subprocesses)."""
-    cfg = dict(runtime_config or {})
-    default_timeout = 180
-    if spec is not None and isinstance(
-        getattr(spec, "default_runtime_config", None), Mapping
-    ):
-        default_timeout = int(spec.default_runtime_config.get("timeout_seconds", 180))
-    timeout_seconds = float(cfg.get("timeout_seconds", default_timeout))
-
-    duration = artifacts.get("duration_seconds")
-    if duration is not None:
-        try:
-            duration_val = float(duration)
-        except (TypeError, ValueError):
-            return (
-                False,
-                "invalid duration_seconds in sandbox container artifacts",
-                False,
-            )
-        if duration_val > timeout_seconds:
-            return (
-                False,
-                f"task timed out after {timeout_seconds:g}s (required {duration_val:g}s)",
-                True,
-            )
-
-    exit_code = artifacts.get("pytest_exit_code")
-    if exit_code is None or isinstance(exit_code, bool):
-        return False, "missing sandbox container test exit code", False
-    try:
-        parsed_exit_code = int(exit_code)
-    except (TypeError, ValueError):
-        return False, "invalid sandbox container test exit code", False
-
-    raw_failed = artifacts.get("failed_tests")
-    if isinstance(raw_failed, (list, tuple, set)):
-        has_failed_tests = len(raw_failed) > 0
-        failed_desc = ", ".join(str(item) for item in raw_failed)
-    elif isinstance(raw_failed, int) and not isinstance(raw_failed, bool):
-        has_failed_tests = raw_failed > 0
-        failed_desc = str(raw_failed)
-    else:
-        has_failed_tests = bool(raw_failed)
-        failed_desc = str(raw_failed or "")
-
-    if parsed_exit_code == 0 and not has_failed_tests:
-        return True, "container verification tests passed", False
-    if has_failed_tests:
-        return (
-            False,
-            f"container verification failed tests ({failed_desc}, exit code {parsed_exit_code})",
-            False,
-        )
-    return False, f"container verification exited with code {parsed_exit_code}", False
 
 
 def _fail_closed_verdict(
@@ -448,11 +375,9 @@ def record_hosted_benchmark_verdict(
     Platform NEVER runs ALK graders or spawns subprocesses in-process:
     - Trusted E2B receipts with ``benchmark_verdict`` are validated against the locked
       release's ``grader_kind``, ``benchmark_id``, and ``upstream_revision``.
-    - Phase-B ``terminal_bench`` trials with structured ``pytest_exit_code`` /
-      ``failed_tests`` observations are evaluated purely in Python (zero subprocesses).
-    - Missing trusted verdicts on ``tau_bench_db_hash`` / ``tau2_dual_control`` (or any
-      untrusted SDK submission attempting to supply ``verdict`` or ``artifacts``) fail
-      closed as ``errored=False, passed=False, grading_status="ungraded"`` (tracked in
+    - Missing trusted verdicts (or any untrusted SDK submission attempting to supply
+      ``verdict`` or ``artifacts``) fail closed as
+      ``errored=False, passed=False, grading_status="ungraded"`` (tracked in
       ``ungraded_trials`` rather than deflating ``pass^k`` as an agent failure).
     """
     if environment_job is None or call_entry is None:
@@ -473,7 +398,13 @@ def record_hosted_benchmark_verdict(
                 str(meta["benchmark_id"]),
                 organization=getattr(environment_job, "organization", None),
             )
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "benchmark_spec_lookup_failed",
+                benchmark_id=str(meta.get("benchmark_id") or ""),
+                error_type=type(exc).__name__,
+                error=str(exc),
+            )
             spec = None
 
     call_metadata = dict(getattr(call_entry, "call_metadata", None) or {})
@@ -482,8 +413,6 @@ def record_hosted_benchmark_verdict(
         receipt_body = call_metadata.get("hosted_harness_receipt")
         if isinstance(receipt_body, Mapping):
             candidate = receipt_body.get("benchmark_artifacts")
-            if not isinstance(candidate, Mapping):
-                candidate = receipt_body.get("benchmark_trial_artifacts")
             if isinstance(candidate, Mapping):
                 trial_artifacts = candidate
 
@@ -498,11 +427,6 @@ def record_hosted_benchmark_verdict(
             trusted_verdict = receipt_body["benchmark_verdict"]
 
     now_iso = timezone.now().isoformat()
-    expected_grader_kind = str(meta["grader_kind"])
-    runtime_config = dict(
-        meta.get("runtime_config")
-        or (getattr(spec, "upstream_runtime_config", None) or {})
-    )
 
     stored: dict[str, Any]
     if trusted_verdict is not None:
@@ -529,39 +453,6 @@ def record_hosted_benchmark_verdict(
             now_iso=now_iso,
             scenario_key=scenario_key,
         )
-    elif (
-        trusted_runner_receipt
-        and expected_grader_kind in TERMINAL_BENCH_GRADER_KINDS
-        and isinstance(trial_artifacts, Mapping)
-        and (
-            "pytest_exit_code" in trial_artifacts
-            or "failed_tests" in trial_artifacts
-            or "duration_seconds" in trial_artifacts
-        )
-    ):
-        sanitized = {
-            k: trial_artifacts[k]
-            for k in ALLOWED_RUNTIME_OBSERVATION_KEYS
-            if k in trial_artifacts
-        }
-        passed, reason, timed_out = grade_terminal_bench_runtime(
-            sanitized, runtime_config, spec
-        )
-        stored = {
-            "grader_kind": expected_grader_kind,
-            "benchmark_id": str(meta["benchmark_id"]),
-            "release_id": str(meta["release_id"]),
-            "upstream_revision": str(meta["upstream_revision"]),
-            "passed": passed,
-            "reward": 1.0 if passed else 0.0,
-            "timed_out": timed_out,
-            "errored": False,
-            "grading_status": "graded",
-            "reason": reason,
-            "graded_at": now_iso,
-        }
-        if scenario_key:
-            stored["task_id"] = str(scenario_key)
     elif (
         verdict is not None
         or (isinstance(trial_artifacts, Mapping) and bool(trial_artifacts))

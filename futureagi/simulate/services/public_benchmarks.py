@@ -11,12 +11,15 @@ Locked benchmark releases reuse ``HarnessEnvironmentRelease``, ``HarnessSuiteRel
 
 from __future__ import annotations
 
+import json
 import math
+import os
 import secrets
 import uuid
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
+from pathlib import Path
 from typing import Any, Literal
 
 import structlog
@@ -58,11 +61,6 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     create_hosted_job,
 )
-from simulate.services.public_benchmark_fixtures import (
-    TAU2_JUDGE_MODEL_ID,
-    TAU2_NL_JUDGE_PROMPT_DIGEST,
-    TERMINAL_BENCH_REFERENCE_TASKS,
-)
 from simulate.services.public_benchmark_runtime import (
     BENCHMARK_GRADER_PROOF_ENGINE as BENCHMARK_GRADER_PROOF_ENGINE,
 )
@@ -79,7 +77,12 @@ from simulate.services.public_benchmark_runtime import (
     REFERENCE_AGENT_NAME as REFERENCE_AGENT_NAME,
 )
 from simulate.services.public_benchmark_runtime import (
-    SOURCE_MODE_BUNDLED_FIXTURES,
+    SOURCE_MODE_PINNED_ARCHIVE as SOURCE_MODE_PINNED_ARCHIVE,
+)
+from simulate.services.public_benchmark_runtime import (
+    SOURCE_MODE_UPSTREAM_CHECKOUT as SOURCE_MODE_UPSTREAM_CHECKOUT,
+)
+from simulate.services.public_benchmark_runtime import (
     SUPPORTED_PARITY_FIX_ACTIONS,
     VALID_VERIFICATION_MODES,
     benchmark_job_payload,
@@ -87,16 +90,7 @@ from simulate.services.public_benchmark_runtime import (
     safe_task_slug,
 )
 from simulate.services.public_benchmark_runtime import (
-    SOURCE_MODE_PINNED_ARCHIVE as SOURCE_MODE_PINNED_ARCHIVE,
-)
-from simulate.services.public_benchmark_runtime import (
-    SOURCE_MODE_UPSTREAM_CHECKOUT as SOURCE_MODE_UPSTREAM_CHECKOUT,
-)
-from simulate.services.public_benchmark_runtime import (
     VERIFICATION_MODE_LIVE_WORLD_REPLAY as VERIFICATION_MODE_LIVE_WORLD_REPLAY,
-)
-from simulate.services.public_benchmark_runtime import (
-    VERIFICATION_MODE_PINNED_REPLAY as VERIFICATION_MODE_PINNED_REPLAY,
 )
 from simulate.services.public_benchmark_runtime import (
     WORLD_RUNTIME_TAU2_BENCH as WORLD_RUNTIME_TAU2_BENCH,
@@ -113,20 +107,14 @@ RL_TRAIN_SPLIT_MESSAGE = (
 )
 
 _DETERMINISTIC_NOTE = "Grader is fully deterministic with exact parity across runs."
-_TAU2_DETERMINISM_NOTE = (
-    "Database state hash, required tool actions, and communication assertions are "
-    "deterministic with exact parity. Natural-language rubric assertions use a "
-    "pinned LLM judge configuration (exact judge_model_id, temperature=0.0, seed, "
-    "judge_prompt_digest, and repeats) and do not claim bit-identical determinism."
+_DEFAULT_CATALOG_PATH = (
+    Path(__file__).resolve().with_name("public_benchmark_catalog.json")
 )
-_TAU2_BASE_PINNING: dict[str, Any] = {
-    "component": "nl_assertions",
-    "judge_model_id": TAU2_JUDGE_MODEL_ID,
-    "judge_model_pin": TAU2_JUDGE_MODEL_ID,
-    "temperature": 0.0,
-    "seed": 42,
-    "judge_prompt_digest": TAU2_NL_JUDGE_PROMPT_DIGEST,
-    "repeats": 4,
+_DOMAIN_TASK_UNIT_LABELS: dict[str, str] = {
+    "retail": "retail test tasks",
+    "airline": "airline test tasks",
+    "telecom": "dual-control tasks",
+    "terminal": "terminal tasks",
 }
 
 
@@ -262,282 +250,160 @@ class BenchmarkSpec:
         }
 
 
-_PUBLIC_BENCHMARK_SPECS: tuple[BenchmarkSpec, ...] = (
-    BenchmarkSpec(
-        id="tau-bench-retail",
-        name="τ-bench · Retail",
-        family="tau-bench",
-        domain="retail",
-        modality="tool",
-        agent_type="tool_agent",
-        description=(
-            "Multi-turn retail customer service benchmark graded by deterministic "
-            "final database-state hash equality."
-        ),
-        upstream="github.com/sierra-research/tau-bench",
-        upstream_url="https://github.com/sierra-research/tau-bench",
-        license="MIT",
-        default_revision="59a200c",
-        latest_revision="59a200c",
-        available_revisions=(
-            BenchmarkRevision(
-                revision="59a200c",
-                label="upstream (59a200c)",
-                release_prefix="tau-59a200c-retail",
-                released_at="2025-08-17",
+def _extract_split_counts(raw_splits: Mapping[str, Any] | None) -> dict[str, int]:
+    splits_map = raw_splits if isinstance(raw_splits, Mapping) else {}
+    parsed: dict[str, int] = {
+        "train": int(splits_map.get("train", 0)),
+        "test": int(splits_map.get("test", 0)),
+    }
+    if int(splits_map.get("validation", 0)) > 0:
+        parsed["validation"] = int(splits_map["validation"])
+    return parsed
+
+
+def _spec_from_catalog_entry(entry: Mapping[str, Any]) -> BenchmarkSpec:
+    domain = str(entry.get("domain") or "benchmark")
+    raw_splits = entry.get("default_splits")
+    splits_map = raw_splits if isinstance(raw_splits, Mapping) else {}
+    default_splits = _extract_split_counts(splits_map)
+    test_only = bool(
+        entry.get("test_only")
+        if "test_only" in entry
+        else splits_map.get("test_only", default_splits["train"] == 0)
+    )
+    rl_allowed = bool(
+        entry.get("rl_allowed")
+        if "rl_allowed" in entry
+        else splits_map.get("rl_allowed", not test_only)
+    )
+    revisions = tuple(
+        BenchmarkRevision(
+            revision=str(rev["revision"]),
+            label=str(rev.get("label") or rev["revision"]),
+            release_prefix=str(rev.get("release_prefix") or rev["revision"]),
+            released_at=str(rev.get("released_at") or ""),
+            pinned_archive_url=(
+                str(rev["pinned_archive_url"])
+                if rev.get("pinned_archive_url")
+                else None
             ),
-            BenchmarkRevision(
-                revision="14bf0ef",
-                label="v1.0 (14bf0ef)",
-                release_prefix="tau-1.0-retail",
-                released_at="2025-02-10",
+            expected_sha256=(
+                str(rev.get("pinned_archive_sha256") or rev.get("expected_sha256"))
+                if (rev.get("pinned_archive_sha256") or rev.get("expected_sha256"))
+                else None
             ),
-            BenchmarkRevision(
-                revision="29c4a1d",
-                label="v1.1 (29c4a1d)",
-                release_prefix="tau-1.1-retail",
-                released_at="2025-06-18",
-            ),
+        )
+        for rev in (entry.get("available_revisions") or ())
+        if isinstance(rev, Mapping)
+    )
+    subset_presets = tuple(
+        SubsetPreset(
+            id=str(preset["id"]),
+            label=str(preset.get("label") or preset["id"]),
+            size=int(preset["size"]),
+            splits=_extract_split_counts(preset.get("splits")),
+        )
+        for preset in (entry.get("subset_presets") or ())
+        if isinstance(preset, Mapping)
+    )
+    raw_tasks = entry.get("reference_tasks") or entry.get("sample_tasks") or ()
+    sample_tasks = tuple(str(t) for t in raw_tasks if str(t).strip())
+    pinning = entry.get("non_deterministic_pinning")
+    raw_access_status = str(
+        entry.get("access_status") or BenchmarkAccessStatus.AVAILABLE
+    )
+    access_status = (
+        BenchmarkAccessStatus.NEEDS_ACCESS
+        if raw_access_status == BenchmarkAccessStatus.NEEDS_ACCESS
+        else BenchmarkAccessStatus.AVAILABLE
+    )
+    return BenchmarkSpec(
+        id=str(entry["id"]),
+        name=str(entry["name"]),
+        family=str(entry.get("family") or entry["id"]),
+        domain=domain,
+        modality=str(entry.get("modality") or "tool"),
+        agent_type=str(entry.get("agent_type") or "tool_agent"),
+        description=str(entry.get("description") or entry.get("summary") or ""),
+        upstream=str(entry.get("upstream") or ""),
+        upstream_url=str(entry.get("upstream_url") or ""),
+        license=str(entry.get("license") or ""),
+        default_revision=str(entry["default_revision"]),
+        latest_revision=str(entry.get("latest_revision") or entry["default_revision"]),
+        available_revisions=revisions,
+        grader_kind=str(entry["grader_kind"]),
+        grader_label=str(entry.get("grader_label") or entry["grader_kind"]),
+        metric_name=str(entry.get("metric_name") or "pass@1"),
+        default_repeats=int(entry.get("default_repeats") or 1),
+        upstream_total_tasks=int(entry.get("upstream_total_tasks") or 0),
+        task_unit_label=str(
+            entry.get("task_unit_label")
+            or _DOMAIN_TASK_UNIT_LABELS.get(domain)
+            or f"{domain} tasks"
         ),
-        grader_kind="tau_bench_db_hash",
-        grader_label="τ-bench DB-hash grader",
-        metric_name="pass^k",
-        default_repeats=4,
-        upstream_total_tasks=115,
-        task_unit_label="retail test tasks",
-        default_splits={"train": 500, "test": 115},
-        test_only=False,
-        rl_allowed=True,
-        rl_message=RL_TRAIN_SPLIT_MESSAGE,
-        known_failure_task="retail-17",
-        sample_tasks=(*(f"retail-{idx}" for idx in range(1, 20)), "retail-24"),
-        default_runtime_config={"max_turns": 30, "timeout_seconds": 120},
-        upstream_runtime_config={"max_turns": 30, "timeout_seconds": 120},
-        subset_presets=(
-            SubsetPreset(
-                id="retail-40",
-                label="40 retail tasks (30 train, 10 test)",
-                size=40,
-                splits={"train": 30, "test": 10},
-            ),
+        default_splits=default_splits,
+        test_only=test_only,
+        rl_allowed=rl_allowed,
+        rl_message=(
+            str(entry["rl_message"])
+            if entry.get("rl_message")
+            else (TEST_ONLY_RL_MESSAGE if test_only else RL_TRAIN_SPLIT_MESSAGE)
         ),
-        access_status=BenchmarkAccessStatus.AVAILABLE,
-        access_label="Available",
-        access_note=None,
-        determinism="deterministic",
-        deterministic_checks=(
-            "database_state_hash",
-            "communication_outputs",
-            "turn_limit",
+        known_failure_task=str(entry.get("known_failure_task") or ""),
+        sample_tasks=sample_tasks,
+        default_runtime_config=dict(entry.get("default_runtime_config") or {}),
+        upstream_runtime_config=dict(entry.get("upstream_runtime_config") or {}),
+        subset_presets=subset_presets,
+        access_status=access_status,
+        access_label=str(
+            entry.get("access_label")
+            or (
+                "Available"
+                if access_status == BenchmarkAccessStatus.AVAILABLE
+                else "Coming soon"
+            )
         ),
-        llm_judged_checks=(),
-        non_deterministic_pinning=None,
-        determinism_note=_DETERMINISTIC_NOTE,
-    ),
-    BenchmarkSpec(
-        id="tau-bench-airline",
-        name="τ-bench · Airline",
-        family="tau-bench",
-        domain="airline",
-        modality="tool",
-        agent_type="tool_agent",
-        description=(
-            "Airline reservation and cancellation benchmark graded by deterministic "
-            "final database-state hash equality under pass^k."
+        access_note=(
+            str(entry["access_note"]) if entry.get("access_note") is not None else None
         ),
-        upstream="github.com/sierra-research/tau-bench",
-        upstream_url="https://github.com/sierra-research/tau-bench",
-        license="MIT",
-        default_revision="59a200c",
-        latest_revision="59a200c",
-        available_revisions=(
-            BenchmarkRevision(
-                revision="59a200c",
-                label="upstream (59a200c)",
-                release_prefix="tau-59a200c-airline",
-                released_at="2025-08-17",
-            ),
-            BenchmarkRevision(
-                revision="14bf0ef",
-                label="v1.0 (14bf0ef)",
-                release_prefix="tau-1.0-airline",
-                released_at="2025-02-10",
-            ),
-            BenchmarkRevision(
-                revision="29c4a1d",
-                label="v1.1 (29c4a1d)",
-                release_prefix="tau-1.1-airline",
-                released_at="2025-06-18",
-            ),
+        determinism=str(entry.get("determinism") or "deterministic"),
+        deterministic_checks=tuple(
+            str(item) for item in (entry.get("deterministic_checks") or ())
         ),
-        grader_kind="tau_bench_db_hash",
-        grader_label="τ-bench DB-hash grader",
-        metric_name="pass^k",
-        default_repeats=4,
-        upstream_total_tasks=50,
-        task_unit_label="airline test tasks",
-        default_splits={"train": 0, "test": 50},
-        test_only=True,
-        rl_allowed=False,
-        rl_message=TEST_ONLY_RL_MESSAGE,
-        known_failure_task="airline-9",
-        sample_tasks=tuple(f"airline-{idx}" for idx in range(1, 21)),
-        default_runtime_config={"max_turns": 30, "timeout_seconds": 120},
-        upstream_runtime_config={"max_turns": 30, "timeout_seconds": 120},
-        subset_presets=(
-            SubsetPreset(
-                id="airline-20",
-                label="20 airline test tasks",
-                size=20,
-                splits={"train": 0, "test": 20},
-            ),
+        llm_judged_checks=tuple(
+            str(item) for item in (entry.get("llm_judged_checks") or ())
         ),
-        access_status=BenchmarkAccessStatus.AVAILABLE,
-        access_label="Available",
-        access_note=None,
-        determinism="deterministic",
-        deterministic_checks=(
-            "database_state_hash",
-            "communication_outputs",
-            "turn_limit",
+        non_deterministic_pinning=(
+            dict(pinning) if isinstance(pinning, Mapping) else None
         ),
-        llm_judged_checks=(),
-        non_deterministic_pinning=None,
-        determinism_note=_DETERMINISTIC_NOTE,
-    ),
-    BenchmarkSpec(
-        id="tau2-bench",
-        name="τ²-bench",
-        family="tau2-bench",
-        domain="telecom",
-        modality="tool",
-        agent_type="dual_control_agent",
-        description=(
-            "Dual-control conversational benchmark verifying final DB state, "
-            "required tool actions, and pinned natural-language assertions."
-        ),
-        upstream="github.com/sierra-research/tau2-bench",
-        upstream_url="https://github.com/sierra-research/tau2-bench",
-        license="MIT",
-        default_revision="c339866",
-        latest_revision="c339866",
-        available_revisions=(
-            BenchmarkRevision(
-                revision="c339866",
-                label="upstream (c339866)",
-                release_prefix="tau2-c339866",
-                released_at="2025-08-17",
-            ),
-            BenchmarkRevision(
-                revision="v0.2.0",
-                label="v0.2.0 (legacy fixture)",
-                release_prefix="tau2-v0-2-0",
-                released_at="2025-06-01",
-            ),
-            BenchmarkRevision(
-                revision="v0.2.1",
-                label="v0.2.1 (legacy fixture)",
-                release_prefix="tau2-v0-2-1",
-                released_at="2025-09-15",
-            ),
-        ),
-        grader_kind="tau2_dual_control",
-        grader_label="τ²-bench dual-control grader",
-        metric_name="pass^k",
-        default_repeats=4,
-        upstream_total_tasks=114,
-        task_unit_label="dual-control tasks",
-        default_splits={"train": 0, "test": 114},
-        test_only=True,
-        rl_allowed=False,
-        rl_message=TEST_ONLY_RL_MESSAGE,
-        known_failure_task="telecom-19",
-        sample_tasks=tuple(f"telecom-{idx}" for idx in range(1, 21)),
-        default_runtime_config={"max_turns": 30, "timeout_seconds": 180},
-        upstream_runtime_config={"max_turns": 30, "timeout_seconds": 180},
-        subset_presets=(
-            SubsetPreset(
-                id="tau2-25",
-                label="25 dual-control tasks",
-                size=25,
-                splits={"train": 0, "test": 25},
-            ),
-        ),
-        access_status=BenchmarkAccessStatus.AVAILABLE,
-        access_label="Available",
-        access_note=None,
-        determinism="pinned_nondeterministic",
-        deterministic_checks=(
-            "database_state_hash",
-            "required_tool_actions",
-            "communication_assertions",
-        ),
-        llm_judged_checks=("natural_language_assertions",),
-        non_deterministic_pinning=dict(_TAU2_BASE_PINNING),
-        determinism_note=_TAU2_DETERMINISM_NOTE,
-    ),
-    BenchmarkSpec(
-        id="terminal-bench",
-        name="Terminal-Bench",
-        family="terminal-bench",
-        domain="terminal",
-        modality="coding",
-        agent_type="coding_agent",
-        description=(
-            "Containerized command-line & systems engineering benchmark scored "
-            "by held-out task verification tests."
-        ),
-        upstream="github.com/laude-institute/terminal-bench",
-        upstream_url="https://github.com/laude-institute/terminal-bench",
-        license="Apache-2.0",
-        default_revision="v0.2.1",
-        latest_revision="v0.3.0",
-        available_revisions=(
-            BenchmarkRevision(
-                revision="v0.2.1",
-                label="v0.2.1 (pinned default)",
-                release_prefix="tbench-v0-2-1",
-                released_at="2025-05-15",
-            ),
-            BenchmarkRevision(
-                revision="v0.3.0",
-                label="v0.3.0 (latest upstream)",
-                release_prefix="tbench-v0-3-0",
-                released_at="2025-10-01",
-            ),
-        ),
-        grader_kind="terminal_bench_container_tests",
-        grader_label="Terminal-Bench container test grader",
-        metric_name="pass@1",
-        default_repeats=1,
-        upstream_total_tasks=80,
-        task_unit_label="terminal tasks",
-        default_splits={"train": 0, "test": 80},
-        test_only=True,
-        rl_allowed=False,
-        rl_message=TEST_ONLY_RL_MESSAGE,
-        known_failure_task="build-tcc",
-        sample_tasks=TERMINAL_BENCH_REFERENCE_TASKS,
-        default_runtime_config={"timeout_seconds": 180, "sandbox": "subprocess"},
-        upstream_runtime_config={"timeout_seconds": 360, "sandbox": "subprocess"},
-        subset_presets=(
-            SubsetPreset(
-                id="terminal-20",
-                label="20 terminal tasks",
-                size=20,
-                splits={"train": 0, "test": 20},
-            ),
-        ),
-        access_status=BenchmarkAccessStatus.AVAILABLE,
-        access_label="Available",
-        access_note=None,
-        determinism="deterministic",
-        deterministic_checks=("container_test_suite", "timeout_enforcement"),
-        llm_judged_checks=(),
-        non_deterministic_pinning=None,
-        determinism_note=_DETERMINISTIC_NOTE,
-    ),
-)
+        determinism_note=str(entry.get("determinism_note") or _DETERMINISTIC_NOTE),
+    )
+
+
+def _load_public_benchmark_specs() -> tuple[BenchmarkSpec, ...]:
+    """Load the declarative public benchmark catalog exported by ALK."""
+    configured_path = getattr(settings, "HARNESS_BENCHMARK_CATALOG_PATH", None) or (
+        os.environ.get("HARNESS_BENCHMARK_CATALOG_PATH") or ""
+    )
+    catalog_path = (
+        Path(str(configured_path)).expanduser()
+        if configured_path
+        else _DEFAULT_CATALOG_PATH
+    )
+    raw = json.loads(catalog_path.read_text(encoding="utf-8"))
+    benchmarks = raw.get("benchmarks") if isinstance(raw, Mapping) else None
+    if not isinstance(benchmarks, list) or not benchmarks:
+        raise RuntimeError(
+            f"Public benchmark catalog at {catalog_path} is empty or invalid."
+        )
+    return tuple(
+        _spec_from_catalog_entry(entry)
+        for entry in benchmarks
+        if isinstance(entry, Mapping)
+    )
+
+
+_PUBLIC_BENCHMARK_SPECS: tuple[BenchmarkSpec, ...] = _load_public_benchmark_specs()
 
 _PUBLIC_BENCHMARK_BY_ID: dict[str, BenchmarkSpec] = {
     spec.id: spec for spec in _PUBLIC_BENCHMARK_SPECS
@@ -662,10 +528,10 @@ def _org_private_benchmark_specs(organization: Any) -> list[BenchmarkSpec]:
 # --- Task pools & split discipline -------------------------------------------------------------
 
 
-def _default_source_mode(spec: BenchmarkSpec) -> str:
-    if spec.id in ("tau-bench-retail", "tau-bench-airline", "tau2-bench"):
+def _default_source_mode(spec: BenchmarkSpec) -> str | None:
+    if any(rev.pinned_archive_url for rev in spec.available_revisions):
         return SOURCE_MODE_PINNED_ARCHIVE
-    return SOURCE_MODE_BUNDLED_FIXTURES
+    return None
 
 
 def _default_world_runtime(spec: BenchmarkSpec) -> str | None:
@@ -2203,7 +2069,7 @@ def benchmark_release_metadata(job: HostedHarnessJob | None) -> dict[str, Any] |
         )
         copied.setdefault(
             "source_mode",
-            parity.get("source_mode") or SOURCE_MODE_BUNDLED_FIXTURES,
+            parity.get("source_mode") or SOURCE_MODE_PINNED_ARCHIVE,
         )
         copied.setdefault("world_runtime", parity.get("world_runtime"))
         return copied
@@ -2228,7 +2094,7 @@ def benchmark_release_summary_for_release(
         "source": "public_benchmark",
         "source_mode": manifest.get("source_mode")
         or parity.get("source_mode")
-        or SOURCE_MODE_BUNDLED_FIXTURES,
+        or SOURCE_MODE_PINNED_ARCHIVE,
         "world_runtime": manifest.get("world_runtime") or parity.get("world_runtime"),
         "is_locked": bool(manifest.get("is_locked", True)),
         "benchmark_id": benchmark_id,
@@ -2543,6 +2409,12 @@ def compute_run_official_benchmark_score(
         if task_passed:
             passed_tasks += 1
 
+    excluded_tasks = max(0, total_tasks - graded_tasks)
+    user_sim_disclosure = (
+        "Hosted runs use Future AGI's user simulator and are not directly "
+        "comparable to official leaderboard scores."
+    )
+
     if graded_tasks == 0:
         score: float | None = None
         grading_status = "ungraded"
@@ -2550,18 +2422,25 @@ def compute_run_official_benchmark_score(
             f"No {meta['grader_label']} verdicts recorded yet for this run. "
             "Official benchmark scores never fall back to Future AGI evaluations."
         )
+    elif graded_tasks < total_tasks:
+        # Never report an inflated score over a partial denominator when one or
+        # more benchmark tasks lack k graded trials.
+        score = None
+        grading_status = "partial"
+        note = (
+            f"Official {meta['benchmark_name']} {metric_name} (k={k}) score is withheld "
+            f"because {excluded_tasks} of {total_tasks} tasks lack {k} graded trial(s) "
+            f"({graded_tasks} of {total_tasks} tasks graded). {user_sim_disclosure}"
+        )
     else:
-        score = round(sum(task_scores) / graded_tasks, 6)
+        score = round(sum(task_scores) / total_tasks, 6)
         grading_status = (
-            "graded"
-            if ungraded_trials == 0
-            and errored_trials == 0
-            and graded_tasks == total_tasks
-            else "partial"
+            "graded" if ungraded_trials == 0 and errored_trials == 0 else "partial"
         )
         note = (
             f"Official {meta['benchmark_name']} {metric_name} (k={k}) score computed "
-            f"exclusively by {meta['grader_label']} — kept separate from Future AGI evaluations."
+            f"exclusively by {meta['grader_label']}, kept separate from Future AGI evaluations. "
+            f"{user_sim_disclosure}"
         )
 
     is_subset = bool(meta.get("is_subset"))
@@ -2579,6 +2458,7 @@ def compute_run_official_benchmark_score(
         "passed": passed_tasks,
         "total": total_tasks,
         "graded_tasks": graded_tasks,
+        "excluded_tasks": excluded_tasks,
         "ungraded_trials": ungraded_trials,
         "errored_trials": errored_trials,
         "grading_status": grading_status,
