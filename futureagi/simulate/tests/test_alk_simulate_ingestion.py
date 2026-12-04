@@ -6728,10 +6728,20 @@ class TestHostedChatTargetKey:
             id=uuid.uuid4(), server_url=_CHAT_TARGET_URL, api_key=""
         )
 
+        from tracer.services.simulation_mark import (
+            SIMULATION_HEADER_SECRET_ENV,
+            simulation_request_headers,
+        )
+
+        monkeypatch.delenv(SIMULATION_HEADER_SECRET_ENV, raising=False)
         target = _build_http_target(monkeypatch, creds)
 
         assert target["adapter"] == "http"
-        assert target["config"] == {"url": _CHAT_TARGET_URL}
+        assert target["config"] == {
+            "url": _CHAT_TARGET_URL,
+            "headers": simulation_request_headers(run_id=None),
+        }
+        assert "Authorization" not in target["config"]["headers"]
         assert target["secret_refs"] == {}
 
     def test_http_target_with_customer_key_names_that_credential(self, monkeypatch):
