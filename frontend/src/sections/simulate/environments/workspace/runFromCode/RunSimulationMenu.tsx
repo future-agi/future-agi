@@ -9,12 +9,19 @@ import {
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
+import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 
+import RunInMoreEnvironmentsDialog from "../run/RunInMoreEnvironmentsDialog";
+import { RUN_GROUP_COPY } from "../runs/detail/live/runGroups.constants";
 import { WORKSPACE_COPY } from "../workspace.constants";
 import RunFromCodeDrawer from "./RunFromCodeDrawer";
 
 interface RunSimulationMenuProps {
-  env: { id: string; name?: string };
+  env: {
+    id: string;
+    name?: string;
+    testSubject?: { id?: string; name?: string | null } | null;
+  };
   canRun: boolean;
   runBlockedReason?: string;
   // A real environment row; others have no ID a client could run.
@@ -32,8 +39,6 @@ interface RunChoice {
   onClick: () => void;
 }
 
-// The design's Run simulation ▾: one primary button opening a menu with Run
-// here (start now) and Run from code (the same run from a client).
 export default function RunSimulationMenu({
   env,
   canRun,
@@ -44,6 +49,10 @@ export default function RunSimulationMenu({
 }: RunSimulationMenuProps) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [codeOpen, setCodeOpen] = useState(false);
+  const [moreEnvironmentsOpen, setMoreEnvironmentsOpen] = useState(false);
+  const { allowed: liveViewAllowed } = useFeatureAllowed(
+    CAPABILITY.SIMULATE_LIVE_VIEW,
+  );
   const close = () => setAnchor(null);
   const choices: RunChoice[] = [
     {
@@ -69,6 +78,23 @@ export default function RunSimulationMenu({
         setCodeOpen(true);
       },
     },
+    ...(liveViewAllowed
+      ? [
+          {
+            id: "more-environments",
+            icon: "solar:layers-linear",
+            title: RUN_GROUP_COPY.menu.title,
+            body: backed
+              ? RUN_GROUP_COPY.menu.hint
+              : RUN_GROUP_COPY.menu.unsavedHint,
+            disabled: !backed,
+            onClick: () => {
+              close();
+              setMoreEnvironmentsOpen(true);
+            },
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -132,6 +158,14 @@ export default function RunSimulationMenu({
         <RunFromCodeDrawer
           open={codeOpen}
           onClose={() => setCodeOpen(false)}
+          env={env}
+          trials={trials}
+        />
+      )}
+      {liveViewAllowed && backed && moreEnvironmentsOpen && (
+        <RunInMoreEnvironmentsDialog
+          open={moreEnvironmentsOpen}
+          onClose={() => setMoreEnvironmentsOpen(false)}
           env={env}
           trials={trials}
         />
