@@ -7,7 +7,7 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict
 
 from django.conf import settings
 from django.db import transaction
@@ -151,6 +151,68 @@ def pins_runs(environment: HostedHarnessJob) -> bool:
         versioning_enabled()
         and environment.environment_version_id is not None
         and environment.suite_version_id is not None
+    )
+
+
+def release_digests(composition: Mapping[str, Any]) -> tuple[str, str]:
+    """The digests of a composition's current environment release (its chain's tip)
+    and suite release: the hashes of its release-backed versions."""
+    return (
+        str(composition["environment"][-1]["digest"]),
+        str(composition["suite"]["digest"]),
+    )
+
+
+class DefaultPair(NamedTuple):
+    """The environment and suite versions a lock of an environment freezes, as rows
+    holding only their id, number and hash kind."""
+
+    environment: HarnessEnvironmentVersion
+    suite: HarnessSuiteVersion
+
+
+def default_pair(job: HostedHarnessJob) -> DefaultPair | None:
+    """The pair a lock of ``job`` freezes, or None when it has none yet.
+
+    An authored environment's is its default pointers. An environment started from a
+    prebuilt one never has those: it would turn on every authored flow that tests
+    them. Its pair is the release-backed versions of its current releases, found by
+    their digests, so there is no second pointer to drift.
+    """
+    from simulate.services.harness_releases import composition_of
+
+    composition = composition_of(job)
+    if composition is None:
+        if job.environment_version_id is None or job.suite_version_id is None:
+            return None
+        environment = _light(HarnessEnvironmentVersion, id=job.environment_version_id)
+        suite = _light(HarnessSuiteVersion, id=job.suite_version_id)
+    else:
+        environment_digest, suite_digest = release_digests(composition)
+        environment = _light(
+            HarnessEnvironmentVersion,
+            job=job,
+            hash=environment_digest,
+            hash_kind=HashKind.RELEASE,
+            status=VersionStatus.ACTIVE,
+        )
+        suite = _light(
+            HarnessSuiteVersion,
+            job=job,
+            hash=suite_digest,
+            hash_kind=HashKind.RELEASE,
+            status=VersionStatus.ACTIVE,
+        )
+    if environment is None or suite is None:
+        return None
+    return DefaultPair(environment, suite)
+
+
+def _light(model: Any, **lookup: Any) -> Any:
+    return (
+        model.no_workspace_objects.filter(deleted=False, **lookup)
+        .only("id", "version_number", "hash_kind")
+        .first()
     )
 
 
@@ -2023,6 +2085,7 @@ def move_default(
     one transaction.
     """
     from simulate.services.harness_readiness import fix_runs
+    from simulate.services.harness_releases import composition_of
     from simulate.services.harness_versioning.drafts import require_no_rebuild
     from simulate.services.hosted_harness import not_pickable
 
@@ -2033,6 +2096,16 @@ def move_default(
     model = HarnessEnvironmentVersion if piece == "environment" else HarnessSuiteVersion
     with transaction.atomic():
         locked = lock_environment(environment)
+        if composition_of(locked) is not None:
+            # Its versions follow its releases, and it never has default pointers:
+            # setting one would turn on every authored flow that tests them.
+            raise HostedHarnessError(
+                "version_not_pickable",
+                "An environment started from a prebuilt one picks its default itself;"
+                " to change it, change its scenarios in its chat.",
+                status_code=422,
+                details={"piece": piece},
+            )
         require_not_busy(locked, piece)
         require_no_rebuild(locked, piece=piece)
         # Autosave moves defaults through set_defaults, not here.

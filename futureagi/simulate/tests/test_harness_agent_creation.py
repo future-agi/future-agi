@@ -667,6 +667,32 @@ class TestRefusals:
         assert not _definitions(user.organization).exists()
         assert not ProviderCredentials.objects.exists()
 
+    def test_credential_reentry_during_environment_agent_save_is_a_422(
+        self, client, user, workspace, gates
+    ):
+        from simulate.services import agent_definition
+        from simulate.services.agent_definition import CredentialsNeedReentry
+
+        # The environment agent's identifiers are saved through the voice writer;
+        # its refusal is the caller's 422, never the scheduler's 503.
+        with patch.object(
+            agent_definition,
+            "sync_provider_credentials",
+            side_effect=CredentialsNeedReentry(
+                "Enter the API key again to change the provider or assistant.",
+                "credential_destination_changed",
+            ),
+        ):
+            response = _post(client, workspace, _vapi())
+
+        assert response.status_code == 422, response.content
+        assert response.json()["error"] == "credentials_need_reentry"
+        assert response.json()["message"] == (
+            "Enter the API key again to change the provider or assistant."
+        )
+        assert not HostedHarnessJob.no_workspace_objects.exists()
+        assert not _definitions(user.organization).exists()
+
     def test_a_failure_inside_the_creation_rolls_back_the_job(
         self, client, user, workspace, gates, caplog
     ):
