@@ -2198,3 +2198,218 @@ def test_retried_receipt_history_preserves_earlier_provider_charge_and_pending_s
             "excluded due to infrastructure failure" in row["item"]
             for row in preserved_data["not_in_total"]
         )
+
+
+@pytest.mark.django_db
+def test_equal_timestamp_persisted_and_interleaved_usage_do_not_reuse_free_allowance(
+    auth_client, organization, workspace
+):
+    from ee.usage.models.usage import PlanPricing, UsageEventLog
+
+    PlanPricing.no_workspace_objects.filter(
+        dimension="voice_sim_minutes",
+        organization__isnull=True,
+    ).delete()
+    PlanPricing.no_workspace_objects.bulk_create(
+        [
+            PlanPricing(
+                dimension="voice_sim_minutes",
+                tier_start=Decimal("0"),
+                tier_end=Decimal("60"),
+                price_per_unit=Decimal("0"),
+                display_unit="minutes",
+                organization=None,
+            ),
+            PlanPricing(
+                dimension="voice_sim_minutes",
+                tier_start=Decimal("60"),
+                tier_end=None,
+                price_per_unit=Decimal("0.08"),
+                display_unit="minutes",
+                organization=None,
+            ),
+        ]
+    )
+
+    t0 = datetime(2026, 12, 4, 15, 0, 0, tzinfo=UTC)
+
+    # Case 1: Same-run persisted 60-min free event + unpersisted 10-min event at the EXACT same timestamp t0.
+    execution, job, attempt = _create_hosted_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.GITHUB.value,
+        source_kind="github",
+        job_state=HostedHarnessJob.State.COMPLETED,
+        execution_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    assert attempt is not None
+    HostedHarnessAttempt.no_workspace_objects.filter(id=attempt.id).update(
+        created_at=t0 - timedelta(minutes=1),
+        expires_at=t0 + timedelta(hours=1),
+    )
+    attempt.refresh_from_db()
+
+    exec_one, _, _ = _add_trial(execution, job, attempt, scenario_key="eq-same-1")
+    exec_two, _, _ = _add_trial(execution, job, attempt, scenario_key="eq-same-2")
+    persisted_rec_id = "eq-same-persisted"
+    unpersisted_rec_id = "eq-same-unpersisted"
+    # Deliberately place unpersisted record FIRST in usage_report to prove sorting puts persisted first.
+    attempt.usage_report = {
+        "schema_version": "futureagi.harness-usage.v1",
+        "records": [
+            _usage_record(
+                action="voice_call",
+                execution_key=exec_two.execution_key,
+                amount=10.0,
+                occurred_at=t0,
+                record_id=unpersisted_rec_id,
+            ),
+            _usage_record(
+                action="voice_call",
+                execution_key=exec_one.execution_key,
+                amount=60.0,
+                occurred_at=t0,
+                record_id=persisted_rec_id,
+            ),
+        ],
+    }
+    attempt.save(update_fields=["usage_report", "updated_at"])
+    UsageEventLog.objects.create(
+        event_id=uuid.uuid5(attempt.id, persisted_rec_id),
+        organization=organization,
+        workspace=workspace,
+        event_type="voice_call",
+        dimension="voice_sim_minutes",
+        amount_raw=Decimal("60"),
+        amount_display=Decimal("60"),
+        period="2026-12",
+        timestamp=t0,
+        properties={
+            "test_execution_id": str(execution.id),
+            "harness_job_id": str(job.id),
+        },
+        status="success",
+        cost_estimate=Decimal("0"),
+    )
+    HostedHarnessCleanupReceipt.no_workspace_objects.create(
+        attempt=attempt,
+        provider_ref="sbx-eq-same",
+        verified_absent=True,
+        details={"usage_sealed_at": (t0 + timedelta(minutes=2)).isoformat()},
+    )
+
+    with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+        same_run_resp = auth_client.get(_cost_url(execution.id))
+        assert same_run_resp.status_code == status.HTTP_200_OK
+        same_run_data = same_run_resp.json()
+        _assert_contract_and_invariants(same_run_data)
+        assert same_run_data["state"] == RunCostState.FINAL.value
+        # Persisted 60 min consumes the entire 60-min free tier -> unpersisted 10 min is 80 credits.
+        assert same_run_data["credits_total"] == 80.0
+        assert same_run_data["by_action"][0]["quantity"] == 70.0
+        assert same_run_data["by_action"][0]["credits"] == 80.0
+
+    # Case 2: Equal-timestamp other-run interleaving when PeriodUsageWindow has min_ts == max_ts == t0,
+    # min_row_id = persisted_row_id, max_row_id = None.
+    org_two = Organization.objects.create(
+        name="Equal Timestamp Interleave Org",
+        display_name="Equal Timestamp Interleave Org",
+    )
+    user_two = User.objects.create_user(
+        email=f"eq-interleave-{uuid.uuid4().hex[:6]}@example.com",
+        password="testpassword",
+        organization=org_two,
+    )
+    ws_two = Workspace.objects.create(
+        name="Eq Interleave WS", organization=org_two, created_by=user_two
+    )
+    exec_b, job_b, attempt_b = _create_hosted_run(
+        org_two,
+        ws_two,
+        connector=LiveAgentConnector.GITHUB.value,
+        source_kind="github",
+        job_state=HostedHarnessJob.State.COMPLETED,
+        execution_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    assert attempt_b is not None
+    HostedHarnessAttempt.no_workspace_objects.filter(id=attempt_b.id).update(
+        created_at=t0 - timedelta(minutes=1),
+        expires_at=t0 + timedelta(hours=1),
+    )
+    attempt_b.refresh_from_db()
+
+    hb1, _, _ = _add_trial(exec_b, job_b, attempt_b, scenario_key="eq-other-1")
+    hb2, _, _ = _add_trial(exec_b, job_b, attempt_b, scenario_key="eq-other-2")
+    run_a_persisted_id = "eq-run-a-first"
+    run_a_unpersisted_id = "eq-run-a-second"
+    attempt_b.usage_report = {
+        "schema_version": "futureagi.harness-usage.v1",
+        "records": [
+            _usage_record(
+                action="voice_call",
+                execution_key=hb1.execution_key,
+                amount=10.0,
+                occurred_at=t0,
+                record_id=run_a_persisted_id,
+            ),
+            _usage_record(
+                action="voice_call",
+                execution_key=hb2.execution_key,
+                amount=10.0,
+                occurred_at=t0,
+                record_id=run_a_unpersisted_id,
+            ),
+        ],
+    }
+    attempt_b.save(update_fields=["usage_report", "updated_at"])
+    # Row 1 (smaller PK, Run A): 10 min at t0 (free, 0 -> 10).
+    UsageEventLog.objects.create(
+        event_id=uuid.uuid5(attempt_b.id, run_a_persisted_id),
+        organization=org_two,
+        workspace=ws_two,
+        event_type="voice_call",
+        dimension="voice_sim_minutes",
+        amount_raw=Decimal("10"),
+        amount_display=Decimal("10"),
+        period="2026-12",
+        timestamp=t0,
+        properties={
+            "test_execution_id": str(exec_b.id),
+            "harness_job_id": str(job_b.id),
+        },
+        status="success",
+        cost_estimate=Decimal("0"),
+    )
+    # Row 2 (larger PK, OTHER org run at the EXACT same timestamp t0): 60 min (10 -> 70).
+    UsageEventLog.objects.create(
+        event_id=uuid.uuid4(),
+        organization=org_two,
+        workspace=ws_two,
+        event_type="voice_call",
+        dimension="voice_sim_minutes",
+        amount_raw=Decimal("60"),
+        amount_display=Decimal("60"),
+        period="2026-12",
+        timestamp=t0,
+        properties={
+            "source": "rl_environment",
+            "test_execution_id": str(uuid.uuid4()),
+        },
+        status="success",
+        cost_estimate=Decimal("0.8000"),
+    )
+    HostedHarnessCleanupReceipt.no_workspace_objects.create(
+        attempt=attempt_b,
+        provider_ref="sbx-eq-interleave",
+        verified_absent=True,
+        details={"usage_sealed_at": (t0 + timedelta(minutes=2)).isoformat()},
+    )
+
+    # Unpersisted Run A event (10 min at t0, row_id=None) follows both Row 1 (10 min) and
+    # interleaved Row 2 (60 min) -> org is at 70 min -> 10 min @ $0.08/min = 80 credits!
+    interleaved_eq_payload = get_run_cost(exec_b)
+    _assert_contract_and_invariants(interleaved_eq_payload)
+    assert interleaved_eq_payload["state"] == RunCostState.FINAL.value
+    assert interleaved_eq_payload["credits_total"] == 80.0
+    assert interleaved_eq_payload["by_action"][0]["quantity"] == 20.0
+    assert interleaved_eq_payload["by_action"][0]["credits"] == 80.0

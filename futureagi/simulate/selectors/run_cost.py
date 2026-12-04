@@ -1293,7 +1293,12 @@ def get_run_cost(execution: TestExecution) -> RunCostPayload:
     )
 
     metered_items.sort(
-        key=lambda item: (item.occurred_at, item.ledger_row_id or 0, item.sort_order)
+        key=lambda item: (
+            item.occurred_at,
+            0 if item.ledger_row_id is not None else 1,
+            item.ledger_row_id if item.ledger_row_id is not None else 0,
+            item.sort_order,
+        )
     )
 
     needed_dimensions = list(dict.fromkeys(item.dimension for item in metered_items))
@@ -1328,31 +1333,13 @@ def get_run_cost(execution: TestExecution) -> RunCostPayload:
                 max_row_id=item.ledger_row_id,
             )
         else:
-            min_ts, min_row_id = existing_window.min_ts, existing_window.min_row_id
-            if item.occurred_at < min_ts or (
-                item.occurred_at == min_ts
-                and item.ledger_row_id is not None
-                and (min_row_id is None or item.ledger_row_id < min_row_id)
-            ):
-                min_ts, min_row_id = item.occurred_at, item.ledger_row_id
-            max_ts, max_row_id = existing_window.max_ts, existing_window.max_row_id
-            if item.occurred_at > max_ts or (
-                item.occurred_at == max_ts
-                and (
-                    (item.ledger_row_id is None and max_row_id is not None)
-                    or (
-                        item.ledger_row_id is not None
-                        and max_row_id is not None
-                        and item.ledger_row_id > max_row_id
-                    )
-                )
-            ):
-                max_ts, max_row_id = item.occurred_at, item.ledger_row_id
+            # metered_items is already sorted in canonical order (persisted rows before
+            # unpersisted items at equal timestamps), so the last item seen is the max bound.
             period_windows[pair] = ee_boundary.PeriodUsageWindow(
-                min_ts=min_ts,
-                min_row_id=min_row_id,
-                max_ts=max_ts,
-                max_row_id=max_row_id,
+                min_ts=existing_window.min_ts,
+                min_row_id=existing_window.min_row_id,
+                max_ts=item.occurred_at,
+                max_row_id=item.ledger_row_id,
             )
 
     exclude_event_ids = [

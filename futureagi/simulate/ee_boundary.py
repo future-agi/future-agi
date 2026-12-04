@@ -639,8 +639,7 @@ def period_usage_context_by_dimension(
         window_spans = window.max_ts > window.min_ts or (
             window.max_ts == window.min_ts
             and window.min_row_id is not None
-            and window.max_row_id is not None
-            and window.max_row_id > window.min_row_id
+            and (window.max_row_id is None or window.max_row_id > window.min_row_id)
         )
         if window_spans:
             if window.max_row_id is not None:
