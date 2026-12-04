@@ -989,6 +989,37 @@ def _receipt_has_transcript_provenance(
     return raw_sha.strip().removeprefix("sha256:") in allowed_hashes
 
 
+def _receipt_has_tool_trace_provenance(
+    *,
+    call_metadata: Mapping[str, Any],
+    receipt: HostedHarnessReceipt,
+) -> bool:
+    """Verify recorded tool_trace calls belong to this receipt's attempt or recovered spool."""
+    if not _metadata_matches_receipt(call_metadata, receipt):
+        return False
+    hosted_artifacts = _as_mapping(call_metadata.get("hosted_harness_artifacts"))
+    tool_trace_artifact = hosted_artifacts.get("tool_trace")
+    if not isinstance(tool_trace_artifact, Mapping):
+        return False
+    raw_sha = tool_trace_artifact.get("sha256")
+    if not isinstance(raw_sha, str) or not raw_sha.strip():
+        return False
+    trace_sha = raw_sha.strip().removeprefix("sha256:")
+    recorded_attempt_id = tool_trace_artifact.get("attempt_id")
+    if isinstance(recorded_attempt_id, str) and recorded_attempt_id.strip():
+        return recorded_attempt_id.strip() == str(receipt.attempt_id)
+    raw_recovered = call_metadata.get("hosted_harness_recovered_artifact_ids")
+    if isinstance(raw_recovered, list):
+        recovered_hashes = {
+            item.strip().removeprefix("sha256:")
+            for item in raw_recovered
+            if isinstance(item, str) and item.strip()
+        }
+        if trace_sha in recovered_hashes:
+            return True
+    return receipt.attempt_number == 1
+
+
 def _project_final_turns(
     *,
     execution: TestExecution,
@@ -999,6 +1030,7 @@ def _project_final_turns(
     persona_label: str | None,
 ) -> list[LiveScenarioTurn]:
     has_transcript_provenance = True
+    has_tool_trace_provenance = True
     if receipt is not None:
         receipt_body = _as_mapping(receipt.body)
         call_payload = receipt_body.get("call")
@@ -1008,6 +1040,10 @@ def _project_final_turns(
             return []
         has_transcript_provenance = _receipt_has_transcript_provenance(
             call_payload=call_payload,
+            call_metadata=call_metadata,
+            receipt=receipt,
+        )
+        has_tool_trace_provenance = _receipt_has_tool_trace_provenance(
             call_metadata=call_metadata,
             receipt=receipt,
         )
@@ -1057,6 +1093,7 @@ def _project_final_turns(
         call_metadata=call_metadata,
         scenario_key=scenario_key,
         agent_label=agent_label,
+        include_recorded_tool_calls=has_tool_trace_provenance,
         include_world_actions=has_transcript_provenance,
     )
     return turns
@@ -1337,12 +1374,13 @@ def _split_recorded_agent_and_world_calls(
     provider_data: Any,
     call_metadata: Mapping[str, Any],
     *,
+    include_recorded_tool_calls: bool = True,
     include_world_actions: bool = True,
 ) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
     agent_calls: list[Mapping[str, Any]] = []
     world_actions: list[Mapping[str, Any]] = []
 
-    if isinstance(provider_data, Mapping):
+    if include_recorded_tool_calls and isinstance(provider_data, Mapping):
         for payload in provider_data.values():
             if not isinstance(payload, Mapping):
                 continue
@@ -1409,11 +1447,13 @@ def _attach_recorded_tool_calls_and_world_actions(
     call_metadata: Mapping[str, Any],
     scenario_key: str,
     agent_label: str,
+    include_recorded_tool_calls: bool = True,
     include_world_actions: bool = True,
 ) -> None:
     agent_calls, world_actions = _split_recorded_agent_and_world_calls(
         call_execution.provider_call_data,
         call_metadata,
+        include_recorded_tool_calls=include_recorded_tool_calls,
         include_world_actions=include_world_actions,
     )
     if not agent_calls and not world_actions:

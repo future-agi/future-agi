@@ -321,6 +321,7 @@ class HostedHarnessAttempt(BaseModel):
     authoring_usage_report = models.JSONField(null=True, blank=True)
     sandbox_runtime = models.JSONField(default=dict, blank=True)
     receipt_history = models.JSONField(default=dict, blank=True)
+    uploaded_tool_traces = models.JSONField(null=True, blank=True)
 
     class Meta:
         db_table = "simulate_hosted_harness_attempt"

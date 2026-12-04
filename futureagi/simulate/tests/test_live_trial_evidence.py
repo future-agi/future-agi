@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import uuid
 from datetime import timedelta
@@ -55,6 +56,7 @@ from simulate.services.hosted_harness import (
     rerun_calls_in_run,
 )
 from simulate.services.hosted_harness_ingestion import (
+    ingest_artifact,
     ingest_event_batch,
     ingest_result_receipt,
 )
@@ -136,9 +138,18 @@ def _create_vapi_running_job(
         **(job.payload or {}),
         "agent": {"connector": LiveAgentConnector.VAPI.value},
     }
+    job.artifact_level = "traces-and-recordings"
     job.state = HostedHarnessJob.State.RUNNING
     job.current_stage = "running"
-    job.save(update_fields=["payload", "state", "current_stage", "updated_at"])
+    job.save(
+        update_fields=[
+            "payload",
+            "artifact_level",
+            "state",
+            "current_stage",
+            "updated_at",
+        ]
+    )
     attempt = register_attempt(job.id, endpoint_base_url=BASE_URL).attempt
     executions = list(
         HostedHarnessExecution.no_workspace_objects.filter(job=job)
@@ -151,15 +162,37 @@ def _create_vapi_running_job(
 def _upload_hosted_artifact(
     storage: Any,
     *,
+    attempt: HostedHarnessAttempt,
+    scenario_key: str,
+    kind: str,
+    payload: bytes,
+    content_type: str = "application/json",
+) -> str:
+    del storage  # fixture patches storage client used by ingest_artifact
+    digest = hashlib.sha256(payload).hexdigest()
+    ingest_artifact(
+        attempt,
+        digest=digest,
+        kind=kind,
+        size=len(payload),
+        content_type=content_type,
+        scenario_key=scenario_key,
+        stream=io.BytesIO(payload),
+    )
+    return digest
+
+
+def _store_recovered_artifact(
+    storage: Any,
+    *,
     job: HostedHarnessJob,
     scenario_key: str,
     kind: str,
     payload: bytes,
     content_type: str = "application/json",
-    object_key: str | None = None,
 ) -> str:
     digest = hashlib.sha256(payload).hexdigest()
-    key = object_key or f"hosted/{job.id}/{scenario_key}/{kind}-{digest[:12]}"
+    key = f"hosted/{job.id}/{scenario_key}/recovered-{kind}-{digest[:12]}"
     storage.objects[key] = payload
     HostedHarnessArtifact.no_workspace_objects.create(
         job=job,
@@ -751,7 +784,7 @@ class TestLiveTrialEvidenceReceiptAuthority:
         base_ts = base_time.timestamp()
         transcript_sha = _upload_hosted_artifact(
             storage,
-            job=job,
+            attempt=attempt,
             scenario_key=target.execution_key,
             kind="transcript",
             payload=json.dumps(
@@ -775,7 +808,7 @@ class TestLiveTrialEvidenceReceiptAuthority:
         )
         _upload_hosted_artifact(
             storage,
-            job=job,
+            attempt=attempt,
             scenario_key=target.execution_key,
             kind="tool_trace",
             content_type="application/x-ndjson",
@@ -796,38 +829,34 @@ class TestLiveTrialEvidenceReceiptAuthority:
         )
         combined_sha = _upload_hosted_artifact(
             storage,
-            job=job,
+            attempt=attempt,
             scenario_key=target.execution_key,
             kind="recording_combined",
             content_type="audio/wav",
-            object_key="recordings/recording_combined.wav",
             payload=b"RIFFcombined",
         )
         stereo_sha = _upload_hosted_artifact(
             storage,
-            job=job,
+            attempt=attempt,
             scenario_key=target.execution_key,
             kind="recording_stereo",
             content_type="audio/wav",
-            object_key="recordings/recording_stereo.wav",
             payload=b"RIFFstereo",
         )
         customer_sha = _upload_hosted_artifact(
             storage,
-            job=job,
+            attempt=attempt,
             scenario_key=target.execution_key,
             kind="recording_customer",
             content_type="audio/wav",
-            object_key="recordings/recording_customer.wav",
             payload=b"RIFFcustomer",
         )
         assistant_sha = _upload_hosted_artifact(
             storage,
-            job=job,
+            attempt=attempt,
             scenario_key=target.execution_key,
             kind="recording_assistant",
             content_type="audio/wav",
-            object_key="recordings/recording_assistant.wav",
             payload=b"RIFFassistant",
         )
         receipt_body = _make_signed_receipt(
@@ -955,17 +984,11 @@ class TestLiveTrialEvidenceReceiptAuthority:
         assert all(item["status"] in EVAL_STATUSES for item in post_payload["evals"])
         assert post_payload["recording"] is not None
         assert post_payload["recording"]["duration_ms"] == 66000
-        assert (post_payload["recording"]["combined_url"] or "").endswith(
-            "recordings/recording_combined.wav"
-        )
-        assert (post_payload["recording"]["stereo_url"] or "").endswith(
-            "recordings/recording_stereo.wav"
-        )
-        assert (post_payload["recording"]["customer_url"] or "").endswith(
-            "recordings/recording_customer.wav"
-        )
+        assert (post_payload["recording"]["combined_url"] or "").endswith(combined_sha)
+        assert (post_payload["recording"]["stereo_url"] or "").endswith(stereo_sha)
+        assert (post_payload["recording"]["customer_url"] or "").endswith(customer_sha)
         assert (post_payload["recording"]["assistant_url"] or "").endswith(
-            "recordings/recording_assistant.wav"
+            assistant_sha
         )
         assert post_payload["listen"] == {
             "available": False,
@@ -1377,10 +1400,11 @@ class TestLiveTrialEvidenceReceiptAuthority:
         base_time = timezone.now()
         base_ts = base_time.timestamp()
 
-        # Attempt 1 ingests a real chat transcript storing ChatMessageModel rows.
+        # Attempt 1 ingests BOTH a real chat transcript (storing ChatMessageModel rows)
+        # AND a real tool_trace artifact (storing provider_call_data tool calls).
         attempt1_transcript_sha = _upload_hosted_artifact(
             storage,
-            job=job,
+            attempt=attempt_1,
             scenario_key=target.execution_key,
             kind="transcript",
             payload=json.dumps(
@@ -1399,6 +1423,28 @@ class TestLiveTrialEvidenceReceiptAuthority:
                     ]
                 }
             ).encode("utf-8"),
+        )
+        attempt1_trace_bytes = (
+            json.dumps(
+                {
+                    "id": "tc-attempt1-stale",
+                    "name": "stale_attempt1_tool",
+                    "status": "ok",
+                    "latency_ms": 120,
+                    "arguments": {"attempt": 1},
+                    "result": {"ok": True},
+                    "at": base_ts + 1.0,
+                }
+            )
+            + "\n"
+        ).encode("utf-8")
+        attempt1_trace_sha = _upload_hosted_artifact(
+            storage,
+            attempt=attempt_1,
+            scenario_key=target.execution_key,
+            kind="tool_trace",
+            content_type="application/x-ndjson",
+            payload=attempt1_trace_bytes,
         )
         receipt_1 = _make_signed_receipt(
             attempt_1,
@@ -1434,6 +1480,9 @@ class TestLiveTrialEvidenceReceiptAuthority:
             "Attempt 1 user message.",
             "Attempt 1 agent reply.",
         ]
+        assert [tc["name"] for tc in attempt1_payload["turns"][1]["tool_calls"]] == [
+            "stale_attempt1_tool"
+        ]
 
         def _trigger_real_rerun() -> HostedHarnessAttempt:
             HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
@@ -1453,13 +1502,17 @@ class TestLiveTrialEvidenceReceiptAuthority:
                 rerun_calls_in_run(job.test_execution, [call_execution.id])
             return register_attempt(job.id, endpoint_base_url=BASE_URL).attempt
 
-        # Real rerun path calls clear_call_for_rerun(), which leaves prior ChatMessageModel rows behind.
+        # Real rerun path calls clear_call_for_rerun(), leaving prior ChatMessageModel rows and
+        # HostedHarnessArtifact(kind="tool_trace") rows in the database.
         attempt_2 = _trigger_real_rerun()
         assert ChatMessageModel.no_workspace_objects.filter(
             call_execution=call_execution
         ).exists()
+        assert HostedHarnessArtifact.no_workspace_objects.filter(
+            job=job, scenario_key=target.execution_key, kind="tool_trace"
+        ).exists()
 
-        # Attempt 2 lands a receipt with call != None and NO transcript_artifact.
+        # Attempt 2 lands a receipt with call != None, NO transcript_artifact, and NO new tool_trace.
         receipt_2 = _make_signed_receipt(
             attempt_2,
             target,
@@ -1481,6 +1534,15 @@ class TestLiveTrialEvidenceReceiptAuthority:
             {key: value for key, value in receipt_2.items() if key != "digest"}
         )
         ingest_result_receipt(attempt_2, receipt_2, replay_usage=False)
+        call_execution.refresh_from_db()
+        assert "tool_trace" not in (
+            (call_execution.call_metadata or {}).get("hosted_harness_artifacts") or {}
+        )
+        assert not (
+            ((call_execution.provider_call_data or {}).get("livekit") or {}).get(
+                "tool_calls"
+            )
+        )
 
         with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
             attempt2_payload = auth_client.get(
@@ -1490,30 +1552,46 @@ class TestLiveTrialEvidenceReceiptAuthority:
         assert attempt2_payload["final"] is True
         assert attempt2_payload["turns"] == []
 
-        # Attempt 3 recovers ONLY a recording artifact (no transcript) -> stale chat messages stay hidden.
+        # Attempt 3 lands a NEW transcript with NO new tool_trace -> new transcript turns are served
+        # with ZERO stale tool calls from Attempt 1.
         attempt_3 = _trigger_real_rerun()
-        rec_only_sha = _upload_hosted_artifact(
+        attempt3_ts = (base_time + timedelta(seconds=30)).timestamp()
+        attempt3_transcript_sha = _upload_hosted_artifact(
             storage,
-            job=job,
+            attempt=attempt_3,
             scenario_key=target.execution_key,
-            kind="recording_combined",
-            content_type="audio/wav",
-            object_key="recordings/chat-rerun-rec-only.wav",
-            payload=b"RIFFrec-only",
+            kind="transcript",
+            payload=json.dumps(
+                {
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": "Attempt 3 fresh user turn.",
+                            "at": attempt3_ts,
+                        },
+                        {
+                            "role": "assistant",
+                            "content": "Attempt 3 fresh agent turn.",
+                            "at": attempt3_ts + 1.0,
+                        },
+                    ]
+                }
+            ).encode("utf-8"),
         )
         receipt_3 = _make_signed_receipt(
             attempt_3,
             target,
-            receipt_status="failed",
+            receipt_status="passed",
             call_payload={
-                "started_at": (base_time + timedelta(seconds=40))
+                "started_at": (base_time + timedelta(seconds=30))
                 .isoformat()
                 .replace("+00:00", "Z"),
-                "ended_at": (base_time + timedelta(seconds=46))
+                "ended_at": (base_time + timedelta(seconds=38))
                 .isoformat()
                 .replace("+00:00", "Z"),
-                "duration_ms": 6000,
-                "turns": 0,
+                "duration_ms": 8000,
+                "turns": 2,
+                "transcript_artifact": f"sha256:{attempt3_transcript_sha}",
                 "recording_artifacts": [],
             },
         )
@@ -1521,12 +1599,7 @@ class TestLiveTrialEvidenceReceiptAuthority:
         receipt_3["digest"] = canonical_digest(
             {key: value for key, value in receipt_3.items() if key != "digest"}
         )
-        ingest_result_receipt(
-            attempt_3,
-            receipt_3,
-            recovered_artifact_ids=[f"sha256:{rec_only_sha}"],
-            replay_usage=False,
-        )
+        ingest_result_receipt(attempt_3, receipt_3, replay_usage=False)
 
         with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
             attempt3_payload = auth_client.get(
@@ -1534,12 +1607,98 @@ class TestLiveTrialEvidenceReceiptAuthority:
             ).json()
         _assert_valid_evidence(attempt3_payload)
         assert attempt3_payload["final"] is True
-        assert attempt3_payload["turns"] == []
+        assert [turn["text"] for turn in attempt3_payload["turns"]] == [
+            "Attempt 3 fresh user turn.",
+            "Attempt 3 fresh agent turn.",
+        ]
+        assert all(turn["tool_calls"] == [] for turn in attempt3_payload["turns"])
 
-        # Attempt 4 recovers a real transcript artifact via offline recovery -> recovered chat turns are served.
+        # Defense-in-depth read check: even if a multi-attempt row still had legacy unverified
+        # hosted_harness_artifacts["tool_trace"] (no attempt_id, not recovered) + provider_call_data,
+        # the selector refuses to attach stale tool calls.
+        call_execution.refresh_from_db()
+        call_execution.call_metadata = {
+            **(call_execution.call_metadata or {}),
+            "hosted_harness_artifacts": {
+                **(
+                    (call_execution.call_metadata or {}).get("hosted_harness_artifacts")
+                    or {}
+                ),
+                "tool_trace": {"sha256": attempt1_trace_sha},
+            },
+        }
+        call_execution.provider_call_data = {
+            "livekit": {
+                "tool_calls": [
+                    {
+                        "id": "tc-attempt1-stale",
+                        "name": "stale_attempt1_tool",
+                        "status": "ok",
+                        "start_time_ms": 1000,
+                    }
+                ]
+            }
+        }
+        call_execution.save(
+            update_fields=["call_metadata", "provider_call_data", "updated_at"]
+        )
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            legacy_guard_payload = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_execution.id)
+            ).json()
+        _assert_valid_evidence(legacy_guard_payload)
+        assert all(turn["tool_calls"] == [] for turn in legacy_guard_payload["turns"])
+
+        # Attempt 4 recovers ONLY a recording artifact (no transcript, no tool_trace) -> stale chat
+        # messages and prior tool trace both stay hidden.
         attempt_4 = _trigger_real_rerun()
+        rec_only_sha = _store_recovered_artifact(
+            storage,
+            job=job,
+            scenario_key=target.execution_key,
+            kind="recording_combined",
+            content_type="audio/wav",
+            payload=b"RIFFrec-only",
+        )
+        receipt_4 = _make_signed_receipt(
+            attempt_4,
+            target,
+            receipt_status="failed",
+            call_payload={
+                "started_at": (base_time + timedelta(seconds=45))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "ended_at": (base_time + timedelta(seconds=51))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "duration_ms": 6000,
+                "turns": 0,
+                "recording_artifacts": [],
+            },
+        )
+        receipt_4["modality"] = "text"
+        receipt_4["digest"] = canonical_digest(
+            {key: value for key, value in receipt_4.items() if key != "digest"}
+        )
+        ingest_result_receipt(
+            attempt_4,
+            receipt_4,
+            recovered_artifact_ids=[f"sha256:{rec_only_sha}"],
+            replay_usage=False,
+        )
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            attempt4_payload = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_execution.id)
+            ).json()
+        _assert_valid_evidence(attempt4_payload)
+        assert attempt4_payload["final"] is True
+        assert attempt4_payload["turns"] == []
+
+        # Attempt 5 recovers BOTH a transcript and a tool_trace via offline recovery -> both are served.
+        attempt_5 = _trigger_real_rerun()
         recovered_ts = (base_time + timedelta(seconds=60)).timestamp()
-        recovered_transcript_sha = _upload_hosted_artifact(
+        recovered_transcript_sha = _store_recovered_artifact(
             storage,
             job=job,
             scenario_key=target.execution_key,
@@ -1561,8 +1720,29 @@ class TestLiveTrialEvidenceReceiptAuthority:
                 }
             ).encode("utf-8"),
         )
-        receipt_4 = _make_signed_receipt(
-            attempt_4,
+        recovered_trace_sha = _store_recovered_artifact(
+            storage,
+            job=job,
+            scenario_key=target.execution_key,
+            kind="tool_trace",
+            content_type="application/x-ndjson",
+            payload=(
+                json.dumps(
+                    {
+                        "id": "tc-attempt5-recovered",
+                        "name": "recovered_attempt5_tool",
+                        "status": "ok",
+                        "latency_ms": 75,
+                        "arguments": {"attempt": 5},
+                        "result": {"recovered": True},
+                        "at": recovered_ts + 1.5,
+                    }
+                )
+                + "\n"
+            ).encode("utf-8"),
+        )
+        receipt_5 = _make_signed_receipt(
+            attempt_5,
             target,
             receipt_status="passed",
             call_payload={
@@ -1577,26 +1757,103 @@ class TestLiveTrialEvidenceReceiptAuthority:
                 "recording_artifacts": [],
             },
         )
-        receipt_4["modality"] = "text"
-        receipt_4["digest"] = canonical_digest(
-            {key: value for key, value in receipt_4.items() if key != "digest"}
+        receipt_5["modality"] = "text"
+        receipt_5["digest"] = canonical_digest(
+            {key: value for key, value in receipt_5.items() if key != "digest"}
         )
         ingest_result_receipt(
-            attempt_4,
-            receipt_4,
-            recovered_artifact_ids=[f"sha256:{recovered_transcript_sha}"],
+            attempt_5,
+            receipt_5,
+            recovered_artifact_ids=[
+                f"sha256:{recovered_transcript_sha}",
+                f"sha256:{recovered_trace_sha}",
+            ],
             replay_usage=False,
         )
 
         with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
-            attempt4_payload = auth_client.get(
+            attempt5_payload = auth_client.get(
                 _trial_evidence_url(job.test_execution_id, call_execution.id)
             ).json()
-        _assert_valid_evidence(attempt4_payload)
-        assert attempt4_payload["final"] is True
-        assert [turn["text"] for turn in attempt4_payload["turns"]] == [
+        _assert_valid_evidence(attempt5_payload)
+        assert attempt5_payload["final"] is True
+        assert [turn["text"] for turn in attempt5_payload["turns"]] == [
             "Recovered user turn.",
             "Recovered agent turn.",
+        ]
+        assert [tc["name"] for tc in attempt5_payload["turns"][1]["tool_calls"]] == [
+            "recovered_attempt5_tool"
+        ]
+
+        # Attempt 6 re-uploads the EXACT SAME tool_trace bytes as Attempt 1 (content-addressed dedup)
+        # via ingest_artifact -> current attempt provenance succeeds and serves Attempt 6's tool call.
+        attempt_6 = _trigger_real_rerun()
+        attempt6_ts = (base_time + timedelta(seconds=80)).timestamp()
+        attempt6_transcript_sha = _upload_hosted_artifact(
+            storage,
+            attempt=attempt_6,
+            scenario_key=target.execution_key,
+            kind="transcript",
+            payload=json.dumps(
+                {
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": "Attempt 6 user turn.",
+                            "at": attempt6_ts,
+                        },
+                        {
+                            "role": "assistant",
+                            "content": "Attempt 6 agent turn.",
+                            "at": attempt6_ts + 1.0,
+                        },
+                    ]
+                }
+            ).encode("utf-8"),
+        )
+        _upload_hosted_artifact(
+            storage,
+            attempt=attempt_6,
+            scenario_key=target.execution_key,
+            kind="tool_trace",
+            content_type="application/x-ndjson",
+            payload=attempt1_trace_bytes,
+        )
+        receipt_6 = _make_signed_receipt(
+            attempt_6,
+            target,
+            receipt_status="passed",
+            call_payload={
+                "started_at": (base_time + timedelta(seconds=80))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "ended_at": (base_time + timedelta(seconds=88))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "duration_ms": 8000,
+                "turns": 2,
+                "transcript_artifact": f"sha256:{attempt6_transcript_sha}",
+                "recording_artifacts": [],
+            },
+        )
+        receipt_6["modality"] = "text"
+        receipt_6["digest"] = canonical_digest(
+            {key: value for key, value in receipt_6.items() if key != "digest"}
+        )
+        ingest_result_receipt(attempt_6, receipt_6, replay_usage=False)
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            attempt6_payload = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_execution.id)
+            ).json()
+        _assert_valid_evidence(attempt6_payload)
+        assert attempt6_payload["final"] is True
+        assert [turn["text"] for turn in attempt6_payload["turns"]] == [
+            "Attempt 6 user turn.",
+            "Attempt 6 agent turn.",
+        ]
+        assert [tc["name"] for tc in attempt6_payload["turns"][1]["tool_calls"]] == [
+            "stale_attempt1_tool"
         ]
 
     def test_recorded_tool_error_merges_into_existing_pending_inline_tool_call(
@@ -1614,7 +1871,7 @@ class TestLiveTrialEvidenceReceiptAuthority:
         # assert the merged outcome stays on Turn 1 (preserving original turn placement).
         transcript_sha = _upload_hosted_artifact(
             storage,
-            job=job,
+            attempt=attempt,
             scenario_key=target.execution_key,
             kind="transcript",
             payload=json.dumps(
@@ -1651,7 +1908,7 @@ class TestLiveTrialEvidenceReceiptAuthority:
         )
         _upload_hosted_artifact(
             storage,
-            job=job,
+            attempt=attempt,
             scenario_key=target.execution_key,
             kind="tool_trace",
             content_type="application/x-ndjson",
@@ -1724,7 +1981,7 @@ class TestLiveTrialEvidenceReceiptAuthority:
         # through real receipt ingestion — no synthetic call_metadata keys.
         transcript_sha = _upload_hosted_artifact(
             storage,
-            job=job,
+            attempt=attempt,
             scenario_key=target.execution_key,
             kind="transcript",
             payload=json.dumps(
@@ -1826,7 +2083,7 @@ class TestLiveTrialEvidenceReceiptAuthority:
         )
         _upload_hosted_artifact(
             storage,
-            job=job,
+            attempt=attempt,
             scenario_key=target.execution_key,
             kind="tool_trace",
             content_type="application/x-ndjson",
@@ -1990,7 +2247,7 @@ class TestLiveTrialEvidenceReceiptAuthority:
         base_ts = base_time.timestamp()
         transcript_sha = _upload_hosted_artifact(
             storage,
-            job=job,
+            attempt=attempt,
             scenario_key=target.execution_key,
             kind="transcript",
             payload=json.dumps(
@@ -2008,11 +2265,10 @@ class TestLiveTrialEvidenceReceiptAuthority:
         )
         rec_sha = _upload_hosted_artifact(
             storage,
-            job=job,
+            attempt=attempt,
             scenario_key=target.execution_key,
             kind="recording_combined",
             content_type="audio/wav",
-            object_key="recordings/interleaved.wav",
             payload=b"RIFFinterleaved",
         )
         receipt_body = _make_signed_receipt(
@@ -2268,7 +2524,7 @@ class TestLiveTrialEvidenceAccessAndPerformance:
         assert len(large_live_ctx) <= 8
 
         # 2) Final mode: 2 transcript rows vs 20 transcript rows must also be O(1) SQL queries.
-        for job, attempt, exec_item, turn_total in (
+        for _job, attempt, exec_item, turn_total in (
             (job_small, attempt_small, execs_small[0], 2),
             (job_large, attempt_large, execs_large[0], 20),
         ):
@@ -2276,7 +2532,7 @@ class TestLiveTrialEvidenceAccessAndPerformance:
             base_ts = started_at.timestamp()
             transcript_sha = _upload_hosted_artifact(
                 storage,
-                job=job,
+                attempt=attempt,
                 scenario_key=exec_item.execution_key,
                 kind="transcript",
                 payload=json.dumps(

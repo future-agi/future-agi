@@ -6,6 +6,7 @@ import logging
 import math
 import re
 import tempfile
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any, BinaryIO, TypeGuard, cast
 from urllib.parse import urlsplit
@@ -465,7 +466,10 @@ def ingest_result_receipt(
                 body=_json_ready(body),
             )
         _apply_receipt_to_call(
-            allocation, body, recovered_artifact_ids=recovered_artifact_ids
+            allocation,
+            body,
+            recovered_artifact_ids=recovered_artifact_ids,
+            attempt=attempt,
         )
         update_execution_counts(attempt.job)
         from simulate.selectors.live_run import invalidate_live_run_snapshot
@@ -479,6 +483,23 @@ def ingest_result_receipt(
             scenario_key=body["scenario_key"],
         )
     return receipt, not duplicate_receipt
+
+
+def _record_attempt_tool_trace(
+    attempt: HostedHarnessAttempt,
+    *,
+    kind: str,
+    scenario_key: str | None,
+    digest: str,
+) -> None:
+    if kind != "tool_trace" or not scenario_key:
+        return
+    traces = dict(attempt.uploaded_tool_traces or {})
+    if traces.get(scenario_key) == digest:
+        return
+    traces[scenario_key] = digest
+    attempt.uploaded_tool_traces = traces
+    attempt.save(update_fields=["uploaded_tool_traces", "updated_at"])
 
 
 def ingest_artifact(
@@ -528,6 +549,12 @@ def ingest_artifact(
                     "artifact digest already exists with different metadata",
                     status_code=409,
                 )
+            _record_attempt_tool_trace(
+                attempt,
+                kind=kind,
+                scenario_key=scenario_key,
+                digest=existing.sha256,
+            )
             return existing, False
         absolute_budget = int(job.max_artifact_bytes * 1.1)
         if job.uploaded_artifact_bytes + size > absolute_budget:
@@ -584,22 +611,32 @@ def ingest_artifact(
 
     budget_exceeded = False
     with transaction.atomic():
+        attempt = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+            id=attempt.id
+        )
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=attempt.job_id
         )
         try:
-            artifact = HostedHarnessArtifact.no_workspace_objects.create(
-                job=job,
-                sha256=digest,
-                kind=kind,
-                size=size,
-                content_type=content_type,
-                object_key=object_key,
-                scenario_key=scenario_key,
-            )
+            with transaction.atomic():
+                artifact = HostedHarnessArtifact.no_workspace_objects.create(
+                    job=job,
+                    sha256=digest,
+                    kind=kind,
+                    size=size,
+                    content_type=content_type,
+                    object_key=object_key,
+                    scenario_key=scenario_key,
+                )
         except IntegrityError:
             artifact = HostedHarnessArtifact.no_workspace_objects.get(
                 job=job, sha256=digest
+            )
+            _record_attempt_tool_trace(
+                attempt,
+                kind=kind,
+                scenario_key=scenario_key,
+                digest=artifact.sha256,
             )
             return artifact, False
         # The first budget check is only an early rejection. Other scenario uploads can finish
@@ -611,6 +648,12 @@ def ingest_artifact(
         else:
             job.uploaded_artifact_bytes += size
             job.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
+            _record_attempt_tool_trace(
+                attempt,
+                kind=kind,
+                scenario_key=scenario_key,
+                digest=artifact.sha256,
+            )
             return artifact, True
 
     # The object was uploaded before the final accounting lock. Remove a rejected unique object
@@ -1461,11 +1504,51 @@ def _merge_recovered_call_artifacts(artifacts, recovered):
     return result
 
 
+def _resolve_attempt_tool_trace(
+    *,
+    job: HostedHarnessJob,
+    scenario_key: str,
+    attempt: HostedHarnessAttempt | None,
+    recovered: Sequence[HostedHarnessArtifact],
+) -> HostedHarnessArtifact | None:
+    """Select only a tool_trace uploaded or recovered for this attempt."""
+    if attempt is not None:
+        uploaded = attempt.uploaded_tool_traces
+        if isinstance(uploaded, dict):
+            trace_sha = uploaded.get(scenario_key)
+            if isinstance(trace_sha, str) and trace_sha.strip():
+                trace = HostedHarnessArtifact.no_workspace_objects.filter(
+                    job=job,
+                    sha256=trace_sha.strip().removeprefix("sha256:"),
+                    kind="tool_trace",
+                ).first()
+                if trace is not None:
+                    return trace
+    if recovered:
+        candidates = {
+            item.sha256: item for item in recovered if item.kind == "tool_trace"
+        }
+        if len(candidates) == 1:
+            return next(iter(candidates.values()))
+    if attempt is None:
+        return (
+            HostedHarnessArtifact.no_workspace_objects.filter(
+                job=job,
+                scenario_key=scenario_key,
+                kind="tool_trace",
+            )
+            .order_by("created_at")
+            .last()
+        )
+    return None
+
+
 def _apply_receipt_to_call(
     allocation: Any,
     body: dict[str, Any],
     *,
     recovered_artifact_ids: list[str] | None = None,
+    attempt: HostedHarnessAttempt | None = None,
 ) -> None:
     call = allocation.call_execution
     if call is None:
@@ -1566,6 +1649,7 @@ def _apply_receipt_to_call(
         # Offline recovery can persist files whose original upload was never
         # acknowledged. Enrich only the projection, never the signed receipt.
         # Use the current attempt's spool IDs, not all historical scenario files.
+        recovered: list[HostedHarnessArtifact] = []
         if recovered_artifact_ids:
             recovered = list(
                 HostedHarnessArtifact.no_workspace_objects.filter(
@@ -1577,14 +1661,11 @@ def _apply_receipt_to_call(
                 )
             )
             artifacts = _merge_recovered_call_artifacts(artifacts, recovered)
-        tool_trace = (
-            HostedHarnessArtifact.no_workspace_objects.filter(
-                job=job,
-                scenario_key=scenario_key,
-                kind="tool_trace",
-            )
-            .order_by("created_at")
-            .last()
+        tool_trace = _resolve_attempt_tool_trace(
+            job=job,
+            scenario_key=scenario_key,
+            attempt=attempt,
+            recovered=recovered,
         )
         if tool_trace is not None and all(
             artifact.id != tool_trace.id for artifact in artifacts
@@ -1596,6 +1677,11 @@ def _apply_receipt_to_call(
                 "object_key": artifact.object_key,
                 "content_type": artifact.content_type,
                 "url": get_object_url(UPLOAD_BUCKET_NAME, artifact.object_key),
+                **(
+                    {"attempt_id": str(attempt.id)}
+                    if artifact.kind == "tool_trace" and attempt is not None
+                    else {}
+                ),
             }
             for artifact in artifacts
         }
@@ -1636,6 +1722,18 @@ def _apply_receipt_to_call(
             provider_data["livekit"] = livekit_data
             call.provider_call_data = provider_data
             update_fields.append("provider_call_data")
+        elif isinstance(call.provider_call_data, dict):
+            existing_livekit = call.provider_call_data.get("livekit")
+            if isinstance(existing_livekit, dict) and "tool_calls" in existing_livekit:
+                provider_data = dict(call.provider_call_data)
+                cleaned_livekit = dict(existing_livekit)
+                cleaned_livekit.pop("tool_calls", None)
+                if cleaned_livekit:
+                    provider_data["livekit"] = cleaned_livekit
+                else:
+                    provider_data.pop("livekit", None)
+                call.provider_call_data = provider_data or None
+                update_fields.append("provider_call_data")
     call.call_metadata = metadata
     from simulate.services.alk_simulate_ingestion import (
         _apply_conversation_metrics,
@@ -2793,7 +2891,7 @@ def _backfill_missing_receipts(attempt: HostedHarnessAttempt) -> None:
             status=status,
             body=body,
         )
-        _apply_receipt_to_call(allocation, body)
+        _apply_receipt_to_call(allocation, body, attempt=attempt)
 
 
 def _json_ready(value: object) -> object:
