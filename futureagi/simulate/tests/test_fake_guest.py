@@ -1743,6 +1743,7 @@ class TestSimulateFakeGuestCommand:
             HARNESS_GUEST_DRIVER="fake",
             ALLOW_FAKE_HARNESS_GUEST=True,
             HARNESS_FAKE_GUEST_SYNC=True,
+            HARNESS_FAKE_GUEST_BASE_URL="",
         ):
             with pytest.raises(
                 ConnectionRefusedError, match="fake_guest_dispatch_refused"
