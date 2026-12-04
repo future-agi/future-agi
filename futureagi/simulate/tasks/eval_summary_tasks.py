@@ -226,16 +226,23 @@ def mark_eval_summary_failed(test_execution_id, asked_at=None):
     asked = _press_time(asked_at)
     if asked is None:
         return
-    marked = TestExecution.objects.filter(
+    marked = fail_summary_claim(test_execution_id, asked)
+    logger.warning(
+        "eval_summary_job_died_marked_failed",
+        test_execution_id=str(test_execution_id),
+        marked_failed=bool(marked),
+    )
+
+
+def fail_summary_claim(test_execution_id, asked: datetime) -> int:
+    """Fail the summary claimed at ``asked`` if it is still running under that
+    claim: the claim's stamp (its job never started) or its start stamp. One
+    conditional update; a later claim's row is left alone."""
+    return TestExecution.objects.filter(
         id=test_execution_id,
         eval_explanation_summary_status=Summary.RUNNING,
         eval_explanation_summary_last_updated__in=(asked, asked + STARTED),
     ).update(
         eval_explanation_summary_status=Summary.FAILED,
         eval_explanation_summary_last_updated=timezone.now(),
-    )
-    logger.warning(
-        "eval_summary_job_died_marked_failed",
-        test_execution_id=str(test_execution_id),
-        marked_failed=bool(marked),
     )

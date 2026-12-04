@@ -581,6 +581,152 @@ def test_optimiser_job_makes_a_missing_summary_first(finished_run):
     assert finished_run.eval_explanation_summary_status == Summary.COMPLETED
 
 
+# --- a dead optimiser job is marked failed by its marker ----------------------
+
+Optimiser = AgentOptimiserRun.OptimiserStatus
+
+
+def _mark_optimiser_failed(run):
+    from simulate.tasks.agent_optimiser_tasks import mark_optimiser_run_failed
+
+    with patch("tfc.temporal.drop_in.decorator.close_old_connections"):
+        mark_optimiser_run_failed(str(run.id))
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "stored, marked",
+    [
+        (Optimiser.PENDING, Optimiser.FAILED),  # its job never started
+        (Optimiser.RUNNING, Optimiser.FAILED),  # its job died
+        (Optimiser.COMPLETED, Optimiser.COMPLETED),
+        (Optimiser.FAILED, Optimiser.FAILED),
+        (Optimiser.CANCELLED, Optimiser.CANCELLED),
+    ],
+)
+def test_an_optimiser_marker_fails_only_a_run_still_on_its_way(
+    finished_run, stored, marked
+):
+    run = _optimiser_run(finished_run, cluster_dict_by_eval={"kept": []})
+    AgentOptimiserRun.objects.filter(id=run.id).update(status=stored)
+
+    _mark_optimiser_failed(run)
+    _mark_optimiser_failed(run)
+
+    run.refresh_from_db()
+    assert run.status == marked
+
+
+@pytest.mark.django_db
+def test_the_optimiser_job_notes_its_summary_claim_before_it_claims(finished_run):
+    """While the job makes the summary inline, its run carries the claim's
+    stamp, which the row carries too (one microsecond on, once started); once
+    the summary is made the note is gone."""
+    from simulate.tasks.agent_optimiser_tasks import (
+        SUMMARY_CLAIM_KEY,
+        execute_optimiser_run,
+    )
+
+    run = _optimiser_run(finished_run, cluster_dict_by_eval=None)
+    seen = {}
+
+    def _summary_model(*args, **kwargs):
+        seen["claim"] = AgentOptimiserRun.objects.get(id=run.id).input_data.get(
+            SUMMARY_CLAIM_KEY
+        )
+        seen["row"] = _summary_row(finished_run)
+        return {"eval-1": []}
+
+    with (
+        patch("tfc.temporal.drop_in.decorator.close_old_connections"),
+        patch(
+            "simulate.tasks.eval_summary_tasks._get_cluster_dict_by_eval",
+            side_effect=_summary_model,
+        ),
+        patch(
+            "simulate.tasks.agent_optimiser_tasks.execute_simulation_analysis",
+            return_value={"agent_level": {}},
+        ),
+    ):
+        execute_optimiser_run(str(run.id))
+
+    from django.utils.dateparse import parse_datetime
+
+    assert seen["row"] == (
+        Summary.RUNNING,
+        parse_datetime(seen["claim"]) + timedelta(microseconds=1),
+    )
+    run.refresh_from_db()
+    assert SUMMARY_CLAIM_KEY not in run.input_data
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("started", [False, True])
+@pytest.mark.parametrize("later_press", [False, True])
+def test_an_optimiser_marker_fails_the_summary_its_job_was_making(
+    finished_run, started, later_press
+):
+    """The job died while making the summary inline: the marker fails the
+    summary it claimed, by its stamp, and leaves a later press's alone."""
+    from simulate.tasks.agent_optimiser_tasks import SUMMARY_CLAIM_KEY
+
+    claimed = timezone.now() - timedelta(minutes=20)
+    run = _optimiser_run(finished_run, cluster_dict_by_eval=None)
+    AgentOptimiserRun.objects.filter(id=run.id).update(
+        status=Optimiser.RUNNING,
+        input_data={**run.input_data, SUMMARY_CLAIM_KEY: claimed.isoformat()},
+    )
+    stamp = claimed + timedelta(microseconds=1) if started else claimed
+    if later_press:
+        stamp = claimed + timedelta(minutes=5)
+    _summary(finished_run, Summary.RUNNING, stamp)
+
+    _mark_optimiser_failed(run)
+
+    run.refresh_from_db()
+    assert run.status == Optimiser.FAILED
+    status_, new_stamp = _summary_row(finished_run)
+    if later_press:
+        assert (status_, new_stamp) == (Summary.RUNNING, stamp)
+    else:
+        assert status_ == Summary.FAILED
+        assert new_stamp != stamp
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("ends", ["completed", "raised"])
+def test_an_optimiser_job_that_ends_after_its_marker_leaves_the_run_failed(
+    finished_run, ends
+):
+    from simulate.tasks.agent_optimiser_tasks import execute_optimiser_run
+
+    run = _optimiser_run(finished_run, cluster_dict_by_eval={"kept": []})
+    _summary(finished_run, Summary.COMPLETED, timezone.now(), summary={"kept": []})
+
+    def _analysis(input_data):
+        _mark_optimiser_failed(run)
+        if ends == "raised":
+            raise RuntimeError("the analysis broke late")
+        return {"agent_level": {"late": True}}
+
+    with (
+        patch("tfc.temporal.drop_in.decorator.close_old_connections"),
+        patch(
+            "simulate.tasks.agent_optimiser_tasks.execute_simulation_analysis",
+            side_effect=_analysis,
+        ),
+    ):
+        try:
+            execute_optimiser_run(str(run.id))
+        except RuntimeError:
+            assert ends == "raised"
+
+    run.refresh_from_db()
+    assert run.status == Optimiser.FAILED
+    assert run.result is None
+    assert run.metadata is None
+
+
 def _analysed_with(run):
     from simulate.tasks.agent_optimiser_tasks import execute_optimiser_run
 
@@ -1996,6 +2142,8 @@ FIX_MY_AGENT_STARTERS = {
     },
     "execute_optimiser_run": {
         ("simulate/utils/agent_optimiser.py", "dispatch_optimiser_run"),
+        # Names the job only to register as its marker; it starts nothing.
+        ("simulate/tasks/agent_optimiser_tasks.py", "mark_optimiser_run_failed"),
     },
     "execute_simulation_analysis": {
         ("simulate/tasks/agent_optimiser_tasks.py", "execute_optimiser_run"),

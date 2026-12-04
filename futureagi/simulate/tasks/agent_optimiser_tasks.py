@@ -2,6 +2,7 @@ import time
 
 import structlog
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from simulate.models import AgentOptimiserRun, AgentPromptOptimiserRun, TestExecution
 from simulate.models.test_execution import EvalExplanationSummaryStatus
@@ -14,6 +15,7 @@ from simulate.utils.agent_optimiser import (
 )
 from simulate.utils.agent_prompt_optimiser import run_agent_prompt_optimiser
 from tfc.temporal.drop_in import temporal_activity
+from tfc.temporal.drop_in.marks_failed import MarksFailedTaskWorkflow, failure_marker
 from tfc.utils.error_codes import get_error_message
 
 logger = structlog.get_logger(__name__)
@@ -22,6 +24,10 @@ logger = structlog.get_logger(__name__)
 # own limit; the job's time limit holds this much for the summary).
 SUMMARY_WAIT_SECONDS = 1800
 SUMMARY_POLL_SECONDS = 15
+# The run's note of the summary claim its job is making inline: written before
+# the claim and gone once the summary is made, so the job's marker can fail
+# that summary if the job dies meanwhile.
+SUMMARY_CLAIM_KEY = "summary_claimed_at"
 
 
 def _current_summary(test_execution_id):
@@ -46,6 +52,7 @@ def _with_run_summary(run: AgentOptimiserRun) -> dict:
     analysis gets no summary rather than the old one.
     """
     input_data = dict(run.input_data or {})
+    input_data.pop(SUMMARY_CLAIM_KEY, None)
     test_execution_id = input_data.get("test_execution_id")
     if not test_execution_id:
         return input_data
@@ -57,6 +64,8 @@ def _with_run_summary(run: AgentOptimiserRun) -> dict:
     # Claimed as the refresh view claims it: while a summary job is alive
     # (the pane's Refresh, say), this job makes none and waits for that one.
     now = timezone.now()
+    run.input_data = {**input_data, SUMMARY_CLAIM_KEY: now.isoformat()}
+    run.save(update_fields=["input_data", "updated_at"])
     claimed = (
         TestExecution.objects.filter(id=test_execution_id)
         .exclude(summary_job_alive(now))
@@ -152,6 +161,7 @@ def _summary_of_the_job_on_its_way(run: AgentOptimiserRun, test_execution_id):
     max_retries=0,
     queue="tasks_l",
     schedule_to_start_timeout=OPTIMISER_RUN_QUEUE_WAIT_SECONDS,
+    workflow_class=MarksFailedTaskWorkflow,
 )
 def execute_optimiser_run(run_id: str):
     """
@@ -190,12 +200,24 @@ def execute_optimiser_run(run_id: str):
         logger.info("optimiser_run_not_pending", run_id=str(run_id))
         return {"status": "skipped", "run_id": str(run_id), "reason": "not_pending"}
     run.status = AgentOptimiserRun.OptimiserStatus.RUNNING
+    # The job's own end is written only while the run is still running: once
+    # its marker has failed it, a late end changes nothing.
+    running = AgentOptimiserRun.objects.filter(
+        id=run.id, status=AgentOptimiserRun.OptimiserStatus.RUNNING
+    )
 
     try:
         logger.info(f"Executing optimiser run {run_id} for {run.agent_optimiser.name}")
 
         result = execute_simulation_analysis(_with_run_summary(run))
-        run.mark_as_completed(result=result)
+        completed = {
+            "status": AgentOptimiserRun.OptimiserStatus.COMPLETED,
+            "updated_at": timezone.now(),
+        }
+        if result:
+            completed["result"] = result
+        if not running.update(**completed):
+            logger.warning("optimiser_run_ended_after_it_was_failed", run_id=str(run_id))
 
         logger.info(f"Optimiser run {run_id} completed successfully")
 
@@ -206,9 +228,52 @@ def execute_optimiser_run(run_id: str):
         }
 
     except Exception as e:
-        run.mark_as_failed(error_info=str(e))
+        failed = {
+            "status": AgentOptimiserRun.OptimiserStatus.FAILED,
+            "updated_at": timezone.now(),
+        }
+        if str(e):
+            failed["metadata"] = {**(run.metadata or {}), "error": str(e)}
+        running.update(**failed)
         logger.exception(f"Optimiser run {run_id} execution failed: {str(e)}")
         raise
+
+
+@failure_marker("execute_optimiser_run")
+def mark_optimiser_run_failed(run_id: str):
+    """Mark failed a run whose job died without recording its end (never
+    started, stopped heartbeating, or ran past its limit), and the summary it
+    was making inline, if any.
+
+    A run is failed only while pending or running; a run that ended, and a
+    later press's summary, are left alone. Each is one conditional update, so
+    a second run changes nothing.
+    """
+    input_data = (
+        AgentOptimiserRun.objects.filter(id=run_id)
+        .values_list("input_data", flat=True)
+        .first()
+    ) or {}
+    marked = AgentOptimiserRun.objects.filter(
+        id=run_id,
+        status__in=(
+            AgentOptimiserRun.OptimiserStatus.PENDING,
+            AgentOptimiserRun.OptimiserStatus.RUNNING,
+        ),
+    ).update(status=AgentOptimiserRun.OptimiserStatus.FAILED, updated_at=timezone.now())
+    claimed_at = parse_datetime(input_data.get(SUMMARY_CLAIM_KEY) or "")
+    test_execution_id = input_data.get("test_execution_id")
+    summary_marked = 0
+    if claimed_at and test_execution_id:
+        from simulate.tasks.eval_summary_tasks import fail_summary_claim
+
+        summary_marked = fail_summary_claim(test_execution_id, claimed_at)
+    logger.warning(
+        "optimiser_run_job_died_marked_failed",
+        run_id=str(run_id),
+        marked_failed=bool(marked),
+        summary_marked_failed=bool(summary_marked),
+    )
 
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
