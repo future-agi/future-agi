@@ -808,7 +808,21 @@ export const dashboardRoutes = (
     },
     {
       path: "developer",
-      element: <DeveloperSettingsPage />,
+      element: (
+        <RoleProtection
+          allowedRoles={[
+            "Owner",
+            "Admin",
+            "Member",
+            "Viewer",
+            "workspace_admin",
+            "workspace_member",
+            "workspace_viewer",
+          ]}
+        >
+          <DeveloperSettingsPage />
+        </RoleProtection>
+      ),
     },
     {
       path: "mcp-server",

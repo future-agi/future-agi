@@ -223,7 +223,7 @@ describe("ClientLibrariesSection", () => {
     expect(
       screen.getByLabelText("Modules: fi.datasets, fi.prompt, fi.kb"),
     ).toBeVisible();
-    expect(screen.getByText("fi doctor --clients")).toBeVisible();
+    expect(screen.getByText("fagi doctor --clients")).toBeVisible();
   });
 
   it("renders loading skeleton, empty state, and inline error retry", () => {
@@ -351,7 +351,7 @@ describe("ClientMigrationDrawer", () => {
     expect(screen.getByText("Dataset.get_dataset_config(name)")).toBeVisible();
     expect(screen.getByText("client.datasets.get(dataset_id)")).toBeVisible();
     expect(screen.getByText("2. Check compatibility")).toBeVisible();
-    expect(screen.getByText("fi doctor --clients")).toBeVisible();
+    expect(screen.getByText("fagi doctor --clients")).toBeVisible();
     expect(screen.getByText("3. Rolling back")).toBeVisible();
     expect(
       screen.getByText("Re-pin to roll back · works until 15 Jun 2027"),
@@ -371,7 +371,7 @@ describe("ClientMigrationDrawer", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Copy compatibility check command" }),
     );
-    expect(writeText).toHaveBeenCalledWith("fi doctor --clients");
+    expect(writeText).toHaveBeenCalledWith("fagi doctor --clients");
   });
 });
 

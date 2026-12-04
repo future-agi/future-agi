@@ -59,6 +59,7 @@ export default function DeveloperPage() {
         <ClientLibrariesSection
           clients={data?.clients ?? []}
           registry={data?.registry ?? []}
+          windowDays={data?.window_days}
           isLoading={isLoading}
           isError={isError}
           onRetry={() => refetch()}

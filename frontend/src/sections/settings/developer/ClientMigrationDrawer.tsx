@@ -140,7 +140,7 @@ export default function ClientMigrationDrawer({
                   <TableRow sx={{ height: TABLE_HEADER_HEIGHT.default }}>
                     <TableCell sx={{ pl: 0, width: "26%" }} />
                     <TableCell sx={{ width: "37%" }}>Old</TableCell>
-                    <TableCell sx={{ pr: 0, width: "37%" }}>New</TableCell>
+                    <TableCell sx={{ pr: 1, width: "37%" }}>New</TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
@@ -165,7 +165,7 @@ export default function ClientMigrationDrawer({
                           {row.old}
                         </Typography>
                       </TableCell>
-                      <TableCell sx={{ pr: 0, verticalAlign: "top" }}>
+                      <TableCell sx={{ pr: 1, verticalAlign: "top" }}>
                         <Typography
                           sx={{
                             typography: "code_sm",
@@ -196,7 +196,7 @@ export default function ClientMigrationDrawer({
               2. Check compatibility
             </Typography>
             <CodeBlock
-              code="fi doctor --clients"
+              code="fagi doctor --clients"
               ariaLabel="Copy compatibility check command"
             />
             <Typography

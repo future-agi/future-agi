@@ -7,7 +7,7 @@ from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
-from accounts.client_registry import match_user_agent
+from accounts.client_registry import UNIDENTIFIED_CLIENT_ID, match_user_agent
 from accounts.models.client_usage import ClientUsage
 from accounts.models.workspace import Workspace
 
@@ -41,13 +41,13 @@ def record_client_seen(
     workspace: Workspace | None,
     user_agent: str | None,
     *,
-    api_key_type: str = "user",
+    api_key_type: str,
 ) -> None:
     """Record an allowlisted client/version for a workspace, failing open on errors."""
     if workspace is None or api_key_type not in RECORDED_API_KEY_TYPES:
         return
 
-    client_id = "unidentified"
+    client_id = UNIDENTIFIED_CLIENT_ID
     try:
         client_id, parsed_version = match_user_agent(user_agent)
         version = parsed_version or ""

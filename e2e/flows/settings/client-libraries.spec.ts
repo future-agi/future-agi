@@ -125,8 +125,10 @@ test('SET-E2E-006: keyed API traffic appears in Settings Developer Client librar
     await ui(row.getByText('futureagi', { exact: true })).toBeVisible();
     await ui(row.getByText(TEST_VERSION, { exact: true })).toBeVisible();
     await ui(row.getByText('Current', { exact: true })).toBeVisible();
+    await ui(row.locator('td').last()).toContainText(/just now|second|minute|ago/i);
 
     await expect(page.locator('[data-notice-tone]')).toHaveCount(0);
-    await ui(page.getByText('fi doctor --clients', { exact: true })).toBeVisible();
+    await expect(page.getByText(/fixes stop/i)).toHaveCount(0);
+    await ui(page.getByText('fagi doctor --clients', { exact: true })).toBeVisible();
   });
 });

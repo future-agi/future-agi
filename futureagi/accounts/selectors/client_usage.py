@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import TypedDict
 
 from django.utils import timezone
 
@@ -11,7 +11,9 @@ from accounts import client_registry
 from accounts.client_registry import (
     UNIDENTIFIED_CLIENT_ID,
     UNIDENTIFIED_CLIENT_NAME,
+    ClientLanguage,
     ClientSpec,
+    ClientStatus,
     format_import_notice,
     status,
 )
@@ -31,9 +33,69 @@ _STATUS_SORT_RANK: dict[str, int] = {
 }
 
 
+class ClientReplacementPayload(TypedDict):
+    id: str
+    name: str
+    package: str
+
+
+class ClientMigrationRowPayload(TypedDict):
+    label: str
+    old: str
+    new: str
+
+
+class ClientLibraryItemPayload(TypedDict):
+    id: str
+    name: str
+    package: str
+    language: ClientLanguage | None
+    version: str
+    status: ClientStatus | str
+    unsupported_from: date | None
+    removed_in: str | None
+    replacement: ClientReplacementPayload | None
+    guide_url: str | None
+    last_seen_at: datetime
+
+
+class ClientNoticePayload(TypedDict):
+    client_id: str
+    client_name: str
+    package: str
+    replacement: ClientReplacementPayload | None
+    status: ClientStatus
+    unsupported_from: date | None
+    removed_in: str | None
+    guide_url: str | None
+    import_notice: str
+    migration: list[ClientMigrationRowPayload]
+    rollback_pin: str | None
+
+
+class ClientRegistryItemPayload(TypedDict):
+    id: str
+    name: str
+    package: str
+    language: ClientLanguage
+    status: ClientStatus
+    import_patterns: list[str]
+    unsupported_from: date | None
+    removed_in: str | None
+    guide_url: str | None
+    replacement_id: str | None
+
+
+class ClientLibrariesPayload(TypedDict):
+    window_days: int
+    clients: list[ClientLibraryItemPayload]
+    notice: ClientNoticePayload | None
+    registry: list[ClientRegistryItemPayload]
+
+
 def _replacement_payload(
     spec: ClientSpec, specs_by_id: dict[str, ClientSpec]
-) -> dict[str, str] | None:
+) -> ClientReplacementPayload | None:
     if not spec.replacement_id:
         return None
     replacement = specs_by_id.get(spec.replacement_id)
@@ -48,7 +110,7 @@ def _replacement_payload(
 
 def _registry_payload(
     specs: tuple[ClientSpec, ...], today: date
-) -> list[dict[str, Any]]:
+) -> list[ClientRegistryItemPayload]:
     return [
         {
             "id": spec.id,
@@ -71,7 +133,7 @@ def client_libraries_for(
     today: date | None = None,
     *,
     now: datetime | None = None,
-) -> dict[str, Any]:
+) -> ClientLibrariesPayload:
     """Return clients seen in the last 30 days, active notice, and full registry."""
     reference_now = now if now is not None else timezone.now()
     effective_today = today if today is not None else reference_now.date()
@@ -92,18 +154,16 @@ def client_libraries_for(
         ClientUsage.objects.filter(
             workspace=workspace,
             last_seen_at__gte=cutoff,
-        ).order_by("-last_seen_at", "-version", "-id")
+        )
+        .order_by("client_id", "-last_seen_at", "-version", "-id")
+        .distinct("client_id")
     )
 
-    latest_by_client: dict[str, ClientUsage] = {}
-    for row in rows:
-        if row.client_id not in latest_by_client:
-            latest_by_client[row.client_id] = row
-
-    clients: list[dict[str, Any]] = []
+    clients: list[ClientLibraryItemPayload] = []
     notice_candidates: list[ClientSpec] = []
 
-    for client_id, row in latest_by_client.items():
+    for row in rows:
+        client_id = row.client_id
         if client_id == UNIDENTIFIED_CLIENT_ID:
             clients.append(
                 {
@@ -154,11 +214,15 @@ def client_libraries_for(
         )
     )
 
-    notice: dict[str, Any] | None = None
+    notice: ClientNoticePayload | None = None
     if notice_candidates:
         primary = min(
             notice_candidates,
-            key=lambda spec: (spec.unsupported_from or date.max, spec.id),
+            key=lambda spec: (
+                _STATUS_SORT_RANK.get(status(spec, effective_today), 99),
+                spec.unsupported_from or date.max,
+                spec.id,
+            ),
         )
         notice = {
             "client_id": primary.id,

@@ -293,10 +293,12 @@ def _parse_version(raw: str | None) -> str | None:
     ):
         return None
     try:
-        Version(raw)
+        parsed = Version(raw)
     except InvalidVersion:
         return None
-    return raw[1:] if raw[0] in ("v", "V") else raw
+    # Store only the normalized PEP 440 public version (never a +local segment).
+    public = parsed.public
+    return public if len(public) <= _UA_VERSION_MAX_LEN else None
 
 
 def _build_ua_product_map(entries: tuple[ClientSpec, ...]) -> dict[str, ClientSpec]:

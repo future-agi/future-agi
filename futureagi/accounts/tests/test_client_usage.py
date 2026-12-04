@@ -125,6 +125,17 @@ def _deprecated_registry(
 def test_v1_registry_valid_and_nothing_deprecated():
     entries = registry()
     validate_registry(entries)
+    assert [spec.id for spec in entries] == [
+        "python-sdk",
+        "typescript-sdk",
+        "python-handwritten",
+        "typescript-handwritten",
+        "cli",
+        "traceai",
+        "alk",
+        "gateway-python",
+        "gateway-typescript",
+    ]
     today = date(2026, 12, 4)
     for spec in entries:
         assert status(spec, today) in ("current", "maintained")
@@ -315,6 +326,14 @@ def test_status_transitions_across_date_boundaries():
             "futureagi-python-handwritten/0.9.1 (python 3.13; secret-host /internal)",
             ("python-handwritten", "0.9.1"),
         ),
+        (
+            "futureagi-python/0.9.1+acmecorp-prodhost",
+            ("python-sdk", "0.9.1"),
+        ),
+        (
+            "futureagi-python/1.0.0-rc1",
+            ("python-sdk", "1.0.0rc1"),
+        ),
         ("futureagi-python-handwritten/not-a-version", ("python-handwritten", None)),
         (
             "futureagi-python-handwritten/" + "1." * 20,
@@ -371,10 +390,9 @@ def test_record_client_seen_upserts_and_throttles_without_storing_raw_ua():
     initial_last_seen = row.last_seen_at
 
     # Second call within the 600s cache throttle window does not hit the DB.
-    with patch.object(
-        ClientUsage.objects, "bulk_create", side_effect=AssertionError("throttled")
-    ):
+    with patch.object(ClientUsage.objects, "bulk_create") as mock_bulk_create:
         record_client_seen(workspace, raw_ua, api_key_type="user")
+    mock_bulk_create.assert_not_called()
 
     # After cache clears, last_seen_at updates while first_seen_at stays unchanged.
     cache.clear()
@@ -414,8 +432,10 @@ def test_record_client_seen_skips_none_workspace_and_non_client_key_types():
 @override_settings(
     CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 )
-def test_record_client_seen_cache_outage_falls_back_to_upsert_and_logs_once():
-    client_usage_service._cache_outage_logged = False
+def test_record_client_seen_cache_outage_falls_back_to_upsert_and_logs_once(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(client_usage_service, "_cache_outage_logged", False)
     key, _ = user_key_tenant(key_type="user", active=True)
     workspace = key.workspace
 
@@ -496,6 +516,25 @@ def test_api_key_auth_records_usage_and_fails_open_on_db_error():
         call.args and call.args[0] == "client_usage_record_failed"
         for call in warn_mock.call_args_list
     )
+
+
+@pytest.mark.django_db
+@override_settings(
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+)
+def test_api_key_auth_skips_recording_for_mcp_keys():
+    cache.clear()
+    key, _ = user_key_tenant(key_type="mcp", active=True)
+    client = APIClient()
+    resp = client.get(
+        "/accounts/clients/",
+        HTTP_X_API_KEY=key.api_key,
+        HTTP_X_SECRET_KEY=key.secret_key,
+        HTTP_USER_AGENT="futureagi-python/0.9.0",
+    )
+    assert resp.status_code == 200
+    assert ClientUsage.objects.filter(workspace=key.workspace).count() == 0
+    assert resp.json()["clients"] == []
 
 
 @pytest.mark.django_db
@@ -583,6 +622,7 @@ def test_selector_window_latest_version_and_notice_ordering():
     assert py_row["version"] == "0.9.1"
     assert py_row["status"] == "deprecated"
     assert py_row["unsupported_from"] == date(2027, 6, 15)
+    assert py_row["replacement"] is not None
     assert py_row["replacement"]["id"] == "python-sdk"
 
     # Notice selects the earliest unsupported_from date first (2027-04-01 < 2027-06-15).
@@ -647,6 +687,7 @@ def test_selector_unsupported_and_removed_states():
     ):
         past = client_libraries_for(workspace, today=date(2027, 6, 15), now=now)
     assert past["clients"][0]["status"] == "unsupported"
+    assert past["notice"] is not None
     assert past["notice"]["status"] == "unsupported"
 
     with patch.object(
@@ -661,6 +702,7 @@ def test_selector_unsupported_and_removed_states():
         removed = client_libraries_for(workspace, today=date(2027, 7, 1), now=now)
     assert removed["clients"][0]["status"] == "removed"
     assert removed["clients"][0]["removed_in"] == "1.0.0"
+    assert removed["notice"] is not None
     assert removed["notice"]["status"] == "removed"
     assert removed["notice"]["removed_in"] == "1.0.0"
 

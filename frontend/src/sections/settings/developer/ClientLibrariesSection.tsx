@@ -27,6 +27,7 @@ import { clientSurfaceTooltip, formatNoticeDate } from "./clientLifecycle";
 interface ClientLibrariesSectionProps {
   clients: readonly ClientLibraryItem[];
   registry: readonly ClientRegistryEntry[];
+  windowDays?: number;
   isLoading: boolean;
   isError: boolean;
   onRetry?: () => void;
@@ -107,6 +108,7 @@ function ClientStatusCell({ client }: { client: ClientLibraryItem }) {
 export default function ClientLibrariesSection({
   clients,
   registry,
+  windowDays = 30,
   isLoading,
   isError,
   onRetry,
@@ -133,7 +135,7 @@ export default function ClientLibrariesSection({
         <EmptyState
           variant="no-results"
           icon="solar:code-linear"
-          title="No API-key traffic in the last 30 days."
+          title={`No API-key traffic in the last ${windowDays} days.`}
           description="Requests signed with a workspace API key appear here."
           sx={{ py: 4 }}
         />
@@ -142,10 +144,10 @@ export default function ClientLibrariesSection({
           <Table size="small" aria-label="Client libraries">
             <TableHead>
               <TableRow sx={{ height: TABLE_HEADER_HEIGHT.default }}>
-                <TableCell sx={{ pl: 0 }}>Client</TableCell>
-                <TableCell>Version</TableCell>
-                <TableCell>Status</TableCell>
-                <TableCell sx={{ pr: 0 }}>Last seen</TableCell>
+                <TableCell sx={{ pl: 0, width: "45%" }}>Client</TableCell>
+                <TableCell sx={{ width: "12%" }}>Version</TableCell>
+                <TableCell sx={{ width: "28%" }}>Status</TableCell>
+                <TableCell sx={{ pr: 0, width: "15%" }}>Last seen</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -158,7 +160,7 @@ export default function ClientLibrariesSection({
                     hover
                     sx={{ height: ROW_HEIGHT.twoLine }}
                   >
-                    <TableCell sx={{ pl: 0 }}>
+                    <TableCell sx={{ pl: 0, verticalAlign: "top" }}>
                       <Stack spacing={0.25}>
                         <Stack
                           direction="row"
@@ -178,6 +180,7 @@ export default function ClientLibrariesSection({
                             <Tooltip title={tooltip} arrow>
                               <Box
                                 component="span"
+                                tabIndex={0}
                                 aria-label={tooltip}
                                 sx={{
                                   display: "inline-flex",
@@ -204,11 +207,11 @@ export default function ClientLibrariesSection({
                         )}
                       </Stack>
                     </TableCell>
-                    <TableCell>
+                    <TableCell sx={{ verticalAlign: "top" }}>
                       <Typography
                         sx={{
-                          typography: "code_sm",
-                          fontWeight: 500,
+                          typography: client.version ? "code_sm" : "s1",
+                          fontWeight: client.version ? 500 : 400,
                           color: client.version
                             ? "text.primary"
                             : "text.tertiary",
@@ -218,13 +221,14 @@ export default function ClientLibrariesSection({
                         {client.version || "—"}
                       </Typography>
                     </TableCell>
-                    <TableCell>
+                    <TableCell sx={{ verticalAlign: "top" }}>
                       <ClientStatusCell client={client} />
                     </TableCell>
-                    <TableCell sx={{ pr: 0 }}>
+                    <TableCell sx={{ pr: 0, verticalAlign: "top" }}>
                       <Tooltip title={exactTime || client.last_seen_at} arrow>
                         <Typography
                           component="span"
+                          tabIndex={0}
                           sx={{ typography: "s1", color: "text.secondary" }}
                         >
                           {relativeTime(client.last_seen_at)}
@@ -253,7 +257,7 @@ export default function ClientLibrariesSection({
             component="code"
             sx={{ typography: "code_sm", color: "text.secondary" }}
           >
-            fi doctor --clients
+            fagi doctor --clients
           </Box>
         </Typography>
       )}
