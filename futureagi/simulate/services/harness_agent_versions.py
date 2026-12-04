@@ -899,7 +899,7 @@ def _version_secret_parts(
     ``masking`` the job the server built from a recorded row reads its values for
     redaction alone (``redaction_values_for``)."""
     lent = masking and built_from(job, runtime)
-    if not lent and _values_withheld(runtime, job):
+    if not lent and runtime is not None and _values_withheld(runtime, job):
         _withheld_logged(runtime, version_id, job)
         return CredentialSet(), {}
     if runtime is None and _recorded_row_hidden(version_id):
@@ -1741,7 +1741,7 @@ def create_agent_version(
         lent_away = (
             env is not None and values_withheld and not built_from(env, recorded)
         )
-        if values_withheld:
+        if values_withheld and recorded is not None:
             # Before any plan reads the parent's row: a mask must not stand for its
             # key, and a change of the agent into a provider or voice version never
             # makes one without its keys. Without ``env`` the recorded row is no
@@ -1814,7 +1814,7 @@ def create_agent_version(
             source_tuple, provider_label = voice
             voice_family = STORAGE[logical(provider_label)]
             supplied = dict(secret_values or {})
-            if lent_away:
+            if lent_away and recorded is not None:
                 # An environment the recorded row is not lent to has none of its
                 # keys, so a voice version made for it would hold none: refused,
                 # naming the keys to type, rather than made without them.

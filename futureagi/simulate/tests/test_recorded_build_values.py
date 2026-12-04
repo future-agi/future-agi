@@ -550,9 +550,9 @@ LENT_KINDS = ["vapi", "retell"]
 
 def _later_keys(kind):
     """Every key of ``kind``'s row, typed afresh."""
-    return FRESH_KEYS.get(kind) or {
-        name: f"val-{kind}-2" for name in sorted(KINDS[kind]["names"])
-    }
+    return FRESH_KEYS.get(kind) or dict.fromkeys(
+        sorted(KINDS[kind]["names"]), f"val-{kind}-2"
+    )
 
 
 def _reused_after_the_record(
@@ -619,7 +619,7 @@ def _reusing(kind):
         KINDS[kind]["connector"],
         mode="connect_only",
         config={target: KINDS[kind]["agent"]["assistant_id"]},
-        values={name: f"val-{kind}-typed" for name in KINDS[kind]["names"]},
+        values=dict.fromkeys(KINDS[kind]["names"], f"val-{kind}-typed"),
         source=None,
     )
 
