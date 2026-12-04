@@ -537,7 +537,10 @@ def test_queueing_a_finished_run_for_grading_holds_an_unsealed_harness_result(
         "simulate.services.harness_run_evals.regrade_mapping",
         return_value={"output": "transcript"},
     ):
-        counts = queue_evals_for_finished_calls(call.test_execution, [column])
+        # A person's run-evals, which keeps the verdicts it replaces.
+        counts = queue_evals_for_finished_calls(
+            call.test_execution, [column], keep_replaced=True
+        )
 
     assert counts[str(column.id)]["queued"] == 1
     call.refresh_from_db()
@@ -576,7 +579,10 @@ def test_queueing_over_a_stuck_regrade_placeholder_keeps_the_harness_result(
         "simulate.services.harness_run_evals.regrade_mapping",
         return_value={"output": "transcript"},
     ):
-        counts = queue_evals_for_finished_calls(call.test_execution, [column])
+        # A person's run-evals, which keeps the verdicts it replaces.
+        counts = queue_evals_for_finished_calls(
+            call.test_execution, [column], keep_replaced=True
+        )
 
     assert counts[str(column.id)]["queued"] == 1
     call.refresh_from_db()
