@@ -1635,36 +1635,38 @@ def _rerun_credentials_agent(
     these values over its set, checked here first. A source run without a side row
     takes the environment's default when that has a set of its own. ``None`` when the
     environment does not pin runs or neither has a side row, so they are stored as
-    before.
+    before. A row recorded at build time counts as no side row here unless this
+    environment is the build made from it (``lent_side_row``), as it did before the
+    record.
     """
     from simulate.models import AgentVersion, HarnessAgentVersionRuntime
     from simulate.services.harness_agent_versions import (
         change_credentials,
         changed_set_runnable,
+        lent_side_row,
         own_credential_set,
         preflight_agent_version,
     )
     from simulate.services.harness_versioning.versions import pins_runs
     from simulate.services.hosted_harness import HostedHarnessError
 
-    if not pins_runs(environment):
-        return None
-    parent_id = source.agent_version_id
-    if (
-        not parent_id
-        or not HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version_id=parent_id
-        ).exists()
-    ):
-        default = (
+    def side_row(version_id):
+        if not version_id:
+            return None
+        runtime = (
             HarnessAgentVersionRuntime.no_workspace_objects.filter(
-                agent_version_id=environment.agent_version_id
+                agent_version_id=version_id
             )
             .defer("credential_blob")
             .first()
-            if environment.agent_version_id
-            else None
         )
+        return lent_side_row(environment, runtime)
+
+    if not pins_runs(environment):
+        return None
+    parent_id = source.agent_version_id
+    if side_row(parent_id) is None:
+        default = side_row(environment.agent_version_id)
         if default is None or not own_credential_set(default):
             return None
         parent_id = environment.agent_version_id

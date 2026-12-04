@@ -39,11 +39,12 @@ from simulate.services.harness_agent_versions import (
     version_build_refusal,
     version_values_for,
 )
+from simulate.services.harness_provider import _rerun_credentials_agent
 from simulate.services.harness_versioning import nudges
 from simulate.services.harness_versioning.backfill import effective_runtime
 from simulate.services.harness_versioning.rebuild import wanted_agent_version
 from simulate.services.harness_versioning.validation import can_validate
-from simulate.services.harness_versioning.versions import record_authoring
+from simulate.services.harness_versioning.versions import pins_runs, record_authoring
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     create_hosted_job,
@@ -54,13 +55,13 @@ from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
     PlatformSecretResolver,
 )
-from simulate.services.provider_profile import _safe
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding_writer import plan_write, writer_source
 from simulate.temporal.activities import hosted_harness_gateway as activities
 from simulate.temporal.types.hosted_harness_gateway import HostedHarnessGatewayInput
 from simulate.tests.harness_validation import settle_validations
 from simulate.tests.test_build_from_agent import (
+    FRESH_KEYS,
     KINDS,
     NUDGE,
     RUN_CHECK,
@@ -88,7 +89,6 @@ from simulate.tests.test_harness_agent_creation import (
 from simulate.tests.test_harness_agent_provision import _complete, _provision, _run
 from simulate.tests.test_harness_agent_versions import _preflight
 from simulate.tests.test_harness_versioning_record import _authoring
-from simulate.tests.test_provider_sync import READ, VAPI
 
 pytestmark = pytest.mark.django_db
 
@@ -609,6 +609,39 @@ def test_an_environment_pinned_before_the_record_changes_its_own_agent(
     assert environment.agent_version_id == child.id
 
 
+@pytest.mark.parametrize("certify", [False, True], ids=["certify_off", "certify_on"])
+@pytest.mark.parametrize("switch", ["on", "off"])
+def test_a_rerun_with_changed_values_where_the_record_is_not_lent_makes_no_version(
+    client, settings, user, workspace, gates, storage, switch, certify
+):
+    version = _model_version(user, workspace, "vapi")
+    environment = _github_environment_of(client, workspace, version)
+    run = _run(environment)
+    built = _job(_post(client, workspace, _naming(version)))
+    assert built.recorded_build_runtime_id == _side_of(version).id
+    _switched(settings, switch)
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = certify
+    environment.refresh_from_db()
+    run.refresh_from_db()
+    # The run and the environment's default are pinned to the version, whose row a
+    # build recorded since: not lent to this environment.
+    assert pins_runs(environment)
+    assert run.agent_version_id == environment.agent_version_id == version.id
+    assert environment.recorded_build_runtime_id is None
+    before = _versions_of(version)
+
+    # A rerun of the run with a changed value, as the rerun form sends one.
+    made = _rerun_credentials_agent(
+        environment, run, {"BOOKING_TOKEN": "val-booking-2"}
+    )
+
+    # As before the record: neither the run's pin nor the default has a side row
+    # here, so no version is made and the values are stored as they were.
+    assert made is None
+    assert _versions_of(version) == before
+    assert _held_keys(version) == []
+
+
 @pytest.mark.parametrize("kind", ["vapi", "livekit_bridge"])
 def test_a_voice_change_where_the_record_is_not_lent_names_the_keys_to_type(
     client, user, workspace, gates, kind
@@ -925,10 +958,16 @@ OLDER_FORM_KEYS = {
         "livekit_api_secret": mask(KINDS["livekit_bridge"]["row"]["api_secret"]),
     },
 }
-CHANGES = {
-    "vapi": {"kind": "sync"},
-    "livekit_bridge": {"kind": "manual", "prompt": "Greet callers warmly."},
+# The same form typing every key afresh: the values of ``FRESH_KEYS``.
+OLDER_FORM_FRESH = {
+    "vapi": {"api_key": FRESH_KEYS["vapi"]["VAPI_API_KEY"]},
+    "livekit_bridge": {
+        "livekit_url": FRESH_KEYS["livekit_bridge"]["LIVEKIT_URL"],
+        "livekit_api_key": FRESH_KEYS["livekit_bridge"]["LIVEKIT_API_KEY"],
+        "livekit_api_secret": FRESH_KEYS["livekit_bridge"]["LIVEKIT_API_SECRET"],
+    },
 }
+MANUAL = {"kind": "manual", "prompt": "Greet callers warmly."}
 
 
 @pytest.mark.parametrize("sent", ["none", "generic", "per_key"])
@@ -943,6 +982,7 @@ def test_the_older_form_copies_no_key_of_a_recorded_version(
     assert _side_of(version).agent_payload[RECORDED_AT_BUILD] is True
     agent_id = version.agent_definition_id
     keys = {} if sent == "none" else OLDER_FORM_KEYS[kind](MASKS[sent])
+    before = _versions_of(version)
 
     created = auth_client.post(
         f"/simulate/agent-definitions/{agent_id}/versions/create/",
@@ -950,28 +990,100 @@ def test_the_older_form_copies_no_key_of_a_recorded_version(
         format="json",
     )
 
-    assert created.status_code == status.HTTP_201_CREATED, created.content
-    copied = AgentVersion.no_workspace_objects.get(id=created.json()["version"]["id"])
-    assert copied.id != version.id
-    # The copy holds no key of the recorded version: none was typed for it.
+    # A copy may hold none of the recorded version's keys, and would then be the
+    # agent's active version without one: refused, naming the keys to type.
+    refused_with = created.status_code
+    assert refused_with == status.HTTP_400_BAD_REQUEST, created.content
+    assert created.json()["code"] == "credentials_need_reentry"
+    assert created.json()["details"] == {"names": sorted(KINDS[kind]["names"])}
+    assert _versions_of(version) == before
+    version.refresh_from_db()
+    assert version.status == Statuses.ACTIVE
     assert _held_keys(version) == []
-    assert version_values_for(None, copied.id, job=None) == {}
     assert not connected_agent(agent_id)
 
-    # A change of the agent from the copy finds no key to carry either.
-    with patch(READ, return_value=_safe(copy.deepcopy(VAPI))):
-        auth_client.post(
-            f"/simulate/agent-definitions/{agent_id}/versions/change/",
-            CHANGES[kind],
-            format="json",
-        )
+    # A change of the agent typing no key starts from the recorded version, and is
+    # refused as well: the agent never becomes connected without its keys.
+    changed = auth_client.post(
+        f"/simulate/agent-definitions/{agent_id}/versions/change/",
+        MANUAL,
+        format="json",
+    )
 
+    refused_with = changed.status_code
+    assert refused_with == status.HTTP_422_UNPROCESSABLE_ENTITY, changed.content
+    assert changed.json()["code"] == "credentials_need_reentry"
+    assert _versions_of(version) == before
     assert _held_keys(version) == []
-    # Nor does any version of the agent answer for a provider key name a build
-    # naming it would bind: only the recorded version holds one.
-    others = _rows(agent_id).exclude(agent_version_id=version.id)
-    for one in others:
-        assert not set(one.credential_fingerprints or {}) & KINDS[kind]["names"]
+    assert not connected_agent(agent_id)
+    # The recorded version's row is still the agent's only side row, and the
+    # version still builds.
+    rows = _rows(agent_id)
+    assert list(rows.values_list("agent_version_id", flat=True)) == [version.id]
+    preflight = _preflight_of(auth_client, version)
+    assert preflight["ok"] is True, preflight
+    assert preflight["checks"][0]["message"] == f"v{version.version_number} is ready"
+
+
+def _older_form_copy_then_build(auth_client, client, user, workspace, kind, *, built):
+    """An older version made on the new-version form, built first when ``built``,
+    then copied on the older form with every key typed, and the copy built."""
+    version = _older_version(auth_client, user, workspace, kind, "older")
+    if built:
+        _job(_post(client, workspace, _naming(version)))
+        assert _side_of(version).agent_payload[RECORDED_AT_BUILD] is True
+    agent_id = version.agent_definition_id
+
+    created = auth_client.post(
+        f"/simulate/agent-definitions/{agent_id}/versions/create/",
+        {"commit_message": "after the build", **OLDER_FORM_FRESH[kind]},
+        format="json",
+    )
+    assert created.status_code == status.HTTP_201_CREATED, created.content
+    copied = AgentVersion.no_workspace_objects.get(id=created.json()["version"]["id"])
+    response = _post(client, workspace, _naming(copied))
+    job = _job(response)
+    runtime = _side_of(copied)
+    copied.refresh_from_db()
+    return {
+        "created": created.status_code,
+        "status": copied.status,
+        "version_number": copied.version_number,
+        "built": response.status_code,
+        "recorded": runtime.agent_payload.get(RECORDED_AT_BUILD),
+        "built_from": job.recorded_build_runtime_id == runtime.id,
+        "names": sorted(runtime.credential_fingerprints or {}),
+        "values": pinned_credential_values(job),
+        "preflight": _preflight_of(auth_client, copied)["checks"][0],
+        "connected": connected_agent(agent_id),
+    }
+
+
+@pytest.mark.parametrize("kind", list(OLDER_FORM_FRESH))
+def test_the_older_form_typing_the_keys_after_a_recorded_build_builds_again(
+    auth_client, client, user, workspace, gates, kind
+):
+    outcomes = [
+        _older_form_copy_then_build(
+            auth_client, client, user, workspace, kind, built=built
+        )
+        for built in (True, False)
+    ]
+
+    # Build, then a copy on the older form typing every key, then build again: as
+    # on an agent never built, the copy is made, active, recorded by its build with
+    # the keys typed for it, and ready.
+    assert outcomes[0] == outcomes[1]
+    made = outcomes[0]
+    assert made["created"] == status.HTTP_201_CREATED
+    assert made["status"] == Statuses.ACTIVE
+    assert made["built"] == status.HTTP_202_ACCEPTED
+    assert made["recorded"] is True
+    assert made["built_from"] is True
+    assert made["names"] == sorted(KINDS[kind]["names"])
+    assert made["values"] == FRESH_KEYS[kind]
+    assert made["preflight"]["message"] == f"v{made['version_number']} is ready"
+    assert made["connected"] is False
 
 
 def _recorded_with_a_sibling(client, user, workspace, kind):
@@ -1023,11 +1135,13 @@ def test_a_mask_on_a_sibling_never_copies_the_recorded_versions_row(
             },
             format="json",
         )
-        # Made, as that form makes it, but with no key: the mask stood for the
-        # recorded version's.
-        assert response.status_code == status.HTTP_201_CREATED, response.content
-        made = _versions_of(version) - before
-        assert len(made) == 1
+        # The mask stood for the recorded version's key, which a copy never holds:
+        # refused, naming every key the row holds to type, rather than made
+        # without them.
+        refused_with = response.status_code
+        assert refused_with == status.HTTP_400_BAD_REQUEST, response.content
+        assert response.json()["code"] == "credentials_need_reentry"
+        assert response.json()["details"] == {"names": sorted(KINDS[kind]["names"])}
     else:
         # The Agents page's credentials change from the sibling, the key masked.
         response = auth_client.post(
@@ -1038,14 +1152,40 @@ def test_a_mask_on_a_sibling_never_copies_the_recorded_versions_row(
         refused_with = response.status_code
         assert refused_with == status.HTTP_422_UNPROCESSABLE_ENTITY, response.content
         assert response.json()["code"] == "credentials_need_reentry"
-        made = _versions_of(version) - before
-        assert made == set()
 
-    # No other version's row holds a key of the recorded row, and a new version
-    # yields no value to any reader.
+    # No version is made on either route, and no other version's row holds a key
+    # of the recorded row.
+    assert _versions_of(version) == before
     assert _held_keys(version) == []
-    for child_id in made:
-        assert version_values_for(None, child_id, job=None) == {}
+    assert not connected_agent(agent_id)
+
+
+@pytest.mark.parametrize("kind", list(OLDER_FORM_KEYS))
+def test_a_sibling_copied_with_no_key_never_drops_the_recorded_versions_keys(
+    auth_client, client, user, workspace, gates, kind
+):
+    version, sibling = _recorded_with_a_sibling(client, user, workspace, kind)
+    agent_id = version.agent_definition_id
+    before = _versions_of(version)
+
+    # The older new-version form, copying the sibling with no key at all: the row
+    # it reads is not a proven binding, so the copy's plan carries nothing of it.
+    response = auth_client.post(
+        f"/simulate/agent-definitions/{agent_id}/versions/create/",
+        {"commit_message": "from the sibling", "source_version_id": str(sibling.id)},
+        format="json",
+    )
+
+    # Made, the copy would be the agent's active version without the keys the row
+    # it reads holds: refused, naming them, and the sibling stays production.
+    refused_with = response.status_code
+    assert refused_with == status.HTTP_400_BAD_REQUEST, response.content
+    assert response.json()["code"] == "credentials_need_reentry"
+    assert response.json()["details"] == {"names": sorted(KINDS[kind]["names"])}
+    assert _versions_of(version) == before
+    sibling.refresh_from_db()
+    assert sibling.status == Statuses.ACTIVE
+    assert _held_keys(version) == []
     assert not connected_agent(agent_id)
 
 
@@ -1418,10 +1558,10 @@ VALUE_READERS = {
         " a mask against it, and a copy carries that key into the child's row"
         " (through voice_binding.read_secret, which this scan does not see). So"
         " create_agent_version refuses a mask from a recorded parent before planning"
-        " and blanks every key not typed afresh, and the older new-version form blanks"
-        " them in its plan (withhold_recorded_source_keys). Both also judge by the"
-        " owner of the row the copy reads, and a masked copy never takes as its base"
-        " a row another, recorded version owns (_recorded_owner)",
+        " and blanks every key not typed afresh, and the older new-version form"
+        " refuses a copy that would keep one (withhold_recorded_source_keys). Both"
+        " also judge by the owner of the row the copy reads, and a masked copy never"
+        " takes as its base a row another, recorded version owns (_recorded_owner)",
     ),
     "simulate/temporal/activities/hosted_runner.py": (
         2,

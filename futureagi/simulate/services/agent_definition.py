@@ -31,10 +31,16 @@ def is_masked(value: str) -> bool:
 class CredentialsNeedReentry(Exception):
     """Saved secrets would be sent to a new address, so they must be typed again."""
 
-    def __init__(self, message: str, code: str | None = None):
+    def __init__(
+        self,
+        message: str,
+        code: str | None = None,
+        details: dict[str, list[str]] | None = None,
+    ):
         super().__init__(message)
         self.message = message
         self.code = code
+        self.details = details
 
 
 def mask_websocket_headers(headers: dict[str, str] | None) -> dict[str, str] | None:

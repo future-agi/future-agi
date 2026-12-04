@@ -1227,31 +1227,80 @@ def test_build_preflight_and_the_build_agree_on_an_older_version(
     assert after["checks"][0]["message"] == "v1 is ready"
 
 
-def test_the_older_forms_still_make_versions_after_a_recorded_build(
+def _older_form_copy(auth_client, version, body):
+    """A copy of ``version``'s agent made on the older new-version form."""
+    agent_id = version.agent_definition_id
+    created = auth_client.post(
+        f"{AGENTS}{agent_id}/versions/create/", body, format="json"
+    )
+    assert created.status_code == status.HTTP_201_CREATED, created.content
+    copied = AgentVersion.no_workspace_objects.get(id=created.json()["version"]["id"])
+    row = ProviderCredentials.objects.filter(agent_version=copied).first()
+    return {
+        "status": copied.status,
+        "versions": AgentVersion.no_workspace_objects.filter(
+            agent_definition_id=agent_id
+        ).count(),
+        "holds_key": bool(row is not None and row.api_key),
+        "connected": connected_agent(agent_id),
+    }
+
+
+def test_the_older_form_copies_a_recorded_version_only_with_its_key_typed(
     auth_client, client, user, workspace, gates
 ):
     version = _model_version(user, workspace, "vapi")
+    never_built = _model_version(user, workspace, "vapi")
     _job(_post(client, workspace, _naming(version)))
     agent_id = version.agent_definition_id
 
+    # Made by the model, so its own row is not a proven binding and the copy's plan
+    # carries none of it. No key typed: the copy would be the agent's active version
+    # without the key that row holds, so it is refused, naming the key to type.
     for message in ("after the build", "and again"):
-        created = auth_client.post(
+        refused = auth_client.post(
             f"{AGENTS}{agent_id}/versions/create/",
             {"commit_message": message},
             format="json",
         )
-        assert created.status_code == status.HTTP_201_CREATED, created.content
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST, refused.content
+        assert refused.json()["code"] == "credentials_need_reentry"
+        assert refused.json()["details"] == {"names": ["VAPI_API_KEY"]}
+    # A change of the agent typing no key starts from the recorded version and is
+    # refused as well: the agent never becomes connected without the key.
+    changed = auth_client.post(
+        f"{AGENTS}{agent_id}/versions/change/",
+        {"kind": "manual", "prompt": "Greet callers warmly."},
+        format="json",
+    )
+    assert changed.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, changed.content
+    assert changed.json()["code"] == "credentials_need_reentry"
 
+    versions = AgentVersion.no_workspace_objects.filter(agent_definition_id=agent_id)
+    assert list(versions.values_list("id", flat=True)) == [version.id]
+    version.refresh_from_db()
+    assert version.status == AgentVersion.StatusChoices.ACTIVE
     assert not connected_agent(agent_id)
     assert auth_client.get(f"{AGENTS}{agent_id}/").json()["connected"] is False
-    versions = AgentVersion.no_workspace_objects.filter(agent_definition_id=agent_id)
-    assert versions.count() == 3
     assert _rows(agent_id).count() == 1
-    # Neither copy holds the recorded version's key.
-    copied = ProviderCredentials.objects.filter(
-        agent_version__agent_definition_id=agent_id
-    ).exclude(agent_version_id=version.id)
-    assert not any(one.api_key or one.api_secret for one in copied)
+
+    # The key typed afresh: the copy is made, active and holding a key, as on an
+    # agent never built.
+    body = {"commit_message": "with the key", "api_key": "val-vapi-2"}
+    outcomes = [
+        _older_form_copy(auth_client, one, body) for one in (version, never_built)
+    ]
+
+    assert outcomes[0] == outcomes[1]
+    assert outcomes[0] == {
+        "status": AgentVersion.StatusChoices.ACTIVE,
+        "versions": 2,
+        "holds_key": True,
+        "connected": False,
+    }
+    version.refresh_from_db()
+    assert version.status == AgentVersion.StatusChoices.ARCHIVED
+    assert _rows(agent_id).count() == 1
 
 
 def _changed(auth_client, definition_id, body):

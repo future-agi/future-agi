@@ -1238,6 +1238,19 @@ def _voice_version_plan(source, label, config, supplied, *, explicit_provider):
     return plan
 
 
+def _key_fields(provider_type: Any) -> tuple[tuple[str, str | None], ...]:
+    """The key fields of a provider row of ``provider_type``, each with the name it
+    is typed under (None where no form types it)."""
+    if provider_type == ProviderType.LIVEKIT:
+        return (
+            ("api_key", "LIVEKIT_API_KEY"),
+            ("api_secret", "LIVEKIT_API_SECRET"),
+            ("server_url", "LIVEKIT_URL"),
+        )
+    alias = _PROVIDER_ALIASES.get(provider_type, ("VAPI_API_KEY",))[0]
+    return (("api_key", alias), ("api_secret", None))
+
+
 def _without_parent_keys(plan: Any, supplied: Mapping[str, str]) -> None:
     """Leave out of a voice copy every key its parent's row lent it: a field whose
     alias was not typed afresh is left blank, and the row is then no binding. A value
@@ -1245,18 +1258,8 @@ def _without_parent_keys(plan: Any, supplied: Mapping[str, str]) -> None:
     counts as not typed (``_fresh``)."""
     if not plan.row_values:
         return
-    provider_type = plan.row_values.get("provider_type")
-    if provider_type == ProviderType.LIVEKIT:
-        fields = (
-            ("api_key", "LIVEKIT_API_KEY"),
-            ("api_secret", "LIVEKIT_API_SECRET"),
-            ("server_url", "LIVEKIT_URL"),
-        )
-    else:
-        alias = _PROVIDER_ALIASES.get(provider_type, ("VAPI_API_KEY",))[0]
-        fields = (("api_key", alias), ("api_secret", None))
     left_out = False
-    for name, alias in fields:
+    for name, alias in _key_fields(plan.row_values.get("provider_type")):
         # Stripped first, as the voice writer reads it: a padded mask is a mask.
         sent = str(supplied.get(alias) or "").strip() if alias is not None else ""
         if plan.row_values.get(name) and not _fresh(sent):
@@ -1343,16 +1346,22 @@ def withhold_recorded_source_keys(
     plan: Any, source: Any, data: ProviderCredentialsInput
 ) -> None:
     """Hold a copy made on the older new-version form to ``create_agent_version``'s
-    rule: a version whose side row was recorded at build time (live or deleted) lends
-    the copy no key. ``plan`` is ``plan_write``'s copy of ``source``. The owner of
-    the row it copies counts, not only the selected version: a row 0076 left linked
-    to the agent may belong to another, recorded version. Every key field of the
-    copy's row not typed afresh in ``data`` is then left blank
-    (``_without_parent_keys``), so the copy holds only what is typed for it, and a
-    version made from the copy finds no key of the recorded row to carry. Nothing is
-    decrypted here: the key the plan copied is dropped from it before it is saved."""
-    if not plan.row_values:
-        return
+    rule (``_refuse_values_of_a_recorded_parent``): a version whose side row was
+    recorded at build time (live or deleted) lends the copy no key, and the copy is
+    never saved without one. ``plan`` is ``plan_write``'s copy of ``source``. The
+    owner of the row it copies counts, not only the selected version: a row 0076 left
+    linked to the agent may belong to another, recorded version.
+
+    Refused (``CredentialsNeedReentry``, naming the keys to type) when a key field
+    the plan would keep from that row, or that the row the copy reads holds, is not
+    typed afresh in ``data``: an omitted value, a mask or a stored (``enc::``) value
+    all count as not typed (``_fresh``). That includes a copy ``plan_write`` leaves
+    empty because the row is not proven, which would otherwise be made without the
+    row's key. A request that types every such key, or a row that holds none, makes
+    the copy as before. Nothing is decrypted here: the refusal names fields only,
+    and the transaction saves nothing."""
+    from simulate.services.agent_definition import CredentialsNeedReentry
+
     version_id = getattr(source.version, "pk", None)
     if not (
         _recorded_version(version_id)
@@ -1360,19 +1369,45 @@ def withhold_recorded_source_keys(
         or _recorded_row_owner(plan.legacy_base) is not None
     ):
         return
-    key = str(data.api_key or "")
+    key = str(data.api_key or "").strip()
     supplied = {
-        "LIVEKIT_URL": str(data.livekit_url or ""),
-        "LIVEKIT_API_KEY": str(data.livekit_api_key or ""),
-        "LIVEKIT_API_SECRET": str(data.livekit_api_secret or ""),
+        "LIVEKIT_URL": str(data.livekit_url or "").strip(),
+        "LIVEKIT_API_KEY": str(data.livekit_api_key or "").strip(),
+        "LIVEKIT_API_SECRET": str(data.livekit_api_secret or "").strip(),
         **{
             aliases[0]: key
             for family, aliases in _PROVIDER_ALIASES.items()
             if family != ProviderType.LIVEKIT
         },
     }
+    planned = plan.row_values or {}
+    row = source.row
+    provider_type = planned.get("provider_type") or getattr(row, "provider_type", None)
+    if provider_type not in _PROVIDER_ALIASES:
+        return
+    read = row if row is not None and row.provider_type == provider_type else None
+    untyped = set()
+    for name, alias in _key_fields(provider_type):
+        sent = supplied.get(alias, "") if alias is not None else ""
+        if alias is None or _fresh(sent):
+            continue
+        # Kept from the recorded row, or held by the row the copy reads: a copy the
+        # plan leaves empty (an unproven row) would otherwise be made without it.
+        if planned.get(name) or getattr(read, name, ""):
+            untyped.add(alias)
+    if untyped:
+        logger.info(
+            "harness_recorded_source_keys_refused version=%s names=%s",
+            version_id,
+            ",".join(sorted(untyped)),
+        )
+        raise CredentialsNeedReentry(
+            "Re-enter the provider credentials",
+            "credentials_need_reentry",
+            details={"names": sorted(untyped)},
+        )
+    # Only a field no form types (a Vapi row's secret) is left to blank here.
     _without_parent_keys(plan, supplied)
-    logger.info("harness_recorded_source_keys_withheld version=%s", version_id)
 
 
 def _store_provider_credentials(

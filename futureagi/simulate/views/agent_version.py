@@ -67,9 +67,11 @@ from tracer.services.observability_switch import (
 )
 
 
-def _error_response(message, status_code, *, code=None):
+def _error_response(message, status_code, *, code=None, details=None):
     return Response(
-        build_error_envelope(message, status_code=status_code, code=code),
+        build_error_envelope(
+            message, status_code=status_code, code=code, details=details
+        ),
         status=status_code,
     )
 
@@ -180,8 +182,9 @@ class CreateAgentVersionView(APIView):
                 )
                 plan = plan_write(source, data, copying=True)
                 # A version a build recorded lends the copy no key, whether it is
-                # the one selected or the owner of the row the copy reads: only what
-                # this request types is kept, as on the Agents page.
+                # the one selected or the owner of the row the copy reads: a copy
+                # not typing afresh every key that row holds is refused, naming
+                # the keys to type, as on the Agents page.
                 withhold_recorded_source_keys(plan, source, data)
                 merge_definition_identity(agent, validated, plan)
 
@@ -284,7 +287,10 @@ class CreateAgentVersionView(APIView):
             return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
         except CredentialsNeedReentry as error:
             return _error_response(
-                error.message, status.HTTP_400_BAD_REQUEST, code=error.code
+                error.message,
+                status.HTTP_400_BAD_REQUEST,
+                code=error.code,
+                details=error.details,
             )
         except Exception as e:
             return _error_response(
