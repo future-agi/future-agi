@@ -13,7 +13,8 @@ from typing import TYPE_CHECKING, Any
 import structlog
 from django.conf import settings
 from django.db import transaction
-from django.db.models import BooleanField, ExpressionWrapper, Q, QuerySet
+from django.db.models import BooleanField, ExpressionWrapper, JSONField, Q, QuerySet
+from django.db.models.expressions import RawSQL
 from django.utils import timezone
 
 from simulate.models import (
@@ -50,6 +51,10 @@ from simulate.services.canonical_json import (  # noqa: F401 - re-exported
     _rfc3339,
     canonical_digest,
     canonical_json_bytes,
+)
+from simulate.services.regrade_snapshot import (
+    GRADING_SNAPSHOT_KEY,
+    build_grading_snapshot,
 )
 from simulate.services.scoring_status import (
     TRANSPORT_RUN_STATUSES,
@@ -860,6 +865,11 @@ def create_selected_harness_run(
                 "selected_scenario_keys": run_keys,
                 "trials": trials,
                 "harness_executions": manifest,
+                **(
+                    {GRADING_SNAPSHOT_KEY: build_grading_snapshot(environment.run_test)}
+                    if environment.run_test is not None
+                    else {}
+                ),
             },
         )
         call_ids = precreate_alk_sim_call_executions(test_execution)
@@ -3502,6 +3512,10 @@ def provision_job_scenarios(
             else:
                 definition = _bound_definition(job)
                 bound_id = str(definition.id) if definition is not None else None
+                if definition is not None and _build_made_code_agent(job, definition):
+                    # A build made this repository's agent as a text agent before its
+                    # code was read: once that code is authored as voice, it is voice.
+                    _voice_code_agent(job, definition, modality)
             if guest_id and str(guest_id) != str(bound_id):
                 logger.info(
                     "harness_agent_not_bound",
@@ -3656,6 +3670,113 @@ def _bound_definition(job: HostedHarnessJob):
         workspace_id=job.workspace_id,
         deleted=False,
     ).first()
+
+
+def _authored_modality(job: HostedHarnessJob) -> str | None:
+    """The modality the job's code was authored as (its contract stage), or None."""
+    for output in job.stage_outputs or []:
+        if not isinstance(output, dict) or output.get("kind") != "contract":
+            continue
+        data = output.get("data")
+        if not isinstance(data, dict):
+            continue
+        authored = str(data.get("modality") or "").lower()
+        if authored in {"text", "voice"}:
+            return authored
+    return None
+
+
+def _build_made_code_agent(job: HostedHarnessJob, definition: Any) -> bool:
+    """Whether the job's agent is a repository code agent a build connected and no
+    reading has typed yet: no provider, its version connected from a GitHub or
+    uploaded source, and no stored reading. An agent made or read on the Agents page
+    keeps the type it was given."""
+    from simulate.models import HarnessAgentVersionRuntime
+    from simulate.models.agent_setup import AgentVersionSetup
+    from simulate.services.harness_agent_versions import CONNECTED_OWNER
+
+    if definition.provider or not job.agent_version_id:
+        return False
+    runtime = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=job.agent_version_id,
+            agent_definition_id=definition.id,
+        )
+        .only("trigger", "source_kind", "agent_payload")
+        .first()
+    )
+    if runtime is None:
+        return False
+    Runtime = HarnessAgentVersionRuntime
+    if (
+        runtime.trigger != Runtime.Trigger.CONNECT
+        or runtime.source_kind
+        not in (Runtime.SourceKind.GITHUB, Runtime.SourceKind.ARCHIVE)
+        or (runtime.agent_payload or {}).get("definition_owner") != CONNECTED_OWNER
+    ):
+        return False
+    return not AgentVersionSetup.no_workspace_objects.filter(
+        agent_version__agent_definition_id=definition.id,
+        status=AgentVersionSetup.Status.STORED,
+    ).exists()
+
+
+def _voice_code_agent(job: HostedHarnessJob, definition: Any, modality: str) -> None:
+    """A repository's connected code agent is made as a text agent. When the job's
+    code was authored as voice, it becomes a voice agent, with the version the job
+    builds. Only the authored contract decides, never the guest's request, and only
+    one way. A text run on a voice code agent is refused with the reason."""
+    from simulate.models import AgentDefinition, AgentVersion
+
+    Types = AgentDefinition.AgentTypeChoices
+    authored = _authored_modality(job)
+    if definition.agent_type == Types.VOICE and modality == "text":
+        logger.info(
+            "harness_agent_modality_refused",
+            job_id=str(job.id),
+            definition_id=str(definition.id),
+            reason="repository_agent_voice",
+        )
+        raise HostedHarnessError(
+            "scenario_provision_failed",
+            "This agent is a voice agent (its code was authored as voice); a text"
+            " run can't use it",
+        )
+    if authored != "voice" or modality != "voice":
+        return
+    if definition.agent_type != Types.TEXT:
+        return
+    with transaction.atomic():
+        locked = (
+            AgentDefinition.no_workspace_objects.select_for_update()
+            .filter(id=definition.id)
+            .only("id", "agent_type")
+            .first()
+        )
+        if locked is None or locked.agent_type != Types.TEXT:
+            return
+        AgentDefinition.no_workspace_objects.filter(id=definition.id).update(
+            agent_type=Types.VOICE, updated_at=timezone.now()
+        )
+        if job.agent_version_id:
+            # Only the type key of the snapshot is set; the rest is left as stored.
+            AgentVersion.no_workspace_objects.filter(
+                id=job.agent_version_id, configuration_snapshot__has_key="agent_type"
+            ).update(
+                configuration_snapshot=RawSQL(
+                    "jsonb_set(configuration_snapshot, '{agent_type}', %s::jsonb)",
+                    ('"voice"',),
+                    output_field=JSONField(),
+                )
+            )
+    logger.info(
+        "harness_agent_type_aligned",
+        job_id=str(job.id),
+        definition_id=str(definition.id),
+        from_type=str(Types.TEXT),
+        to_type=str(Types.VOICE),
+    )
+    definition.agent_type = Types.VOICE
 
 
 def _environment_definition_for(
@@ -4058,16 +4179,7 @@ def _resolve_scenario_modality(job: HostedHarnessJob, payload: dict[str, Any]) -
     explicit = str(payload.get("modality") or "").lower()
     if explicit in {"text", "voice"}:
         return explicit
-    for output in job.stage_outputs or []:
-        if not isinstance(output, dict) or output.get("kind") != "contract":
-            continue
-        data = output.get("data")
-        if not isinstance(data, dict):
-            continue
-        authored = str(data.get("modality") or "").lower()
-        if authored in {"text", "voice"}:
-            return authored
-    return "text"
+    return _authored_modality(job) or "text"
 
 
 def begin_scenarios(
