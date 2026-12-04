@@ -1450,6 +1450,60 @@ def all_run_keys(
     return [key for key in ordered if key not in left_out]
 
 
+def exclude_from_suite(
+    exclude: list[str] | None,
+    *,
+    include: list[str] | None,
+    split: str | None = None,
+    suite: Callable[[], list[str]],
+) -> list[str] | None:
+    """The scenarios a selection names: ``include`` when nothing is excluded, otherwise
+    every ``suite`` key but ``exclude``, in suite order. An empty exclude is none.
+
+    The run, run plan and readiness all select through here, so they agree.
+
+    Raises:
+        HostedHarnessError: 400 ``scenario_selection_conflict`` with ``include`` or a
+            ``split``; ``scenario_selection_duplicate``, ``scenario_selection_unknown``
+            (a key ``suite`` does not list, a hidden one included) or
+            ``scenario_selection_empty`` when nothing is left.
+    """
+    if not exclude:
+        return include
+    if include is not None:
+        raise HostedHarnessError(
+            "scenario_selection_conflict",
+            "select scenarios or exclude them, not both",
+        )
+    if split is not None:
+        raise HostedHarnessError(
+            "scenario_selection_conflict",
+            "a split runs whole: leave out the excluded scenarios",
+        )
+    if len(exclude) != len(set(exclude)):
+        raise HostedHarnessError(
+            "scenario_selection_duplicate",
+            "excluded scenarios must not contain duplicates",
+        )
+    keys = suite()
+    known = set(keys)
+    missing = [key for key in exclude if key not in known]
+    if missing:
+        raise HostedHarnessError(
+            "scenario_selection_unknown",
+            ", ".join(missing)
+            + (" is" if len(missing) == 1 else " are")
+            + " not in this scenario version",
+        )
+    left_out = set(exclude)
+    selected = [key for key in keys if key not in left_out]
+    if not selected:
+        raise HostedHarnessError(
+            "scenario_selection_empty", "select at least one scenario"
+        )
+    return selected
+
+
 def resolve_run_pins(
     environment: HostedHarnessJob,
     *,

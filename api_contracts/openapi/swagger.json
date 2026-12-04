@@ -75523,6 +75523,19 @@
                         "maxItems": 200
                     },
                     {
+                        "name": "exclude_keys",
+                        "in": "query",
+                        "description": "Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "maxLength": 255,
+                            "minLength": 1
+                        },
+                        "maxItems": 200
+                    },
+                    {
                         "name": "trials",
                         "in": "query",
                         "required": false,
@@ -75624,6 +75637,19 @@
                         "name": "keys",
                         "in": "query",
                         "description": "Scenario keys; more than 200 go in the POST body as scenario_ids.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "maxLength": 255,
+                            "minLength": 1
+                        },
+                        "maxItems": 200
+                    },
+                    {
+                        "name": "exclude_keys",
+                        "in": "query",
+                        "description": "Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.",
                         "required": false,
                         "type": "array",
                         "items": {
@@ -77973,6 +77999,13 @@
                         "type": "string"
                     },
                     {
+                        "name": "exclude_scenario_keys",
+                        "in": "query",
+                        "description": "The scenarios the run would leave out of the whole suite, comma-separated; absent or blank excludes none. Refused with scenario_keys or a split.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
                         "name": "split",
                         "in": "query",
                         "description": "The split of the locked version the run would run; absent previews the scenarios selected.",
@@ -79338,6 +79371,84 @@
                 "tags": [
                     "simulate"
                 ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "version_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/page/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_versions_suite_members_suite_member_page",
+                "description": "One page of a suite version's members matching the search, as\n``suite_members`` lists them; ``total`` counts every match.",
+                "parameters": [
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "description": "Matches the scenario key, name or use case, ignoring case.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 200
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Page size; 50 if unset.",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 200,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "description": "The previous page's next.",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 2147483647,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "split",
+                        "in": "query",
+                        "description": "Only the scenarios a run of this split would run, as the run plan names them for the default environment and agent versions; with other picks, use the run plan's scenario_keys. Absent lists every scenario.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "train",
+                            "test"
+                        ]
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSuiteMemberPage"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": [
@@ -202490,9 +202601,6 @@
             }
         },
         "HarnessCapabilitySelection": {
-            "required": [
-                "scenario_ids"
-            ],
             "type": "object",
             "properties": {
                 "agent_version_id": {
@@ -202511,6 +202619,16 @@
                     "format": "uuid"
                 },
                 "scenario_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 1000
+                },
+                "exclude_scenario_ids": {
+                    "description": "Select the whole suite but these; empty excludes none. Refused with scenario_ids.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -209850,6 +209968,16 @@
                     },
                     "maxItems": 1000
                 },
+                "exclude_scenario_ids": {
+                    "description": "Run every scenario of the chosen suite version but these, at most 1000; empty excludes none. Refused with scenario_ids or a split.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 1000
+                },
                 "split": {
                     "title": "Split",
                     "description": "Run this split of the locked version of the run's versions; absent or null runs scenario_ids, or every scenario when they are left out.",
@@ -212035,6 +212163,34 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                }
+            }
+        },
+        "HarnessSuiteMemberPage": {
+            "required": [
+                "items",
+                "next",
+                "total"
+            ],
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessSuiteMember"
+                    }
+                },
+                "next": {
+                    "title": "Next",
+                    "description": "The cursor for the next page; null on the last.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "total": {
+                    "title": "Total",
+                    "description": "Every match, across all pages.",
+                    "type": "integer"
                 }
             }
         },
