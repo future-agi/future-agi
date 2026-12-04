@@ -16,7 +16,7 @@ from minio.error import S3Error
 from urllib3.exceptions import HTTPError
 
 from simulate.models import HostedHarnessJob
-from simulate.services.harness_versioning import drafts
+from simulate.services.harness_versioning import drafts, world_sqlite
 from simulate.services.harness_versioning.versions import suite_documents
 from simulate.services.hosted_harness import HostedHarnessError
 
@@ -311,21 +311,12 @@ def _sqlite_tables(
 ) -> list[_Table]:
     """Each table's columns and keys from the database's catalogue; no row is read until one is looked up."""
     tables: list[_Table] = []
-    names = connection.execute(
-        "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' order by name"
-    ).fetchall()
-    for (name,) in names:
-        info = connection.execute(
-            "select name, pk from pragma_table_info(?)", (name,)
-        ).fetchall()
+    for name in world_sqlite.table_names(connection):
+        info = world_sqlite.table_columns(connection, name)
         primary = [row["name"] for row in info if row["pk"]]
         unique = set()
-        for index in connection.execute(
-            'select name, "unique" from pragma_index_list(?)', (name,)
-        ).fetchall():
-            columns = connection.execute(
-                "select name from pragma_index_info(?)", (index["name"],)
-            ).fetchall()
+        for index in world_sqlite.table_indexes(connection, name):
+            columns = world_sqlite.index_columns(connection, index["name"])
             if index["unique"] and len(columns) == 1:
                 unique.add(str(columns[0]["name"]))
         schema = schemas.get(name) or _schema({})
@@ -508,6 +499,7 @@ def _with_tables(
     connection = sqlite3.connect(":memory:")
     try:
         connection.deserialize(database)
+        world_sqlite.harden(connection)
         connection.row_factory = sqlite3.Row
         return use(_sqlite_tables(connection, schemas)), None
     except sqlite3.DatabaseError:

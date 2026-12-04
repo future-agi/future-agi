@@ -17,16 +17,24 @@ def open_world(path: str) -> Iterator[sqlite3.Connection]:
         "file:" + urllib.parse.quote(path) + "?mode=ro&immutable=1", uri=True
     )
     try:
-        connection.execute("PRAGMA trusted_schema=OFF")
-        connection.execute("PRAGMA query_only=ON")
-        yield connection
+        yield harden(connection)
     finally:
         connection.close()
 
 
-def quoted(name: str) -> str:
-    """A name read from a world file as a quoted SQLite identifier."""
-    return '"' + name.replace('"', '""') + '"'
+def harden(connection: sqlite3.Connection) -> sqlite3.Connection:
+    """``connection`` set to make no writes and call no function or virtual table from
+    the file's views or triggers; for a world already open, such as one loaded into
+    memory."""
+    connection.execute("PRAGMA trusted_schema=OFF")
+    connection.execute("PRAGMA query_only=ON")
+    return connection
+
+
+def quoted(name: object) -> str:
+    """A name read from a world file as a quoted SQLite identifier (a crafted file can
+    hold a non-text name, which is quoted as its text form)."""
+    return '"' + str(name).replace('"', '""') + '"'
 
 
 def table_names(connection: sqlite3.Connection, *, virtual: bool = True) -> list[str]:
@@ -46,3 +54,15 @@ def table_columns(connection: sqlite3.Connection, name: str) -> list[tuple]:
     pragma_table_info() function, cannot be shadowed by a table or view of that name
     in the file, so the name is quoted into it rather than bound."""
     return connection.execute(f"PRAGMA table_info({quoted(name)})").fetchall()
+
+
+def table_indexes(connection: sqlite3.Connection, name: str) -> list[tuple]:
+    """``PRAGMA index_list`` rows for a table, as a statement for the same reason as
+    :func:`table_columns`."""
+    return connection.execute(f"PRAGMA index_list({quoted(name)})").fetchall()
+
+
+def index_columns(connection: sqlite3.Connection, name: str) -> list[tuple]:
+    """``PRAGMA index_info`` rows for an index, as a statement for the same reason as
+    :func:`table_columns`."""
+    return connection.execute(f"PRAGMA index_info({quoted(name)})").fetchall()

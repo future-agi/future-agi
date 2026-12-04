@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from simulate.services import harness_releases
+from simulate.services import harness_releases, harness_starting_records
 from simulate.services.harness_releases import _world_tables
 from simulate.services.harness_versioning import review_items, world_sqlite
 
@@ -177,8 +177,7 @@ def test_every_reader_reads_tables_named_like_sql(tmp_path, monkeypatch):
     }
 
 
-def test_every_reader_ignores_a_view_planted_as_sqlite_master(tmp_path, monkeypatch):
-    path = tmp_path / "world.sqlite"
+def _sqlite_master_view_world(path):
     connection = sqlite3.connect(path, isolation_level=None)
     connection.execute("CREATE TABLE items (sku TEXT PRIMARY KEY, qty INTEGER)")
     connection.execute("INSERT INTO items VALUES ('A-1', 3)")
@@ -194,7 +193,11 @@ def test_every_reader_ignores_a_view_planted_as_sqlite_master(tmp_path, monkeypa
         "'''' AS sql')"
     )
     connection.close()
-    world = path.read_bytes()
+    return path.read_bytes()
+
+
+def test_every_reader_ignores_a_view_planted_as_sqlite_master(tmp_path, monkeypatch):
+    world = _sqlite_master_view_world(tmp_path / "world.sqlite")
 
     # SQLite refuses the file as malformed or reads its own schema table; the
     # planted view never decides which tables are read.
@@ -222,6 +225,90 @@ def test_every_reader_ignores_a_view_planted_as_sqlite_master(tmp_path, monkeypa
             "items": {"A-1": _row_digest({"sku": "A-1", "qty": 3})},
             "planted": {},
         },
+    )
+    assert _starting_tables(world) in (
+        (None, harness_starting_records._UNREADABLE),
+        (
+            [("items", ["qty", "sku"], ["sku"], ["sku"]), ("planted", ["v"], [], [])],
+            None,
+        ),
+    )
+
+
+def _starting_tables(world):
+    """Each table the starting-records reader finds in a world file, with its fields and
+    keys, and why the file can't be read when it can't."""
+
+    def shape(tables):
+        return [
+            (
+                table.name,
+                sorted(table.fields),
+                sorted(table.primary),
+                sorted(table.unique),
+            )
+            for table in tables
+        ]
+
+    return harness_starting_records._with_tables({"world.sqlite": world}, shape)
+
+
+def test_starting_records_read_keys_past_tables_named_like_pragmas(tmp_path):
+    path = tmp_path / "world.sqlite"
+    connection = sqlite3.connect(path, isolation_level=None)
+    connection.execute(
+        "CREATE TABLE users (rider_id TEXT PRIMARY KEY, phone TEXT UNIQUE, "
+        "city TEXT, a TEXT, b TEXT)"
+    )
+    connection.execute("INSERT INTO users VALUES ('rdr_1', '+1', 'Pune', 'x', 'y')")
+    # Neither index names a row by one fact: one is not unique, one spans two columns.
+    connection.execute("CREATE INDEX users_city ON users (city)")
+    connection.execute("CREATE UNIQUE INDEX users_a_b ON users (a, b)")
+    # A double quote in the table's name, so in its automatic index's name, and in an
+    # index's own name.
+    connection.execute(
+        'CREATE TABLE "a""b" (id INTEGER PRIMARY KEY, code TEXT UNIQUE, label TEXT)'
+    )
+    connection.execute('CREATE UNIQUE INDEX "i""x" ON "a""b" (label)')
+    connection.execute('INSERT INTO "a""b" VALUES (?, ?, ?)', (1, "c-1", "first"))
+    for name in ("pragma_table_info", "pragma_index_list", "pragma_index_info"):
+        connection.execute(f"CREATE TABLE {name} (name TEXT, pk INTEGER)")
+    connection.close()
+    world = path.read_bytes()
+
+    def read(tables):
+        held = {table.name: table for table in tables}
+        settings = tables[0].connection
+        return (
+            held["users"].lookup("rider_id", "rdr_1"),
+            held['a"b'].lookup("code", "c-1"),
+            settings.execute("PRAGMA trusted_schema").fetchone()[0],
+            settings.execute("PRAGMA query_only").fetchone()[0],
+        )
+
+    assert _starting_tables(world) == (
+        [
+            ('a"b', ["code", "id", "label"], ["id"], ["code", "label"]),
+            ("pragma_index_info", ["name", "pk"], [], []),
+            ("pragma_index_list", ["name", "pk"], [], []),
+            ("pragma_table_info", ["name", "pk"], [], []),
+            (
+                "users",
+                ["a", "b", "city", "phone", "rider_id"],
+                ["rider_id"],
+                ["phone", "rider_id"],
+            ),
+        ],
+        None,
+    )
+    assert harness_starting_records._with_tables({"world.sqlite": world}, read) == (
+        (
+            {"rider_id": "rdr_1", "phone": "+1", "city": "Pune", "a": "x", "b": "y"},
+            {"id": 1, "code": "c-1", "label": "first"},
+            0,
+            1,
+        ),
+        None,
     )
 
 
