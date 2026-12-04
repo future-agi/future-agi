@@ -425,11 +425,14 @@ const TraceGrid = React.forwardRef(
         if (inFlightPageLoads.current.size > 0 || hasHeldRequests()) return;
         refreshGrid(false);
       };
+      // A manual "Reload rows" reloads on any page; the timer defers.
+      const listRefresh = (event) =>
+        event?.detail?.manual ? manualRefresh() : autoRefresh();
       window.addEventListener("observe-refresh", manualRefresh);
-      window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, autoRefresh);
+      window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
       return () => {
         window.removeEventListener("observe-refresh", manualRefresh);
-        window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, autoRefresh);
+        window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
       };
     }, [enabled, hasHeldRequests, page, refreshGrid]);
 
