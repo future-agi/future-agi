@@ -240,7 +240,7 @@ async def check_call_balance(input: CheckBalanceInput) -> CheckBalanceOutput:
                             error_code=getattr(result, "error_code", None),
                             reason=result.reason or "Usage limit exceeded",
                         )
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - recording refusal metadata must not mask the org limit refusal
                         activity.logger.exception(
                             "Failed to record native org usage refusal for execution=%s call=%s",
                             input.test_execution_id,
