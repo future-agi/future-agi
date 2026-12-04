@@ -1,5 +1,6 @@
+import inspect
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from unittest.mock import patch
 
@@ -20,13 +21,24 @@ MISSING_MODEL_ID = "00000000-0000-4000-8000-0000000000bb"
 
 
 @contextmanager
-def _patched_task():
-    with (
-        patch.object(
-            prompt_template_optimizer, "ClickHouseClientSingleton"
-        ) as mock_client_cls,
-        patch.object(prompt_template_optimizer, "runner_topk_optimizer") as runner,
-    ):
+def _patched_task(model_org_id=None):
+    with ExitStack() as stack:
+        mock_client_cls = stack.enter_context(
+            patch.object(prompt_template_optimizer, "ClickHouseClientSingleton")
+        )
+        runner = stack.enter_context(
+            patch.object(prompt_template_optimizer, "runner_topk_optimizer")
+        )
+        if model_org_id is not None:
+            # Opt-in: stands in for the model-row lookup when the test uses a
+            # model id with no row behind it.
+            stack.enter_context(
+                patch.object(
+                    prompt_template_optimizer,
+                    "_model_organization_id",
+                    return_value=model_org_id,
+                )
+            )
         client = mock_client_cls.return_value
         client.execute_read.return_value = []
         yield client, runner
@@ -56,10 +68,27 @@ def _make_optimization(model, organization, workspace):
     )
 
 
+def test_topk_prompts_keeps_seven_positional_parameters():
+    # Web pods dispatch seven positional args; a worker that has not rolled yet
+    # must accept the same call, so the signature may not grow.
+    signature = inspect.signature(
+        prompt_template_optimizer.get_topk_prompts._original_func
+    )
+    assert list(signature.parameters) == [
+        "model_name",
+        "environment",
+        "version",
+        "metrics",
+        "optim_obj_id",
+        "start_date",
+        "end_date",
+    ]
+
+
 def test_topk_prompts_binds_values_and_scopes_to_org():
     optim_obj_id = uuid.uuid4()
 
-    with _patched_task() as (client, runner):
+    with _patched_task(model_org_id=SYNTHETIC_ORG_ID) as (client, runner):
         prompt_template_optimizer.get_topk_prompts._original_func(
             QUOTED_MODEL_ID,
             "Production",
@@ -68,7 +97,6 @@ def test_topk_prompts_binds_values_and_scopes_to_org():
             optim_obj_id,
             QUOTED_START_DATE,
             END_DATE,
-            SYNTHETIC_ORG_ID,
         )
 
     client.execute_read.assert_called_once()
@@ -118,7 +146,7 @@ def test_topk_prompts_binds_values_and_scopes_to_org():
     ],
 )
 def test_topk_prompts_binds_numeric_environment(environment, expected):
-    with _patched_task() as (client, _):
+    with _patched_task(model_org_id=SYNTHETIC_ORG_ID) as (client, _):
         prompt_template_optimizer.get_topk_prompts._original_func(
             str(uuid.uuid4()),
             environment,
@@ -127,7 +155,6 @@ def test_topk_prompts_binds_numeric_environment(environment, expected):
             uuid.uuid4(),
             "2026-03-04",
             "2026-03-18",
-            SYNTHETIC_ORG_ID,
         )
 
     _, params = client.execute_read.call_args.args
@@ -135,7 +162,7 @@ def test_topk_prompts_binds_numeric_environment(environment, expected):
     assert type(params["environment"]) is int
 
 
-def test_topk_prompts_looks_up_org_from_model_when_not_passed(organization, workspace):
+def test_topk_prompts_takes_org_from_model_row(organization, workspace):
     model = _make_model(organization, workspace)
 
     with _patched_task() as (client, runner):
@@ -177,7 +204,6 @@ def test_topk_prompts_skips_read_for_unknown_environment(
             optimization.id,
             "2026-03-04",
             "2026-03-18",
-            str(organization.id),
         )
 
     client.execute_read.assert_not_called()

@@ -553,10 +553,12 @@ def test_optimize_dataset_create_accepts_environment_label_or_code(
     assert len(template_dispatches) == 1
     _, kwargs = template_dispatches[0]
     args = kwargs["args"]
+    # Seven positional args: a worker that has not rolled yet must accept them.
+    assert len(args) == 7
     assert args[0] == str(model.id)
     assert args[1] == expected_environment
     assert args[2] == version
-    assert args[-1] == str(organization.id)
+    assert str(organization.id) not in args
 
 
 @pytest.mark.django_db

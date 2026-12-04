@@ -479,12 +479,10 @@ def get_topk_prompts(
     optim_obj_id,
     start_date,
     end_date,
-    org_id=None,
 ):
-    # Runs queued before org_id was passed carry seven arguments; resolve the
-    # organization from the model in that case.
-    if org_id is None:
-        org_id = _model_organization_id(model_name)
+    # The organization always comes from the model row, so the activity keeps
+    # its seven-argument signature across web/worker rollouts.
+    org_id = _model_organization_id(model_name)
     if org_id is None:
         logger.warning(
             "get_topk_prompts_organization_not_found",

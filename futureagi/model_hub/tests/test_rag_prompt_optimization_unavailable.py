@@ -156,6 +156,5 @@ def test_template_optimization_still_creates_and_schedules(
             created.id,
             "2026-01-01",
             "2026-01-02",
-            str(organization.id),
         )
     )
