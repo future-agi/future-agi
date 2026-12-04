@@ -80,3 +80,67 @@ def schedule_provider_call_check(job_id: str) -> bool:
         )
         return False
     return True
+
+
+@temporal_activity(
+    time_limit=240, max_retries=5, retry_delay=15, queue="simulation_runner"
+)
+def deferred_cancel_hosted_harness_job(
+    job_id: str, reason: str = "user_canceled"
+) -> dict:
+    from simulate.models import HostedHarnessJob
+    from simulate.services.harness_cancel import (
+        cleanup_retry_exhausted_for_job,
+        record_overdue_cleanup_failure_for_job,
+    )
+    from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+    from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
+
+    job = HostedHarnessJob.no_workspace_objects.select_related("organization").get(
+        id=job_id
+    )
+    if job.state in (
+        HostedHarnessJob.State.COMPLETED,
+        HostedHarnessJob.State.FAILED,
+        HostedHarnessJob.State.CANCELED,
+    ):
+        return {"job_id": job_id, "state": job.state, "deferred": False}
+    try:
+        cancel_hosted_harness_gateway_workflow(job_id)
+        return {"job_id": job_id, "state": job.state, "signaled": True}
+    except Exception:
+        logger.warning(
+            "hosted_harness_deferred_cancel_signal_failed",
+            job_id=job_id,
+            exc_info=True,
+        )
+    try:
+        canceled = HostedHarnessGateway(require_provider=False).cancel(
+            job, reason=reason, await_seal=True
+        )
+        return {"job_id": job_id, "state": canceled.state, "signaled": False}
+    except Exception:
+        record_overdue_cleanup_failure_for_job(job_id)
+        if cleanup_retry_exhausted_for_job(job_id):
+            return {"job_id": job_id, "state": job.state, "exhausted": True}
+        raise
+
+
+def schedule_deferred_harness_cancel(
+    job_id: str, reason: str = "user_canceled"
+) -> bool:
+    try:
+        deferred_cancel_hosted_harness_job.apply_async(
+            args=[job_id, reason],
+            task_id=f"hosted-harness-cancel-deferred-{job_id}",
+            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            dispatch_timeout_seconds=30,
+        )
+    except Exception:
+        logger.error(
+            "hosted_harness_deferred_cancel_not_scheduled",
+            job_id=job_id,
+            exc_info=True,
+        )
+        return False
+    return True

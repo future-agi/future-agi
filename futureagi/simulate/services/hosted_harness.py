@@ -3199,24 +3199,16 @@ def delete_environment(
                 parent_cancel_id = str(locked.id)
                 jobs_to_cancel.append(parent_cancel_id)
 
+    from simulate.tasks.hosted_harness_cancel import schedule_deferred_harness_cancel
+
     for job_id in jobs_to_cancel:
         try:
             cancel_hosted_harness_gateway_workflow(job_id)
         except Exception:
             logger.exception("hosted_harness_delete_cancel_failed", job_id=job_id)
-            try:
-                from simulate.services.hosted_harness_gateway import (
-                    HostedHarnessGateway,
-                )
-
-                cancel_job = HostedHarnessJob.no_workspace_objects.get(id=job_id)
-                HostedHarnessGateway(require_provider=False).cancel(
-                    cancel_job, reason=DELETE_CANCEL_REASON
-                )
-            except Exception:
-                logger.exception(
-                    "hosted_harness_delete_direct_cancel_failed", job_id=job_id
-                )
+            if not schedule_deferred_harness_cancel(
+                job_id, reason=DELETE_CANCEL_REASON
+            ):
                 if job_id == parent_cancel_id:
                     _soft_delete(HostedHarnessJob.no_workspace_objects.get(id=job_id))
 
@@ -3298,6 +3290,11 @@ def validate_cancellation_reason(reason: str) -> None:
 
 
 def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob:
+    from simulate.services.harness_cancel import (
+        ensure_active_stop_record,
+        record_stop_request,
+    )
+
     validate_cancellation_reason(reason)
     with transaction.atomic():
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
@@ -3309,14 +3306,20 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
             HostedHarnessJob.State.CANCELED,
         }:
             return locked
+        if (
+            locked.state == HostedHarnessJob.State.CLEANING_UP
+            and locked.cancel_requested_at is not None
+        ):
+            ensure_active_stop_record(locked)
+            return locked
         from simulate.services.harness_design_review import close_open_review
 
         closed_review = close_open_review(locked)
         if closed_review:
             _close_build_source_review(locked)
+        now = timezone.now()
         if locked.state == HostedHarnessJob.State.PARKED:
             # A parked copy has no sandbox or workflow left to stop: it ends here.
-            now = timezone.now()
             locked.cancel_requested_at = now
             locked.cancel_reason = reason
             locked.state = HostedHarnessJob.State.CANCELED
@@ -3333,8 +3336,9 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                     *(["payload"] if closed_review else []),
                 ]
             )
+            record_stop_request(locked, requested_at=now, cancel_reason=reason)
             return locked
-        locked.cancel_requested_at = timezone.now()
+        locked.cancel_requested_at = now
         locked.cancel_reason = reason
         locked.cancel_confirmed_at = None
         locked.cancel_confirmed_by = ""
@@ -3355,6 +3359,7 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                 *(["payload"] if closed_review else []),
             ]
         )
+        record_stop_request(locked, requested_at=now, cancel_reason=reason)
         return locked
 
 

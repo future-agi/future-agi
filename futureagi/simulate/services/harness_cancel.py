@@ -18,24 +18,30 @@ from simulate.models import (
     HostedHarnessEvent,
     HostedHarnessJob,
     HostedHarnessReceipt,
+    RunStopRecord,
 )
 from simulate.serializers.harness_job import CONNECTOR_ALIASES, LIVEKIT_ALIASES
+from simulate.temporal.constants import HOSTED_HARNESS_CLEANUP_RETRY_WINDOW_MINUTES
 
 logger = structlog.get_logger(__name__)
 
 Confirmation = HostedHarnessJob.CancelConfirmation
+StopStatus = RunStopRecord.Status
+StopKind = RunStopRecord.Kind
+UncheckedReason = RunStopRecord.UncheckedReason
 
 CLEANUP_GRACE = timedelta(minutes=10)
+CLEANUP_RETRY_WINDOW = timedelta(minutes=HOSTED_HARNESS_CLEANUP_RETRY_WINDOW_MINUTES)
 PROVIDER_CHECK_WINDOW = timedelta(minutes=5)
 _CHECK_MEMORY_TTL = PROVIDER_CHECK_WINDOW + timedelta(minutes=5)
 
 _CONFIRMED = frozenset({Confirmation.SANDBOX_ABSENT, Confirmation.PROVIDER_CALL_ENDED})
-_UNCHECKED = {
-    "no_key": Confirmation.UNCHECKED_NO_KEY,
-    "key_rejected": Confirmation.UNCHECKED_KEY_REJECTED,
-    "no_target": Confirmation.UNCHECKED_NO_TARGET,
-    "no_calls": Confirmation.UNCHECKED_NO_CALLS,
-    "too_many_calls": Confirmation.UNCHECKED_TOO_MANY_CALLS,
+_UNCHECKED: dict[str, str] = {
+    UncheckedReason.NO_KEY: Confirmation.UNCHECKED_NO_KEY,
+    UncheckedReason.KEY_REJECTED: Confirmation.UNCHECKED_KEY_REJECTED,
+    UncheckedReason.NO_TARGET: Confirmation.UNCHECKED_NO_TARGET,
+    UncheckedReason.NO_CALLS: Confirmation.UNCHECKED_NO_CALLS,
+    UncheckedReason.TOO_MANY_CALLS: Confirmation.UNCHECKED_TOO_MANY_CALLS,
 }
 _UNCONFIRMED = frozenset(
     {Confirmation.PROVIDER_CALL_OPEN, Confirmation.PROVIDER_UNCHECKED}
@@ -131,28 +137,66 @@ def _rank(by: str | None) -> int:
     return 0
 
 
+def _status_for_confirmation(by: str | None) -> str:
+    return {
+        3: StopStatus.CONFIRMED,
+        2: StopStatus.CLEANUP_FAILED,
+        1: StopStatus.UNCONFIRMED,
+    }.get(_rank(by), StopStatus.REQUESTED)
+
+
 def cancel_status(job: HostedHarnessJob) -> str | None:
     if job.cancel_requested_at is None:
         return None
-    return {3: "confirmed", 2: "cleanup_failed", 1: "unconfirmed"}.get(
-        _rank(job.cancel_confirmed_by), "requested"
-    )
+    return _status_for_confirmation(job.cancel_confirmed_by)
 
 
 def stop_kind(payload: Mapping[str, Any]) -> str:
     from simulate.services.phone_telephony import uses_platform_phone_telephony
 
-    source_kind = str((payload.get("source") or {}).get("kind") or "")
     connector = provider_connector(payload)
-    if source_kind in _SANDBOX_SOURCES or treated_as_sandbox(connector):
-        return "sandbox"
+    if treated_as_sandbox(connector):
+        return StopKind.SANDBOX
     if connector or uses_platform_phone_telephony(payload):
-        return "provider"
-    return "endpoint"
+        return StopKind.PROVIDER
+    source_kind = str((payload.get("source") or {}).get("kind") or "")
+    if source_kind in _SANDBOX_SOURCES:
+        return StopKind.SANDBOX
+    return StopKind.ENDPOINT
 
 
 def provider_name(connector: Any) -> str | None:
     return _PROVIDER_NAMES.get(str(connector or "").strip().lower())
+
+
+def _stop_provider(payload: Mapping[str, Any], kind: str) -> str | None:
+    connector = provider_connector(payload)
+    agent = payload.get("agent")
+    named = agent.get("connector") if isinstance(agent, Mapping) else None
+    if kind == StopKind.PROVIDER or treated_as_sandbox(connector):
+        return provider_name(named)
+    return None
+
+
+def _normalize_confirmation(by: str | None) -> tuple[str | None, str | None]:
+    if not by:
+        return None, None
+    reason = next((key for key, value in _UNCHECKED.items() if value == by), None)
+    return (Confirmation.PROVIDER_UNCHECKED if reason else by), reason
+
+
+def serialize_stop_record(record: RunStopRecord) -> RunStop:
+    return RunStop(
+        status=record.status,
+        kind=record.kind,
+        provider=record.provider or None,
+        requested_at=record.requested_at.isoformat(),
+        confirmed_at=(record.confirmed_at.isoformat() if record.confirmed_at else None),
+        confirmed_by=record.confirmed_by or None,
+        reason=record.reason or None,
+        check_window_minutes=record.check_window_minutes,
+        cleanup_grace_minutes=record.cleanup_grace_minutes,
+    )
 
 
 def stop_summary(job: HostedHarnessJob) -> RunStop | None:
@@ -160,22 +204,16 @@ def stop_summary(job: HostedHarnessJob) -> RunStop | None:
         return None
     payload = job.payload or {}
     kind = stop_kind(payload)
-    connector = provider_connector(payload)
-    agent = payload.get("agent")
-    named = agent.get("connector") if isinstance(agent, Mapping) else None
-    by = job.cancel_confirmed_by or None
-    reason = next((key for key, value in _UNCHECKED.items() if value == by), None)
+    confirmed_by, reason = _normalize_confirmation(job.cancel_confirmed_by or None)
     return RunStop(
         status=cancel_status(job),
         kind=kind,
-        provider=provider_name(named)
-        if kind == "provider" or treated_as_sandbox(connector)
-        else None,
+        provider=_stop_provider(payload, kind),
         requested_at=job.cancel_requested_at.isoformat(),
         confirmed_at=job.cancel_confirmed_at.isoformat()
         if job.cancel_confirmed_at
         else None,
-        confirmed_by=Confirmation.PROVIDER_UNCHECKED if reason else by,
+        confirmed_by=confirmed_by,
         reason=reason,
         check_window_minutes=_minutes(PROVIDER_CHECK_WINDOW),
         cleanup_grace_minutes=_minutes(CLEANUP_GRACE),
@@ -205,6 +243,156 @@ def stop_summaries(test_execution_ids: Iterable[Any]) -> dict[str, RunStop]:
     return stops
 
 
+def stop_history(job: HostedHarnessJob) -> list[RunStop]:
+    """Return recorded stops for a job ordered newest first, surviving resume and reruns."""
+    prefetched = getattr(job, "_prefetched_objects_cache", None) or {}
+    if "stop_records" in prefetched:
+        records = sorted(
+            prefetched["stop_records"],
+            key=lambda record: (
+                record.requested_at,
+                record.stop_number,
+                record.created_at,
+            ),
+            reverse=True,
+        )
+    else:
+        records = list(
+            RunStopRecord.no_workspace_objects.filter(job=job).order_by(
+                "-requested_at", "-stop_number", "-created_at"
+            )
+        )
+    if records:
+        return [serialize_stop_record(record) for record in records]
+    legacy = stop_summary(job)
+    return [legacy] if legacy is not None else []
+
+
+def stop_histories(test_execution_ids: Iterable[Any]) -> dict[str, list[RunStop]]:
+    """Batch-fetch newest-first stop histories keyed by test_execution_id."""
+    execution_ids = list(test_execution_ids)
+    if not execution_ids:
+        return {}
+    by_execution: dict[str, list[RunStop]] = defaultdict(list)
+    records = (
+        RunStopRecord.no_workspace_objects.filter(
+            job__test_execution_id__in=execution_ids
+        )
+        .select_related("job")
+        .order_by("-requested_at", "-stop_number", "-created_at")
+    )
+    for record in records:
+        if record.job.test_execution_id is not None:
+            by_execution[str(record.job.test_execution_id)].append(
+                serialize_stop_record(record)
+            )
+    missing_ids = [
+        execution_id
+        for execution_id in execution_ids
+        if str(execution_id) not in by_execution
+    ]
+    if missing_ids:
+        for execution_id, summary in stop_summaries(missing_ids).items():
+            by_execution[execution_id] = [summary]
+    return dict(by_execution)
+
+
+def record_stop_request(
+    job: HostedHarnessJob,
+    *,
+    requested_at: datetime,
+    cancel_reason: str | None,
+) -> RunStopRecord:
+    last_number = (
+        RunStopRecord.no_workspace_objects.filter(job=job)
+        .order_by("-stop_number")
+        .values_list("stop_number", flat=True)
+        .first()
+        or 0
+    )
+    payload = job.payload or {}
+    kind = stop_kind(payload)
+    record: RunStopRecord = RunStopRecord.no_workspace_objects.create(
+        job=job,
+        stop_number=last_number + 1,
+        attempt_number=job.current_attempt_number,
+        status=StopStatus.REQUESTED,
+        kind=kind,
+        provider=_stop_provider(payload, kind),
+        requested_at=requested_at,
+        cancel_reason=cancel_reason,
+        check_window_minutes=_minutes(PROVIDER_CHECK_WINDOW),
+        cleanup_grace_minutes=_minutes(CLEANUP_GRACE),
+    )
+    return record
+
+
+def ensure_active_stop_record(job: HostedHarnessJob) -> RunStopRecord | None:
+    if job.cancel_requested_at is None:
+        return None
+    existing: RunStopRecord | None = (
+        RunStopRecord.no_workspace_objects.filter(job=job)
+        .order_by("-stop_number")
+        .first()
+    )
+    if existing is not None:
+        return existing
+    return record_stop_request(
+        job,
+        requested_at=job.cancel_requested_at,
+        cancel_reason=job.cancel_reason,
+    )
+
+
+def _sync_active_stop_record(
+    job: HostedHarnessJob, *, by: str, confirmed_at: datetime
+) -> None:
+    confirmed_by, reason = _normalize_confirmation(by)
+    status = _status_for_confirmation(by)
+    record = (
+        RunStopRecord.no_workspace_objects.select_for_update()
+        .filter(job=job)
+        .order_by("-stop_number")
+        .first()
+    )
+    if record is None:
+        if job.cancel_requested_at is None:
+            return
+        payload = job.payload or {}
+        kind = stop_kind(payload)
+        RunStopRecord.no_workspace_objects.create(
+            job=job,
+            stop_number=1,
+            attempt_number=job.current_attempt_number,
+            status=status,
+            kind=kind,
+            provider=_stop_provider(payload, kind),
+            requested_at=job.cancel_requested_at,
+            confirmed_at=confirmed_at,
+            confirmed_by=confirmed_by or "",
+            reason=reason,
+            cancel_reason=job.cancel_reason,
+            check_window_minutes=_minutes(PROVIDER_CHECK_WINDOW),
+            cleanup_grace_minutes=_minutes(CLEANUP_GRACE),
+        )
+        return
+    if _rank(by) <= _rank(record.confirmed_by):
+        return
+    record.status = status
+    record.confirmed_at = confirmed_at
+    record.confirmed_by = confirmed_by or ""
+    record.reason = reason
+    record.save(
+        update_fields=[
+            "status",
+            "confirmed_at",
+            "confirmed_by",
+            "reason",
+            "updated_at",
+        ]
+    )
+
+
 def provider_connector(payload: Mapping[str, Any]) -> str | None:
     from simulate.services.phone_telephony import uses_platform_phone_telephony
 
@@ -223,16 +411,15 @@ def confirm_cancel(job: HostedHarnessJob) -> None:
     if not stop_pending(job):
         return
     payload = job.payload or {}
-    source_kind = str((payload.get("source") or {}).get("kind") or "")
-    if source_kind in _SANDBOX_SOURCES:
-        record_confirmation(job.id, Confirmation.SANDBOX_ABSENT)
-    elif uses_platform_phone_telephony(payload):
+    if uses_platform_phone_telephony(payload):
         record_confirmation(job.id, Confirmation.PROVIDER_CALL_ENDED)
     elif provider_connector(payload) is not None:
         from simulate.tasks.hosted_harness_cancel import schedule_provider_call_check
 
         job_id = str(job.id)
         transaction.on_commit(lambda: schedule_provider_call_check(job_id))
+    elif str((payload.get("source") or {}).get("kind") or "") in _SANDBOX_SOURCES:
+        record_confirmation(job.id, Confirmation.SANDBOX_ABSENT)
 
 
 def record_confirmation(job_id: Any, by: str) -> bool:
@@ -240,15 +427,29 @@ def record_confirmation(job_id: Any, by: str) -> bool:
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=job_id
         )
+        if locked.cancel_requested_at is None:
+            return False
         if _rank(by) <= _rank(locked.cancel_confirmed_by):
             return False
-        locked.cancel_confirmed_at = timezone.now()
+        now = timezone.now()
+        locked.cancel_confirmed_at = now
         locked.cancel_confirmed_by = by
         locked.save(
             update_fields=["cancel_confirmed_at", "cancel_confirmed_by", "updated_at"]
         )
+        _sync_active_stop_record(locked, by=by, confirmed_at=now)
     logger.info("hosted_harness_cancel_confirmed", job_id=str(job_id), by=by)
     return True
+
+
+def _record_overdue_cleanup_failure_for(job: HostedHarnessJob | None) -> bool:
+    if (
+        job is None
+        or job.cancel_requested_at is None
+        or timezone.now() - job.cancel_requested_at < CLEANUP_GRACE
+    ):
+        return False
+    return record_confirmation(job.id, Confirmation.CLEANUP_FAILED)
 
 
 def record_overdue_cleanup_failure(attempt_id: Any) -> bool:
@@ -257,13 +458,54 @@ def record_overdue_cleanup_failure(attempt_id: Any) -> bool:
         .only("id", "cancel_requested_at")
         .first()
     )
-    if (
-        job is None
-        or job.cancel_requested_at is None
-        or timezone.now() - job.cancel_requested_at < CLEANUP_GRACE
-    ):
+    return _record_overdue_cleanup_failure_for(job)
+
+
+def record_overdue_cleanup_failure_for_job(job_id: Any) -> bool:
+    job = (
+        HostedHarnessJob.no_workspace_objects.filter(id=job_id)
+        .only("id", "cancel_requested_at")
+        .first()
+    )
+    return _record_overdue_cleanup_failure_for(job)
+
+
+def _cleanup_retry_exhausted_for(
+    job: HostedHarnessJob | None, *, attempt_id: Any = None
+) -> bool:
+    if job is None or job.cancel_requested_at is None:
         return False
-    return record_confirmation(job.id, Confirmation.CLEANUP_FAILED)
+    elapsed = timezone.now() - job.cancel_requested_at
+    if elapsed < CLEANUP_RETRY_WINDOW:
+        return False
+    record_confirmation(job.id, Confirmation.CLEANUP_FAILED)
+    logger.warning(
+        "hosted_harness_cleanup_retry_exhausted",
+        alert=True,
+        job_id=str(job.id),
+        attempt_id=str(attempt_id) if attempt_id else None,
+        elapsed_seconds=int(elapsed.total_seconds()),
+        cleanup_retry_window_minutes=_minutes(CLEANUP_RETRY_WINDOW),
+    )
+    return True
+
+
+def cleanup_retry_exhausted(attempt_id: Any) -> bool:
+    job = (
+        HostedHarnessJob.no_workspace_objects.filter(attempts__id=attempt_id)
+        .only("id", "cancel_requested_at")
+        .first()
+    )
+    return _cleanup_retry_exhausted_for(job, attempt_id=attempt_id)
+
+
+def cleanup_retry_exhausted_for_job(job_id: Any) -> bool:
+    job = (
+        HostedHarnessJob.no_workspace_objects.filter(id=job_id)
+        .only("id", "cancel_requested_at")
+        .first()
+    )
+    return _cleanup_retry_exhausted_for(job)
 
 
 def _check_memory_key(job: HostedHarnessJob) -> str:

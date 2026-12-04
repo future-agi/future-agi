@@ -19,11 +19,13 @@ class HostedHarnessGatewayOutput:
 @dataclass(frozen=True)
 class HostedHarnessAttemptInput:
     attempt_id: str
+    job_id: str = ""
 
 
 @dataclass(frozen=True)
 class HostedHarnessLaunchOutput:
     attempt_id: str
+    canceled: bool = False
 
 
 @dataclass(frozen=True)
@@ -48,3 +50,4 @@ class HostedHarnessPollOutput:
     done: bool
     state: str
     retryable: bool = False
+    cancel_requested: bool = False
