@@ -42,18 +42,20 @@ func New(name string, cfg map[string]interface{}) *ExternalGuardrail {
 // environment, and every request (the adapter's token request included) goes
 // through netguard: an endpoint that is or resolves to a loopback, link-local
 // or metadata address (or a private one, unless allowPrivate) is refused
-// before anything is sent, redirects included.
+// before anything is sent. As with New, a redirect is never followed.
 func NewForOrg(name string, cfg map[string]interface{}, allowPrivate bool) *ExternalGuardrail {
 	return newGuardrail(name, cfg, netguard.SharedTransport(allowPrivate))
 }
 
 // newGuardrail builds the guardrail from cfg as given. transport, when not
-// nil, carries every request the guardrail makes.
+// nil, carries every request the guardrail makes. No request the guardrail
+// makes follows a redirect, so its keys and headers reach only the host it
+// names.
 func newGuardrail(name string, cfg map[string]interface{}, transport http.RoundTripper) *ExternalGuardrail {
 	g := &ExternalGuardrail{
 		name:   name,
 		retry:  0,
-		client: &http.Client{Timeout: 5 * time.Second, Transport: transport},
+		client: &http.Client{Timeout: 5 * time.Second, Transport: transport, CheckRedirect: netguard.RefuseRedirect},
 	}
 
 	if cfg == nil {

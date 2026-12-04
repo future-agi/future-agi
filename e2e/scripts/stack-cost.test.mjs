@@ -122,6 +122,10 @@ test('cold benchmarks disable all external BuildKit imports, without changing th
       assert.match(line, /^\$\{\{ env\.E2E_COLD_BUILD != 'true' && .* \|\| '' \}\}$/);
     }
   }
+  // The profiled ordinary suite builds the frontend as E2E CI's ordinary legs do (docker-bake.hcl).
+  const frontend = builds.find(step => step.id === 'build-frontend');
+  assert.equal(frontend.with['build-args'], 'VITE_INSIGHTS_HUB=on');
+  assert.match(frontend.with['cache-from'], /:frontend-insights-hub'/);
 });
 
 test('profiling is a separate dispatch, not an alternative required check', () => {
