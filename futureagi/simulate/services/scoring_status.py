@@ -29,6 +29,7 @@ from simulate.services.harness_run_evals import (
 )
 from simulate.services.run_results_v3_scoring import HARNESS_ERROR
 from simulate.utils.processing_outcomes import build_skipped_eval_output_payload
+from simulate.utils.verdicts import store_eval_row
 
 logger = structlog.get_logger(__name__)
 
@@ -502,7 +503,8 @@ def close_due_scoring(
                 "name": name,
                 "status": "timed_out",
             }
-        outputs[eval_id] = {**entry, "timestamp": now.isoformat()}
+        # A regrade's placeholder may hold a harness result: it comes back instead of the timeout.
+        store_eval_row(outputs, eval_id, {**entry, "timestamp": now.isoformat()})
     closed = meta.get(EVAL_COMPLETED_KEY) is not True and due.eval_side
     if closed:
         meta[EVAL_COMPLETED_KEY] = True

@@ -4433,3 +4433,39 @@ def test_summary_scoring_follows_search_and_group_key(
     whole_run = auth_client.get(_calls_url(run), {"page_size": 50}).json()["summary"]
     assert whole_run["total"] == 7 > selected
     assert whole_run["scoring"] != expected
+
+
+@pytest.mark.django_db
+def test_sweeper_puts_back_a_harness_result_a_lost_regrade_held(
+    run_test, eval_template
+):
+    """A regrade of a harness result column holds the harness row in its placeholder; when the job is lost and
+    the sweeper closes it, the harness row comes back instead of a timeout."""
+    from simulate.tasks.chat_sim import _sweep_stuck_scoring_pass
+
+    suite_id = str(_config(run_test, eval_template, name="Suite", mapping={}).id)
+    harness_row = {
+        "name": "refund_outcome_communicated",
+        "output": "Passed",
+        "status": "completed",
+        "source": "harness",
+        "kind": "judge",
+    }
+    now = timezone.now()
+    run = _run(run_test, TestExecution.ExecutionStatus.EVALUATING)
+    call = _call(
+        run,
+        metadata={
+            "eval_started": True,
+            "eval_completed": False,
+            EVAL_QUEUED_KEY: {suite_id: (now - _START).isoformat()},
+        },
+        eval_outputs={suite_id: {"status": "pending", "held": harness_row}},
+        completed_at=now - timedelta(hours=2),
+    )
+
+    _sweep_stuck_scoring_pass(now)
+
+    call.refresh_from_db()
+    assert call.eval_outputs[suite_id] == harness_row
+    assert call.call_metadata["eval_completed"] is True
