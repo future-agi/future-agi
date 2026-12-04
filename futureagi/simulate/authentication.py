@@ -291,6 +291,7 @@ CODING_AGENT_ROUTES: dict[tuple[str, str], _Target | None] = {
     ("simulate:harness-environment-versions", "GET"): _ENVIRONMENT,
     ("simulate:harness-environment-create-agent-version", "POST"): _ENVIRONMENT,
     ("simulate:harness-environment-suite-members", "GET"): _ENVIRONMENT,
+    ("simulate:harness-environment-suite-member-page", "GET"): _ENVIRONMENT,
     ("simulate:harness-environment-run-plan", "GET"): _ENVIRONMENT,
     ("simulate:harness-environment-run", "POST"): _ENVIRONMENT,
     ("simulate:harness-environment-verify", "POST"): _ENVIRONMENT,

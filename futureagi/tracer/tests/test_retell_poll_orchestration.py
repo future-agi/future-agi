@@ -4253,7 +4253,12 @@ def test_other_provider_keeps_its_watermark_when_a_call_cannot_be_redacted(
     wm = now - timedelta(hours=1)
     fake_table[pid] = _FakeRow(id=pid, last_fetched_at=wm)
     project = SimpleNamespace(
-        id=uuid.uuid4(), name="voice", organization_id=uuid.uuid4(), metadata=None
+        id=uuid.uuid4(),
+        name="voice",
+        trace_type="observe",
+        organization_id=uuid.uuid4(),
+        workspace_id=None,
+        metadata=None,
     )
     provider = SimpleNamespace(
         id=pid, provider=ProviderChoices.BLAND, last_fetched_at=wm, project=project
@@ -4266,7 +4271,7 @@ def test_other_provider_keeps_its_watermark_when_a_call_cannot_be_redacted(
     monkeypatch.setattr(
         op,
         "get_pii_settings_for_projects",
-        lambda names, _org: dict.fromkeys(names, True),
+        lambda pairs, _org, _workspace: {name: True for name, _type in pairs},
     )
     monkeypatch.setattr(pii_scrubber, "_ensure_engines", lambda: False)
     normalised: list[dict] = []
