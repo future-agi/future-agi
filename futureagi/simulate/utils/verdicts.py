@@ -71,13 +71,16 @@ def is_harness_result(row: Any) -> bool:
 
 def pending_placeholder(replaced: Any) -> dict[str, Any]:
     """The ``pending`` row a regrade writes over ``replaced`` while it grades. A harness result is held inside it,
-    so a regrade that ends without a sealed verdict of its own puts the harness result back (``store_eval_row``)."""
-    if is_harness_result(replaced):
-        return {"status": _PENDING_STATUS, "held": replaced}
+    so a regrade that ends without a sealed verdict of its own puts the harness result back (``store_eval_row``).
+    A placeholder written over another placeholder keeps the harness result that one holds."""
+    held = replaced if is_harness_result(replaced) else held_harness_result(replaced)
+    if held is not None:
+        return {"status": _PENDING_STATUS, "held": held}
     return {"status": _PENDING_STATUS}
 
 
-def _held_harness_result(row: Any) -> dict[str, Any] | None:
+def held_harness_result(row: Any) -> dict[str, Any] | None:
+    """The harness result a pending placeholder holds, or None."""
     held = row.get("held") if is_pending_placeholder(row) else None
     return held if is_harness_result(held) else None
 
@@ -96,7 +99,7 @@ def store_eval_row(outputs: dict[str, Any], key: str, row: dict[str, Any]) -> bo
     if not is_sealed_verdict(row):
         if is_harness_result(current):
             return False
-        held = _held_harness_result(current)
+        held = held_harness_result(current)
         if held is not None:
             outputs[key] = held
             return True

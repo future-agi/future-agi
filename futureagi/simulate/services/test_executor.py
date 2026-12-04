@@ -322,7 +322,7 @@ from simulate.utils.test_execution_utils import (
 )
 from simulate.utils.verdicts import (
     has_stored_verdict,
-    is_harness_result,
+    held_harness_result,
     store_eval_row,
 )
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE, APICallStatusChoices
@@ -4830,8 +4830,8 @@ class TestExecutor:
             return
         for config_id in removed:
             # A harness result the placeholder holds goes back in place; only a bare placeholder is dropped.
-            held = outputs[config_id].get("held")
-            if is_harness_result(held):
+            held = held_harness_result(outputs[config_id])
+            if held is not None:
                 outputs[config_id] = held
             else:
                 outputs.pop(config_id, None)

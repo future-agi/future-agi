@@ -536,3 +536,39 @@ def test_queueing_a_finished_run_for_grading_holds_an_unsealed_harness_result(
     # The regrade ends without a verdict of its own: the harness result comes back.
     assert store_eval_row(call.eval_outputs, str(column.id), FAILED) is True
     assert call.eval_outputs[str(column.id)] == failed_harness
+
+
+def test_a_placeholder_written_over_a_held_placeholder_keeps_the_harness_result():
+    assert pending_placeholder(pending_placeholder(HARNESS)) == {
+        "status": "pending",
+        "held": HARNESS,
+    }
+    assert pending_placeholder({"status": "pending", "held": PLATFORM}) == {
+        "status": "pending"
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_queueing_over_a_stuck_regrade_placeholder_keeps_the_harness_result(
+    organization, workspace
+):
+    from simulate.services.harness_run_evals import queue_evals_for_finished_calls
+
+    call, column = _call(organization, workspace)
+    # A regrade's placeholder its job never closed; the call's eval side is closed, nothing queued recently.
+    _held(call, column)
+
+    with patch(
+        "simulate.services.harness_run_evals.regrade_mapping",
+        return_value={"output": "transcript"},
+    ):
+        counts = queue_evals_for_finished_calls(call.test_execution, [column])
+
+    assert counts[str(column.id)]["queued"] == 1
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == {"status": "pending", "held": HARNESS}
+
+    # The new grade fails too: the harness result comes back, not the failure.
+    assert store_eval_row(call.eval_outputs, str(column.id), FAILED) is True
+    assert call.eval_outputs[str(column.id)] == HARNESS
