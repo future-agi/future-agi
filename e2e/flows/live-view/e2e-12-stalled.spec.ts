@@ -20,7 +20,7 @@ import {
   pollLiveSnapshot,
   runDetailPageUrl,
   seedLiveViewEnvironment,
-  triggerFakeGuestRun,
+  submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
   type RunSubmitConfirmed,
 } from './helpers';
@@ -67,30 +67,18 @@ test(
     let testExecutionId: string = randomUUID();
 
     if (mode === LiveViewExecutionMode.STACK) {
+      // Speed 1.5 turns the 30s silence delay in stalled_guest.yaml into 20s, crossing the 15s client threshold before the heartbeat clears it.
       const seeded = seedLiveViewEnvironment({
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.STALLED_GUEST,
-        refunds: 1,
-        lookups: 2,
+        speed: 1.5,
       });
       environmentId = seeded.environmentId;
-      const created = await actor.api.post<RunSubmitConfirmed>(LIVE_VIEW_PATHS.run(environmentId), {
-        trials: 1,
-        agent_version_id: seeded.agentVersionId,
-        environment_version_id: seeded.environmentVersionId,
-        suite_version_id: seeded.suiteVersionId,
-      });
+      const created = await submitEnvironmentRun(actor.api, seeded);
       runTestId = created.run_test_id;
       testExecutionId = created.test_execution_id;
 
-      // Speed 1 preserves the real >15 s silence window required by T15.
-      const fakeGuest = triggerFakeGuestRun({
-        jobId: created.job_id,
-        script: FakeGuestScript.STALLED_GUEST,
-        speed: 1,
-        autoProvision: true,
-      });
       const monitor = attachSnapshotSampleMonitor(page, testExecutionId);
       try {
         await page.goto(runDetailPageUrl(environmentId, runTestId, testExecutionId));
@@ -103,11 +91,12 @@ test(
           (snapshot) => snapshot.run.status === LiveRunStatus.COMPLETED,
         );
         await expect(page.getByText(LIVE_VIEW_COPY.stalledLine)).toHaveCount(0);
-        await expect(page.getByText(LIVE_VIEW_COPY.chipCompleted)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(page.getByText(LIVE_VIEW_COPY.chipCompleted).first()).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
         await captureUiReviewScreenshot(page, testInfo, 'stalled-resumed-completed');
       } finally {
         monitor.dispose();
-        fakeGuest.stopProcess();
       }
       return;
     }

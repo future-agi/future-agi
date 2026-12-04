@@ -5,6 +5,7 @@ import {
   captureUiReviewScreenshot,
   configureLiveViewViewport,
   environmentPageUrl,
+  FakeGuestScript,
   installLiveViewRoutes,
   LIVE_VIEW_COPY,
   LIVE_VIEW_PATHS,
@@ -12,8 +13,12 @@ import {
   LiveRunStatus,
   LiveStageType,
   LiveTrialState,
+  LiveViewExecutionMode,
+  liveViewExecutionMode,
   RunSubmitOutcomeCode,
   runDetailPageUrl,
+  seedLiveViewEnvironment,
+  submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
 } from './helpers';
 import {
@@ -51,9 +56,95 @@ test(
       ],
     }),
   },
-  async ({ page }, testInfo) => {
+  async ({ page, actor }, testInfo) => {
     test.setTimeout(240_000);
     await configureLiveViewViewport(page);
+
+    if (liveViewExecutionMode() === LiveViewExecutionMode.STACK) {
+      const seeded = seedLiveViewEnvironment({
+        organizationId: actor.organizationId,
+        workspaceId: actor.workspaceId,
+        script: FakeGuestScript.VOICE_VAPI_HAPPY,
+        scenarioCount: 4,
+        speed: 4,
+      });
+      const realEnvId = seeded.environmentId;
+      const submittedKeys: string[] = [];
+      let submitPhase: 'not_created' | 'unconfirmed' = 'not_created';
+      let realCreatedRunTestId = '';
+      let realCreatedExecId = '';
+      let byKeyLookups = 0;
+
+      await page.route(new RegExp(`/simulate/api/harness-environments/${realEnvId}/run/$`), async (route) => {
+        if (route.request().method() !== 'POST') return route.continue();
+        const idempotencyKey = route.request().headers()['idempotency-key'] ?? `e2e-11-${randomUUID()}`;
+        submittedKeys.push(idempotencyKey);
+        if (submitPhase === 'not_created') {
+          return route.fulfill({
+            status: 503,
+            json: {
+              code: RunSubmitOutcomeCode.RUN_NOT_CREATED,
+              detail: 'No run created: the scheduler was unavailable before your run started. Nothing was charged.',
+            },
+          });
+        }
+        // Commit the run on the real backend under the browser's idempotency key so Find submitted run resolves it for real.
+        const created = await submitEnvironmentRun(actor.api, seeded, { idempotencyKey });
+        realCreatedRunTestId = created.run_test_id;
+        realCreatedExecId = created.test_execution_id;
+        return route.fulfill({
+          status: 202,
+          json: {
+            code: RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED,
+            idempotency_key: idempotencyKey,
+          },
+        });
+      });
+
+      page.on('response', (response) => {
+        if (new URL(response.url()).pathname === LIVE_VIEW_PATHS.runByIdempotencyKey(realEnvId)) {
+          byKeyLookups += 1;
+        }
+      });
+
+      await page.goto(environmentPageUrl(realEnvId));
+      await page.getByRole('button', { name: LIVE_VIEW_COPY.runSimulation }).click({ timeout: UI_READY_TIMEOUT_MS });
+      await page.getByRole('menuitem', { name: LIVE_VIEW_COPY.runHere }).click({ timeout: UI_READY_TIMEOUT_MS });
+      await page.getByRole('button', { name: LIVE_VIEW_COPY.runScenariosButton(4) }).click({
+        timeout: UI_READY_TIMEOUT_MS,
+      });
+
+      await expect(page.getByText(LIVE_VIEW_COPY.noRunCreated)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+      await expect(page.getByText(LIVE_VIEW_COPY.nothingWasCharged)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+      await expect(page.getByRole('button', { name: LIVE_VIEW_COPY.tryAgain })).toBeVisible({
+        timeout: UI_READY_TIMEOUT_MS,
+      });
+      await captureUiReviewScreenshot(page, testInfo, 'submit-503-run-not-created');
+
+      submitPhase = 'unconfirmed';
+      await page.getByRole('button', { name: LIVE_VIEW_COPY.tryAgain }).click();
+
+      await expect(page.getByText(LIVE_VIEW_COPY.couldntConfirmStarted)).toBeVisible({
+        timeout: UI_READY_TIMEOUT_MS,
+      });
+      const findButton = page.getByRole('button', { name: LIVE_VIEW_COPY.findSubmittedRun });
+      await expect(findButton).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+      const runPrimary = page.getByRole('button', { name: LIVE_VIEW_COPY.runScenariosButton(4) });
+      if ((await runPrimary.count()) > 0) {
+        await expect(runPrimary.first()).toBeDisabled();
+      }
+      await captureUiReviewScreenshot(page, testInfo, 'submit-202-unconfirmed');
+
+      await findButton.click();
+      await expect(page).toHaveURL(
+        new RegExp(runDetailPageUrl(realEnvId, realCreatedRunTestId, realCreatedExecId)),
+        { timeout: UI_READY_TIMEOUT_MS },
+      );
+      expect(submittedKeys.length).toBeGreaterThanOrEqual(2);
+      expect(byKeyLookups).toBeGreaterThanOrEqual(1);
+      await captureUiReviewScreenshot(page, testInfo, 'submit-located-run-opened');
+      return;
+    }
 
     const environmentId = 'env-voice-support';
     const runTestId = randomUUID();

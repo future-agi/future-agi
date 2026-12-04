@@ -4,6 +4,7 @@ import { flowAnnotation } from '../../lib/flow-meta';
 import {
   captureUiReviewScreenshot,
   configureLiveViewViewport,
+  FakeGuestScript,
   installLiveViewRoutes,
   LIVE_VIEW_CAPABILITY_KEY,
   LIVE_VIEW_COPY,
@@ -16,6 +17,7 @@ import {
   LiveViewExecutionMode,
   liveViewExecutionMode,
   runDetailPageUrl,
+  seedLiveViewEnvironment,
   UI_READY_TIMEOUT_MS,
 } from './helpers';
 import {
@@ -74,6 +76,51 @@ test(
         expect(disabledResponse.status).toBe(404);
         expect(disabledResponse.body.code).toBe('live_view_disabled');
       }
+
+      const seeded = seedLiveViewEnvironment({
+        organizationId: actor.organizationId,
+        workspaceId: actor.workspaceId,
+        script: FakeGuestScript.LEGACY_GUEST_NO_TURNS,
+        createRun: true,
+        preReplay: true,
+      });
+      const realEnvId = seeded.environmentId;
+      const realRunTestId = seeded.runTestId as string;
+      const realExecId = seeded.testExecutionId as string;
+
+      let liveSnapshotGets = 0;
+      page.on('request', (outgoing) => {
+        if (new URL(outgoing.url()).pathname === LIVE_VIEW_PATHS.liveSnapshot(realExecId)) {
+          liveSnapshotGets += 1;
+        }
+      });
+
+      // Override only /api/capabilities/ in the browser to simulate simulate.liveView=false on the live RunDetail page.
+      const disabledCaps = {
+        ...capabilities,
+        features: {
+          ...capabilities.features,
+          [LIVE_VIEW_CAPABILITY_KEY]: {
+            ...(capabilities.features[LIVE_VIEW_CAPABILITY_KEY] ?? {}),
+            allowed: false,
+            reason_code: 'flag_disabled',
+          },
+        },
+      };
+      await page.route(/\/api\/capabilities\/$/, (route) =>
+        route.fulfill({ status: 200, json: disabledCaps }),
+      );
+
+      await page.goto(runDetailPageUrl(realEnvId, realRunTestId, realExecId));
+      await expect(page.locator('#root')).not.toBeEmpty({ timeout: UI_READY_TIMEOUT_MS });
+      await expect(page.getByText(LIVE_VIEW_COPY.providerPauseBanner)).toHaveCount(0);
+      await expect(page.getByText(LIVE_VIEW_COPY.stalledLine)).toHaveCount(0);
+      await expect(page.getByRole('button', { name: LIVE_VIEW_COPY.backToRunningCall })).toHaveCount(0);
+      await captureUiReviewScreenshot(page, testInfo, 'flag-off-run-detail');
+
+      expect(liveSnapshotGets).toBe(0);
+      expect(pageErrors).toEqual([]);
+      return;
     }
 
     const legacySnapshot = makeSnapshot({

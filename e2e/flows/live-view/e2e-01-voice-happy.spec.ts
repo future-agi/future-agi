@@ -28,7 +28,6 @@ import {
   pollLiveSnapshot,
   runDetailPageUrl,
   seedLiveViewEnvironment,
-  triggerFakeGuestRun,
   UI_READY_TIMEOUT_MS,
   type LiveRunEventsResponse,
   type LiveRunSnapshot,
@@ -96,8 +95,7 @@ test(
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.VOICE_VAPI_HAPPY,
-        refunds: 2,
-        lookups: 2,
+        speed: 20,
       });
       environmentId = seeded.environmentId;
 
@@ -120,39 +118,60 @@ test(
       runTestId = created.run_test_id;
       testExecutionId = created.test_execution_id;
 
-      const fakeGuest = triggerFakeGuestRun({
-        jobId: created.job_id,
-        script: FakeGuestScript.VOICE_VAPI_HAPPY,
-        speed: 8,
-        autoProvision: true,
-      });
       const monitor = attachSnapshotSampleMonitor(page, testExecutionId);
+      const trialCacheControls: string[] = [];
+      page.on('response', (response) => {
+        if (
+          response.url().includes(`/simulate/v3/test-executions/${testExecutionId}/live/trials/`) &&
+          response.status() === 200
+        ) {
+          trialCacheControls.push(response.headers()['cache-control'] ?? '');
+        }
+      });
       try {
         await expect(page).toHaveURL(
           new RegExp(runDetailPageUrl(environmentId, runTestId, testExecutionId)),
           { timeout: UI_READY_TIMEOUT_MS },
         );
-        await pollLiveSnapshot(
+        const liveSnapshot = await pollLiveSnapshot(
           actor.api,
           testExecutionId,
-          (snapshot) => snapshot.run.counts.running > 0 || snapshot.run.counts.done > 0,
+          (snapshot) => snapshot.run.counts.done >= 1 && snapshot.run.status === LiveRunStatus.RUNNING,
         );
+        await expect(page.getByText(LIVE_VIEW_COPY.chipRunning).first()).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
         await captureUiReviewScreenshot(page, testInfo, 'voice-live-running');
+
+        const finishedTrial = liveSnapshot.trials.find(
+          (trial) => trial.state === LiveTrialState.DONE,
+        );
+        if (finishedTrial) {
+          await page.getByText(finishedTrial.scenario_name).first().click({ timeout: UI_READY_TIMEOUT_MS });
+          await expect(page).toHaveURL(new RegExp(`[?&]trial=${finishedTrial.call_execution_id}`), {
+            timeout: UI_READY_TIMEOUT_MS,
+          });
+          const backBtn = page.getByRole('button', { name: LIVE_VIEW_COPY.backToRunningCall });
+          if (await backBtn.isVisible({ timeout: 5_000 }).catch(() => false)) {
+            await backBtn.click();
+          }
+        }
 
         await page.reload({ waitUntil: 'domcontentloaded' });
         await expect(page).toHaveURL(
           new RegExp(runDetailPageUrl(environmentId, runTestId, testExecutionId)),
           { timeout: UI_READY_TIMEOUT_MS },
         );
-        await expect(page.getByText(LIVE_VIEW_COPY.chipRunning)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
 
         await blockLiveViewWebSocket(page, testExecutionId);
         const terminalSnapshot = await pollLiveSnapshot(
           actor.api,
           testExecutionId,
           (snapshot) => snapshot.run.status === LiveRunStatus.COMPLETED,
+          180_000,
         );
         assertSnapshotInvariants(terminalSnapshot, 'voice-happy-terminal');
+        expect(terminalSnapshot.run.counts.total).toBe(SCENARIO_COUNT);
+        expect(terminalSnapshot.run.counts.done + terminalSnapshot.run.counts.interrupted).toBe(SCENARIO_COUNT);
+        expect(terminalSnapshot.run.counts.done).toBeGreaterThanOrEqual(SCENARIO_COUNT - 1);
 
         const eventsResponse = await actor.api.get<LiveRunEventsResponse>(
           LIVE_VIEW_PATHS.liveEvents(testExecutionId),
@@ -160,15 +179,33 @@ test(
         assertNoListenUrlLeaked(eventsResponse, 'voice-happy-events');
         expect(eventsResponse.events.every((eventItem) => String(eventItem.type) !== 'log')).toBe(true);
 
+        const firstTrialId = terminalSnapshot.trials[0]?.call_execution_id;
+        expect(firstTrialId).toBeTruthy();
+        if (firstTrialId) {
+          const trialDetail = await actor.api.get<LiveTrialEvidenceResponse>(
+            LIVE_VIEW_PATHS.liveTrial(testExecutionId, firstTrialId),
+          );
+          assertNoListenUrlLeaked(trialDetail, 'voice-happy-trial-detail');
+          expect(trialDetail.turns.length).toBeGreaterThan(0);
+          expect(trialDetail.listen.available).toBe(false);
+          expect(trialDetail.listen.url).toBeNull();
+        }
+
+        expect(trialCacheControls.length).toBeGreaterThan(0);
+        for (const headerValue of trialCacheControls) {
+          expect(headerValue.toLowerCase()).toContain('no-store');
+        }
         const costResponse = await actor.api.get<RunCostResponse>(LIVE_VIEW_PATHS.cost(testExecutionId));
         assertCostSumsToTotal(costResponse);
 
-        await expect(page.getByText(LIVE_VIEW_COPY.chipCompleted)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
-        await page.getByRole('button', { name: LIVE_VIEW_COPY.creditsAnyState }).click({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(page.getByText(LIVE_VIEW_COPY.chipCompleted).first()).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        const costButton = page.getByTestId('run-results-cost-button');
+        await expect(costButton).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(costButton).toContainText(LIVE_VIEW_COPY.creditsAnyState);
+        await costButton.click();
         await captureUiReviewScreenshot(page, testInfo, 'voice-results-cost-drawer');
       } finally {
         monitor.dispose();
-        fakeGuest.stopProcess();
       }
       return;
     }
@@ -346,7 +383,7 @@ test(
     await test.step('ui: live page opens on its dedicated URL and renders streaming turns', async () => {
       await page.goto(targetUrl);
       await expect(page).toHaveURL(new RegExp(targetUrl), { timeout: UI_READY_TIMEOUT_MS });
-      await expect(page.getByText(LIVE_VIEW_COPY.chipRunning)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+      await expect(page.getByText(LIVE_VIEW_COPY.chipRunning).first()).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
       await expect(page.getByText('1/52 done')).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
       await captureUiReviewScreenshot(page, testInfo, 'voice-live-running');
     });
@@ -361,13 +398,13 @@ test(
     await test.step('ui: mid-run reload keeps the same run running (T8) via polling fallback (T7)', async () => {
       await page.reload({ waitUntil: 'domcontentloaded' });
       await expect(page).toHaveURL(new RegExp(targetUrl), { timeout: UI_READY_TIMEOUT_MS });
-      await expect(page.getByText(LIVE_VIEW_COPY.chipRunning)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+      await expect(page.getByText(LIVE_VIEW_COPY.chipRunning).first()).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
       expect(controller.counters.snapshotGets).toBeGreaterThanOrEqual(2);
     });
 
     await test.step('ui: run completes and hands off in place to results with Cost drawer', async () => {
       controller.advanceSnapshot();
-      await expect(page.getByText(LIVE_VIEW_COPY.chipCompleted)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+      await expect(page.getByText(LIVE_VIEW_COPY.chipCompleted).first()).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
       await expect(page).toHaveURL(new RegExp(targetUrl), { timeout: UI_READY_TIMEOUT_MS });
       await page.getByRole('button', { name: LIVE_VIEW_COPY.creditsProvisional }).click({ timeout: UI_READY_TIMEOUT_MS });
       await expect(page.getByText(/Vapi call minutes/i)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });

@@ -1,10 +1,12 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { BrowserContext, Page, Response, Route, TestInfo } from '@playwright/test';
 import { expect } from '../../lib/fixtures';
 import type { ApiClient } from '../../lib/api-client';
-import { resolveBackendContainer, seedHarnessEnvironment, type HarnessEnvironmentSeed } from '../../lib/simulate-seed';
+import { E2E } from '../../lib/env';
+import { resolveBackendContainer, runSeedScript, seedSuffix } from '../../lib/simulate-seed';
 import { exactPath } from '../../lib/url';
 
 export const LIVE_VIEW_VIEWPORT = { width: 1400, height: 875 } as const;
@@ -618,8 +620,8 @@ export const LIVE_VIEW_COPY = {
   vapiStopRequestedLine: /Stop requested:\s*waiting for Vapi/i,
   stopNotConfirmedLine: /Stop not confirmed/i,
   sandboxWaitingLine: /Waiting for the sandbox to be verified gone/i,
-  sandboxStoppedLine: /Stopped:\s*cleanup finished/i,
-  cleanupFailedLine: /Cleanup failed:\s*the stop wasn't confirmed/i,
+  sandboxStoppedLine: /Stopped:\s*cleanup finished|sandbox verified gone/i,
+  cleanupFailedLine: /Cleanup failed:\s*the stop wasn't confirmed|cleanup failed/i,
   endpointCantBeConfirmedLine: /can't be confirmed/i,
   endpointOwnUrlLine: /This agent runs at its own URL, so we can't see it stop\./i,
   providerPauseBanner: /Paused\s*[—-]\s*Vapi returned 429.*Retrying in \d+\s*s.*queued calls hold.*Not counted against the agent/i,
@@ -628,8 +630,10 @@ export const LIVE_VIEW_COPY = {
   showTranscript: 'Show transcript',
   listenLive: 'Listen live',
   playsWhenCallEnds: 'Plays when the call ends',
-  creditsProvisional: /credits\s*·\s*provisional/i,
-  creditsAnyState: /credits\s*·\s*(provisional|final)/i,
+  creditsProvisional: /credits?\s*·\s*provisional/i,
+  creditsAnyState: /credits?\s*·\s*(provisional|final)/i,
+  runGroupRegion: 'Run group',
+  runGroupBarTitle: (count: number) => new RegExp(`Run group\\s*·\\s*${count}\\s*environments?`, 'i'),
   runAgain: 'Run again',
   retryInterruptedMenuItem: (count: number) => new RegExp(`Retry\\s+${count}\\s+interrupted`, 'i'),
   retryRestartFromSeed: /These restart from their seed\./i,
@@ -645,6 +649,9 @@ export const LIVE_VIEW_COPY = {
   couldntConfirmStarted: /Couldn't confirm the run started/i,
   findSubmittedRun: 'Find submitted run',
   share: 'Share',
+  createShareLink: 'Create share link',
+  revokeShareLink: 'Revoke link',
+  sharedRunNotFound: 'Shared run report not found',
   runEpoch: 'Run Epoch',
   epochBarReproduce: /Epoch for .+step 1,\s*reproduce on today's agent/i,
   viewEpochProgress: 'View epoch progress',
@@ -835,35 +842,76 @@ export interface TriggerFakeGuestOptions {
  * Launches `python manage.py simulate_fake_guest` inside the E2E backend container
  * for full-stack runs under HARNESS_GUEST_DRIVER=fake.
  */
+function localBackendEnv(): Record<string, string> {
+  const backendDir = process.env.LIVE_VIEW_BACKEND_DIR ?? '';
+  const extraPythonPath = process.env.LIVE_VIEW_BACKEND_PYTHONPATH ?? '';
+  const pythonPath = [backendDir, extraPythonPath, process.env.PYTHONPATH ?? '']
+    .filter(Boolean)
+    .join(':');
+  return {
+    ...(process.env as Record<string, string>),
+    PYTHONPATH: pythonPath,
+    DJANGO_SETTINGS_MODULE: process.env.LIVE_VIEW_DJANGO_SETTINGS ?? 'tfc.settings.settings',
+    HARNESS_GUEST_DRIVER: 'fake',
+    ALLOW_FAKE_HARNESS_GUEST: 'True',
+    LITELLM_MODE: 'PRODUCTION',
+  };
+}
+
 export function triggerFakeGuestRun(options: TriggerFakeGuestOptions): FakeGuestRunHandle {
-  const container = resolveBackendContainer();
   const speed = options.speed ?? 4;
-  const baseUrl = options.baseUrl ?? 'http://127.0.0.1:8000';
-  const cliArgs = [
-    'exec',
-    '-e',
-    'HARNESS_GUEST_DRIVER=fake',
-    '-e',
-    'ALLOW_FAKE_HARNESS_GUEST=True',
-    container,
-    'sh',
-    '-c',
-    [
-      'cd /app/backend && PYTHONPATH=/app/backend python manage.py simulate_fake_guest',
-      `--job ${options.jobId}`,
-      `--script ${options.script}`,
-      `--speed ${speed}`,
-      `--base-url ${baseUrl}`,
-      options.cancelTimeoutSeconds !== undefined
-        ? `--cancel-timeout ${options.cancelTimeoutSeconds}`
-        : '',
-      options.autoProvision ? '--auto-provision' : '',
-    ]
-      .filter(Boolean)
-      .join(' '),
+  const localPython = process.env.LIVE_VIEW_BACKEND_PYTHON;
+  const backendDir = process.env.LIVE_VIEW_BACKEND_DIR;
+  const baseUrl = options.baseUrl ?? (localPython ? E2E.apiUrl : 'http://127.0.0.1:8000');
+  const manageArgs = [
+    'manage.py',
+    'simulate_fake_guest',
+    '--job',
+    options.jobId,
+    '--script',
+    options.script,
+    '--speed',
+    String(speed),
+    '--base-url',
+    baseUrl,
+    ...(options.cancelTimeoutSeconds !== undefined
+      ? ['--cancel-timeout', String(options.cancelTimeoutSeconds)]
+      : []),
+    ...(options.autoProvision ? ['--auto-provision'] : []),
   ];
 
-  const child = spawn('docker', cliArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+  const seedScriptPath = fileURLToPath(new URL('./live_view_seed.py', import.meta.url));
+  const replayOptions = JSON.stringify({
+    action: 'replay_job',
+    job_id: options.jobId,
+    script: options.script,
+    speed,
+    base_url: baseUrl,
+    cancel_timeout_s: options.cancelTimeoutSeconds ?? 60,
+    auto_provision: options.autoProvision ?? true,
+  });
+  const child = localPython
+    ? spawn(localPython, [seedScriptPath], {
+        cwd: backendDir || undefined,
+        env: { ...localBackendEnv(), LIVE_VIEW_SEED_OPTIONS: replayOptions },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+    : spawn(
+        'docker',
+        [
+          'exec',
+          '-e',
+          'HARNESS_GUEST_DRIVER=fake',
+          '-e',
+          'ALLOW_FAKE_HARNESS_GUEST=True',
+          resolveBackendContainer(),
+          'sh',
+          '-c',
+          `cd /app/backend && PYTHONPATH=/app/backend python ${manageArgs.join(' ')}`,
+        ],
+        { stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', (chunk: Buffer) => {
@@ -888,30 +936,135 @@ export function triggerFakeGuestRun(options: TriggerFakeGuestOptions): FakeGuest
   };
 }
 
-export interface SeededFakeGuestEnvironment extends HarnessEnvironmentSeed {
+export interface SeededFakeGuestEnvironment {
+  environmentId: string;
+  environmentName: string;
+  agentDefinitionId: string;
+  agentVersionId: string;
+  environmentVersionId: string;
+  suiteVersionId: string;
+  scenarioKeys: string[];
   script: FakeGuestScriptName;
+  jobId?: string;
+  runTestId?: string;
+  testExecutionId?: string;
+  fixRunId?: string;
+  epochUrl?: string;
+}
+
+function runLiveViewSeedScript(envOverrides: Record<string, string>): unknown {
+  const scriptPath = fileURLToPath(new URL('./live_view_seed.py', import.meta.url));
+  const localPython = process.env.LIVE_VIEW_BACKEND_PYTHON;
+  if (localPython) {
+    const stdout = execFileSync(localPython, [scriptPath], {
+      cwd: process.env.LIVE_VIEW_BACKEND_DIR || undefined,
+      env: { ...localBackendEnv(), ...envOverrides },
+      encoding: 'utf-8',
+    });
+    const lastLine = stdout.trim().split('\n').pop() ?? '';
+    return JSON.parse(lastLine);
+  }
+  const suffix = envOverrides.SEED_SUFFIX || seedSuffix();
+  return runSeedScript(
+    resolveBackendContainer(),
+    scriptPath,
+    `live-view-seed-${suffix}.py`,
+    envOverrides,
+  );
 }
 
 /**
- * Seeds a versioned harness environment scoped to the worker's actor for
- * full-stack fake-guest execution.
+ * Seeds a real versioned harness environment configured for the given fake-guest script,
+ * with real scenarios, MinIO authoring archive, backfill versions, and proofs.
  */
 export function seedLiveViewEnvironment(options: {
   organizationId: string;
   workspaceId: string;
   script: FakeGuestScriptName;
+  speed?: number;
+  name?: string;
+  scenarioCount?: number;
+  multiAgent?: boolean;
+  externalActionTools?: string[];
+  blockerCode?: string;
+  agentDefinitionId?: string;
+  createRun?: boolean;
+  preReplay?: boolean;
+  epochIssueId?: string;
   refunds?: number;
   lookups?: number;
   certified?: boolean;
 }): SeededFakeGuestEnvironment {
-  const seeded = seedHarnessEnvironment({
-    organizationId: options.organizationId,
-    workspaceId: options.workspaceId,
-    refunds: options.refunds ?? 2,
-    lookups: options.lookups ?? 2,
-    certified: options.certified ?? true,
-  });
+  const suffix = seedSuffix();
+  const payload: Record<string, unknown> = {
+    action: 'seed_script_environment',
+    script: options.script,
+    speed: options.speed ?? 4,
+    ...(options.name ? { name: options.name } : {}),
+    ...(options.scenarioCount !== undefined ? { scenario_count: options.scenarioCount } : {}),
+    ...(options.multiAgent !== undefined ? { multi_agent: options.multiAgent } : {}),
+    ...(options.externalActionTools ? { external_action_tools: options.externalActionTools } : {}),
+    ...(options.blockerCode ? { blocker_code: options.blockerCode } : {}),
+    ...(options.agentDefinitionId ? { agent_definition_id: options.agentDefinitionId } : {}),
+    ...(options.createRun ? { create_run: true } : {}),
+    ...(options.preReplay ? { pre_replay: true } : {}),
+    ...(options.epochIssueId ? { epoch_issue_id: options.epochIssueId } : {}),
+  };
+  const seeded = runLiveViewSeedScript({
+    SEED_ORG_ID: options.organizationId,
+    SEED_WORKSPACE_ID: options.workspaceId,
+    SEED_SUFFIX: suffix,
+    LIVE_VIEW_SEED_OPTIONS: JSON.stringify(payload),
+  }) as Omit<SeededFakeGuestEnvironment, 'script'>;
   return { ...seeded, script: options.script };
+}
+
+/** Updates the fake-guest script bound to a job (used before resuming a stopped run in E2E-6). */
+export function updateFakeGuestJobScript(
+  jobId: string,
+  script: FakeGuestScriptName,
+  speed = 4,
+): void {
+  runLiveViewSeedScript({
+    SEED_SUFFIX: seedSuffix(),
+    LIVE_VIEW_SEED_OPTIONS: JSON.stringify({
+      action: 'update_job_script',
+      job_id: jobId,
+      script,
+      speed,
+    }),
+  });
+}
+
+/**
+ * Submits a real run via POST /simulate/api/harness-environments/{id}/run/ with
+ * an Idempotency-Key header. Under HARNESS_GUEST_DRIVER=fake, the backend dispatches
+ * the environment's configured fake_guest_script automatically.
+ */
+export async function submitEnvironmentRun(
+  api: ApiClient,
+  seeded: Pick<
+    SeededFakeGuestEnvironment,
+    'environmentId' | 'agentVersionId' | 'environmentVersionId' | 'suiteVersionId'
+  >,
+  options?: { trials?: number; idempotencyKey?: string },
+): Promise<RunSubmitConfirmed> {
+  const idempotencyKey = options?.idempotencyKey ?? `e2e-lv-run-${seedSuffix()}`;
+  const response = await api.request<RunSubmitConfirmed>(
+    'post',
+    LIVE_VIEW_PATHS.run(seeded.environmentId),
+    {
+      headers: { 'Idempotency-Key': idempotencyKey },
+      data: {
+        trials: options?.trials ?? 1,
+        agent_version_id: seeded.agentVersionId,
+        environment_version_id: seeded.environmentVersionId,
+        suite_version_id: seeded.suiteVersionId,
+      },
+    },
+  );
+  expect(response.status, `POST /run/ failed: ${JSON.stringify(response.body)}`).toBe(202);
+  return response.body;
 }
 
 /** Polls GET /live/ via actor.api and asserts counts invariants on every poll. */

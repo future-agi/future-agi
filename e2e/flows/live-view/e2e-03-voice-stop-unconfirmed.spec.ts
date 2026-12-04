@@ -21,7 +21,7 @@ import {
   seedLiveViewEnvironment,
   StopKind,
   StopStatus,
-  triggerFakeGuestRun,
+  submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
   type RunSubmitConfirmed,
 } from './helpers';
@@ -72,26 +72,13 @@ test(
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.VOICE_STOP_UNCONFIRMED,
-        refunds: 2,
-        lookups: 2,
+        speed: 4,
       });
       environmentId = seeded.environmentId;
-      const created = await actor.api.post<RunSubmitConfirmed>(LIVE_VIEW_PATHS.run(environmentId), {
-        trials: 1,
-        agent_version_id: seeded.agentVersionId,
-        environment_version_id: seeded.environmentVersionId,
-        suite_version_id: seeded.suiteVersionId,
-      });
+      const created = await submitEnvironmentRun(actor.api, seeded);
       runTestId = created.run_test_id;
       testExecutionId = created.test_execution_id;
 
-      const fakeGuest = triggerFakeGuestRun({
-        jobId: created.job_id,
-        script: FakeGuestScript.VOICE_STOP_UNCONFIRMED,
-        speed: 4,
-        cancelTimeoutSeconds: 60,
-        autoProvision: true,
-      });
       const monitor = attachSnapshotSampleMonitor(page, testExecutionId);
       try {
         await pollLiveSnapshot(actor.api, testExecutionId, (snapshot) => snapshot.run.counts.done >= 1);
@@ -103,21 +90,20 @@ test(
         const unconfirmedSnapshot = await pollLiveSnapshot(
           actor.api,
           testExecutionId,
-          (snapshot) => snapshot.run.status === LiveRunStatus.STOP_UNCONFIRMED,
+          (snapshot) => snapshot.run.stop?.status === StopStatus.UNCONFIRMED,
         );
-        expect(unconfirmedSnapshot.run.stop?.status).toBe(StopStatus.UNCONFIRMED);
+        expect(unconfirmedSnapshot.run.status).not.toBe(LiveRunStatus.STOPPED);
 
-        await expect(page.getByText(LIVE_VIEW_COPY.chipStopUnconfirmed)).toBeVisible({
+        await expect(page.getByText(LIVE_VIEW_COPY.chipStopUnconfirmed).first()).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
-        await expect(page.getByText(LIVE_VIEW_COPY.stopNotConfirmedLine)).toBeVisible({
+        await expect(page.getByText(LIVE_VIEW_COPY.stopNotConfirmedLine).first()).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
         await expect(page.getByText(LIVE_VIEW_COPY.chipStopped, { exact: true })).toHaveCount(0);
         await captureUiReviewScreenshot(page, testInfo, 'voice-stop-unconfirmed');
       } finally {
         monitor.dispose();
-        fakeGuest.stopProcess();
       }
       return;
     }

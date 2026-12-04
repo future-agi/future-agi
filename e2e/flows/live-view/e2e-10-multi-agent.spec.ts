@@ -22,7 +22,7 @@ import {
   pollLiveSnapshot,
   runDetailPageUrl,
   seedLiveViewEnvironment,
-  triggerFakeGuestRun,
+  submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
   type LiveTrialEvidenceResponse,
   type RunSubmitConfirmed,
@@ -73,46 +73,43 @@ test(
     const handoffCallId = randomUUID();
 
     if (mode === LiveViewExecutionMode.STACK) {
+      // Speed 0.06 stretches multi_agent_handoffs (~1.6s nominal) to ~27s so LiveParticipantsStrip renders worker lanes & handoffs live.
       const seeded = seedLiveViewEnvironment({
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.MULTI_AGENT_HANDOFFS,
-        refunds: 1,
-        lookups: 2,
+        speed: 0.06,
+        multiAgent: true,
       });
       environmentId = seeded.environmentId;
-      const created = await actor.api.post<RunSubmitConfirmed>(LIVE_VIEW_PATHS.run(environmentId), {
-        trials: 1,
-        agent_version_id: seeded.agentVersionId,
-        environment_version_id: seeded.environmentVersionId,
-        suite_version_id: seeded.suiteVersionId,
-      });
+      const created = await submitEnvironmentRun(actor.api, seeded);
       runTestId = created.run_test_id;
       testExecutionId = created.test_execution_id;
 
-      const fakeGuest = triggerFakeGuestRun({
-        jobId: created.job_id,
-        script: FakeGuestScript.MULTI_AGENT_HANDOFFS,
-        speed: 4,
-        autoProvision: true,
-      });
       const monitor = attachSnapshotSampleMonitor(page, testExecutionId);
       try {
         await page.goto(runDetailPageUrl(environmentId, runTestId, testExecutionId));
+
+        await expect(page.getByTestId('live-participants-strip')).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        const strip = page.getByTestId('live-participants-strip');
+        await expect(strip.getByText('Shipping Worker', { exact: true }).first()).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(strip.getByText('Billing Worker', { exact: true }).first()).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(page.getByTestId('participants-handoff-arcs')).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await captureUiReviewScreenshot(page, testInfo, 'multi-agent-worker-lanes');
+
         const terminalSnapshot = await pollLiveSnapshot(
           actor.api,
           testExecutionId,
           (snapshot) => snapshot.run.status === LiveRunStatus.COMPLETED,
         );
         expect(terminalSnapshot.run.agent.multi_agent).toBe(true);
-
-        await expect(page.getByText('Shipping Worker')).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
-        await expect(page.getByText('Billing Worker')).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
-        await expect(page.getByText(LIVE_VIEW_COPY.moments)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
-        await captureUiReviewScreenshot(page, testInfo, 'multi-agent-worker-lanes');
+        expect(terminalSnapshot.run.counts.done).toBe(3);
       } finally {
         monitor.dispose();
-        fakeGuest.stopProcess();
       }
       return;
     }

@@ -20,7 +20,7 @@ import {
   pollLiveSnapshot,
   runDetailPageUrl,
   seedLiveViewEnvironment,
-  triggerFakeGuestRun,
+  submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
   type RunSubmitConfirmed,
 } from './helpers';
@@ -75,25 +75,13 @@ test(
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.LEGACY_GUEST_NO_TURNS,
-        refunds: 1,
-        lookups: 2,
+        speed: 8,
       });
       environmentId = seeded.environmentId;
-      const created = await actor.api.post<RunSubmitConfirmed>(LIVE_VIEW_PATHS.run(environmentId), {
-        trials: 1,
-        agent_version_id: seeded.agentVersionId,
-        environment_version_id: seeded.environmentVersionId,
-        suite_version_id: seeded.suiteVersionId,
-      });
+      const created = await submitEnvironmentRun(actor.api, seeded);
       runTestId = created.run_test_id;
       testExecutionId = created.test_execution_id;
 
-      const fakeGuest = triggerFakeGuestRun({
-        jobId: created.job_id,
-        script: FakeGuestScript.LEGACY_GUEST_NO_TURNS,
-        speed: 4,
-        autoProvision: true,
-      });
       const monitor = attachSnapshotSampleMonitor(page, testExecutionId);
       try {
         await page.goto(runDetailPageUrl(environmentId, runTestId, testExecutionId));
@@ -104,12 +92,13 @@ test(
         );
         expect(terminalSnapshot.run.counts.passed).toBe(2);
         expect(terminalSnapshot.run.counts.failed).toBe(1);
-        await expect(page.getByText(LIVE_VIEW_COPY.chipCompleted)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(page.getByText(LIVE_VIEW_COPY.chipCompleted).first()).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
         await captureUiReviewScreenshot(page, testInfo, 'legacy-guest-completed');
         expect(pageErrors).toEqual([]);
       } finally {
         monitor.dispose();
-        fakeGuest.stopProcess();
       }
       return;
     }

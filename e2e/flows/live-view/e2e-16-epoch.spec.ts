@@ -5,6 +5,7 @@ import {
   attachSnapshotSampleMonitor,
   captureUiReviewScreenshot,
   configureLiveViewViewport,
+  FakeGuestScript,
   installLiveViewRoutes,
   LIVE_VIEW_COPY,
   LiveAgentConnector,
@@ -14,7 +15,12 @@ import {
   LiveStageType,
   LiveTrialState,
   LiveTrialVerdict,
+  LiveViewExecutionMode,
+  liveViewExecutionMode,
+  pollLiveSnapshot,
   runDetailPageUrl,
+  seedLiveViewEnvironment,
+  triggerFakeGuestRun,
   UI_READY_TIMEOUT_MS,
 } from './helpers';
 import {
@@ -52,15 +58,66 @@ test(
       ],
     }),
   },
-  async ({ page }, testInfo) => {
+  async ({ page, actor }, testInfo) => {
     test.setTimeout(240_000);
     await configureLiveViewViewport(page);
+
+    if (liveViewExecutionMode() === LiveViewExecutionMode.STACK) {
+      const seeded = seedLiveViewEnvironment({
+        organizationId: actor.organizationId,
+        workspaceId: actor.workspaceId,
+        script: FakeGuestScript.CHAT_CODE_AGENT_HAPPY,
+        speed: 0.15,
+        createRun: true,
+        epochIssueId: EPOCH_ISSUE_ID,
+      });
+      const realEnvId = seeded.environmentId;
+      const realRunTestId = seeded.runTestId as string;
+      const realExecId = seeded.testExecutionId as string;
+      const realFixRunId = seeded.fixRunId as string;
+      const expectedEpochPath =
+        seeded.epochUrl ?? `/dashboard/simulate/environments/${realEnvId}/improvements/${realFixRunId}`;
+
+      const fakeGuest = triggerFakeGuestRun({
+        jobId: seeded.jobId as string,
+        script: FakeGuestScript.CHAT_CODE_AGENT_HAPPY,
+        speed: 0.15,
+        autoProvision: true,
+      });
+      const monitor = attachSnapshotSampleMonitor(page, realExecId);
+      try {
+        await page.goto(runDetailPageUrl(realEnvId, realRunTestId, realExecId));
+        await expect(page.getByText(LIVE_VIEW_COPY.epochBarReproduce)).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await captureUiReviewScreenshot(page, testInfo, 'epoch-reproduce-live-bar');
+
+        await page.getByRole('link', { name: LIVE_VIEW_COPY.viewEpochProgress }).click({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(page).toHaveURL(new RegExp(expectedEpochPath), { timeout: UI_READY_TIMEOUT_MS });
+        await captureUiReviewScreenshot(page, testInfo, 'epoch-progress-page');
+
+        const terminalSnapshot = await pollLiveSnapshot(
+          actor.api,
+          realExecId,
+          (snapshot) => snapshot.run.status === LiveRunStatus.COMPLETED,
+        );
+        expect(terminalSnapshot.run.epoch?.fix_run_id).toBe(realFixRunId);
+        expect(terminalSnapshot.run.epoch?.issue_id).toBe(EPOCH_ISSUE_ID);
+        expect(terminalSnapshot.run.epoch?.url).toBe(expectedEpochPath);
+      } finally {
+        monitor.dispose();
+        fakeGuest.stopProcess();
+      }
+      return;
+    }
 
     const environmentId = 'env-voice-support';
     const runTestId = randomUUID();
     const testExecutionId = randomUUID();
     const fixRunId = randomUUID();
-    const epochPageUrl = `/dashboard/simulate/environments/${environmentId}/epochs/${fixRunId}`;
+    const epochPageUrl = `/dashboard/simulate/environments/${environmentId}/improvements/${fixRunId}`;
 
     const epochContext = {
       fix_run_id: fixRunId,

@@ -23,7 +23,7 @@ import {
   pollLiveSnapshot,
   runDetailPageUrl,
   seedLiveViewEnvironment,
-  triggerFakeGuestRun,
+  submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
   type LiveTrialEvidenceResponse,
   type RunSubmitConfirmed,
@@ -80,32 +80,25 @@ test(
     const failedCallId = randomUUID();
 
     if (mode === LiveViewExecutionMode.STACK) {
+      // Speed 0.06 stretches chat_code_agent_happy (~1.5s nominal) to ~25s so ThreadView renders live inline tool calls before results hand-off.
       const seeded = seedLiveViewEnvironment({
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.CHAT_CODE_AGENT_HAPPY,
-        refunds: 2,
-        lookups: 2,
+        speed: 0.06,
       });
       environmentId = seeded.environmentId;
-      const created = await actor.api.post<RunSubmitConfirmed>(LIVE_VIEW_PATHS.run(environmentId), {
-        trials: 1,
-        agent_version_id: seeded.agentVersionId,
-        environment_version_id: seeded.environmentVersionId,
-        suite_version_id: seeded.suiteVersionId,
-      });
+      const created = await submitEnvironmentRun(actor.api, seeded);
       runTestId = created.run_test_id;
       testExecutionId = created.test_execution_id;
 
-      const fakeGuest = triggerFakeGuestRun({
-        jobId: created.job_id,
-        script: FakeGuestScript.CHAT_CODE_AGENT_HAPPY,
-        speed: 4,
-        autoProvision: true,
-      });
       const monitor = attachSnapshotSampleMonitor(page, testExecutionId);
       try {
         await page.goto(runDetailPageUrl(environmentId, runTestId, testExecutionId));
+
+        await expect(page.getByText(/get_invoice|update_seats|send_receipt_email|issue_refund/).first()).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await captureUiReviewScreenshot(page, testInfo, 'code-agent-chat-inline-tools');
+
         const terminalSnapshot = await pollLiveSnapshot(
           actor.api,
           testExecutionId,
@@ -114,21 +107,42 @@ test(
         expect(terminalSnapshot.run.agent.type_stage).toBe(LiveStageType.CHAT);
         expect(terminalSnapshot.run.counts.failed).toBe(1);
 
-        await expect(page.getByText('get_invoice')).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
-        await captureUiReviewScreenshot(page, testInfo, 'code-agent-chat-inline-tools');
+        const firstTrial = terminalSnapshot.trials[0];
+        if (firstTrial) {
+          const evidence = await actor.api.get<LiveTrialEvidenceResponse>(
+            LIVE_VIEW_PATHS.liveTrial(testExecutionId, firstTrial.call_execution_id),
+          );
+          expect(evidence.turns.some((turn) => turn.tool_calls.some((call) => call.name === 'get_invoice'))).toBe(
+            true,
+          );
+        }
 
         const failedTrial = terminalSnapshot.trials.find(
           (trial) => trial.verdict === LiveTrialVerdict.FAILED,
         );
         expect(failedTrial).toBeDefined();
         if (failedTrial) {
-          await page.getByText(failedTrial.scenario_name).click({ timeout: UI_READY_TIMEOUT_MS });
-          await expect(page.getByText(LIVE_VIEW_COPY.failedHere)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+          const failedEvidence = await actor.api.get<LiveTrialEvidenceResponse>(
+            LIVE_VIEW_PATHS.liveTrial(testExecutionId, failedTrial.call_execution_id),
+          );
+          expect(
+            failedEvidence.turns.some((turn) =>
+              turn.tool_calls.some((call) => call.status === LiveToolCallStatus.ERROR),
+            ),
+          ).toBe(true);
+          await page.goto(
+            `${runDetailPageUrl(environmentId, runTestId, testExecutionId)}?rowId=${failedTrial.call_execution_id}`,
+          );
+          const errorToolButton = page.getByRole('button', { name: /issue_refund.*Error/i }).first();
+          await expect(errorToolButton).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+          await errorToolButton.click();
+          await expect(page.getByText('refund_window_expired').first()).toBeVisible({
+            timeout: UI_READY_TIMEOUT_MS,
+          });
           await captureUiReviewScreenshot(page, testInfo, 'code-agent-chat-failed-turn');
         }
       } finally {
         monitor.dispose();
-        fakeGuest.stopProcess();
       }
       return;
     }

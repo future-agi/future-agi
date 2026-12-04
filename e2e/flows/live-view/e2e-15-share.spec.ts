@@ -19,10 +19,8 @@ import {
   LiveViewExecutionMode,
   liveViewExecutionMode,
   openLoggedOutTab,
-  pollLiveSnapshot,
   runDetailPageUrl,
   seedLiveViewEnvironment,
-  triggerFakeGuestRun,
   UI_READY_TIMEOUT_MS,
   type RunShareResponse,
   type RunSubmitConfirmed,
@@ -81,75 +79,68 @@ test(
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.LEGACY_GUEST_NO_TURNS,
-        refunds: 1,
-        lookups: 2,
+        createRun: true,
+        preReplay: true,
       });
       environmentId = seeded.environmentId;
-      const created = await actor.api.post<RunSubmitConfirmed>(LIVE_VIEW_PATHS.run(environmentId), {
-        trials: 1,
-        agent_version_id: seeded.agentVersionId,
-        environment_version_id: seeded.environmentVersionId,
-        suite_version_id: seeded.suiteVersionId,
+      runTestId = seeded.runTestId as string;
+      testExecutionId = seeded.testExecutionId as string;
+
+      await page.goto(runDetailPageUrl(environmentId, runTestId, testExecutionId));
+
+      await page.getByRole('button', { name: LIVE_VIEW_COPY.share }).click({ timeout: UI_READY_TIMEOUT_MS });
+      const shareCreatedPromise = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === LIVE_VIEW_PATHS.share(testExecutionId) &&
+          response.request().method() === 'POST',
+        { timeout: UI_READY_TIMEOUT_MS },
+      );
+      await page.getByRole('button', { name: LIVE_VIEW_COPY.createShareLink }).click({
+        timeout: UI_READY_TIMEOUT_MS,
       });
-      runTestId = created.run_test_id;
-      testExecutionId = created.test_execution_id;
-
-      const fakeGuest = triggerFakeGuestRun({
-        jobId: created.job_id,
-        script: FakeGuestScript.LEGACY_GUEST_NO_TURNS,
-        speed: 4,
-        autoProvision: true,
+      const shareResponse = await shareCreatedPromise;
+      expect(shareResponse.status()).toBe(201);
+      const shareData = (await shareResponse.json()) as RunShareResponse;
+      await expect(page.getByRole('button', { name: LIVE_VIEW_COPY.revokeShareLink })).toBeVisible({
+        timeout: UI_READY_TIMEOUT_MS,
       });
-      try {
-        await pollLiveSnapshot(
-          actor.api,
-          testExecutionId,
-          (snapshot) => snapshot.run.status === LiveRunStatus.COMPLETED,
-        );
-        await page.goto(runDetailPageUrl(environmentId, runTestId, testExecutionId));
+      await captureUiReviewScreenshot(page, testInfo, 'share-dialog-created');
 
-        const shareCreatedPromise = page.waitForResponse(
-          (response) =>
-            new URL(response.url()).pathname === LIVE_VIEW_PATHS.share(testExecutionId) &&
-            response.request().method() === 'POST',
-          { timeout: UI_READY_TIMEOUT_MS },
-        );
-        await page.getByRole('button', { name: LIVE_VIEW_COPY.share }).click({ timeout: UI_READY_TIMEOUT_MS });
-        const shareResponse = await shareCreatedPromise;
-        expect(shareResponse.status()).toBe(201);
-        const shareData = (await shareResponse.json()) as RunShareResponse;
+      const loggedOutTab = await openLoggedOutTab(context);
+      let sawAuthHeaderOnPublicRead = false;
+      loggedOutTab.on('request', (outgoing) => {
+        if (new URL(outgoing.url()).pathname === LIVE_VIEW_PATHS.sharedRun(shareData.token)) {
+          if (outgoing.headers()['authorization']) sawAuthHeaderOnPublicRead = true;
+        }
+      });
+      const reportPromise = loggedOutTab.waitForResponse(
+        (response) => new URL(response.url()).pathname === LIVE_VIEW_PATHS.sharedRun(shareData.token),
+        { timeout: UI_READY_TIMEOUT_MS },
+      );
+      const sharePath = shareData.url.startsWith('http') ? new URL(shareData.url).pathname : shareData.url;
+      await loggedOutTab.goto(sharePath);
+      const reportResponse = await reportPromise;
+      expect(reportResponse.status()).toBe(200);
+      expect(sawAuthHeaderOnPublicRead).toBe(false);
+      const reportBody = (await reportResponse.json()) as SharedRunReportResponse;
+      assertLiveCountsInvariant(reportBody.counts, 'shared-report');
+      assertNoListenUrlLeaked(reportBody, 'shared-report');
 
-        const loggedOutTab = await openLoggedOutTab(context);
-        let sawAuthHeaderOnPublicRead = false;
-        loggedOutTab.on('request', (outgoing) => {
-          if (new URL(outgoing.url()).pathname === LIVE_VIEW_PATHS.sharedRun(shareData.token)) {
-            if (outgoing.headers()['authorization']) sawAuthHeaderOnPublicRead = true;
-          }
-        });
-        const reportPromise = loggedOutTab.waitForResponse(
-          (response) => new URL(response.url()).pathname === LIVE_VIEW_PATHS.sharedRun(shareData.token),
-          { timeout: UI_READY_TIMEOUT_MS },
-        );
-        await loggedOutTab.goto(shareData.url);
-        const reportResponse = await reportPromise;
-        expect(reportResponse.status()).toBe(200);
-        expect(sawAuthHeaderOnPublicRead).toBe(false);
-        const reportBody = (await reportResponse.json()) as SharedRunReportResponse;
-        assertLiveCountsInvariant(reportBody.counts, 'shared-report');
-        assertNoListenUrlLeaked(reportBody, 'shared-report');
+      await expect(loggedOutTab.getByRole('button', { name: LIVE_VIEW_COPY.stopButton })).toHaveCount(0);
+      await expect(loggedOutTab.getByRole('button', { name: LIVE_VIEW_COPY.runAgain })).toHaveCount(0);
+      await expect(loggedOutTab.getByRole('button', { name: LIVE_VIEW_COPY.listenLive })).toHaveCount(0);
+      await captureUiReviewScreenshot(loggedOutTab, testInfo, 'shared-run-logged-out');
 
-        await expect(loggedOutTab.getByRole('button', { name: LIVE_VIEW_COPY.stopButton })).toHaveCount(0);
-        await expect(loggedOutTab.getByRole('button', { name: LIVE_VIEW_COPY.runAgain })).toHaveCount(0);
-        await expect(loggedOutTab.getByRole('button', { name: LIVE_VIEW_COPY.listenLive })).toHaveCount(0);
-        await captureUiReviewScreenshot(loggedOutTab, testInfo, 'shared-run-logged-out');
+      await actor.api.delete(LIVE_VIEW_PATHS.share(testExecutionId));
 
-        await actor.api.delete(LIVE_VIEW_PATHS.share(testExecutionId));
-        const afterRevoke = await actor.api.request('get', LIVE_VIEW_PATHS.sharedRun(shareData.token));
-        expect(afterRevoke.status).toBe(404);
-        await loggedOutTab.close();
-      } finally {
-        fakeGuest.stopProcess();
-      }
+      const afterRevoke = await actor.api.request('get', LIVE_VIEW_PATHS.sharedRun(shareData.token));
+      expect(afterRevoke.status).toBe(404);
+      await loggedOutTab.reload({ waitUntil: 'domcontentloaded' });
+      await expect(loggedOutTab.getByText(LIVE_VIEW_COPY.sharedRunNotFound)).toBeVisible({
+        timeout: UI_READY_TIMEOUT_MS,
+      });
+      await captureUiReviewScreenshot(loggedOutTab, testInfo, 'shared-run-revoked-404');
+      await loggedOutTab.close();
       return;
     }
 

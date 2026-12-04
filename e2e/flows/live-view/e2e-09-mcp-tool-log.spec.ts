@@ -22,7 +22,7 @@ import {
   pollLiveSnapshot,
   runDetailPageUrl,
   seedLiveViewEnvironment,
-  triggerFakeGuestRun,
+  submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
   type LiveTrialEvidenceResponse,
   type RunSubmitConfirmed,
@@ -75,32 +75,32 @@ test(
     const failingCallId = randomUUID();
 
     if (mode === LiveViewExecutionMode.STACK) {
+      // Speed 0.03 stretches mcp_tool_log (~1.05s nominal) to ~35s so live ToolLog displays streaming rows and Errors only before completion.
       const seeded = seedLiveViewEnvironment({
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.MCP_TOOL_LOG,
-        refunds: 1,
-        lookups: 2,
+        speed: 0.03,
       });
       environmentId = seeded.environmentId;
-      const created = await actor.api.post<RunSubmitConfirmed>(LIVE_VIEW_PATHS.run(environmentId), {
-        trials: 1,
-        agent_version_id: seeded.agentVersionId,
-        environment_version_id: seeded.environmentVersionId,
-        suite_version_id: seeded.suiteVersionId,
-      });
+      const created = await submitEnvironmentRun(actor.api, seeded);
       runTestId = created.run_test_id;
       testExecutionId = created.test_execution_id;
 
-      const fakeGuest = triggerFakeGuestRun({
-        jobId: created.job_id,
-        script: FakeGuestScript.MCP_TOOL_LOG,
-        speed: 4,
-        autoProvision: true,
-      });
       const monitor = attachSnapshotSampleMonitor(page, testExecutionId);
       try {
         await page.goto(runDetailPageUrl(environmentId, runTestId, testExecutionId));
+
+        await expect(page.getByText('mcp.read_resource').first()).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await captureUiReviewScreenshot(page, testInfo, 'mcp-tool-log-live');
+
+        // Wait until the failing MCP trial emits its error tool call while the run is still live, then filter Errors only.
+        const errorsOnlyButton = page.getByRole('button', { name: LIVE_VIEW_COPY.errorsOnly });
+        await expect(errorsOnlyButton).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await errorsOnlyButton.click();
+        await expect(page.getByText('mcp.apply_credit').first()).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await captureUiReviewScreenshot(page, testInfo, 'mcp-tool-log-errors-only');
+
         const terminalSnapshot = await pollLiveSnapshot(
           actor.api,
           testExecutionId,
@@ -108,18 +108,9 @@ test(
         );
         expect(terminalSnapshot.run.agent.type_stage).toBe(LiveStageType.TOOL_LOG);
         expect(terminalSnapshot.run.agent.connector).toBe(LiveAgentConnector.MCP_CLIENT);
-
-        const failedTrial = terminalSnapshot.trials.find(
-          (trial) => trial.verdict === LiveTrialVerdict.FAILED,
-        );
-        if (failedTrial) {
-          await page.getByText(failedTrial.scenario_name).click({ timeout: UI_READY_TIMEOUT_MS });
-        }
-        await page.getByRole('button', { name: LIVE_VIEW_COPY.errorsOnly }).click({ timeout: UI_READY_TIMEOUT_MS });
-        await captureUiReviewScreenshot(page, testInfo, 'mcp-tool-log-errors-only');
+        expect(terminalSnapshot.run.counts.failed).toBe(1);
       } finally {
         monitor.dispose();
-        fakeGuest.stopProcess();
       }
       return;
     }

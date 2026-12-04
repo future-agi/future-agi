@@ -71,16 +71,28 @@ test(
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.VOICE_VAPI_HAPPY,
-        refunds: 1,
-        lookups: 1,
+        scenarioCount: 4,
+        speed: 2,
+        name: 'Run Group Billing Env A',
       });
       const secondEnv = seedLiveViewEnvironment({
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.CHAT_CODE_AGENT_HAPPY,
-        refunds: 1,
-        lookups: 1,
+        scenarioCount: 4,
+        speed: 2,
+        name: 'Run Group Billing Env B',
+        agentDefinitionId: firstEnv.agentDefinitionId,
       });
+
+      // Verify the Run in more environments picker opens and requires selecting at least one additional environment.
+      await page.goto(environmentPageUrl(firstEnv.environmentId));
+      await page.getByRole('button', { name: LIVE_VIEW_COPY.runSimulation }).click({ timeout: UI_READY_TIMEOUT_MS });
+      await page.getByRole('menuitem', { name: LIVE_VIEW_COPY.runInMoreEnvironments }).click({
+        timeout: UI_READY_TIMEOUT_MS,
+      });
+      await expect(page.getByText(LIVE_VIEW_COPY.pickAtLeastOne)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+      await captureUiReviewScreenshot(page, testInfo, 'run-group-picker-zero-selected');
 
       const createdGroup = await actor.api.request<RunGroupCreateResponse>('post', LIVE_VIEW_PATHS.runGroups, {
         headers: { 'Idempotency-Key': `e2e-group-${randomUUID()}` },
@@ -116,7 +128,12 @@ test(
           member.test_execution_id as string,
         );
         await page.goto(memberUrl);
-        await expect(page.getByText(/1 of 2|2 of 2/i)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(page.getByRole('region', { name: LIVE_VIEW_COPY.runGroupRegion })).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(page.getByText(LIVE_VIEW_COPY.runGroupBarTitle(2))).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
         await captureUiReviewScreenshot(page, testInfo, `run-group-member-${member.environment_id.slice(0, 8)}`);
       }
       return;

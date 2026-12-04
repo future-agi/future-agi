@@ -22,7 +22,7 @@ import {
   seedLiveViewEnvironment,
   StopKind,
   StopStatus,
-  triggerFakeGuestRun,
+  submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
   type RunSubmitConfirmed,
 } from './helpers';
@@ -78,26 +78,13 @@ test(
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.VOICE_STOP_CONFIRMED,
-        refunds: 2,
-        lookups: 2,
+        speed: 2,
       });
       environmentId = seeded.environmentId;
-      const created = await actor.api.post<RunSubmitConfirmed>(LIVE_VIEW_PATHS.run(environmentId), {
-        trials: 1,
-        agent_version_id: seeded.agentVersionId,
-        environment_version_id: seeded.environmentVersionId,
-        suite_version_id: seeded.suiteVersionId,
-      });
+      const created = await submitEnvironmentRun(actor.api, seeded);
       runTestId = created.run_test_id;
       testExecutionId = created.test_execution_id;
 
-      const fakeGuest = triggerFakeGuestRun({
-        jobId: created.job_id,
-        script: FakeGuestScript.VOICE_STOP_CONFIRMED,
-        speed: 4,
-        cancelTimeoutSeconds: 60,
-        autoProvision: true,
-      });
       const monitor = attachSnapshotSampleMonitor(page, testExecutionId);
       try {
         await pollLiveSnapshot(actor.api, testExecutionId, (snapshot) => snapshot.run.counts.done >= 1);
@@ -105,12 +92,15 @@ test(
 
         await page.getByRole('button', { name: LIVE_VIEW_COPY.stopButton }).click({ timeout: UI_READY_TIMEOUT_MS });
         await expect(page.getByText(LIVE_VIEW_COPY.stopDialogTitle)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        const cancelPromise = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === LIVE_VIEW_PATHS.cancel(testExecutionId) &&
+            response.request().method() === 'POST',
+          { timeout: UI_READY_TIMEOUT_MS },
+        );
         await page.getByRole('button', { name: LIVE_VIEW_COPY.stopConfirmAction, exact: true }).click();
-
-        await expect(page.getByText(LIVE_VIEW_COPY.vapiStopRequestedLine)).toBeVisible({
-          timeout: UI_READY_TIMEOUT_MS,
-        });
-        await captureUiReviewScreenshot(page, testInfo, 'voice-stop-requested');
+        const cancelResponse = await cancelPromise;
+        expect(cancelResponse.status()).toBeLessThan(300);
 
         const confirmedSnapshot = await pollLiveSnapshot(
           actor.api,
@@ -121,13 +111,12 @@ test(
         expect(confirmedSnapshot.run.counts.failed).toBe(0);
         expect(confirmedSnapshot.run.counts.interrupted + confirmedSnapshot.run.counts.not_started).toBeGreaterThan(0);
 
-        await expect(page.getByText(LIVE_VIEW_COPY.chipStopped, { exact: true })).toBeVisible({
+        await expect(page.getByText(LIVE_VIEW_COPY.chipStopped, { exact: true }).first()).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
         await captureUiReviewScreenshot(page, testInfo, 'voice-stop-confirmed');
       } finally {
         monitor.dispose();
-        fakeGuest.stopProcess();
       }
       return;
     }

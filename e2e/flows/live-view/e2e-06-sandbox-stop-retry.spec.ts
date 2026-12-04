@@ -22,7 +22,8 @@ import {
   seedLiveViewEnvironment,
   StopKind,
   StopStatus,
-  triggerFakeGuestRun,
+  submitEnvironmentRun,
+  updateFakeGuestJobScript,
   UI_READY_TIMEOUT_MS,
   type RunResumePlanResponse,
   type RunSubmitConfirmed,
@@ -79,26 +80,14 @@ test(
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.SANDBOX_STOP_CLEANUP_OK,
-        refunds: 2,
-        lookups: 2,
+        speed: 4,
+        externalActionTools: ['send_refund_email'],
       });
       environmentId = seeded.environmentId;
-      const created = await actor.api.post<RunSubmitConfirmed>(LIVE_VIEW_PATHS.run(environmentId), {
-        trials: 1,
-        agent_version_id: seeded.agentVersionId,
-        environment_version_id: seeded.environmentVersionId,
-        suite_version_id: seeded.suiteVersionId,
-      });
+      const created = await submitEnvironmentRun(actor.api, seeded);
       runTestId = created.run_test_id;
       testExecutionId = created.test_execution_id;
 
-      const fakeGuest = triggerFakeGuestRun({
-        jobId: created.job_id,
-        script: FakeGuestScript.SANDBOX_STOP_CLEANUP_OK,
-        speed: 4,
-        cancelTimeoutSeconds: 60,
-        autoProvision: true,
-      });
       const monitor = attachSnapshotSampleMonitor(page, testExecutionId);
       try {
         await pollLiveSnapshot(actor.api, testExecutionId, (snapshot) => snapshot.run.counts.done >= 1);
@@ -126,10 +115,13 @@ test(
           stoppedSnapshot.run.counts.interrupted + stoppedSnapshot.run.counts.not_started,
         );
 
-        await expect(page.getByText(LIVE_VIEW_COPY.sandboxStoppedLine)).toBeVisible({
+        await expect(page.getByText(LIVE_VIEW_COPY.sandboxStoppedLine).first()).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
         await captureUiReviewScreenshot(page, testInfo, 'sandbox-stop-confirmed');
+
+        // Point the resumed attempt at a completing script so Retry finishes cleanly instead of re-entering await_cancel.
+        updateFakeGuestJobScript(created.job_id, FakeGuestScript.CHAT_CODE_AGENT_HAPPY, 8);
 
         await page.getByRole('button', { name: LIVE_VIEW_COPY.runAgain }).click({ timeout: UI_READY_TIMEOUT_MS });
         await page
@@ -157,7 +149,6 @@ test(
         await expect(page).toHaveURL(new RegExp(executionUrl), { timeout: UI_READY_TIMEOUT_MS });
       } finally {
         monitor.dispose();
-        fakeGuest.stopProcess();
       }
       return;
     }
