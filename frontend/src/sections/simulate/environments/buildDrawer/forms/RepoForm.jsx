@@ -11,6 +11,8 @@ import { DEFAULT_BRANCH, REPO_VISIBILITY } from "../../repoProviders";
 import DrawerEnvValues from "./DrawerEnvValues";
 import useDrawerForm from "./useDrawerForm";
 import { ChipToggle, Field, FormCard, Label, ToggleRow } from "./formBits";
+import RunWithAlk from "./shared/RunWithAlk";
+import { alkRepoPath } from "./shared/runWithAlk.constants";
 
 const initial = {
   repo: "",
@@ -168,6 +170,7 @@ export default function RepoForm({ onBusyChange }) {
         checked={observabilityEnabled}
         onChange={set("observabilityEnabled")}
       />
+      <RunWithAlk path={alkRepoPath(parsed?.repository)} />
     </FormCard>
   );
 }

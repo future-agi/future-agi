@@ -36,6 +36,8 @@ import { parseGitHubInput } from "src/pages/dashboard/harness/requestMapper";
 import { GITHUB_INSTALL_OUTCOMES } from "src/sections/settings/integrations/constants";
 import Field from "src/sections/simulate/environments/components/Field";
 import RuntimePreflight from "src/sections/simulate/environments/panels/RuntimePreflight";
+import RunWithAlk from "src/sections/simulate/environments/buildDrawer/forms/shared/RunWithAlk";
+import { alkRepoPath } from "src/sections/simulate/environments/buildDrawer/forms/shared/runWithAlk.constants";
 import { CONNECT_AGENT_PATH, CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { GITHUB_SOURCE } from "./connectSources";
 import { AgentDetails, FoundAgents, ManualAgent } from "./ConnectAgentSteps";
@@ -343,6 +345,7 @@ export default function GitHubConnectFlow({
   returnTo = `${CONNECT_AGENT_PATH}?source=${GITHUB_SOURCE}`,
   prefillProjectId: prefillProjectIdProp = null,
   prefillProjectName: prefillProjectNameProp = null,
+  showLocalAlk = false,
 }) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -678,6 +681,7 @@ export default function GitHubConnectFlow({
             onPick={() => setMode("app")}
           />
         )}
+        {showLocalAlk && <RunWithAlk path={alkRepoPath(source?.repository)} />}
       </>
     );
     hint = source
@@ -889,4 +893,5 @@ GitHubConnectFlow.propTypes = {
   returnTo: PropTypes.string,
   prefillProjectId: PropTypes.string,
   prefillProjectName: PropTypes.string,
+  showLocalAlk: PropTypes.bool,
 };
