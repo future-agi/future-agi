@@ -71,6 +71,7 @@ from simulate.services.agent_epoch_constraints import (
 )
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_engine import dispatch_run
+from simulate.services.agent_fix_notify import notify_issue_job_ended
 from simulate.services.agent_fix_runs import (
     all_in_test_split,
     launch_fix_run,
@@ -716,6 +717,7 @@ def advance_issue_job(job_id: str) -> bool:
                 cost_margin_pct=launch.cost_margin_pct,
                 cost_limit_usd=launch.cost_limit_usd,
                 diagnosis_override=launch.diagnosis_override,
+                notify_user_ids=launch.notify_user_ids,
             )
         except Exception as exc:
             # A plan limit is a refusal like any other, not an outage to retry.
@@ -745,6 +747,8 @@ def _baseline_failed(job: AgentFixIssueJob) -> IssueJobEnding:
 def _set_ending(job: AgentFixIssueJob, ending: IssueJobEnding) -> None:
     job.ending = ending.model_dump()
     job.save(update_fields=["ending", "updated_at"])
+    job_id = job.id
+    transaction.on_commit(lambda: notify_issue_job_ended(job_id))
     logger.info("agent_fix_issue_job_ended", job=str(job.id), code=ending.code)
 
 
