@@ -836,6 +836,12 @@ class TestParsedResourceAttributes:
 
         return KeyValue(key=key, value=AnyValue(string_value=value))
 
+    @staticmethod
+    def _int_kv(key, value):
+        from opentelemetry.proto.common.v1.common_pb2 import AnyValue, KeyValue
+
+        return KeyValue(key=key, value=AnyValue(int_value=value))
+
     def _parsed(self, events=()):
         """A protobuf OTLP export, read the way the ingestion task reads one."""
         from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
@@ -957,6 +963,48 @@ class TestParsedResourceAttributes:
             "exception.message": "Escalations go to <EMAIL_ADDRESS>",
         }
         assert "jane.doe@example.com" not in json.dumps(stored, default=str)
+
+    def test_integer_span_event_attributes_are_scrubbed_as_integers(self):
+        from types import SimpleNamespace
+
+        from opentelemetry.proto.trace.v1.trace_pb2 import Span
+
+        from tracer.utils import otel
+        from tracer.utils.adapters import normalize_span_attributes
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        # A 10-digit id the phone recogniser accepts as text, and an epoch in
+        # milliseconds; protobuf gives both to the parser as decimal strings.
+        event = Span.Event(
+            time_unix_nano=1792024600500000000,
+            name="user.lookup",
+            attributes=[
+                self._int_kv("user.id", 9876543210),
+                self._int_kv("lookup.at_ms", 1792024600500),
+                self._kv("user.email", "jane.doe@example.com"),
+            ],
+        )
+        spans = self._parsed([event])
+        parsed = spans[0]["events"][0]["attributes"]
+        assert type(parsed["user.id"]) is int
+        assert type(parsed["lookup.at_ms"]) is int
+
+        normalize_span_attributes(spans)
+        scrub_pii_in_span_batch(spans, {"proj": True})
+
+        expected = {
+            "user.id": 9876543210,
+            "lookup.at_ms": 1792024600500,
+            "user.email": "<EMAIL_ADDRESS>",
+        }
+        assert spans[0]["events"][0]["attributes"] == expected
+        project = SimpleNamespace(id="project", trace_type="observe")
+        projects = {("proj", "org", "observe"): project}
+        with mock.patch.object(otel, "calculate_cost_from_tokens", return_value=0):
+            converted = otel._convert_single_span(spans[0], projects, {}, "org")
+        stored = converted["observation_span"]["span_events"]
+        assert stored[0]["attributes"] == expected
+        assert type(stored[0]["attributes"]["user.id"]) is int
 
 
 # ---------------------------------------------------------------------------
