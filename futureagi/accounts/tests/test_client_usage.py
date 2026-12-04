@@ -35,6 +35,15 @@ from accounts.tests._api_key_tenant import (
     user_key_tenant,
 )
 from tfc.constants.levels import Level
+from tfc.middleware.workspace_context import clear_workspace_context
+
+
+@pytest.fixture(autouse=True)
+def _clear_workspace_context():
+    clear_workspace_context()
+    yield
+    clear_workspace_context()
+
 
 _SAMPLE_MIGRATION = (
     MigrationRow(
@@ -708,6 +717,10 @@ def test_clients_view_isolates_workspaces():
     )
     assert resp_a.status_code == 200
     assert [c["id"] for c in resp_a.json()["clients"]] == ["python-sdk"]
+
+    # tfc.settings.test omits WorkspaceContextMiddleware, so clear thread-local
+    # context between separate tenant requests (matching test_api_key_user.py).
+    clear_workspace_context()
 
     resp_b = client.get(
         "/accounts/clients/",

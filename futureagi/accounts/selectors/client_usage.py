@@ -7,13 +7,12 @@ from typing import Any
 
 from django.utils import timezone
 
+from accounts import client_registry
 from accounts.client_registry import (
     UNIDENTIFIED_CLIENT_ID,
     UNIDENTIFIED_CLIENT_NAME,
     ClientSpec,
     format_import_notice,
-    registry,
-    registry_by_id,
     status,
 )
 from accounts.models.client_usage import ClientUsage
@@ -76,8 +75,8 @@ def client_libraries_for(
     """Return clients seen in the last 30 days, active notice, and full registry."""
     reference_now = now if now is not None else timezone.now()
     effective_today = today if today is not None else reference_now.date()
-    specs = registry()
-    specs_by_id = registry_by_id(specs)
+    specs = client_registry.registry()
+    specs_by_id = client_registry.registry_by_id(specs)
 
     registry_items = _registry_payload(specs, effective_today)
     if workspace is None:
