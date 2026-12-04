@@ -98,7 +98,7 @@ class ToolResult:
     data: Optional[dict] = None
     is_error: bool = False
     error_code: Optional[str] = None
-    one_time_display: Optional[str] = field(default=None, repr=False)
+    one_time_display: str | None = field(default=None, repr=False)
 
     @classmethod
     def error(

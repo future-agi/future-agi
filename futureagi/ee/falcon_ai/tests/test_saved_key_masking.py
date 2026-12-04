@@ -40,8 +40,7 @@ def _old_key_message(conversation, api_value, secret_value):
         conversation=conversation,
         role="assistant",
         content=(
-            f"Your key is ready. API key `{api_value}`, "
-            f"secret key `{secret_value}`."
+            f"Your key is ready. API key `{api_value}`, secret key `{secret_value}`."
         ),
         tool_calls=[
             {
