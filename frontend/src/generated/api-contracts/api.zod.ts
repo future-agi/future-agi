@@ -65517,10 +65517,7 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
 });
 
 /**
- * The name is the only editable field: everything else on an environment
-records how it was built, and editing that would make the provenance the
-contract tab shows a claim rather than a record.
- * @summary Rename an environment.
+ * Rename an environment or patch a single inline blocker setting (start_command / session_id).
  */
 export const SimulateApiHarnessEnvironmentsPartialUpdateParams = zod.object({
   id: zod.string(),
@@ -65528,11 +65525,33 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateParams = zod.object({
 
 export const simulateApiHarnessEnvironmentsPartialUpdateBodyNameMax = 255;
 
+export const simulateApiHarnessEnvironmentsPartialUpdateBodyStartCommandMax = 1000;
+
+export const simulateApiHarnessEnvironmentsPartialUpdateBodySessionIdMax = 255;
+
 export const SimulateApiHarnessEnvironmentsPartialUpdateBody = zod.object({
   name: zod
     .string()
     .min(1)
-    .max(simulateApiHarnessEnvironmentsPartialUpdateBodyNameMax),
+    .max(simulateApiHarnessEnvironmentsPartialUpdateBodyNameMax)
+    .optional()
+    .describe("Updated display name for the environment."),
+  start_command: zod
+    .string()
+    .min(1)
+    .max(simulateApiHarnessEnvironmentsPartialUpdateBodyStartCommandMax)
+    .optional()
+    .describe(
+      "Command that starts the agent server (fixes runtime_native_command_missing).",
+    ),
+  session_id: zod
+    .string()
+    .min(1)
+    .max(simulateApiHarnessEnvironmentsPartialUpdateBodySessionIdMax)
+    .optional()
+    .describe(
+      "Session ID field name used to keep conversation context across turns.",
+    ),
 });
 
 export const simulateApiHarnessEnvironmentsPartialUpdateResponseEvaluationsSelectedItemPassThresholdMin = 0;
