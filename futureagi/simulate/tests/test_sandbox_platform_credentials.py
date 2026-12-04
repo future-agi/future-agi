@@ -18,9 +18,11 @@ The in-attempt chat, the agent reading and the reviewed scenario writer already
 copied only named AgentCC and ALK values from the shared material; their sweeps are
 regression guards for that.
 
-Validation launches are driven in their reading-only variant (``certify_only`` with
-``agent_reading="only"``), which takes the same branch as proving-only. A validation
-that certifies an assembled pair is not driven here.
+Platform telephony goes only to a launch whose steps may place a call. Validation
+launches are driven in their reading-only variant (``certify_only`` with
+``agent_reading="only"``), which places none; nor does a reviewed build, whose steps
+stop before the entrypoint. A validation that certifies or proves, and an adaptation,
+are not driven here: a unit test of the decision covers them.
 
 The Daytona command-string check covers execution and both chat paths. Authoring, the
 agent reading and the scenario writer hand their environment over as ``env=``, not
@@ -56,7 +58,9 @@ from simulate.services.hosted_harness import (
 from simulate.services.hosted_harness_gateway import (
     _SIMULATOR_SECRETS_PATH,
     HostedHarnessGateway,
+    _launch_may_place_calls,
     _platform_simulator_material,
+    _runs_hosted_entrypoint,
 )
 from simulate.services.hosted_sandbox.daytona import DaytonaSandbox
 from simulate.services.phone_telephony import sandbox_phone_telephony
@@ -609,12 +613,50 @@ def test_a_launch_sends_only_the_credentials_its_job_needs(
 ):
     handed = _launch(organization, settings, monkeypatch, kind, mode=mode)
 
-    expected = _expected(kind)
+    # A reading-only validation and a reviewed build place no call, so they get no
+    # platform telephony whatever the job's caller would use.
+    expected = _expected(kind) if mode == "normal" else set()
     _assert_absent(handed, NEVER_HOSTED)
     _assert_absent(handed, set(TELEPHONY) - expected)
-    # A job whose simulated caller uses platform telephony still gets it.
+    # A run whose simulated caller uses platform telephony still gets it.
     _assert_simulator_file_holds(handed, expected)
     _assert_harness_key_interim(handed)
+
+
+_STAGED = object()
+
+
+@pytest.mark.parametrize(
+    "own_command, release, validation, reviewed, reads_only, sends",
+    [
+        pytest.param(None, None, False, False, False, True, id="build"),
+        pytest.param(None, _STAGED, False, False, False, True, id="release"),
+        pytest.param(None, None, False, True, False, False, id="reviewed-build"),
+        # An adaptation, a design and a copy run only their own command.
+        pytest.param(_STAGED, None, False, False, False, False, id="adaptation"),
+        # Whether a certify or prove step places a call is not known here.
+        pytest.param(None, None, True, False, False, True, id="certify-or-prove"),
+        pytest.param(None, None, True, False, True, False, id="reading-only"),
+    ],
+)
+def test_a_launch_sends_telephony_only_when_its_steps_may_place_a_call(
+    own_command, release, validation, reviewed, reads_only, sends
+):
+    runs_entrypoint = _runs_hosted_entrypoint(
+        own_command=own_command,
+        release=release,
+        validation=validation,
+        reviewed=reviewed,
+    )
+
+    may_call = _launch_may_place_calls(
+        runs_entrypoint=runs_entrypoint,
+        own_command=own_command,
+        validation=validation,
+        reads_only=reads_only,
+    )
+
+    assert may_call is sends
 
 
 @pytest.mark.django_db

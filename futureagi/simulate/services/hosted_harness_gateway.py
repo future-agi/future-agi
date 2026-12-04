@@ -745,7 +745,8 @@ def _platform_simulator_material() -> dict[str, str]:
     for Deepgram and Cartesia only, which is why no other speech provider is accepted.
 
     The map holds what every hosted sandbox may receive. Platform telephony is per
-    job: a launch adds :func:`sandbox_phone_telephony` for the job it runs only.
+    job: a launch adds :func:`sandbox_phone_telephony` for the job it runs only, and
+    only when its steps may place a call.
     """
     settings = simulator_settings()
     model = settings["SIMULATOR_LLM_MODEL"]
@@ -2317,6 +2318,27 @@ def _add_livekit_host(domains: set[str], host: str | None) -> None:
         domains.update({"coturn.turn-eu.futureagi.com", "turn-eu.futureagi.com"})
 
 
+def _runs_hosted_entrypoint(
+    *, own_command: Any, release: Any, validation: bool, reviewed: Any
+) -> bool:
+    """Whether a launch's steps end with the hosted entrypoint: a release run's do, and
+    a build's that is neither a validation nor a reviewed build. An adaptation, a design
+    and a copy (``own_command``) run only their own command."""
+    if own_command is not None:
+        return False
+    return release is not None or (not validation and not reviewed)
+
+
+def _launch_may_place_calls(
+    *, runs_entrypoint: bool, own_command: Any, validation: bool, reads_only: bool
+) -> bool:
+    """Whether a launch's steps may place a call, so its sandbox may need platform
+    telephony. The hosted entrypoint places a run's calls, and a validation that
+    certifies or proves may place some. A validation that only reads its agent, an
+    adaptation, a design, a copy and a reviewed build place none."""
+    return runs_entrypoint or (own_command is None and validation and not reads_only)
+
+
 def _effective_connector(
     payload: Mapping[str, Any], secrets_map: Mapping[str, Any]
 ) -> str:
@@ -3310,9 +3332,27 @@ class HostedHarnessGateway:
         secrets_map = PlatformSecretResolver().resolve(job)
         from simulate.services.phone_telephony import sandbox_phone_telephony
 
-        # Platform telephony only for a job whose simulated caller uses it. Added before
-        # the egress list and the job document are derived from these values.
-        simulator_env.update(sandbox_phone_telephony(payload))
+        # What the step list below runs, decided once here so that the telephony sent
+        # and the steps that may use it cannot disagree.
+        proves_only = validation and proving_only(job)
+        reads_only = only_reading and not certify and not proves_only
+        own_command = adaptation or design or customization
+        runs_entrypoint = _runs_hosted_entrypoint(
+            own_command=own_command,
+            release=release,
+            validation=validation,
+            reviewed=reviewed,
+        )
+        if _launch_may_place_calls(
+            runs_entrypoint=runs_entrypoint,
+            own_command=own_command,
+            validation=validation,
+            reads_only=reads_only,
+        ):
+            # Platform telephony only for a job whose simulated caller uses it, and only
+            # when its steps may place a call. Added before the egress list and the job
+            # document are derived from these values.
+            simulator_env.update(sandbox_phone_telephony(payload))
         authoring_target_secrets, _authoring_connector = (
             _provider_import_authoring_material(job, payload)
             if authoring_archive is None
@@ -3747,7 +3787,7 @@ class HostedHarnessGateway:
                         deadline_at=deadline_at,
                     )
                 )
-            elif validation and proving_only(job):
+            elif proves_only:
                 if reads_agent(job):
                     bundle_steps.append(reading)
                 bundle_steps.append(
@@ -3761,7 +3801,7 @@ class HostedHarnessGateway:
                         harness=True,
                     )
                 )
-            elif only_reading:
+            elif reads_only:
                 bundle_steps.append(reading)
             else:
                 source_check = (
@@ -3789,7 +3829,7 @@ class HostedHarnessGateway:
                 steps = [SandboxCommandStep(customization.command)]
             elif release is not None:
                 # A release run composes its bundle from the staged releases, then runs it.
-                steps = [SandboxCommandStep(release.bundle_command), entrypoint]
+                steps = [SandboxCommandStep(release.bundle_command)]
             elif validation:
                 # A validation certifies the pair and runs nothing.
                 steps = bundle_steps
@@ -3817,8 +3857,10 @@ class HostedHarnessGateway:
                 if extend_command:
                     steps.append(SandboxCommandStep(extend_command))
                 steps.extend(bundle_steps)
-                if not reviewed:
-                    steps.append(entrypoint)
+            # Decided with the telephony above: a release run and a build that is not
+            # reviewed end with the entrypoint.
+            if runs_entrypoint:
+                steps.append(entrypoint)
             command = sandbox.process.execute_session_command(
                 _ENTRYPOINT_SESSION,
                 SandboxCommandRequest(
