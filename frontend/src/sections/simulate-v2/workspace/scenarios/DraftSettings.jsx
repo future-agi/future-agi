@@ -27,6 +27,7 @@ import {
   splitTags,
 } from "../../_mock/importCopy";
 import { PanelFooter } from "./ImportPanelBits";
+import { SHOW_TAGS } from "./scenarioOrgFlags";
 
 const SHOWN_IDS = 6;
 const MONO = "ui-monospace, Menlo, monospace";
@@ -73,7 +74,7 @@ export default function DraftSettings({
       goal: asksKind ? goal : null,
       startingData,
       suite: suite.trim(),
-      tags: tagList,
+      tags: SHOW_TAGS ? tagList : [],
     });
 
   return (
@@ -125,16 +126,19 @@ export default function DraftSettings({
                 />
               )}
             />
-            <TextField
-              size="small"
-              label={SETTINGS_COPY.tags}
-              placeholder={SETTINGS_COPY.tagsPlaceholder}
-              helperText={SETTINGS_COPY.tagsHelp}
-              error={tagsInvalid}
-              value={tags}
-              onChange={(e) => setTags(e.target.value)}
-              sx={{ flex: 1 }}
-            />
+            {/* Optional, next to Suite: tags describe and filter; the suite
+                is where the drafts go. Applied when the drafts are added. */}
+            {SHOW_TAGS && (
+              <TextField
+                size="small"
+                label={SETTINGS_COPY.tags}
+                placeholder={SETTINGS_COPY.tagsPlaceholder}
+                error={tagsInvalid}
+                value={tags}
+                onChange={(e) => setTags(e.target.value)}
+                sx={{ flex: 1 }}
+              />
+            )}
           </Stack>
         </Box>
         {isDataset ? (

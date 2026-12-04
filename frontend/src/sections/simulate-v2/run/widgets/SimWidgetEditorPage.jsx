@@ -51,6 +51,7 @@ import {
   defaultRightYAxis,
 } from "src/sections/dashboards/widgetEditorParts";
 import { useSimStore, useEnvState } from "../../store";
+import { membersOf } from "../../_mock/improvementPolicy";
 import { getEnvironment } from "../../_mock/environments";
 import { useRunLayout } from "../layout/useRunLayout";
 import { PANELS } from "../layout/panelRegistry";
@@ -60,6 +61,7 @@ import { builtinQuery } from "./builtinQueries";
 import {
   RUN_RANGE_PRESETS,
   SIM_ATTRIBUTES,
+  forAgent,
   SIM_ATTRIBUTE_CATEGORIES,
   SIM_FILTER_OPERATORS,
   SIM_METRIC_CATEGORIES,
@@ -173,7 +175,21 @@ export default function SimWidgetEditorPage() {
   const layout = useRunLayout({ surface: env?.surface || "generic" });
 
   const runs = useMemo(() => simRunsWithTasks(env, envState), [env, envState]);
-  const catalog = useMemo(() => simMetricCatalog(runs), [runs]);
+  const agentKind = useMemo(
+    () => ({
+      voice: env?.surface === "voice",
+      multi: membersOf(envState?.agent).length > 1,
+    }),
+    [env, envState],
+  );
+  const catalog = useMemo(
+    () => forAgent(simMetricCatalog(runs), agentKind),
+    [runs, agentKind],
+  );
+  const attributes = useMemo(
+    () => forAgent(SIM_ATTRIBUTES, agentKind),
+    [agentKind],
+  );
   const currentRun = runs.find((r) => r.id === runId) || runs[runs.length - 1];
   const analyticsUrl = `${paths.dashboard.simulate.simulationRun(envId, runId)}?tab=analytics`;
 
@@ -396,12 +412,12 @@ export default function SimWidgetEditorPage() {
     const hasToolMetric = query.metrics.some(
       (m) => catalog.find((c) => c.id === m.id)?.grain === "tool",
     );
-    return SIM_ATTRIBUTES.map((a) => ({
+    return attributes.map((a) => ({
       ...a,
       type: "custom_attribute",
       disabled: a.grain === "tool" && !hasToolMetric,
     }));
-  }, [picker.mode, catalog, query.metrics]);
+  }, [picker.mode, catalog, attributes, query.metrics]);
 
   const handlePickerSelect = (opt) => {
     const { mode, index, metricIndex } = picker;
@@ -906,7 +922,7 @@ export default function SimWidgetEditorPage() {
                   </MenuItem>
                 ))}
                 <Divider />
-                {SIM_ATTRIBUTES.map((a) => (
+                {attributes.map((a) => (
                   <MenuItem key={a.id} value={attributeAxisValue(a.id)}>
                     By {a.name.toLowerCase()}
                   </MenuItem>

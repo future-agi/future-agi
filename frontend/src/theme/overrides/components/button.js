@@ -1,6 +1,9 @@
 import { alpha } from "@mui/material/styles";
 import { buttonClasses } from "@mui/material/Button";
 
+// Filled buttons are always the brand purple, in light and dark.
+const FILL = { bg: "#7857FC", hover: "#5A41BD", fg: "#FFFFFF" };
+
 // ----------------------------------------------------------------------
 
 const COLORS = ["primary", "secondary", "info", "success", "warning", "error"];
@@ -33,17 +36,13 @@ export function button(theme) {
       minWidth: 0,
       ...(inheritColor && {
         // CONTAINED
+        // Filled buttons are always purple — a button with no colour set
+        // must never fall back to a dark (or, in dark mode, white) fill.
         ...(containedVariant && {
-          color: lightMode
-            ? theme.palette.common.white
-            : theme.palette.grey[800],
-          backgroundColor: lightMode
-            ? theme.palette.grey[800]
-            : theme.palette.common.white,
+          color: FILL.fg,
+          backgroundColor: FILL.bg,
           "&:hover": {
-            backgroundColor: lightMode
-              ? theme.palette.grey[700]
-              : theme.palette.grey[400],
+            backgroundColor: FILL.hover,
           },
         }),
         // OUTLINED: the DS secondary button, same as every other outlined
@@ -131,9 +130,14 @@ export function button(theme) {
         // CONTAINED
         ...(containedVariant && {
           boxShadow: "none",
+          ...(color === "primary" && {
+            color: FILL.fg,
+            backgroundColor: FILL.bg,
+          }),
           "&:hover": {
             boxShadow: "none",
-            backgroundColor: theme.palette[color].dark,
+            backgroundColor:
+              color === "primary" ? FILL.hover : theme.palette[color].dark,
           },
         }),
         // OUTLINED: neutral secondary button
@@ -240,7 +244,13 @@ export function button(theme) {
         },
       };
 
-    return [defaultStyle, ...colorStyle, disabledState, size, outlinedNeutral || {}];
+    return [
+      defaultStyle,
+      ...colorStyle,
+      disabledState,
+      size,
+      outlinedNeutral || {},
+    ];
   };
 
   return {

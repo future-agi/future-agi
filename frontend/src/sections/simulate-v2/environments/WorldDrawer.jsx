@@ -17,13 +17,105 @@ import WorldPreview from "./WorldPreview";
 import WorldRlAccess from "./WorldRlAccess";
 import WorldParity from "./WorldParity";
 import { QuietTag } from "./LandingBits";
+import OpenEnvActions from "./OpenEnvActions";
 import {
-  HOST_SUPPORT,
-  READINESS,
   adoptBlockOf,
   catalogueById,
+  lockedOf,
   subsetLineOf,
+  supportTagOf,
 } from "../_mock/catalogue";
+
+/* Releases of a locked or open environment: pin, date, state, comparability. */
+function VersionsBlock({ entry, onImport }) {
+  const rel = entry?.release;
+  if (!rel || !(entry.benchmark || entry.host)) return null;
+  const b = entry.benchmark;
+  const newer = b?.newer;
+  const rows = [
+    ...(newer
+      ? [
+          {
+            v: newer.pin,
+            date: "Upstream",
+            state: "New · not comparable",
+            why: newer.why,
+            action: true,
+          },
+        ]
+      : []),
+    {
+      v: b ? `${rel.version} · ${b.pin}` : rel.version,
+      date: rel.updated || "2026-11",
+      state: `${lockedOf(entry) ? "Locked" : "Unlocked"} · current`,
+    },
+  ];
+  return (
+    <Box
+      sx={{
+        px: 2.5,
+        py: 1,
+        borderBottom: "1px solid",
+        borderColor: "divider",
+        flexShrink: 0,
+      }}
+    >
+      <Typography sx={{ typography: "s3", fontWeight: 600, mb: 0.25 }}>
+        Versions
+      </Typography>
+      {rows.map((r) => (
+        <Stack
+          key={r.v}
+          direction="row"
+          alignItems="center"
+          spacing={1.5}
+          sx={{ typography: "s3", minHeight: 26 }}
+        >
+          <Box sx={{ width: 190, flexShrink: 0, color: "text.primary" }}>
+            {r.v}
+          </Box>
+          <Box sx={{ width: 76, flexShrink: 0, color: "text.tertiary" }}>
+            {r.date}
+          </Box>
+          <Tooltip arrow title={r.why || ""}>
+            <Box
+              sx={{
+                color: "text.secondary",
+                flex: 1,
+                minWidth: 0,
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+              }}
+            >
+              {r.state}
+            </Box>
+          </Tooltip>
+          {r.action && onImport && (
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={onImport}
+              sx={{
+                flexShrink: 0,
+                height: 22,
+                color: "text.primary",
+                borderColor: "divider",
+                whiteSpace: "nowrap",
+              }}
+            >
+              Import
+            </Button>
+          )}
+        </Stack>
+      ))}
+    </Box>
+  );
+}
+VersionsBlock.propTypes = {
+  entry: PropTypes.object,
+  onImport: PropTypes.func,
+};
 
 /*
   A prebuilt world, opened from its card (catalogue.md): what it is first —
@@ -35,6 +127,8 @@ export default function WorldDrawer({
   world,
   onClose,
   onOpenWorld,
+  /* Take a newer upstream version of a benchmark: opens the import. */
+  onImportBenchmark,
   /* Opened from a card's action: "start" (Use with my agent) or "customize". */
   initialTab = "world",
 }) {
@@ -76,13 +170,22 @@ export default function WorldDrawer({
                   {world.name}
                 </Typography>
                 <QuietTag>{world.typeLabel}</QuietTag>
-                {entry?.host ? (
-                  <QuietTag>{HOST_SUPPORT[entry.host.support]}</QuietTag>
-                ) : (
-                  entry &&
-                  entry.release.status !== "ready" && (
-                    <QuietTag>{READINESS[entry.release.status].label}</QuietTag>
-                  )
+                {supportTagOf(entry) && (
+                  <QuietTag>{supportTagOf(entry)}</QuietTag>
+                )}
+                {lockedOf(entry) && (
+                  <Tooltip
+                    arrow
+                    title="Tasks, splits and grader can't change · copy to edit"
+                  >
+                    <span>
+                      <QuietTag>Locked</QuietTag>
+                    </span>
+                  </Tooltip>
+                )}
+                {subsetLineOf(entry) && <QuietTag>Subset</QuietTag>}
+                {entry?.release?.testOnly && (
+                  <QuietTag>Test only · no training</QuietTag>
                 )}
               </Stack>
               <Typography
@@ -91,12 +194,13 @@ export default function WorldDrawer({
               >
                 {entry?.benchmark
                   ? [
-                      `${entry.benchmark.name} @ ${entry.benchmark.pin}`,
-                      subsetLineOf(entry) || "All tasks",
-                      `release ${entry.release.version}`,
+                      `@ ${entry.benchmark.pin}`,
+                      entry.benchmark.subset
+                        ? `${entry.benchmark.subset.tasks} of ${entry.benchmark.subset.of} tasks`
+                        : "All tasks",
                     ].join(" · ")
                   : entry?.host
-                    ? `${entry.host.name} · ${entry.task} · release ${entry.release.version}`
+                    ? `${entry.host.name} · ${entry.task}`
                     : entry
                       ? `${entry.task} · release ${entry.release.version}`
                       : "Use it with one of your agents."}
@@ -114,8 +218,7 @@ export default function WorldDrawer({
 
           {/* Why it can't be started, or what a retired release means. */}
           {(blocked ||
-            entry?.release?.status === "retired" ||
-            entry?.benchmark) && (
+            entry?.release?.status === "retired") && (
             <Stack
               direction="row"
               spacing={1}
@@ -137,10 +240,7 @@ export default function WorldDrawer({
               <Typography
                 sx={{ typography: "s2", color: "text.secondary", flex: 1 }}
               >
-                {blocked ||
-                  (entry.benchmark
-                    ? "A locked release: its tasks, splits and grader can't change, so scores stay comparable with the benchmark's. Copy it to edit; the copy isn't comparable."
-                    : entry.release.note)}
+                {blocked || entry.release.note}
                 {replacement && onOpenWorld && (
                   <>
                     {" "}
@@ -181,6 +281,13 @@ export default function WorldDrawer({
               )}
             </Stack>
           )}
+
+          <VersionsBlock
+            entry={entry}
+            onImport={
+              onImportBenchmark ? () => onImportBenchmark(entry) : undefined
+            }
+          />
 
           <CustomTabs
             value={tab}
@@ -241,34 +348,38 @@ export default function WorldDrawer({
                 flexShrink: 0,
               }}
             >
-              {(() => {
-                /* Listed only: it runs where it lives, never here — so the
-                   way in is off, with where to go instead. */
-                const listedOnly = entry?.host?.support === "listed";
-                const why = listedOnly
-                  ? `Listed only — it runs on ${entry.host.name}, not here.`
-                  : entry?.release?.status === "access"
-                    ? "Request access first."
-                    : "";
-                return (
-                  <Tooltip arrow title={why}>
-                    <span>
-                      <Button
-                        size="small"
-                        variant="contained"
-                        color="primary"
-                        disabled={!!why}
-                        onClick={() => setTab("start")}
-                        endIcon={
-                          <Iconify icon="solar:arrow-right-linear" width={16} />
-                        }
-                      >
-                        Use with my agent
-                      </Button>
-                    </span>
-                  </Tooltip>
-                );
-              })()}
+              {entry?.host && entry.release.status === "unsupported" ? (
+                /* It runs where it lives, never here: the way in goes there. */
+                <OpenEnvActions entry={entry} primary />
+              ) : (
+                (() => {
+                  const why =
+                    entry?.release?.status === "access"
+                      ? "Request access first."
+                      : "";
+                  return (
+                    <Tooltip arrow title={why}>
+                      <span>
+                        <Button
+                          size="small"
+                          variant="contained"
+                          color="primary"
+                          disabled={!!why}
+                          onClick={() => setTab("start")}
+                          endIcon={
+                            <Iconify
+                              icon="solar:arrow-right-linear"
+                              width={16}
+                            />
+                          }
+                        >
+                          Use with my agent
+                        </Button>
+                      </span>
+                    </Tooltip>
+                  );
+                })()
+              )}
             </Stack>
           )}
         </Box>
@@ -281,5 +392,6 @@ WorldDrawer.propTypes = {
   onClose: PropTypes.func.isRequired,
   /* Open another catalogue task (a withdrawn task's replacement). */
   onOpenWorld: PropTypes.func,
+  onImportBenchmark: PropTypes.func,
   initialTab: PropTypes.oneOf(["world", "start", "customize", "rl", "parity"]),
 };

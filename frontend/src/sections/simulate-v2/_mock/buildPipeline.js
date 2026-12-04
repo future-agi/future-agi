@@ -226,7 +226,14 @@ export const buildBlockersOf = (agent) => {
   const out = [];
   const add = (id, severity, title, fix) =>
     out.push({ id, severity, title, fix });
-  if (demo === "archive" || (kind === "upload" && !d.bundle))
+  if (demo === "archive" && kind === "upload" && d.image)
+    add(
+      "archive",
+      "blocked",
+      "The image can't be pulled",
+      "Check the tag and the registry credential on the agent's Connections tab; the build starts from that exact image.",
+    );
+  else if (demo === "archive" || (kind === "upload" && !d.bundle))
     add(
       "archive",
       "blocked",

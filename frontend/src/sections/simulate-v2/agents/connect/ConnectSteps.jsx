@@ -213,6 +213,7 @@ export default function ConnectSteps({
                   blockedReason={preflight.blockedReason}
                   summary={preflight.summary}
                   logAgent={preflight.logAgent}
+                  logFailAt={preflight.logFailAt}
                 />
               </Box>
             )}

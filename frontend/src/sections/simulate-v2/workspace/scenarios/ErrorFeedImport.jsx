@@ -640,7 +640,10 @@ function IssueTableRow({ issue, pickedMap, isAdded, onToggle, onToggleCase }) {
   const alreadyIn = notAdded.length === 0;
   const noneReproduced = !alreadyIn && remaining.length === 0;
   const pickedCount = remaining.filter((k) => pickedMap[k.id]).length;
-  const allPicked = !alreadyIn && pickedCount === remaining.length;
+  /* An issue whose drafts all failed to reproduce has nothing to pick, so it
+     never reads as ticked. */
+  const allPicked =
+    !alreadyIn && remaining.length > 0 && pickedCount === remaining.length;
   const somePicked = pickedCount > 0 && !allPicked;
   const rowSelected = pickedCount > 0;
 

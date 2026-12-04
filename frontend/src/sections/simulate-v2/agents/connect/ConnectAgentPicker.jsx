@@ -42,6 +42,7 @@ import FrameworkAgentFlow from "./FrameworkAgentFlow";
 import ClosedPlatformFlow from "./ClosedPlatformFlow";
 import PhoneAgentFlow from "./PhoneAgentFlow";
 import UploadAgentFlow from "./UploadAgentFlow";
+import ContainerImageFlow from "./ContainerImageFlow";
 import { CLOSED_WAY, CONNECT_KINDS, MORE_WAYS } from "./connectKinds";
 import {
   CONNECT_LABEL,
@@ -428,6 +429,9 @@ export default function ConnectAgentPicker({
           )}
           {choice === "upload" && (
             <UploadAgentFlow {...flowProps} title="Code upload" />
+          )}
+          {choice === "image" && (
+            <ContainerImageFlow {...flowProps} title="Container image" />
           )}
           {choice === "framework" && (
             <FrameworkAgentFlow

@@ -19,6 +19,7 @@ export const READABLE_CONNECT_CHOICES = [
   "hosted",
   "repo",
   "upload",
+  "image",
   "coding",
   "framework",
   "builtin",

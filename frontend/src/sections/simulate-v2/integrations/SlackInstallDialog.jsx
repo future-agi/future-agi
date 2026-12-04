@@ -18,6 +18,7 @@ import {
 } from "../_mock/integrations";
 import BrandMark from "./BrandMark";
 import { Returning, WaitingForWindow } from "./ExternalPage";
+import ConnectWindowFrame from "./ConnectWindowFrame";
 import { CONNECT_PATHS, useConnectWindow } from "./connectWindow";
 
 /**
@@ -316,6 +317,7 @@ export default function SlackInstallDialog({
           )}
         </Stack>
       )}
+      <ConnectWindowFrame win={win} />
     </Dialog>
   );
 }

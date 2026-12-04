@@ -18,8 +18,119 @@ export const isPinnedImage = (s) =>
 export const hasTagOnly = (s) =>
   /^[\w.-]+(\/[\w.-]+)+:[\w.-]+$/i.test(String(s || "").trim());
 
+/** The demo knob ?image=private starts from an image in a private registry. */
+export const PRIVATE_SAMPLE_IMAGE =
+  "registry.acme.internal/returns/returns-desk@sha256:9f2c4e1a7b3d5f60e8a1c2d3b4e5f60718293a4b5c6d7e8f9012a3b4c5d6e7f8";
+
+/** Registries that need read-only access, by name prefix. */
+const PRIVATE_REGISTRIES = ["registry.acme.internal", "ghcr.io/acme-private"];
+
+/** The private registry an image lives in, or null for a public one. */
+export const privateRegistryOf = (image) => {
+  const name = String(image || "").trim().toLowerCase();
+  return PRIVATE_REGISTRIES.find((r) => name.startsWith(`${r}/`)) || null;
+};
+
+/** The host to name in "Add read-only access to …". */
+export const registryHostOf = (registry) => String(registry || "").split("/")[0];
+
 export const SAMPLE_IMAGE =
   "ghcr.io/acme/returns-desk@sha256:9f2c4e1a7b3d5f60e8a1c2d3b4e5f60718293a4b5c6d7e8f9012a3b4c5d6e7f8";
+
+/** What inspection does, one line each, in order. */
+export const IMAGE_STAGES = [
+  "Pull",
+  "Start offline",
+  "Read schema + API",
+  "Done",
+];
+
+/** Why an inspection stopped, by outcome, in the words the drawer shows. */
+export const IMAGE_REFUSALS = {
+  not_found: "Not found at this digest · check it",
+  unsupported_runtime:
+    "Unsupported runtime · use Postgres/MySQL + REST or SQLite + MCP",
+  needs_network:
+    "Needs the network · inspection is offline",
+  timeout: "Timed out after 10 min · nothing saved",
+};
+
+/** Why a private image can't be pulled without access. */
+export const noAccessLineOf = (registry) =>
+  `Can't pull · add read-only access to ${registryHostOf(registry)}`;
+
+/* The stage each outcome stops at (index into IMAGE_STAGES). */
+export const REFUSED_AT = {
+  not_found: 0,
+  needs_network: 1,
+  timeout: 1,
+  unsupported_runtime: 2,
+};
+
+/** The demo knob: ?image=notfound|runtime|network|timeout|checkfail. */
+const KNOB = {
+  notfound: "not_found",
+  runtime: "unsupported_runtime",
+  network: "needs_network",
+  timeout: "timeout",
+};
+export const imageKnobOf = (search = "") => {
+  const v = new URLSearchParams(search).get("image");
+  return v && (KNOB[v] || v === "checkfail" || v === "private") ? v : null;
+};
+
+/** The runtime an image reads as, from its name — null when we can't read it. */
+export const runtimeOf = (image) => {
+  const name = String(image || "")
+    .split("@")[0]
+    .toLowerCase();
+  if (/mongo|redis|cassandra|oracle|elastic|kafka/.test(name)) return null;
+  if (/sqlite|mcp/.test(name)) return "sqlite-mcp";
+  if (/mysql|maria/.test(name)) return "mysql-rest";
+  return "postgres-rest";
+};
+
+/** How inspecting this image ends: done, or why it was refused. */
+export const inspectOutcomeOf = (image, runtime, knob = null) => {
+  if (KNOB[knob]) return KNOB[knob];
+  if (!runtime) return "unsupported_runtime";
+  return "done";
+};
+
+/** What reading the image did to its rows, by runtime. */
+export const rowsReadOf = (runtime) =>
+  runtime === "sqlite-mcp"
+    ? "20 per table sampled · rest counted"
+    : "Counted · personal data from column names";
+
+/** What inspecting never touches. */
+export const NOT_READ = [
+  "Files",
+  "Blobs",
+  "Secrets",
+  "Env variables",
+  "Binaries",
+  "Unsampled rows",
+];
+
+/**
+ * How the four release checks come out, in order: { status, log? }.
+ * The knob fails the reference solution once; running again passes.
+ */
+export const checkOutcomeOf = (id, knob, attempt) =>
+  knob === "checkfail" && id === "reference" && attempt === 0
+    ? {
+        status: "failed",
+        reason: "Expected 1 refund, found 2 · make POST /refunds idempotent",
+        log: [
+          "$ run reference solution",
+          "POST /refunds 201 created",
+          "PATCH /orders/4182 409 conflict: status is already refunded",
+          "expected 1 refund, found 2",
+          "exit 1",
+        ],
+      }
+    : { status: "passed" };
 
 /** What inspecting the image found, by part, each to be reviewed. */
 export const inspectionOf = () => ({
@@ -30,10 +141,10 @@ export const inspectionOf = () => ({
     { name: "refunds", columns: 8, rows: 950 },
   ],
   tools: [
-    { name: "GET /orders/{id}", effect: "Reads an order" },
-    { name: "GET /customers/{id}", effect: "Reads a customer" },
-    { name: "POST /refunds", effect: "Writes a refund" },
-    { name: "PATCH /orders/{id}", effect: "Changes an order's status" },
+    { name: "GET /orders/{id}", effect: "Reads an order", access: "read", target: "Order" },
+    { name: "GET /customers/{id}", effect: "Reads a customer", access: "read", target: "Customer" },
+    { name: "POST /refunds", effect: "Writes a refund", access: "write", target: "Refund" },
+    { name: "PATCH /orders/{id}", effect: "Changes an order's status", access: "write", target: "Order status" },
   ],
   personal: [
     { column: "customers.email", kind: "Email address" },
@@ -95,3 +206,9 @@ export const imageScenariosOf = (envId) =>
     persona: { name: PEOPLE[i % PEOPLE.length], role: "user", gender: null, ageGroup: null, traits: [] },
     branchCategory: c.branch,
   }));
+
+/** "registry/name@sha256:9f2c…" — what the Overview shows of a pinned digest. */
+export const shortImage = (image) => {
+  const [repo, digest] = String(image || "").split("@sha256:");
+  return digest ? `${repo}@sha256:${digest.slice(0, 4)}…` : repo;
+};

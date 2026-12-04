@@ -34,12 +34,17 @@ export default function ConnectPreflight({
   blockedReason = null,
   summary = null,
   logAgent = null,
+  logFailAt,
 }) {
   const { status, results, ready, run } = preflight;
   const [logsOpen, setLogsOpen] = useState(false);
   /* A log exists only where our sandbox ran the code. */
   const sandboxed = !!logAgent && agentHostOf(logAgent).kind === "sandbox";
-  const failAt = sandboxed ? sandboxFailOf() : null;
+  const failAt = sandboxed
+    ? logFailAt !== undefined
+      ? logFailAt
+      : sandboxFailOf()
+    : null;
   const log = useMemo(
     () =>
       sandboxed && status === "done"
@@ -249,4 +254,6 @@ ConnectPreflight.propTypes = {
   summary: PropTypes.string,
   /* The code agent being connected: its sandbox log opens from the result. */
   logAgent: PropTypes.object,
+  /* The step the log stops at — set where the checks, not ?sandbox=, decide it. */
+  logFailAt: PropTypes.string,
 };

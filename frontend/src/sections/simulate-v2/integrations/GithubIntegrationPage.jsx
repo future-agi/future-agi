@@ -153,18 +153,6 @@ export default function GithubIntegrationPage() {
 
   return (
     <Box>
-      <Button
-        size="small"
-        variant="outlined"
-        startIcon={
-          <Iconify icon="solar:arrow-left-linear" width={16} height={16} />
-        }
-        onClick={() => navigate(paths.dashboard.settings.integrations)}
-        sx={{ mb: 2 }}
-      >
-        Back to Integrations
-      </Button>
-
       <Section variant="panel" sx={{ mb: 3, p: 3 }}>
         <Stack direction="row" alignItems="center" spacing={2}>
           <BrandMark brand="github" size={48} />
@@ -250,6 +238,7 @@ export default function GithubIntegrationPage() {
                 variant={
                   justConnected.usedIn?.length ? "contained" : "outlined"
                 }
+                color="primary"
                 onClick={() =>
                   navigate(
                     `${paths.dashboard.agents}/connected/${justConnected.id}`,
@@ -268,6 +257,7 @@ export default function GithubIntegrationPage() {
                 <Button
                   size="small"
                   variant="contained"
+                  color="primary"
                   onClick={() => {
                     setBuildFor(justConnected);
                     setBuildOpen(true);
@@ -751,8 +741,8 @@ export default function GithubIntegrationPage() {
                   color: "text.subtitle",
                 }}
               >
-                None yet — fixes from Epochs and the Error Feed open here
-                as draft pull requests.
+                None yet — fixes from Epochs and the Error Feed open here as
+                draft pull requests.
               </Typography>
             ) : (
               prs.map((p, i) => (

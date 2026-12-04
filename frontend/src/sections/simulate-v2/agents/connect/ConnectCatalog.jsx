@@ -15,6 +15,7 @@ import { LogoTile } from "../../environments/LandingBits";
 import { PANEL_SX, focusRing } from "../../environments/landingStyles";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import { highlightOf, searchCatalog } from "./catalogSearch";
+import WhichClientDrawer from "../../components/WhichClientDrawer";
 
 /**
  * Every way to connect an agent, as one searchable list.
@@ -44,6 +45,7 @@ export default function ConnectCatalog({
   const [query, setQuery] = useState("");
   /* Dense: long parts show their first few until opened. */
   const [opened, setOpened] = useState({});
+  const [clientGuide, setClientGuide] = useState(false);
   /* Without an All chip, it opens on the first group. */
   const [filter, setFilter] = useState(showAll ? "all" : groups[0]?.id);
   const inputRef = useRef(null);
@@ -353,7 +355,23 @@ export default function ConnectCatalog({
                     dense && rows.length > DENSE_LIMIT && !opened[key];
                   const shown = cut ? rows.slice(0, DENSE_LIMIT) : rows;
                   return (
-                    <PartPanel key={key} title={part.title} reach={part.reach}>
+                    <PartPanel
+                      key={key}
+                      title={part.title}
+                      reach={part.reach}
+                      action={
+                        key === "sdk" ? (
+                          <Button
+                            size="small"
+                            variant="text"
+                            onClick={() => setClientGuide(true)}
+                            sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+                          >
+                            Which client to use?
+                          </Button>
+                        ) : null
+                      }
+                    >
                       {part.dropzone ? (
                         <DropZone item={rows[0]} onPick={onPick} />
                       ) : (
@@ -426,6 +444,10 @@ export default function ConnectCatalog({
           );
         })
       )}
+      <WhichClientDrawer
+        open={clientGuide}
+        onClose={() => setClientGuide(false)}
+      />
     </Stack>
   );
 }
@@ -470,7 +492,7 @@ function Count({ label, n }) {
 Count.propTypes = { label: PropTypes.string, n: PropTypes.number };
 
 /* One part of the list: its name and what it needs in a header row, then its rows. */
-function PartPanel({ title, reach, heading = false, children }) {
+function PartPanel({ title, reach, heading = false, action = null, children }) {
   return (
     <Box sx={{ ...PANEL_SX, overflow: "hidden" }}>
       <Stack
@@ -496,6 +518,11 @@ function PartPanel({ title, reach, heading = false, children }) {
             {reach}
           </Typography>
         )}
+        {action && (
+          <Box sx={{ ml: { sm: "auto !important" }, alignSelf: { sm: "center" } }}>
+            {action}
+          </Box>
+        )}
       </Stack>
       {children}
     </Box>
@@ -505,6 +532,8 @@ PartPanel.propTypes = {
   title: PropTypes.node,
   reach: PropTypes.string,
   heading: PropTypes.bool,
+  /* Shown at the header's right, e.g. "Which client to use?" on Through our SDK. */
+  action: PropTypes.node,
   children: PropTypes.node,
 };
 
@@ -539,27 +568,28 @@ function DropZone({ item, onPick }) {
         if (e.dataTransfer?.files?.length) take(e.dataTransfer.files);
       }}
       sx={{
-        /* The panel's body — the panel is its outline; dragging over it tints. */
-        px: 2,
-        py: 1.5,
+        /* A dashed drop area inside the panel; dragging over it tints. */
+        m: 1.25,
+        px: 1.75,
+        py: 1.25,
         display: "flex",
         alignItems: "center",
         gap: 1.5,
-        outline: over ? "1px dashed" : "none",
-        outlineColor: "text.primary",
-        outlineOffset: -6,
+        border: "1px dashed",
+        borderColor: over ? "text.primary" : "divider",
+        borderRadius: 1,
         bgcolor: (t) =>
           over ? alpha(t.palette.text.primary, 0.05) : "transparent",
-        transition: "background-color .12s ease",
+        transition: "background-color .12s ease, border-color .12s ease",
       }}
     >
       <LogoTile icon={item.icon} />
       <Box flex={1} minWidth={0}>
         <Typography sx={{ typography: "s2_1", fontWeight: 500 }}>
-          {over ? "Drop to upload" : "Drop a folder or a .zip here"}
+          {over ? "Drop to upload" : "Choose a folder or drag & drop it here"}
         </Typography>
         <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-          Up to 200 MB · built in our sandbox for every run
+          Up to 200 MB · secrets and dependencies are left out
         </Typography>
       </Box>
       <input
@@ -577,9 +607,6 @@ function DropZone({ item, onPick }) {
         size="small"
         variant="outlined"
         onClick={() => inputRef.current?.click()}
-        startIcon={
-          <Iconify icon="solar:upload-minimalistic-linear" width={14} />
-        }
         sx={{
           color: "text.primary",
           borderColor: "divider",
@@ -587,7 +614,7 @@ function DropZone({ item, onPick }) {
           "&:hover": { borderColor: "text.primary", bgcolor: "transparent" },
         }}
       >
-        Upload
+        Browse folder
       </Button>
     </Box>
   );

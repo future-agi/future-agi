@@ -29,10 +29,10 @@ export const RATE_PLAN = {
    Cost tab applies and says, line by line. */
 export const BILLING_POLICY = {
   refund:
-    "A call that fails on our side (simulator, world or connection) is run again; the failed attempt is refunded.",
-  waive: "A scenario that can't be measured isn't charged.",
-  notStarted: "Calls a limit or a stop kept from starting aren't charged.",
-  once: "Each usage event is charged once — reopening an analysis or a retried delivery doesn't charge it again.",
+    "Failures on our side are run again and refunded",
+  waive: "unmeasured scenarios aren't charged",
+  notStarted: "unstarted calls aren't charged",
+  once: "Each event is charged once",
 };
 
 /* Tokens the simulated caller and actors use per text trial, and a voice
@@ -66,3 +66,19 @@ export const PER_CONVERSATION_USD = {
       R.judge_calls.credits) *
     RATE_PLAN.creditUsd,
 };
+
+/* One range rule for every estimate, runs and Epochs: the shown range is at
+   most 20% wide — 0.92× to 1.10× the likely cost ((1.10 − 0.92) / 0.92 ≈
+   19.6%) — rounded to 10 credits. A voice run's own call lengths vary more
+   than that, so its range stays as wide as the lengths are. */
+export const RANGE_LOW = 0.92;
+export const RANGE_HIGH = 1.1;
+const round10 = (n) => Math.round(n / 10) * 10;
+/** [low, high] credits around a likely cost. */
+export const rangeAround = (likely) => [
+  round10(likely * RANGE_LOW),
+  round10(likely * RANGE_HIGH),
+];
+/** A [low, high] that is already narrower than the rule is widened to it. */
+export const sharedRange = (low, high) =>
+  high > low * 1.2 || high === 0 ? [low, high] : rangeAround((low + high) / 2);

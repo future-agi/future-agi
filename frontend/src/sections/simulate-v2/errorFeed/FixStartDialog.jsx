@@ -24,7 +24,7 @@ import { useConnectedAgents, useSimStore } from "../store";
 import { LiveConsentCard } from "../agents/AgentLiveConsent";
 import { proofKindOf } from "../_mock/rsiModel";
 import CostPartsTable from "../improvements/CostPartsTable";
-import { SHOW_RUN_COST, SHOW_EPOCH_COST } from "../_mock/costFlags";
+import { SHOW_EPOCH_COST } from "../_mock/costFlags";
 import EpochCostLine from "../improvements/EpochCostLine";
 import { ConstraintPicker } from "../improvements/ImprovementConstraints";
 import BuildEnvironmentDialog from "../agents/BuildEnvironmentDialog";
@@ -839,7 +839,7 @@ export default function FixStartDialog({
                     />
                   )}
                   {/* A cost breakdown before the epoch starts is Later (costFlags). */}
-                  {SHOW_RUN_COST && (
+                  {SHOW_EPOCH_COST && (
                     <Box sx={{ mt: 1 }}>
                       <CostPartsTable
                         parts={estimate.parts}

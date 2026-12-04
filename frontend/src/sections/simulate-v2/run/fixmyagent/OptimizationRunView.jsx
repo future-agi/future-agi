@@ -159,7 +159,6 @@ export default function OptimizationRunView({
   tasks,
   onOpenTask,
   onBack,
-  backLabel,
   onClose,
   onDone,
   onRunWinner,
@@ -591,26 +590,14 @@ export default function OptimizationRunView({
           flexShrink: 0,
         }}
       >
-        {backLabel ? (
-          /* Where back goes, said — an issue's fix returns to the issue. */
-          <Button
-            variant="outlined"
+        {/* Only inside the Fix drawer, where it steps back to the diagnosis;
+            the Epoch page has no back button. */}
+        {onBack && (
+          <IconButton
             size="small"
             onClick={onBack}
-            startIcon={
-              <Iconify icon="solar:alt-arrow-left-linear" width={16} />
-            }
-            sx={{
-              flexShrink: 0,
-              ...(/^ISS-/.test(backLabel) && {
-                fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-              }),
-            }}
+            aria-label="Back to diagnosis"
           >
-            {backLabel}
-          </Button>
-        ) : (
-          <IconButton size="small" onClick={onBack}>
             <Iconify icon="solar:alt-arrow-left-linear" width={16} />
           </IconButton>
         )}
@@ -1456,9 +1443,8 @@ OptimizationRunView.propTypes = {
   patch: PropTypes.func,
   tasks: PropTypes.array,
   onOpenTask: PropTypes.func,
-  onBack: PropTypes.func,
   /* Names where back goes, when that isn't obvious (an Error Feed issue id). */
-  backLabel: PropTypes.string,
+  onBack: PropTypes.func,
   onClose: PropTypes.func,
   onDone: PropTypes.func,
   onRunWinner: PropTypes.func,

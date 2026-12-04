@@ -7,7 +7,8 @@ import { resolveEval } from "../_mock/evals";
 import { worldFactsOf } from "../_mock/catalogue";
 import { worldPacksOf } from "./worldSource";
 import { simSitesOf } from "../_mock/simSites";
-import { SHOW_RUN_COST } from "../_mock/costFlags";
+import { SHOW_RUN_ESTIMATE } from "../_mock/costFlags";
+import SimulatedSiteDrawer from "../workspace/SimulatedSiteDrawer";
 
 /* A spec-sheet section: a title, then rows or text. */
 function Section({ title, aside, children }) {
@@ -123,6 +124,7 @@ export default function WorldPreview({ world }) {
   const facts = worldFactsOf(entry, t);
   const sites = simSitesOf(t.id);
   const [more, setMore] = useState(false);
+  const [openSite, setOpenSite] = useState(null);
   const tables = t.seed?.tables || [];
   const tools = t.tools || [];
   const rules = t.rules || [];
@@ -138,12 +140,42 @@ export default function WorldPreview({ world }) {
     },
     sites.length && {
       k: "Websites",
-      v: `${sites.map((x) => x.name).join(", ")} — reset before every trial`,
+      v: (
+        <>
+          {sites.map((x, i) => (
+            <span key={x.host || x.name}>
+              {i > 0 && ", "}
+              <Box
+                component="button"
+                type="button"
+                onClick={() => setOpenSite(x)}
+                sx={{
+                  all: "unset",
+                  cursor: "pointer",
+                  color: "text.primary",
+                  textDecoration: "underline",
+                  textDecorationColor: "divider",
+                  textUnderlineOffset: 2,
+                  "&:hover": { textDecorationColor: "currentColor" },
+                  "&:focus-visible": {
+                    outline: "2px solid",
+                    outlineColor: "primary.main",
+                    borderRadius: 0.5,
+                  },
+                }}
+              >
+                {x.name}
+              </Box>
+            </span>
+          ))}
+          {" — reset before every trial"}
+        </>
+      ),
     },
     tools.length && { k: "Tools", v: tools.map((x) => x.name).join(", ") },
     rules.length && {
       k: "Rules",
-      v: `${rules.length} — each a critical check`,
+      v: `${rules.length} critical`,
     },
     people.length && { k: "Other parties", v: people.join(", ") },
     checks.length && { k: "Checks", v: checks.map((c) => c.name).join(", ") },
@@ -152,6 +184,7 @@ export default function WorldPreview({ world }) {
       v: `${all.count} in ${Math.max(packs.length - 2, 1)} packs · starter suite ${packs[0]?.count || 0}`,
     },
   ].filter(Boolean);
+  const unread = t?.id === "env-3p-unread";
   return (
     <Stack spacing={2.5}>
       {/* The world in a few lines: what the agent does, where it's from, a request. */}
@@ -177,29 +210,35 @@ export default function WorldPreview({ world }) {
           </Typography>
         )}
       </Box>
-      <Section title="In this world">
-        <Rows rows={summary} labelWidth={110} />
-      </Section>
-      <Box>
-        <Button
-          size="small"
-          color="inherit"
-          onClick={() => setMore((v) => !v)}
-          endIcon={
-            <Iconify
-              icon={
-                more
-                  ? "solar:alt-arrow-up-linear"
-                  : "solar:alt-arrow-down-linear"
-              }
-              width={14}
-            />
-          }
-          sx={{ px: 0, minWidth: 0, color: "text.secondary" }}
-        >
-          {more ? "Hide details" : "Show details"}
-        </Button>
-      </Box>
+      {/* A link added from the catalogue: nothing about its world is read
+          yet, so nothing is listed (the description says so). */}
+      {!unread && (
+        <Section title="In this world">
+          <Rows rows={summary} labelWidth={110} />
+        </Section>
+      )}
+      {!unread && (
+        <Box>
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => setMore((v) => !v)}
+            endIcon={
+              <Iconify
+                icon={
+                  more
+                    ? "solar:alt-arrow-up-linear"
+                    : "solar:alt-arrow-down-linear"
+                }
+                width={14}
+              />
+            }
+            sx={{ px: 0, minWidth: 0, color: "text.secondary" }}
+          >
+            {more ? "Hide details" : "Show details"}
+          </Button>
+        </Box>
+      )}
       <Collapse in={more} unmountOnExit>
         <Stack spacing={2.5}>
           <Section title="Source and support">
@@ -276,7 +315,7 @@ export default function WorldPreview({ world }) {
               labelWidth={190}
             />
           </Section>
-          <Section title="Rules" aside="Each is a critical check">
+          <Section title="Rules">
             <Rows
               rows={(t.rules || []).map((r, i) => ({ k: `${i + 1}`, v: r }))}
               labelWidth={16}
@@ -309,7 +348,7 @@ export default function WorldPreview({ world }) {
           <Section
             title="Scenario packs"
             aside={
-              SHOW_RUN_COST
+              SHOW_RUN_ESTIMATE
                 ? `× ${ATTEMPTS} attempts · cost per run`
                 : undefined
             }
@@ -318,12 +357,13 @@ export default function WorldPreview({ world }) {
               rows={packs.map((p) => ({
                 k: p.name,
                 v: `${p.count} scenarios · ${p.blurb}`,
-                n: SHOW_RUN_COST ? costOf(t, p.count) : null,
+                n: SHOW_RUN_ESTIMATE ? costOf(t, p.count) : null,
               }))}
             />
           </Section>
         </Stack>
       </Collapse>
+      <SimulatedSiteDrawer site={openSite} onClose={() => setOpenSite(null)} />
     </Stack>
   );
 }

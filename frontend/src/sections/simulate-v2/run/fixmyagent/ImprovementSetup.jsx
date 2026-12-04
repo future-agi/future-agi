@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { SHOW_RUN_COST, SHOW_EPOCH_COST } from "../../_mock/costFlags";
+import { SHOW_EPOCH_COST } from "../../_mock/costFlags";
 import EpochCostLine from "../../improvements/EpochCostLine";
 import { voiceFixOf } from "../../_mock/voiceFix";
 import { useEffect, useMemo, useState } from "react";
@@ -760,7 +760,7 @@ export default function ImprovementSetup({
     candidates: trials,
     credits: creditsLabel(spend),
     minutes: limits.budget.minutes,
-    ...(SHOW_RUN_COST && {
+    ...(SHOW_EPOCH_COST && {
       stops: overBudget
         ? `stops at ${creditsLabel(spend)}; the full plan needs about ${creditsLabel(estimate.likely)} · ${estimate.minutes} min`
         : `about ${creditsLabel(estimate.likely)} · ${estimate.minutes} min`,
@@ -773,7 +773,7 @@ export default function ImprovementSetup({
         preview?.goal
           ? `${preview.goalTargets} ${preview.goalTargets === 1 ? "scenario falls" : "scenarios fall"} short today.`
           : null,
-        SHOW_RUN_COST && overBudget
+        SHOW_EPOCH_COST && overBudget
           ? `May reach the limit before all ${candidatesWord} — you'll get the best it found by then.`
           : null,
       ]

@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -20,7 +20,7 @@ import {
 } from "../../_mock/integrations";
 import BrandMark from "../BrandMark";
 import StandInWindow from "../ExternalPage";
-import { replyToOpener } from "../connectWindow";
+import { ConnectWindowContext, replyToOpener } from "../connectWindow";
 
 /**
  * Stand-in for Slack's consent page, opened in its own window by "Add to
@@ -31,7 +31,9 @@ import { replyToOpener } from "../connectWindow";
  * ?workspace=<name> comes from "Finish adding" after an admin approved.
  */
 export default function SlackAuthorizeWindow() {
-  const [params] = useSearchParams();
+  const inPage = useContext(ConnectWindowContext);
+  const [routeParams] = useSearchParams();
+  const params = inPage ? new URLSearchParams(inPage.search) : routeParams;
   const preset = params.get("workspace");
   const [workspace, setWorkspace] = useState(preset || SLACK_WORKSPACES[0]);
   const [note, setNote] = useState("");

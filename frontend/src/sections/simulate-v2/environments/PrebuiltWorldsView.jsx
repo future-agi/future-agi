@@ -1,6 +1,7 @@
 import EmptyContent from "src/components/empty-content";
 import PropTypes from "prop-types";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { alpha } from "@mui/material/styles";
 import {
   Box,
@@ -11,7 +12,6 @@ import {
   Select,
   Stack,
   Tab,
-  Tooltip,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -23,6 +23,7 @@ import {
   filterWorlds,
   prebuiltWorlds,
   sandboxMatches,
+  sortWorlds,
   worldTotal,
 } from "./landingData";
 import { SaasSandboxCard } from "./SaasSandbox";
@@ -33,7 +34,84 @@ import { ConfirmDialog } from "src/components/custom-dialog";
 import { useSimStore } from "../store";
 import { AGENT_TYPES } from "./connectOptions";
 import WorldDrawer from "./WorldDrawer";
-import { READINESS, SOURCES } from "../_mock/catalogue";
+import AddOpenEnvironmentDialog from "./AddOpenEnvironmentDialog";
+import ImportBenchmarkDrawer from "./ImportBenchmarkDrawer";
+import {
+  CATALOGUE_ALL,
+  READINESS,
+  SOURCES,
+  TASK_TYPES,
+  addCatalogueEntry,
+} from "../_mock/catalogue";
+
+const BENCH_ID_OF = {
+  "τ-bench": "tau",
+  "τ²-bench": "tau2",
+  "Terminal-Bench": "terminal",
+};
+const SORTS = [
+  { id: "featured", label: "Featured" },
+  { id: "updated", label: "Recently updated" },
+  { id: "uses", label: "Most used" },
+  { id: "name", label: "Name" },
+];
+const RELEASES = [
+  { id: "locked", label: "Locked" },
+  { id: "unlocked", label: "Unlocked" },
+];
+/* Filter → query-string key, so a catalogue view can be shared. */
+const URL_KEYS = {
+  query: "q",
+  type: "agent",
+  taskType: "task",
+  domain: "category",
+  readiness: "support",
+  split: "split",
+  source: "source",
+  release: "release",
+  sort: "sort",
+};
+const nextCatalogueId = (letter) =>
+  `${letter}${String(
+    CATALOGUE_ALL.filter((c) => c.id.startsWith(letter)).length + 1,
+  ).padStart(2, "0")}`;
+
+/* A removable chip for one active filter. */
+function FilterChip({ label, onRemove }) {
+  return (
+    <Box
+      component="span"
+      sx={{
+        display: "inline-flex",
+        alignItems: "center",
+        height: 24,
+        pl: 1,
+        pr: 0.25,
+        gap: 0.25,
+        borderRadius: "4px",
+        bgcolor: "action.selected",
+        color: "text.secondary",
+        typography: "s3",
+        fontWeight: 500,
+        whiteSpace: "nowrap",
+      }}
+    >
+      {label}
+      <IconButton
+        size="small"
+        onClick={onRemove}
+        aria-label={`Remove filter ${label}`}
+        sx={{ p: 0.25, color: "text.tertiary" }}
+      >
+        <Iconify icon="solar:close-linear" width={12} />
+      </IconButton>
+    </Box>
+  );
+}
+FilterChip.propTypes = {
+  label: PropTypes.string.isRequired,
+  onRemove: PropTypes.func.isRequired,
+};
 
 /* Splits a world can offer (catalogue.md: train and test at least). */
 const SPLITS = [
@@ -54,7 +132,10 @@ export default function PrebuiltWorldsView({
   onBuildFromScratch,
   bare = false,
 }) {
-  const worlds = useMemo(() => prebuiltWorlds(), []);
+  /* Added open environments and imported benchmarks join the list. */
+  const [listVersion, setListVersion] = useState(0);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const worlds = useMemo(() => prebuiltWorlds(), [listVersion]);
   const { state, dispatch } = useSimStore();
   const templates = useMemo(
     () => state.envTemplates || [],
@@ -62,22 +143,86 @@ export default function PrebuiltWorldsView({
   );
   const [useTemplate, setUseTemplate] = useState(null);
   const [removeTemplate, setRemoveTemplate] = useState(null);
-  const [query, setQuery] = useState("");
-  const [type, setType] = useState("all");
-  const [domain, setDomain] = useState("all");
+  /* Filters live in the query string, so a catalogue view can be shared. */
+  const [params, setParams] = useSearchParams();
+  const fromUrl = (key, fallback = "all") =>
+    params.get(URL_KEYS[key]) || fallback;
+  const [query, setQuery] = useState(() => fromUrl("query", ""));
+  const [type, setType] = useState(() => fromUrl("type"));
+  const [taskType, setTaskType] = useState(() => fromUrl("taskType"));
+  const [domain, setDomain] = useState(() => fromUrl("domain"));
   /* Ready, Checks pending (starter cases not proved), Retired or Withdrawn. */
-  const [readiness, setReadiness] = useState("all");
-  /* T29: browse by split, and by where a world comes from. */
-  const [split, setSplit] = useState("all");
-  const [source, setSource] = useState("all");
+  const [readiness, setReadiness] = useState(() => fromUrl("readiness"));
+  /* T29: browse by split, by where a world comes from and by release. */
+  const [split, setSplit] = useState(() => fromUrl("split"));
+  const [source, setSource] = useState(() => fromUrl("source"));
+  const [release, setRelease] = useState(() => fromUrl("release"));
+  const [sort, setSort] = useState(() => fromUrl("sort", "featured"));
   const [open, setOpen] = useState(null);
+  const [importing, setImporting] = useState(null);
+  const [adding, setAdding] = useState(false);
   /* Which drawer tab a card opened: the world, Use with my agent or Customize. */
   const [openTab, setOpenTab] = useState("world");
+  const filters = useMemo(
+    () => ({
+      query,
+      type,
+      taskType,
+      domain,
+      readiness,
+      split,
+      source,
+      release,
+      sort,
+    }),
+    [query, type, taskType, domain, readiness, split, source, release, sort],
+  );
+  useEffect(() => {
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        Object.entries(URL_KEYS).forEach(([k, key]) => {
+          const v = filters[k];
+          const empty = !v || v === "all" || (k === "sort" && v === "featured");
+          if (empty) next.delete(key);
+          else next.set(key, v);
+        });
+        return next.toString() === prev.toString() ? prev : next;
+      },
+      { replace: true },
+    );
+  }, [filters, setParams]);
   const shown = useMemo(
     () =>
-      filterWorlds(worlds, { query, type, domain, readiness, split, source }),
-    [worlds, query, type, domain, readiness, split, source],
+      sortWorlds(
+        filterWorlds(worlds, {
+          query,
+          type,
+          taskType,
+          domain,
+          readiness,
+          split,
+          source,
+          release,
+        }),
+        sort,
+      ),
+    [
+      worlds,
+      query,
+      type,
+      taskType,
+      domain,
+      readiness,
+      split,
+      source,
+      release,
+      sort,
+    ],
   );
+  const taskTypeCount = (id) => worlds.filter((w) => w.taskType === id).length;
+  const releaseCount = (id) =>
+    worlds.filter((w) => (id === "locked") === !!w.locked).length;
   const splitCount = (id) => worlds.filter((w) => !!w.splits?.[id]).length;
   const sourceCount = (id) =>
     worlds.filter((w) => (w.source || "futureagi") === id).length;
@@ -95,6 +240,8 @@ export default function PrebuiltWorldsView({
   const withSandbox =
     (readiness === "all" || readiness === "ready") &&
     split === "all" &&
+    taskType === "all" &&
+    release !== "locked" &&
     (source === "all" || source === "futureagi") &&
     sandboxMatches({ query, type, domain });
   const countOf = (id) =>
@@ -104,7 +251,7 @@ export default function PrebuiltWorldsView({
         ? 1
         : worlds.filter((w) => w.type === id).length;
   const types = [
-    { id: "all", label: "All task types" },
+    { id: "all", label: "All agent types" },
     { ...SANDBOX_TYPE, icon: "solar:widget-4-linear" },
     ...WORLD_TYPES.map((t) => ({
       ...t,
@@ -137,6 +284,58 @@ export default function PrebuiltWorldsView({
                 .some((x) => x.toLowerCase().includes(q))),
         )
       : [];
+  const clearAll = useCallback(() => {
+    setQuery("");
+    setType("all");
+    setTaskType("all");
+    setDomain("all");
+    setReadiness("all");
+    setSplit("all");
+    setSource("all");
+    setRelease("all");
+  }, []);
+  const chips = [
+    query.trim() && {
+      key: "q",
+      label: `Search: ${query.trim()}`,
+      clear: () => setQuery(""),
+    },
+    type !== "all" && {
+      key: "agent",
+      label: `Agent type: ${types.find((t) => t.id === type)?.label || type}`,
+      clear: () => setType("all"),
+    },
+    taskType !== "all" && {
+      key: "task",
+      label: `Task type: ${taskType}`,
+      clear: () => setTaskType("all"),
+    },
+    domain !== "all" && {
+      key: "category",
+      label: `Category: ${domainLabelOf(domain)}`,
+      clear: () => setDomain("all"),
+    },
+    readiness !== "all" && {
+      key: "support",
+      label: `Support: ${READINESS[readiness]?.label || readiness}`,
+      clear: () => setReadiness("all"),
+    },
+    split !== "all" && {
+      key: "split",
+      label: `Split: ${SPLITS.find((x) => x.id === split)?.label}`,
+      clear: () => setSplit("all"),
+    },
+    source !== "all" && {
+      key: "source",
+      label: `Source: ${SOURCES[source]}`,
+      clear: () => setSource("all"),
+    },
+    release !== "all" && {
+      key: "release",
+      label: `Release: ${RELEASES.find((x) => x.id === release)?.label}`,
+      clear: () => setRelease("all"),
+    },
+  ].filter(Boolean);
   const grid = {
     display: "grid",
     gap: 1.5,
@@ -162,7 +361,6 @@ export default function PrebuiltWorldsView({
 
   return (
     <Box sx={{ pb: 4 }}>
-      {/* Back sits beside the title, as on the other Environments sub-pages. */}
       {!bare && (
         <Stack
           direction="row"
@@ -170,22 +368,12 @@ export default function PrebuiltWorldsView({
           spacing={1.5}
           sx={{ mb: 2 }}
         >
-          <Tooltip arrow title="Back to build environment">
-            <IconButton
-              size="small"
-              onClick={onBack}
-              aria-label="Back to build environment"
-              sx={{ mt: 0.25 }}
-            >
-              <Iconify icon="solar:alt-arrow-left-linear" width={20} />
-            </IconButton>
-          </Tooltip>
           <Box minWidth={0}>
             <Typography
               component="h2"
               sx={{ typography: "m2", fontWeight: 600 }}
             >
-              Ready environments
+              Catalogue
               <Box
                 component="span"
                 sx={{ color: "text.secondary", fontWeight: 500, ml: 0.75 }}
@@ -194,14 +382,20 @@ export default function PrebuiltWorldsView({
               </Box>
             </Typography>
             <Typography sx={{ typography: "s2", color: "text.subtitle" }}>
-              Tables, tools and rules, as designed. Use one with your agent.
+              Future AGI · public benchmarks · open environments
             </Typography>
           </Box>
         </Stack>
       )}
 
       {/* A segmented toggle: what we provide, or what your team saved. */}
-      <Box sx={{ mb: 2 }}>
+      <Stack
+        direction="row"
+        alignItems="center"
+        justifyContent="space-between"
+        spacing={1}
+        sx={{ mb: 2 }}
+      >
         <SegmentedTabs
           value={group}
           onChange={(_, v) => setGroup(v)}
@@ -210,7 +404,33 @@ export default function PrebuiltWorldsView({
           <Tab value="futureagi" label="Catalogue" />
           <Tab value="team" label="Your templates" />
         </SegmentedTabs>
-      </Box>
+        {group === "futureagi" && (
+          <Stack direction="row" spacing={1}>
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              onClick={() => setAdding(true)}
+              startIcon={<Iconify icon="solar:link-linear" width={16} />}
+              sx={{ color: "text.primary", borderColor: "text.disabled" }}
+            >
+              Add open environment
+            </Button>
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              onClick={() => setImporting({})}
+              startIcon={
+                <Iconify icon="solar:download-minimalistic-linear" width={16} />
+              }
+              sx={{ color: "text.primary", borderColor: "text.disabled" }}
+            >
+              Import benchmark
+            </Button>
+          </Stack>
+        )}
+      </Stack>
 
       {/* Wraps rather than widening the page when the drawer is narrow. */}
       <Stack
@@ -260,7 +480,7 @@ export default function PrebuiltWorldsView({
           size="small"
           value={type}
           onChange={(e) => setType(e.target.value)}
-          inputProps={{ "aria-label": "Type" }}
+          inputProps={{ "aria-label": "Agent type" }}
           sx={{ ...selectSx, minWidth: 160 }}
         >
           {types.map((t) => (
@@ -300,6 +520,34 @@ export default function PrebuiltWorldsView({
           <>
             <Select
               size="small"
+              value={taskType}
+              onChange={(e) => setTaskType(e.target.value)}
+              inputProps={{ "aria-label": "Task type" }}
+              sx={{ ...selectSx, minWidth: 150 }}
+            >
+              <MenuItem value="all" sx={{ typography: "s2" }}>
+                All task types
+              </MenuItem>
+              {TASK_TYPES.map((t) => (
+                <MenuItem key={t} value={t} sx={{ typography: "s2" }}>
+                  {t}
+                  <Box
+                    component="span"
+                    sx={{
+                      ml: "auto",
+                      pl: 1.5,
+                      color: "text.disabled",
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {taskTypeCount(t)}
+                  </Box>
+                </MenuItem>
+              ))}
+            </Select>
+
+            <Select
+              size="small"
               value={domain}
               onChange={(e) => setDomain(e.target.value)}
               inputProps={{ "aria-label": "Category" }}
@@ -319,11 +567,11 @@ export default function PrebuiltWorldsView({
               size="small"
               value={readiness}
               onChange={(e) => setReadiness(e.target.value)}
-              inputProps={{ "aria-label": "Readiness" }}
+              inputProps={{ "aria-label": "Support" }}
               sx={{ ...selectSx, minWidth: 150 }}
             >
               <MenuItem value="all" sx={{ typography: "s2" }}>
-                Any readiness
+                Any support
               </MenuItem>
               {Object.entries(READINESS).map(([id, r]) => (
                 <MenuItem
@@ -402,6 +650,51 @@ export default function PrebuiltWorldsView({
                 </MenuItem>
               ))}
             </Select>
+
+            <Select
+              size="small"
+              value={release}
+              onChange={(e) => setRelease(e.target.value)}
+              inputProps={{ "aria-label": "Release" }}
+              sx={{ ...selectSx, minWidth: 130 }}
+            >
+              <MenuItem value="all" sx={{ typography: "s2" }}>
+                Any release
+              </MenuItem>
+              {RELEASES.map((r) => (
+                <MenuItem key={r.id} value={r.id} sx={{ typography: "s2" }}>
+                  {r.label}
+                  <Box
+                    component="span"
+                    sx={{
+                      ml: "auto",
+                      pl: 1.5,
+                      color: "text.disabled",
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {releaseCount(r.id)}
+                  </Box>
+                </MenuItem>
+              ))}
+            </Select>
+
+            <Select
+              size="small"
+              value={sort}
+              onChange={(e) => setSort(e.target.value)}
+              inputProps={{ "aria-label": "Sort" }}
+              sx={{ ...selectSx, minWidth: 170 }}
+              renderValue={(v) =>
+                `Sort: ${SORTS.find((x) => x.id === v)?.label}`
+              }
+            >
+              {SORTS.map((x) => (
+                <MenuItem key={x.id} value={x.id} sx={{ typography: "s2" }}>
+                  {x.label}
+                </MenuItem>
+              ))}
+            </Select>
           </>
         )}
 
@@ -425,6 +718,30 @@ export default function PrebuiltWorldsView({
               })()}
         </Typography>
       </Stack>
+
+      {/* What's filtering the list, each removable. */}
+      {group === "futureagi" && chips.length > 0 && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={0.75}
+          useFlexGap
+          flexWrap="wrap"
+          sx={{ mb: 2, mt: -0.75 }}
+        >
+          {chips.map((c) => (
+            <FilterChip key={c.key} label={c.label} onRemove={c.clear} />
+          ))}
+          <Button
+            size="small"
+            color="inherit"
+            onClick={clearAll}
+            sx={{ color: "text.secondary", minWidth: 0 }}
+          >
+            Clear all
+          </Button>
+        </Stack>
+      )}
 
       {group === "team" &&
         (templatesShown.length ? (
@@ -474,14 +791,7 @@ export default function PrebuiltWorldsView({
                   variant="outlined"
                   color="inherit"
                   size="small"
-                  onClick={() => {
-                    setQuery("");
-                    setType("all");
-                    setDomain("all");
-                    setReadiness("all");
-                    setSplit("all");
-                    setSource("all");
-                  }}
+                  onClick={clearAll}
                 >
                   Clear filters
                 </Button>
@@ -540,8 +850,37 @@ export default function PrebuiltWorldsView({
         }
       />
 
+      <AddOpenEnvironmentDialog
+        open={adding}
+        onClose={() => setAdding(false)}
+        nextId={nextCatalogueId("X")}
+        onAdd={(entry) => {
+          addCatalogueEntry(entry);
+          setAdding(false);
+          setListVersion((v) => v + 1);
+          setOpenTab("world");
+          /* Open the new card, so what was read is in front of the user. */
+          setOpen(
+            prebuiltWorlds().find((w) => w.catalogueId === entry.id) || null,
+          );
+        }}
+      />
+      <ImportBenchmarkDrawer
+        open={!!importing}
+        start={importing}
+        nextId={nextCatalogueId("B")}
+        onClose={() => {
+          setImporting(null);
+          setListVersion((v) => v + 1);
+        }}
+        onLocked={() => setListVersion((v) => v + 1)}
+      />
       <WorldDrawer
         world={open}
+        onImportBenchmark={(entry) => {
+          const id = BENCH_ID_OF[entry.benchmark.name];
+          setImporting({ presetId: id, pin: entry.benchmark.newer?.pin });
+        }}
         initialTab={openTab}
         onClose={() => setOpen(null)}
         onOpenWorld={(id) =>

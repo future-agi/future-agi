@@ -1,19 +1,11 @@
 import PropTypes from "prop-types";
-import { SHOW_RUN_COST } from "../_mock/costFlags";
+import { SHOW_RUN_CAP } from "../_mock/costFlags";
 import { atOnceOf } from "./atOnce";
 import { comparisonOf } from "../_mock/pairs";
 import { snapshotLabelOf } from "../_mock/envSnapshot";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
-import {
-  Box,
-  Stack,
-  Typography,
-  Button,
-  IconButton,
-  Tooltip,
-  Link,
-} from "@mui/material";
+import { Box, Stack, Typography, Button, Tooltip, Link } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import RunResults from "./RunResults";
@@ -461,18 +453,40 @@ function LiveRun() {
   const groupCap =
     recorded?.budget?.groupCap || pendingMember?.budget?.groupCap || null;
   const runBudget = (() => {
+    const voiceRun = ["voice", "multi"].includes(env?.surface);
+    const judgeCredits = judgeCreditsOf(runEvals);
+    /* ?budget=warn | stopped: a limit sized to this run so the warning, or
+       the limit reached, shows (a demo knob, like ?cap= and ?warn=). Warn:
+       just over what the run can use, so 80% is crossed near the end.
+       Stopped: about half of it, so the rest never starts. */
+    const demo = params.get("budget");
+    const demoCap = (() => {
+      if (demo !== "warn" && demo !== "stopped") return null;
+      const most = scenarios.reduce(
+        (a, t) =>
+          a +
+          creditsOfTask(
+            t,
+            { voice: voiceRun, judgeCredits, repeats },
+            { high: true },
+          ),
+        0,
+      );
+      return Math.max(
+        50,
+        Math.ceil((most * (demo === "warn" ? 1.1 : 0.5)) / 10) * 10,
+      );
+    })();
     const cap =
       Number(params.get("cap")) ||
+      demoCap ||
       recorded?.budget?.cap ||
       pendingMember?.budget?.cap ||
       null;
-    /* Run caps are Later (plan T34); none applies while costFlags is off. */
-    if (!cap || !SHOW_RUN_COST) return null;
+    if (!cap || !SHOW_RUN_CAP) return null;
     const alertAt =
       (Number(params.get("warn")) ||
         Math.round((recorded?.budget?.alertAt || 0.8) * 100)) / 100;
-    const voiceRun = ["voice", "multi"].includes(env?.surface);
-    const judgeCredits = judgeCreditsOf(runEvals);
     /* What's left this month — workspace, project and the person's own
        limit. Running low holds queued work before another call starts.
        ?credits=low shows it. */
@@ -1225,16 +1239,6 @@ function LiveRun() {
         <EmptyState
           icon="solar:danger-triangle-linear"
           title="Environment not found"
-          action={
-            <Button
-              variant="contained"
-              color="primary"
-              size="small"
-              onClick={() => navigate(paths.dashboard.simulate.environments)}
-            >
-              Back to environments
-            </Button>
-          }
         />
       </Box>
     );
@@ -1508,27 +1512,6 @@ function LiveRun() {
           spacing={1.5}
           sx={{ px: 3, py: 1.25 }}
         >
-          <IconButton
-            size="small"
-            aria-label="Back"
-            onClick={() => {
-              /* Go back to the surface that opened this run — Improvements L2,
-                 the env workspace's Runs tab, or wherever else. Falls back to
-                 the env's Runs tab on cold-load (no history). */
-              if (window.history.length > 1) navigate(-1);
-              else
-                navigate(
-                  paths.dashboard.simulate.environmentStep(envId, "runs"),
-                );
-            }}
-          >
-            <Iconify
-              icon="solar:alt-arrow-left-linear"
-              width={18}
-              sx={{ color: "text.tertiary" }}
-            />
-          </IconButton>
-
           <Box minWidth={0} flex={1}>
             <Stack
               direction="row"
@@ -1678,7 +1661,7 @@ function LiveRun() {
                         fontVariantNumeric: "tabular-nums",
                       }}
                     >
-                      {` · ${spend.used.toLocaleString()} / ${spend.cap.toLocaleString()} credits`}
+                      {` · ${spend.used.toLocaleString()} of ${spend.cap.toLocaleString()} credits · provisional`}
                     </Box>
                   ) : null}
                   {` · ${env.name} · environment ${runEnvShown} · suite ${snapshotSrc?.suiteVersion || currentSuiteLabel(envState)}`}
@@ -1796,35 +1779,10 @@ function LiveRun() {
             flexShrink: 0,
           }}
         >
-          {/* A candidate being watched: what it is, and the way back. */}
+          {/* A candidate being watched: what it is. */}
           {watchTrial && (
             <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-              {`Watching Candidate ${watchTrial.trial.n} of ${watchTrial.opt.name || "this improvement"} — replayed, nothing saved. · `}
-              <Link
-                component="button"
-                type="button"
-                underline="hover"
-                onClick={() =>
-                  navigate(improvementPath(envId, watchTrial.opt.id), {
-                    state: {
-                      back: {
-                        to: `${paths.dashboard.simulate.simulationRun(envId, runId)}`,
-                        label: recorded?.ordinal
-                          ? `Run ${recorded.ordinal}`
-                          : "the run",
-                      },
-                    },
-                  })
-                }
-                sx={{
-                  typography: "s3",
-                  fontWeight: 600,
-                  color: "text.primary",
-                  verticalAlign: "baseline",
-                }}
-              >
-                Back to the epoch
-              </Link>
+              {`Watching Candidate ${watchTrial.trial.n} of ${watchTrial.opt.name || "this improvement"} — replayed, nothing saved.`}
             </Typography>
           )}
           {/* A fix's first run: what it's for, first. */}

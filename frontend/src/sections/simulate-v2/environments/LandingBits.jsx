@@ -5,6 +5,8 @@ import Iconify from "src/components/iconify";
 import { PLATFORM_LOGOS } from "./connectOptions";
 import { COLOR_LOGO } from "./colorLogos";
 import { PANEL_SX, focusRing } from "./landingStyles";
+import { cardFooterOf } from "./cardFooter";
+import OpenEnvActions from "./OpenEnvActions";
 
 /*
   The small pieces the Environments landing, the prebuilt-worlds page and the
@@ -178,6 +180,7 @@ export function WorldCard({
     e.stopPropagation();
     onOpen(world, tab);
   };
+  const { tags, line } = cardFooterOf(world, count);
   return (
     <Box
       role="button"
@@ -227,27 +230,14 @@ export function WorldCard({
         >
           {world.name}
         </Typography>
-        {/* A third-party world says whether it runs here: listing isn't support. */}
-        {world.host && (
-          <QuietTag>
-            {world.host.support === "runs" ? "Runs here" : "Listed only"}
-          </QuietTag>
+        {/* One support tag, never two: Runs here for an open environment
+            we have an adapter for, else the release state when not ready. */}
+        {world.support && <QuietTag>{world.support}</QuietTag>}
+        {/* A discovered environment's long tag leaves the name its room; its
+            agent type is in the drawer. */}
+        {world.readiness !== "unsupported" && (
+          <QuietTag>{world.typeLabel}</QuietTag>
         )}
-        {/* Only an unusual state is a tag; RL access is on the count line, versions in the drawer. */}
-        {!world.host && world.readiness && world.readiness !== "ready" && (
-          <QuietTag>
-            {world.readiness === "soon"
-              ? "Checks pending"
-              : world.readiness === "retired"
-                ? "Retired"
-                : world.readiness === "unsupported"
-                  ? "Discovered · Unsupported"
-                  : world.readiness === "access"
-                    ? "Needs access"
-                    : "Withdrawn"}
-          </QuietTag>
-        )}
-        <QuietTag>{world.typeLabel}</QuietTag>
       </Stack>
       <Typography
         sx={{
@@ -278,28 +268,39 @@ export function WorldCard({
           rowGap: 0.75,
         }}
       >
-        <Typography
-          noWrap
-          sx={{
-            typography: "s2",
-            color: "text.secondary",
-            fontVariantNumeric: "tabular-nums",
-            flex: "1 1 140px",
-            minWidth: 0,
-          }}
+        {/* Where it comes from and what its release is: quiet tags before the
+            count, on one line so the card stays the same height. */}
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={0.75}
+          sx={{ flex: "1 1 140px", minWidth: 0, height: 16 }}
         >
-          {world.readiness === "access" && world.release?.owner
-            ? `Ask ${world.release.owner.name} · ${world.release.owner.role}`
-            : [
-                count != null && `${count} scenarios`,
-                world.domainLabel,
-                /* RL access per environment (T29): open on a locked release
-                   with splits; a world without its own entry says nothing. */
-                world.entry && (world.rl ? "RL access" : "No RL access yet"),
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-        </Typography>
+          {tags.map((t) => (
+            <QuietTag key={t}>{t}</QuietTag>
+          ))}
+          <Typography
+            noWrap
+            title={line}
+            sx={{
+              typography: "s2",
+              color: "text.secondary",
+              fontVariantNumeric: "tabular-nums",
+              flex: 1,
+              minWidth: 0,
+            }}
+          >
+            {line}
+          </Typography>
+        </Stack>
+        {/* A discovered open environment can't run here: go to its source. */}
+        {actions &&
+          world.entry?.host &&
+          world.entry.release.status === "unsupported" && (
+            <Stack sx={{ flexBasis: "100%" }}>
+              <OpenEnvActions entry={world.entry} />
+            </Stack>
+          )}
         {/* Their own row under the count, the same on every card. */}
         {actionable && (
           <Stack direction="row" spacing={1} sx={{ flexBasis: "100%" }}>

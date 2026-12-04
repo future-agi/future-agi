@@ -91,6 +91,7 @@ function codeOf(agent) {
     entry: def.entry || v.entry || (node ? "src/index.ts" : "agent/main.py"),
     deps,
     keys: (v.envNames?.length ? v.envNames : ["OPENAI_API_KEY"]).slice(0, 3),
+    image: def.image || null,
   };
 }
 
@@ -160,9 +161,124 @@ const sandboxFacts = (seed, startedAt, totalMs, { live, failed, size }) => {
   };
 };
 
+/* A customer's own container image (_mock/containerImage.js): pull it, start
+   it, wait for its health check. `failAt` is the check that stopped it. */
+const IMAGE_STEP_OF = {
+  pull: "fetch",
+  size: "fetch",
+  start: "start",
+  port: "ready",
+  health: "ready",
+};
+function imageSteps(code, rand, failAt) {
+  const { ref, port, health, entrypoint } = code.image;
+  const host = String(ref).split("/")[0];
+  const digest = hex(rand, 12);
+  const fail = (id) => failAt === id;
+  const stop = (id) => failAt === id;
+  return [
+    [
+      "fetch",
+      "Pull image",
+      fail("size") ? 21000 : 4200,
+      (t0, ms) =>
+        spread(t0, ms, [
+          { text: `$ docker pull ${ref}`, source: "agent" },
+          ...(stop("pull")
+            ? [
+                {
+                  text: `Error: pull access denied for ${ref}, or it does not exist at ${host}`,
+                  level: "error",
+                },
+              ]
+            : fail("size")
+              ? [
+                  `Pulling layers · 14.2 GB so far`,
+                  {
+                    text: "Stopped: the image is over the 5 GB limit",
+                    level: "error",
+                  },
+                ]
+              : [
+                  `Digest: sha256:${digest}…`,
+                  "Pulled 9 layers · 612 MB",
+                  `Pinned ${ref.split(":")[0]}@sha256:${digest}…`,
+                ]),
+        ]),
+    ],
+    [
+      "start",
+      "Start container",
+      fail("start") ? 4000 : 2400,
+      (t0, ms) =>
+        spread(t0, ms, [
+          {
+            text: `$ docker run -p ${port}:${port} ${entrypoint ? `--entrypoint "${entrypoint}"` : ""} ${ref.split(":")[0]}`.replace(
+              /\s+/g,
+              " ",
+            ),
+            source: "agent",
+          },
+          {
+            text: `Loaded ${code.keys.map((k) => `${k}=••••••`).join(", ")}`,
+            source: "system",
+          },
+          ...(fail("start")
+            ? [
+                {
+                  text: 'exec: "python": executable file not found in $PATH',
+                  level: "error",
+                  source: "agent",
+                },
+                {
+                  text: "Container exited with code 127 before it was ready",
+                  level: "error",
+                },
+              ]
+            : [
+                {
+                  text: "INFO:     Uvicorn running on http://0.0.0.0:8080",
+                  source: "agent",
+                },
+              ]),
+        ]),
+    ],
+    [
+      "ready",
+      "Health check",
+      fail("port") || fail("health") ? 30000 : 1200,
+      (t0, ms) =>
+        spread(
+          t0,
+          ms,
+          fail("port")
+            ? [
+                `Waiting for :${port} — up to 30 s`,
+                {
+                  text: `connect ECONNREFUSED 127.0.0.1:${port}`,
+                  level: "error",
+                },
+                {
+                  text: "Listening ports in the container: 8080",
+                  source: "system",
+                },
+                { text: `Nothing answered on :${port}`, level: "error" },
+              ]
+            : fail("health")
+              ? [
+                  `GET ${health || "/"} → 404 in 12 ms`,
+                  { text: "Needs a 2xx response", level: "error" },
+                ]
+              : [`GET ${health || "/"} → 200 in 38 ms`, "Container is ready"],
+        ),
+    ],
+  ];
+}
+
 /* Lines for starting the customer's code in a sandbox. */
 function startAgentSteps(agent, rand, { failAt = null } = {}) {
   const code = codeOf(agent);
+  if (code.image) return imageSteps(code, rand, failAt);
   const installCmd = code.node
     ? "npm ci --omit=dev"
     : "pip install -r requirements.txt";
@@ -315,7 +431,7 @@ export function checkLogOf({
       (t0, ms) => spread(t0, ms, ["Sandbox removed"]),
     ],
   ]);
-  const failStepId = failAt;
+  const failStepId = codeOf(agent).image ? IMAGE_STEP_OF[failAt] : failAt;
   const total = steps.reduce((n, s) => n + s.ms, 0);
   return {
     kind: "check",
@@ -397,6 +513,7 @@ const BUILD_STOP_STEP = {
 export function buildLogOf({ build, agent, now = Date.now() }) {
   if (!build?.steps?.length) return null;
   const host = agentHostOf(agent);
+  const image = definitionOf(agent)?.image || null;
   const stopCase = build.stop?.case || null;
   const lineFor = (step, i) => {
     const kind = step.kind;
@@ -480,15 +597,26 @@ export function buildLogOf({ build, agent, now = Date.now() }) {
                 level: "error",
               },
             ]
-          : [
-              { text: "$ pip install -r requirements.txt", source: "agent" },
-              { text: "Successfully installed 37 packages", source: "agent" },
-              {
-                text: "INFO:     Uvicorn running on http://0.0.0.0:8080",
-                source: "agent",
-              },
-              "Agent is ready",
-            ];
+          : image
+            ? [
+                { text: `$ docker pull ${image.ref}`, source: "agent" },
+                { text: "Pulled 9 layers · 612 MB", source: "agent" },
+                {
+                  text: `$ docker run -p ${image.port || 8080}:${image.port || 8080} ${image.ref.split(":")[0]}`,
+                  source: "agent",
+                },
+                `GET ${image.health || "/"} → 200 in 38 ms`,
+                "Agent is ready",
+              ]
+            : [
+                { text: "$ pip install -r requirements.txt", source: "agent" },
+                { text: "Successfully installed 37 packages", source: "agent" },
+                {
+                  text: "INFO:     Uvicorn running on http://0.0.0.0:8080",
+                  source: "agent",
+                },
+                "Agent is ready",
+              ];
       return stopCase === "fail-checks"
         ? [{ text: `${host.label} didn't answer within 30 s`, level: "error" }]
         : [`Calling your agent on ${host.label}`, "First reply in 812 ms"];

@@ -15,6 +15,7 @@ import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { SectionCard } from "../components/primitives";
+import { catalogueOfEnv } from "../_mock/catalogue";
 import {
   RELEASE_CHECKS,
   checksStateOf,
@@ -67,6 +68,8 @@ export default function ReleasePanel({
   const st = checksStateOf(env, envState);
   const locked = envState?.lockedRelease || null;
   const copied = envState?.copiedFromLocked || null;
+  /* A public benchmark's release records its grader and scorer version (T30). */
+  const bench = catalogueOfEnv(env)?.benchmark || null;
   /* Versions as the header names them, not the world's internal labels. */
   const shown = (label) => envLabelOf(env, envState, label);
   const [runningHere, setRunning] = useState(false);
@@ -257,7 +260,7 @@ export default function ReleasePanel({
           }}
         >
           {locked
-            ? `Locked ${new Date(locked.at).toLocaleDateString(undefined, { day: "numeric", month: "short" })} · train ${locked.splits.train.length} · test ${locked.splits.test.length} scenarios · scorer ${rewardLabelOf(locked.rewardVersion)}.${own ? ` Edits make a new version; release ${shown(locked.version)} stays locked.` : " A copy is editable but not comparable."}`
+            ? `Locked ${new Date(locked.at).toLocaleDateString(undefined, { day: "numeric", month: "short" })} · train ${locked.splits.train.length} · test ${locked.splits.test.length} scenarios · scorer ${rewardLabelOf(locked.rewardVersion)}${bench ? ` · grader ${bench.name} @ ${bench.pin}` : ""}.${own ? ` Edits make a new version; release ${shown(locked.version)} stays locked.` : " A copy is editable but not comparable."}`
             : st.stale
               ? `Checks last ran on ${shown(st.checkedVersion)}. This is ${shown(st.version)}, so they run again.`
               : running

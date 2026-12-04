@@ -5,6 +5,13 @@ import { causeOf, outcomeOfCause } from "../_mock/decoupled";
 
 const EMPTY = [];
 
+/* Demo playback speed for local recordings: VITE_DEMO_RUN_SPEED=4 in
+   frontend/.env plays every run four times faster. Unset, runs play at 1x. */
+const DEMO_RUN_SPEED = (() => {
+  const n = Number(import.meta.env?.VITE_DEMO_RUN_SPEED);
+  return Number.isFinite(n) && n > 0 ? n : 1;
+})();
+
 /**
  * Plays a built run back on a timer.
  *
@@ -113,7 +120,7 @@ export default function useRunPlayer({
   */
   const [lastEventAt, setLastEventAt] = useState(() => Date.now());
   const [now, setNow] = useState(() => Date.now());
-  const [speed, setSpeed] = useState(1);
+  const [speed, setSpeed] = useState(DEMO_RUN_SPEED);
   const [tasks, setTasks] = useState(() =>
     run.tasks.map((t) => ({
       ...t,

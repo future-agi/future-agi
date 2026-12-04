@@ -1,17 +1,28 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
 import {
+  Alert,
   Box,
   Button,
   Checkbox,
   FormControlLabel,
   IconButton,
   Stack,
+  TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import SideDrawer from "src/sections/simulate-v2/components/SideDrawer";
-import { OP_LABEL, PROFILES, SAMPLE_PLAN } from "./configPlan";
+import {
+  OP_LABEL,
+  PARTIAL_OF,
+  PROFILES,
+  SAMPLE_PLAN,
+  SAMPLE_PROMOTE,
+  STALE_TEXT,
+  COUNTS_OF,
+} from "./configPlan";
 
 /*
   Review a settings plan before it's applied (T38): the workspace it targets
@@ -25,11 +36,22 @@ const OP_COLOR = {
   remove: "status.danger.fg",
 };
 
-export default function ConfigPlanDrawer({ open, onClose }) {
-  const plan = SAMPLE_PLAN;
+export default function ConfigPlanDrawer({
+  open,
+  onClose,
+  mode = "apply",
+  state = "normal",
+  onDone,
+}) {
+  const promote = mode === "promote";
+  const plan = promote ? SAMPLE_PROMOTE : SAMPLE_PLAN;
   const [ack, setAck] = useState(false);
-  const [applied, setApplied] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [done, setDone] = useState(false);
+  const [failed, setFailed] = useState(null);
+  const stale = state === "stale";
   const risky = plan.changes.some((c) => c.danger);
+  const target = promote ? plan.to : plan.profile;
   const cell = {
     typography: "s2",
     py: 0.875,
@@ -37,6 +59,30 @@ export default function ConfigPlanDrawer({ open, onClose }) {
     borderBottom: 1,
     borderColor: "divider",
     verticalAlign: "top",
+  };
+  const needsTyped = promote;
+  const ready =
+    !stale &&
+    !done &&
+    !failed &&
+    (needsTyped ? typed.trim() === plan.to : !risky || ack);
+  const run = () => {
+    if (state === "partial") {
+      setFailed(PARTIAL_OF(plan));
+      return;
+    }
+    setDone(true);
+    onDone?.({
+      id: "ch-1043",
+      profile: target,
+      kind: promote ? "Promote" : "Apply",
+      summary: promote
+        ? `${plan.changes.length} changes from ${plan.from}`
+        : `Plan ${plan.id} · ${plan.changes.length} changes`,
+      by: "You",
+      at: "Just now",
+      rollback: !risky,
+    });
   };
   return (
     <SideDrawer open={open} onClose={onClose} width={760}>
@@ -55,13 +101,17 @@ export default function ConfigPlanDrawer({ open, onClose }) {
         >
           <Box flex={1} minWidth={0}>
             <Typography noWrap sx={{ typography: "m3", fontWeight: 600 }}>
-              {`Plan ${plan.id} · profile ${plan.profile}`}
+              {promote
+                ? "Promote staging → production"
+                : `Plan ${plan.id} · profile ${plan.profile}`}
             </Typography>
             <Typography
               noWrap
               sx={{ typography: "s2", color: "text.secondary" }}
             >
-              {`${PROFILES[plan.profile].workspace} workspace · from ${plan.file}`}
+              {promote
+                ? `Settings that differ · from ${plan.file}`
+                : `${PROFILES[plan.profile].workspace} · from ${plan.file}`}
             </Typography>
           </Box>
           <IconButton size="small" onClick={onClose} aria-label="Close">
@@ -73,33 +123,38 @@ export default function ConfigPlanDrawer({ open, onClose }) {
           spacing={2}
           sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}
         >
-          <Stack
-            direction="row"
-            spacing={1}
-            alignItems="flex-start"
-            sx={{
-              px: 1.5,
-              py: 1,
-              borderRadius: 1,
-              bgcolor: "background.neutral",
-            }}
-          >
-            <Iconify
-              icon="solar:info-circle-linear"
-              width={16}
-              sx={{ color: "text.secondary", mt: "2px", flexShrink: 0 }}
-            />
-            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-              Changes this workspace&apos;s settings only. It never deploys or
-              changes your agent, and simulation environments aren&apos;t
-              touched.
-            </Typography>
+          {stale && (
+            <Alert severity="warning" sx={{ typography: "s2" }}>
+              {STALE_TEXT}
+            </Alert>
+          )}
+
+          {failed && (
+            <Alert severity="error" sx={{ typography: "s2" }}>
+              {`${failed.done} of ${failed.total} applied · ${failed.reason}`}
+            </Alert>
+          )}
+
+          <Stack direction="row" spacing={2}>
+            {COUNTS_OF(plan).map(({ op, n }) => (
+              <Typography
+                key={op}
+                sx={{
+                  typography: "s2",
+                  fontWeight: 600,
+                  color: n ? OP_COLOR[op] : "text.disabled",
+                }}
+              >
+                {OP_LABEL[op].charAt(0)}
+                {n}
+              </Typography>
+            ))}
           </Stack>
 
           <Box component="table" sx={{ width: 1, borderCollapse: "collapse" }}>
             <Box component="thead">
               <Box component="tr">
-                {["", "Setting", "Change", "Rollback"].map((h) => (
+                {["", "Setting", "Change", "Undo"].map((h) => (
                   <Box
                     component="th"
                     key={h || "op"}
@@ -145,14 +200,16 @@ export default function ConfigPlanDrawer({ open, onClose }) {
                       color: c.danger ? "status.danger.fg" : "text.secondary",
                     }}
                   >
-                    {c.rollback}
+                    <Tooltip title={c.note || ""} placement="top">
+                      <span>{c.rollback}</span>
+                    </Tooltip>
                   </Box>
                 </Box>
               ))}
             </Box>
           </Box>
 
-          {risky && (
+          {risky && !promote && (
             <FormControlLabel
               sx={{ "& .MuiFormControlLabel-label": { typography: "s2" } }}
               control={
@@ -162,7 +219,7 @@ export default function ConfigPlanDrawer({ open, onClose }) {
                   onChange={(e) => setAck(e.target.checked)}
                 />
               }
-              label="I understand one change can't be rolled back."
+              label="I understand one change is irreversible"
             />
           )}
         </Stack>
@@ -180,21 +237,40 @@ export default function ConfigPlanDrawer({ open, onClose }) {
             flexShrink: 0,
           }}
         >
-          <Typography
-            sx={{ typography: "s3", color: "text.secondary", flex: 1 }}
-          >
-            {applied
-              ? "Applied to staging. Promote it to production when it's checked."
-              : `${plan.changes.length} changes. Same as fi config apply --profile ${plan.profile} --plan ${plan.id}.`}
-          </Typography>
+          {promote && !done ? (
+            <TextField
+              size="small"
+              value={typed}
+              disabled={stale || !!failed}
+              onChange={(e) => setTyped(e.target.value)}
+              placeholder='Type "production" to confirm'
+              sx={{ flex: 1 }}
+            />
+          ) : (
+            <Typography
+              sx={{ typography: "s3", color: "text.secondary", flex: 1 }}
+            >
+              {done
+                ? promote
+                  ? "Promoted · roll back from Recent changes"
+                  : "Applied to staging"
+                : `fi config apply --profile ${plan.profile} --plan ${plan.id}`}
+            </Typography>
+          )}
           <Button
             size="small"
             variant="contained"
             color="primary"
-            disabled={(risky && !ack) || applied}
-            onClick={() => setApplied(true)}
+            disabled={!ready}
+            onClick={run}
           >
-            {applied ? "Applied" : "Apply to staging"}
+            {done
+              ? promote
+                ? "Promoted"
+                : "Applied"
+              : promote
+                ? "Promote to production"
+                : "Apply to staging"}
           </Button>
         </Stack>
       </Box>
@@ -204,4 +280,9 @@ export default function ConfigPlanDrawer({ open, onClose }) {
 ConfigPlanDrawer.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
+  /* apply: review a plan · promote: staging → production */
+  mode: PropTypes.oneOf(["apply", "promote"]),
+  /* normal · stale · partial — the demo states */
+  state: PropTypes.oneOf(["normal", "stale", "partial"]),
+  onDone: PropTypes.func,
 };

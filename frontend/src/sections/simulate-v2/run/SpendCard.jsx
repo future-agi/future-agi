@@ -29,6 +29,7 @@ export default function SpendCard({
   const [value, setValue] = useState("");
   if (!spend?.cap) return null;
   const unit = voice ? "call" : "scenario";
+  const thing = voice ? "calls" : "conversations";
   const fmt = (n) => Math.round(n).toLocaleString();
   const inUse = spend.used + spend.running;
 
@@ -39,25 +40,21 @@ export default function SpendCard({
     tone = "warning";
     title =
       spend.reached === "stopped"
-        ? `Stop requested — no new ${unit}s start`
+        ? `Stop requested · no new ${unit}s start`
         : spend.reached === "credits"
-          ? `Low on credits this month — no new ${unit}s start`
+          ? `Low on credits · no new ${unit}s start`
           : spend.reached === "provider"
-            ? `Your ${providerName || "voice platform"} account hit its limit — no new ${unit}s start`
-            : `Limit reached — no new ${unit}s start`;
-    line = [
-      `${fmt(spend.used)} of ${fmt(spend.cap)} credits used`,
+            ? `${providerName || "Voice platform"} limit hit · no new ${unit}s start`
+            : `Stopped at limit · ${fmt(stats.notStarted || 0)} of ${fmt(stats.total || 0)} ${thing} not started, not charged`;
+    /* Spent / limit is in the run header; only what's still running here. */
+    line =
       stats.active > 0
-        ? `${stats.active} ${unit}${stats.active === 1 ? "" : "s"} still running may use up to ~${fmt(spend.running)} more`
-        : null,
-      stats.notStarted > 0 ? `${stats.notStarted} won't start` : null,
-    ]
-      .filter(Boolean)
-      .join(" · ");
+        ? `${stats.active} running, up to ~${fmt(spend.running)} more`
+        : "";
   } else if (spend.alert) {
     tone = "warning";
-    title = `${Math.round((inUse / spend.cap) * 100)}% of this run's limit`;
-    line = `${fmt(spend.used)} used and ~${fmt(spend.running)} held by running ${unit}s, of ${fmt(spend.cap)} credits.`;
+    title = `At ${Math.round((inUse / spend.cap) * 100)}% of limit`;
+    line = `${fmt(spend.used)} used · ~${fmt(spend.running)} held · limit ${fmt(spend.cap)} credits`;
   }
   if (!tone) return null;
 
@@ -87,16 +84,18 @@ export default function SpendCard({
         >
           {title}
         </Typography>
-        <Typography
-          noWrap
-          sx={{
-            typography: "s3",
-            color: "text.secondary",
-            fontVariantNumeric: "tabular-nums",
-          }}
-        >
-          {line}
-        </Typography>
+        {line && (
+          <Typography
+            noWrap
+            sx={{
+              typography: "s3",
+              color: "text.secondary",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            {line}
+          </Typography>
+        )}
       </Box>
       {!spend.reached && !lowering && (
         <Stack direction="row" gap={1} flexShrink={0}>

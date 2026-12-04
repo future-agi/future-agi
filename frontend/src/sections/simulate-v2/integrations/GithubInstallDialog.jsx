@@ -21,6 +21,7 @@ import {
 } from "../_mock/integrations";
 import BrandMark from "./BrandMark";
 import { Returning, WaitingForWindow } from "./ExternalPage";
+import ConnectWindowFrame from "./ConnectWindowFrame";
 import { CONNECT_PATHS, useConnectWindow } from "./connectWindow";
 
 const MONO = "ui-monospace, Menlo, monospace";
@@ -322,6 +323,7 @@ export default function GithubInstallDialog({
             )}
         </Stack>
       )}
+      <ConnectWindowFrame win={win} />
     </Dialog>
   );
 }

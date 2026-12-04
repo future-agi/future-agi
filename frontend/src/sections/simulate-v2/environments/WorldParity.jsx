@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
-import { Box, Stack, Typography } from "@mui/material";
+import { useState } from "react";
+import { Box, Button, Stack, Typography } from "@mui/material";
 import { subsetLineOf } from "../_mock/catalogue";
 
 /*
@@ -38,9 +39,15 @@ Row.propTypes = { label: PropTypes.node, children: PropTypes.node };
 
 const RESULT = { pass: "Pass", fail: "Fail" };
 
-export default function WorldParity({ entry }) {
+export default function WorldParity({ entry, onMatched }) {
   const b = entry.benchmark;
-  const p = b.parity;
+  /* "Raise limit to match": the mismatch is settled and the check reruns. */
+  const [raised, setRaised] = useState(false);
+  const base = b.parity;
+  const p =
+    raised && base.mismatch
+      ? { ...base, matched: base.total, mismatch: null }
+      : base;
   const ok = p.matched === p.total;
   const cell = {
     typography: "s2",
@@ -52,7 +59,7 @@ export default function WorldParity({ entry }) {
   return (
     <Stack spacing={2}>
       <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-        {`We run the benchmark here and score it with ${b.name}'s own grader. Before it's ready, a pinned reference run must score the same here as upstream, including a task it's known to fail.`}
+        Ready when a pinned reference run matches upstream.
       </Typography>
 
       <Box
@@ -65,9 +72,7 @@ export default function WorldParity({ entry }) {
         <Row label="Upstream">{`${b.upstream} @ ${b.pin}`}</Row>
         <Row label="Grader">{b.grader}</Row>
         <Row label="Tasks">
-          {subsetLineOf(entry)
-            ? `${subsetLineOf(entry)} — scores are for this subset, not the full benchmark`
-            : "All tasks"}
+          {subsetLineOf(entry) || "All tasks"}
         </Row>
         <Row label="Score parity">
           <Box
@@ -76,12 +81,29 @@ export default function WorldParity({ entry }) {
           >
             {ok ? "Matched" : "Not matched"}
           </Box>
-          {` — ${p.matched} of ${p.total} tasks score the same as upstream on ${p.reference}, including ${p.knownFailures} known failure`}
+          {` · ${p.matched} of ${p.total} match · ${p.knownFailures} known failure`}
         </Row>
+        {p.repeats && (
+          <Row label="Repeats">{`${p.repeats} per task · must pass every time`}</Row>
+        )}
+        {b.licence && (
+          <Row label="Licence">
+            {b.licence}
+            {b.needsAccess && (
+              <Box component="span" sx={{ color: "text.secondary" }}>
+                {" · Needs access"}
+              </Box>
+            )}
+          </Row>
+        )}
+        {b.note && <Row label="Comparable with">{b.note}</Row>}
       </Box>
 
       {p.mismatch && (
-        <Box
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1.5}
           role="alert"
           sx={{
             border: 1,
@@ -91,13 +113,33 @@ export default function WorldParity({ entry }) {
             py: 1,
           }}
         >
-          <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-            {`${p.mismatch.task} scores differently here`}
-          </Typography>
-          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-            {p.mismatch.why}
-          </Typography>
-        </Box>
+          <Box flex={1} minWidth={0}>
+            <Typography sx={{ typography: "s2", fontWeight: 600 }}>
+              {`${p.mismatch.task} scores differently here`}
+            </Typography>
+            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+              {p.mismatch.why}
+            </Typography>
+          </Box>
+          {p.mismatch.fix && (
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => {
+                setRaised(true);
+                onMatched?.();
+              }}
+              sx={{ flexShrink: 0, color: "text.primary", borderColor: "divider" }}
+            >
+              {p.mismatch.fix.label}
+            </Button>
+          )}
+        </Stack>
+      )}
+      {raised && base.mismatch?.fix && (
+        <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+          {base.mismatch.fix.done}
+        </Typography>
       )}
 
       <Box>
@@ -193,4 +235,8 @@ export default function WorldParity({ entry }) {
     </Stack>
   );
 }
-WorldParity.propTypes = { entry: PropTypes.object.isRequired };
+WorldParity.propTypes = {
+  entry: PropTypes.object.isRequired,
+  /* The mismatch was settled with "Raise limit to match". */
+  onMatched: PropTypes.func,
+};

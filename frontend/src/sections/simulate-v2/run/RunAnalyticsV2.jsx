@@ -14,6 +14,10 @@ import {
   Tooltip,
   Popover,
   Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
   IconButton,
   Tab,
   Button,
@@ -80,9 +84,14 @@ import {
   runSimQuery,
   simMetricCatalog,
   simRunsWithTasks,
+  viewFilterAttributes,
+  distinctAttributeValues,
+  passesViewFilters,
   RUN_RANGE_PRESETS,
   X_AXIS_OPTIONS,
 } from "./widgets/simWidgetQuery";
+import { ObjectFilterPanel } from "src/components/filter";
+import { membersOf } from "../_mock/improvementPolicy";
 import { useNavigate } from "react-router-dom";
 import { paths } from "src/routes/paths";
 import { useEnvState } from "../store";
@@ -2732,8 +2741,20 @@ function TaskDrilldownDrawer({
   subtitle,
   tasks: filtered,
   env,
+  runId,
 }) {
   const golden = useGoldenSet(env || {});
+  const navigate = useNavigate();
+  /* A row opens its call on the run it came from. */
+  const openCall = (t) => {
+    if (!env?.id) return;
+    const target = t.__runId || runId;
+    const url = `${paths.dashboard.simulate.simulationRun(env.id, target)}?call=${encodeURIComponent(t.id)}`;
+    /* The run page reads ?call= when it loads, so on this same run the
+       link is followed as a page load; another run is a normal route change. */
+    if (target === runId) window.location.assign(url);
+    else navigate(url);
+  };
   const covered = useDrawerCovered(open);
   return (
     <Dialog
@@ -2782,7 +2803,7 @@ function TaskDrilldownDrawer({
             }}
           >
             Drill-down · {filtered?.length || 0}{" "}
-            {filtered?.length === 1 ? "task" : "tasks"}
+            {filtered?.length === 1 ? "scenario" : "scenarios"}
           </Typography>
           <Typography
             sx={{
@@ -2812,7 +2833,7 @@ function TaskDrilldownDrawer({
         {!filtered || filtered.length === 0 ? (
           <Box sx={{ p: 4, textAlign: "center" }}>
             <Typography sx={{ fontSize: 13, color: "text.tertiary" }}>
-              No tasks match this selection.
+              No calls match this selection.
             </Typography>
           </Box>
         ) : (
@@ -2834,7 +2855,19 @@ function TaskDrilldownDrawer({
                     : "neutral";
               const isGold = golden.ids.includes(t.id);
               return (
-                <Box key={t.id || i} sx={{ px: 2.5, py: 1.5 }}>
+                <Box
+                  key={t.id || i}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => openCall(t)}
+                  onKeyDown={(e) => e.key === "Enter" && openCall(t)}
+                  sx={{
+                    px: 2.5,
+                    py: 1.5,
+                    cursor: "pointer",
+                    "&:hover": { bgcolor: "action.hover" },
+                  }}
+                >
                   <Stack direction="row" alignItems="baseline" spacing={1}>
                     <Typography
                       sx={{
@@ -2868,7 +2901,10 @@ function TaskDrilldownDrawer({
                     >
                       <IconButton
                         size="small"
-                        onClick={() => golden.toggle(t.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          golden.toggle(t.id);
+                        }}
                         sx={{
                           color: isGold ? "status.warning.fg" : "text.disabled",
                           "&:hover": { color: "status.warning.fg" },
@@ -2954,6 +2990,7 @@ TaskDrilldownDrawer.propTypes = {
   subtitle: PropTypes.node,
   tasks: PropTypes.array,
   env: PropTypes.object,
+  runId: PropTypes.string,
 };
 
 /**
@@ -6069,7 +6106,7 @@ LatencyHistogramPanel.propTypes = {
 /* ── shell ─────────────────────────────────────────────────────────── */
 
 export default function RunAnalyticsV2({
-  tasks,
+  tasks: allTasks,
   evals,
   env,
   runHistory,
@@ -6081,11 +6118,70 @@ export default function RunAnalyticsV2({
   /* Widget queries read every run of the environment (runs are their
      x-axis) — manual runs and improvement trials, numbered like the runs
      table. */
-  const simRuns = useMemo(
+  const allSimRuns = useMemo(
     () => simRunsWithTasks(env, envState),
     [env, envState],
   );
-  const simCatalog = useMemo(() => simMetricCatalog(simRuns), [simRuns]);
+  /* The view's filter: every number, chart and widget below reads only the
+     calls that match. */
+  const viewFilters = layout.filters;
+  const filterCount = Object.values(viewFilters).filter(
+    (v) => v?.length,
+  ).length;
+  const agentKind = useMemo(
+    () => ({
+      voice: env?.surface === "voice",
+      multi: membersOf(envState?.agent).length > 1,
+    }),
+    [env, envState],
+  );
+  const simRuns = useMemo(
+    () =>
+      filterCount
+        ? allSimRuns.map((r) => ({
+            ...r,
+            tasks: (r.tasks || []).filter((t) =>
+              passesViewFilters(t, viewFilters, r.agentVersion),
+            ),
+          }))
+        : allSimRuns,
+    [allSimRuns, viewFilters, filterCount],
+  );
+  /* The run on screen, narrowed by the same filter (read through the sim
+     rows, which carry attributes like the closing member). */
+  const tasks = useMemo(() => {
+    if (!filterCount) return allTasks;
+    const mine = simRuns.find((r) => r.id === currentRunId);
+    if (!mine) return allTasks;
+    const keep = new Set((mine.tasks || []).map((t) => t.id));
+    return (allTasks || []).filter((t) => keep.has(t.id));
+  }, [allTasks, simRuns, currentRunId, filterCount]);
+  const filterFields = useMemo(
+    () =>
+      viewFilterAttributes(agentKind).map((a) => ({
+        value: a.id,
+        label: a.name,
+        type: "enum",
+        choices: distinctAttributeValues(a.id, allSimRuns),
+      })),
+    [agentKind, allSimRuns],
+  );
+  const [filterAnchor, setFilterAnchor] = useState(null);
+  const applyViewFilters = (result) => {
+    if (!result) return layout.setFilters({});
+    if (!Array.isArray(result)) return layout.setFilters(result);
+    const flat = {};
+    result.forEach((r) => {
+      const values = Array.isArray(r.value)
+        ? r.value
+        : r.value != null
+          ? [r.value]
+          : [];
+      if (values.length) flat[r.field] = [...(flat[r.field] || []), ...values];
+    });
+    layout.setFilters(flat);
+  };
+  const simCatalog = useMemo(() => simMetricCatalog(allSimRuns), [allSimRuns]);
   /* The layout object is rebuilt every render; read it through a ref so the
      context value only changes when the data does, not on every render. */
   const layoutRef = useRef(layout);
@@ -6121,6 +6217,7 @@ export default function RunAnalyticsV2({
     opts: null,
   });
   const [renameTarget, setRenameTarget] = useState(null); // custom widget id
+  const [deleteTarget, setDeleteTarget] = useState(null); // { id, title }
   const [renameValue, setRenameValue] = useState("");
 
   /* Deep-link: on mount, if the URL carries ?view=<name> and the
@@ -6150,6 +6247,12 @@ export default function RunAnalyticsV2({
     };
     window.addEventListener("run-analytics:rename", handler);
     return () => window.removeEventListener("run-analytics:rename", handler);
+  }, []);
+  /* Deleting a saved widget removes its query for good — ask first. */
+  useEffect(() => {
+    const handler = (e) => setDeleteTarget(e.detail || null);
+    window.addEventListener("run-analytics:delete", handler);
+    return () => window.removeEventListener("run-analytics:delete", handler);
   }, []);
 
   /* Billing as the Cost tab reads it: the run's graders resolved by id. */
@@ -6252,6 +6355,7 @@ export default function RunAnalyticsV2({
         subtitle={drilldown?.subtitle}
         tasks={drilldown?.tasks}
         env={env}
+        runId={currentRunId}
       />
       <Stack spacing={2} className="analytics-root">
         {/* Print CSS — activates when the user hits Cmd+P or the Export
@@ -6309,6 +6413,11 @@ export default function RunAnalyticsV2({
             onReorder={layout.reorderViews}
           />
           <ToolbarButton
+            icon="solar:filter-linear"
+            label={filterCount ? `Filter (${filterCount})` : "Filter"}
+            onClick={(e) => setFilterAnchor(e.currentTarget)}
+          />
+          <ToolbarButton
             icon="solar:add-circle-linear"
             label="Add widget"
             onClick={() => simWidgets.open("new")}
@@ -6328,6 +6437,62 @@ export default function RunAnalyticsV2({
             onClick={() => window.print()}
           />
         </Stack>
+
+        {filterCount > 0 && (
+          <Stack
+            direction="row"
+            alignItems="center"
+            flexWrap="wrap"
+            gap={1}
+            className="analytics-no-print"
+          >
+            {Object.entries(viewFilters)
+              .filter(([, v]) => v?.length)
+              .map(([id, vals]) => {
+                const name =
+                  filterFields.find((f) => f.value === id)?.label || id;
+                const shown =
+                  vals.length <= 2
+                    ? vals.join(", ")
+                    : `${vals.slice(0, 2).join(", ")} +${vals.length - 2}`;
+                return (
+                  <FilterChip
+                    key={id}
+                    label={`${name}: ${shown}`}
+                    onRemove={() => {
+                      const { [id]: _drop, ...rest } = viewFilters;
+                      layout.setFilters(rest);
+                    }}
+                  />
+                );
+              })}
+            <ButtonBase
+              onClick={() => layout.setFilters({})}
+              sx={{ fontSize: 12, color: "text.secondary", px: 0.5 }}
+            >
+              Clear all
+            </ButtonBase>
+            <Typography sx={{ fontSize: 12, color: "text.tertiary" }}>
+              Showing {tasks?.length || 0} of {allTasks?.length || 0} scenarios
+              in this view
+            </Typography>
+          </Stack>
+        )}
+
+        {filterCount > 0 && !tasks?.length && (
+          <Alert
+            severity="info"
+            className="analytics-no-print"
+            action={
+              <Button size="small" onClick={() => layout.setFilters({})}>
+                Clear filters
+              </Button>
+            }
+          >
+            No scenarios in this run match the filter. Every number below is
+            empty until you change it.
+          </Alert>
+        )}
 
         {/* 2. Regression banner (only when a prior run exists). Kept as a
           fixed lede — it's a run-level alert, not a widget the user
@@ -6376,6 +6541,15 @@ export default function RunAnalyticsV2({
           />
         </SimWidgetsContext.Provider>
       </Stack>
+      <ObjectFilterPanel
+        anchorEl={filterAnchor}
+        open={!!filterAnchor}
+        onClose={() => setFilterAnchor(null)}
+        filterFields={filterFields}
+        currentFilters={viewFilters}
+        onApply={applyViewFilters}
+        aiPlaceholder="Ask AI — e.g. 'show calls from impatient callers'"
+      />
       <HiddenWidgetsPopover
         anchorEl={hiddenAnchor}
         onClose={() => setHiddenAnchor(null)}
@@ -6401,6 +6575,38 @@ export default function RunAnalyticsV2({
           graderResults: deriveGraderResults(tasks, evals),
         }}
       />
+      <ClosableDialog
+        open={!!deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        maxWidth={false}
+        PaperProps={{ sx: { maxWidth: 480 } }}
+      >
+        <DialogTitle>
+          Delete &ldquo;{deleteTarget?.title || "widget"}&rdquo;?
+        </DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            Its metric, filters and chart settings are removed from this view.
+            Other views keep their own copy.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button size="small" onClick={() => setDeleteTarget(null)}>
+            Cancel
+          </Button>
+          <Button
+            size="small"
+            color="error"
+            variant="contained"
+            onClick={() => {
+              layout.removeCustomWidget(deleteTarget.id);
+              setDeleteTarget(null);
+            }}
+          >
+            Delete
+          </Button>
+        </DialogActions>
+      </ClosableDialog>
       <RenameWidgetDialog
         open={!!renameTarget}
         title={renameValue}
@@ -6754,6 +6960,12 @@ function LayoutSection({
                 }),
               );
             },
+            confirmDelete: (targetId, title) =>
+              window.dispatchEvent(
+                new CustomEvent("run-analytics:delete", {
+                  detail: { id: targetId, title },
+                }),
+              ),
             openCustomizeCopy: (targetId) => {
               const snap = snapshotAsCustom(targetId);
               layout.addCustomWidget(snap);
@@ -6824,6 +7036,7 @@ function buildPanelActions({
   openEditor,
   openRename,
   openCustomizeCopy,
+  confirmDelete,
 }) {
   /* Widgets built on a query (saved sim widgets, and every built-in that has
      a query form) open in the full-page editor. Legacy custom widgets keep
@@ -6859,7 +7072,7 @@ function buildPanelActions({
       ? () => openRename?.(id, customWidget?.title || "")
       : null,
     onCustomizeCopy: isCustom ? null : () => openCustomizeCopy?.(id),
-    onDelete: isCustom ? () => layout.removeCustomWidget(id) : null,
+    onDelete: isCustom ? () => confirmDelete?.(id, customWidget?.title) : null,
     /* Menu Download → click the panel's own CSV icon so built-in
        and custom widgets share the same download path without
        prop-threading exportRows all the way back up here. */
@@ -7014,6 +7227,30 @@ function SimWidgetPanel({ config }) {
         : { series: [], buckets: [] },
     [config.query, sim],
   );
+  const drill = useDrilldown();
+  /* Every call of every run in the widget's reach, by the key the query
+     kept on each point. */
+  const byKey = useMemo(() => {
+    const m = new Map();
+    (sim?.runs || []).forEach((r) =>
+      (r.tasks || []).forEach((t) =>
+        m.set(`${r.id}::${t.id}`, { ...t, __runId: r.id }),
+      ),
+    );
+    return m;
+  }, [sim]);
+  const openCalls = ({ series, index }) => {
+    const keys = index == null ? series.callKeys : series.data[index]?.calls;
+    const calls = (keys || []).map((k) => byKey.get(k)).filter(Boolean);
+    const bucket = index == null ? null : result.buckets[index];
+    drill({
+      title: bucket ? `${series.name} · ${bucket.label}` : series.name,
+      subtitle: bucket
+        ? [bucket.sub, config.title].filter(Boolean).join(" · ")
+        : config.title,
+      tasks: calls,
+    });
+  };
   const visible = Array.isArray(config.visible_series)
     ? new Set(config.visible_series)
     : null;
@@ -7046,6 +7283,7 @@ function SimWidgetPanel({ config }) {
           axisConfig={config.axis_config}
           visible={visible}
           display={config.display || undefined}
+          onDrill={openCalls}
           compact
         />
       </Box>

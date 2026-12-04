@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useEffect, useRef, useState } from "react";
 
 /**
  * The provider's page (GitHub's install page, Slack's consent page) opens in
- * its own window, as it does for real, and reports back with postMessage —
- * standing in for the redirect to our setup / callback URL.
+ * a window drawn over Future AGI (ConnectWindowFrame) and reports back, standing
+ * in for the redirect to our setup / callback URL. It used to be a real popup,
+ * but browsers that turn popups into tabs broke the flow (Vel, 3 Dec).
  */
 const MSG = "fagi-proto-connect";
 
@@ -12,16 +13,22 @@ export const CONNECT_PATHS = {
   slack: "/proto/slack-authorize",
 };
 
-const features = () => {
-  const w = 720;
-  const h = 780;
-  const left = Math.max(0, window.screenX + (window.outerWidth - w) / 2);
-  const top = Math.max(0, window.screenY + (window.outerHeight - h) / 2);
-  return `popup,width=${w},height=${h},left=${left},top=${top}`;
+/** Set while a provider page renders inside Future AGI: { search }. */
+export const ConnectWindowContext = createContext(null);
+
+let inPageReply = null;
+/** ConnectWindowFrame registers where an in-page provider page replies. */
+export const setInPageReply = (fn) => {
+  inPageReply = fn;
 };
 
-/** In the provider window: tell Future AGI what happened, then close. */
+/** In the provider page: tell Future AGI what happened. */
 export const replyToOpener = (payload) => {
+  if (inPageReply) {
+    inPageReply({ type: MSG, ...payload });
+    return true;
+  }
+  /* Opened as a real popup (e.g. the /proto route opened by hand). */
   if (!window.opener) return false;
   window.opener.postMessage({ type: MSG, ...payload }, window.location.origin);
   setTimeout(() => window.close(), 60);
@@ -29,63 +36,59 @@ export const replyToOpener = (payload) => {
 };
 
 /**
- * In Future AGI: open the provider window and hear back from it.
- * `onResult` gets the window's message, or { outcome: "closed" } when the
- * person closes the window without finishing (no redirect ever comes).
+ * In Future AGI: open the provider page and hear back from it. Render
+ * <ConnectWindowFrame win={win} /> next to the caller. `onResult` gets the
+ * page's message, or { outcome: "closed" } when the person closes the window
+ * without finishing (no redirect ever comes).
  */
 export function useConnectWindow(onResult) {
-  const win = useRef(null);
   const settled = useRef(false);
   /* Several screens mount this; only the one that opened the window listens. */
   const mine = useRef(false);
   const handler = useRef(onResult);
   handler.current = onResult;
-  const [status, setStatus] = useState("idle"); // idle | open | blocked
+  const [status, setStatus] = useState("idle"); // idle | open
+  const [url, setUrl] = useState(null);
 
+  const deliver = useCallback((data) => {
+    if (data?.type !== MSG || !mine.current) return;
+    mine.current = false;
+    settled.current = true;
+    setStatus("idle");
+    setUrl(null);
+    handler.current(data);
+  }, []);
+
+  /* A real popup's postMessage, if the page was ever opened that way. */
   useEffect(() => {
     const onMessage = (e) => {
-      if (e.origin !== window.location.origin || e.data?.type !== MSG || !mine.current) return;
-      mine.current = false;
-      settled.current = true;
-      setStatus("idle");
-      handler.current(e.data);
+      if (e.origin === window.location.origin) deliver(e.data);
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, []);
+  }, [deliver]);
 
-  useEffect(() => {
-    if (status !== "open") return undefined;
-    const t = setInterval(() => {
-      if (!win.current?.closed) return;
-      clearInterval(t);
-      setStatus("idle");
-      /* Give a just-sent message the chance to land first. */
-      setTimeout(() => {
-        if (settled.current) return;
-        mine.current = false;
-        handler.current({ outcome: "closed" });
-      }, 150);
-    }, 400);
-    return () => clearInterval(t);
-  }, [status]);
-
-  const open = useCallback((url) => {
+  const open = useCallback((next) => {
     settled.current = false;
     mine.current = true;
-    const w = window.open(url, "fagi-connect", features());
-    if (!w) { setStatus("blocked"); return; }
-    win.current = w;
-    w.focus();
+    setUrl(next);
     setStatus("open");
   }, []);
-  const focus = useCallback(() => win.current?.focus(), []);
+  /* The person closed the window without finishing. */
+  const dismiss = useCallback(() => {
+    setUrl(null);
+    setStatus("idle");
+    if (settled.current) return;
+    mine.current = false;
+    handler.current({ outcome: "closed" });
+  }, []);
+  const focus = useCallback(() => {}, []);
   const close = useCallback(() => {
     settled.current = true; // closing it ourselves isn't the person cancelling on the provider
     mine.current = false;
-    win.current?.close();
+    setUrl(null);
     setStatus("idle");
   }, []);
 
-  return { open, focus, close, status };
+  return { open, focus, close, status, url, deliver, dismiss };
 }

@@ -20,8 +20,10 @@ const DEFAULT_SECTION_ORDER = SECTIONS.map((s) => s.id);
  * side doesn't change.
  */
 
-const STORAGE_KEY = (surface) => `simulate-v2:run-analytics-layout:${surface || "generic"}`;
-const CUSTOM_STORAGE_KEY = (surface) => `simulate-v2:run-analytics-custom:${surface || "generic"}`;
+const STORAGE_KEY = (surface) =>
+  `simulate-v2:run-analytics-layout:${surface || "generic"}`;
+const CUSTOM_STORAGE_KEY = (surface) =>
+  `simulate-v2:run-analytics-custom:${surface || "generic"}`;
 
 /**
  * Shape of storage:
@@ -38,13 +40,17 @@ function readStorage(surface) {
     const raw = window.localStorage.getItem(STORAGE_KEY(surface));
     if (!raw) return null;
     return JSON.parse(raw);
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 function writeStorage(surface, state) {
   try {
     window.localStorage.setItem(STORAGE_KEY(surface), JSON.stringify(state));
-  } catch { /* quota etc — best effort */ }
+  } catch {
+    /* quota etc — best effort */
+  }
 }
 
 const DEFAULT_VIEW_NAME = "Default";
@@ -76,6 +82,9 @@ function makeDefault(surface) {
        registry default so re-ordered defaults reach saved layouts. */
     sectionOrderCustom: false,
     knownIds: allEligibleIds(surface),
+    /* View-wide filter — { [attribute id]: values[] }. Every number and
+       chart in the view reads only the calls that match. */
+    filters: {},
   };
 }
 
@@ -94,13 +103,16 @@ function hydrate(surface) {
      miss it. */
   const eligible = new Set(allEligibleIds(surface));
   const views = { ...stored.views };
-  if (!views[DEFAULT_VIEW_NAME]) views[DEFAULT_VIEW_NAME] = makeDefault(surface);
+  if (!views[DEFAULT_VIEW_NAME])
+    views[DEFAULT_VIEW_NAME] = makeDefault(surface);
   Object.keys(views).forEach((name) => {
     const v = views[name] || {};
     const custom = Array.isArray(v.custom) ? v.custom.filter(Boolean) : [];
     const customIds = new Set(custom.map((w) => w.id));
     const currentOrder = Array.isArray(v.order) ? v.order : [];
-    const cleaned = currentOrder.filter((id) => eligible.has(id) || customIds.has(id));
+    const cleaned = currentOrder.filter(
+      (id) => eligible.has(id) || customIds.has(id),
+    );
     const seen = new Set(cleaned);
     /* Append built-in panels shipped since this view was saved. A panel
        the view already knew about and isn't in `order` was hidden on
@@ -113,28 +125,42 @@ function hydrate(surface) {
        DEFAULT_SECTION_ORDER — drop unknown sections (renamed /
        removed in code) and append any new registry sections at
        the bottom so users notice them without losing their layout. */
-    const sectionOrderCustom = !!v.sectionOrderCustom && Array.isArray(v.sectionOrder);
-    const rawSectionOrder = sectionOrderCustom ? v.sectionOrder : [...DEFAULT_SECTION_ORDER];
+    const sectionOrderCustom =
+      !!v.sectionOrderCustom && Array.isArray(v.sectionOrder);
+    const rawSectionOrder = sectionOrderCustom
+      ? v.sectionOrder
+      : [...DEFAULT_SECTION_ORDER];
     const knownSections = new Set(DEFAULT_SECTION_ORDER);
     const seenSections = new Set();
     const cleanedSectionOrder = [];
     rawSectionOrder.forEach((sid) => {
       if (knownSections.has(sid) && !seenSections.has(sid)) {
-        cleanedSectionOrder.push(sid); seenSections.add(sid);
+        cleanedSectionOrder.push(sid);
+        seenSections.add(sid);
       }
     });
-    DEFAULT_SECTION_ORDER.forEach((sid) => { if (!seenSections.has(sid)) cleanedSectionOrder.push(sid); });
+    DEFAULT_SECTION_ORDER.forEach((sid) => {
+      if (!seenSections.has(sid)) cleanedSectionOrder.push(sid);
+    });
     views[name] = {
-      order: cleaned, custom,
+      order: cleaned,
+      custom,
       spans: v.spans && typeof v.spans === "object" ? v.spans : {},
-      sectionOverrides: v.sectionOverrides && typeof v.sectionOverrides === "object" ? v.sectionOverrides : {},
-      overrides: v.overrides && typeof v.overrides === "object" ? v.overrides : {},
+      sectionOverrides:
+        v.sectionOverrides && typeof v.sectionOverrides === "object"
+          ? v.sectionOverrides
+          : {},
+      overrides:
+        v.overrides && typeof v.overrides === "object" ? v.overrides : {},
       sectionOrder: cleanedSectionOrder,
       sectionOrderCustom,
       knownIds: allEligibleIds(surface),
+      filters: v.filters && typeof v.filters === "object" ? v.filters : {},
     };
   });
-  const activeView = views[stored.activeView] ? stored.activeView : DEFAULT_VIEW_NAME;
+  const activeView = views[stored.activeView]
+    ? stored.activeView
+    : DEFAULT_VIEW_NAME;
   return { activeView, views };
 }
 
@@ -143,12 +169,17 @@ export function useRunLayout({ surface }) {
 
   /* Rehydrate if the surface changes (e.g., user opens a chat run
      after a voice one in the same session). */
-  useEffect(() => { setState(hydrate(surface)); }, [surface]);
-
-  const persist = useCallback((next) => {
-    writeStorage(surface, next);
-    return next;
+  useEffect(() => {
+    setState(hydrate(surface));
   }, [surface]);
+
+  const persist = useCallback(
+    (next) => {
+      writeStorage(surface, next);
+      return next;
+    },
+    [surface],
+  );
 
   const currentView = state.views[state.activeView] || makeDefault(surface);
   const order = currentView.order;
@@ -157,6 +188,7 @@ export function useRunLayout({ surface }) {
   const sectionOverrides = currentView.sectionOverrides || {};
   const overrides = currentView.overrides || {};
   const sectionOrder = currentView.sectionOrder || [...DEFAULT_SECTION_ORDER];
+  const filters = currentView.filters || {};
 
   const visibleIds = order;
   const hiddenIds = useMemo(() => {
@@ -175,142 +207,174 @@ export function useRunLayout({ surface }) {
     setState((prev) => {
       const view = prev.views[prev.activeView] || makeDefault(surface);
       const nextView = mutator(view);
-      const next = { ...prev, views: { ...prev.views, [prev.activeView]: nextView } };
+      const next = {
+        ...prev,
+        views: { ...prev.views, [prev.activeView]: nextView },
+      };
       persist(next);
       return next;
     });
   };
 
-  const move = (id, toIndex) => patchActiveView((v) => {
-    const withoutId = v.order.filter((x) => x !== id);
-    const clamped = Math.max(0, Math.min(toIndex, withoutId.length));
-    withoutId.splice(clamped, 0, id);
-    return { ...v, order: withoutId };
-  });
+  const move = (id, toIndex) =>
+    patchActiveView((v) => {
+      const withoutId = v.order.filter((x) => x !== id);
+      const clamped = Math.max(0, Math.min(toIndex, withoutId.length));
+      withoutId.splice(clamped, 0, id);
+      return { ...v, order: withoutId };
+    });
 
-  const reorder = (nextOrder) => patchActiveView((v) => ({ ...v, order: nextOrder }));
+  const reorder = (nextOrder) =>
+    patchActiveView((v) => ({ ...v, order: nextOrder }));
 
-  const hide = (id) => patchActiveView((v) => ({ ...v, order: v.order.filter((x) => x !== id) }));
+  const hide = (id) =>
+    patchActiveView((v) => ({ ...v, order: v.order.filter((x) => x !== id) }));
 
   /* Restore a built-in to its default slot: just before the next
      default-order panel that's still visible. Custom widgets append. */
-  const show = (id) => patchActiveView((v) => {
-    if (v.order.includes(id)) return v;
-    const defaults = defaultVisibleIds(surface);
-    const at = defaults.indexOf(id);
-    const nextVisible = at === -1 ? null : defaults.slice(at + 1).find((d) => v.order.includes(d));
-    const order = [...v.order];
-    order.splice(nextVisible ? order.indexOf(nextVisible) : order.length, 0, id);
-    return { ...v, order };
-  });
+  const show = (id) =>
+    patchActiveView((v) => {
+      if (v.order.includes(id)) return v;
+      const defaults = defaultVisibleIds(surface);
+      const at = defaults.indexOf(id);
+      const nextVisible =
+        at === -1
+          ? null
+          : defaults.slice(at + 1).find((d) => v.order.includes(d));
+      const order = [...v.order];
+      order.splice(
+        nextVisible ? order.indexOf(nextVisible) : order.length,
+        0,
+        id,
+      );
+      return { ...v, order };
+    });
 
-  const reset = () => setState((prev) => {
-    const next = {
-      ...prev,
-      views: { ...prev.views, [prev.activeView]: makeDefault(surface) },
-    };
-    persist(next);
-    return next;
-  });
+  const reset = () =>
+    setState((prev) => {
+      const next = {
+        ...prev,
+        views: { ...prev.views, [prev.activeView]: makeDefault(surface) },
+      };
+      persist(next);
+      return next;
+    });
 
-  const addCustomWidget = (widget) => patchActiveView((v) => ({
-    ...v,
-    order: [...v.order, widget.id],
-    custom: [...v.custom, widget],
-  }));
+  const addCustomWidget = (widget) =>
+    patchActiveView((v) => ({
+      ...v,
+      order: [...v.order, widget.id],
+      custom: [...v.custom, widget],
+    }));
 
-  const updateCustomWidget = (id, patch) => patchActiveView((v) => ({
-    ...v,
-    custom: v.custom.map((w) => (w.id === id ? { ...w, ...patch } : w)),
-  }));
+  const updateCustomWidget = (id, patch) =>
+    patchActiveView((v) => ({
+      ...v,
+      custom: v.custom.map((w) => (w.id === id ? { ...w, ...patch } : w)),
+    }));
 
-  const removeCustomWidget = (id) => patchActiveView((v) => ({
-    ...v,
-    order: v.order.filter((x) => x !== id),
-    custom: v.custom.filter((w) => w.id !== id),
-    spans: omitKey(v.spans, id),
-  }));
+  const removeCustomWidget = (id) =>
+    patchActiveView((v) => ({
+      ...v,
+      order: v.order.filter((x) => x !== id),
+      custom: v.custom.filter((w) => w.id !== id),
+      spans: omitKey(v.spans, id),
+    }));
 
-  const duplicateCustomWidget = (id) => patchActiveView((v) => {
-    const src = v.custom.find((w) => w.id === id);
-    if (!src) return v;
-    const copy = { ...src, id: `custom-${Math.random().toString(36).slice(2, 10)}`, title: `${src.title} (copy)` };
-    const idx = v.order.indexOf(id);
-    const nextOrder = [...v.order];
-    if (idx >= 0) nextOrder.splice(idx + 1, 0, copy.id);
-    else nextOrder.push(copy.id);
-    return { ...v, order: nextOrder, custom: [...v.custom, copy] };
-  });
+  const duplicateCustomWidget = (id) =>
+    patchActiveView((v) => {
+      const src = v.custom.find((w) => w.id === id);
+      if (!src) return v;
+      const copy = {
+        ...src,
+        id: `custom-${Math.random().toString(36).slice(2, 10)}`,
+        title: `${src.title} (copy)`,
+      };
+      const idx = v.order.indexOf(id);
+      const nextOrder = [...v.order];
+      if (idx >= 0) nextOrder.splice(idx + 1, 0, copy.id);
+      else nextOrder.push(copy.id);
+      return { ...v, order: nextOrder, custom: [...v.custom, copy] };
+    });
 
-  const setSpan = (id, span) => patchActiveView((v) => ({
-    ...v,
-    spans: { ...v.spans, [id]: span },
-  }));
+  const setSpan = (id, span) =>
+    patchActiveView((v) => ({
+      ...v,
+      spans: { ...v.spans, [id]: span },
+    }));
 
-  const resetSpan = (id) => patchActiveView((v) => ({
-    ...v,
-    spans: omitKey(v.spans, id),
-  }));
+  const resetSpan = (id) =>
+    patchActiveView((v) => ({
+      ...v,
+      spans: omitKey(v.spans, id),
+    }));
 
-  const setSectionOverride = (id, sectionId) => patchActiveView((v) => ({
-    ...v,
-    sectionOverrides: { ...v.sectionOverrides, [id]: sectionId },
-  }));
+  const setSectionOverride = (id, sectionId) =>
+    patchActiveView((v) => ({
+      ...v,
+      sectionOverrides: { ...v.sectionOverrides, [id]: sectionId },
+    }));
 
-  const resetSectionOverride = (id) => patchActiveView((v) => ({
-    ...v,
-    sectionOverrides: omitKey(v.sectionOverrides, id),
-  }));
+  const resetSectionOverride = (id) =>
+    patchActiveView((v) => ({
+      ...v,
+      sectionOverrides: omitKey(v.sectionOverrides, id),
+    }));
 
   /* Atomic reorder + section-move — used on drag drop so a single
      patch flows through storage. Two separate setState calls
      technically compose, but keeping it in one mutation makes the
      intent grep-able and avoids any transient render where the
      widget has its new position but old section. */
-  const reorderAndSection = (nextOrder, id, sectionId) => patchActiveView((v) => ({
-    ...v,
-    order: nextOrder,
-    sectionOverrides: sectionId
-      ? { ...v.sectionOverrides, [id]: sectionId }
-      : v.sectionOverrides,
-  }));
+  const reorderAndSection = (nextOrder, id, sectionId) =>
+    patchActiveView((v) => ({
+      ...v,
+      order: nextOrder,
+      sectionOverrides: sectionId
+        ? { ...v.sectionOverrides, [id]: sectionId }
+        : v.sectionOverrides,
+    }));
 
-  const reorderSections = (nextSectionOrder) => patchActiveView((v) => ({
-    ...v,
-    sectionOrder: nextSectionOrder,
-    sectionOrderCustom: true,
-  }));
+  const reorderSections = (nextSectionOrder) =>
+    patchActiveView((v) => ({
+      ...v,
+      sectionOrder: nextSectionOrder,
+      sectionOrderCustom: true,
+    }));
 
-  const resetSectionOrder = () => patchActiveView((v) => ({
-    ...v,
-    sectionOrder: [...DEFAULT_SECTION_ORDER],
-    sectionOrderCustom: false,
-  }));
+  const resetSectionOrder = () =>
+    patchActiveView((v) => ({
+      ...v,
+      sectionOrder: [...DEFAULT_SECTION_ORDER],
+      sectionOrderCustom: false,
+    }));
 
   /* Widget-level config overrides. patchOverride merges into any
      existing override map for that id (last write wins per key).
      Every editable field a user changes on a shipped widget lands
      here; the renderer applies them on top of defaultConfig at
      render time. Reset empties the entry. */
-  const patchOverride = (id, patch) => patchActiveView((v) => ({
-    ...v,
-    overrides: {
-      ...v.overrides,
-      [id]: { ...(v.overrides?.[id] || {}), ...patch },
-    },
-  }));
+  const patchOverride = (id, patch) =>
+    patchActiveView((v) => ({
+      ...v,
+      overrides: {
+        ...v.overrides,
+        [id]: { ...(v.overrides?.[id] || {}), ...patch },
+      },
+    }));
 
   /* Unified reset — clears every user modification for this widget:
      the config overrides map, the resize override, and the section
      override. A user hitting "Reset to default" on a widget expects
      it to return to exactly how it shipped, regardless of which
      control they used to change it. */
-  const resetOverride = (id) => patchActiveView((v) => ({
-    ...v,
-    overrides: omitKey(v.overrides, id),
-    spans: omitKey(v.spans, id),
-    sectionOverrides: omitKey(v.sectionOverrides, id),
-  }));
+  const resetOverride = (id) =>
+    patchActiveView((v) => ({
+      ...v,
+      overrides: omitKey(v.overrides, id),
+      spans: omitKey(v.spans, id),
+      sectionOverrides: omitKey(v.sectionOverrides, id),
+    }));
 
   const hasOverrides = (id) => {
     const cfg = overrides[id];
@@ -322,22 +386,28 @@ export function useRunLayout({ surface }) {
 
   const getOverride = (id) => overrides[id];
 
-  const moveTo = (id, index) => patchActiveView((v) => {
-    const filtered = v.order.filter((x) => x !== id);
-    const clamped = Math.max(0, Math.min(index, filtered.length));
-    filtered.splice(clamped, 0, id);
-    return { ...v, order: filtered };
-  });
+  /* Filters belong to the view, so a saved view keeps them. */
+  const setFilters = (next) =>
+    patchActiveView((v) => ({ ...v, filters: next || {} }));
+
+  const moveTo = (id, index) =>
+    patchActiveView((v) => {
+      const filtered = v.order.filter((x) => x !== id);
+      const clamped = Math.max(0, Math.min(index, filtered.length));
+      filtered.splice(clamped, 0, id);
+      return { ...v, order: filtered };
+    });
 
   /* ── named views ─────────────────────────────────────────────── */
   const viewNames = useMemo(() => Object.keys(state.views), [state.views]);
 
-  const switchView = (name) => setState((prev) => {
-    if (!prev.views[name]) return prev;
-    const next = { ...prev, activeView: name };
-    persist(next);
-    return next;
-  });
+  const switchView = (name) =>
+    setState((prev) => {
+      if (!prev.views[name]) return prev;
+      const next = { ...prev, activeView: name };
+      persist(next);
+      return next;
+    });
 
   /* Save the arrangement on screen as a new view and switch to it.
      A name that's already taken gets a " (2)", " (3)"… suffix. */
@@ -347,49 +417,68 @@ export function useRunLayout({ surface }) {
     let finalName = base;
     for (let i = 2; prev.views[finalName]; i += 1) finalName = `${base} (${i})`;
     const source = prev.views[sourceName] || makeDefault(surface);
-    const next = { activeView: finalName, views: { ...prev.views, [finalName]: cloneView(source) } };
+    const next = {
+      activeView: finalName,
+      views: { ...prev.views, [finalName]: cloneView(source) },
+    };
     persist(next);
     return next;
   };
 
-  const saveAsView = (name) => setState((prev) => addViewFrom(prev, prev.activeView, name));
+  const saveAsView = (name) =>
+    setState((prev) => addViewFrom(prev, prev.activeView, name));
 
-  const duplicateView = (name) => setState((prev) => (
-    prev.views[name] ? addViewFrom(prev, name, `${name} (copy)`) : prev
-  ));
+  const duplicateView = (name) =>
+    setState((prev) =>
+      prev.views[name] ? addViewFrom(prev, name, `${name} (copy)`) : prev,
+    );
 
   /* Tab drag reorder. Default stays pinned first. */
-  const reorderViews = (names) => setState((prev) => {
-    const ordered = [DEFAULT_VIEW_NAME, ...names.filter((n) => n !== DEFAULT_VIEW_NAME)];
-    const views = {};
-    ordered.forEach((n) => { if (prev.views[n]) views[n] = prev.views[n]; });
-    Object.keys(prev.views).forEach((n) => { if (!views[n]) views[n] = prev.views[n]; });
-    const next = { ...prev, views };
-    persist(next);
-    return next;
-  });
+  const reorderViews = (names) =>
+    setState((prev) => {
+      const ordered = [
+        DEFAULT_VIEW_NAME,
+        ...names.filter((n) => n !== DEFAULT_VIEW_NAME),
+      ];
+      const views = {};
+      ordered.forEach((n) => {
+        if (prev.views[n]) views[n] = prev.views[n];
+      });
+      Object.keys(prev.views).forEach((n) => {
+        if (!views[n]) views[n] = prev.views[n];
+      });
+      const next = { ...prev, views };
+      persist(next);
+      return next;
+    });
 
-  const renameView = (from, to) => setState((prev) => {
-    const trimmed = (to || "").trim();
-    if (!trimmed || !prev.views[from] || prev.views[trimmed]) return prev;
-    if (from === DEFAULT_VIEW_NAME) return prev; // Default is reserved.
-    const nextViews = Object.fromEntries(
-      Object.entries(prev.views).map(([k, v]) => [k === from ? trimmed : k, v]),
-    );
-    const activeView = prev.activeView === from ? trimmed : prev.activeView;
-    const next = { activeView, views: nextViews };
-    persist(next);
-    return next;
-  });
+  const renameView = (from, to) =>
+    setState((prev) => {
+      const trimmed = (to || "").trim();
+      if (!trimmed || !prev.views[from] || prev.views[trimmed]) return prev;
+      if (from === DEFAULT_VIEW_NAME) return prev; // Default is reserved.
+      const nextViews = Object.fromEntries(
+        Object.entries(prev.views).map(([k, v]) => [
+          k === from ? trimmed : k,
+          v,
+        ]),
+      );
+      const activeView = prev.activeView === from ? trimmed : prev.activeView;
+      const next = { activeView, views: nextViews };
+      persist(next);
+      return next;
+    });
 
-  const deleteView = (name) => setState((prev) => {
-    if (name === DEFAULT_VIEW_NAME || !prev.views[name]) return prev;
-    const { [name]: _removed, ...rest } = prev.views;
-    const activeView = prev.activeView === name ? DEFAULT_VIEW_NAME : prev.activeView;
-    const next = { activeView, views: rest };
-    persist(next);
-    return next;
-  });
+  const deleteView = (name) =>
+    setState((prev) => {
+      if (name === DEFAULT_VIEW_NAME || !prev.views[name]) return prev;
+      const { [name]: _removed, ...rest } = prev.views;
+      const activeView =
+        prev.activeView === name ? DEFAULT_VIEW_NAME : prev.activeView;
+      const next = { activeView, views: rest };
+      persist(next);
+      return next;
+    });
 
   return {
     surface,
@@ -403,16 +492,38 @@ export function useRunLayout({ surface }) {
     sectionOverrides,
     sectionOrder,
     overrides,
+    filters,
+    setFilters,
     customWidgets: custom,
 
-    move, moveTo, reorder, reorderAndSection, hide, show, reset,
-    setSpan, resetSpan,
-    setSectionOverride, resetSectionOverride,
-    reorderSections, resetSectionOrder,
-    patchOverride, resetOverride, hasOverrides, getOverride,
-    addCustomWidget, updateCustomWidget, removeCustomWidget, duplicateCustomWidget,
+    move,
+    moveTo,
+    reorder,
+    reorderAndSection,
+    hide,
+    show,
+    reset,
+    setSpan,
+    resetSpan,
+    setSectionOverride,
+    resetSectionOverride,
+    reorderSections,
+    resetSectionOrder,
+    patchOverride,
+    resetOverride,
+    hasOverrides,
+    getOverride,
+    addCustomWidget,
+    updateCustomWidget,
+    removeCustomWidget,
+    duplicateCustomWidget,
 
-    switchView, saveAsView, duplicateView, reorderViews, renameView, deleteView,
+    switchView,
+    saveAsView,
+    duplicateView,
+    reorderViews,
+    renameView,
+    deleteView,
 
     DEFAULT_VIEW_NAME,
   };
@@ -435,7 +546,9 @@ export function readViewFromUrl() {
   try {
     const params = new URLSearchParams(window.location.search);
     return params.get("view") || null;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 export function writeViewToUrl(name) {
@@ -444,7 +557,11 @@ export function writeViewToUrl(name) {
     if (name && name !== DEFAULT_VIEW_NAME) params.set("view", name);
     else params.delete("view");
     const qs = params.toString();
-    const url = qs ? `${window.location.pathname}?${qs}${window.location.hash}` : `${window.location.pathname}${window.location.hash}`;
+    const url = qs
+      ? `${window.location.pathname}?${qs}${window.location.hash}`
+      : `${window.location.pathname}${window.location.hash}`;
     window.history.replaceState(null, "", url);
-  } catch { /* no-op */ }
+  } catch {
+    /* no-op */
+  }
 }

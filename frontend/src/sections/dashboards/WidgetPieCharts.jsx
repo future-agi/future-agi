@@ -21,7 +21,7 @@ import { NO_DATA_FOR_RANGE_MESSAGE } from "./constants";
 // belong to a single metric. Shared by the editor preview and the saved widget
 // so both render identical numbers.
 
-function PieDonut({ group, colorFor, formatValue }) {
+function PieDonut({ group, colorFor, formatValue, onSliceClick }) {
   const theme = useTheme();
   const txtColor = theme.palette.text.primary;
   const containerRef = useRef(null);
@@ -95,6 +95,15 @@ function PieDonut({ group, colorFor, formatValue }) {
     chart: {
       type: "donut",
       toolbar: { show: false },
+      /* Optional: a host that can act on a slice (open its calls). */
+      ...(onSliceClick && {
+        events: {
+          dataPointSelection: (_e, _ctx, cfg) => {
+            const slice = slices[cfg?.dataPointIndex];
+            if (slice) onSliceClick(group, slice);
+          },
+        },
+      }),
       animations: {
         enabled: true,
         easing: "easeinout",
@@ -236,6 +245,7 @@ export default function WidgetPieCharts({
   colorFor,
   baseFormatConfig,
   fallbackDecimals,
+  onSliceClick,
 }) {
   const legendNames = [
     ...new Set(groups.flatMap((g) => g.slices.map((s) => s.name))),
@@ -295,6 +305,7 @@ export default function WidgetPieCharts({
               group={group}
               colorFor={colorFor}
               formatValue={formatValue}
+              onSliceClick={onSliceClick}
             />
           );
         })}

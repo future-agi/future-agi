@@ -178,7 +178,7 @@ export const ENVIRONMENT_TEMPLATES = [
     name: "Browser",
     surface: "browser",
     domain: "software",
-    tagline: "A 2048 game and a todo app, in a real browser",
+    tagline: "A 2048 game and a todo app, in a real browser on simulated sites",
     description:
       "Browser agent environment: a 2048 game and a todo app the agent plays and operates in a real browser. Tests grounding, planning and whether clicks land where the agent thinks they do.",
     official: true,

@@ -11,7 +11,15 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 
-const SaveViewPopover = ({ anchorEl, open, onClose, onSave, isLoading }) => {
+const SaveViewPopover = ({
+  anchorEl,
+  open,
+  onClose,
+  onSave,
+  isLoading,
+  description = "Save your current trace view for quick access later.",
+  align = "right",
+}) => {
   const [name, setName] = useState("");
 
   const handleSave = useCallback(() => {
@@ -30,8 +38,8 @@ const SaveViewPopover = ({ anchorEl, open, onClose, onSave, isLoading }) => {
       open={open}
       anchorEl={anchorEl}
       onClose={handleClose}
-      anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-      transformOrigin={{ vertical: "top", horizontal: "right" }}
+      anchorOrigin={{ vertical: "bottom", horizontal: align }}
+      transformOrigin={{ vertical: "top", horizontal: align }}
       slotProps={{
         paper: {
           sx: {
@@ -75,7 +83,7 @@ const SaveViewPopover = ({ anchorEl, open, onClose, onSave, isLoading }) => {
               lineHeight: "18px",
             }}
           >
-            Save your current trace view for quick access later.
+            {description}
           </Typography>
         </Box>
         <IconButton size="small" onClick={handleClose}>
@@ -184,6 +192,8 @@ SaveViewPopover.propTypes = {
   onClose: PropTypes.func.isRequired,
   onSave: PropTypes.func.isRequired,
   isLoading: PropTypes.bool,
+  description: PropTypes.string,
+  align: PropTypes.oneOf(["left", "right"]),
 };
 
 export default React.memo(SaveViewPopover);

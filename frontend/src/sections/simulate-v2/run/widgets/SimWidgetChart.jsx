@@ -111,6 +111,7 @@ export default function SimWidgetChart({
   height = "100%",
   compact = false,
   display,
+  onDrill,
 }) {
   const theme = useTheme();
   const colorFor = useSeriesColors(series, display);
@@ -122,6 +123,11 @@ export default function SimWidgetChart({
   const rightY = axisConfig?.rightY || {};
   const xAxis = axisConfig?.xAxis || { visible: true, label: "" };
   const categories = buckets.map((b) => b.label);
+  /* A point can open its calls when the query kept which calls fed it. */
+  const drillable = (s, index = null) =>
+    !!onDrill &&
+    !!s &&
+    (index == null ? s.callKeys?.length : s.data?.[index]?.calls?.length) > 0;
 
   if (!series.length) {
     return (
@@ -167,7 +173,19 @@ export default function SimWidgetChart({
         {shown.map((s) => {
           const v = s.total ?? getSeriesScalar(s.data, s.aggregation);
           return (
-            <Box key={s.key} sx={{ textAlign: "center", minWidth: 120 }}>
+            <Box
+              key={s.key}
+              onClick={drillable(s) ? () => onDrill({ series: s }) : undefined}
+              sx={{
+                textAlign: "center",
+                minWidth: 120,
+                ...(drillable(s) && {
+                  cursor: "pointer",
+                  borderRadius: 1,
+                  "&:hover": { bgcolor: "action.hover" },
+                }),
+              }}
+            >
               <Typography
                 sx={{
                   fontSize: compact ? 30 : 44,
@@ -215,6 +233,18 @@ export default function SimWidgetChart({
           colorFor={colorFor}
           baseFormatConfig={leftY}
           fallbackDecimals={1}
+          onSliceClick={
+            onDrill
+              ? (group, slice) => {
+                  const s = shown.find(
+                    (x) =>
+                      x.metricIndex === group.metricIndex &&
+                      x.breakdownName === slice.name,
+                  );
+                  if (drillable(s)) onDrill({ series: s });
+                }
+              : undefined
+          }
         />
       </Box>
     );
@@ -288,10 +318,16 @@ export default function SimWidgetChart({
                   return (
                     <td
                       key={c}
+                      onClick={
+                        drillable(x, 0)
+                          ? () => onDrill({ series: x, index: 0 })
+                          : undefined
+                      }
                       style={{
                         ...cellS,
                         textAlign: "right",
                         color: theme.palette.text.primary,
+                        cursor: drillable(x, 0) ? "pointer" : undefined,
                       }}
                     >
                       {v == null
@@ -390,10 +426,16 @@ export default function SimWidgetChart({
                 {shown.map((s) => (
                   <td
                     key={s.key}
+                    onClick={
+                      drillable(s, bi)
+                        ? () => onDrill({ series: s, index: bi })
+                        : undefined
+                    }
                     style={{
                       ...cell,
                       textAlign: "right",
                       color: theme.palette.text.primary,
+                      cursor: drillable(s, bi) ? "pointer" : undefined,
                     }}
                   >
                     {s.data[bi]?.y == null
@@ -446,6 +488,11 @@ export default function SimWidgetChart({
   let apexSeries;
   let apexCategories = categories;
   let colors;
+  /* Which series (and x index) a clicked mark stands for. */
+  let drillOf = (seriesIndex, dataPointIndex) => ({
+    series: shown[seriesIndex],
+    index: dataPointIndex,
+  });
   if (oneBucketColumns) {
     const numeric = shown.every(
       (x) => x.breakdownName !== "" && !Number.isNaN(Number(x.breakdownName)),
@@ -459,6 +506,7 @@ export default function SimWidgetChart({
           : b.v - a.v,
       );
     apexCategories = ordered.map((r) => r.s.breakdownName);
+    drillOf = (_si, di) => ({ series: ordered[di]?.s, index: 0 });
     apexSeries = [
       { name: shown[0]?.metricName || "Value", data: ordered.map((r) => r.v) },
     ];
@@ -469,6 +517,7 @@ export default function SimWidgetChart({
       .filter((r) => r.v != null)
       .sort((a, b) => b.v - a.v);
     apexCategories = ranked.map((r) => r.s.breakdownName ?? r.s.name);
+    drillOf = (_si, di) => ({ series: ranked[di]?.s, index: null });
     apexSeries = [
       {
         name: shown[0]?.metricName || "Value",
@@ -561,6 +610,14 @@ export default function SimWidgetChart({
       toolbar: { show: false },
       zoom: { enabled: false },
       animations: { enabled: false },
+      ...(onDrill && {
+        events: {
+          dataPointSelection: (_e, _ctx, cfg) => {
+            const hit = drillOf(cfg?.seriesIndex, cfg?.dataPointIndex);
+            if (drillable(hit.series, hit.index)) onDrill(hit);
+          },
+        },
+      }),
       stacked,
       background: "transparent",
       fontFamily: theme.typography.fontFamily,
@@ -688,6 +745,8 @@ SimWidgetChart.propTypes = {
   visible: PropTypes.instanceOf(Set),
   height: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   compact: PropTypes.bool,
+  /* ({ series, index }) — a mark was clicked; index null = the whole range. */
+  onDrill: PropTypes.func,
   display: PropTypes.shape({
     colorMap: PropTypes.object,
     seriesColor: PropTypes.string,

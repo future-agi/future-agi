@@ -15,6 +15,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { useNavigate } from "react-router-dom";
 import { alpha } from "@mui/material/styles";
@@ -83,6 +84,7 @@ import PrebuiltWorldsView from "./PrebuiltWorldsView";
 import SetupDrawer from "./SetupDrawer";
 import SideDrawer from "../components/SideDrawer";
 import { worldTotal } from "./landingData";
+import { subscribeCatalogue } from "../_mock/catalogue";
 import GithubRepoPicker from "../integrations/GithubRepoPicker";
 import {
   gitHostOfUrl,
@@ -154,6 +156,8 @@ import {
 export default function StartEnvironment({ entry = false }) {
   const navigate = useNavigate();
   const { state } = useSimStore();
+  /* The Catalogue count follows what's listed, added entries included. */
+  const worldCount = useSyncExternalStore(subscribeCatalogue, worldTotal);
   const [choice, setChoice] = useState(null);
   /* What the landing screen already knew when a setup opened — and where
      the pick was made, so the panel opens right under it. */
@@ -384,19 +388,6 @@ export default function StartEnvironment({ entry = false }) {
               : "Build a simulated world for your agent, then run callers against it and read the failures."
             : "Tell us where the agent lives, or start blank."
         }
-        back={
-          !entry ? (
-            <Tooltip arrow title="Back to environments">
-              <IconButton
-                size="small"
-                onClick={() => navigate(paths.dashboard.simulate.environments)}
-                sx={{ mt: 0.25 }}
-              >
-                <Iconify icon="solar:alt-arrow-left-linear" width={16} />
-              </IconButton>
-            </Tooltip>
-          ) : null
-        }
         actions={
           entry && (hasEnvs || tab !== "my") ? (
             /* One click to a new environment from either tab: a drawer over
@@ -542,7 +533,7 @@ export default function StartEnvironment({ entry = false }) {
                   <Typography sx={{ typography: "m3", fontWeight: 600 }}>
                     {view === "worlds" ? (
                       <>
-                        Ready environments
+                        Catalogue
                         <Box
                           component="span"
                           sx={{
@@ -551,7 +542,7 @@ export default function StartEnvironment({ entry = false }) {
                             ml: 0.75,
                           }}
                         >
-                          {WORLD_COUNT}
+                          {worldCount}
                         </Box>
                       </>
                     ) : (
@@ -563,7 +554,7 @@ export default function StartEnvironment({ entry = false }) {
                     sx={{ typography: "s1", color: "text.secondary" }}
                   >
                     {view === "worlds"
-                      ? "Tables, tools and rules, as designed. Use one with your agent."
+                      ? "Future AGI · public benchmarks · open environments"
                       : "Build for an agent you've connected, connect a new one, or start without one."}
                   </Typography>
                 </Box>
@@ -768,7 +759,6 @@ export default function StartEnvironment({ entry = false }) {
 }
 
 /* Shown beside "Prebuilt worlds" in the drawer header. */
-const WORLD_COUNT = worldTotal();
 
 /* Wide enough for the connect directory's four columns. */
 const BUILD_DRAWER_WIDTH = 960;

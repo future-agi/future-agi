@@ -41,6 +41,8 @@ import {
   buildComparison,
 } from "../../_mock/comparison";
 import { creditsForUsd } from "../../_mock/metering";
+import { membersOf } from "../../_mock/improvementPolicy";
+import { memberPathOf } from "../../_mock/memberAttribution";
 
 const CREDITS_PER_USD = creditsForUsd(1);
 
@@ -56,6 +58,15 @@ const TRIAL_CAP = 8;
  */
 export function simRunsWithTasks(env, envState) {
   if (!env) return [];
+  const members = membersOf(envState?.agent);
+  /* The member that held the call when it ended, for agents with several. */
+  const withMember = (tasks) =>
+    members.length < 2
+      ? tasks
+      : (tasks || []).map((t) => ({
+          ...t,
+          __member: memberPathOf(t, members).slice(-1)[0]?.name,
+        }));
   const manual = runSummaries(env, envState).filter((r) => !r.synthetic);
   const trials = trialSummaries(env, envState)
     .slice()
@@ -84,9 +95,15 @@ export function simRunsWithTasks(env, envState) {
     };
   });
   return [...manual, ...trialRuns]
+    .map((r) => ({ ...r, tasks: withMember(r.tasks) }))
     .sort((a, b) => new Date(a.finishedAt || 0) - new Date(b.finishedAt || 0))
     .map((r, i) => ({ ...r, storedOrdinal: r.ordinal, ordinal: i + 1 }));
 }
+
+/* The distinct calls (run::call) a set of rows came from. */
+const callKeysOf = (rows) => [
+  ...new Set(rows.map((r) => r.__callKey).filter(Boolean)),
+];
 
 /* ── x-axis ─────────────────────────────────────────────────────────── */
 
@@ -265,6 +282,7 @@ const BASE_METRICS = [
     id: "segment_latency",
     name: "Voice segment latency",
     category: "latency",
+    voiceOnly: true,
     grain: "segment",
     unit: "ms",
     aggregation: "p50",
@@ -508,6 +526,7 @@ export const SIM_ATTRIBUTES = [
     id: "segment",
     name: "Voice segment",
     category: "conversation",
+    voiceOnly: true,
     grain: "segment",
     get: (r) => r.__segment || "—",
     categories: () => VOICE_SEGMENTS.map((st) => st.label),
@@ -548,6 +567,13 @@ export const SIM_ATTRIBUTES = [
     categories: () => Array.from({ length: 11 }, (_, i) => String(i)),
   },
   {
+    id: "member",
+    name: "Member that closed the call",
+    category: "conversation",
+    multiOnly: true,
+    get: (r) => r.__member || "—",
+  },
+  {
     id: "agent_version",
     name: "Agent version",
     category: "run",
@@ -575,6 +601,23 @@ export const SIM_ATTRIBUTES = [
   },
 ];
 
+/* Voice-pipeline items only exist for a voice agent, and the member split
+   only for an agent made of several members (a squad, a flow, a code app with
+   hand-offs) — the picker never offers what the run cannot answer. */
+export const forAgent = (list, { voice, multi }) =>
+  list.filter((i) => (!i.voiceOnly || voice) && (!i.multiOnly || multi));
+
+/* Attributes a whole view can be filtered by: one value per call. */
+const VIEW_FILTER_SKIP = new Set([
+  "agent_version",
+  "run_kind",
+  "response_bucket",
+]);
+export const viewFilterAttributes = (kind) =>
+  forAgent(SIM_ATTRIBUTES, kind).filter(
+    (a) => !a.grain && !VIEW_FILTER_SKIP.has(a.id),
+  );
+
 export const attributeById = (id) => SIM_ATTRIBUTES.find((a) => a.id === id);
 
 const SENTIMENT_LABELS = {
@@ -595,6 +638,17 @@ export const SIM_FILTER_OPERATORS = [
   { label: "Is", value: "is", multi: true },
   { label: "Is not", value: "is_not", multi: true },
 ];
+
+/** Does a call pass the view-wide filters ({ attribute id: values[] })? */
+export function passesViewFilters(task, filters, agentVersion) {
+  return Object.entries(filters || {}).every(([id, vals]) => {
+    const attr = attributeById(id);
+    if (!attr || !vals?.length) return true;
+    return vals.includes(
+      String(attr.get({ ...task, __agentVersion: agentVersion })),
+    );
+  });
+}
 
 /** Distinct values of an attribute across the given runs — feeds the filter value picker. */
 export function distinctAttributeValues(attrId, runs) {
@@ -887,9 +941,11 @@ export function runSimQuery(query, runs, currentRunId, catalog) {
         if (!byBucket.has(k)) byBucket.set(k, []);
         byBucket.get(k).push(row);
       });
+      /* `calls` — the calls behind the point, so a click can open them. */
       return buckets.map((b) => ({
         x: b.label,
         y: reduce(byBucket.get(b.key) || []),
+        calls: callKeysOf(byBucket.get(b.key) || []),
       }));
     };
     /* The single number for the whole range (Agg. column, pie slice, metric
@@ -912,6 +968,7 @@ export function runSimQuery(query, runs, currentRunId, catalog) {
         unit,
         breakdownName: null,
         total: totalOf(rows),
+        callKeys: callKeysOf(rows),
         data: pointsFor(rows),
       });
       return;
@@ -931,6 +988,7 @@ export function runSimQuery(query, runs, currentRunId, catalog) {
         unit,
         breakdownName: val,
         total: totalOf(subset),
+        callKeys: callKeysOf(subset),
         data: pointsFor(subset),
       });
     });

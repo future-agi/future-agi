@@ -14,6 +14,7 @@ import { getAgentType, agentTypesForSurface } from "./agentTypes";
 import { argsSignatureLine } from "./rlContract";
 import { worldFor, worldToolsOf, seededRowsOf } from "./agentWorlds";
 import { proofKindOf } from "./rsiModel";
+import { FRAMEWORK_META } from "./agentRegistry";
 import { designDetailPatch } from "./scratchDesign";
 
 /**
@@ -351,6 +352,7 @@ const readKindOf = (source) => {
   if (!k && source?.worldSource?.kind === "template" && !source?.connectedAgent)
     return "world";
   if (k === "repo" || k === "upload") return "code";
+  if (k === "endpoint" && source.adapter) return "adapter";
   if (k === "template" || k === "twin") return "world";
   if (
     k === "platform" &&
@@ -368,7 +370,8 @@ const readKindOf = (source) => {
 const proofOf = (source) => {
   if (source?.connectedAgent) return proofKindOf(source.connectedAgent).kind;
   const read = readKindOf(source);
-  if (read === "platform" || read === "endpoint") return "live";
+  if (read === "platform" || read === "endpoint" || read === "adapter")
+    return "live";
   if (read === "prompt") return "prompt-only";
   return "sealed";
 };
@@ -398,18 +401,31 @@ const STAGES = {
       tools.find((t) => t.args?.length) ||
       tools[0];
     const opening = {
-      code: [
-        think(
-          `Reading ${source.value || source.repoUrl || "the agent"} — entrypoint, tool registry, prompt package.`,
-        ),
-        tool(
-          "read_source",
-          "142 files · Python 3.12 · Dockerfile, db/schema.sql",
-        ),
-        think(
-          "Taking each tool's signature from the code rather than its name, so the arguments and their permitted values are exact.",
-        ),
-      ],
+      code: source.image
+        ? [
+            think(
+              `Pulling ${source.image.ref} in the sandbox and starting it — then reading its tool registry and prompt package from inside.`,
+            ),
+            tool(
+              "read_image",
+              `9 layers · 612 MB · Python 3.12 · listening on :${source.image.port || "8080"}`,
+            ),
+            think(
+              "Taking each tool's signature from the code in the image rather than its name, so the arguments and their permitted values are exact.",
+            ),
+          ]
+        : [
+            think(
+              `Reading ${source.value || source.repoUrl || "the agent"} — entrypoint, tool registry, prompt package.`,
+            ),
+            tool(
+              "read_source",
+              "142 files · Python 3.12 · Dockerfile, db/schema.sql",
+            ),
+            think(
+              "Taking each tool's signature from the code rather than its name, so the arguments and their permitted values are exact.",
+            ),
+          ],
       platform: [
         think(
           `Reading the assistant config from ${providerLabel(source.provider)} — the prompt, tools and settings ${who} runs with.`,
@@ -429,6 +445,12 @@ const STAGES = {
         think(
           `Reading ${source.value || ws?.label || "the world"} — its tools, tables and rules.`,
         ),
+      ],
+      adapter: [
+        think(
+          `Asking the ${FRAMEWORK_META[source.adapter]?.label || "SDK"} adapter what ${who} wraps — its ${FRAMEWORK_META[source.adapter]?.structure?.toLowerCase() || "structure"}, tools and prompts.`,
+        ),
+        tool("read_adapter", "serve() · what the wrapped agent exposes"),
       ],
       endpoint: [
         think(

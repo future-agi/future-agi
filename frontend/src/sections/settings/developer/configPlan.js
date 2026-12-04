@@ -32,29 +32,167 @@ export const SAMPLE_PLAN = {
     {
       op: "add",
       path: "evals/refund-policy",
-      what: "New eval: refund policy followed",
-      rollback: "Can be removed again",
+      what: "Refund policy followed",
+      rollback: "Reversible",
     },
     {
       op: "change",
       path: "alerts/error-spike",
       what: "Threshold 5% → 3%",
-      rollback: "Can be set back; alerts already sent stay sent",
+      rollback: "Reversible",
+      note: "Alerts already sent stay sent",
     },
     {
       op: "change",
       path: "prompts/support-greeting",
-      what: "Version v4 → v5 as the default",
-      rollback: "Can switch back to v4",
+      what: "Default v4 → v5",
+      rollback: "Reversible",
     },
     {
       op: "remove",
       path: "datasets/old-returns-2025",
-      what: "Dataset deleted",
-      rollback: "Can't be undone — the rows are deleted",
+      what: "Delete dataset",
+      rollback: "Irreversible",
+      note: "The rows are deleted",
       danger: true,
     },
   ],
 };
 
-export const OP_LABEL = { add: "Add", change: "Change", remove: "Remove" };
+export const OP_LABEL = { add: "+ Add", change: "~ Change", remove: "− Remove" };
+
+/** Counts per op, for the coloured summary. */
+export const COUNTS_OF = (plan) =>
+  ["add", "change", "remove"].map((op) => ({
+    op,
+    n: plan.changes.filter((c) => c.op === op).length,
+  }));
+
+/** "+1  ~2  −1" */
+export const SUMMARY_OF = (plan) => {
+  const n = (op) => plan.changes.filter((c) => c.op === op).length;
+  return `+${n("add")}  ~${n("change")}  −${n("remove")}`;
+};
+
+/** The demo states of a plan: as made, out of date, stopped partway. */
+export const PLAN_STATES = [
+  { id: "normal", label: "Ready" },
+  { id: "stale", label: "Out of date" },
+  { id: "partial", label: "Stopped partway" },
+];
+
+export const STALE_TEXT =
+  "Out of date · run fi config plan again";
+
+/** Apply stopped after N changes: which went through, which didn't, and why. */
+export const PARTIAL_OF = (plan) => {
+  const done = Math.ceil(plan.changes.length / 2);
+  return {
+    done,
+    total: plan.changes.length,
+    applied: plan.changes.slice(0, done).map((c) => c.path),
+    notApplied: plan.changes.slice(done).map((c) => c.path),
+    reason: "prompts/support-greeting: v5 doesn't exist in staging · fix, then plan again",
+  };
+};
+
+/** Promote staging → production: only the settings that differ. */
+export const SAMPLE_PROMOTE = {
+  id: "promote-staging-production",
+  from: "staging",
+  to: "production",
+  file: "staging @ ch-1041",
+  changes: [
+    {
+      op: "add",
+      path: "evals/refund-policy",
+      what: "Refund policy followed",
+      rollback: "Reversible",
+    },
+    {
+      op: "change",
+      path: "alerts/error-spike",
+      what: "Threshold 5% → 3%",
+      rollback: "Reversible",
+      note: "Alerts already sent stay sent",
+    },
+    {
+      op: "change",
+      path: "prompts/support-greeting",
+      what: "Default v4 → v5",
+      rollback: "Reversible",
+    },
+    {
+      op: "remove",
+      path: "datasets/old-returns-2025",
+      what: "Delete dataset",
+      rollback: "Irreversible",
+      note: "The rows are deleted",
+      danger: true,
+    },
+  ],
+};
+
+/** Recent changes — newest first. `rollback` is false when it can't be undone. */
+export const SAMPLE_HISTORY = [
+  {
+    id: "ch-1042",
+    profile: "production",
+    kind: "Promote",
+    summary: "3 changes from staging",
+    by: "Priya N.",
+    at: "2 days ago",
+    rollback: true,
+  },
+  {
+    id: "ch-1041",
+    profile: "staging",
+    kind: "Apply",
+    summary: "Plan plan-7e21 · 2 changes",
+    by: "Marcus L.",
+    at: "5 days ago",
+    rollback: true,
+  },
+  {
+    id: "ch-1040",
+    profile: "staging",
+    kind: "Apply",
+    summary: "Plan plan-7b08 · dataset removed",
+    by: "Priya N.",
+    at: "9 days ago",
+    rollback: false,
+  },
+];
+
+/** What the file manages, and what was edited in the console since the last apply. */
+export const MANAGED = [
+  { path: "evals/refund-policy", kind: "Eval" },
+  { path: "alerts/error-spike", kind: "Alert", drift: true },
+  { path: "prompts/support-greeting", kind: "Prompt" },
+  { path: "datasets/old-returns-2025", kind: "Dataset" },
+];
+
+export const FILE_NAME = "futureagi.yaml";
+
+/** Secrets are references, never values. */
+export const YAML_SAMPLE = `# futureagi.yaml
+version: 1
+workspace: staging
+
+evals:
+  refund-policy:
+    rubric: "The agent follows the refund policy"
+    threshold: 0.8
+
+alerts:
+  error-spike:
+    threshold: 0.03   # 3% of calls
+    notify: slack:#agent-alerts
+
+prompts:
+  support-greeting:
+    default: v5
+
+integrations:
+  slack:
+    token: env(SLACK_BOT_TOKEN)   # a reference, never the value`;

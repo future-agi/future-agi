@@ -18,6 +18,7 @@ import SideDrawer from "../components/SideDrawer";
 import { QuietTag } from "../agents/AgentBits";
 import LocalSteps from "../environments/LocalSteps";
 import { CopyField } from "../components/primitives";
+import { SHOW_RUN_CAP, SHOW_RUN_ESTIMATE } from "../_mock/costFlags";
 
 /* What `--dry-run` prints: the cases, versions and repeats that would run —
    nothing runs, and no cost estimate. */
@@ -207,6 +208,9 @@ export default function RunFromCodeDrawer({
   /* Platform runs are cloud-only: the terminal starts and watches them. */
   const id = env?.id || "env_…";
   const flags = `--agent-version <agent-version-id> --suite all --trials ${repeats}`;
+  /* The same spending limit Run simulation sets, from code: new calls stop at
+     it, running ones finish. A client can't exceed the admin's per-run limit. */
+  const capFlag = SHOW_RUN_CAP ? ` --max-credits ${_budget}` : "";
 
   const cli = [
     {
@@ -219,11 +223,20 @@ export default function RunFromCodeDrawer({
       body: "Prints what would run — nothing runs.",
       cmd: `fi sim run --env ${id} ${flags} --dry-run`,
     },
+    ...(SHOW_RUN_ESTIMATE
+      ? [
+          {
+            title: "Estimate the cost",
+            body: "Prints the estimate. Nothing runs.",
+            cmd: `fi sim run --env ${id} ${flags} --estimate`,
+          },
+        ]
+      : []),
     {
       title: "Run this environment",
-      body: `Runs every scenario against ${agentName ? `the agent at ${agentName}` : "the agent version you pick"} — the same run as Run simulation${batchAt ? `; it's over 200 conversations, so ${batchAt} at once` : ""}. It prints the run's ID and its link here.`,
+      body: `Runs every scenario against ${agentName ? `the agent at ${agentName}` : "the agent version you pick"} — the same run as Run simulation${batchAt ? `; it's over 200 conversations, so ${batchAt} at once` : ""}. It prints the run's ID and its link here.${SHOW_RUN_CAP ? " --max-credits is the Stop at limit." : ""}`,
       hint: "Without --wait it returns once the run is submitted. Follow it with fi sim runs status <run-id> — closing the terminal doesn't stop the run; fi sim runs cancel <run-id> does. --suite picks a saved suite.",
-      cmd: `fi sim run --env ${id} ${flags} --wait`,
+      cmd: `fi sim run --env ${id} ${flags}${capFlag} --wait`,
     },
     {
       title: "Read the results",
@@ -235,11 +248,11 @@ export default function RunFromCodeDrawer({
       title: "Fix it and rerun the same test",
       body: "The same environment, suite and repeats on your changed version — so the difference is the agent, not the test.",
       hint: "Comparing two runs from the terminal (fi experiments compare) comes later; compare them here.",
-      cmd: `fi sim run --env ${id} --agent-version <new-agent-version-id> --suite all --trials ${repeats} --wait`,
+      cmd: `fi sim run --env ${id} --agent-version <new-agent-version-id> --suite all --trials ${repeats}${capFlag} --wait`,
     },
     {
       title: "Check what it cost",
-      body: "The run's itemized credits, free-tier adjustment and pending items, as on its Cost tab.",
+      body: "The run's itemized credits, free-tier adjustment and pending items, as its run page shows.",
       hint: "usage show --group-by agent compares versions.",
       cmd: "fi api usage show --run <run-id>",
     },
@@ -256,7 +269,7 @@ plan = client.sim.runs.preview(
 print(plan.trial_count)                        # the exact cases that would run
 
 run = client.sim.runs.create(
-    plan_id=plan.id,
+    plan_id=plan.id,${SHOW_RUN_CAP ? `\n    max_credits=${_budget},                   # Stop at limit` : ""}
     idempotency_key="ci-candidate-commit",    # a retry returns this same run
 )
 result = client.sim.runs.wait(run.id)             # waiting never starts another run
@@ -272,7 +285,7 @@ const plan = await client.sim.runs.preview({
 console.log(plan.trialCount);  // the exact cases that would run
 
 const run = await client.sim.runs.create({
-  planId: plan.id,
+  planId: plan.id,${SHOW_RUN_CAP ? `\n  maxCredits: ${_budget},                         // Stop at limit` : ""}
   idempotencyKey: "ci-candidate-commit"           // a retry returns this same run
 });
 const result = await client.sim.runs.wait(run.id);
@@ -290,7 +303,7 @@ jobs:
       # exit 5: the run completed and failed the gate · exit 6: infrastructure or result unavailable
       - run: |
           fi sim run --env ${id} --agent-version $AGENT_VERSION --suite must-pass --trials ${repeats} \\
-            --wait --fail-under 0.9 --json --no-input > run.json
+            ${capFlag.trim() ? `${capFlag.trim()} ` : ""}--wait --fail-under 0.9 --json --no-input > run.json
         env:
           FI_API_KEY: \${{ secrets.FI_API_KEY }}
           AGENT_VERSION: \${{ vars.AGENT_VERSION }}   # the version this PR builds`;
@@ -521,7 +534,7 @@ await release.waitForChecks();`;
                 <Box>
                   <Label planned>For scripts and CI</Label>
                   <CodeBlock
-                    code={`fi sim run --env ${id} ${flags} --wait --json --no-input`}
+                    code={`fi sim run --env ${id} ${flags}${capFlag} --wait --json --no-input`}
                   />
                   <Typography
                     sx={{

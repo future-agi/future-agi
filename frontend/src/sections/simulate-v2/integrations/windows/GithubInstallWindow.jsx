@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -22,7 +22,7 @@ import {
 } from "../../_mock/integrations";
 import BrandMark from "../BrandMark";
 import StandInWindow, { HandoffSteps } from "../ExternalPage";
-import { replyToOpener } from "../connectWindow";
+import { ConnectWindowContext, replyToOpener } from "../connectWindow";
 import { clickable, focusRing } from "../../components/clickable";
 
 const MONO = "ui-monospace, Menlo, monospace";
@@ -37,7 +37,9 @@ const MONO = "ui-monospace, Menlo, monospace";
  * ?configure=<account> opens an existing installation's settings instead.
  */
 export default function GithubInstallWindow() {
-  const [params] = useSearchParams();
+  const inPage = useContext(ConnectWindowContext);
+  const [routeParams] = useSearchParams();
+  const params = inPage ? new URLSearchParams(inPage.search) : routeParams;
   const configure = params.get("configure");
   const [step, setStep] = useState(configure ? "repos" : "account"); // account → repos → authorize → sent
   const [account, setAccount] = useState(configure || null);

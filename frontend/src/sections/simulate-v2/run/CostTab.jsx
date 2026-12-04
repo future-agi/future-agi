@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import PropTypes from "prop-types";
+import { useSearchParams } from "react-router-dom";
 import {
   Box,
   Button,
@@ -17,18 +18,15 @@ import {
   RATE_PLAN,
   estimateRunPlan,
   fmtCredits,
-  judgeCreditsOf,
-  judgesOf,
-  platformUsdOf,
   rangeLabel,
-  usageOfTask,
   usdRange,
 } from "../_mock/pricing";
 import { scenarioTitle } from "../_mock/scenarios";
-import { resolveEval } from "../_mock/evals";
 import { freeTierByRun, runCreditsOf } from "../_mock/usageLedger";
+import { runCostOf } from "../_mock/runCost";
 import { BILLING_POLICY } from "../_mock/rates";
 import { attemptHeaderOf } from "../_mock/runPlanLink";
+import { currentSuiteLabel } from "../_mock/suiteLog";
 import { useOptionalSimStore } from "../store";
 import { StatusChip } from "../components/primitives";
 
@@ -201,41 +199,31 @@ export default function CostTab({ run, env, envState, tasks, onOpenTask }) {
     [simStore?.state, run?.id],
   );
   const [showAll, setShowAll] = useState(false);
+  const [params] = useSearchParams();
   const voice = ["voice", "multi"].includes(env?.surface);
   const budget = run?.budget || null;
   const repeats = run?.repeats || 1;
 
-  /* The graders the run was scored by, resolved — billing reads their type. */
-  const evals = useMemo(
-    () =>
-      (run?.evals || envState?.evals || []).map(resolveEval).filter(Boolean),
-    [run, envState],
-  );
-  const rows = useMemo(() => {
-    const judges = judgesOf(evals);
-    const judgeCredits = judgeCreditsOf(evals);
-    return tasks
-      .map((t) => ({
-        task: t,
-        ...usageOfTask(t, { voice, judgeCredits, judges, repeats }),
-      }))
-      .sort((a, b) => b.credits - a.credits);
-  }, [tasks, evals, voice, repeats]);
-
-  const charged = rows.filter((r) => r.charged);
-  const waived = rows.filter((r) => !r.charged);
-  const callsCharged = charged.reduce((a, r) => a + r.samples, 0);
-  const qty = charged.reduce((a, r) => a + r.qty, 0);
-  const sim = charged.reduce((a, r) => a + r.simCredits, 0);
+  /* One source: the same metering the run header and Insights read. */
+  const cost = runCostOf({ run, env, envState, tasks, free });
+  const {
+    evals,
+    rows,
+    charged,
+    waived,
+    callsCharged,
+    qty,
+    sim,
+    evalCredits,
+    actual,
+    record,
+    analysis,
+    used,
+    billed,
+    external,
+    finalized,
+  } = cost;
   const judgeCalls = charged.reduce((a, r) => a + r.judgeCalls, 0);
-  const evalCredits = charged.reduce((a, r) => a + r.evalCredits, 0);
-  const actual = sim + evalCredits;
-  /* What the run is billed: its usage less its share of the free tier. */
-  /* Debug failures, charged once when it was first opened. */
-  const record = (envState?.runs || []).find((r) => r.id === run?.id);
-  const analysis = record?.analysis || null;
-  const used = actual + (analysis?.credits || 0);
-  const billed = Math.max(0, used - (free?.credits || 0));
   const notStarted = budget?.notStarted?.length || 0;
   /* Retried calls that were charged: their failed first attempt is refunded. */
   const retriedRows = rows.filter((r) => r.task.retried && r.charged);
@@ -251,11 +239,6 @@ export default function CostTab({ run, env, envState, tasks, onOpenTask }) {
   const rate = voice
     ? RATE_PLAN.rates.voice_sim_minutes
     : RATE_PLAN.rates.text_sim_tokens;
-  const external = voice ? platformUsdOf(envState, qty) : null;
-  /* Provisional until the provider reports; final a day after the run ended. */
-  const endedMs = Date.parse(record?.finishedAt || "");
-  const finalized =
-    !external || (endedMs && Date.now() - endedMs > 24 * 60 * 60 * 1000);
   const callWord = voice ? "call" : "conversation";
   const plural = (n, w) => `${fmt(n)} ${w}${n === 1 ? "" : "s"}`;
 
@@ -278,35 +261,36 @@ export default function CostTab({ run, env, envState, tasks, onOpenTask }) {
         : { low: e.platform.low, high: e.platform.high, trials: e.trials };
     })();
 
+  /* The estimate was made for the scenarios the run planned; when the suite
+     changed after it, the saved range no longer describes today's scenarios.
+     ?stale=1 shows the note on any run. */
+  const estimateOld =
+    !!est &&
+    (params.get("stale") === "1" ||
+      (!!run?.suiteVersion &&
+        run.suiteVersion !== currentSuiteLabel(envState)));
+
   const against = !est
     ? "No estimate to compare with"
     : actual < est.low
-      ? `Under the ≈ ${rangeLabel(est.low, est.high)} estimate`
+      ? `Under ≈ ${rangeLabel(est.low, est.high)} estimate`
       : actual > est.high
-        ? `Over the ≈ ${rangeLabel(est.low, est.high)} estimate`
-        : `Within the ≈ ${rangeLabel(est.low, est.high)} estimate`;
+        ? `Over ≈ ${rangeLabel(est.low, est.high)} estimate`
+        : `Within ≈ ${rangeLabel(est.low, est.high)} estimate`;
 
   /* Why the actual isn't the estimate — said in terms of what happened. */
-  const reasons = [
-    notStarted
-      ? `${plural(notStarted, callWord)} never started (${stopWhy})`
-      : null,
+  const voiceNote =
     voice && callsCharged
-      ? `${(qty / callsCharged).toFixed(1)} min a call (${CALL_MINUTES_RANGE[0]}–${CALL_MINUTES_RANGE[1]} estimated)`
-      : null,
-    waived.length
-      ? `${plural(waived.length, "scenario")} not measured, not charged`
-      : null,
-    retriedRows.length
-      ? `${plural(retriedRows.length, "failed attempt")} on our side refunded`
-      : null,
-  ].filter(Boolean);
+      ? [
+          `${(qty / callsCharged).toFixed(1)} min a call (${CALL_MINUTES_RANGE[0]}–${CALL_MINUTES_RANGE[1]} est.)`,
+        ]
+      : [];
 
   const quiet = [
     budget?.cap
-      ? `Run limit ${fmtCredits(budget.cap)}${budget.groupCap ? ` (its share of the group's ${fmtCredits(budget.groupCap)})` : ""}${budget.stoppedBy === "limit" ? " · reached" : ""}`
+      ? `Run limit ${fmtCredits(budget.cap)}${budget.groupCap ? ` (share of ${fmtCredits(budget.groupCap)})` : ""}${budget.stoppedBy === "limit" ? " · reached" : ""}`
       : "No run limit",
-    est && !savedEst ? "estimated at today's rates" : null,
+    est && !savedEst ? "at today's rates" : null,
   ].filter(Boolean);
 
   /* Everything that isn't in the credits total, each said for what it is:
@@ -317,7 +301,7 @@ export default function CostTab({ run, env, envState, tasks, onOpenTask }) {
     external
       ? {
           label: `${external.label} minutes`,
-          status: "Billed to your account · pending until it reports",
+          status: "Your account · pending",
           amount: usdRange(external.low, external.high),
         }
       : (() => {
@@ -329,8 +313,8 @@ export default function CostTab({ run, env, envState, tasks, onOpenTask }) {
           return {
             label: "Your agent's model",
             status: reported.length
-              ? `Billed to your own key · from its traces${missing ? ` · ${missing} not reported` : ""}`
-              : "Billed to your own key · not reported",
+              ? `Your key · from traces${missing ? ` · ${missing} not reported` : ""}`
+              : "Your key · not reported",
             amount: reported.length
               ? `≈ $${usd.toFixed(2)}${missing ? " + unknown" : ""}`
               : "unknown",
@@ -339,27 +323,27 @@ export default function CostTab({ run, env, envState, tasks, onOpenTask }) {
     location === "hosted"
       ? {
           label: "Hosted sandbox",
-          status: "Measured, not billed in beta",
+          status: "Measured, not billed",
           amount: `~${fmt(Math.ceil(callsCharged * 1.5))} min`,
         }
       : {
           label: "Your agent",
           status: location
-            ? "Ran on your machine · no compute charged"
-            : "Ran where you host it · no compute charged",
+            ? "Your machine · not charged"
+            : "Your host · not charged",
           amount: "0",
         },
     waived.length
       ? {
           label: "Unmeasured",
-          status: `${plural(waived.length, "scenario")} · waived, not charged`,
+          status: `${plural(waived.length, "scenario")} · not charged`,
           amount: "0",
         }
       : null,
     notStarted
       ? {
           label: "Didn't start",
-          status: `${plural(notStarted, callWord)} · ${stopWhy} · not charged`,
+          status: `${plural(notStarted, callWord)} · ${stopWhy}`,
           amount: "0",
         }
       : null,
@@ -389,6 +373,19 @@ export default function CostTab({ run, env, envState, tasks, onOpenTask }) {
     ? (envState?.runs || []).find((r) => r.id === record.continues)
     : null;
   const attemptHdr = attemptHeaderOf(envState?.runs || [], record);
+  /* Usage a provider reported after the run ended: its own dated row, already
+     inside the charged total — never added twice. ?late=0 hides it; ?late=N
+     sets it. */
+  const lateParam = params.get("late");
+  const late =
+    lateParam != null && lateParam !== ""
+      ? Math.max(0, Number(lateParam) || 0)
+      : actual >= 40 && finalized
+        ? 12
+        : 0;
+  const lateAt = record?.finishedAt
+    ? new Date(Date.parse(record.finishedAt) + 18 * 60000).toISOString()
+    : null;
   const history = [
     continuesRun && {
       when: when(record?.startedAt),
@@ -404,7 +401,7 @@ export default function CostTab({ run, env, envState, tasks, onOpenTask }) {
     budget?.cap && {
       when: when(record?.startedAt),
       event: "Limit held",
-      detail: "reserved, not charged",
+      detail: "reserved",
       credits: fmt(budget.cap),
       quiet: true,
     },
@@ -412,12 +409,18 @@ export default function CostTab({ run, env, envState, tasks, onOpenTask }) {
       when: when(record?.finishedAt),
       event: `Calls used`,
       detail: plural(callsCharged, callWord),
-      credits: `+${fmt(actual + refund)}`,
+      credits: `+${fmt(actual + refund - late)}`,
+    },
+    late > 0 && {
+      when: when(lateAt),
+      event: `Adjusted +${fmt(late)}`,
+      detail: "late usage",
+      credits: `+${fmt(late)}`,
     },
     refund > 0 && {
       when: when(record?.finishedAt),
       event: "Refunded",
-      detail: `${plural(retriedRows.length, "failed attempt")} on our side, run again`,
+      detail: `${plural(retriedRows.length, "failed attempt")} re-run`,
       credits: `−${fmt(refund)}`,
     },
     waived.length > 0 && {
@@ -437,13 +440,13 @@ export default function CostTab({ run, env, envState, tasks, onOpenTask }) {
     free && {
       when: when(record?.finishedAt),
       event: "Free tier",
-      detail: "your plan's monthly allowance",
+      detail: "monthly allowance",
       credits: `−${fmt(free.credits)}`,
     },
     budget?.cap && {
       when: when(record?.finishedAt),
       event: "Limit released",
-      detail: "what the run didn't use",
+      detail: "unused",
       credits: fmt(Math.max(0, budget.cap - actual)),
       quiet: true,
     },
@@ -462,7 +465,7 @@ export default function CostTab({ run, env, envState, tasks, onOpenTask }) {
     ...continued.map((c) => ({
       when: when(c.startedAt),
       event: `Continued in run ${c.ordinal ?? ""}`.trim(),
-      detail: "the scenarios that didn't start · billed on its own Cost tab",
+      detail: "unstarted · own cost",
       credits:
         continuedCredits[c.id] != null
           ? fmt(continuedCredits[c.id])
@@ -489,24 +492,27 @@ export default function CostTab({ run, env, envState, tasks, onOpenTask }) {
             {fmtCredits(billed)}
           </Typography>
           <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-            {`${against} · ${plural(callsCharged, `${callWord}`)} charged${free ? ` · ${fmt(used)} used, ${fmt(free.credits)} from your free tier` : ""}`}
+            {`${against} · ${fmt(callsCharged)} charged${free ? ` · ${fmt(used)} used, ${fmt(free.credits)} free tier` : ""}`}
           </Typography>
         </Stack>
-        <Typography sx={{ typography: "s3", color: "text.tertiary", mt: 0.5 }}>
-          {finalized
-            ? `Final · ${fmt(billed)} credits`
-            : `Provisional · ${fmt(billed)} credits — final when the provider reports`}
-        </Typography>
+        {estimateOld && (
+          <Typography
+            sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
+          >
+            Estimate out of date · scenarios changed
+          </Typography>
+        )}
         {est && <RangeBar low={est.low} high={est.high} actual={actual} />}
-        {/* Why it differs, and what's outside the total — one line. */}
+        {/* Provisional/final, the limit, and why it differs: one line. The
+            not-started, waived and refunded counts are in the tables below. */}
         <Typography
           noWrap
-          title={[...reasons, ...quiet].join(" · ")}
-          sx={{ typography: "s3", color: "text.tertiary", mt: 0.75 }}
+          title={finalized ? "" : "Final when the provider reports"}
+          sx={{ typography: "s3", color: "text.tertiary", mt: 0.5 }}
         >
-          {[...reasons, ...quiet]
-            .join(" · ")
-            .replace(/^\w/, (c) => c.toUpperCase())}
+          {[finalized ? "Final" : "Provisional", ...voiceNote, ...quiet].join(
+            " · ",
+          )}
         </Typography>
       </Box>
 
@@ -583,9 +589,7 @@ export default function CostTab({ run, env, envState, tasks, onOpenTask }) {
             <TableRow>
               <TableCell sx={{ ...val, typography: "s2" }}>Free tier</TableCell>
               <TableCell sx={{ ...val, color: "text.tertiary" }}>
-                {free
-                  ? "Your plan's monthly allowance, used first"
-                  : "Used up by earlier runs this month"}
+                {free ? "Monthly allowance" : "Used up this month"}
               </TableCell>
               <TableCell
                 sx={{ ...num, color: free ? undefined : "text.tertiary" }}
@@ -629,10 +633,7 @@ export default function CostTab({ run, env, envState, tasks, onOpenTask }) {
 
       {/* ── not in the total: paid elsewhere, pending, waived, never run ── */}
       <Box>
-        <SectionTitle
-          title="Not in the total"
-          note="Charged elsewhere, pending, or not charged"
-        />
+        <SectionTitle title="Not in the total" />
         <Table sx={tableSx}>
           <TableHead>
             <TableRow>
@@ -655,10 +656,7 @@ export default function CostTab({ run, env, envState, tasks, onOpenTask }) {
 
       {/* ── cost history: the run's billing events, in order ── */}
       <Box>
-        <SectionTitle
-          title="Cost history"
-          note="Every usage event on this run, charged once"
-        />
+        <SectionTitle title="Cost history" note={BILLING_POLICY.once} />
         <Table sx={tableSx}>
           <TableHead>
             <TableRow>
@@ -696,7 +694,7 @@ export default function CostTab({ run, env, envState, tasks, onOpenTask }) {
           </TableBody>
         </Table>
         <Typography sx={{ typography: "s3", color: "text.tertiary", mt: 0.75 }}>
-          {`${BILLING_POLICY.refund} ${BILLING_POLICY.waive} ${BILLING_POLICY.notStarted} ${BILLING_POLICY.once}`}
+          {`${BILLING_POLICY.refund} · ${BILLING_POLICY.waive} · ${BILLING_POLICY.notStarted}`}
         </Typography>
       </Box>
 

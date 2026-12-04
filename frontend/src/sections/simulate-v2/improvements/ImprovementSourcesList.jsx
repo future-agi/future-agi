@@ -32,6 +32,7 @@ import { ROW_HEIGHT as DS_ROW_HEIGHT } from "src/theme/sizes";
 import EpochMoreMenu from "./EpochMoreMenu";
 import ClosableDialog from "../components/ClosableDialog";
 import { agentIdOf, envAgentKey } from "../_mock/agentRegistry";
+import { agentStatusOf } from "../_mock/agentLifecycle";
 import { paths } from "src/routes/paths";
 import GroupHeaderLabel from "src/pages/dashboard/error-feed/components/GroupHeaderLabel";
 
@@ -782,6 +783,25 @@ export default function ImprovementSourcesList({ agent, run, env: inEnv }) {
             New epoch
           </Button>
         )}
+        {/* The agent's own tab: start one with this agent already picked.
+            An archived, deleted or disconnected agent can't start one. */}
+        {agent && !run && !inEnv && (
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            disabled={["archived", "deleted", "disconnected"].includes(
+              agentStatusOf(agent).status,
+            )}
+            startIcon={<Iconify icon="solar:add-linear" width={16} />}
+            onClick={() => {
+              setNewAgentId(agentIdOf(agent.key));
+              setNewOpen(true);
+            }}
+          >
+            New epoch
+          </Button>
+        )}
         <NewImprovement
           open={newOpen}
           initialAgentId={newAgentId}
@@ -900,7 +920,7 @@ export default function ImprovementSourcesList({ agent, run, env: inEnv }) {
                 : inEnv
                   ? "No epochs here yet. Run Epoch starts one with this environment's agent; Debug failures on a finished run and Run Epoch on an Error Feed issue start one too."
                   : agent
-                    ? `No epochs for ${agent.name} yet. Start one from Debug failures on a finished run, or Run Epoch on an Error Feed issue.`
+                    ? `No epochs for ${agent.name} yet. Start one with New epoch, from Debug failures on a finished run, or with Run Epoch on an Error Feed issue.`
                     : "No epochs yet. Start one with New epoch."
           }
         />

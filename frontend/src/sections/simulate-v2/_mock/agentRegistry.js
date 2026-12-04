@@ -511,7 +511,9 @@ export const agentSourceOf = (agent) => {
                   : /* A GitHub repository the app can't see — read once, can't sync or open PRs. */
                     kind === "repo" && /github\.com/i.test(d.repoUrl || "")
                     ? "GitHub · app not installed"
-                    : meta.label;
+                    : kind === "upload" && d.image
+                      ? "Container image"
+                      : meta.label;
   const runtime = runtimeOf(agent);
   const where =
     kind === "repo"
@@ -882,7 +884,12 @@ export const agentRecordFromSource = (
     record = {
       typeId: "framework_agent",
       values: runtime,
-      definition: { kind: "upload", bundle, entry: source?.entry || null },
+      definition: {
+        kind: "upload",
+        bundle,
+        entry: source?.entry || null,
+        ...(source?.image && { image: source.image }),
+      },
     };
   }
 
@@ -1080,6 +1087,15 @@ const sourceOf = (agent, kind, v, d, voice) => {
       value: d.repoUrl,
       ref: d.ref || "main",
     };
+  /* A bundle or an image is read from what we hold of it — never "only called". */
+  if (kind === "upload" && (d.bundle || d.image))
+    return {
+      kind: "upload",
+      value: d.image?.ref || d.bundle,
+      entry: d.entry || "",
+      ...(d.image && { image: d.image }),
+      agentType: voice ? "voice" : "chat",
+    };
   if (kind === "prompt")
     return {
       kind: "platform",
@@ -1103,6 +1119,8 @@ const sourceOf = (agent, kind, v, d, voice) => {
     kind: "endpoint",
     value: v.endpoint || v.sdkEndpoint || agent?.location || "",
     agentType: voice ? "voice" : "chat",
+    /* Wrapped with our SDK adapter: the build asks the adapter, not the record. */
+    ...(kind === "framework" && d.framework && { adapter: d.framework }),
   };
 };
 

@@ -1,7 +1,7 @@
 /*
-  Tags are off (user + Chintan, 20 Nov): one way to group scenarios — suites.
-  A suite pins an exact set, so a run of it is repeatable; a tag's members
-  move whenever someone tags something. Nikhil's plan has tags as later,
-  optional work. Filter, then Save as suite, covers "group, then run that".
+  Tags are back (user, 2 Dec — reversing the 20 Nov call). Tags describe and
+  filter; a suite is the exact set a run uses, so runs still go through
+  suites and no tag ever decides what runs. Nothing here gates a first run.
+  The flag stays so tags can be switched off again.
 */
-export const SHOW_TAGS = false;
+export const SHOW_TAGS = true;

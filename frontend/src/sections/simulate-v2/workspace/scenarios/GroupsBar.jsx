@@ -4,15 +4,26 @@ import {
   Box,
   Button,
   ButtonBase,
+  IconButton,
+  MenuItem,
   Popover,
+  Select,
   Stack,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import CopyCommandButton from "../../components/CopyCommandButton";
-import { groupRunPlanOf, newerThanSuiteOf } from "../../_mock/scenarioOrg";
+import {
+  folderOf,
+  groupRunPlanOf,
+  newerThanSuiteOf,
+  suiteDiffOf,
+  suiteVersionOf,
+  suiteVersionsOf,
+} from "../../_mock/scenarioOrg";
 
 /* Light tabs, not boxes: only the open group is shaded. */
 const pill = (on) => ({
@@ -45,6 +56,7 @@ export default function GroupsBar({
   onCreate,
   onRun,
   onUpdate,
+  onRename,
   selectedCount = 0,
   /* Scenarios a search or filter shows, when nothing is selected. */
   filteredCount = 0,
@@ -55,6 +67,10 @@ export default function GroupsBar({
   const [newAnchor, setNewAnchor] = useState(null);
   const [name, setName] = useState("");
   const [confirm, setConfirm] = useState(null);
+  const [renameAnchor, setRenameAnchor] = useState(null);
+  const [renameTo, setRenameTo] = useState("");
+  const [cmpAnchor, setCmpAnchor] = useState(null);
+  const [cmpFrom, setCmpFrom] = useState(null);
   const current = groups.find((g) => g.name === active) || null;
   const plan = confirm ? groupRunPlanOf(confirm, rows, stateOf) : null;
   /* Members edited since the suite was saved — it still runs the saved ones. */
@@ -87,7 +103,12 @@ export default function GroupsBar({
             width={14}
             sx={{ color: "text.secondary" }}
           />
-          {g.name}
+          {folderOf(g.name).folder && (
+            <Box component="span" sx={{ color: "text.tertiary" }}>
+              {`${folderOf(g.name).folder} /`}
+            </Box>
+          )}
+          {folderOf(g.name).leaf}
           <Box component="span" sx={{ color: "text.tertiary" }}>
             {g.ids.length}
           </Box>
@@ -122,9 +143,11 @@ export default function GroupsBar({
           spacing={0.75}
           sx={{ flexShrink: 0 }}
         >
-          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-            {`${newer.length} newer than the suite`}
-          </Typography>
+          <Tooltip arrow title="Edited since the suite was saved">
+            <Typography sx={{ typography: "s3", color: "status.warning.fg" }}>
+              {`~${newer.length} edited`}
+            </Typography>
+          </Tooltip>
           {onUpdate && !readOnly && (
             <Button
               size="small"
@@ -136,6 +159,37 @@ export default function GroupsBar({
             </Button>
           )}
         </Stack>
+      )}
+      {current && (
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={(e) => {
+            setCmpFrom(suiteVersionsOf(current)[0] ?? null);
+            setCmpAnchor(e.currentTarget);
+          }}
+          sx={{ color: "text.primary", borderColor: "divider", flexShrink: 0 }}
+        >
+          Compare versions
+        </Button>
+      )}
+      {current && onRename && !readOnly && (
+        <Tooltip arrow title="Rename suite">
+          <IconButton
+            size="small"
+            aria-label="Rename suite"
+            onClick={(e) => {
+              setRenameTo(current.name);
+              setRenameAnchor(e.currentTarget);
+            }}
+          >
+            <Iconify
+              icon="solar:pen-linear"
+              width={16}
+              sx={{ color: "text.tertiary" }}
+            />
+          </IconButton>
+        </Tooltip>
       )}
       {current && (
         <Button
@@ -170,10 +224,10 @@ export default function GroupsBar({
         />
         <Typography sx={{ typography: "s3", color: "text.tertiary", mt: 0.75 }}>
           {selectedCount
-            ? `Starts with the ${selectedCount} selected scenario${selectedCount === 1 ? "" : "s"}.`
+            ? `From the ${selectedCount} selected`
             : filteredCount
-              ? `Saves the ${filteredCount} scenario${filteredCount === 1 ? "" : "s"} your filter shows, as they are now. Scenarios that match later don't join by themselves.`
-              : "Starts empty — select scenarios and choose Organise → Add to suite, or filter the list first."}
+              ? `Saves the ${filteredCount} shown · later matches don't join`
+              : "Starts empty · add from Organise"}
         </Typography>
         <Stack
           direction="row"
@@ -204,6 +258,75 @@ export default function GroupsBar({
         </Stack>
       </Popover>
 
+      <Popover
+        open={!!renameAnchor}
+        anchorEl={renameAnchor}
+        onClose={() => setRenameAnchor(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+        slotProps={{ paper: { sx: { p: 1.5, width: 300, mt: 0.5 } } }}
+      >
+        <Typography sx={{ typography: "s2", fontWeight: 600, mb: 0.75 }}>
+          Rename suite
+        </Typography>
+        <TextField
+          size="small"
+          autoFocus
+          fullWidth
+          value={renameTo}
+          onChange={(e) => setRenameTo(e.target.value)}
+        />
+        <Typography sx={{ typography: "s3", color: "text.tertiary", mt: 0.75 }}>
+          A slash groups it, like release/refunds
+        </Typography>
+        <Stack
+          direction="row"
+          justifyContent="flex-end"
+          spacing={1}
+          sx={{ mt: 1.25 }}
+        >
+          <Button
+            size="small"
+            onClick={() => setRenameAnchor(null)}
+            sx={{ color: "text.secondary" }}
+          >
+            Cancel
+          </Button>
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            disabled={
+              !renameTo.trim() ||
+              renameTo.trim() === current?.name ||
+              groups.some(
+                (g) =>
+                  g.id !== current?.id &&
+                  g.name.toLowerCase() === renameTo.trim().toLowerCase(),
+              )
+            }
+            onClick={() => {
+              onRename(current, renameTo.trim());
+              setRenameAnchor(null);
+            }}
+          >
+            Rename
+          </Button>
+        </Stack>
+      </Popover>
+
+      <CompareVersions
+        anchor={cmpAnchor}
+        onClose={() => setCmpAnchor(null)}
+        group={current}
+        rows={rows}
+        from={cmpFrom}
+        onFrom={setCmpFrom}
+        newer={newer}
+        onUpdate={onUpdate}
+        readOnly={readOnly}
+      />
+
       {plan && (
         <ConfirmDialog
           open
@@ -213,13 +336,13 @@ export default function GroupsBar({
           content={
             <Stack spacing={1.25}>
               <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-                {`${plan.run.length} of ${confirm.ids.length} scenario${confirm.ids.length === 1 ? "" : "s"} run, ${repeats}× each. The run keeps exactly these — a scenario added to the suite later joins the next run, not this one.`}
+                {`${plan.run.length} of ${confirm.ids.length} run, ${repeats}× each · fixed at start`}
               </Typography>
               {plan.left.length > 0 && (
                 <Box>
                   <Typography
                     sx={{ typography: "s3", fontWeight: 600, mb: 0.5 }}
-                  >{`Sitting out · ${plan.left.length}`}</Typography>
+                  >{`Not running · ${plan.left.length}`}</Typography>
                   <Box
                     sx={{
                       border: "1px solid",
@@ -290,6 +413,223 @@ export default function GroupsBar({
   );
 }
 
+const MARK = {
+  added: { ch: "+", color: "status.success.fg", word: "added" },
+  removed: { ch: "−", color: "status.danger.fg", word: "removed" },
+  edited: { ch: "~", color: "status.warning.fg", word: "edited" },
+};
+
+/* A suite now against one of its earlier versions, as a diff: + joined,
+   − left, ~ pinned at a newer revision. */
+function CompareVersions({
+  anchor,
+  onClose,
+  group,
+  rows,
+  from,
+  onFrom,
+  newer,
+  onUpdate,
+  readOnly,
+}) {
+  const versions = suiteVersionsOf(group);
+  const diff = group && from != null ? suiteDiffOf(group, rows, from) : null;
+  const list = diff
+    ? [
+        ...diff.added.map((x) => ({ ...x, kind: "added", change: "" })),
+        ...diff.removed.map((x) => ({
+          ...x,
+          kind: "removed",
+          change: "",
+        })),
+        ...diff.newer.map((x) => ({
+          ...x,
+          kind: "edited",
+          change: x.was && x.now ? `${x.was} → ${x.now}` : "newer",
+        })),
+      ]
+    : [];
+  const num = (color, ch, n) => (
+    <Box
+      component="span"
+      sx={{ color: n ? color : "text.disabled", fontWeight: 600 }}
+    >{`${ch}${n}`}</Box>
+  );
+  return (
+    <Popover
+      open={!!anchor}
+      anchorEl={anchor}
+      onClose={onClose}
+      anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+      transformOrigin={{ vertical: "top", horizontal: "right" }}
+      slotProps={{ paper: { sx: { width: 440, mt: 0.5 } } }}
+    >
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={0.75}
+        sx={{ px: 1.5, pt: 1.25, pb: 0.75 }}
+      >
+        <Typography noWrap sx={{ typography: "s2", fontWeight: 600 }}>
+          {group?.name || "Compare versions"}
+        </Typography>
+        <Typography
+          sx={{ typography: "s3", color: "text.secondary", flexShrink: 0 }}
+        >
+          {`v${suiteVersionOf(group)} vs`}
+        </Typography>
+        {versions.length > 0 && (
+          <Select
+            size="small"
+            value={from ?? ""}
+            onChange={(e) => onFrom(e.target.value)}
+            sx={{ typography: "s3", height: 24, flexShrink: 0 }}
+          >
+            {versions.map((v) => (
+              <MenuItem key={v} value={v} sx={{ typography: "s3" }}>
+                {`v${v}`}
+              </MenuItem>
+            ))}
+          </Select>
+        )}
+        <Box flex={1} />
+        <IconButton size="small" onClick={onClose} aria-label="Close">
+          <Iconify icon="solar:close-linear" width={16} />
+        </IconButton>
+      </Stack>
+      {!versions.length ? (
+        <Typography
+          sx={{ typography: "s3", color: "text.tertiary", px: 1.5, pb: 1.5 }}
+        >
+          First version · nothing to compare
+        </Typography>
+      ) : (
+        diff && (
+          <>
+            <Stack
+              direction="row"
+              spacing={1.5}
+              sx={{
+                px: 1.5,
+                pb: 0.75,
+                typography: "s3",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {num("status.success.fg", "+", diff.added.length)}
+              {num("status.danger.fg", "−", diff.removed.length)}
+              {num("status.warning.fg", "~", diff.newer.length)}
+            </Stack>
+            <Box sx={{ maxHeight: 320, overflowY: "auto" }}>
+              {list.length === 0 && (
+                <Typography
+                  sx={{
+                    typography: "s3",
+                    color: "text.tertiary",
+                    px: 1.5,
+                    py: 1,
+                    borderTop: "1px solid",
+                    borderColor: "divider",
+                  }}
+                >
+                  No changes
+                </Typography>
+              )}
+              {list.map((x) => {
+                const m = MARK[x.kind];
+                return (
+                  <Stack
+                    key={`${x.kind}-${x.id}`}
+                    direction="row"
+                    alignItems="center"
+                    spacing={1}
+                    sx={{
+                      height: 32,
+                      px: 1.5,
+                      borderTop: "1px solid",
+                      borderColor: "divider",
+                      typography: "s3",
+                    }}
+                  >
+                    <Box
+                      component="span"
+                      sx={{
+                        width: 12,
+                        textAlign: "center",
+                        fontWeight: 600,
+                        color: m.color,
+                        flexShrink: 0,
+                      }}
+                    >
+                      {m.ch}
+                    </Box>
+                    <Typography
+                      noWrap
+                      sx={{ typography: "s3", minWidth: 0, flex: 1 }}
+                    >
+                      {x.title}
+                      <Box component="span" sx={{ color: "text.tertiary" }}>
+                        {[x.no ? `#${x.no}` : "", x.who].some(Boolean)
+                          ? ` · ${[x.no ? `#${x.no}` : "", x.who]
+                              .filter(Boolean)
+                              .join(" · ")}`
+                          : ""}
+                      </Box>
+                    </Typography>
+                    <Box
+                      component="span"
+                      sx={{
+                        color: x.kind === "edited" ? m.color : "text.secondary",
+                        fontVariantNumeric: "tabular-nums",
+                        flexShrink: 0,
+                      }}
+                    >
+                      {x.change}
+                    </Box>
+                  </Stack>
+                );
+              })}
+            </Box>
+          </>
+        )
+      )}
+      {newer.length > 0 && onUpdate && !readOnly && (
+        <Stack
+          direction="row"
+          justifyContent="flex-end"
+          sx={{ px: 1.5, py: 0.75, borderTop: "1px solid", borderColor: "divider" }}
+        >
+          <Tooltip
+            arrow
+            title={`Pins the ${newer.length} edited scenarios at their new revisions`}
+          >
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => onUpdate(group)}
+              sx={{ color: "text.primary", borderColor: "divider" }}
+            >
+              {`Update suite · ${newer.length}`}
+            </Button>
+          </Tooltip>
+        </Stack>
+      )}
+    </Popover>
+  );
+}
+
+CompareVersions.propTypes = {
+  anchor: PropTypes.any,
+  onClose: PropTypes.func,
+  group: PropTypes.object,
+  rows: PropTypes.array,
+  from: PropTypes.number,
+  onFrom: PropTypes.func,
+  newer: PropTypes.array,
+  onUpdate: PropTypes.func,
+  readOnly: PropTypes.bool,
+};
+
 GroupsBar.propTypes = {
   groups: PropTypes.array.isRequired,
   rows: PropTypes.array.isRequired,
@@ -300,6 +640,7 @@ GroupsBar.propTypes = {
   onCreate: PropTypes.func.isRequired,
   onRun: PropTypes.func.isRequired,
   onUpdate: PropTypes.func,
+  onRename: PropTypes.func,
   selectedCount: PropTypes.number,
   filteredCount: PropTypes.number,
   readOnly: PropTypes.bool,

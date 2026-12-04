@@ -110,8 +110,10 @@ import FromImprovement from "./FromImprovement";
 import { improvementPath } from "../improvements/improvementNav";
 import { IssueRunOrigin } from "../errorFeed/FixRunNote";
 import RunGroupBar from "./RunGroupBar";
+import BenchmarkScore from "./BenchmarkScore";
+import LimitReachedBar from "./LimitReachedBar";
 import InsightsTab from "./InsightsTab";
-import CostTab from "./CostTab";
+import CostDrawer from "./CostDrawer";
 import NextStepBanner from "../workspace/NextStepBanner";
 import CostStrip from "./CostStrip";
 import { TraceSheet } from "./TraceWaterfall";
@@ -168,6 +170,8 @@ import ImprovementRunStrip from "./ImprovementRunStrip";
 import { SHOW_INSIGHTS } from "../_mock/featureFlags";
 import EvaluateTab from "./evaluate/EvaluateTab";
 import RunInsightsTab from "./runInsights/RunInsightsTab";
+import { runCostOf, previousRunCostOf } from "../_mock/runCost";
+import { freeTierByRun } from "../_mock/usageLedger";
 import { nextEnvLabel, versionName } from "../_mock/envSnapshot";
 import logger from "src/utils/logger";
 import { ConfirmDialog } from "src/components/custom-dialog";
@@ -410,10 +414,16 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
       t === "omega" ||
       t === "verify" ||
       t === "trials" ||
-      t === "members"
+      t === "members" ||
+      /* No Cost tab: an old ?tab=cost link opens the Cost drawer. */
+      t === "cost"
       ? "tasks"
       : t;
   });
+  /* The run's exact cost — a drawer from the header's cost line. */
+  const [costOpen, setCostOpen] = useState(() => params.get("tab") === "cost");
+  /* A call opened from the Cost drawer shows its cost strip. */
+  const [costCall, setCostCall] = useState(false);
   const [openTask, setOpenTask] = useState(null);
   /* Which of the open scenario's trials the drawer shows; each scenario opens
      on its first trial. */
@@ -465,6 +475,10 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
   const [openPane, setOpenPane] = useState(null);
   /* A voice run's call drawer is Observe's; its trace opens on its own. */
   const [traceTask, setTraceTask] = useState(null);
+  /* The cost strip belongs to calls opened from the Cost drawer only. */
+  useEffect(() => {
+    if (!openTask && !traceTask) setCostCall(false);
+  }, [openTask, traceTask]);
   /* Eval the drawer opens on when a score cell was clicked — kept across
      prev/next so stepping through calls stays on the same eval. */
   const [evalFocus, setEvalFocus] = useState(null);
@@ -1420,6 +1434,26 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
     setTab("tasks");
   };
   /* Open a scenario's trace, pinned to the span where it went wrong. */
+  /* The run's metered cost: the header line, the Cost drawer and Insights'
+     cost answers all read this one figure. */
+  const runCost = useMemo(
+    () =>
+      identity
+        ? runCostOf({
+            run: identity,
+            env,
+            envState,
+            tasks,
+            free: freeTierByRun(simState)[identity.id] || null,
+          })
+        : null,
+    [identity, env, envState, tasks, simState],
+  );
+  const prevRunCost = useMemo(
+    () =>
+      identity ? previousRunCostOf({ run: identity, env, envState }) : null,
+    [identity, env, envState],
+  );
   const openTrace = (t) => {
     if (!t) return;
     if (isVoiceRun) {
@@ -1523,45 +1557,6 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
           flexShrink: 0,
         }}
       >
-        {fromIssue ? (
-          <Button
-            variant="outlined"
-            size="small"
-            onClick={() =>
-              navigate(paths.dashboard.errorFeed.detail(fromIssue))
-            }
-            startIcon={
-              <Iconify icon="solar:alt-arrow-left-linear" width={16} />
-            }
-            sx={{
-              fontFamily: "ui-monospace, Menlo, monospace",
-              flexShrink: 0,
-              minWidth: 0,
-            }}
-          >
-            {fromIssue}
-          </Button>
-        ) : (
-          <IconButton
-            size="small"
-            onClick={() => {
-              /* Back to the page that opened it when that page said so (an
-                 improvement's trials); otherwise the environment's Runs tab.
-                 Not history: after visiting an improvement from this run's
-                 tab, history's previous page is that improvement. */
-              navigate(
-                location.state?.back?.to ||
-                  paths.dashboard.simulate.environmentStep(envId, "runs"),
-              );
-            }}
-          >
-            <Iconify
-              icon="solar:alt-arrow-left-linear"
-              width={20}
-              sx={{ color: "text.tertiary" }}
-            />
-          </IconButton>
-        )}
         <Box flex={1} minWidth={0}>
           <Stack direction="row" alignItems="center" spacing={1}>
             {trialMeta ? (
@@ -1677,6 +1672,41 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
                 return requested > ran ? { ran, requested } : null;
               })()}
             />
+            {/* What the run cost, from its metering — the Cost drawer has
+                every component, pending item and adjustment. */}
+            {runCost && (
+              <Tooltip
+                arrow
+                title={
+                  runCost.finalized
+                    ? "See the exact breakdown"
+                    : `${runCost.external?.label || "Provider"} minutes pending · final when it reports`
+                }
+              >
+                <Typography
+                  component="button"
+                  type="button"
+                  noWrap
+                  onClick={() => setCostOpen(true)}
+                  sx={{
+                    typography: "s2",
+                    color: "text.secondary",
+                    fontVariantNumeric: "tabular-nums",
+                    flexShrink: 0,
+                    border: 0,
+                    p: 0,
+                    bgcolor: "transparent",
+                    cursor: "pointer",
+                    "&:hover": {
+                      color: "text.primary",
+                      textDecoration: "underline",
+                    },
+                  }}
+                >
+                  {`${Math.round(runCost.billed).toLocaleString()} credits · ${runCost.finalized ? "final" : "provisional"}`}
+                </Typography>
+              </Tooltip>
+            )}
             {/* A CI run's check result sits with the run's own status; where
                 it came from is on the line below. */}
             {sourceRun &&
@@ -2449,6 +2479,39 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
       {/* ── the run group it was started with, if any ── */}
       <RunGroupBar envId={envId} runId={runId} />
 
+      {/* A benchmark release: its own grader's score, apart from our evaluations. */}
+      <BenchmarkScore env={env} passed={stats.passed} total={stats.total} />
+
+      {/* ── stopped at the spending limit: what didn't start, raise and go on ──
+          ?budget=stopped shows it on any finished run. */}
+      {!trialMeta &&
+        (() => {
+          const demo = params.get("budget") === "stopped";
+          const hit = sourceRun?.budget?.stoppedBy === "limit";
+          if (!(hit && retryLeft.length > 0) && !demo) return null;
+          const n = hit ? sourceRun.budget.notStarted.length : 18;
+          /* The demo knob doesn't know the run's own total, so it says only
+             what didn't start (the Cost tab carries the same 18). */
+          const all = hit ? (sourceRun.total ?? tasks.length) + n : null;
+          return (
+            <LimitReachedBar
+              notStarted={n}
+              total={all}
+              voice={isVoiceRun}
+              onRaise={() =>
+                openRerunPlan({
+                  scenarioIds: hit
+                    ? retryLeft
+                    : (sourceRun?.scenarioIds || []).slice(0, 5),
+                  trials: identity?.repeats || 3,
+                  agent: identity?.agentVersion,
+                  continues: identity?.id,
+                })
+              }
+            />
+          );
+        })()}
+
       {/* ── re-grade: a grader got fixed since this run (AC-12.23, AC-16.11) ── */}
       {(regrade || sourceRun?.regradedWith) && (
         <Stack
@@ -2595,7 +2658,6 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
             {SHOW_INSIGHTS && <Tab value="insights" label="Insights" />}
             <Tab value="tasks" label={`Results (${stats.total})`} />
             <Tab value="analytics" label="Analytics" />
-            <Tab value="cost" label="Cost" />
             <Tab value="evaluate" label="Evaluate" />
             {!SHOW_INSIGHTS && <Tab value="insights" label="Insights" />}
             <Tab value="logs" label="Logs" />
@@ -3040,21 +3102,42 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
               />
             )}
 
-            {tab === "cost" && (
-              <CostTab
-                run={identity}
-                env={env}
-                envState={envState}
-                tasks={tasks}
-                onOpenTask={(t) => {
-                  /* The full call drawer, as a Scenarios row opens it. */
-                  if (isVoiceRun) {
-                    setEvalFocus(null);
-                    setOpenTask(t);
-                  } else openTrace(t);
-                }}
-              />
-            )}
+            <CostDrawer
+              open={costOpen}
+              onClose={() => setCostOpen(false)}
+              runLabel={
+                identity?.ordinal ? `Run ${identity.ordinal}` : "This run"
+              }
+              run={
+                /* ?budget=stopped: the same stop the bar above shows. */
+                params.get("budget") === "stopped" &&
+                !identity?.budget?.stoppedBy
+                  ? {
+                      ...identity,
+                      budget: {
+                        ...(identity?.budget || {}),
+                        cap: 1000,
+                        stoppedBy: "limit",
+                        notStarted: Array.from(
+                          { length: 18 },
+                          (_, i) => `not-started-${i + 1}`,
+                        ),
+                      },
+                    }
+                  : identity
+              }
+              env={env}
+              envState={envState}
+              tasks={tasks}
+              onOpenTask={(t) => {
+                /* The full call drawer, as a Scenarios row opens it. */
+                setCostCall(true);
+                if (isVoiceRun) {
+                  setEvalFocus(null);
+                  setOpenTask(t);
+                } else openTrace(t);
+              }}
+            />
 
             {!SHOW_INSIGHTS && tab === "insights" && (
               <RunInsightsTab
@@ -3066,6 +3149,9 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
                 }
                 tasks={tasks}
                 insights={report.insights}
+                cost={runCost}
+                prevCost={prevRunCost}
+                onOpenCost={() => setCostOpen(true)}
                 debug={
                   candidate || fixFirst
                     ? null
@@ -3721,7 +3807,7 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
               >
                 {traceTask && (
                   <TraceSheet
-                    showCost={tab === "cost"}
+                    showCost={costCall}
                     task={traceTask}
                     env={env}
                     envState={envState}
@@ -3758,7 +3844,7 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
                   },
                 }}
               >
-                {openTask && tab === "cost" && (
+                {openTask && costCall && (
                   <CostStrip task={openTask} env={env} envState={envState} />
                 )}
                 {openTask && (
@@ -4044,7 +4130,7 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
           >
             {openTask && (
               <CallDrawer
-                showCost={tab === "cost"}
+                showCost={costCall}
                 key={`${openTask.id}-${focusStep || ""}-${evalFocus || ""}-${openPane || ""}`}
                 task={openTask}
                 focus={focusStep || undefined}

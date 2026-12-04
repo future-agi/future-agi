@@ -14,7 +14,6 @@ import {
   Stack,
   Switch,
   Typography,
-  Tooltip,
   IconButton,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -65,7 +64,7 @@ import {
 import { creditsForUsd, creditsLabel } from "../_mock/metering";
 import useCreditBalance from "../usage/useCreditBalance";
 import CostPartsTable from "../improvements/CostPartsTable";
-import { SHOW_RUN_COST } from "../_mock/costFlags";
+import { SHOW_EPOCH_COST } from "../_mock/costFlags";
 import ImprovementConstraints, {
   ConstraintPicker,
 } from "../improvements/ImprovementConstraints";
@@ -133,7 +132,7 @@ const PREP_STEPS = [
   { id: "limits", label: "Applying the agent's limits", ms: 500 },
 ];
 
-export default function FixPage({ onClose, issue, rootCause = null }) {
+export default function FixPage({ issue, rootCause = null }) {
   /* A page is open while it's shown — the sheet's effects key off this. */
   const open = true;
   const navigate = useNavigate();
@@ -588,20 +587,9 @@ export default function FixPage({ onClose, issue, rootCause = null }) {
     >
       {/* Full width, the improvement page's gutters — no centred column. */}
       <Box sx={{ px: { xs: 2, md: 2.5 }, pt: 2, pb: 6 }}>
-        {/* Two lines, like the issue page: back to the issue · what's being
-            fixed, then the issue's ID, kind, size and severity. */}
+        {/* Two lines, like the issue page: what's being fixed, then the issue's ID, kind, size and severity. */}
         <Box sx={{ mb: 2.5, minWidth: 0 }}>
           <Stack direction="row" alignItems="center" gap={1} minWidth={0}>
-            <Tooltip title="Back to the issue" arrow>
-              <IconButton
-                size="small"
-                aria-label="Back to the issue"
-                onClick={onClose}
-                sx={{ color: "text.secondary", ml: -0.5 }}
-              >
-                <Iconify icon="solar:arrow-left-linear" width={16} />
-              </IconButton>
-            </Tooltip>
             <Typography
               noWrap
               sx={{
@@ -614,10 +602,7 @@ export default function FixPage({ onClose, issue, rootCause = null }) {
               {`Run Epoch · ${issue?.error?.name || "this issue"}`}
             </Typography>
           </Stack>
-          <Typography
-            noWrap
-            sx={{ typography: "s2", color: "text.tertiary", pl: 4 }}
-          >
+          <Typography noWrap sx={{ typography: "s2", color: "text.tertiary" }}>
             {meta}
           </Typography>
         </Box>
@@ -638,7 +623,6 @@ export default function FixPage({ onClose, issue, rootCause = null }) {
                 Connect agent
               </Button>
             }
-            onCancel={onClose}
           >
             <ConnectAgentDialog
               open={connecting}
@@ -667,7 +651,6 @@ export default function FixPage({ onClose, issue, rootCause = null }) {
                 View epoch
               </Button>
             }
-            onCancel={onClose}
           />
         )}
 
@@ -1119,7 +1102,7 @@ export default function FixPage({ onClose, issue, rootCause = null }) {
                             body={
                               /* A limit, not an estimate (costFlags): the
                                  budget row says what it stops at. */
-                              !SHOW_RUN_COST
+                              !SHOW_EPOCH_COST
                                 ? inText
                                   ? "Faster and cheaper than real calls; the finalists still run as real calls. Either way it stops at the budget."
                                   : "Every run is a real call: slower and dearer, closest to production. It stops at the budget."
@@ -1451,7 +1434,7 @@ export default function FixPage({ onClose, issue, rootCause = null }) {
                         >
                           {/* A limit, not an estimate — pre-run cost is Later
                               (plan improve §4, costFlags). */}
-                          {SHOW_RUN_COST
+                          {SHOW_EPOCH_COST
                             ? `Up to ${estimate.runs} candidates · ${creditsLabel(estimate.likely)} · ${estimate.minutes} min`
                             : epochBudgetLine({
                                 candidates: estimate.runs,
@@ -1462,20 +1445,20 @@ export default function FixPage({ onClose, issue, rootCause = null }) {
                           sx={{
                             typography: "s3",
                             color:
-                              SHOW_RUN_COST && (overBudget || overTime)
+                              SHOW_EPOCH_COST && (overBudget || overTime)
                                 ? "text.primary"
                                 : "text.subtitle",
                             mt: 0.25,
                           }}
                         >
-                          {SHOW_RUN_COST && (overBudget || overTime)
+                          {SHOW_EPOCH_COST && (overBudget || overTime)
                             ? `May reach the ${overBudget ? "credit" : "time"} budget before all ${estimate.runs} candidates; you'll get the best it found.`
-                            : SHOW_RUN_COST
+                            : SHOW_EPOCH_COST
                               ? `Up to ${estimate.conversations.toLocaleString()} simulated conversations. ${stopEarlyNote(estimate.runs)}`
                               : null}
                         </Typography>
                         {/* What the ceiling is made of, part by part. */}
-                        {SHOW_RUN_COST && (
+                        {SHOW_EPOCH_COST && (
                           <Box sx={{ mt: 1.5 }}>
                             <CostPartsTable
                               parts={estimate.parts}
@@ -1520,14 +1503,6 @@ export default function FixPage({ onClose, issue, rootCause = null }) {
                     >
                       {startNote}
                     </Typography>
-                    <Button
-                      fullWidth
-                      size="small"
-                      onClick={onClose}
-                      sx={{ mt: 0.5, color: "text.secondary" }}
-                    >
-                      Back to the issue
-                    </Button>
                   </Box>
                 </Box>
               </Box>
@@ -1610,8 +1585,8 @@ export default function FixPage({ onClose, issue, rootCause = null }) {
 }
 
 FixPage.propTypes = {
-  /* Back to the issue. */
-  onClose: PropTypes.func.isRequired,
+  /* Kept for callers; the page has no back button. */
+  onClose: PropTypes.func,
   issue: PropTypes.object,
   rootCause: PropTypes.object,
 };
@@ -1893,7 +1868,7 @@ Callout.propTypes = {
 };
 
 /* A page with one thing to do: why, and the way forward. */
-function Notice({ icon, title, body, action, onCancel, children }) {
+function Notice({ icon, title, body, action, children }) {
   return (
     <Box
       sx={{
@@ -1921,13 +1896,6 @@ function Notice({ icon, title, body, action, onCancel, children }) {
           </Typography>
           <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
             {action}
-            <Button
-              size="small"
-              onClick={onCancel}
-              sx={{ color: "text.secondary" }}
-            >
-              Back to the issue
-            </Button>
           </Stack>
         </Box>
       </Stack>
@@ -1940,6 +1908,5 @@ Notice.propTypes = {
   title: PropTypes.string,
   body: PropTypes.string,
   action: PropTypes.node,
-  onCancel: PropTypes.func,
   children: PropTypes.node,
 };

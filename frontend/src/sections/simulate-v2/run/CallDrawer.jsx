@@ -1,4 +1,5 @@
 import PropTypes from "prop-types";
+import { useLocation } from "react-router-dom";
 import React, { useEffect, useMemo, useState } from "react";
 import { alpha } from "@mui/material/styles";
 import {
@@ -18,8 +19,19 @@ import { SegmentedTabs, CustomTabs } from "src/components/tabs/tabs";
 import { effectiveModality } from "../_mock/rlContract";
 import { getSurface } from "../_mock/surfaces";
 import { browserAppOf } from "../_mock/runStream";
-import { allowedSitesOf, blockedAttemptsOf } from "../_mock/browserAgents";
-import { simSitesOf, siteChangesOf, siteHostOfApp } from "../_mock/simSites";
+import {
+  allowedSitesOf,
+  blockedAttemptsOf,
+  isLiveSite,
+} from "../_mock/browserAgents";
+import {
+  resetOf,
+  secondsOf,
+  simSitesOf,
+  siteChangesOf,
+  siteHostOfApp,
+  siteReleaseOf,
+} from "../_mock/simSites";
 import BrowserApp, { deriveState, focusOf, urlFor } from "./stages/BrowserApps";
 import { callDetail } from "../_mock/callDetail";
 import { checkEvidenceOf, rollupLine } from "../_mock/scenarioSubGoals";
@@ -1527,6 +1539,181 @@ function TalkRatio({ agent }) {
 }
 TalkRatio.propTypes = { agent: PropTypes.number };
 
+/* The site could not be reset, so the trial was not run. Retry queues it again. */
+function ResetFailed({ site }) {
+  const [queued, setQueued] = useState(false);
+  return (
+    <Box sx={{ p: 2 }}>
+      <Stack
+        role="alert"
+        direction="row"
+        alignItems="center"
+        spacing={1.5}
+        sx={{
+          px: 1.5,
+          py: 1,
+          borderRadius: 1,
+          border: "1px solid",
+          borderColor: "status.danger.fg",
+        }}
+      >
+        <Typography
+          sx={{
+            typography: "s2",
+            fontWeight: 600,
+            color: "status.danger.fg",
+            flex: 1,
+            minWidth: 0,
+          }}
+        >
+          {`Reset failed · ${siteReleaseOf(site)} · trial not run`}
+        </Typography>
+        <Button
+          size="small"
+          variant="outlined"
+          color="inherit"
+          disabled={queued}
+          onClick={() => setQueued(true)}
+        >
+          {queued ? "Retry queued" : "Retry"}
+        </Button>
+      </Stack>
+    </Box>
+  );
+}
+ResetFailed.propTypes = { site: PropTypes.object.isRequired };
+
+const CHANGE_COLOR = {
+  Committed: "status.success.fg",
+  "Not committed": "status.warning.fg",
+};
+
+/* The state evidence for a trial on a simulated site: reset tag + Site changes. */
+function SiteEvidence({ site, reset, changes }) {
+  const missing = reset.state === "missing";
+  const cell = { typography: "s2", minWidth: 0 };
+  const cols = { display: "grid", gridTemplateColumns: "1.5fr 1.6fr 0.9fr" };
+  return (
+    <Box sx={{ mt: 1.5 }}>
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.75 }}>
+        <Typography sx={{ typography: "s2", fontWeight: 600 }}>
+          Site changes
+        </Typography>
+        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+          {`${siteReleaseOf(site)} · ${site.host}`}
+        </Typography>
+        <Box flex={1} />
+        <Box
+          sx={{
+            px: 0.75,
+            borderRadius: "4px",
+            border: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          <Typography
+            sx={{
+              typography: "s3",
+              color: missing ? "status.warning.fg" : "status.success.fg",
+            }}
+          >
+            {missing ? "No reset record" : `Reset ✓ ${secondsOf(reset.ms)}`}
+          </Typography>
+        </Box>
+      </Stack>
+      {missing ? (
+        <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+          Changes unmeasured
+        </Typography>
+      ) : (
+        <Box
+          sx={{
+            border: "1px solid",
+            borderColor: "divider",
+            borderRadius: 1,
+            overflow: "hidden",
+          }}
+        >
+          <Box
+            sx={{
+              ...cols,
+              columnGap: 1,
+              px: 1.25,
+              py: 0.5,
+              bgcolor: "background.neutral",
+            }}
+          >
+            {["Record", "Change", "Result"].map((h) => (
+              <Typography
+                key={h}
+                sx={{ typography: "s3", color: "text.tertiary" }}
+              >
+                {h}
+              </Typography>
+            ))}
+          </Box>
+          {changes.flatMap((c) => {
+            const differs = c.attempted && c.attempted !== c.committed;
+            const rows = differs
+              ? [
+                  { ...c, tag: "Attempted", after: c.attempted, result: "" },
+                  { ...c, tag: "Committed", after: c.committed },
+                ]
+              : [c];
+            return rows.map((r) => (
+              <Box
+                key={`${c.record}-${r.tag || "row"}`}
+                sx={{
+                  ...cols,
+                  columnGap: 1,
+                  px: 1.25,
+                  py: 0.5,
+                  borderTop: "1px solid",
+                  borderColor: "divider",
+                }}
+              >
+                <Typography
+                  sx={{
+                    ...cell,
+                    fontFamily: "ui-monospace, Menlo, monospace",
+                  }}
+                >
+                  {r.tag ? `${r.record} · ${r.tag}` : r.record}
+                </Typography>
+                <Typography sx={cell}>
+                  {r.tag || r.before === r.after ? (
+                    r.after
+                  ) : (
+                    <>
+                      <Box component="span" sx={{ color: "text.tertiary" }}>
+                        {`${r.before} → `}
+                      </Box>
+                      {r.after}
+                    </>
+                  )}
+                </Typography>
+                <Typography
+                  sx={{
+                    ...cell,
+                    color: CHANGE_COLOR[r.result] || "text.tertiary",
+                  }}
+                >
+                  {r.result}
+                </Typography>
+              </Box>
+            ));
+          })}
+        </Box>
+      )}
+    </Box>
+  );
+}
+SiteEvidence.propTypes = {
+  site: PropTypes.object.isRequired,
+  reset: PropTypes.object.isRequired,
+  changes: PropTypes.array,
+};
+
 /**
  * What the agent did, and the screen it did it on.
  *
@@ -1538,6 +1725,7 @@ TalkRatio.propTypes = { agent: PropTypes.number };
  * click the row it meant to".
  */
 function ActionTrace({ task, env, envState, stage, at, onScrub }) {
+  const { search } = useLocation();
   const steps = task.steps || [];
   /* The sites this environment's browser may open, and what it was refused. */
   const sites = stage === "browser" ? allowedSitesOf(env, envState) : [];
@@ -1553,7 +1741,12 @@ function ActionTrace({ task, env, envState, stage, at, onScrub }) {
     app && simSitesOf(env?.templateId || env?.id).length
       ? siteHostOfApp(app)
       : null;
-  const changes = simHost ? siteChangesOf(app, shown) : [];
+  const simSite = simHost
+    ? simSitesOf(env?.templateId || env?.id).find((x) => x.host === simHost)
+    : null;
+  const reset = simSite ? resetOf(simSite, search) : null;
+  const changes = simSite ? siteChangesOf(app, shown) : [];
+  const liveSites = sites.filter(isLiveSite);
 
   const line = (st) => {
     if (st.action)
@@ -1569,6 +1762,9 @@ function ActionTrace({ task, env, envState, stage, at, onScrub }) {
   const verb = (st) =>
     st.action || st.tool || st.kind || (st.cmd ? "shell" : "step");
   const note = (st) => st.thought || st.note || st.result || st.out || "";
+
+  /* The site did not reset: dirty state is never reused, so nothing ran. */
+  if (reset?.state === "failed") return <ResetFailed site={simSite} />;
 
   return (
     <Box>
@@ -1646,15 +1842,15 @@ function ActionTrace({ task, env, envState, stage, at, onScrub }) {
               )}
             </Typography>
           )}
-          {simHost && (
+          {liveSites.length > 0 && (
             <Typography
-              sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
+              sx={{ typography: "s3", color: "text.tertiary", mt: 0.5 }}
             >
-              <Box component="span" sx={{ color: "text.tertiary" }}>
-                {`Simulated site ${simHost}, reset before this trial · changes so far: `}
-              </Box>
-              {changes.map((c) => `${c.record} ${c.change}`).join(" · ")}
+              {`Live site · results may vary · ${liveSites.join(", ")}`}
             </Typography>
+          )}
+          {simSite && (
+            <SiteEvidence site={simSite} reset={reset} changes={changes} />
           )}
         </Box>
       )}

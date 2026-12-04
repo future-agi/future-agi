@@ -1,17 +1,8 @@
 import PropTypes from "prop-types";
 import { useMemo, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
-import {
-  Box,
-  Stack,
-  Typography,
-  Button,
-  IconButton,
-  TextField,
-  Tooltip,
-} from "@mui/material";
+import { useSearchParams } from "react-router-dom";
+import { Box, Stack, Typography, Button, TextField } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { paths } from "src/routes/paths";
 import { SectionCard } from "../components/primitives";
 import TwinLogo from "../components/TwinLogo";
 import { useConnectedAgents } from "../store";
@@ -57,21 +48,12 @@ import { buildableAgentsOf } from "./worldSource";
  *     tab.)
  */
 export default function NewTwinEnvironment() {
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const preselect = searchParams.get("service");
   return (
     /* Page gutter matches the other Environments screens; the composer adds none of its own. */
     <Box sx={{ p: 2 }}>
       <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 2 }}>
-        <Tooltip arrow title="Back to environments">
-          <IconButton
-            size="small"
-            onClick={() => navigate(paths.dashboard.simulate.environments)}
-          >
-            <Iconify icon="solar:alt-arrow-left-linear" width={20} />
-          </IconButton>
-        </Tooltip>
         <Box flex={1}>
           <Typography sx={{ typography: "m2", fontWeight: 600 }}>
             SaaS sandbox

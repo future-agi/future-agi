@@ -176,9 +176,15 @@ import {
   tagsOf as orgTagsOf,
   groupsOf as orgGroupsOf,
   tagPatch,
+  untagPatch,
   groupPatch,
+  renameGroupPatch,
+  orgSnapshotOf,
+  restoreOrgPatch,
+  TAG_CATEGORIES,
   duplicatePatch,
   validateRows,
+  bulkOrgPreviewOf,
   validatePatch,
   archivePatch,
   promotePatch,
@@ -346,6 +352,9 @@ export default function ScenariosStep({
   const [baselineAlso, setBaselineAlso] = useState([]);
   const [editing, setEditing] = useState(null);
   const { enqueueSnackbar, closeSnackbar } = useSnackbar();
+  /* The latest environment state, for an Undo clicked after other edits. */
+  const envStateRef = useRef(envState);
+  envStateRef.current = envState;
   /* The table is the one layout — the list view was retired. */
   const view = "table";
   /* The shared definition a scenario's "used by N" link asked to open. */
@@ -800,6 +809,12 @@ export default function ScenariosStep({
       !filters.tagAll.every((t) => tagNamesOf(r).includes(t))
     )
       return false;
+    if (filters.tagCat?.length) {
+      const cats = orgTags
+        .filter((t) => (r.tagIds || []).includes(t.id))
+        .map((t) => TAG_CATEGORIES.find((c) => c.id === t.category)?.label);
+      if (!filters.tagCat.some((c) => cats.includes(c))) return false;
+    }
     if (
       filters.group?.length &&
       !filters.group.some((g) => groupNamesOf(r).includes(g))
@@ -1275,25 +1290,54 @@ export default function ScenariosStep({
     const rowsSel = bulk?.rows || [];
     const n = ids.length;
     const say = (m) => enqueueSnackbar(m, { variant: "success" });
-    if (kind === "tag") {
-      patch(tagPatch(envState, ids, value));
-      say(`Tagged ${n} scenario${n === 1 ? "" : "s"} ${value}.`);
-    } else if (kind === "group") {
-      patch(groupPatch(envState, ids, value));
-      enqueueSnackbar(`${n} scenario${n === 1 ? "" : "s"} added to ${value}.`, {
+    if (["tag", "untag", "group", "ungroup"].includes(kind)) {
+      /* Tags and suites are organisation: no environment version, and an Undo
+         that puts back exactly what was there. */
+      const snap = orgSnapshotOf(envState, ids);
+      const pv = bulkOrgPreviewOf(kind, rowsSel, value, envState);
+      const k = pv.affected;
+      patch(
+        kind === "tag"
+          ? tagPatch(envState, ids, value)
+          : kind === "untag"
+            ? untagPatch(envState, ids, value)
+            : groupPatch(envState, ids, value, kind === "group"),
+      );
+      const msg = {
+        tag: `Tagged ${k.toLocaleString("en-US")} · ${value}`,
+        untag: `Untagged ${k.toLocaleString("en-US")} · ${value}`,
+        group: `${k.toLocaleString("en-US")} added to ${value}`,
+        ungroup: `${k.toLocaleString("en-US")} removed from ${value}`,
+      }[kind];
+      enqueueSnackbar(msg, {
         variant: "success",
         action: (key) => (
-          <Button
-            variant="outlined"
-            size="small"
-            onClick={() => {
-              closeSnackbar(key);
-              setFilters((f) => ({ ...f, group: [value] }));
-            }}
-            sx={{ color: "inherit", fontWeight: 600 }}
-          >
-            View group
-          </Button>
+          <Stack direction="row" spacing={0.5}>
+            {kind === "group" && (
+              <Button
+                variant="outlined"
+                size="small"
+                onClick={() => {
+                  closeSnackbar(key);
+                  setFilters((f) => ({ ...f, group: [value] }));
+                }}
+                sx={{ color: "inherit", fontWeight: 600 }}
+              >
+                View suite
+              </Button>
+            )}
+            <Button
+              variant="outlined"
+              size="small"
+              onClick={() => {
+                closeSnackbar(key);
+                patch(restoreOrgPatch(envStateRef.current, snap));
+              }}
+              sx={{ color: "inherit", fontWeight: 600 }}
+            >
+              Undo
+            </Button>
+          </Stack>
         ),
       });
     } else if (kind === "duplicate") {
@@ -2718,6 +2762,15 @@ export default function ScenariosStep({
                         onUpdate={(g) =>
                           patch(updateSuitePatch(envState, g.id))
                         }
+                        onRename={(g, name) => {
+                          patch(renameGroupPatch(envState, g.id, name));
+                          /* The filter follows the suite to its new name. */
+                          setFilters((f) =>
+                            f.group?.includes(g.name)
+                              ? { ...f, group: [name] }
+                              : f,
+                          );
+                        }}
                         groups={orgGroups}
                         rows={selected}
                         stateOf={stateOf}
@@ -2935,6 +2988,7 @@ export default function ScenariosStep({
                     <BulkOrgDialog
                       kind={bulk.kind}
                       ids={bulk.ids}
+                      rows={bulk.rows}
                       env={env}
                       envState={envState}
                       onClose={() => setBulk(null)}

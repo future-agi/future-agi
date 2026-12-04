@@ -209,6 +209,14 @@ export const AGENT_CONNECT_GROUPS = [
       "Anything we can call, upload or phone — and agents connected for testing only.",
     items: [
       {
+        id: "container-image",
+        name: "Container image",
+        fix: "Patch",
+        icon: "solar:box-linear",
+        need: "An image in your registry — private ones by vault reference",
+        kind: "image",
+      },
+      {
         id: "upload",
         name: "Upload your code",
         fix: "Patch",
@@ -301,6 +309,7 @@ export const newAgentChoicesFor = (channel) => {
   const items = all.flatMap((g) => g.items);
   const builtin = items.find((it) => it.kind === "builtin") || null;
   const upload = items.find((it) => it.kind === "upload") || null;
+  const image = items.find((it) => it.kind === "image") || null;
   const groups = all
     .map((g) => {
       if (g.id === "code") {
@@ -314,14 +323,20 @@ export const newAgentChoicesFor = (channel) => {
           (it) => it.kind === "repo" && !it.initial?.direct,
         );
         const others = rest.filter((it) => !hosts.includes(it));
-        const ordered = upload ? [first, ...hosts, upload, ...others] : g.items;
+        const ordered = upload
+          ? [first, ...hosts, upload, ...(image ? [image] : []), ...others]
+          : g.items;
         return {
           ...g,
           title: "Code",
           reach: "Fixes come back as pull requests.",
           sections: CODE_SECTIONS,
+          /* Coding agents (Claude Code, Codex) come in through their SDKs,
+             listed under Through our SDK — no separate group. */
           items: [
-            ...ordered.filter((it) => it.kind !== "framework"),
+            ...ordered.filter(
+              (it) => it.kind !== "framework" && it.kind !== "coding",
+            ),
             ...ordered.filter((it) => it.kind === "framework"),
           ]
             .map(withNext)
@@ -336,9 +351,12 @@ export const newAgentChoicesFor = (channel) => {
                   }
                 : {
                     ...it,
-                    section: it.kind === "coding" ? "coding" : "repo",
+                    section: it.kind === "upload" ? "upload" : "repo",
                     ...(it.kind === "upload" && {
                       short: "Folder or .zip · no repository needed",
+                    }),
+                    ...(it.kind === "image" && {
+                      short: "Registry image · no repository needed",
                     }),
                   },
             ),
@@ -347,7 +365,12 @@ export const newAgentChoicesFor = (channel) => {
       return {
         ...g,
         items: g.items
-          .filter((it) => it.kind !== "builtin" && it.kind !== "upload")
+          .filter(
+            (it) =>
+              it.kind !== "builtin" &&
+              it.kind !== "upload" &&
+              it.kind !== "image",
+          )
           .map(withNext),
       };
     })
@@ -371,6 +394,7 @@ const NEXT_BY_ID = {
   gitlab: "Add a group token, then pick the repository",
   bitbucket: "Add a workspace token, then pick the repository",
   upload: "Drop a folder or a .zip",
+  "container-image": "Add the image and its registry credential",
   "direct-api": "Connect the repository, then name where the agent starts",
   running: "Paste the URL we should call",
   phone: "Enter its number — we call it, or it calls our test number",
@@ -407,6 +431,7 @@ const KEYWORDS = {
   gitlab: "git repo repository merge request",
   bitbucket: "git repo repository atlassian",
   upload: "zip folder files local code",
+  "container-image": "docker container image registry ghcr ecr oci",
   "direct-api":
     "openai anthropic claude gemini gpt llm api no framework python typescript",
   "fw-langgraph": "langchain python",
@@ -466,13 +491,13 @@ const CODE_SECTIONS = {
   repo: {
     title: "From your code",
     reach:
-      "Connect the repository, or upload the code — we read it and work out the framework.",
+      "Connect where the code lives — we read it and work out the framework.",
   },
-  /* Coding agents are agents, not places code lives: their own group. */
-  coding: {
-    title: "Coding agents",
-    reach:
-      "Claude Code or Codex with your repository's set-up — run in our sandbox with your own key.",
+  /* Upload, as on dev: a drop zone of its own, not a row among the hosts. */
+  upload: {
+    title: "Without a repository",
+    reach: "We read it once, and fixes come back as a patch to apply.",
+    dropzone: true,
   },
   sdk: {
     title: "Through our SDK",

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import useSaveSkillCandidates from "../agents/skills/useSaveSkillCandidates";
 import { Helmet } from "react-helmet-async";
-import { Box, Button, Typography } from "@mui/material";
+import { Box, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { useConnectedAgents, useEnvState, useSimStore } from "../store";
@@ -70,7 +70,6 @@ export default function ImprovementRunPage() {
     else if (location.key !== "default") navigate(-1);
     else navigate(paths.dashboard.simulate.improvements);
   };
-  const backLabel = fromIssue || from?.label || "Epochs";
   /* The view closes itself after it navigates somewhere (a trial's run, the
      issue, the scenarios) — only a close that stays here goes back. */
   const here = typeof window !== "undefined" ? window.location.pathname : null;
@@ -121,14 +120,6 @@ export default function ImprovementRunPage() {
             ? "Epoch not found — it may have been deleted."
             : "Environment not found."}
         </Typography>
-        <Button
-          size="small"
-          onClick={back}
-          startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
-          sx={{ mt: 2 }}
-        >
-          Back to Epochs
-        </Button>
       </Box>
     );
   }
@@ -270,8 +261,6 @@ export default function ImprovementRunPage() {
       tasks={tasks}
       onRunWinner={runWinner}
       handoff={handoff}
-      onBack={back}
-      backLabel={fromIssue}
       onClose={close}
       onDone={finish}
     />
@@ -289,8 +278,6 @@ export default function ImprovementRunPage() {
           envState={envState}
           record={record}
           patch={patch}
-          onBack={back}
-          backLabel={backLabel}
           handoff={{
             key: record.id,
             landedVersion: landed,
@@ -329,8 +316,6 @@ export default function ImprovementRunPage() {
           envState={envState}
           record={record}
           patch={patch}
-          onBack={back}
-          backLabel={backLabel}
           progress={progress}
           tabAsk={tabAsk}
           onTabAsked={() => setTabAsk(null)}

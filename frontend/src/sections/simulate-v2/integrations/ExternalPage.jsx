@@ -1,8 +1,10 @@
 import PropTypes from "prop-types";
+import { useContext } from "react";
 import { Box, CircularProgress, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { clickable, focusRing } from "../components/clickable";
 import { useDemoMode } from "../agents/demoMode";
+import { ConnectWindowContext } from "./connectWindow";
 
 const MONO = "ui-monospace, Menlo, monospace";
 
@@ -14,10 +16,11 @@ const MONO = "ui-monospace, Menlo, monospace";
  */
 export default function StandInWindow({ site, url, children, footer }) {
   const demo = useDemoMode();
+  const inPage = useContext(ConnectWindowContext);
   return (
     <Box
       sx={{
-        minHeight: "100vh",
+        minHeight: inPage ? "100%" : "100vh",
         display: "flex",
         flexDirection: "column",
         bgcolor: "background.default",

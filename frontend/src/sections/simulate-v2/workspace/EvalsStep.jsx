@@ -1,4 +1,4 @@
-import { SHOW_RUN_COST } from "../_mock/costFlags";
+import { SHOW_RUN_ESTIMATE } from "../_mock/costFlags";
 import PropTypes from "prop-types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
@@ -576,7 +576,7 @@ export default function EvalsStep({
 
       {/* A per-run estimate is pre-run cost — Later (costFlags); the
           per-call rate stays on each row. */}
-      {SHOW_RUN_COST && appliedEvals.length > 0 && (
+      {SHOW_RUN_ESTIMATE && appliedEvals.length > 0 && (
         <Typography
           sx={{
             typography: "s2",

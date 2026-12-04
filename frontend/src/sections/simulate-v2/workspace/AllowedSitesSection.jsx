@@ -48,7 +48,7 @@ export default function AllowedSitesSection({
   return (
     <SectionCard
       title={`Allowed sites (${sites.length})`}
-      subtitle="The agent's browser can open only these. Anything else is blocked and shown in the trial."
+      subtitle="Others are blocked"
       sx={{ mb: 2 }}
     >
       <Box>
@@ -81,7 +81,7 @@ export default function AllowedSitesSection({
               {s}
             </Typography>
             <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-              {s.startsWith("*.") ? "and its subdomains" : "this site only"}
+              {s.startsWith("*.") ? "+ subdomains" : "this site only"}
             </Typography>
             {!readOnly && (
               <Tooltip arrow title="Stop allowing it">
@@ -100,7 +100,7 @@ export default function AllowedSitesSection({
           <Typography
             sx={{ typography: "s2", color: "text.tertiary", px: 2.5, py: 1.25 }}
           >
-            No sites yet — the browser can open nothing until you add one.
+            No sites · the browser opens nothing
           </Typography>
         )}
         {!readOnly && (
@@ -119,7 +119,7 @@ export default function AllowedSitesSection({
               error={!!draft && (!valid || dup)}
               helperText={
                 draft && !valid
-                  ? "A site's address, like app.example.com"
+                  ? "Like app.example.com"
                   : dup
                     ? "Already allowed"
                     : " "

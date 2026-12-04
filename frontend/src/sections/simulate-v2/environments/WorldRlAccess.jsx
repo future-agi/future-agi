@@ -69,8 +69,10 @@ export default function WorldRlAccess({ world }) {
   if (!ready)
     return (
       <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-        {host
-          ? `Listed on ${host.name} only. RL access opens here once it has a tested adapter and train and test splits.`
+        {entry?.release?.testOnly
+          ? "Test only · no training · RL access unavailable"
+          : host
+          ? `On ${host.name} only · RL access needs a tested adapter and train/test splits`
           : "RL access opens once this world passes its release checks and ships as a locked release with train and test splits."}
       </Typography>
     );

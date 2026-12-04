@@ -44,7 +44,7 @@ export default function SelectionBar({
   onMustPass,
   allMustPass = false,
   run = null,
-  /* Tag, add to group, duplicate, validate, archive, promote, export — each
+  /* Tag, untag, add to / remove from suite, duplicate, validate, archive, promote, export — each
      confirmed with its exact count (onBulk(kind)). */
   onBulk = null,
   /* Select all matching is its own action, never a silent widening. */
@@ -90,7 +90,7 @@ export default function SelectionBar({
             fontVariantNumeric: "tabular-nums",
           }}
         >
-          {`${count} scenario${count === 1 ? "" : "s"} selected`}
+          {`${count.toLocaleString("en-US")} scenario${count === 1 ? "" : "s"} selected`}
         </Typography>
         <Tooltip arrow title="Clear selection">
           <IconButton
@@ -112,7 +112,7 @@ export default function SelectionBar({
             onClick={matching.onSelectAll}
             sx={{ whiteSpace: "nowrap" }}
           >
-            {`Select all ${matching.count} matching`}
+            {`Select all ${matching.count.toLocaleString("en-US")} matching`}
           </Button>
         )}
       </Stack>
@@ -136,8 +136,14 @@ export default function SelectionBar({
             onClose={() => setMoreAnchor(null)}
           >
             {[
-              ...(SHOW_TAGS ? [["tag", "Add tag…", "solar:tag-linear"]] : []),
+              ...(SHOW_TAGS
+                ? [
+                    ["tag", "Add tag…", "solar:tag-linear"],
+                    ["untag", "Remove tag…", "solar:tag-horizontal-linear"],
+                  ]
+                : []),
               ["group", "Add to suite…", "solar:folder-2-linear"],
+              ["ungroup", "Remove from suite…", "solar:minus-circle-linear"],
               ["duplicate", "Duplicate to edit", "solar:copy-linear"],
               ["validate", "Validate", "solar:shield-check-linear"],
               [

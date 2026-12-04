@@ -284,22 +284,25 @@ export default function SortablePanel({
 
         <Divider sx={{ my: 0.5 }} />
 
-        {/* Delete — for a built-in the widget goes to the Hidden
-            bucket (reversible from the Customize drawer). A custom
-            widget's config is removed permanently. */}
+        {/* A built-in is only hidden (Show brings it back from Hidden); a
+            custom widget's config is removed for good, after a question. */}
         <MenuItem
           onClick={call(isCustom ? onDelete : onHide)}
           // eslint-disable-next-line no-restricted-syntax -- ds: destructive menu item
-          sx={{ color: "status.danger.fg" }}
+          sx={isCustom ? { color: "status.danger.fg" } : undefined}
         >
           <ListItemIcon>
             <Iconify
-              icon="solar:trash-bin-trash-linear"
+              icon={
+                isCustom
+                  ? "solar:trash-bin-trash-linear"
+                  : "solar:eye-closed-linear"
+              }
               width={16}
-              sx={{ color: "status.danger.fg" }}
+              sx={isCustom ? { color: "status.danger.fg" } : undefined}
             />
           </ListItemIcon>
-          <ListItemText>Delete</ListItemText>
+          <ListItemText>{isCustom ? "Delete" : "Hide"}</ListItemText>
         </MenuItem>
       </Menu>
 

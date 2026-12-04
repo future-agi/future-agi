@@ -12,9 +12,14 @@ import { mcpServerHost } from "../_mock/mcpServers";
 import { ENVIRONMENT_TEMPLATES } from "../_mock/environments";
 import {
   CATALOGUE,
+  lockedOf,
   rlOpenOf,
   sourceOf,
   splitsOf,
+  subsetLineOf,
+  supportTagOf,
+  updatedOf,
+  usesOf,
 } from "../_mock/catalogue";
 import { packStats } from "../_mock/scenarios";
 import { TWIN_CATALOG } from "../_mock/twins";
@@ -583,7 +588,7 @@ const worldCardOf = (t, entry = null) => {
   const type = worldTypeOf(t.agentType);
   return {
     id: entry ? entry.id : t.id,
-    name: t.name,
+    name: entry?.name || t.name,
     tagline: entry ? entry.task : t.tagline,
     type: type.id,
     typeLabel: type.label,
@@ -606,6 +611,15 @@ const worldCardOf = (t, entry = null) => {
       host: entry.host || null,
       splits: splitsOf(entry, packStats(t).scenarios),
       rl: rlOpenOf(entry, packStats(t).scenarios),
+      /* T29: what the task is, and what a card shows about its release. */
+      taskType: entry.taskType,
+      surfaceLabel: entry.surfaceLabel || null,
+      locked: lockedOf(entry),
+      testOnly: !!entry.release.testOnly,
+      subset: !!subsetLineOf(entry),
+      support: supportTagOf(entry),
+      updated: updatedOf(entry),
+      uses: usesOf(entry),
       entry,
     }),
   };
@@ -645,18 +659,22 @@ export const filterWorlds = (
     readiness = "all",
     split = "all",
     source = "all",
+    taskType = "all",
+    release = "all",
   } = {},
 ) => {
   const q = query.trim().toLowerCase();
   return worlds.filter(
     (w) =>
       (type === "all" || w.type === type) &&
+      (taskType === "all" || w.taskType === taskType) &&
+      (release === "all" || (release === "locked") === !!w.locked) &&
       (split === "all" || !!w.splits?.[split]) &&
       (source === "all" || (w.source || "futureagi") === source) &&
       (domain === "all" || w.domain === domain) &&
       (readiness === "all" || (w.readiness || "ready") === readiness) &&
       (!q ||
-        `${w.name} ${w.tagline} ${w.domainLabel} ${w.typeLabel} ${w.catalogueId || ""} ${w.catalogueDomain || ""} ${(w.toolNames || []).join(" ")}`
+        `${w.name} ${w.tagline} ${w.domainLabel} ${w.typeLabel} ${w.taskType || ""} ${w.surfaceLabel || ""} ${w.catalogueId || ""} ${w.catalogueDomain || ""} ${(w.toolNames || []).join(" ")}`
           .toLowerCase()
           .includes(q)),
   );
@@ -694,5 +712,18 @@ export const sandboxMatches = ({
       .includes(q)
   );
 };
+/** Worlds in the order asked for: Featured (the catalogue's own), Recently updated, Most used, or Name. */
+export const sortWorlds = (worlds, sort = "featured") => {
+  if (sort === "name")
+    return [...worlds].sort((a, b) => a.name.localeCompare(b.name));
+  if (sort === "updated")
+    return [...worlds].sort((a, b) =>
+      (b.updated || "").localeCompare(a.updated || ""),
+    );
+  if (sort === "uses")
+    return [...worlds].sort((a, b) => (b.uses || 0) - (a.uses || 0));
+  return worlds;
+};
+
 /** Every world the full list shows — the prebuilt ones and the sandbox. */
 export const worldTotal = () => prebuiltWorlds().length + 1;

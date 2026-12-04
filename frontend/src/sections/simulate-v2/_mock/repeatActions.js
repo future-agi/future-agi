@@ -9,7 +9,7 @@ import { takesSnapshot } from "./candidateSource";
 import { resolveEval } from "./evals";
 import { endStateSavedOf } from "./regrade";
 import { retriedIdsOf, attemptsOf } from "./runPlanLink";
-import { SHOW_RUN_COST } from "./costFlags";
+import { SHOW_RUN_ESTIMATE } from "./costFlags";
 
 /* " · ≈ N credits" — empty while pre-run cost is off (costFlags). */
 const costTail = (...a) => {
@@ -17,7 +17,7 @@ const costTail = (...a) => {
   return c ? ` · ${c}` : "";
 };
 const costOf = (env, envState, run, n) => {
-  if (!SHOW_RUN_COST) return null;
+  if (!SHOW_RUN_ESTIMATE) return null;
   if (!n) return null;
   const e = estimateRunPlan({
     env,
@@ -87,7 +87,7 @@ export const repeatActionsOf = ({
             ? "Apply another evaluation to the stored traces and end states."
             : "Apply another evaluation to the stored traces."
       } The agent's run stays as it was, and the previous result is kept beside the new one.${stateSaved ? "" : " End state wasn't saved — only the conversation checks are re-graded."}`,
-      meta: `No new agent calls · ${SHOW_RUN_COST && regrade ? `≈ ${regrade.credits.toLocaleString()} credits` : "judges only"}`,
+      meta: `No new agent calls · ${SHOW_RUN_ESTIMATE && regrade ? `≈ ${regrade.credits.toLocaleString()} credits` : "judges only"}`,
     },
     failures: {
       hint: "Only the scenarios that failed",

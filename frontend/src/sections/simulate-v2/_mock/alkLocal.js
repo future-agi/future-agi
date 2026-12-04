@@ -18,10 +18,55 @@ export const alkCommandsOf = ({ path = "./my-agent", count = 10 } = {}) =>
     `agent-learn harness auto --path ${path} --count ${count}`,
   ].join("\n");
 
-/** What a local run reaches over the network. */
-export const ALK_NETWORK =
-  "Calls only your model provider. Results reach Future AGI only if you connect it.";
+/**
+ * What leaves your machine, row by row (alk.md: say when a function contacts a
+ * provider or platform service). No absolute claims — each row says when.
+ */
+export const ALK_BOUNDARIES = [
+  {
+    id: "model",
+    what: "Your model provider",
+    state: "Model steps",
+    detail: "Your key stays local",
+  },
+  {
+    id: "telemetry",
+    what: "Future AGI telemetry",
+    state: "Off",
+    detail: "agent-learn connect",
+  },
+  {
+    id: "update",
+    what: "Update check",
+    state: "On",
+    detail: "AGENT_LEARN_NO_UPDATE_CHECK=1",
+  },
+  {
+    id: "connected",
+    what: "Future AGI, once connected",
+    state: "Opt-in",
+    detail: "Results and traces you choose",
+  },
+  { id: "else", what: "Anything else", state: "None", detail: "" },
+];
+
+/** What a local run needs, and where its isolation stops. */
+export const ALK_NEEDS = [
+  { id: "python", label: "Python", detail: "3.10+" },
+  { id: "docker", label: "Docker", detail: "Container worlds only" },
+  { id: "isolation", label: "Isolation", detail: "World container only" },
+];
 
 /** What stays in the cloud product. */
-export const ALK_CLOUD_ONLY =
-  "Epochs, Insights and shared run history stay here.";
+export const ALK_CLOUD_ONLY = ["Epochs", "Insights", "Shared run history"];
+
+export const ALK_DOC_LINKS = [
+  {
+    label: "Network boundaries",
+    href: "https://docs.futureagi.com/alk/network-boundaries",
+  },
+  {
+    label: "Supported worlds and bundle formats",
+    href: "https://docs.futureagi.com/alk/supported-worlds",
+  },
+];

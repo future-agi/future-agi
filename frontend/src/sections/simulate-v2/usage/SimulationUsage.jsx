@@ -4,6 +4,8 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Box,
   Button,
+  Checkbox,
+  FormControlLabel,
   IconButton,
   InputAdornment,
   MenuItem,
@@ -41,6 +43,17 @@ import { RATE_PLAN, WORKSPACE_POLICY, savePolicy } from "../_mock/pricing";
   the warning line. Members see them; only admins change them.
 */
 
+/* Credits a provider hasn't finished reporting: a voice run is provisional
+   until a day after it ended, as on its Cost tab. */
+const PROVISIONAL_MS = 24 * 60 * 60 * 1000;
+const provisionalOf = (e) =>
+  e.unit === "min" && Date.now() - Date.parse(e.finishedAt) < PROVISIONAL_MS
+    ? e.credits
+    : 0;
+const provisionalCell = (entries) => {
+  const n = entries.reduce((a, e) => a + provisionalOf(e), 0);
+  return n ? Math.round(n).toLocaleString() : "—";
+};
 const fmt = (n) => Math.round(n).toLocaleString();
 const ALERTS = [0.5, 0.8, 0.9];
 const RANGES = [
@@ -160,6 +173,8 @@ export default function SimulationUsage() {
     workspaceLimit: WORKSPACE_POLICY.workspaceLimit,
     maxRunCredits: WORKSPACE_POLICY.maxRunCredits,
     alertAt: WORKSPACE_POLICY.alertAt,
+    spendAlertAt: WORKSPACE_POLICY.spendAlertAt,
+    spendAlertTo: { ...WORKSPACE_POLICY.spendAlertTo },
     projects: { ...WORKSPACE_POLICY.projects },
     users: { ...WORKSPACE_POLICY.users },
   }));
@@ -230,7 +245,7 @@ export default function SimulationUsage() {
             Simulation
           </Typography>
           <Typography noWrap sx={{ typography: "s2", color: "text.secondary" }}>
-            {`${RANGES.find((r) => r.id === range).label} · ${fmt(total)} credits over ${fmt(entries.length - improvements)} runs${improvements ? `, ${fmt(improvements)} ${improvements === 1 ? "epoch" : "epochs"}` : ""} and ${fmt(calls)} calls · priced as each one's Cost tab`}
+            {`${RANGES.find((r) => r.id === range).label} · ${fmt(total)} credits over ${fmt(entries.length - improvements)} runs${improvements ? `, ${fmt(improvements)} ${improvements === 1 ? "epoch" : "epochs"}` : ""} and ${fmt(calls)} calls · priced as each run's cost`}
           </Typography>
         </Box>
         <Stack direction="row" alignItems="center" gap={1} flexShrink={0}>
@@ -287,6 +302,7 @@ export default function SimulationUsage() {
             <TableCell sx={right}>Runs</TableCell>
             <TableCell sx={right}>Calls</TableCell>
             <TableCell sx={right}>Credits</TableCell>
+            <TableCell sx={right}>Provisional</TableCell>
             <TableCell sx={right}>Per call</TableCell>
             <TableCell sx={right}>Share</TableCell>
           </TableRow>
@@ -294,7 +310,7 @@ export default function SimulationUsage() {
         <TableBody>
           {rows.length === 0 && (
             <TableRow>
-              <TableCell colSpan={6} sx={val}>
+              <TableCell colSpan={7} sx={val}>
                 No simulation runs finished this month.
               </TableCell>
             </TableRow>
@@ -357,6 +373,9 @@ export default function SimulationUsage() {
                   >
                     {r.note || fmt(r.credits)}
                   </TableCell>
+                  <TableCell sx={{ ...num, color: "text.tertiary" }}>
+                    {r.note ? "" : provisionalCell(r.entries)}
+                  </TableCell>
                   <TableCell sx={num}>
                     {r.perCall ? r.perCall.toFixed(1) : "—"}
                   </TableCell>
@@ -403,6 +422,9 @@ export default function SimulationUsage() {
                       </TableCell>
                       <TableCell sx={num}>{fmt(e.calls)}</TableCell>
                       <TableCell sx={num}>{fmt(e.credits)}</TableCell>
+                      <TableCell sx={{ ...num, color: "text.tertiary" }}>
+                        {provisionalCell([e])}
+                      </TableCell>
                       <TableCell sx={num} colSpan={2}>
                         {e.stopped
                           ? e.stopped === "stopped"
@@ -431,8 +453,8 @@ export default function SimulationUsage() {
           </Typography>
           <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
             {admin
-              ? "Members can set a lower limit on a run, never a higher one — from the app, the CLI or CI."
-              : "Set by workspace admins. You can set a lower limit on any run you start."}
+              ? "Members can lower a run's limit, never raise it."
+              : "Set by admins. You can lower any run's limit."}
           </Typography>
         </Box>
         {admin && (
@@ -524,6 +546,78 @@ export default function SimulationUsage() {
                   sx={{ ...val, color: "text.secondary" }}
                 >{`${Math.round(draft.alertAt * 100)}%`}</Typography>
               )}
+            </TableCell>
+          </TableRow>
+          <TableRow>
+            <TableCell sx={title}>Alert at</TableCell>
+            <TableCell sx={{ ...num, color: "text.tertiary" }}>
+              Of the monthly limit
+            </TableCell>
+            <TableCell />
+            <TableCell sx={right}>
+              {admin ? (
+                <TextField
+                  select
+                  size="small"
+                  value={draft.spendAlertAt}
+                  onChange={(e) =>
+                    edit({ spendAlertAt: Number(e.target.value) })
+                  }
+                  inputProps={{ "aria-label": "Spend alert threshold" }}
+                  sx={{ width: 180, ...fieldSx }}
+                >
+                  {ALERTS.map((a) => (
+                    <MenuItem
+                      key={a}
+                      value={a}
+                    >{`${Math.round(a * 100)}%`}</MenuItem>
+                  ))}
+                </TextField>
+              ) : (
+                <Typography
+                  sx={{ ...val, color: "text.secondary" }}
+                >{`${Math.round(draft.spendAlertAt * 100)}%`}</Typography>
+              )}
+            </TableCell>
+          </TableRow>
+          <TableRow>
+            <TableCell sx={title}>Who gets it</TableCell>
+            <TableCell
+              sx={{ ...num, color: "text.tertiary", whiteSpace: "normal" }}
+              colSpan={2}
+            >
+              Emailed when crossed · runs continue
+            </TableCell>
+            <TableCell sx={{ ...right, whiteSpace: "nowrap" }}>
+              {[
+                ["owner", "Run owner"],
+                ["admins", "Admins"],
+              ].map(([k, label]) => (
+                <FormControlLabel
+                  key={k}
+                  label={label}
+                  disabled={!admin}
+                  sx={{
+                    mr: 0,
+                    ml: 1.5,
+                    "& .MuiFormControlLabel-label": { typography: "s2" },
+                  }}
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={!!draft.spendAlertTo[k]}
+                      onChange={(e) =>
+                        edit({
+                          spendAlertTo: {
+                            ...draft.spendAlertTo,
+                            [k]: e.target.checked,
+                          },
+                        })
+                      }
+                    />
+                  }
+                />
+              ))}
             </TableCell>
           </TableRow>
           <GroupRow>Projects</GroupRow>

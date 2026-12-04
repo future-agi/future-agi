@@ -49,6 +49,8 @@ import ConnectOnlyWorld, {
 import { BlockingGapsInline } from "./SetupGapsPanel";
 import EnvAgentLine from "./EnvAgentLine";
 import ReleasePanel from "./ReleasePanel";
+import { ImageReinspect } from "../environments/ImageWorldDrawer";
+import { shortImage } from "../_mock/worldImage";
 import useEnvViewAs from "./useEnvViewAs";
 import { agentNameOf } from "../_mock/agentRegistry";
 import { clickable, focusRing } from "../components/clickable";
@@ -288,6 +290,19 @@ export default function OverviewPanel({
             <Fact label="Channel" value={surface.label} />
             <Fact label="Domain" value={domain?.label || "—"} />
             <Fact label="Transports" value={surface.transports.join(" · ")} />
+            {env.builtFrom?.kind === "image" && env.builtFrom.image && (
+              <Fact label="Image" value={shortImage(env.builtFrom.image)} />
+            )}
+            {env.builtFrom?.kind === "image" && env.builtFrom.inspectedAt && (
+              <Fact
+                label="Inspected"
+                value={new Date(env.builtFrom.inspectedAt).toLocaleDateString(
+                  "en-GB",
+                  { day: "numeric", month: "short" },
+                )}
+              />
+            )}
+            {env.builtFrom?.kind === "image" && <ImageReinspect env={env} />}
             <Fact
               label="Scenario packs"
               value={(() => {
@@ -1488,7 +1503,7 @@ function TwinBackedSections({ env, envState, onGo }) {
     },
     twin_end_state_match: {
       title: "End-state match",
-      body: "Did the correct rows / messages / records actually land in the cloned services?",
+      body: "Did the right records and messages land in the sandboxed apps?",
     },
     twin_no_extra_writes: {
       title: "No extra writes",
@@ -1496,279 +1511,212 @@ function TwinBackedSections({ env, envState, onGo }) {
     },
   };
 
+  /* Spec-sheet cells, the same as the release checks table. */
+  const cell = { typography: "s2", py: 1, px: 1.5, verticalAlign: "top" };
+  const head = {
+    typography: "s3",
+    color: "text.tertiary",
+    py: 0.75,
+    px: 1.5,
+    fontWeight: 500,
+    textAlign: "left",
+  };
+  const row = { borderBottom: 1, borderColor: "divider" };
+  const hasAgent = agent && !agent.seeded;
+  const kv = (label, value) => (
+    <Stack
+      direction="row"
+      spacing={2}
+      sx={{ px: 1.5, py: 1, borderBottom: 1, borderColor: "divider" }}
+    >
+      <Typography sx={{ typography: "s3", color: "text.tertiary", width: 96 }}>
+        {label}
+      </Typography>
+      <Typography
+        component="div"
+        sx={{ typography: "s2", flex: 1, minWidth: 0 }}
+      >
+        {value}
+      </Typography>
+    </Stack>
+  );
+
   return (
     <>
       <GroupHeading>Sandboxed apps</GroupHeading>
-      <Grid container spacing={2} alignItems="flex-start" sx={{ mb: 3 }}>
-        {/* ── services list ── */}
-        <Grid item xs={12} md={7}>
-          <SectionCard
-            dense
-            title="Sandboxed apps"
-            subtitle={`${services.length} sandbox${services.length === 1 ? "" : "es"} provisioned for this environment`}
-          >
-            <Stack
-              divider={
-                <Box
-                  sx={{ borderBottom: "1px solid", borderColor: "divider" }}
-                />
-              }
-            >
-              {services.map((sId) => {
-                const twin = twinById(sId);
-                return (
-                  <Stack
-                    key={sId}
-                    direction="row"
-                    alignItems="center"
-                    spacing={1.5}
-                    sx={{ px: 2.5, py: 1 }}
-                  >
-                    <TwinLogo twin={twin} width={18} />
-                    <Box flex={1} minWidth={0}>
-                      <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-                        {twin?.name || sId}
-                      </Typography>
-                      <Typography
-                        noWrap
-                        sx={{
-                          typography: "s3",
-                          color: "text.tertiary",
-                          fontFamily: "ui-monospace, Menlo, monospace",
-                        }}
-                      >
-                        {backing?.endpoints?.[sId] || "—"}
-                      </Typography>
-                    </Box>
-                    <ApiSurfaceBadge apiLevel={twin?.apiLevel} />
-                  </Stack>
-                );
-              })}
-            </Stack>
-          </SectionCard>
-        </Grid>
-
-        {/* ── connected agent ── */}
-        <Grid item xs={12} md={5}>
-          <SectionCard
-            dense
-            title="Connected agent"
-            subtitle="Where the sandbox calls your agent"
-          >
-            <Stack sx={{ p: 1.5 }} spacing={1.25}>
-              {/* Connected = a real agent from Agents, named; its endpoint
-                  only when it has one (a SaaS-sandbox agent doesn't). */}
-              <Stack direction="row" alignItems="center" spacing={1}>
-                <Iconify
-                  icon="solar:link-circle-linear"
-                  width={14}
-                  sx={{ color: "primary.main" }}
-                />
-                <Typography
-                  sx={{
-                    typography: "s2",
-                    fontWeight: 600,
-                    flex: 1,
-                    minWidth: 0,
-                  }}
-                  noWrap
-                >
-                  {agent && !agent.seeded
-                    ? agent.name || agentNameOf(agent) || "Your agent"
-                    : "Not connected"}
-                </Typography>
-              </Stack>
-              {agent && !agent.seeded && agent.values?.sdkEndpoint && (
-                <>
-                  <Typography
-                    noWrap
+      <SectionCard dense sx={{ mb: 3 }}>
+        <Box component="table" sx={{ width: 1, borderCollapse: "collapse" }}>
+          <Box component="thead">
+            <Box component="tr" sx={row}>
+              <Box component="th" sx={{ ...head, width: 130 }}>
+                App
+              </Box>
+              <Box component="th" sx={head}>
+                Address
+              </Box>
+              <Box component="th" sx={{ ...head, width: 100 }}>
+                Access
+              </Box>
+              <Box component="th" sx={{ ...head, width: 160 }}>
+                Starting state
+              </Box>
+            </Box>
+          </Box>
+          <Box component="tbody">
+            {services.map((sId) => {
+              const twin = twinById(sId);
+              return (
+                <Box component="tr" key={sId} sx={row}>
+                  <Box component="td" sx={{ ...cell, fontWeight: 500 }}>
+                    <Stack direction="row" alignItems="center" spacing={1}>
+                      <TwinLogo twin={twin} width={16} />
+                      <span>{twin?.name || sId}</span>
+                    </Stack>
+                  </Box>
+                  <Box
+                    component="td"
                     sx={{
+                      ...cell,
                       typography: "s3",
-                      color: "text.tertiary",
+                      color: "text.secondary",
                       fontFamily: "ui-monospace, Menlo, monospace",
+                      wordBreak: "break-all",
                     }}
                   >
-                    {agent.values.sdkEndpoint}
-                  </Typography>
-                  <Stack direction="row" alignItems="center" spacing={1}>
-                    <Iconify
-                      icon="solar:key-linear"
-                      width={14}
-                      sx={{ color: "text.tertiary" }}
-                    />
-                    <Typography
-                      sx={{ typography: "s3", color: "text.tertiary" }}
-                    >
-                      {agent.values.authToken
-                        ? "Auth token set"
-                        : "No auth header — endpoint is open"}
-                    </Typography>
-                  </Stack>
-                </>
-              )}
-              {agent?.connectedAt && (
-                <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-                  Connected {timeAgo(agent.connectedAt)}
-                </Typography>
-              )}
-            </Stack>
-          </SectionCard>
-        </Grid>
-      </Grid>
+                    {backing?.endpoints?.[sId] || "—"}
+                  </Box>
+                  <Box component="td" sx={{ ...cell, color: "text.secondary" }}>
+                    {twin?.apiLevel === "api+ui" ? "API and UI" : "API only"}
+                  </Box>
+                  <Box component="td" sx={{ ...cell, color: "text.secondary" }}>
+                    {seedSummary(sId)}
+                  </Box>
+                </Box>
+              );
+            })}
+          </Box>
+        </Box>
+      </SectionCard>
 
       <GroupHeading>Starting state</GroupHeading>
       <Grid container spacing={2} alignItems="flex-start" sx={{ mb: 3 }}>
-        {/* ── seed prompt + resolved shape ── */}
         <Grid item xs={12} md={7}>
           <SectionCard
             dense
             title="Seed prompt"
-            subtitle="Natural-language description of what the sandbox starts with each run"
+            subtitle="What each sandbox starts with on every run"
           >
-            <Box sx={{ p: 1.5 }}>
-              {backing?.seedPrompt ? (
-                <Typography
-                  sx={{
-                    typography: "s2",
-                    color: "text.secondary",
-                    fontStyle: "italic",
-                    p: 1.5,
-                    borderRadius: 1,
-                    bgcolor: "background.neutral",
-                  }}
-                >
-                  &ldquo;{backing.seedPrompt}&rdquo;
-                </Typography>
-              ) : (
-                <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
-                  No seed prompt. Each service starts empty; scenarios can seed
-                  per-run.
-                </Typography>
-              )}
-            </Box>
+            <Typography
+              sx={{
+                typography: "s2",
+                color: backing?.seedPrompt ? "text.primary" : "text.tertiary",
+                px: 1.5,
+                py: 1.25,
+              }}
+            >
+              {backing?.seedPrompt ||
+                "None. Each app starts empty; scenarios can seed per run."}
+            </Typography>
           </SectionCard>
         </Grid>
-
-        {/* ── resolved shape per service ── */}
         <Grid item xs={12} md={5}>
-          <SectionCard
-            dense
-            title="Resolves to"
-            subtitle="Concrete state per service after seeding"
-          >
-            <Stack
-              divider={
+          <SectionCard dense title="Connected agent">
+            {kv(
+              "Agent",
+              hasAgent
+                ? agent.name || agentNameOf(agent) || "Your agent"
+                : "Not connected",
+            )}
+            {hasAgent &&
+              agent.values?.sdkEndpoint &&
+              kv(
+                "Endpoint",
                 <Box
-                  sx={{ borderBottom: "1px solid", borderColor: "divider" }}
-                />
-              }
-            >
-              {services.map((sId) => {
-                const twin = twinById(sId);
-                return (
-                  <Stack
-                    key={sId}
-                    direction="row"
-                    alignItems="center"
-                    spacing={1.5}
-                    sx={{ px: 2.5, py: 1 }}
-                  >
-                    <TwinLogo twin={twin} width={14} />
-                    <Typography
-                      sx={{ typography: "s3", fontWeight: 600, minWidth: 80 }}
-                    >
-                      {twin?.name || sId}
-                    </Typography>
-                    <Typography
-                      sx={{
-                        typography: "s3",
-                        color: "text.tertiary",
-                        fontFamily: "ui-monospace, Menlo, monospace",
-                        flex: 1,
-                        minWidth: 0,
-                      }}
-                      noWrap
-                    >
-                      {seedSummary(sId)}
-                    </Typography>
-                  </Stack>
-                );
-              })}
-            </Stack>
+                  component="span"
+                  sx={{
+                    typography: "s3",
+                    fontFamily: "ui-monospace, Menlo, monospace",
+                    color: "text.secondary",
+                    wordBreak: "break-all",
+                  }}
+                >
+                  {agent.values.sdkEndpoint}
+                </Box>,
+              )}
+            {hasAgent &&
+              agent.values?.sdkEndpoint &&
+              kv(
+                "Auth",
+                agent.values.authToken
+                  ? "Token set"
+                  : "No auth header, endpoint is open",
+              )}
+            {agent?.connectedAt &&
+              kv("Connected", `${timeAgo(agent.connectedAt)}`)}
           </SectionCard>
         </Grid>
       </Grid>
 
       <GroupHeading>What evals can check</GroupHeading>
-      <Grid container spacing={2} alignItems="flex-start" sx={{ mb: 3 }}>
-        <Grid item xs={12}>
-          <SectionCard
-            dense
-            title="End-state graders"
-            subtitle="Sandbox evals inspect what actually landed after each run — not just whether a tool was called"
-            action={
-              <Button
-                variant="outlined"
-                size="small"
-                onClick={() => onGo?.("evals")}
-              >
-                Configure
-              </Button>
-            }
+      <SectionCard
+        dense
+        title="End-state graders"
+        subtitle="They inspect what landed in the sandboxes after each run, not just whether a tool was called"
+        action={
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={() => onGo?.("evals")}
           >
-            <Stack
-              divider={
-                <Box
-                  sx={{ borderBottom: "1px solid", borderColor: "divider" }}
-                />
-              }
-            >
-              {evalPresets.map((k) => {
-                const meta = evalLabels[k];
-                if (!meta) return null;
-                return (
-                  <Stack
-                    key={k}
-                    direction="row"
-                    spacing={1.5}
-                    alignItems="flex-start"
-                    sx={{ px: 2.5, py: 1.5 }}
+            Configure
+          </Button>
+        }
+        sx={{ mb: 3 }}
+      >
+        <Box component="table" sx={{ width: 1, borderCollapse: "collapse" }}>
+          <Box component="thead">
+            <Box component="tr" sx={row}>
+              <Box component="th" sx={{ ...head, width: 180 }}>
+                Grader
+              </Box>
+              <Box component="th" sx={head}>
+                What it proves
+              </Box>
+              <Box component="th" sx={{ ...head, textAlign: "right" }}>
+                Key
+              </Box>
+            </Box>
+          </Box>
+          <Box component="tbody">
+            {evalPresets.map((k) => {
+              const meta = evalLabels[k];
+              if (!meta) return null;
+              return (
+                <Box component="tr" key={k} sx={row}>
+                  <Box component="td" sx={{ ...cell, fontWeight: 500 }}>
+                    {meta.title}
+                  </Box>
+                  <Box component="td" sx={{ ...cell, color: "text.secondary" }}>
+                    {meta.body}
+                  </Box>
+                  <Box
+                    component="td"
+                    sx={{
+                      ...cell,
+                      typography: "s3",
+                      textAlign: "right",
+                      color: "text.tertiary",
+                      fontFamily: "ui-monospace, Menlo, monospace",
+                    }}
                   >
-                    <Iconify
-                      icon="solar:target-linear"
-                      width={14}
-                      sx={{ color: "primary.main", mt: "3px", flexShrink: 0 }}
-                    />
-                    <Box flex={1}>
-                      <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-                        {meta.title}
-                      </Typography>
-                      <Typography
-                        sx={{ typography: "s3", color: "text.tertiary" }}
-                      >
-                        {meta.body}
-                      </Typography>
-                    </Box>
-                    <Typography
-                      sx={{
-                        typography: "s3",
-                        fontWeight: 600,
-                        color: "text.tertiary",
-                        textTransform: "none",
-                        letterSpacing: 0.3,
-                        flexShrink: 0,
-                        fontFamily: "ui-monospace, Menlo, monospace",
-                      }}
-                    >
-                      {k}
-                    </Typography>
-                  </Stack>
-                );
-              })}
-            </Stack>
-          </SectionCard>
-        </Grid>
-      </Grid>
+                    {k}
+                  </Box>
+                </Box>
+              );
+            })}
+          </Box>
+        </Box>
+      </SectionCard>
     </>
   );
 }

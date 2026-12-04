@@ -25,10 +25,12 @@ import { FREE_TIER, RATE_PLAN } from "../_mock/rates";
 import { currentUser } from "../_mock/scenarioProvenance";
 import {
   WORKSPACE_POLICY,
+  assumptionsOf,
   checkRunPlan,
   defaultRunCap,
   estimateRunPlan,
   fmtCredits,
+  judgesOf,
   mergeEstimates,
   projectOf,
   rangeLabel,
@@ -64,7 +66,7 @@ import { StatusDot } from "../components/primitives";
 import { readinessOf, areaOfRowId } from "../_mock/readiness";
 import { PAIR_CHECK_LIMIT_MIN } from "../_mock/compatibility";
 import { ago } from "../agents/agentViewUtils";
-import { SHOW_RUN_COST } from "../_mock/costFlags";
+import { SHOW_RUN_ESTIMATE, SHOW_RUN_CAP } from "../_mock/costFlags";
 import { evalSlotsLeft, EVAL_CAP_NOTE } from "../_mock/evals";
 import AddEvalsDrawer from "./evals/AddEvalsDrawer";
 import { platformPreviewOf } from "../_mock/platformPreview";
@@ -1540,7 +1542,6 @@ export default function RunPlanDialog({
 
   /* The plan's word for one scenario run once, voice or text (glossary: Trial). */
   const unit = "trial";
-  const external = estimate.external[0] || null;
   const fieldSx = {
     "& .MuiInputBase-input": { py: 0.5, fontVariantNumeric: "tabular-nums" },
   };
@@ -2485,11 +2486,13 @@ export default function RunPlanDialog({
             </KV>
           </Box>
 
-          {/* Scenarios to run — always open, filling the drawer. */}
+          {/* Scenarios to run — always open, filling the drawer. Grows into
+              spare room but never shrinks under its rows, so the estimate
+              and limit below it are never drawn over. */}
           <Box
             sx={{
               mt: 2,
-              flex: 1,
+              flex: "1 0 auto",
               minHeight: 220,
               display: "flex",
               flexDirection: "column",
@@ -2567,248 +2570,294 @@ export default function RunPlanDialog({
             )}
           </Box>
 
-          {/* Simulation runs show no pre-run estimate or cap (clarified plan,
-             30 Oct); improvements keep their limits. */}
-          {SHOW_RUN_COST && (
-            <>
-              {/* ── what it costs: one number; the breakdown on request ── */}
-              <Box>
-                <Stack
-                  direction="row"
-                  alignItems="baseline"
-                  justifyContent="space-between"
-                  gap={2}
-                >
-                  <Typography
-                    sx={{ typography: "s2", color: "text.secondary" }}
-                  >
-                    Estimated cost
-                  </Typography>
-                  <Typography
-                    sx={{
-                      typography: "m3",
-                      fontWeight: 600,
-                      fontVariantNumeric: "tabular-nums",
-                    }}
-                  >
-                    {estimate.platform.unknown
-                      ? "Can't estimate"
-                      : `≈ ${rangeLabel(estimate.platform.low, estimate.platform.high)}`}
-                  </Typography>
-                </Stack>
-                {external && (
-                  <Typography
-                    noWrap
-                    sx={{
-                      typography: "s3",
-                      color: "text.tertiary",
-                      textAlign: "right",
-                    }}
-                  >
-                    {`+ ${external.label.toLowerCase().startsWith("your") ? external.label.replace(/^Your/, "your") : external.label} on your own account: ${usdRange(external.low, external.high)}`}
-                  </Typography>
-                )}
-                <Button
-                  variant="outlined"
-                  size="small"
-                  onClick={() => setShowBreakdown((v) => !v)}
-                  aria-expanded={showBreakdown}
-                  endIcon={
-                    <Iconify
-                      icon={
-                        showBreakdown
-                          ? "solar:alt-arrow-up-linear"
-                          : "solar:alt-arrow-down-linear"
-                      }
-                      width={14}
-                    />
-                  }
-                  sx={{ px: 0.5, ml: -0.5, mt: 0.25 }}
-                >
-                  {showBreakdown ? "Hide breakdown" : "Show breakdown"}
-                </Button>
-                <Collapse in={showBreakdown}>
-                  <Box sx={{ mt: 0.5 }}>
-                    {estimate.lines.map((l) => (
-                      <Row
-                        key={l.id}
-                        label={l.label}
-                        detail={l.detail}
-                        value={lineValue(l)}
-                        muted={l.status !== "priced"}
-                      />
-                    ))}
-                    {estimate.external.map((x) => (
-                      <Row
-                        key={x.id}
-                        label={`${x.label} (not in the total)`}
-                        detail={x.source}
-                        value={usdRange(x.low, x.high)}
-                        muted
-                      />
-                    ))}
-                    {/* A multi-agent app: each worker's own model calls, in the
-                    estimate as unknown — never zero. */}
-                    {membersOf(envState?.agent).length > 1 &&
-                      membersOf(envState?.agent).map((m) => (
-                        <Row
-                          key={`member-${m.id}`}
-                          label={`${m.name} (not in the total)`}
-                          detail={`${m.model || "its model"} on your account · shares this run's limit`}
-                          value="Unknown"
-                          muted
-                        />
-                      ))}
-                    <Row
-                      label="Warn me at"
-                      detail="Continue, lower the limit or stop"
-                    >
-                      <TextField
-                        select
-                        size="small"
-                        value={alertAt}
-                        onChange={(e) => setAlertAt(Number(e.target.value))}
-                        inputProps={{ "aria-label": "Warning threshold" }}
-                        sx={{ width: 160, ...fieldSx }}
+          {/* Cost: its own section under Scenarios, rows split by hairlines.
+              The estimate and the cap are two switches (costFlags, T34). */}
+          {(SHOW_RUN_ESTIMATE || SHOW_RUN_CAP) && (
+            <Box sx={{ mt: 3, flexShrink: 0 }}>
+              <Typography sx={{ typography: "title_xs", mb: 0.5 }}>
+                Cost
+              </Typography>
+              <Box
+                sx={{
+                  "& > *": {
+                    py: 1.25,
+                    borderTop: "1px solid",
+                    borderColor: "divider",
+                  },
+                }}
+              >
+                {SHOW_RUN_ESTIMATE && (
+                  <>
+                    {/* ── what it costs: one number; the breakdown on request ── */}
+                    <Box>
+                      <Stack
+                        direction="row"
+                        alignItems="center"
+                        justifyContent="space-between"
+                        gap={2}
                       >
-                        {ALERTS.map((a) => (
-                          <MenuItem
-                            key={a}
-                            value={a}
-                          >{`${Math.round(a * 100)}% of the limit`}</MenuItem>
-                        ))}
-                      </TextField>
-                    </Row>
-                  </Box>
-                  <Typography
-                    sx={{ typography: "s3", color: "text.tertiary", mt: 0.5 }}
-                  >
-                    {`${estimate.rateLine} · ${freeLine}`}
-                  </Typography>
-                </Collapse>
-              </Box>
-
-              {/* ── where it stops ── */}
-              <Box>
-                <Stack
-                  direction="row"
-                  alignItems="center"
-                  justifyContent="space-between"
-                  gap={2}
-                >
-                  <Stack direction="row" alignItems="center" gap={0.5}>
-                    <Typography
-                      sx={{ typography: "s2", color: "text.secondary" }}
-                    >
-                      Stop at
-                    </Typography>
-                    <Tooltip
-                      arrow
-                      title={`At the limit no new ${unit}s start; running ones finish (up to ~${overrun.toLocaleString()} credits more). Warning at ${Math.round(alertAt * 100)}%.${versions.length > 1 ? ` Shared by the ${versions.length} versions — each run holds ${Math.floor((effectiveCap || 0) / versions.length).toLocaleString()}.` : ""}${alsoCount ? ` Shared by the ${alsoCount + 1} environments — each run holds ${Math.floor((effectiveCap || 0) / (alsoCount + 1)).toLocaleString()}.` : ""}`}
-                    >
-                      <Iconify
-                        icon="solar:info-circle-linear"
-                        width={14}
-                        sx={{ color: "text.tertiary" }}
-                      />
-                    </Tooltip>
-                  </Stack>
-                  <TextField
-                    size="small"
-                    type="number"
-                    value={effectiveCap ?? ""}
-                    onChange={(e) => {
-                      setCapTouched(true);
-                      setCap(
-                        e.target.value === "" ? null : Number(e.target.value),
-                      );
-                    }}
-                    error={effectiveCap > WORKSPACE_POLICY.maxRunCredits}
-                    InputProps={{
-                      endAdornment: (
-                        <InputAdornment position="end">credits</InputAdornment>
-                      ),
-                    }}
-                    inputProps={{
-                      min: 1,
-                      "aria-label": "Run spending limit in credits",
-                      style: { textAlign: "right" },
-                    }}
-                    sx={{ width: 168, ...fieldSx }}
-                  />
-                </Stack>
-                <Typography
-                  noWrap
-                  sx={{
-                    typography: "s3",
-                    color: "text.tertiary",
-                    mt: 0.5,
-                    textAlign: "right",
-                    fontVariantNumeric: "tabular-nums",
-                  }}
-                >
-                  {[
-                    `Up to ${WORKSPACE_POLICY.maxRunCredits.toLocaleString()} per run`,
-                    check.allowance.limit == null
-                      ? null
-                      : `${check.allowance.left.toLocaleString()} left this month${ledger.heldRuns ? ` (${ledger.held.toLocaleString()} held by ${ledger.heldRuns} running)` : ""}`,
-                    check.project.limit == null
-                      ? null
-                      : `${check.project.name} ${check.projectLeft.toLocaleString()} left`,
-                    check.user.limit == null
-                      ? null
-                      : `You ${check.user.left.toLocaleString()} left`,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </Typography>
-                {check.notes.map((n) => (
-                  <Typography
-                    key={n}
-                    sx={{
-                      typography: "s3",
-                      color: "status.warning.fg",
-                      mt: 0.5,
-                      textAlign: "right",
-                    }}
-                  >
-                    {n}
-                  </Typography>
-                ))}
-                {/* Over the admin's per-run limit even at its most: say what fits. */}
-                {overPolicy && (
-                  <Stack
-                    direction="row"
-                    justifyContent="flex-end"
-                    alignItems="center"
-                    gap={1}
-                    sx={{ mt: 0.5 }}
-                  >
-                    <Typography
-                      sx={{ typography: "s3", color: "text.secondary" }}
-                    >
-                      {fitAttempts >= 1
-                        ? `${fitAttempts} attempt${fitAttempts === 1 ? "" : "s"} fit${fitAttempts === 1 ? "s" : ""} under ${fmtCredits(WORKSPACE_POLICY.maxRunCredits)}, or ask an admin to raise the per-run limit.`
-                        : "Pick fewer scenarios, or ask an admin to raise the per-run limit."}
-                    </Typography>
-                    {fitAttempts >= 1 && (
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        onClick={() => setAttempts(fitAttempts)}
+                        <Stack direction="row" alignItems="center" gap={1}>
+                          <Typography
+                            sx={{ typography: "s2", color: "text.secondary" }}
+                          >
+                            Estimated cost
+                          </Typography>
+                          <Button
+                            variant="outlined"
+                            size="small"
+                            onClick={() => setShowBreakdown((v) => !v)}
+                            aria-expanded={showBreakdown}
+                            endIcon={
+                              <Iconify
+                                icon={
+                                  showBreakdown
+                                    ? "solar:alt-arrow-up-linear"
+                                    : "solar:alt-arrow-down-linear"
+                                }
+                                width={14}
+                              />
+                            }
+                            sx={{ px: 0.5 }}
+                          >
+                            {showBreakdown
+                              ? "Hide breakdown"
+                              : "Show breakdown"}
+                          </Button>
+                        </Stack>
+                        {/* What it assumes sits on the number; the breakdown has the rest. */}
+                        <Tooltip
+                          arrow
+                          title={
+                            estimate.platform.unknown
+                              ? `${estimate.platform.reason} · ${estimate.platform.fix}`
+                              : assumptionsOf(estimate, {
+                                  scenarios: runCount,
+                                  attempts: Number(attempts) || 0,
+                                  judges: judgesOf(evals),
+                                })
+                          }
+                        >
+                          <Typography
+                            sx={{
+                              typography: "m3",
+                              fontWeight: 600,
+                              fontVariantNumeric: "tabular-nums",
+                            }}
+                          >
+                            {estimate.platform.unknown
+                              ? "Can't estimate"
+                              : `≈ ${rangeLabel(estimate.platform.low, estimate.platform.high)}`}
+                          </Typography>
+                        </Tooltip>
+                      </Stack>
+                      {/* No number: the why is in the tooltip and the price banner below. */}
+                      <Collapse in={showBreakdown}>
+                        <Box sx={{ mt: 0.5 }}>
+                          {estimate.lines.map((l) => (
+                            <Row
+                              key={l.id}
+                              label={l.label}
+                              detail={l.detail}
+                              value={lineValue(l)}
+                              muted={l.status !== "priced"}
+                            />
+                          ))}
+                          {estimate.external.map((x) => (
+                            <Row
+                              key={x.id}
+                              label={`${x.label} (not in the total)`}
+                              detail={x.source}
+                              value={usdRange(x.low, x.high)}
+                              muted
+                            />
+                          ))}
+                          {/* A multi-agent app: each worker's own model calls, in the
+                    estimate as unknown — never zero. */}
+                          {membersOf(envState?.agent).length > 1 &&
+                            membersOf(envState?.agent).map((m) => (
+                              <Row
+                                key={`member-${m.id}`}
+                                label={`${m.name} (not in the total)`}
+                                detail={`${m.model || "its model"} on your account · shares this run's limit`}
+                                value="Unknown"
+                                muted
+                              />
+                            ))}
+                        </Box>
+                        <Typography
+                          sx={{
+                            typography: "s3",
+                            color: "text.tertiary",
+                            mt: 0.5,
+                          }}
+                        >
+                          {`${estimate.rateLine} · ${freeLine}`}
+                        </Typography>
+                      </Collapse>
+                    </Box>
+                  </>
+                )}
+                {SHOW_RUN_CAP && (
+                  <>
+                    {/* ── where it stops ── */}
+                    <Box>
+                      <Stack
+                        direction="row"
+                        alignItems="center"
+                        justifyContent="space-between"
+                        gap={2}
+                      >
+                        <Stack direction="row" alignItems="center" gap={0.5}>
+                          <Typography
+                            sx={{ typography: "s2", color: "text.secondary" }}
+                          >
+                            Stop at
+                          </Typography>
+                          <Tooltip
+                            arrow
+                            title={[
+                              `New ${unit}s stop at the limit; running ones finish (up to ~${overrun.toLocaleString()} credits more)`,
+                              "Covers our credits only",
+                              check.allowance.limit == null
+                                ? null
+                                : `Workspace ${check.allowance.left.toLocaleString()} left${ledger.heldRuns ? ` (${ledger.held.toLocaleString()} held by ${ledger.heldRuns} running)` : ""}`,
+                              check.project.limit == null
+                                ? null
+                                : `${check.project.name} ${check.projectLeft.toLocaleString()} left`,
+                              check.user.limit == null
+                                ? null
+                                : `You ${check.user.left.toLocaleString()} left`,
+                              versions.length > 1
+                                ? `Shared by ${versions.length} versions, ${Math.floor((effectiveCap || 0) / versions.length).toLocaleString()} each`
+                                : null,
+                              alsoCount
+                                ? `Shared by ${alsoCount + 1} environments, ${Math.floor((effectiveCap || 0) / (alsoCount + 1)).toLocaleString()} each`
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          >
+                            <Iconify
+                              icon="solar:info-circle-linear"
+                              width={14}
+                              sx={{ color: "text.tertiary" }}
+                            />
+                          </Tooltip>
+                        </Stack>
+                        <TextField
+                          size="small"
+                          type="number"
+                          value={effectiveCap ?? ""}
+                          onChange={(e) => {
+                            setCapTouched(true);
+                            setCap(
+                              e.target.value === ""
+                                ? null
+                                : Number(e.target.value),
+                            );
+                          }}
+                          error={effectiveCap > WORKSPACE_POLICY.maxRunCredits}
+                          InputProps={{
+                            endAdornment: (
+                              <InputAdornment position="end">
+                                credits
+                              </InputAdornment>
+                            ),
+                          }}
+                          inputProps={{
+                            min: 1,
+                            "aria-label": "Run spending limit in credits",
+                            style: { textAlign: "right" },
+                          }}
+                          sx={{ width: 168, ...fieldSx }}
+                        />
+                      </Stack>
+                      <Typography
+                        noWrap
                         sx={{
-                          color: "text.primary",
-                          borderColor: "divider",
-                          flexShrink: 0,
+                          typography: "s3",
+                          color: "text.tertiary",
+                          mt: 0.5,
+                          textAlign: "right",
+                          fontVariantNumeric: "tabular-nums",
                         }}
                       >
-                        {`Use ${fitAttempts}`}
-                      </Button>
-                    )}
-                  </Stack>
+                        {[
+                          `max ${WORKSPACE_POLICY.maxRunCredits.toLocaleString()}`,
+                          check.allowance.limit == null
+                            ? null
+                            : `${check.allowance.left.toLocaleString()} left`,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </Typography>
+                      <Row label="Warn at">
+                        <TextField
+                          select
+                          size="small"
+                          value={alertAt}
+                          onChange={(e) => setAlertAt(Number(e.target.value))}
+                          inputProps={{ "aria-label": "Warning threshold" }}
+                          sx={{ width: 100, ...fieldSx }}
+                        >
+                          {ALERTS.map((a) => (
+                            <MenuItem
+                              key={a}
+                              value={a}
+                            >{`${Math.round(a * 100)}%`}</MenuItem>
+                          ))}
+                        </TextField>
+                      </Row>
+                      {check.notes.map((n) => (
+                        <Typography
+                          key={n}
+                          sx={{
+                            typography: "s3",
+                            color: "status.warning.fg",
+                            mt: 0.5,
+                            textAlign: "right",
+                          }}
+                        >
+                          {n}
+                        </Typography>
+                      ))}
+                      {/* Over the admin's per-run limit even at its most: say what fits. */}
+                      {overPolicy && (
+                        <Stack
+                          direction="row"
+                          justifyContent="flex-end"
+                          alignItems="center"
+                          gap={1}
+                          sx={{ mt: 0.5 }}
+                        >
+                          <Typography
+                            sx={{ typography: "s3", color: "text.secondary" }}
+                          >
+                            {fitAttempts >= 1
+                              ? `${fitAttempts} attempt${fitAttempts === 1 ? "" : "s"} fit${fitAttempts === 1 ? "s" : ""} under ${fmtCredits(WORKSPACE_POLICY.maxRunCredits)}`
+                              : "Pick fewer scenarios"}
+                          </Typography>
+                          {fitAttempts >= 1 && (
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              onClick={() => setAttempts(fitAttempts)}
+                              sx={{
+                                color: "text.primary",
+                                borderColor: "divider",
+                                flexShrink: 0,
+                              }}
+                            >
+                              {`Use ${fitAttempts}`}
+                            </Button>
+                          )}
+                        </Stack>
+                      )}
+                    </Box>
+                  </>
                 )}
               </Box>
-            </>
+            </Box>
           )}
 
           {!pairHold && check.holds.length > 0 && (
@@ -2908,7 +2957,7 @@ export default function RunPlanDialog({
                 : nothingPicked
                   ? "Pick at least one scenario"
                   : canRun
-                    ? SHOW_RUN_COST
+                    ? SHOW_RUN_CAP
                       ? `${estimate.trials} ${unit}s · stops at ${fmtCredits(effectiveCap)}`
                       : `${estimate.trials} ${unit}s`
                     : (pairHold && verdict
@@ -2957,8 +3006,7 @@ export default function RunPlanDialog({
                       ...libEvals,
                     ],
                     candidate: null,
-                    /* No cap is applied while pre-run cost is Later (costFlags). */
-                    cap: SHOW_RUN_COST ? effectiveCap : null,
+                    cap: SHOW_RUN_CAP ? effectiveCap : null,
                     alertAt,
                     estimate,
                     limits,

@@ -29,6 +29,8 @@ import {
   whenOf,
 } from "../../_mock/runInsightReports";
 import { aboutCredits, estimateOf } from "../../_mock/trialQuestions";
+import CostAnswer from "./CostAnswer";
+import { COST_TOP_Q, costCompareQ, costTopicOf } from "./costAsk";
 
 /*
   One Insights report on a run — Observe's report page, over trials: the
@@ -101,6 +103,9 @@ export default function RunReportPage({
   onOpenTask,
   debug,
   onSaveAsk,
+  cost,
+  prevCost,
+  onOpenCost,
 }) {
   const theme = useTheme();
   const [open, setOpen] = useState(() => new Set());
@@ -125,7 +130,13 @@ export default function RunReportPage({
   const share = (c) => Math.round((c.ids.length / report.analysed) * 100);
   const ask = (q) => {
     if (!q.trim()) return;
-    onSaveAsk(answerAsk(report, q.trim(), tasks));
+    /* Spend is answered from the run's metering, never from trials. */
+    const topic = cost && costTopicOf(q.trim(), prevCost);
+    onSaveAsk(
+      topic
+        ? { question: q.trim(), kind: "cost", topic }
+        : answerAsk(report, q.trim(), tasks),
+    );
     setDraft("");
   };
   const toggle = (k) =>
@@ -764,9 +775,19 @@ export default function RunReportPage({
                 <Typography
                   sx={{ typography: "s3", color: "text.tertiary", mb: 1 }}
                 >
-                  Covers {a.scope}
+                  {a.kind === "cost"
+                    ? "From this run's metering"
+                    : `Covers ${a.scope}`}
                 </Typography>
-                {a.tooLittle ? (
+                {a.kind === "cost" ? (
+                  <CostAnswer
+                    topic={a.topic}
+                    cost={cost}
+                    prev={prevCost}
+                    runLabel={runLabel}
+                    onOpenCost={onOpenCost}
+                  />
+                ) : a.tooLittle ? (
                   <Typography
                     sx={{ typography: "s1", color: "text.secondary" }}
                   >
@@ -858,7 +879,12 @@ export default function RunReportPage({
             {aboutCredits(estimateOf(report.analysed, 1))}
           </Typography>
           <Stack direction="row" flexWrap="wrap" gap={0.75} sx={{ mb: 1 }}>
-            {ASK_SUGGESTIONS.map((s) => (
+            {[
+              ...ASK_SUGGESTIONS,
+              ...(cost
+                ? [COST_TOP_Q, costCompareQ(cost, prevCost)].filter(Boolean)
+                : []),
+            ].map((s) => (
               <Chip
                 key={s}
                 size="small"
@@ -908,4 +934,7 @@ RunReportPage.propTypes = {
   onOpenTask: PropTypes.func,
   debug: PropTypes.object,
   onSaveAsk: PropTypes.func.isRequired,
+  cost: PropTypes.object,
+  prevCost: PropTypes.object,
+  onOpenCost: PropTypes.func,
 };

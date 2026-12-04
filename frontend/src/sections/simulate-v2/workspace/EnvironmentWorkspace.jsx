@@ -418,8 +418,6 @@ export default function EnvironmentWorkspace() {
   /* Narrow screens: the header keeps its one line by saying less. */
   const wide = useMediaQuery((t) => t.breakpoints.up("lg"));
 
-  /* Back always lands on the Environments landing page. */
-  const goBack = () => navigate(paths.dashboard.simulate.environments);
   /* Asked first when the environment was built but never run. */
 
   const env =
@@ -1281,16 +1279,6 @@ export default function EnvironmentWorkspace() {
           icon="solar:danger-triangle-linear"
           title="Environment not found"
           body="It may have been removed from your workspace."
-          action={
-            <Button
-              variant="contained"
-              color="primary"
-              size="small"
-              onClick={() => navigate(paths.dashboard.simulate.environments)}
-            >
-              Back to environments
-            </Button>
-          }
         />
       </Box>
     );
@@ -2899,17 +2887,6 @@ export default function EnvironmentWorkspace() {
           flexShrink: 0,
         }}
       >
-        <Tooltip title="Back" arrow>
-          <IconButton
-            size="small"
-            aria-label="Back"
-            onClick={goBack}
-            sx={{ color: "text.tertiary" }}
-          >
-            <Iconify icon="solar:alt-arrow-left-linear" width={18} />
-          </IconButton>
-        </Tooltip>
-
         <Box minWidth={0} flex={1}>
           {/* One line at any width: the name truncates but never disappears,
               chips keep their shape, and the quieter ones step out first. */}

@@ -23,6 +23,7 @@ import {
   CALL_MINUTES,
   RATE_PLAN,
   TOKENS_PER_TRIAL,
+  sharedRange,
 } from "./rates";
 
 /* The rate plan lives in ./rates (no imports), so every model that prices
@@ -55,6 +56,10 @@ const DEFAULT_POLICY = {
   role: "member",
   maxRunCredits: 5000,
   alertAt: 0.8,
+  /* Workspace spend alert: the share of the monthly limit that sends an
+     email, and who gets it. Runs keep going; only a limit stops them. */
+  spendAlertAt: 0.8,
+  spendAlertTo: { owner: true, admins: true },
   /* Monthly credit limits an admin set. What's been used of each is read
      from the usage ledger, never stored here. null: no limit. Sized for
      runs and improvements together — both count against them. */
@@ -156,7 +161,8 @@ export const estimateRunPlan = ({
       blocked.push({
         id: "rate",
         title: "No price is set for voice simulation",
-        line: "Paid runs are held until an admin sets the rate. Nothing is charged at zero.",
+        line: "Held until an admin sets the rate.",
+        fix: "Ask an admin.",
       });
     }
     const mins = CALL_MINUTES.map((m) => m * trials);
@@ -174,7 +180,8 @@ export const estimateRunPlan = ({
       blocked.push({
         id: "rate",
         title: "No price is set for text simulation",
-        line: "Paid runs are held until an admin sets the rate. Nothing is charged at zero.",
+        line: "Held until an admin sets the rate.",
+        fix: "Ask an admin.",
       });
     }
     const tokens = trials * TOKENS_PER_TRIAL;
@@ -230,10 +237,18 @@ export const estimateRunPlan = ({
     });
   }
 
+  const unknown = lines.some((l) => l.status === "unpriced");
+  const [pLow, pHigh] = sharedRange(
+    credits(lines.reduce((a, l) => a + (l.low || 0), 0)),
+    credits(lines.reduce((a, l) => a + (l.high || 0), 0)),
+  );
   const platform = {
-    low: credits(lines.reduce((a, l) => a + (l.low || 0), 0)),
-    high: credits(lines.reduce((a, l) => a + (l.high || 0), 0)),
-    unknown: lines.some((l) => l.status === "unpriced"),
+    low: pLow,
+    high: pHigh,
+    unknown,
+    /* Why there's no number, and what to do — never a bare "can't estimate". */
+    reason: unknown ? blocked[0]?.title || "A price is missing" : null,
+    fix: unknown ? blocked[0]?.fix || "Ask an admin." : null,
   };
 
   /* Paid outside Future AGI — on the customer's own keys and accounts. */
@@ -328,6 +343,8 @@ export const mergeEstimates = (first, rest = []) => {
       low: all.reduce((a, e) => a + e.platform.low, 0),
       high: all.reduce((a, e) => a + e.platform.high, 0),
       unknown: all.some((e) => e.platform.unknown),
+      reason: all.find((e) => e.platform.unknown)?.platform.reason || null,
+      fix: all.find((e) => e.platform.unknown)?.platform.fix || null,
     },
     blocked: all
       .flatMap((e) => e.blocked)
@@ -410,14 +427,14 @@ export const checkRunPlan = (
   const most = Math.min(cap || high, high);
   const at = policy.alertAt || 0.8;
   [
-    ["the workspace", allowance.limit, used],
-    [`the ${project} project`, proj.limit, projectUsed],
+    ["the workspace limit", allowance.limit, used],
+    [`the ${project} limit`, proj.limit, projectUsed],
     ["your monthly limit", userLimit, userUsed],
   ].forEach(([who, limit, before]) => {
     if (limit == null || !most) return;
     if (before < limit * at && before + most >= limit * at)
       notes.push(
-        `This run can take ${who} past ${Math.round(at * 100)}% of its monthly limit.`,
+        `Passes ${Math.round(at * 100)}% of ${who}.`,
       );
   });
   /* A limit under the estimate isn't an error: the run stops admitting trials
@@ -426,7 +443,7 @@ export const checkRunPlan = (
   if (cap > 0 && high > cap && estimate?.trials) {
     coveredTrials = Math.max(0, Math.floor((cap / high) * estimate.trials));
     notes.push(
-      `Your limit covers about ${coveredTrials} of ${estimate.trials} ${estimate.voice ? "calls" : "trials"} — the rest won't start.`,
+      `Covers ~${coveredTrials} of ${estimate.trials} ${estimate.voice ? "calls" : "trials"}`,
     );
   }
   return {
@@ -439,6 +456,26 @@ export const checkRunPlan = (
     project: { name: project, ...proj },
     user: { name: user, limit: userLimit, left: userLeft },
   };
+};
+
+/**
+ * What the estimate assumes, in one line a person can check:
+ * "24 scenarios × 3 attempts · ~9K tokens each · 2 judges · excludes your
+ * own model costs."
+ * A voice run says minutes a call instead of tokens.
+ */
+export const assumptionsOf = (estimate, { scenarios, attempts, judges = 0 }) => {
+  const voice = !!estimate?.voice;
+  const per = voice
+    ? `${CALL_MINUTES[0]}–${CALL_MINUTES[1]} min a call`
+    : `~${Math.round(TOKENS_PER_TRIAL / 1000)}K tokens each`;
+  const parts = [
+    `${scenarios} scenario${scenarios === 1 ? "" : "s"} × ${attempts} attempt${attempts === 1 ? "" : "s"}`,
+    estimate?.versionCount > 1 ? `${estimate.versionCount} versions` : null,
+    per,
+    `${judges} judge${judges === 1 ? "" : "s"}`,
+  ].filter(Boolean);
+  return `${parts.join(" · ")} · excludes your own ${voice ? "model and voice" : "model"} costs`;
 };
 
 /** The scope line: "5 scenarios × 2 attempts × 2 versions = 20 trials". */

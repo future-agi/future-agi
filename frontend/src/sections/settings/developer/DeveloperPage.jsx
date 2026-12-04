@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
-import { Link as RouterLink } from "react-router-dom";
+import { Link as RouterLink, useSearchParams } from "react-router-dom";
 import {
   Box,
   Button,
@@ -24,7 +24,11 @@ import {
 import useFiKeys from "src/sections/get-started/useFiKeys";
 import KeyStrip from "src/sections/get-started/KeyStrip";
 import ConfigPlanDrawer from "./ConfigPlanDrawer";
-import { CONFIG_CMDS } from "./configPlan";
+import { FileSample, ManagedSettings, RecentChanges } from "./ConfigHistory";
+import { ClientBanner, ClientTable } from "./ClientLibrariesSection";
+import ClientMigrationDrawer from "./ClientMigrationDrawer";
+import { LEGACY_STATES } from "./clientLibraries";
+import { CONFIG_CMDS, PLAN_STATES, SAMPLE_HISTORY } from "./configPlan";
 import { rlLoopCodeOf } from "src/sections/simulate-v2/_mock/release";
 
 /*
@@ -76,9 +80,29 @@ GoButton.propTypes = {
   children: PropTypes.node,
 };
 
+const pickOf = (params, key, list, fallback) => {
+  const v = params.get(key);
+  return list.some((o) => o.id === v) ? v : fallback;
+};
+
 export default function DeveloperPage() {
   const [lang, setLang] = useState("python");
-  const [planOpen, setPlanOpen] = useState(false);
+  const [params] = useSearchParams();
+  /* Demo states: ?config=stale|partial and ?clients=past|removed|migrated. */
+  const [planMode, setPlanMode] = useState(null);
+  const [planKey, setPlanKey] = useState(0);
+  const [planState] = useState(
+    pickOf(params, "config", PLAN_STATES, "normal"),
+  );
+  const [history, setHistory] = useState(SAMPLE_HISTORY);
+  const [legacy, setLegacy] = useState(
+    pickOf(params, "clients", LEGACY_STATES, "deprecated"),
+  );
+  const [guideOpen, setGuideOpen] = useState(false);
+  const openPlan = (mode) => {
+    setPlanKey((k) => k + 1);
+    setPlanMode(mode);
+  };
   const keys = useFiKeys();
 
   return (
@@ -102,6 +126,11 @@ export default function DeveloperPage() {
         </Link>{" "}
         walks you through your first run.
       </Typography>
+      <ClientBanner
+        legacy={legacy}
+        onOpenGuide={() => setGuideOpen(true)}
+        onMigrated={() => setLegacy("migrated")}
+      />
 
       <Stack spacing={4} sx={{ mt: 3 }}>
         <Section
@@ -143,6 +172,19 @@ export default function DeveloperPage() {
               </>
             )}
           </Note>
+        </Section>
+
+        <Section
+          title="Client libraries"
+          description="Clients seen in your API traffic"
+        >
+          <ClientTable legacy={legacy} />
+          <Note>Check a repo: fi doctor --clients</Note>
+          <ClientMigrationDrawer
+            open={guideOpen}
+            onClose={() => setGuideOpen(false)}
+            onMigrated={() => setLegacy("migrated")}
+          />
         </Section>
 
         <Section
@@ -228,29 +270,64 @@ jobs:
         {/* T38: workspace settings as code — profiles name workspaces. */}
         <Section
           title="Workspace settings as code"
-          description="Keep this workspace's evals, prompts, alerts and datasets in a file. Plan shows the diff, apply makes the reviewed changes, promote copies them to another workspace."
+          description="Evals, prompts, alerts, datasets · plan, apply, promote"
           actions={
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={() => setPlanOpen(true)}
-              startIcon={
-                <Iconify icon="solar:document-text-linear" width={14} />
-              }
-            >
-              Review a plan
-            </Button>
+            <Stack direction="row" spacing={1}>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => openPlan("apply")}
+                startIcon={
+                  <Iconify icon="solar:document-text-linear" width={14} />
+                }
+              >
+                Review a plan
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => openPlan("promote")}
+                startIcon={
+                  <Iconify icon="solar:upload-minimalistic-linear" width={14} />
+                }
+              >
+                Review a promote
+              </Button>
+            </Stack>
           }
         >
           <CodeBlock code={CONFIG_CMDS} />
-          <Note>
-            A profile names a workspace (staging, production), not a simulation
-            environment. Every change says how far it can be rolled back. It
-            never deploys or changes your agent.
-          </Note>
+<Note>Profile = workspace · never deploys your agent</Note>
+
+          <Typography
+            sx={{ typography: "s1", fontWeight: 600, mt: 2.5, mb: 0.75 }}
+          >
+            The file
+          </Typography>
+          <FileSample />
+<Note>Secrets are env(…) references</Note>
+
+          <Typography
+            sx={{ typography: "s1", fontWeight: 600, mt: 2.5, mb: 0.75 }}
+          >
+            Settings the file manages
+          </Typography>
+          <ManagedSettings />
+
+          <Typography
+            sx={{ typography: "s1", fontWeight: 600, mt: 2.5, mb: 0.75 }}
+          >
+            Recent changes
+          </Typography>
+          <RecentChanges items={history} />
+
           <ConfigPlanDrawer
-            open={planOpen}
-            onClose={() => setPlanOpen(false)}
+            key={planKey}
+            open={!!planMode}
+            mode={planMode || "apply"}
+            state={planState}
+            onClose={() => setPlanMode(null)}
+            onDone={(entry) => setHistory((h) => [entry, ...h])}
           />
         </Section>
 

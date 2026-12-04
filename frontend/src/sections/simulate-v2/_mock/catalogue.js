@@ -782,6 +782,20 @@ CATALOGUE_TEMPLATES.push(
     ],
     ["Damaged items are written off, never restocked"],
   ),
+  /* An open environment added from a link (T29): only its name and task
+     count are read; nothing about its world is claimed until an adapter is
+     tested. */
+  world(
+    "env-3p-unread",
+    "chat",
+    "other",
+    "Open environment",
+    "Added from a link",
+    "Tables, tools and rules are read once an adapter is tested.",
+    [],
+    [],
+    [],
+  ),
 );
 
 /* Public benchmarks (T26), imported as locked releases with their own graders. */
@@ -792,7 +806,7 @@ CATALOGUE_TEMPLATES.push(
     "ecommerce",
     "τ-bench · Retail",
     "Help a retail customer change, return or cancel orders under store policy",
-    "The public τ-bench retail suite, imported as a locked release. Simulated users ask for order changes; the benchmark's own grader compares the final database with the expected one.",
+    "Public τ-bench retail suite. Graded on the final database.",
     [
       ["orders", 1000, "as shipped upstream"],
       ["users", 500],
@@ -812,7 +826,7 @@ CATALOGUE_TEMPLATES.push(
     "travel",
     "τ-bench · Airline",
     "Book, change or cancel flights under airline policy",
-    "The public τ-bench airline suite, imported as a locked release with its own grader.",
+    "Public τ-bench airline suite, graded by its own grader.",
     [
       ["reservations", 2000, "as shipped upstream"],
       ["flights", 300],
@@ -831,7 +845,7 @@ CATALOGUE_TEMPLATES.push(
       "software",
       "Terminal-Bench",
       "Finish a task in a Linux terminal, checked by the task's own tests",
-      "The public Terminal-Bench suite, imported as a locked release. Each task runs in its own container; the benchmark's own tests decide pass or fail.",
+      "Public Terminal-Bench suite. Each task's own tests decide pass or fail.",
       [["tasks", 80, "each with its own container and tests"]],
       [["terminal", "Run a command in the task's container"]],
       ["Only the task's own tests decide the result"],
@@ -1306,7 +1320,7 @@ export const CATALOGUE_ALL = [
     /* Discovered, not adapted (catalogue.md CA-1): listed so people can see
        it exists, never launchable until it has a tested adapter. */
     release: R("2026.10.1", "unsupported", 0, {
-      note: "Discovered, but it has no tested adapter yet, so it can't be launched. We don't offer a sample agent for it.",
+      note: "Discovered · no tested adapter yet",
     }),
     requests: ["Reconcile October expenses in the team sheet."],
     actors: ["Approver"],
@@ -1373,8 +1387,13 @@ CATALOGUE_ALL.push(
     domain: "Flight changes",
     task: "Change or cancel a booked flight under fare rules",
     templateId: "env-3p-travel",
-    host: { name: "OpenReward", support: "runs" },
+    host: {
+      name: "OpenReward",
+      support: "runs",
+      url: "https://openreward.ai/environments",
+    },
     release: R("1.4.0", "ready", 5, {
+      updated: "2026-11-18",
       splits: { train: 160, test: 40, validation: 20 },
     }),
     scoring: "The host's own grader, pinned at 1.4.0",
@@ -1387,10 +1406,14 @@ CATALOGUE_ALL.push(
     domain: "Home insurance",
     task: "Take a first notice of loss and open the claim",
     templateId: "env-3p-claims",
-    host: { name: "OpenReward", support: "listed" },
+    host: {
+      name: "OpenReward",
+      support: "listed",
+      url: "https://openreward.ai/environments",
+    },
     release: R("0.9.2", "unsupported", 0, {
       splits: { train: 80, test: 20 },
-      note: "Listed on OpenReward. We haven't tested an adapter for it, so it can't run here yet.",
+      note: "On OpenReward · no tested adapter yet",
     }),
     requests: ["A pipe burst in my kitchen last night."],
     actors: ["Claims handler"],
@@ -1401,9 +1424,13 @@ CATALOGUE_ALL.push(
     domain: "Warehouse returns",
     task: "Receive a return, inspect it and restock or write it off",
     templateId: "env-3p-warehouse",
-    host: { name: "GitHub · acme-labs/returns-env", support: "listed" },
+    host: {
+      name: "GitHub · acme-labs/returns-env",
+      support: "listed",
+      url: "https://github.com/acme-labs/returns-env",
+    },
     release: R("0.3.0", "unsupported", 0, {
-      note: "Found in a public repository. It has no splits or tested adapter, so it can't run here.",
+      note: "In a public repo · no splits or tested adapter",
     }),
     requests: ["Box 4471 came back with a cracked screen."],
     actors: ["Returns lead"],
@@ -1432,8 +1459,16 @@ CATALOGUE_ALL.push(
       upstream: "github.com/sierra-research/tau-bench",
       pin: "14bf0ef",
       grader: "τ-bench's own grader (final database match)",
+      licence: "MIT",
+      needsAccess: false,
+      /* A newer upstream pin: a new release, not a change to this one. */
+      newer: {
+        pin: "9c2e41a",
+        why: "Retail policy file changed · importing makes a new release",
+      },
       subset: { tasks: 40, of: 115, label: "retail test tasks" },
       parity: {
+        repeats: 3,
         reference: "the pinned reference agent",
         rows: parityRows(
           ["retail-3", "retail-11", "retail-17", "retail-24", "retail-38"],
@@ -1462,7 +1497,10 @@ CATALOGUE_ALL.push(
       upstream: "github.com/sierra-research/tau-bench",
       pin: "14bf0ef",
       grader: "τ-bench's own grader (final database match)",
+      licence: "MIT",
+      needsAccess: false,
       parity: {
+        repeats: 3,
         reference: "the pinned reference agent",
         rows: parityRows(
           ["airline-2", "airline-9", "airline-21", "airline-33"],
@@ -1473,8 +1511,10 @@ CATALOGUE_ALL.push(
         knownFailures: 1,
       },
     },
+    /* Upstream ships test tasks only: scoring works, training doesn't. */
     release: R("tau-1.0-airline", "ready", 5, {
-      splits: { train: 0, test: 50 },
+      splits: { test: 50 },
+      testOnly: true,
     }),
     scoring: "τ-bench's own grader, pinned at 14bf0ef",
     requests: ["Move my reservation to the morning flight."],
@@ -1491,8 +1531,11 @@ CATALOGUE_ALL.push(
       upstream: "github.com/laude-institute/terminal-bench",
       pin: "v0.2.1",
       grader: "Each task's own tests, run in its container",
+      licence: "Apache-2.0",
+      needsAccess: false,
       subset: { tasks: 20, of: 80, label: "tasks" },
       parity: {
+        repeats: 3,
         reference: "the pinned reference agent",
         rows: parityRows(
           ["hello-world", "fix-git", "build-tcc", "csv-to-parquet"],
@@ -1503,12 +1546,14 @@ CATALOGUE_ALL.push(
         knownFailures: 1,
         mismatch: {
           task: "sqlite-recover",
-          why: "Our run timed out at 180 s; upstream allows 360 s. Raise the limit to match before this release is ready.",
+          why: "Timed out at 180 s · upstream allows 360 s",
+          fix: { label: "Raise limit to match", done: "Limit raised to 360 s · check reruns" },
         },
       },
     },
     release: R("tb-0.2.1-20", "soon", 4, {
-      splits: { train: 0, test: 20 },
+      splits: { test: 20 },
+      testOnly: true,
     }),
     scoring: "Each task's own tests, pinned at v0.2.1",
     requests: ["Recover the rows from the corrupted SQLite file."],
@@ -1517,15 +1562,61 @@ CATALOGUE_ALL.push(
   },
 );
 
+/* τ²-bench retail: the maintained successor. Its 2.0 scores aren't comparable with τ-bench 1.x. */
+CATALOGUE_TEMPLATES.push({
+  ...CATALOGUE_TEMPLATES.find((t) => t.id === "env-bench-tau-retail"),
+  id: "env-bench-tau2-retail",
+  name: "τ²-bench · Retail",
+  tagline: "Help a retail customer; both sides use tools",
+  description:
+    "Public τ²-bench retail domain, locked. Graded on final database and stated actions.",
+});
+CATALOGUE_ALL.push({
+  id: "B04",
+  domain: "τ²-bench retail",
+  task: "Help a retail customer; both sides use tools",
+  templateId: "env-bench-tau2-retail",
+  benchmark: {
+    name: "τ²-bench",
+    upstream: "github.com/sierra-research/tau2-bench",
+    pin: "v1.0.1",
+    grader: "τ²-bench's own grader (database state and action checks)",
+    licence: "MIT",
+    needsAccess: false,
+    note: "Not comparable with τ-bench 1.x",
+    subset: { tasks: 30, of: 114, label: "retail test tasks" },
+    parity: {
+      repeats: 3,
+      reference: "the pinned reference agent",
+      rows: parityRows(
+        ["retail-4", "retail-12", "retail-19", "retail-27"],
+        "retail-19",
+      ),
+      matched: 30,
+      total: 30,
+      knownFailures: 1,
+    },
+  },
+  release: R("tau2-1.0.1-retail-30", "ready", 5, {
+    splits: { train: 20, test: 10 },
+    updated: "2026-11-24",
+  }),
+  scoring: "τ²-bench's own grader, pinned at v1.0.1",
+  requests: ["My order arrived damaged and I want a replacement."],
+  actors: [],
+  recipe: { model: "gpt-4.1", limitations: [] },
+});
+
 /* Computer-use and game worlds (T47): simulated websites make them possible.
    The browser world is ready; the game worlds are still being checked. */
 CATALOGUE_ALL.push(
   {
     id: "W01",
     domain: "Web apps",
-    task: "Operate a todo app, a game and an admin console in a real browser",
+    task: "Operate a todo app, game and admin console in a browser",
     templateId: "env-browser",
     simSites: true,
+    surfaceLabel: "Browser",
     release: R("2026.11.1"),
     requests: ["Mark everything due today as done in Taskly."],
     actors: [],
@@ -1534,9 +1625,10 @@ CATALOGUE_ALL.push(
   {
     id: "W02",
     domain: "Video games",
-    task: "Reach the next checkpoint in a classic game from the screen alone",
+    task: "Reach the next checkpoint from the screen alone",
     templateId: "env-videogamebench",
     simSites: true,
+    surfaceLabel: "Desktop",
     release: R("2026.11.1", "soon", 2),
     requests: ["Get past the first boss."],
     actors: [],
@@ -1548,6 +1640,7 @@ CATALOGUE_ALL.push(
     task: "Learn an unseen game's rules by playing it",
     templateId: "env-arc-agi-3",
     simSites: true,
+    surfaceLabel: "Desktop",
     release: R("2026.11.1", "soon", 1),
     requests: ["Solve level 1."],
     actors: [],
@@ -1558,7 +1651,7 @@ CATALOGUE_ALL.push(
 /** Where a world comes from: our catalogue, or a third-party host. */
 export const SOURCES = {
   futureagi: "Future AGI",
-  third_party: "Third party",
+  third_party: "Open environments",
   benchmark: "Public benchmark",
 };
 export const sourceOf = (entry) =>
@@ -1573,7 +1666,7 @@ export const subsetLineOf = (entry) => {
 /** Support for a third-party world, as a person reads it. */
 export const HOST_SUPPORT = {
   runs: "Runs here",
-  listed: "Listed only",
+  listed: "Discovered · Unsupported",
 };
 
 /**
@@ -1583,7 +1676,14 @@ export const HOST_SUPPORT = {
  */
 export const splitsOf = (entry, scenarios = 40) => {
   if (!entry) return null;
-  if (entry.release.splits) return entry.release.splits;
+  if (entry.release.splits) {
+    const { train, test, validation } = entry.release.splits;
+    return {
+      ...(train && { train }),
+      ...(validation && { validation }),
+      ...(test && { test }),
+    };
+  }
   if (entry.release.status !== "ready" || entry.host) return null;
   const test = Math.max(4, Math.round(scenarios * 0.2));
   return { train: scenarios - test, test };
@@ -1591,7 +1691,9 @@ export const splitsOf = (entry, scenarios = 40) => {
 
 /** RL access is open on a ready, split world that runs here. */
 export const rlOpenOf = (entry, scenarios) =>
-  entry?.release?.status === "ready" && !!splitsOf(entry, scenarios);
+  entry?.release?.status === "ready" &&
+  !entry.release.testOnly &&
+  !!splitsOf(entry, scenarios);
 
 const LAUNCH_IDS = [
   "V02",
@@ -1626,6 +1728,69 @@ export const READINESS = {
   access: { label: "Needs access", runnable: false },
 };
 
+/** What a task is, for the Task type filter (agent type is separate). */
+export const TASK_TYPES = [
+  "Customer service",
+  "Scheduling",
+  "Knowledge",
+  "Back office",
+  "Sales",
+  "Workplace apps",
+  "Coding",
+  "Browser",
+  "Games",
+];
+const TASK_TYPE_BY_ID = {
+  V02: "Scheduling",
+  V12: "Scheduling",
+  M03: "Scheduling",
+  V11: "Knowledge",
+  M04: "Knowledge",
+  V13: "Back office",
+  V18: "Back office",
+  V19: "Back office",
+  V20: "Back office",
+  M09: "Back office",
+  M10: "Back office",
+  N04: "Back office",
+  X03: "Back office",
+  V17: "Sales",
+  M06: "Sales",
+  M01: "Workplace apps",
+  M02: "Workplace apps",
+  M05: "Workplace apps",
+  M07: "Workplace apps",
+  B03: "Coding",
+  W01: "Browser",
+  W02: "Games",
+  W03: "Games",
+};
+CATALOGUE_ALL.forEach((c) => {
+  c.taskType = TASK_TYPE_BY_ID[c.id] || "Customer service";
+});
+
+/** A release that can't change: public benchmarks, and open releases with splits that run here. */
+export const lockedOf = (entry) =>
+  !!entry?.benchmark ||
+  (!!entry?.host &&
+    !!entry.release.splits &&
+    entry.release.status === "ready");
+
+/** The one support tag a card shows — null when it's simply ready. */
+export const supportTagOf = (entry) => {
+  if (!entry) return null;
+  if (entry.host?.support === "runs") return HOST_SUPPORT.runs;
+  const st = entry.release.status;
+  return st === "ready" ? null : READINESS[st].label;
+};
+
+/** When the release last changed, as an ISO date — for Recently updated. */
+export const updatedOf = (entry) => {
+  if (entry?.release?.updated) return entry.release.updated;
+  const m = /^(\d{4})\.(\d{2})/.exec(entry?.release?.version || "");
+  return m ? `${m[1]}-${m[2]}-15` : "2026-10-01";
+};
+
 /** The catalogue entry for a world template (the first, when two tasks share one). */
 export const catalogueOf = (templateId) =>
   CATALOGUE_ALL.find((c) => c.templateId === templateId) || null;
@@ -1639,7 +1804,7 @@ export const adoptBlockOf = (entry) => {
   const r = entry.release;
   const mismatch = entry.benchmark?.parity?.mismatch;
   if (mismatch)
-    return `Scores don't match ${entry.benchmark.name}'s own grader yet: ${entry.benchmark.parity.matched} of ${entry.benchmark.parity.total} on the pinned reference.`;
+    return `Not matched upstream · ${entry.benchmark.parity.matched} of ${entry.benchmark.parity.total} on the pinned run`;
   if (r.status === "soon")
     return `Its starter cases aren't proved yet — ${r.proved} of 5 so far.`;
   if (["withdrawn", "unsupported", "access"].includes(r.status)) return r.note;
@@ -1710,9 +1875,9 @@ export const worldFactsOf = (entry, template) => {
   const untested = !entry || ["soon", "unsupported", "access"].includes(status);
   return {
     source: entry?.benchmark
-      ? `${entry.benchmark.name} · ${entry.benchmark.upstream} @ ${entry.benchmark.pin} · locked`
+      ? entry.benchmark.upstream
       : entry?.host
-        ? `${entry.host.name} · ${HOST_SUPPORT[entry.host.support]} · release ${entry.release.version}`
+        ? entry.host.name
         : entry
           ? `${status === "unsupported" ? "Discovered source" : "Future AGI catalogue"} · release ${entry.release.version}`
           : "Future AGI template · not released",
@@ -1727,4 +1892,39 @@ export const worldFactsOf = (entry, template) => {
         TESTED_BY_SURFACE[template?.surface] ||
         "Not yet tested with any agent",
   };
+};
+
+/**
+ * Adds an entry to the catalogue for this session (an added open environment,
+ * an imported benchmark). Not saved: a reload brings the seed back.
+ */
+export const addCatalogueEntry = (entry) => {
+  const next = { taskType: "Customer service", ...entry, addedInSession: true };
+  CATALOGUE_ALL.push(next);
+  CATALOGUE.push(next);
+  catalogueListeners.forEach((fn) => fn());
+  return next;
+};
+
+/* Lets a header count follow entries added in this session. */
+const catalogueListeners = new Set();
+export const subscribeCatalogue = (fn) => {
+  catalogueListeners.add(fn);
+  return () => catalogueListeners.delete(fn);
+};
+
+/**
+ * Mocked: how many times an environment was started from this entry.
+ * Ours run highest, public benchmarks next, open environments that run here
+ * low, and Discovered ones (no adapter yet) and fresh additions 0.
+ */
+export const usesOf = (entry) => {
+  if (!entry || entry.addedInSession) return 0;
+  if (entry.release?.status === "unsupported") return 0;
+  const h = String(entry.id)
+    .split("")
+    .reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 997, 7);
+  if (entry.benchmark) return 380 + (h % 520);
+  if (entry.host) return 12 + (h % 60);
+  return (entry.launch ? 1900 : 640) + (h % 840);
 };

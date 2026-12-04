@@ -88,6 +88,10 @@ const ViewContextMenu = ({
   onDelete,
 }) => {
   const [confirmOpen, setConfirmOpen] = useState(false);
+  /* The tab's own × asks the same question as the menu's Delete. */
+  useEffect(() => {
+    setConfirmOpen(!!anchor?.confirm);
+  }, [anchor]);
   if (!anchor) return null;
   return (
     <>
@@ -190,6 +194,7 @@ ViewContextMenu.propTypes = {
     x: PropTypes.number,
     y: PropTypes.number,
     name: PropTypes.string,
+    confirm: PropTypes.bool,
   }),
   onClose: PropTypes.func.isRequired,
   onRename: PropTypes.func.isRequired,
@@ -318,7 +323,9 @@ export default function ViewTabBar({
                 isActive={activeView === name}
                 isRenaming={renaming === name}
                 onClick={(tabKey) => onSwitch(tabKey.replace(/^view-/, ""))}
-                onClose={onDelete}
+                onClose={(name) =>
+                  setMenuAnchor({ x: 0, y: 0, name, confirm: true })
+                }
                 onContextMenu={(x, y, id) => setMenuAnchor({ x, y, name: id })}
                 onRenameSubmit={(from, to) => {
                   onRename(from, to);
@@ -371,6 +378,8 @@ export default function ViewTabBar({
         open={Boolean(saveAnchor)}
         onClose={() => setSaveAnchor(null)}
         onSave={handleSave}
+        description="Saves the widgets and layout on screen as a view."
+        align="left"
       />
 
       <ViewContextMenu

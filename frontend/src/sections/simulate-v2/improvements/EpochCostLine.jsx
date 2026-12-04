@@ -1,12 +1,17 @@
 import PropTypes from "prop-types";
-import { Typography } from "@mui/material";
+import { Tooltip, Typography } from "@mui/material";
 import { creditsForUsd } from "../_mock/metering";
+import {
+  RANGE_HIGH as HIGH,
+  RANGE_LOW as LOW,
+  RATE_PLAN,
+} from "../_mock/rates";
 
-/* The range shown is at most 20% wide (Chintan, 25 Nov): 0.92× to 1.10×
-   the likely cost — (1.10 − 0.92) / 0.92 ≈ 19.6%. */
-const LOW = 0.92;
-const HIGH = 1.1;
+/* The range shown is at most 20% wide (Chintan, 25 Nov) - the same rule a
+   run's estimate uses (_mock/rates). Credits everywhere; dollars only in
+   the tooltip. */
 const round10 = (n) => Math.round(n / 10) * 10;
+const usd = (n) => `$${Math.round(n).toLocaleString()}`;
 
 /**
  * The estimate before an Epoch starts, and a warning when the budget is
@@ -28,11 +33,17 @@ export default function EpochCostLine({ estimate, spend, candidates }) {
   const num = { fontVariantNumeric: "tabular-nums" };
   return (
     <>
-      <Typography
-        sx={{ typography: "s3", color: "text.secondary", mt: 0.5, ...num }}
+      <Tooltip
+        arrow
+        placement="bottom-start"
+        title={`≈ ${usd(low * RATE_PLAN.creditUsd)}–${usd(high * RATE_PLAN.creditUsd)} · 1 credit = $${RATE_PLAN.creditUsd.toFixed(2)}`}
       >
-        {`Estimated ${low.toLocaleString()}–${high.toLocaleString()} credits${estimate.minutes ? ` · about ${estimate.minutes} min` : ""}`}
-      </Typography>
+        <Typography
+          sx={{ typography: "s3", color: "text.secondary", mt: 0.5, ...num }}
+        >
+          {`Estimated ${low.toLocaleString()}–${high.toLocaleString()} credits${estimate.minutes ? ` · about ${estimate.minutes} min` : ""}`}
+        </Typography>
+      </Tooltip>
       {over && (
         <Typography
           sx={{
@@ -43,8 +54,8 @@ export default function EpochCostLine({ estimate, spend, candidates }) {
           }}
         >
           {n > 1 && k < n
-            ? `Below the estimate: it may stop after ${k} of ${n} candidates. Raise it to ${high.toLocaleString()} credits to try them all.`
-            : `Below the top of the estimate: it may stop before it finishes. Raise it to ${high.toLocaleString()} credits.`}
+            ? `Below estimate · may stop after ${k} of ${n} candidates`
+            : `Below estimate · may stop early. Raise to ${high.toLocaleString()}`}
         </Typography>
       )}
     </>
@@ -52,9 +63,9 @@ export default function EpochCostLine({ estimate, spend, candidates }) {
 }
 
 EpochCostLine.propTypes = {
-  /* { likely (USD), minutes, runs } */
+  /* { likely (USD, the unit the search prices in), minutes, runs } */
   estimate: PropTypes.object,
-  /* The budget, in USD. */
+  /* The budget, in USD; people see it in credits. */
   spend: PropTypes.number,
   candidates: PropTypes.number,
 };

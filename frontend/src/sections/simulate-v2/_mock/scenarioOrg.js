@@ -63,6 +63,9 @@ const slug = (s) =>
     .replace(/^-+|-+$/g, "");
 const now = () => new Date().toISOString();
 
+/* 2431 → "2,431": counts are exact, never "many". */
+export const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+
 export const tagsOf = (envState) => envState?.scenarioTags || [];
 export const groupsOf = (envState) => envState?.scenarioGroups || [];
 export const tagIdsOf = (row) => row?.tagIds || [];
@@ -125,6 +128,17 @@ export const deleteTagPatch = (envState, id) => ({
   ),
 });
 
+/** The suite's earlier versions plus the one now being replaced. */
+const historyWith = (group) => [
+  ...(group.history || []),
+  {
+    version: group.version || 1,
+    ids: group.ids,
+    revs: group.revs || {},
+    savedAt: now(),
+  },
+];
+
 /** Add scenarios to a group (made when new) — the same identities, not copies.
  *  A suite pins each member at the revision it had when it joined; changing
  *  who is in it saves the suite again (version + 1). */
@@ -144,8 +158,11 @@ export const groupPatch = (envState, ids, name, on = true) => {
     ? [...new Set([...group.ids, ...ids])]
     : group.ids.filter((x) => !ids.includes(x));
   const rowById = new Map((envState.scenarios || []).map((r) => [r.id, r]));
+  const bumped = !!existing && memberIds.length !== group.ids.length;
   const next = {
     ...group,
+    /* The version this save replaces, kept so two versions can be compared. */
+    ...(bumped && { history: historyWith(group) }),
     ids: memberIds,
     /* Kept members stay on the revision they were saved at; new ones pin now. */
     revs: Object.fromEntries(
@@ -154,9 +171,7 @@ export const groupPatch = (envState, ids, name, on = true) => {
         group.revs?.[id] || scenarioVersionOf(rowById.get(id)),
       ]),
     ),
-    version:
-      (group.version || 1) +
-      (existing && memberIds.length !== group.ids.length ? 1 : 0),
+    version: (group.version || 1) + (bumped ? 1 : 0),
   };
   return {
     scenarioGroups: existing
@@ -197,6 +212,7 @@ export const updateSuitePatch = (envState, id) => {
       g.id === id
         ? {
             ...g,
+            history: historyWith(g),
             revs: Object.fromEntries(
               g.ids.map((x) => [x, scenarioVersionOf(rowById.get(x))]),
             ),
@@ -206,6 +222,139 @@ export const updateSuitePatch = (envState, id) => {
     ),
   };
 };
+
+/** Take one tag off these scenarios. The tag itself stays, even at 0. */
+export const untagPatch = (envState, ids, name) => {
+  const tag = tagsOf(envState).find(
+    (t) => t.name.toLowerCase() === String(name).trim().toLowerCase(),
+  );
+  if (!tag) return {};
+  return {
+    scenarios: (envState.scenarios || []).map((r) =>
+      ids.includes(r.id)
+        ? { ...r, tagIds: tagIdsOf(r).filter((t) => t !== tag.id) }
+        : r,
+    ),
+  };
+};
+
+/** How many scenarios carry a tag / sit in a suite — what a delete removes it from. */
+export const tagCountOf = (envState, id) =>
+  (envState?.scenarios || []).filter((r) => tagIdsOf(r).includes(id)).length;
+
+/** Rename a suite — same identity, same members, same version. */
+export const renameGroupPatch = (envState, id, name) => {
+  const next = String(name || "").trim();
+  const clash = groupsOf(envState).some(
+    (g) => g.id !== id && g.name.toLowerCase() === next.toLowerCase(),
+  );
+  if (!next || clash) return {};
+  return {
+    scenarioGroups: groupsOf(envState).map((g) =>
+      g.id === id ? { ...g, name: next } : g,
+    ),
+  };
+};
+
+/** "release/refunds" → { folder: "release", leaf: "refunds" }. Suites stay
+ *  flat; a slash in the name only groups them in lists. */
+export const folderOf = (name) => {
+  const i = String(name || "").lastIndexOf("/");
+  return i < 0
+    ? { folder: "", leaf: String(name || "") }
+    : { folder: name.slice(0, i).trim(), leaf: name.slice(i + 1).trim() };
+};
+
+/** The earlier versions a suite can be compared with, newest first. */
+export const suiteVersionsOf = (group) =>
+  (group?.history || []).map((h) => h.version).sort((a, b) => b - a);
+
+/** A suite now against one of its earlier versions: who joined, who left and
+ *  who was re-pinned at a newer revision. null when that version isn't kept. */
+export const suiteDiffOf = (group, rows, fromVersion) => {
+  const prev = (group?.history || []).find((h) => h.version === fromVersion);
+  if (!prev) return null;
+  const byId = new Map((rows || []).map((r) => [r.id, r]));
+  const order = new Map((rows || []).map((r, i) => [r.id, i + 1]));
+  const who = (id) => byId.get(id)?.persona?.name || "";
+  const title = (id) => {
+    const r = byId.get(id);
+    return r?.title || r?.summary || r?.name || id;
+  };
+  /* Row number + actor tell two scenarios with one title apart. */
+  const item = (id, extra) => ({
+    id,
+    title: title(id),
+    no: order.get(id) || null,
+    who: who(id),
+    ...extra,
+  });
+  const cur = group.revs || {};
+  return {
+    from: fromVersion,
+    to: suiteVersionOf(group),
+    added: group.ids
+      .filter((id) => !prev.ids.includes(id))
+      .map((id) => item(id)),
+    removed: prev.ids
+      .filter((id) => !group.ids.includes(id))
+      .map((id) => item(id)),
+    newer: group.ids
+      .filter(
+        (id) =>
+          prev.ids.includes(id) && prev.revs[id] && prev.revs[id] !== cur[id],
+      )
+      .map((id) => item(id, { was: prev.revs[id], now: cur[id] })),
+  };
+};
+
+/**
+ * What a bulk tag or suite change would do to this exact selection, for the
+ * confirm: who it touches, who is left out (already has it / isn't in it),
+ * and the suite's version afterwards.
+ */
+export const bulkOrgPreviewOf = (kind, rows, value, envState) => {
+  const name = String(value || "").trim();
+  const lower = name.toLowerCase();
+  const tag = tagsOf(envState).find((t) => t.name.toLowerCase() === lower);
+  const group = groupsOf(envState).find((g) => g.name.toLowerCase() === lower);
+  const has = (r) =>
+    kind === "tag" || kind === "untag"
+      ? !!tag && tagIdsOf(r).includes(tag.id)
+      : !!group && group.ids.includes(r.id);
+  const adding = kind === "tag" || kind === "group";
+  const affected = rows.filter((r) => (adding ? !has(r) : has(r))).length;
+  const isSuite = kind === "group" || kind === "ungroup";
+  return {
+    affected,
+    skipped: rows.length - affected,
+    isNew: isSuite && !group,
+    nextVersion: isSuite
+      ? group
+        ? suiteVersionOf(group) + (affected ? 1 : 0)
+        : 1
+      : null,
+  };
+};
+
+/** What an Undo needs: the tag list, the suites, and each touched row's tags. */
+export const orgSnapshotOf = (envState, ids) => ({
+  tags: tagsOf(envState),
+  groups: groupsOf(envState),
+  tagIds: Object.fromEntries(
+    (envState.scenarios || [])
+      .filter((r) => ids.includes(r.id))
+      .map((r) => [r.id, tagIdsOf(r)]),
+  ),
+});
+
+export const restoreOrgPatch = (envState, snap) => ({
+  scenarioTags: snap.tags,
+  scenarioGroups: snap.groups,
+  scenarios: (envState.scenarios || []).map((r) =>
+    snap.tagIds[r.id] ? { ...r, tagIds: snap.tagIds[r.id] } : r,
+  ),
+});
 
 /** Delete a group — its scenarios stay in the environment and in other groups. */
 export const deleteGroupPatch = (envState, id) => ({
@@ -413,6 +562,10 @@ export const scenarioCli = {
     `fi sim scenarios update ${id || "<scenario>"} --environment ${env?.id || "<env>"} --file ./scenario.yaml`,
   tag: (ids, tag) =>
     `fi sim scenarios tag ${ids.slice(0, 2).join(" ")}${ids.length > 2 ? " …" : ""} --add ${tag || "risk=duplicate"}`,
+  untag: (ids, tag) =>
+    `fi sim scenarios tag ${ids.slice(0, 2).join(" ")}${ids.length > 2 ? " …" : ""} --remove ${tag || "risk=duplicate"}`,
+  ungroup: (ids, group) =>
+    `fi sim scenarios suite remove "${group || "Refund release gate"}" ${ids.slice(0, 2).join(" ")}${ids.length > 2 ? " …" : ""}`,
   group: (ids, group) =>
     `fi sim scenarios suite add "${group || "Refund release gate"}" ${ids.slice(0, 2).join(" ")}${ids.length > 2 ? " …" : ""}`,
   ground: (id) =>

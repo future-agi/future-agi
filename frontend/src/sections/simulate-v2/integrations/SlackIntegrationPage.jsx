@@ -20,7 +20,6 @@ import {
 import Section from "src/components/section";
 import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
-import { paths } from "src/routes/paths";
 import {
   SLACK_CHANNELS,
   SLACK_EVENTS,
@@ -112,18 +111,6 @@ export default function SlackIntegrationPage() {
 
   return (
     <Box>
-      <Button
-        size="small"
-        variant="outlined"
-        startIcon={
-          <Iconify icon="solar:arrow-left-linear" width={16} height={16} />
-        }
-        onClick={() => navigate(paths.dashboard.settings.integrations)}
-        sx={{ mb: 2 }}
-      >
-        Back to Integrations
-      </Button>
-
       <Section variant="panel" sx={{ mb: 3, p: 3 }}>
         <Stack direction="row" alignItems="center" spacing={2}>
           <BrandMark brand="slack" size={48} />

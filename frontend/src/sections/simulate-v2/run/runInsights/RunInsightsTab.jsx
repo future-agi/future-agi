@@ -38,6 +38,9 @@ export default function RunInsightsTab({
   insights,
   onOpenTask,
   debug,
+  cost,
+  prevCost,
+  onOpenCost,
 }) {
   const theme = useTheme();
   const reports = envState.insightReports?.[runId] || [];
@@ -271,6 +274,9 @@ export default function RunInsightsTab({
             onRunAgain={() => setBuilding({ ...open, id: Date.now() })}
             onOpenTask={onOpenTask}
             debug={debug}
+            cost={cost}
+            prevCost={prevCost}
+            onOpenCost={onOpenCost}
             onSaveAsk={(answer) =>
               save(
                 reports.map((r) =>
@@ -293,4 +299,7 @@ RunInsightsTab.propTypes = {
   insights: PropTypes.object.isRequired,
   onOpenTask: PropTypes.func,
   debug: PropTypes.object,
+  cost: PropTypes.object,
+  prevCost: PropTypes.object,
+  onOpenCost: PropTypes.func,
 };

@@ -2,10 +2,14 @@
   Browser agents under test (plan connect.md section 8, D12, T36): the user's
   own agent code drives a browser we start in the sandbox. Each environment
   sets which sites that browser may open; anything else is blocked and
-  reported in the trial. Simulated websites come later.
+  reported in the trial. Simulated sites are ours, always allowed and reset
+  before every trial (simSites.js): a real browser on simulated sites. A real
+  host can be added by hand and is a live site.
 
   What a repository's browser agent reads as is mocked here, steady per repo.
 */
+
+import { SIM_SITES } from "./simSites";
 
 export const BROWSER_FRAMEWORKS = {
   browser_use: { label: "browser-use", entry: "agent.py" },
@@ -64,6 +68,14 @@ const DEFAULT_SITES = {
 /** "app.acme-admin.com" — a bare host, with an optional *. for subdomains. */
 export const isSite = (s) =>
   /^(\*\.)?([a-z0-9-]+\.)+[a-z]{2,}$/i.test(String(s || "").trim());
+
+/** A host that is not one of our simulated sites: results may change between runs. */
+export const isLiveSite = (host) => {
+  const h = siteOf(host);
+  return !Object.values(SIM_SITES)
+    .flat()
+    .some((x) => x.host === h);
+};
 
 /** A typed URL or host → its host, lower case. */
 export const siteOf = (s) =>

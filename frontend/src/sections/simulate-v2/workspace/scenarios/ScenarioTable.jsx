@@ -20,6 +20,7 @@ import {
   TableRow,
   IconButton,
   Tooltip,
+  Popover,
   Checkbox,
   alpha,
   Menu,
@@ -138,15 +139,23 @@ const COLUMNS = [
     w: 380,
     tip: "A status shows only when the scenario needs something",
   },
-  { id: "persona", label: "Actor", w: 170 },
+  ...(SHOW_TAGS
+    ? [
+        {
+          id: "tags",
+          label: "Tags",
+          w: 150,
+          tip: "Filters only · not part of a run",
+        },
+      ]
+    : []),
   {
     id: "org",
-    label: SHOW_TAGS ? "Tags · suites" : "Suites",
-    w: SHOW_TAGS ? 180 : 140,
-    tip: SHOW_TAGS
-      ? "Tags describe and filter; groups select scenarios for a run"
-      : "The suites this scenario is in — a suite is an exact set to run",
+    label: "Suites",
+    w: SHOW_TAGS ? 92 : 140,
+    tip: "Suites it is in",
   },
+  { id: "persona", label: "Actor", w: 170 },
   {
     id: "subgoals",
     label: "Sub-goals",
@@ -943,6 +952,27 @@ export default function ScenarioTable({
                 <TableCell sx={cellSx}>{result.render(row)}</TableCell>
               )}
 
+              {/* TAGS — small quiet chips; the drawer edits them. */}
+              {SHOW_TAGS && (
+                <TableCell sx={cellSx}>
+                  <TagChips
+                    tags={(envState?.scenarioTags || []).filter((t) =>
+                      (row.tagIds || []).includes(t.id),
+                    )}
+                  />
+                </TableCell>
+              )}
+
+              {/* SUITES — a count chip that opens the list. */}
+              <TableCell sx={cellSx} onClick={stop}>
+                <SuiteCount
+                  groups={(envState?.scenarioGroups || []).filter((g) =>
+                    g.ids.includes(row.id),
+                  )}
+                  asList={!SHOW_TAGS}
+                />
+              </TableCell>
+
               {/* PERSONA — who calls, in one line. */}
               <TableCell className="scn-dim" sx={cellSx}>
                 <Stack
@@ -986,20 +1016,6 @@ export default function ScenarioTable({
                     )}
                   </Typography>
                 </Stack>
-              </TableCell>
-
-              {/* TAGS · GROUPS — one line; the drawer edits them. */}
-              <TableCell sx={cellSx}>
-                <OneLine
-                  text={[
-                    ...(SHOW_TAGS ? envState?.scenarioTags || [] : [])
-                      .filter((t) => (row.tagIds || []).includes(t.id))
-                      .map((t) => t.name),
-                    ...(envState?.scenarioGroups || [])
-                      .filter((g) => g.ids.includes(row.id))
-                      .map((g) => `▸ ${g.name}`),
-                  ].join(" · ")}
-                />
               </TableCell>
 
               {/* SUB-GOALS — met in the latest run, of all. */}
@@ -1254,6 +1270,140 @@ ScenarioTable.propTypes = {
 };
 
 /* A cell's text on one line; the whole of it on hover. */
+/* Tags as small chips: the first two, then "+N". */
+function TagChips({ tags }) {
+  if (!tags.length)
+    return (
+      <Typography sx={{ typography: "s2", color: "text.disabled" }}>
+        —
+      </Typography>
+    );
+  return (
+    <Tooltip
+      arrow
+      enterDelay={400}
+      title={
+        <Box sx={{ maxWidth: 420 }}>{tags.map((t) => t.name).join(", ")}</Box>
+      }
+    >
+      <Stack
+        direction="row"
+        spacing={0.5}
+        sx={{ minWidth: 0, overflow: "hidden" }}
+      >
+        {tags.slice(0, 1).map((t) => (
+          <Box
+            key={t.id}
+            sx={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 0.5,
+              px: 0.75,
+              height: 20,
+              borderRadius: "4px",
+              border: "1px solid",
+              borderColor: "divider",
+              typography: "s3",
+              color: "text.secondary",
+              whiteSpace: "nowrap",
+              minWidth: 0,
+              maxWidth: 104,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+            }}
+          >
+            <Box
+              sx={{
+                width: 6,
+                height: 6,
+                borderRadius: "50%",
+                bgcolor: t.color,
+                flexShrink: 0,
+              }}
+            />
+            {t.name}
+          </Box>
+        ))}
+        {tags.length > 1 && (
+          <Typography
+            sx={{
+              typography: "s3",
+              color: "text.tertiary",
+              alignSelf: "center",
+            }}
+          >{`+${tags.length - 1}`}</Typography>
+        )}
+      </Stack>
+    </Tooltip>
+  );
+}
+TagChips.propTypes = { tags: PropTypes.array.isRequired };
+
+/* "3 suites" as a chip; its popover lists them with their versions. */
+function SuiteCount({ groups, asList }) {
+  const [anchor, setAnchor] = useState(null);
+  if (!groups.length)
+    return (
+      <Typography sx={{ typography: "s2", color: "text.disabled" }}>
+        —
+      </Typography>
+    );
+  if (asList)
+    return <OneLine text={groups.map((g) => `▸ ${g.name}`).join(" · ")} />;
+  return (
+    <>
+      <Box
+        component="button"
+        type="button"
+        onClick={(e) => setAnchor(e.currentTarget)}
+        sx={{
+          all: "unset",
+          cursor: "pointer",
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 0.5,
+          px: 0.75,
+          height: 20,
+          borderRadius: "4px",
+          border: "1px solid",
+          borderColor: "divider",
+          typography: "s3",
+          color: "text.secondary",
+          whiteSpace: "nowrap",
+          "&:hover": { bgcolor: "action.hover" },
+          "&:focus-visible": {
+            outline: "2px solid",
+            outlineColor: "primary.main",
+          },
+        }}
+      >
+        <Iconify icon="solar:folder-2-linear" width={12} />
+        {`${groups.length} suite${groups.length === 1 ? "" : "s"}`}
+      </Box>
+      <Popover
+        open={!!anchor}
+        anchorEl={anchor}
+        onClose={() => setAnchor(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
+        slotProps={{ paper: { sx: { p: 1, minWidth: 200, mt: 0.5 } } }}
+      >
+        {groups.map((g) => (
+          <Stack key={g.id} direction="row" spacing={2} sx={{ py: 0.25 }}>
+            <Typography sx={{ typography: "s2", flex: 1 }}>{g.name}</Typography>
+            <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+              {`v${g.version || 1}`}
+            </Typography>
+          </Stack>
+        ))}
+      </Popover>
+    </>
+  );
+}
+SuiteCount.propTypes = {
+  groups: PropTypes.array.isRequired,
+  asList: PropTypes.bool,
+};
+
 function OneLine({ text }) {
   if (!text)
     return (
