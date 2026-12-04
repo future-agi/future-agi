@@ -860,4 +860,209 @@ describe("participants.utils", () => {
       }),
     ).toBe(2);
   });
+
+  it("preserves Working/Waiting state on outstanding delegations across caller acknowledgements and concurrent worker activity until observed return", () => {
+    const liveRun = { agent: { type_stage: "call", multi_agent: true } };
+    const liveTrial = {
+      persona_label: "Margaret Whitaker",
+      state: LIVE_TRIAL_STATE.RUNNING,
+    };
+
+    // 1. Caller acknowledgement while Billing has an open delegation and a pending tool call.
+    const callerAckTurns = [
+      {
+        scenario_key: "live-open-delegation__t1",
+        turn: 0,
+        role: LIVE_TURN_ROLE.CALLER,
+        participant: "Margaret Whitaker",
+        start_ms: 0,
+        end_ms: 1500,
+        text: "Can you check why I was billed twice?",
+        tool_calls: [],
+        handoff: null,
+      },
+      {
+        scenario_key: "live-open-delegation__t1",
+        turn: 1,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Front desk",
+        start_ms: 1600,
+        end_ms: 3000,
+        text: "Let me check with Billing.",
+        tool_calls: [],
+        handoff: { from: "Front desk", to: "Billing" },
+      },
+      {
+        scenario_key: "live-open-delegation__t1",
+        turn: 2,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Billing",
+        start_ms: 3200,
+        end_ms: 4800,
+        text: "Checking your invoice ledger now.",
+        tool_calls: [
+          {
+            id: "tc_invoice",
+            name: "lookup_invoice",
+            status: LIVE_TOOL_CALL_STATUS.PENDING,
+          },
+        ],
+        handoff: null,
+      },
+      {
+        scenario_key: "live-open-delegation__t1",
+        turn: 3,
+        role: LIVE_TURN_ROLE.CALLER,
+        participant: "Margaret Whitaker",
+        start_ms: 5000,
+        end_ms: 5600,
+        text: "Okay",
+        tool_calls: [],
+        handoff: null,
+      },
+    ];
+
+    const ackModel = deriveLiveParticipantsModel({
+      run: liveRun,
+      trial: liveTrial,
+      evidence: { turns: callerAckTurns, final: false },
+      isLive: true,
+    });
+    const ackBilling = ackModel.workers.find(
+      (worker) => worker.name === "Billing",
+    );
+    expect(ackBilling.returned).toBe(false);
+    expect(ackBilling.state).toBe(LIVE_PARTICIPANT_STATE.WORKING);
+    expect(ackModel.coordinator.state).toBe(LIVE_PARTICIPANT_STATE.WAITING);
+    expect(ackModel.caller.state).toBe(LIVE_PARTICIPANT_STATE.SPEAKING);
+
+    // 2. Concurrent worker activity while Billing's tool remains pending.
+    const concurrentTurns = [
+      ...callerAckTurns.slice(0, 3),
+      {
+        scenario_key: "live-open-delegation__t1",
+        turn: 3,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Front desk",
+        start_ms: 5000,
+        end_ms: 6000,
+        text: "Also checking shipping status in parallel.",
+        tool_calls: [],
+        handoff: { from: "Front desk", to: "Shipping" },
+      },
+      {
+        scenario_key: "live-open-delegation__t1",
+        turn: 4,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Shipping",
+        start_ms: 6200,
+        end_ms: 7400,
+        text: "Checking courier tracking.",
+        tool_calls: [],
+        handoff: null,
+      },
+    ];
+
+    const concurrentModel = deriveLiveParticipantsModel({
+      run: liveRun,
+      trial: liveTrial,
+      evidence: { turns: concurrentTurns, final: false },
+      isLive: true,
+    });
+    const concurrentBilling = concurrentModel.workers.find(
+      (worker) => worker.name === "Billing",
+    );
+    const concurrentShipping = concurrentModel.workers.find(
+      (worker) => worker.name === "Shipping",
+    );
+    expect(concurrentBilling.returned).toBe(false);
+    expect(concurrentBilling.state).toBe(LIVE_PARTICIPANT_STATE.WORKING);
+    expect(concurrentShipping.returned).toBe(false);
+    expect(concurrentShipping.state).toBe(LIVE_PARTICIPANT_STATE.WORKING);
+    expect(concurrentModel.coordinator.state).toBe(
+      LIVE_PARTICIPANT_STATE.WAITING,
+    );
+
+    // 3. Once Billing resolves its tool and returns to Front desk, only Billing becomes Done.
+    const billingReturnedTurns = [
+      ...concurrentTurns,
+      {
+        scenario_key: "live-open-delegation__t1",
+        turn: 5,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Billing",
+        start_ms: 7600,
+        end_ms: 8800,
+        text: "Duplicate charge reversed.",
+        tool_calls: [
+          {
+            id: "tc_invoice",
+            name: "lookup_invoice",
+            status: LIVE_TOOL_CALL_STATUS.OK,
+          },
+        ],
+        handoff: { from: "Billing", to: "Front desk" },
+      },
+    ];
+
+    const returnedModel = deriveLiveParticipantsModel({
+      run: liveRun,
+      trial: liveTrial,
+      evidence: { turns: billingReturnedTurns, final: false },
+      isLive: true,
+    });
+    const doneBilling = returnedModel.workers.find(
+      (worker) => worker.name === "Billing",
+    );
+    const stillWorkingShipping = returnedModel.workers.find(
+      (worker) => worker.name === "Shipping",
+    );
+    expect(doneBilling.returned).toBe(true);
+    expect(doneBilling.state).toBe(LIVE_PARTICIPANT_STATE.DONE);
+    expect(stillWorkingShipping.returned).toBe(false);
+    expect(stillWorkingShipping.state).toBe(LIVE_PARTICIPANT_STATE.WORKING);
+
+    // 4. Worker-to-worker delegation keeps parent worker in Waiting while child works.
+    const nestedTurns = [
+      callerAckTurns[0],
+      callerAckTurns[1],
+      {
+        scenario_key: "live-nested__t1",
+        turn: 2,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Billing",
+        start_ms: 3200,
+        end_ms: 4800,
+        text: "Asking Shipping to confirm delivery.",
+        tool_calls: [],
+        handoff: { from: "Billing", to: "Shipping" },
+      },
+      {
+        scenario_key: "live-nested__t1",
+        turn: 3,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Shipping",
+        start_ms: 5000,
+        end_ms: 6200,
+        text: "Looking up courier receipt.",
+        tool_calls: [],
+        handoff: null,
+      },
+    ];
+
+    const nestedModel = deriveLiveParticipantsModel({
+      run: liveRun,
+      trial: liveTrial,
+      evidence: { turns: nestedTurns, final: false },
+      isLive: true,
+    });
+    const waitingBilling = nestedModel.workers.find(
+      (worker) => worker.name === "Billing",
+    );
+    const activeShipping = nestedModel.workers.find(
+      (worker) => worker.name === "Shipping",
+    );
+    expect(waitingBilling.state).toBe(LIVE_PARTICIPANT_STATE.WAITING);
+    expect(activeShipping.state).toBe(LIVE_PARTICIPANT_STATE.WORKING);
+  });
 });

@@ -350,8 +350,20 @@ export function deriveLiveParticipantsModel({
   };
 
   const handoffs = [];
+  const openDelegations = new Map();
+  const toolStatusesByNode = new Map();
   let activeNodeId = null;
-  let waitingNodeId = null;
+
+  const isDelegationAncestor = (candidateAncestorId, workerId) => {
+    const visited = new Set();
+    let cursorId = openDelegations.get(workerId);
+    while (cursorId && !visited.has(cursorId)) {
+      if (cursorId === candidateAncestorId) return true;
+      visited.add(cursorId);
+      cursorId = openDelegations.get(cursorId);
+    }
+    return false;
+  };
 
   orderedTurns.forEach((turn, arrayIndex) => {
     const toolCalls = Array.isArray(turn?.tool_calls) ? turn.tool_calls : [];
@@ -376,8 +388,25 @@ export function deriveLiveParticipantsModel({
       if (!speakerNode.channel && normalizeLabel(turn?.channel)) {
         speakerNode.channel = normalizeLabel(turn.channel);
       }
+      if (toolCalls.length > 0) {
+        let statusMap = toolStatusesByNode.get(speakerNode.id);
+        if (!statusMap) {
+          statusMap = new Map();
+          toolStatusesByNode.set(speakerNode.id, statusMap);
+        }
+        toolCalls.forEach((toolCall, toolIndex) => {
+          const key = toolCall?.id || `${arrayIndex}-${toolIndex}`;
+          statusMap.set(key, toolCall?.status || LIVE_TOOL_CALL_STATUS.OK);
+        });
+      }
+      if (
+        speakerNode.role === LIVE_PARTICIPANT_ROLE.WORKER &&
+        !openDelegations.has(speakerNode.id)
+      ) {
+        speakerNode.returned = false;
+        openDelegations.set(speakerNode.id, coordinatorNode.id);
+      }
       activeNodeId = speakerNode.id;
-      waitingNodeId = null;
     }
 
     const handoff = extractTurnHandoff(turn);
@@ -390,13 +419,21 @@ export function deriveLiveParticipantsModel({
         toNode.handoffInCount += 1;
         toNode.handoffCount += 1;
 
-        const isReturn =
+        const isReturnToCoordinator =
           fromNode.role === LIVE_PARTICIPANT_ROLE.WORKER &&
           toNode.role === LIVE_PARTICIPANT_ROLE.COORDINATOR;
+        const isReturnToWorkerAncestor =
+          fromNode.role === LIVE_PARTICIPANT_ROLE.WORKER &&
+          toNode.role === LIVE_PARTICIPANT_ROLE.WORKER &&
+          isDelegationAncestor(toNode.id, fromNode.id);
+        const isReturn = isReturnToCoordinator || isReturnToWorkerAncestor;
+
         if (isReturn) {
           fromNode.returned = true;
+          openDelegations.delete(fromNode.id);
         } else if (toNode.role === LIVE_PARTICIPANT_ROLE.WORKER) {
           toNode.returned = false;
+          openDelegations.set(toNode.id, fromNode.id);
         }
 
         handoffs.push({
@@ -415,39 +452,54 @@ export function deriveLiveParticipantsModel({
         });
 
         activeNodeId = toNode.id;
-        waitingNodeId = isReturn ? null : fromNode.id;
       }
     }
   });
 
   const workers = Array.from(workerByKey.values());
   const nodes = [callerNode, coordinatorNode, ...workers];
+  const waitingParentIds = new Set(openDelegations.values());
 
   nodes.forEach((node) => {
     const hasUnrecoveredError =
       node.errorCount > 0 && (trialFailed || effectiveIsLive);
+    const statusMap = toolStatusesByNode.get(node.id);
+    const hasPendingTool = statusMap
+      ? Array.from(statusMap.values()).some(
+          (status) => status === LIVE_TOOL_CALL_STATUS.PENDING,
+        )
+      : false;
+    const isWorker = node.role === LIVE_PARTICIPANT_ROLE.WORKER;
+    const hasOpenDelegation = isWorker && openDelegations.has(node.id);
+    const isWaitingOnChild = waitingParentIds.has(node.id);
 
     if (effectiveIsLive) {
       if (node.id === activeNodeId) {
         node.isActive = true;
         node.state = hasUnrecoveredError
           ? LIVE_PARTICIPANT_STATE.ERROR
-          : node.role === LIVE_PARTICIPANT_ROLE.WORKER
-            ? LIVE_PARTICIPANT_STATE.WORKING
-            : LIVE_PARTICIPANT_STATE.SPEAKING;
-      } else if (node.id === waitingNodeId) {
-        node.state = LIVE_PARTICIPANT_STATE.WAITING;
+          : isWorker
+            ? hasPendingTool || !isWaitingOnChild
+              ? LIVE_PARTICIPANT_STATE.WORKING
+              : LIVE_PARTICIPANT_STATE.WAITING
+            : isWaitingOnChild
+              ? LIVE_PARTICIPANT_STATE.WAITING
+              : LIVE_PARTICIPANT_STATE.SPEAKING;
       } else if (hasUnrecoveredError) {
         node.state = LIVE_PARTICIPANT_STATE.ERROR;
-      } else if (
-        node.role === LIVE_PARTICIPANT_ROLE.WORKER &&
-        (node.returned || node.turnCount > 0)
-      ) {
+      } else if (isWorker && (hasPendingTool || hasOpenDelegation)) {
+        node.state =
+          !hasPendingTool && isWaitingOnChild
+            ? LIVE_PARTICIPANT_STATE.WAITING
+            : LIVE_PARTICIPANT_STATE.WORKING;
+      } else if (isWaitingOnChild) {
+        node.state = LIVE_PARTICIPANT_STATE.WAITING;
+      } else if (isWorker && node.returned) {
         node.state = LIVE_PARTICIPANT_STATE.DONE;
       } else {
         node.state = LIVE_PARTICIPANT_STATE.IDLE;
       }
-    } else if (node.role === LIVE_PARTICIPANT_ROLE.WORKER) {
+    } else if (isWorker) {
       if (hasUnrecoveredError) {
         node.state = LIVE_PARTICIPANT_STATE.ERROR;
       } else if (node.turnCount > 0 || node.handoffCount > 0) {
