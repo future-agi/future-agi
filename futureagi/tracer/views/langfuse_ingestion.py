@@ -323,7 +323,7 @@ def _process_traces(
                 workspace=workspace,
                 org_id=org.id,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - per-trace boundary, value-free log
             # A failing trace skips only itself. The error type only, no
             # traceback: the exception text can quote a value from the request.
             logger.error(
