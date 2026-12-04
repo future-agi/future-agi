@@ -9,7 +9,6 @@ import {
   Checkbox,
   Box,
   Button,
-  Chip,
   IconButton,
   Link,
   ListSubheader,
@@ -77,12 +76,7 @@ import { DEFAULT_METHOD } from "./improvementView";
 import ImprovementConstraints, {
   ConstraintPicker,
 } from "../../improvements/ImprovementConstraints";
-import {
-  mayChangeLineOf,
-  narrowableOf,
-  narrowedLimits,
-  withEdits,
-} from "../../improvements/constraintEdits";
+import { mayChangeLineOf, withEdits } from "../../improvements/constraintEdits";
 import CasePicker from "../../improvements/CasePicker";
 import { isCodeAgent } from "../../agents/foundFacts";
 import { limitsOf } from "../../agents/agentLimits";
@@ -329,7 +323,6 @@ export default function ImprovementSetup({
   /* The agent's rules (what may change), opened in place from the May
      change row — saved to the agent, never set for one epoch. */
   const [rulesOpen, setRulesOpen] = useState(false);
-  const [narrowOpen, setNarrowOpen] = useState(false);
   /* Stamped when the setup opens: the seed is never reused, even after an
      improvement is deleted, and stays the same until Start. */
   const [openedAt, setOpenedAt] = useState(() => Date.now().toString(36));
@@ -385,22 +378,12 @@ export default function ImprovementSetup({
      spend (budget, time) and skill focus. What may change is the agent's. */
   const limits = useMemo(
     () =>
-      narrowedLimits(
-        withEdits(agentLimits, {
-          ...edits,
-          ...(spend > agentLimits.budget.dollars && { dollars: spend }),
-        }),
-        edits.off,
-        agent,
-      ),
-    [agentLimits, edits, spend, agent],
+      withEdits(agentLimits, {
+        ...edits,
+        ...(spend > agentLimits.budget.dollars && { dollars: spend }),
+      }),
+    [agentLimits, edits, spend],
   );
-  /* What this epoch may switch off for itself — the agent's areas that are on. */
-  const narrowable = useMemo(
-    () => narrowableOf(agentLimits, agent),
-    [agentLimits, agent],
-  );
-  const narrowedOff = edits.off || [];
   /* A voice agent searches in text; its finalists are confirmed as real calls. */
   const inText = main?.surface === "voice" && textSearchDefault(main?.surface);
 
@@ -1289,18 +1272,6 @@ export default function ImprovementSetup({
             <ConfirmRow k="May change">
               <Typography sx={{ typography: "s2" }}>
                 {mayChange}
-                {narrowedOff.length > 0 && " · narrowed for this epoch"}
-                {narrowable.length > 1 && (
-                  <>
-                    {" · "}
-                    <InlineLink
-                      onClick={() => setNarrowOpen((v) => !v)}
-                      expanded={narrowOpen}
-                    >
-                      {narrowOpen ? "Done" : "Narrow for this epoch"}
-                    </InlineLink>
-                  </>
-                )}
                 {agent && !agent.deleted?.at && (
                   <>
                     {" · "}
@@ -1313,61 +1284,6 @@ export default function ImprovementSetup({
                   </>
                 )}
               </Typography>
-              {narrowOpen && (
-                <Stack
-                  direction="row"
-                  spacing={0.75}
-                  flexWrap="wrap"
-                  useFlexGap
-                  alignItems="center"
-                  sx={{ mt: 1 }}
-                >
-                  {narrowable.map((a) => {
-                    const off = narrowedOff.includes(a.id);
-                    /* At least one area stays on — an epoch that may change
-                       nothing can't find a fix. */
-                    const last =
-                      !off && narrowedOff.length >= narrowable.length - 1;
-                    return (
-                      <Chip
-                        key={a.id}
-                        size="small"
-                        label={a.label}
-                        variant={off ? "outlined" : "filled"}
-                        disabled={last}
-                        icon={
-                          <Iconify
-                            icon={
-                              off
-                                ? "solar:close-circle-linear"
-                                : "solar:check-circle-linear"
-                            }
-                            width={14}
-                          />
-                        }
-                        onClick={() =>
-                          setEdits((ed) => ({
-                            ...ed,
-                            off: off
-                              ? (ed.off || []).filter((x) => x !== a.id)
-                              : [...(ed.off || []), a.id],
-                          }))
-                        }
-                        sx={{
-                          typography: "s3",
-                          ...(off && {
-                            color: "text.disabled",
-                            textDecoration: "line-through",
-                          }),
-                        }}
-                      />
-                    );
-                  })}
-                  <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-                    Only this epoch. The agent&apos;s rules stay as they are.
-                  </Typography>
-                </Stack>
-              )}
               <Typography
                 sx={{ typography: "s3", color: "text.tertiary", mt: 0.5 }}
               >
