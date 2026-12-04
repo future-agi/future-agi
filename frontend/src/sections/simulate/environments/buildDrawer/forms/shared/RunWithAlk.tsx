@@ -121,7 +121,7 @@ export default function RunWithAlk({
                       display: "grid",
                       gridTemplateColumns: {
                         xs: "1fr",
-                        sm: "minmax(148px, 1.1fr) auto minmax(0, 1.9fr)",
+                        sm: "190px 96px minmax(0, 1fr)",
                       },
                       alignItems: "center",
                       columnGap: 1.5,
