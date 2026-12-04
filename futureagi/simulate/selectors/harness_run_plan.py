@@ -24,6 +24,7 @@ from simulate.models import (
     HostedHarnessScenario,
 )
 from simulate.selectors.runs import validation_jobs
+from simulate.services.harness_environment_evidence import _secret_safe
 from simulate.services.harness_readiness.catalogue import (
     CATALOGUE,
     Pairing,
@@ -56,6 +57,18 @@ _BLOCKER_TOKEN_PATTERN = re.compile(
     )
     + r")(?![a-z0-9_])"
 )
+_INLINE_ASSIGNMENT_PATTERN = re.compile(
+    r"\b([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s,;)}\]\"']+)"
+)
+
+
+def _sanitize_run_plan_text(value: object) -> str:
+    """Redact inline KEY=value assignments, credentials, and URL secrets from run-plan copy."""
+    if not isinstance(value, str):
+        return ""
+    stripped = _INLINE_ASSIGNMENT_PATTERN.sub(r"\1", value)
+    safe = _secret_safe(stripped)
+    return str(safe).strip()[:RUN_PLAN_DETAIL_MAX_LENGTH]
 
 
 class RunPlanReadinessLine(TypedDict):
@@ -249,8 +262,10 @@ def extract_run_plan_blockers(
             {
                 "code": code.value,
                 "field": spec.field.value if spec.field is not None else None,
-                "message": message,
-                "fix": spec.fix,
+                "message": _sanitize_run_plan_text(message),
+                "fix": _sanitize_run_plan_text(spec.fix)
+                if spec.fix is not None
+                else None,
             }
         )
     return blockers
@@ -277,26 +292,30 @@ def build_readiness_lines(
         check_id = str(row["id"])
         status = ReadinessLineStatus(str(row["status"]))
         if check_id == "cancel":
-            summary = str(row.get("consequence") or row.get("reason") or "").strip()
+            summary = _sanitize_run_plan_text(
+                str(row.get("consequence") or row.get("reason") or "")
+            )
             detail = (
-                f"{RUN_PLAN_CANCEL_PREFIX}: {status.value} — {summary}"[
-                    :RUN_PLAN_DETAIL_MAX_LENGTH
-                ]
+                _sanitize_run_plan_text(
+                    f"{RUN_PLAN_CANCEL_PREFIX}: {status.value} — {summary}"
+                )
                 if summary
                 else f"{RUN_PLAN_CANCEL_PREFIX}: {status.value}."
             )
         else:
             matching_blocker = blocker_by_check.get(check_id)
-            if matching_blocker is not None and status != ReadinessLineStatus.BLOCKED:
+            if matching_blocker is not None:
                 status = ReadinessLineStatus.BLOCKED
-                detail = matching_blocker["message"][:RUN_PLAN_DETAIL_MAX_LENGTH]
+                detail = _sanitize_run_plan_text(matching_blocker["message"])
             else:
-                detail = str(
-                    row.get("reason")
-                    or row.get("consequence")
-                    or row.get("label")
-                    or ""
-                ).strip()[:RUN_PLAN_DETAIL_MAX_LENGTH]
+                detail = _sanitize_run_plan_text(
+                    str(
+                        row.get("reason")
+                        or row.get("consequence")
+                        or row.get("label")
+                        or ""
+                    )
+                )
         lines.append(
             {
                 "check": check_id,
@@ -401,15 +420,20 @@ def _unversioned_readiness_rows(
     for capability in CATALOGUE:
         if capability.area is None:
             continue
+        reason: str | None
         if capability.id == "start" and preflight is not None:
             row_status = ReadinessLineStatus.BLOCKED
             reason_code = preflight.reason_code
-            reason = preflight.reason
+            reason = _sanitize_run_plan_text(preflight.reason)
             finding = preflight.finding
         elif capability.id == "cancel":
             row_status = _reading_to_status(cancel_reading)
             reason_code = cancel_reading.reason_code
-            reason = cancel_reading.reason
+            reason = (
+                _sanitize_run_plan_text(cancel_reading.reason)
+                if cancel_reading.reason is not None
+                else None
+            )
             finding = cancel_reading.finding
         else:
             row_status = ReadinessLineStatus.UNTESTED

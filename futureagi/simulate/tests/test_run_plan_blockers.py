@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import uuid
 
 import pytest
@@ -16,16 +17,24 @@ from accounts.tests.test_rbac_regressions import _viewer_client
 from simulate.constants.live_view import ReadinessLineStatus
 from simulate.constants.run_plan import RunPlanBlockerCode, RunPlanEditableField
 from simulate.models import (
+    AgentVersion,
     HarnessAgentVersionRuntime,
     HarnessAssembledBundle,
     HostedHarnessJob,
 )
 from simulate.serializers.harness_environment import HarnessRunPlanSerializer
+from simulate.services.harness_agent_versions import create_agent_version
 from simulate.services.harness_readiness.catalogue import CATALOGUE
+from simulate.services.hosted_harness import create_selected_harness_run
+from simulate.tests.harness_validation import prove_pair, settle_validations
 from simulate.tests.test_harness_affected_scenarios import (
     LOOKUP_KEYS,
     REFUND_KEYS,
     _ten_certified,
+)
+from simulate.tests.test_harness_agent_versions import (
+    _preflight,
+    _shared,
 )
 from simulate.tests.test_harness_readiness import (
     PRODUCTION_ONLY,
@@ -65,8 +74,20 @@ def _set_preflight(environment, *, status="failed", report):
     cache.clear()
 
 
+def _rich_agent_config() -> dict:
+    return {
+        "model": "gpt-4o",
+        "port": 8000,
+        "target_speaks_first": True,
+        "start_command": "python legacy.py",
+        "session_id": "legacy_session",
+        "headers": {"X-Env": "staging"},
+    }
+
+
 def _with_rich_agent_settings(environment):
     payload = copy.deepcopy(environment.payload or {})
+    existing_agent = payload.get("agent") or {}
     payload["source"] = {
         "kind": "github",
         "repository": "acme/support-agent",
@@ -76,17 +97,15 @@ def _with_rich_agent_settings(environment):
         "connector": "auto",
         "mode": "environment_backed",
         "call_direction": "inbound",
-        "config": {
-            "model": "gpt-4o",
-            "port": 8000,
-            "target_speaks_first": True,
-            "start_command": "python legacy.py",
-            "session_id": "legacy_session",
-            "headers": {"X-Env": "staging"},
-        },
-        "secret_refs": {"OPENAI_API_KEY": "env:OPENAI_API_KEY"},
+        "config": _rich_agent_config(),
+        "secret_refs": dict(existing_agent.get("secret_refs") or {}),
     }
-    payload["runtime"] = {"cpu_units": 2, "memory_mb": 2048}
+    payload["runtime"] = {
+        "max_duration_seconds": 600,
+        **(payload.get("runtime") or {}),
+        "cpu_units": 2,
+        "memory_mb": 2048,
+    }
     HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
         name="Support Agent Env",
         payload=payload,
@@ -95,23 +114,29 @@ def _with_rich_agent_settings(environment):
         agent_version_id=environment.agent_version_id
     )
     runtime.agent_payload = {
+        **(runtime.agent_payload or {}),
         "connector": "auto",
         "mode": "environment_backed",
         "call_direction": "inbound",
-        "config": {
-            "model": "gpt-4o",
-            "port": 8000,
-            "target_speaks_first": True,
-            "start_command": "python legacy.py",
-            "session_id": "legacy_session",
-            "headers": {"X-Env": "staging"},
-        },
+        "config": _rich_agent_config(),
         "source_access": {"visibility": "private", "installation_id": "inst-42"},
     }
     runtime.save(update_fields=["agent_payload", "updated_at"])
     environment.refresh_from_db()
     cache.clear()
     return environment
+
+
+def _latest_created_version(environment, *, exclude_id=None) -> AgentVersion:
+    definition_id = environment.agent_version.agent_definition_id
+    queryset = AgentVersion.no_workspace_objects.filter(
+        agent_definition_id=definition_id
+    ).order_by("-version_number")
+    if exclude_id is not None:
+        queryset = queryset.exclude(id=exclude_id)
+    version = queryset.first()
+    assert version is not None
+    return version
 
 
 class TestRunPlanConversationsAndTrials:
@@ -424,7 +449,54 @@ class TestRunPlanBlockers:
         assert blocker["field"] is None
         assert "AGENT_MODE" in blocker["message"]
         assert "STORE_API_URL" in blocker["message"]
-        assert "should-not-leak" not in blocker["message"]
+        serialized = json.dumps(body)
+        assert "should-not-leak" not in serialized
+        lines = {line["check"]: line for line in body["readiness_lines"]}
+        assert lines["start"]["status"] == ReadinessLineStatus.BLOCKED
+        assert "should-not-leak" not in lines["start"]["detail"]
+
+    @pytest.mark.parametrize("versioning_enabled", [True, False])
+    def test_unmapped_preflight_failure_redacts_secrets_across_entire_run_plan(
+        self, auth_client, user, workspace, storage, settings, versioning_enabled
+    ):
+        environment = _ten_certified(
+            user, workspace, storage, f"rpb-redact-{versioning_enabled}"
+        )
+        _set_preflight(
+            environment,
+            report={
+                "checks": [
+                    {
+                        "id": "custom_probe",
+                        "label": "Custom probe https://alice:hunter2@api.example.com?api_key=rawkey123",
+                        "status": "failed",
+                        "missing": [
+                            "PUBLIC_VAR",
+                            "SECRET=should-not-leak",
+                            'API_TOKEN="quoted-secret-value"',
+                        ],
+                    }
+                ],
+            },
+        )
+        settings.HARNESS_VERSIONING_ENABLED = versioning_enabled
+        cache.clear()
+
+        response = _run_plan(auth_client, environment.id, trials=2)
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        serialized = json.dumps(body)
+        for canary in (
+            "should-not-leak",
+            "quoted-secret-value",
+            "hunter2",
+            "rawkey123",
+        ):
+            assert canary not in serialized
+        lines = {line["check"]: line for line in body["readiness_lines"]}
+        assert lines["start"]["status"] == ReadinessLineStatus.BLOCKED
+        assert "PUBLIC_VAR" in lines["start"]["detail"]
 
     @pytest.mark.parametrize(
         ("source_kind", "expected_code"),
@@ -510,127 +582,422 @@ class TestRunPlanBlockers:
 
 
 class TestSingleFieldBlockerPatch:
-    def test_patch_start_command_updates_only_start_command(
-        self, auth_client, user, workspace, storage
+    def test_patch_start_command_creates_checked_version_preserving_other_settings(
+        self,
+        auth_client,
+        user,
+        workspace,
+        storage,
+        scheduled,
+        django_capture_on_commit_callbacks,
     ):
         environment = _with_rich_agent_settings(
             _ten_certified(user, workspace, storage, "rpb-patch-cmd")
         )
-        before_payload = copy.deepcopy(environment.payload)
-        before_runtime = copy.deepcopy(
-            HarnessAgentVersionRuntime.no_workspace_objects.get(
-                agent_version_id=environment.agent_version_id
-            ).agent_payload
+        original_version_id = environment.agent_version_id
+        original_runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=original_version_id
         )
+        before_payload = copy.deepcopy(environment.payload)
+        before_runtime_payload = copy.deepcopy(original_runtime.agent_payload)
+        before_runtime_hash = original_runtime.hash
+
+        with django_capture_on_commit_callbacks(execute=True):
+            response = _patch_env(
+                auth_client,
+                environment.id,
+                {
+                    RunPlanEditableField.START_COMMAND.value: "uvicorn app:app --port 8000"
+                },
+            )
+
+        assert response.status_code == 200, response.content
+        assert response.json()["overview"]["name"] == "Support Agent Env"
+
+        original_runtime.refresh_from_db()
+        assert original_runtime.agent_payload == before_runtime_payload
+        assert original_runtime.hash == before_runtime_hash
+
+        environment.refresh_from_db()
+        assert environment.name == "Support Agent Env"
+        assert environment.payload == before_payload
+        assert environment.agent_version_id == original_version_id
+
+        candidate = _latest_created_version(environment, exclude_id=original_version_id)
+        candidate_runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=candidate.id
+        )
+        assert candidate.status == "draft"
+        assert (
+            candidate_runtime.preflight_status
+            == HarnessAgentVersionRuntime.PreflightStatus.PENDING
+        )
+        assert candidate_runtime.hash != before_runtime_hash
+        assert candidate_runtime.agent_payload["requested_by_environments"] == [
+            str(environment.id)
+        ]
+        config = candidate_runtime.agent_payload["config"]
+        assert (
+            config[RunPlanEditableField.START_COMMAND] == "uvicorn app:app --port 8000"
+        )
+        assert config[RunPlanEditableField.SESSION_ID] == "legacy_session"
+        assert config["model"] == "gpt-4o"
+        assert config["port"] == 8000
+        assert config["target_speaks_first"] is True
+        assert config["headers"] == {"X-Env": "staging"}
+        assert candidate_runtime.agent_payload["connector"] == "auto"
+        assert candidate_runtime.agent_payload["mode"] == "environment_backed"
+        assert candidate_runtime.agent_payload["call_direction"] == "inbound"
+        scheduled.assert_called_once()
+        assert scheduled.call_args.kwargs["args"] == [str(candidate.id)]
+
+    def test_patch_session_id_creates_checked_version_preserving_other_settings(
+        self,
+        auth_client,
+        user,
+        workspace,
+        storage,
+        scheduled,
+        django_capture_on_commit_callbacks,
+    ):
+        environment = _with_rich_agent_settings(
+            _ten_certified(user, workspace, storage, "rpb-patch-session")
+        )
+        original_version_id = environment.agent_version_id
+        original_runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=original_version_id
+        )
+        before_runtime_payload = copy.deepcopy(original_runtime.agent_payload)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            response = _patch_env(
+                auth_client,
+                environment.id,
+                {RunPlanEditableField.SESSION_ID.value: "thread_id"},
+            )
+
+        assert response.status_code == 200, response.content
+        original_runtime.refresh_from_db()
+        assert original_runtime.agent_payload == before_runtime_payload
+
+        candidate = _latest_created_version(environment, exclude_id=original_version_id)
+        candidate_runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=candidate.id
+        )
+        config = candidate_runtime.agent_payload["config"]
+        assert config[RunPlanEditableField.SESSION_ID] == "thread_id"
+        assert config[RunPlanEditableField.START_COMMAND] == "python legacy.py"
+        assert config["model"] == "gpt-4o"
+        assert config["port"] == 8000
+        assert config["headers"] == {"X-Env": "staging"}
+        scheduled.assert_called_once()
+
+    def test_patch_does_not_mutate_sibling_environment_pinned_to_same_version(
+        self,
+        auth_client,
+        user,
+        workspace,
+        storage,
+        scheduled,
+        django_capture_on_commit_callbacks,
+    ):
+        env_a, env_b = _shared(user, workspace, storage, "rpb-shared", count=2)
+        for env in (env_a, env_b):
+            _certify(env, storage)
+            _with_rich_agent_settings(env)
+            prove_pair(env, env.environment_version, env.suite_version)
+
+        # Promote both environments onto a shared non-legacy agent version with its own runtime.
+        shared_v2 = create_agent_version(
+            env_a.agent_version.agent_definition,
+            parent=env_a.agent_version,
+            env=env_a,
+            agent_payload={
+                "connector": "auto",
+                "mode": "environment_backed",
+                "call_direction": "inbound",
+                "config": _rich_agent_config(),
+                "source_access": {
+                    "visibility": "private",
+                    "installation_id": "inst-42",
+                },
+            },
+            source=copy.deepcopy(env_a.payload["source"]),
+            trigger=HarnessAgentVersionRuntime.Trigger.AGENT_PAYLOAD,
+            user=user,
+            activate=False,
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=shared_v2.id
+        ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
+        HostedHarnessJob.no_workspace_objects.filter(
+            id__in=[env_a.id, env_b.id]
+        ).update(agent_version=shared_v2)
+        env_a.refresh_from_db()
+        env_b.refresh_from_db()
+        _certify(env_b, storage)
+
+        shared_runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=shared_v2.id
+        )
+        shared_payload_before = copy.deepcopy(shared_runtime.agent_payload)
+        shared_hash_before = shared_runtime.hash
+        shared_report_before = copy.deepcopy(shared_runtime.preflight_report)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            response = _patch_env(
+                auth_client,
+                env_a.id,
+                {
+                    RunPlanEditableField.START_COMMAND.value: "uvicorn app:app --port 9000"
+                },
+            )
+
+        assert response.status_code == 200, response.content
+        shared_runtime.refresh_from_db()
+        assert shared_runtime.agent_payload == shared_payload_before
+        assert shared_runtime.hash == shared_hash_before
+        assert shared_runtime.preflight_report == shared_report_before
+
+        candidate = _latest_created_version(env_a, exclude_id=shared_v2.id)
+        assert _preflight(candidate).status == "passed"
+        settle_validations(env_a)
+
+        env_a.refresh_from_db()
+        env_b.refresh_from_db()
+        assert env_a.agent_version_id == candidate.id
+        assert env_b.agent_version_id == shared_v2.id
+
+        run_a, _ = create_selected_harness_run(
+            env_a,
+            scenario_keys=["book-ride-airport"],
+            idempotency_key="rpb-shared-run-a",
+            trials=1,
+        )
+        run_b, _ = create_selected_harness_run(
+            env_b,
+            scenario_keys=["book-ride-airport"],
+            idempotency_key="rpb-shared-run-b",
+            trials=1,
+        )
+        assert (
+            run_a.payload["agent"]["config"][RunPlanEditableField.START_COMMAND]
+            == "uvicorn app:app --port 9000"
+        )
+        assert run_a.payload["agent"]["config"]["model"] == "gpt-4o"
+        assert (
+            run_b.payload["agent"]["config"][RunPlanEditableField.START_COMMAND]
+            == "python legacy.py"
+        )
+        assert run_b.payload["agent"]["config"]["model"] == "gpt-4o"
+
+    @pytest.mark.parametrize(
+        ("report", "expected_code", "field", "fixed_value"),
+        [
+            (
+                {
+                    "error": RunPlanBlockerCode.RUNTIME_NATIVE_COMMAND_MISSING.value,
+                    "checks": [
+                        {
+                            "id": "start",
+                            "status": "failed",
+                            "code": RunPlanBlockerCode.RUNTIME_NATIVE_COMMAND_MISSING.value,
+                        }
+                    ],
+                },
+                RunPlanBlockerCode.RUNTIME_NATIVE_COMMAND_MISSING,
+                RunPlanEditableField.START_COMMAND,
+                "uvicorn app:app --port 8000",
+            ),
+            (
+                {
+                    "checks": [
+                        {
+                            "id": "continuity",
+                            "label": "Continuity",
+                            "status": "failed",
+                            "detail": "Turn 2 lost turn 1 session",
+                        }
+                    ]
+                },
+                RunPlanBlockerCode.CONTINUITY_SESSION_ID_MISSING,
+                RunPlanEditableField.SESSION_ID,
+                "x_session_id",
+            ),
+        ],
+    )
+    def test_failed_plan_patch_recheck_clears_blocker_and_runner_consumes_fix(
+        self,
+        auth_client,
+        user,
+        workspace,
+        storage,
+        scheduled,
+        django_capture_on_commit_callbacks,
+        report,
+        expected_code,
+        field,
+        fixed_value,
+    ):
+        environment = _with_rich_agent_settings(
+            _ten_certified(user, workspace, storage, f"rpb-recheck-{field.value}")
+        )
+        failed_version_id = environment.agent_version_id
+        _set_preflight(environment, status="failed", report=report)
+
+        blocked_plan = _run_plan(auth_client, environment.id, trials=2).json()
+        assert blocked_plan["conversations"] == 0
+        assert [b["code"] for b in blocked_plan["blockers"]] == [expected_code]
+        assert blocked_plan["blockers"][0]["field"] == field
+
+        with django_capture_on_commit_callbacks(execute=True):
+            patch_resp = _patch_env(
+                auth_client, environment.id, {field.value: fixed_value}
+            )
+
+        assert patch_resp.status_code == 200, patch_resp.content
+        candidate = _latest_created_version(environment, exclude_id=failed_version_id)
+        scheduled.assert_called_once()
+        assert scheduled.call_args.kwargs["args"] == [str(candidate.id)]
+
+        # Before preflight finishes, the failed version stays active so the blocker remains.
+        cache.clear()
+        pending_plan = _run_plan(auth_client, environment.id, trials=2).json()
+        assert pending_plan["conversations"] == 0
+        assert [b["code"] for b in pending_plan["blockers"]] == [expected_code]
+
+        # A failed recheck on a bad candidate keeps the blocker active as well.
+        with django_capture_on_commit_callbacks(execute=True):
+            bad_resp = _patch_env(
+                auth_client, environment.id, {field.value: f"{fixed_value}-broken"}
+            )
+        assert bad_resp.status_code == 200, bad_resp.content
+        bad_candidate = _latest_created_version(environment, exclude_id=candidate.id)
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=bad_candidate.id
+        ).update(
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.FAILED,
+            preflight_report=report,
+        )
+        cache.clear()
+        still_blocked = _run_plan(auth_client, environment.id, trials=2).json()
+        assert still_blocked["conversations"] == 0
+        assert [b["code"] for b in still_blocked["blockers"]] == [expected_code]
+
+        # Once preflight and pairing validation pass, the new version activates for this environment.
+        assert _preflight(candidate).status == "passed"
+        settle_validations(environment)
+        environment.refresh_from_db()
+        assert environment.agent_version_id == candidate.id
+
+        cache.clear()
+        cleared_plan = _run_plan(auth_client, environment.id, trials=2).json()
+        assert cleared_plan["blockers"] == []
+        assert cleared_plan["conversations"] == 20
+
+        run, _ = create_selected_harness_run(
+            environment,
+            scenario_keys=[LOOKUP_KEYS[0]],
+            idempotency_key=f"rpb-recheck-run-{field.value}",
+            trials=1,
+        )
+        assert run.payload["agent"]["config"][field.value] == fixed_value
+        assert run.payload["agent"]["config"]["model"] == "gpt-4o"
+        assert run.payload["agent"]["config"]["port"] == 8000
+        assert run.payload["agent"]["config"]["headers"] == {"X-Env": "staging"}
+
+    def test_sequential_start_command_then_session_id_patch_preserves_both(
+        self,
+        auth_client,
+        user,
+        workspace,
+        storage,
+        scheduled,
+        django_capture_on_commit_callbacks,
+    ):
+        environment = _with_rich_agent_settings(
+            _ten_certified(user, workspace, storage, "rpb-patch-ladder")
+        )
+        original_version_id = environment.agent_version_id
+
+        with django_capture_on_commit_callbacks(execute=True):
+            first = _patch_env(
+                auth_client,
+                environment.id,
+                {RunPlanEditableField.START_COMMAND.value: "python server.py"},
+            )
+            second = _patch_env(
+                auth_client,
+                environment.id,
+                {RunPlanEditableField.SESSION_ID.value: "conversation_id"},
+            )
+
+        assert first.status_code == 200, first.content
+        assert second.status_code == 200, second.content
+        latest = _latest_created_version(environment, exclude_id=original_version_id)
+        latest_runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=latest.id
+        )
+        config = latest_runtime.agent_payload["config"]
+        assert config[RunPlanEditableField.START_COMMAND] == "python server.py"
+        assert config[RunPlanEditableField.SESSION_ID] == "conversation_id"
+        assert config["model"] == "gpt-4o"
+        assert config["port"] == 8000
+
+        assert _preflight(latest).status == "passed"
+        settle_validations(environment)
+        environment.refresh_from_db()
+        assert environment.agent_version_id == latest.id
+
+        run, _ = create_selected_harness_run(
+            environment,
+            scenario_keys=[LOOKUP_KEYS[0]],
+            idempotency_key="rpb-patch-ladder-run",
+            trials=1,
+        )
+        assert (
+            run.payload["agent"]["config"][RunPlanEditableField.START_COMMAND]
+            == "python server.py"
+        )
+        assert (
+            run.payload["agent"]["config"][RunPlanEditableField.SESSION_ID]
+            == "conversation_id"
+        )
+        assert run.payload["agent"]["config"]["model"] == "gpt-4o"
+        assert run.payload["agent"]["config"]["port"] == 8000
+
+    def test_unversioned_patch_updates_only_requested_field(
+        self, auth_client, user, workspace, storage, settings
+    ):
+        environment = _with_rich_agent_settings(
+            _ten_certified(user, workspace, storage, "rpb-patch-unver")
+        )
+        before_payload = copy.deepcopy(environment.payload)
+        settings.HARNESS_VERSIONING_ENABLED = False
 
         response = _patch_env(
             auth_client,
             environment.id,
-            {RunPlanEditableField.START_COMMAND.value: "uvicorn app:app --port 8000"},
+            {RunPlanEditableField.START_COMMAND.value: "python unversioned.py"},
         )
 
         assert response.status_code == 200, response.content
         body = response.json()
-        assert body["overview"]["name"] == "Support Agent Env"
         assert (
             body["settings"]["agent"]["config"][RunPlanEditableField.START_COMMAND]
-            == "uvicorn app:app --port 8000"
+            == "python unversioned.py"
         )
         assert (
             body["settings"]["agent"]["config"][RunPlanEditableField.SESSION_ID]
             == "legacy_session"
         )
         assert body["settings"]["agent"]["config"]["model"] == "gpt-4o"
-        assert body["settings"]["agent"]["config"]["port"] == 8000
-        assert body["settings"]["agent"]["config"]["target_speaks_first"] is True
-        assert body["settings"]["agent"]["config"]["headers"] == {"X-Env": "staging"}
-
         environment.refresh_from_db()
-        expected_payload = copy.deepcopy(before_payload)
-        expected_payload["agent"]["config"][RunPlanEditableField.START_COMMAND] = (
-            "uvicorn app:app --port 8000"
+        expected = copy.deepcopy(before_payload)
+        expected["agent"]["config"][RunPlanEditableField.START_COMMAND] = (
+            "python unversioned.py"
         )
-        assert environment.name == "Support Agent Env"
-        assert environment.payload == expected_payload
-
-        runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
-            agent_version_id=environment.agent_version_id
-        )
-        expected_runtime = copy.deepcopy(before_runtime)
-        expected_runtime["config"][RunPlanEditableField.START_COMMAND] = (
-            "uvicorn app:app --port 8000"
-        )
-        assert runtime.agent_payload == expected_runtime
-
-    def test_patch_session_id_updates_only_session_id(
-        self, auth_client, user, workspace, storage
-    ):
-        environment = _with_rich_agent_settings(
-            _ten_certified(user, workspace, storage, "rpb-patch-session")
-        )
-        before_payload = copy.deepcopy(environment.payload)
-        before_runtime = copy.deepcopy(
-            HarnessAgentVersionRuntime.no_workspace_objects.get(
-                agent_version_id=environment.agent_version_id
-            ).agent_payload
-        )
-
-        response = _patch_env(
-            auth_client,
-            environment.id,
-            {RunPlanEditableField.SESSION_ID.value: "thread_id"},
-        )
-
-        assert response.status_code == 200, response.content
-        body = response.json()
-        assert (
-            body["settings"]["agent"]["config"][RunPlanEditableField.SESSION_ID]
-            == "thread_id"
-        )
-        assert (
-            body["settings"]["agent"]["config"][RunPlanEditableField.START_COMMAND]
-            == "python legacy.py"
-        )
-
-        environment.refresh_from_db()
-        expected_payload = copy.deepcopy(before_payload)
-        expected_payload["agent"]["config"][RunPlanEditableField.SESSION_ID] = (
-            "thread_id"
-        )
-        assert environment.payload == expected_payload
-
-        runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
-            agent_version_id=environment.agent_version_id
-        )
-        expected_runtime = copy.deepcopy(before_runtime)
-        expected_runtime["config"][RunPlanEditableField.SESSION_ID] = "thread_id"
-        assert runtime.agent_payload == expected_runtime
-
-    def test_sequential_start_command_then_session_id_patch_preserves_both(
-        self, auth_client, user, workspace, storage
-    ):
-        environment = _with_rich_agent_settings(
-            _ten_certified(user, workspace, storage, "rpb-patch-ladder")
-        )
-
-        first = _patch_env(
-            auth_client,
-            environment.id,
-            {RunPlanEditableField.START_COMMAND.value: "python server.py"},
-        )
-        second = _patch_env(
-            auth_client,
-            environment.id,
-            {RunPlanEditableField.SESSION_ID.value: "conversation_id"},
-        )
-
-        assert first.status_code == 200, first.content
-        assert second.status_code == 200, second.content
-        config = second.json()["settings"]["agent"]["config"]
-        assert config[RunPlanEditableField.START_COMMAND] == "python server.py"
-        assert config[RunPlanEditableField.SESSION_ID] == "conversation_id"
-        assert config["model"] == "gpt-4o"
-        assert config["port"] == 8000
+        assert environment.payload == expected
 
     def test_rename_patch_keeps_agent_config_untouched(
         self, auth_client, user, workspace, storage

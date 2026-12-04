@@ -2796,6 +2796,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             name=data.get("name"),
             start_command=data.get(RunPlanEditableField.START_COMMAND.value),
             session_id=data.get(RunPlanEditableField.SESSION_ID.value),
+            user=request.user,
         )
         return Response(environment_detail(updated))
 
