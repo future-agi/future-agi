@@ -2,7 +2,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from conftest import _xdist_base_nodeid
+from conftest import (
+    UnsafeClickHouseTestTarget,
+    _reset_xdist_worker_ch_database,
+    _xdist_base_nodeid,
+)
 from tfc.settings.xdist_isolation import (
     BASE_CH_DATABASE_VARIABLE,
     isolate_xdist_worker,
@@ -91,3 +95,15 @@ class _Item:
 )
 def test_the_loadgroup_suffix_is_removed_from_node_ids(item, base):
     assert _xdist_base_nodeid(item) == base
+
+
+def test_a_worker_never_resets_a_database_on_another_port(monkeypatch):
+    monkeypatch.delenv("FI_SKIP_CH25_SCHEMA_APPLY", raising=False)
+    monkeypatch.setenv("CH_DATABASE", "test_tfc_gw0")
+    monkeypatch.setenv("CH25_DATABASE", "test_tfc_gw0")
+    monkeypatch.setenv("CH25_HOST", "localhost")
+    monkeypatch.setenv("FI_CH_TEST_SIDECAR_HTTP_PORT", "18123")
+    monkeypatch.setenv("CH25_HTTP_PORT", "18233")
+
+    with pytest.raises(UnsafeClickHouseTestTarget, match="port 18233"):
+        _reset_xdist_worker_ch_database(recreate=False)

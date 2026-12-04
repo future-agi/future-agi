@@ -297,6 +297,12 @@ def _reset_xdist_worker_ch_database(*, recreate: bool) -> None:
             ) from exc
         print(f"⚠️  xdist worker ClickHouse reset skipped: {exc}", file=sys.stderr)
         return
+    # The schema apply and the app use _ch25_http_port(); never reset another server.
+    if target.port != _ch25_http_port():
+        raise UnsafeClickHouseTestTarget(
+            f"Refusing to reset {database!r} on port {target.port}: the schema "
+            f"apply and the app use port {_ch25_http_port()}"
+        )
     try:
         import clickhouse_connect
 
@@ -321,6 +327,10 @@ def _reset_xdist_worker_ch_database(*, recreate: bool) -> None:
         if recreate and _strict_ch25_apply():
             raise RuntimeError(f"xdist worker ClickHouse reset failed: {exc}") from exc
         print(f"⚠️  xdist worker ClickHouse reset skipped: {exc}", file=sys.stderr)
+
+
+def _ch25_http_port() -> int:
+    return int(os.getenv("CH25_HTTP_PORT") or os.getenv("CH_HTTP_PORT") or 18123)
 
 
 def _strict_ch25_apply() -> bool:
@@ -675,9 +685,7 @@ def _apply_ch25_schema_for_tests():
     if not ch_host:
         return
 
-    ch_http_port = int(
-        _os.getenv("CH25_HTTP_PORT") or _os.getenv("CH_HTTP_PORT") or 18123
-    )
+    ch_http_port = _ch25_http_port()
     ch_user = _os.getenv("CH25_USER") or _os.getenv("CH_USERNAME") or "default"
     ch_db = _os.getenv("CH25_DATABASE") or _os.getenv("CH_DATABASE") or "test_tfc"
     ch_password = _os.getenv("CH25_PASSWORD") or _os.getenv("CH_PASSWORD") or ""
