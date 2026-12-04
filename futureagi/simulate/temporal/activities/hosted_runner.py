@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
+import hashlib
 import json
 import os
 import shutil
@@ -517,6 +518,8 @@ def _is_child_env_allowed(key: str) -> bool:
 # defaults are the runner's own Google settings, an operator choice made in
 # that file, not here) and deploy/env-reference.toml documents them; a runner
 # whose simulator uses Vertex or Google speech without them fails its calls.
+# While those defaults leave the child with the runner's own credential,
+# _warn_if_simulator_google_shared logs that once per process.
 _SIMULATOR_GOOGLE_ENV_OVERLAY = (
     (
         "HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS",
@@ -526,6 +529,62 @@ _SIMULATOR_GOOGLE_ENV_OVERLAY = (
     ("HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION", "GOOGLE_CLOUD_LOCATION"),
     ("HOSTED_SIMULATOR_GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_VERTEXAI"),
 )
+
+# Set once the shared-credential warning has been logged, so a process logs it
+# at most once however many children it starts.
+_simulator_google_shared_warned = False
+
+
+def _credential_file_digest(path: str) -> str | None:
+    """sha256 of a credential file's bytes, or None when it cannot be read or
+    is empty. An empty file (the Compose /dev/null mount when no Google
+    credential is configured) is no credential, so it never counts as shared.
+    The OSError is dropped unlogged: its text carries the path."""
+    try:
+        with open(path, "rb") as handle:
+            content = handle.read()
+    except OSError:
+        return None
+    if not content:
+        return None
+    return hashlib.sha256(content).hexdigest()
+
+
+def _warn_if_simulator_google_shared(worker_env: dict[str, str]) -> None:
+    """Log once per process when the child would get the runner's own Google
+    credential: both credential names are set and their files hold the same
+    bytes. GOOGLE_CLOUD_PROJECT joins the shared list when the two project
+    values are also equal and non-empty. The log carries setting NAMES only,
+    never a path, file content, digest or project id. The runner's own
+    GOOGLE_* values are read here for this comparison only, never copied."""
+    global _simulator_google_shared_warned
+    if _simulator_google_shared_warned:
+        return
+    simulator_path = worker_env.get("HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS")
+    runner_path = worker_env.get("GOOGLE_APPLICATION_CREDENTIALS")
+    if not simulator_path or not runner_path:
+        return
+    simulator_digest = _credential_file_digest(simulator_path)
+    if simulator_digest is None:
+        return
+    if simulator_digest != _credential_file_digest(runner_path):
+        return
+    shared = ["GOOGLE_APPLICATION_CREDENTIALS"]
+    simulator_project = worker_env.get("HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT")
+    runner_project = worker_env.get("GOOGLE_CLOUD_PROJECT")
+    if simulator_project and simulator_project == runner_project:
+        shared.append("GOOGLE_CLOUD_PROJECT")
+    _simulator_google_shared_warned = True
+    logger.warning(
+        "hosted_simulator_google_credentials_shared",
+        shared_settings=shared,
+        detail=(
+            "The simulated caller uses the runner's own Google credential. "
+            "Separation needs HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS "
+            "(and HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT) set to a credential "
+            "distinct from the runner's."
+        ),
+    )
 
 
 # Backend-only names. The child never inherits these (none is on the allowlist
@@ -641,7 +700,10 @@ def _child_environment(job: dict[str, Any]) -> dict[str, str]:
     overlaid the same way, each only from its non-empty HOSTED_SIMULATOR_*
     worker name in _SIMULATOR_GOOGLE_ENV_OVERLAY, with a relative credentials
     path made absolute. The worker's own GOOGLE_* values are never used in
-    their place, and the HOSTED_SIMULATOR_* names are not passed on.
+    their place, and the HOSTED_SIMULATOR_* names are not passed on. The
+    worker's GOOGLE_APPLICATION_CREDENTIALS and GOOGLE_CLOUD_PROJECT are read
+    only by _warn_if_simulator_google_shared, which logs once per process,
+    by setting name only, when the child's credential is the worker's own.
 
     The allowlist covers what agent-learning-kit itself reads. A callable chat
     target is the operator's own module, imported inside the child; its
@@ -685,6 +747,9 @@ def _child_environment(job: dict[str, Any]) -> dict[str, str]:
 
     # Simulator-speech credential: set only from the dedicated worker names,
     # never from the worker's own GOOGLE_* values (dropped by the filter).
+    # Those are read here only to warn (once) when both name the same
+    # credential, Compose's default fallback; they are never copied.
+    _warn_if_simulator_google_shared(worker_env)
     for source_name, child_name in _SIMULATOR_GOOGLE_ENV_OVERLAY:
         value = worker_env.get(source_name)
         if not value:

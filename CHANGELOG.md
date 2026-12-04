@@ -26,10 +26,12 @@ The simulation runner now starts the SDK process for a hosted run with a short l
 
 If the simulated caller uses Vertex AI (`SIMULATOR_LLM_PROVIDER=vertex`, the Distributed default), Gemini voices (the default voice for personas that are not in English) without a `GEMINI_API_KEY`, or Google speech, set them on the runner before you update:
 
-- **Distributed (Docker Compose):** `docker-compose.distributed.yml` sets them on `worker-simulation-runner`, falling back to `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT` and `global`, so an install that already sets those keeps working. Set the `HOSTED_SIMULATOR_GOOGLE_*` keys in `.env` to give the simulator its own service account. A compose override for the runner needs the same change.
+- **Distributed (Docker Compose):** `docker-compose.distributed.yml` sets them on `worker-simulation-runner`; a compose override for the runner needs the same change. By default it falls back to the runner's own Google settings (`GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT` and `global`), so an install that already sets those keeps working, but the simulated caller then uses the runner's own credential. To separate the two, set the `HOSTED_SIMULATOR_GOOGLE_*` keys in `.env` to a different credential. Until you do, the runner logs a `hosted_simulator_google_credentials_shared` warning once per process, at its first hosted run after it starts, naming the shared settings (never their values).
 - **Helm:** add them to the `extraEnv` of the `simulation_runner` entry in `worker.queues`, with the credential file mounted through `worker.extraVolumes` and `worker.extraVolumeMounts`.
 
 Without them, calls fail with `google_credentials_missing` or `google_cloud_speech_credentials_missing`, or switch to the Gemini API when a `GEMINI_API_KEY` or `GOOGLE_API_KEY` is set. `HARNESS_CALLER_BARGE_IN_RATE` still reaches the SDK process.
+
+**Deprecation:** the Compose fallback to the runner's own Google settings is planned to be removed in a later release. After that, the `HOSTED_SIMULATOR_GOOGLE_*` keys will be required for Vertex AI and Google voice.
 
 ## [1.59.1](https://github.com/future-agi/future-agi/compare/v1.59.0...v1.59.1) (2026-11-19)
 

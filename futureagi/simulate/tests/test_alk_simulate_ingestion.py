@@ -6602,6 +6602,44 @@ def _clear_simulator_google_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
+# Synthetic stand-in for a service-account file; never a real credential.
+_SYNTHETIC_GOOGLE_CREDENTIAL = b'{"type": "synthetic-test-credential"}'
+_SYNTHETIC_GOOGLE_PROJECT = "synthetic-proj-7d3"
+
+
+@pytest.fixture
+def _reset_simulator_google_warning(monkeypatch):
+    """Clear the once-per-process shared-credential warning flag for one test;
+    monkeypatch restores the previous value afterwards."""
+    from simulate.temporal.activities import hosted_runner as hr
+
+    monkeypatch.setattr(hr, "_simulator_google_shared_warned", False)
+
+
+def _set_google_credential_files(
+    monkeypatch, tmp_path, runner_content, simulator_content
+):
+    """Point the runner's and the simulator's credential names at two tmp
+    files holding the given synthetic bytes; return both paths."""
+    runner_file = tmp_path / "runner-sa.json"
+    simulator_file = tmp_path / "simulator-sa.json"
+    runner_file.write_bytes(runner_content)
+    simulator_file.write_bytes(simulator_content)
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(runner_file))
+    monkeypatch.setenv(
+        "HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS", str(simulator_file)
+    )
+    return runner_file, simulator_file
+
+
+def _shared_google_warnings(logs):
+    return [
+        entry
+        for entry in logs
+        if entry["event"] == "hosted_simulator_google_credentials_shared"
+    ]
+
+
 class _RecordingEnviron(dict):
     """A stand-in for os.environ that records every name looked up."""
 
@@ -7599,6 +7637,113 @@ class TestHostedChatTargetKey:
             "synthetic-db-value",
         ):
             assert value not in seen_env.values()
+
+    @pytest.mark.usefixtures("_reset_simulator_google_warning")
+    def test_shared_google_credential_warns_once_by_name_only(
+        self, monkeypatch, tmp_path
+    ):
+        import hashlib
+
+        from structlog.testing import capture_logs
+
+        from simulate.temporal.activities.hosted_runner import _child_environment
+
+        _clear_simulator_google_env(monkeypatch)
+        runner_file, simulator_file = _set_google_credential_files(
+            monkeypatch,
+            tmp_path,
+            _SYNTHETIC_GOOGLE_CREDENTIAL,
+            _SYNTHETIC_GOOGLE_CREDENTIAL,
+        )
+        monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", _SYNTHETIC_GOOGLE_PROJECT)
+        monkeypatch.setenv(
+            "HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT", _SYNTHETIC_GOOGLE_PROJECT
+        )
+
+        with capture_logs() as logs:
+            _child_environment(_chat_job({}))
+            _child_environment(_chat_job({}))
+
+        entries = _shared_google_warnings(logs)
+        assert len(entries) == 1
+        entry = entries[0]
+        assert set(entry) == {"event", "log_level", "shared_settings", "detail"}
+        assert entry["log_level"] == "warning"
+        assert entry["shared_settings"] == [
+            "GOOGLE_APPLICATION_CREDENTIALS",
+            "GOOGLE_CLOUD_PROJECT",
+        ]
+        assert "HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS" in entry["detail"]
+        rendered = repr(logs)
+        for value in (
+            str(tmp_path),
+            str(runner_file),
+            str(simulator_file),
+            runner_file.name,
+            simulator_file.name,
+            _SYNTHETIC_GOOGLE_CREDENTIAL.decode(),
+            "synthetic-test-credential",
+            hashlib.sha256(_SYNTHETIC_GOOGLE_CREDENTIAL).hexdigest(),
+            _SYNTHETIC_GOOGLE_PROJECT,
+        ):
+            assert value not in rendered
+
+    @pytest.mark.usefixtures("_reset_simulator_google_warning")
+    def test_distinct_google_credential_does_not_warn(self, monkeypatch, tmp_path):
+        from structlog.testing import capture_logs
+
+        from simulate.temporal.activities.hosted_runner import _child_environment
+
+        _clear_simulator_google_env(monkeypatch)
+        _set_google_credential_files(
+            monkeypatch,
+            tmp_path,
+            _SYNTHETIC_GOOGLE_CREDENTIAL,
+            b'{"type": "synthetic-simulator-credential"}',
+        )
+        # Equal projects alone are not sharing: the credential files differ.
+        monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", _SYNTHETIC_GOOGLE_PROJECT)
+        monkeypatch.setenv(
+            "HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT", _SYNTHETIC_GOOGLE_PROJECT
+        )
+
+        with capture_logs() as logs:
+            _child_environment(_chat_job({}))
+
+        assert _shared_google_warnings(logs) == []
+
+    @pytest.mark.usefixtures("_reset_simulator_google_warning")
+    def test_unset_simulator_google_names_do_not_warn(self, monkeypatch, tmp_path):
+        from structlog.testing import capture_logs
+
+        from simulate.temporal.activities.hosted_runner import _child_environment
+
+        _clear_simulator_google_env(monkeypatch)
+        runner_file = tmp_path / "runner-sa.json"
+        runner_file.write_bytes(_SYNTHETIC_GOOGLE_CREDENTIAL)
+        monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(runner_file))
+        monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", _SYNTHETIC_GOOGLE_PROJECT)
+
+        with capture_logs() as logs:
+            _child_environment(_chat_job({}))
+
+        assert _shared_google_warnings(logs) == []
+
+    @pytest.mark.usefixtures("_reset_simulator_google_warning")
+    def test_empty_google_credential_files_do_not_warn(self, monkeypatch, tmp_path):
+        # Compose mounts /dev/null for both when no Google credential is set:
+        # two empty files are no credential, so nothing is shared.
+        from structlog.testing import capture_logs
+
+        from simulate.temporal.activities.hosted_runner import _child_environment
+
+        _clear_simulator_google_env(monkeypatch)
+        _set_google_credential_files(monkeypatch, tmp_path, b"", b"")
+
+        with capture_logs() as logs:
+            _child_environment(_chat_job({}))
+
+        assert _shared_google_warnings(logs) == []
 
     def test_caller_barge_in_rate_of_zero_reaches_the_child(
         self, monkeypatch, tmp_path
