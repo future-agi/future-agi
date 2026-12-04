@@ -398,7 +398,7 @@ def test_livekit_bridge_label_survives_create_edit_and_new_version(auth_client):
     # and made production.
     changed = auth_client.post(
         f"/simulate/agent-definitions/{agent.pk}/versions/change/",
-        {"kind": "manual", "prompt": "Greet callers."},
+        {"kind": "manual", "prompt": "Greet callers by name."},
         format="json",
     )
     assert changed.status_code == 202, changed.content
