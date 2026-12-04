@@ -16,9 +16,9 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 // echo.
 //
 // Deliberate failures, one run per perturbation, each perturbing the input side only (except item 6,
-// which mutates the stored Postgres row via SQL after the API detail read so Check 5 fails without
-// failing Checks 1-4 first, never changing a value the assertion also reads); each must fail on its
-// target check and no earlier one:
+// which edits the stored Postgres row through SQL after the API detail read, so only Check 5 can fail;
+// no item edits verdict or the created template id, which both the input and the assertions use); each
+// must fail on its target check and no earlier one:
 // 1. (Check 1) check with the mapping { <inputKey>: 'transcript' } (the call has no transcript):
 //    ready is 0, not 1.
 // 2. (Check 2) launch with accepted.answers = checked.body.answers + 1: refused with
