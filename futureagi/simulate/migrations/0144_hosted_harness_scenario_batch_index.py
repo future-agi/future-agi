@@ -8,7 +8,7 @@ class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ("simulate", "0142_harness_named_suites_batches_quality_review"),
+        ("simulate", "0143_harness_named_suites_batches_quality_review"),
     ]
 
     operations = [
