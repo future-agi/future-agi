@@ -510,6 +510,7 @@ def _ensure_workflows_registered() -> None:
             AgentVersionWorkflow,
         )
         from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
+            DeferredHostedHarnessCancelWorkflow,
             HostedHarnessGatewayWorkflow,
         )
         from simulate.temporal.workflows.simulation_runner_workflow import (
@@ -521,6 +522,7 @@ def _ensure_workflows_registered() -> None:
             workflows=[
                 SimulationRunnerWorkflow,
                 HostedHarnessGatewayWorkflow,
+                DeferredHostedHarnessCancelWorkflow,
                 AgentFixWorkflow,
                 AgentFixVerifyWorkflow,
                 AgentFixIssueWorkflow,
@@ -838,6 +840,7 @@ def _ensure_activities_registered() -> None:
         )
         from simulate.temporal.activities.hosted_harness_gateway import (
             cancel_hosted_harness_attempt,
+            deferred_cancel_hosted_harness_attempt,
             launch_hosted_harness_job,
             poll_hosted_harness_attempt,
             record_hosted_harness_launch_failure,
@@ -859,6 +862,7 @@ def _ensure_activities_registered() -> None:
                 record_hosted_harness_launch_failure,
                 poll_hosted_harness_attempt,
                 cancel_hosted_harness_attempt,
+                deferred_cancel_hosted_harness_attempt,
                 advance_agent_fix_variations,
                 advance_agent_fix_issue,
                 advance_agent_fix_verify,
@@ -873,7 +877,7 @@ def _ensure_activities_registered() -> None:
                 fail_agent_version,
             ],
         )
-        log.info("registered_hosted_runner_activities", count=19)
+        log.info("registered_hosted_runner_activities", count=20)
     except ImportError as e:
         log.warning("could_not_load_hosted_runner_activities", error=str(e))
 
