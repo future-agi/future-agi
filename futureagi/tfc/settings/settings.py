@@ -885,6 +885,15 @@ CODE_EXECUTOR_LOCAL_FALLBACK = os.getenv(
     "CODE_EXECUTOR_LOCAL_FALLBACK", "false"
 ).lower() in ("true", "1", "yes")
 
+# Whether code evals may use the network (the code executor runs them with or
+# without it). On by default, as before. The two lists, comma-separated
+# organization ids, override it for those organizations either way. Kept as
+# text: the sandbox reads it strictly (true/false/1/0/yes/no/on/off; empty is
+# the default), and any other value turns network off with a warning.
+CODE_EVAL_NETWORK = os.getenv("CODE_EVAL_NETWORK", "true")
+CODE_EVAL_NETWORK_ENABLED_ORGS = os.getenv("CODE_EVAL_NETWORK_ENABLED_ORGS", "")
+CODE_EVAL_NETWORK_DISABLED_ORGS = os.getenv("CODE_EVAL_NETWORK_DISABLED_ORGS", "")
+
 # How Jev evaluators reach TypeSafe, always on the org's own key. "gateway"
 # (default) sends them to the AgentCC gateway's /v1/systemone on
 # AGENTCC_INTERNAL_API_KEY, carrying the org's key for that call. "direct"

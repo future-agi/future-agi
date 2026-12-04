@@ -16,7 +16,10 @@ from agentic_eval.core_evals.fi_utils.exceptions import (
     CodeEvalSetupError,
     NoOpenAiApiKeyException,
 )
-from agentic_eval.core_evals.fi_utils.fi_code_execution import CodeExecution
+from agentic_eval.core_evals.fi_utils.fi_code_execution import (
+    CODE_EVAL_ORG_KEY,
+    CodeExecution,
+)
 from agentic_eval.core_evals.fi_utils.json import extract_json_path, validate_json
 from agentic_eval.core_evals.fi_utils.logging import logger
 from agentic_eval.core_evals.fi_utils.sandbox import SETUP_ERROR_MESSAGES
@@ -1657,7 +1660,10 @@ def custom_code_eval(code, language=None, **kwargs):
     Returns:
         dict: {"result": float, "reason": str}
     """
-    code_execution = CodeExecution(code=code, language=language)
+    organization_id = kwargs.pop(CODE_EVAL_ORG_KEY, None)
+    code_execution = CodeExecution(
+        code=code, language=language, organization_id=organization_id
+    )
     result = code_execution.execute(kwargs)
 
     status = result.get("status")

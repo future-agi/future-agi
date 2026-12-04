@@ -1259,7 +1259,9 @@ def test_execute_clamps_the_requested_timeout(executor, monkeypatch, timeout, ex
     monkeypatch.setattr(
         executor,
         "_execute_python_fallback",
-        lambda code, data, t: seen.append(t) or {"status": "success", "data": {}},
+        lambda code, data, t, network: (
+            seen.append(t) or {"status": "success", "data": {}}
+        ),
     )
 
     class Request:

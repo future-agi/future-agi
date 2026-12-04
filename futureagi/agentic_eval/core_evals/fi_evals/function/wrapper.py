@@ -1,5 +1,6 @@
 from agentic_eval.core_evals.fi_evals import FunctionEvaluator
 from agentic_eval.core_evals.fi_evals.eval_type import FunctionEvalTypeId
+from agentic_eval.core_evals.fi_utils.fi_code_execution import CODE_EVAL_ORG_KEY
 
 
 class ContainsAny(FunctionEvaluator):
@@ -546,20 +547,35 @@ class OneLine(FunctionEvaluator):
 
 
 class CustomCodeEval(FunctionEvaluator):
-    def __init__(self, code: str, display_name: str | None = None):
+    def __init__(
+        self,
+        code: str,
+        display_name: str | None = None,
+        organization_id: str | None = None,
+    ):
         """
         Initialize the Custom code evaluator.
 
         Args:
             code (str): The custom code to be executed.
+            organization_id: the organization the run belongs to; decides
+                whether the code may use the network (CODE_EVAL_NETWORK).
         """
+        function_arguments = {"code": code}
+        if organization_id:
+            function_arguments[CODE_EVAL_ORG_KEY] = str(organization_id)
         super().__init__(
             function_name=FunctionEvalTypeId.CUSTOM_CODE_EVAL.value,
-            function_arguments={
-                "code": code,
-            },
+            function_arguments=function_arguments,
             display_name=display_name,
         )
+
+    def to_config(self) -> dict | None:
+        # Logged with eval results: the run's organization is not part of it.
+        config = super().to_config()
+        if config is None:
+            return None
+        return {k: v for k, v in config.items() if k != CODE_EVAL_ORG_KEY}
 
 
 class JsonSchema(FunctionEvaluator):

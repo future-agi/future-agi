@@ -448,6 +448,8 @@ services:
   code-executor:
     image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-latest}
     profiles: ["sandbox"]
+    environment:
+      CODE_EXECUTOR_NETWORK: ${CODE_EXECUTOR_NETWORK:-true}
     privileged: true
     networks:
       default:

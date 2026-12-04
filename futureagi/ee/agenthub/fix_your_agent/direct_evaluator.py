@@ -506,6 +506,12 @@ class DirectEvaluator:
 
         try:
             config = template_config.copy()
+            if eval_type_id == "CustomCodeEval":
+                # Only this evaluator's organization counts, never the template's.
+                config.pop("organization_id", None)
+                config.pop("_fi_code_eval_organization_id", None)
+                if self.organization is not None:
+                    config["organization_id"] = str(self.organization.id)
             eval_instance = eval_class(**config)
             result = eval_instance.run(**mapping)
 

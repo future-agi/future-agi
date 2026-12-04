@@ -2067,6 +2067,274 @@ def evaluate(input, output, expected, context, **kwargs):
         assert preview["output"] == "Passed"
         assert preview["reason"] == "count=3, min=2"
 
+    @pytest.mark.django_db(transaction=True)
+    def test_preview_of_a_system_code_eval_follows_the_orgs_network_setting(
+        self,
+        auth_client,
+        dataset,
+        row,
+        input_column,
+        input_cell,
+        organization,
+        settings,
+        monkeypatch,
+    ):
+        """A system-owned code eval has no organization of its own, so the
+        preview must hand the dataset's organization to the run."""
+        import json
+
+        from agentic_eval.core_evals.fi_utils import sandbox
+        from model_hub.models.choices import OwnerChoices
+
+        settings.CODE_EVAL_NETWORK = True
+        settings.CODE_EVAL_NETWORK_ENABLED_ORGS = ""
+        settings.CODE_EVAL_NETWORK_DISABLED_ORGS = str(organization.id)
+        asked = []
+
+        class _Answer:
+            def __init__(self, network):
+                self.network = network
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, limit):
+                return json.dumps(
+                    {"status": "success", "data": True, "network": self.network}
+                ).encode()
+
+        def urlopen(request, timeout):
+            body = json.loads(request.data)
+            asked.append(body["network"])
+            return _Answer(body["network"])
+
+        monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "http://executor.test")
+        monkeypatch.setattr(sandbox.urllib.request, "urlopen", urlopen)
+        template = EvalTemplate.no_workspace_objects.create(
+            name="system_code_preview_network",
+            organization=None,
+            workspace=None,
+            owner=OwnerChoices.SYSTEM.value,
+            eval_type="code",
+            config={
+                "code": "def evaluate(text, **kwargs):\n    return True\n",
+                "output": "Pass/Fail",
+                "eval_type_id": "CustomCodeEval",
+                "required_keys": ["text"],
+            },
+        )
+        payload = {
+            "template_id": str(template.id),
+            "config": {"mapping": {"text": str(input_column.id)}},
+        }
+        fake_api_call = SimpleNamespace(config="{}", save=lambda: None)
+
+        with (
+            patch(
+                "model_hub.views.utils.evals.EvaluationRunner._handle_api_call",
+                return_value=fake_api_call,
+            ),
+            patch(
+                "model_hub.views.utils.evals.APICallStatusChoices",
+                SimpleNamespace(
+                    SUCCESS=SimpleNamespace(value="success"),
+                    ERROR=SimpleNamespace(value="error"),
+                ),
+            ),
+        ):
+            response = auth_client.post(
+                f"/model-hub/develops/{dataset.id}/preview_run_eval/",
+                payload,
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert asked == [False]
+
+    @pytest.mark.django_db(transaction=True)
+    def test_preview_in_a_workspace_uses_that_workspaces_examples(
+        self, organization, user, workspace, monkeypatch
+    ):
+        """An org-owned LLM judge previewed in a non-default workspace gets
+        that workspace's ground truth and dataset few-shot examples."""
+        from conftest import WorkspaceAwareAPIClient
+        from model_hub.models.evals_metric import EvalGroundTruth
+        from model_hub.services.ground_truth_service import GroundTruthService
+
+        other_workspace = Workspace.objects.create(
+            name="Preview Examples Workspace",
+            organization=organization,
+            created_by=user,
+        )
+        assert not other_workspace.is_default
+
+        def _dataset_with_cells(name, columns, values):
+            ds = Dataset.no_workspace_objects.create(
+                name=name,
+                organization=organization,
+                workspace=other_workspace,
+                source=DatasetSourceChoices.BUILD.value,
+            )
+            created = [
+                Column.no_workspace_objects.create(
+                    name=column_name,
+                    dataset=ds,
+                    data_type=DataTypeChoices.TEXT.value,
+                    source=SourceChoices.OTHERS.value,
+                )
+                for column_name in columns
+            ]
+            ds.column_order = [str(column.id) for column in created]
+            ds.save()
+            preview_row = Row.no_workspace_objects.create(dataset=ds, order=0)
+            for column, value in zip(created, values, strict=True):
+                Cell.no_workspace_objects.create(
+                    dataset=ds, column=column, row=preview_row, value=value
+                )
+            Dataset.no_workspace_objects.filter(id=ds.id).update(
+                workspace=other_workspace
+            )
+            ds.refresh_from_db()
+            return ds, created
+
+        preview_dataset, (question_column,) = _dataset_with_cells(
+            "Preview Examples Dataset", ["question"], ["what is two plus two"]
+        )
+        examples_dataset, _ = _dataset_with_cells(
+            "Preview Few Shot Source",
+            ["input", "output"],
+            ["what is one plus one", "two"],
+        )
+        template = EvalTemplate.no_workspace_objects.create(
+            name="workspace-preview-judge",
+            organization=organization,
+            workspace=other_workspace,
+            owner=OwnerChoices.USER.value,
+            eval_type="llm",
+            config={
+                "eval_type_id": "CustomPromptEvaluator",
+                "rule_prompt": "Is {{input}} answered?",
+                "output": "Pass/Fail",
+                "required_keys": ["input"],
+                "few_shot_examples": [
+                    {"id": str(examples_dataset.id), "name": examples_dataset.name}
+                ],
+            },
+        )
+        EvalTemplate.no_workspace_objects.filter(id=template.id).update(
+            workspace=other_workspace
+        )
+        template.refresh_from_db()
+        ground_truth = EvalGroundTruth.no_workspace_objects.create(
+            eval_template=template,
+            name="workspace-preview-gt",
+            file_name="gt.csv",
+            columns=["input", "expected"],
+            data=[{"input": "what is three plus three", "expected": "six"}],
+            row_count=1,
+            embedding_status=EvalGroundTruth.EmbeddingStatus.COMPLETED,
+            organization=organization,
+            workspace=other_workspace,
+            is_active=True,
+            enabled=True,
+            variable_mapping={"input": "input"},
+            role_mapping={"output": "expected"},
+        )
+        EvalGroundTruth.no_workspace_objects.filter(id=ground_truth.id).update(
+            workspace=other_workspace
+        )
+
+        class FakeEvaluator:
+            seen: list[dict] = []
+
+            def __init__(self, **kwargs):
+                type(self).seen.append(dict(kwargs))
+
+            def run(self, **_kwargs):
+                return SimpleNamespace(
+                    eval_results=[
+                        {
+                            "data": {"input": "what is two plus two"},
+                            "failure": False,
+                            "reason": "answered",
+                            "runtime": 0.01,
+                            "model": "turing_large",
+                            "metrics": None,
+                            "metadata": None,
+                        }
+                    ]
+                )
+
+        # The view looks the evaluator class up in its own module globals.
+        monkeypatch.setattr(
+            "model_hub.views.develop_dataset.CustomPromptEvaluator", FakeEvaluator
+        )
+        # Feedback-based examples come from the vector store, not this setup.
+        monkeypatch.setattr(
+            "model_hub.views.eval_runner.EvaluationRunner.get_few_shot_examples",
+            lambda self, *args, **kwargs: [],
+        )
+        retrieved_for = []
+
+        def retrieve_few_shot(*, gt, inputs, max_results=3):
+            retrieved_for.append(gt.id)
+            return (
+                [{"input": "what is three plus three", "expected": "six"}],
+                {"input": "text"},
+            )
+
+        monkeypatch.setattr(
+            GroundTruthService, "retrieve_few_shot", staticmethod(retrieve_few_shot)
+        )
+        fake_api_call = SimpleNamespace(config="{}", save=lambda: None)
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=user)
+        client.set_workspace(other_workspace)
+        try:
+            with (
+                patch(
+                    "model_hub.views.utils.evals.EvaluationRunner._handle_api_call",
+                    return_value=fake_api_call,
+                ),
+                patch(
+                    "model_hub.views.utils.evals.APICallStatusChoices",
+                    SimpleNamespace(
+                        SUCCESS=SimpleNamespace(value="success"),
+                        ERROR=SimpleNamespace(value="error"),
+                    ),
+                ),
+            ):
+                response = client.post(
+                    f"/model-hub/develops/{preview_dataset.id}/preview_run_eval/",
+                    {
+                        "template_id": str(template.id),
+                        "config": {"mapping": {"input": str(question_column.id)}},
+                    },
+                    format="json",
+                )
+        finally:
+            client.stop_workspace_injection()
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        preview = response.data["result"]["responses"][0]
+        assert preview.get("output") == "Passed", preview
+        assert len(FakeEvaluator.seen) == 1
+        assert FakeEvaluator.seen[0]["few_shot_examples"] == [
+            {"input": "what is one plus one", "output": "two"}
+        ]
+        assert retrieved_for == [ground_truth.id]
+        assert preview["ground_truth_examples"] == [
+            {
+                "row": {"input": "what is three plus three", "expected": "six"},
+                "variable_mapping": {"input": "input"},
+                "role_mapping": {"output": "expected"},
+                "column_types": {"input": "text"},
+            }
+        ]
+
     def test_preview_run_eval_unauthenticated(self, dataset):
         """Test that unauthenticated users cannot preview evaluations."""
         client = APIClient()

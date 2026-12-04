@@ -2166,6 +2166,24 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "`true` runs code evals inside the worker when `code-executor` cannot be reached, next to the platform's secrets. Off, they fail with `Code executor unavailable`. Only for installs that cannot run the privileged `code-executor` and where everyone who can write code evals is trusted; ignored on Future AGI Cloud. See [INSTALLATION.md](repo:INSTALLATION.md#code-evals-fail-with-code-executor-unavailable). Helm: `codeExecutor.localFallback`."
 
     [[part.section.row]]
+    keys = ["CODE_EVAL_NETWORK"]
+    default = "`true`"
+    setups = ["S", "D", "H"]
+    text = "Whether code evals may connect to other hosts. `false` asks the code executor to run them without network access, so code that fetches URLs fails with a note saying network is off. The built-in evals whose own code calls another service (`api_call`, `embedding_similarity`, `semantic_list_contains`) then fail with an error instead of returning a score; the other built-in evals make no connection from their code (the API fetches image and audio inputs before the run). With network off, code evals never run in the worker (`CODE_EXECUTOR_LOCAL_FALLBACK`), which cannot take network away, and a code executor that does not confirm it ran without network has its result discarded. Read as `true`/`false`/`1`/`0`/`yes`/`no`/`on`/`off`; empty means the default, and any other value turns network off."
+
+    [[part.section.row]]
+    keys = ["CODE_EVAL_NETWORK_ENABLED_ORGS", "CODE_EVAL_NETWORK_DISABLED_ORGS"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Organization ids, comma-separated, whose code evals get network access whatever `CODE_EVAL_NETWORK` says (enabled) or never get it (disabled; it wins over enabled)."
+
+    [[part.section.row]]
+    keys = ["CODE_EXECUTOR_NETWORK"]
+    default = "`true`"
+    setups = ["S", "D", "H"]
+    text = "Read by the code executor. `false` runs every code eval without network access, whatever the API asks: under nsjail each run gets its own empty network namespace, and the built-in fallback allows no TCP connection (Landlock). A fallback whose kernel has no Landlock network rules (before Linux 6.7) then refuses code evals rather than run them with network. Compose passes it to the `code-executor` service; Standalone passes it to its built-in sandbox. Helm: `codeExecutor.extraEnv.CODE_EXECUTOR_NETWORK`."
+
+    [[part.section.row]]
     keys = ["MODEL_SERVING_URL"]
     default = "`http://serving:8080`"
     setups = ["S", "D", "H"]

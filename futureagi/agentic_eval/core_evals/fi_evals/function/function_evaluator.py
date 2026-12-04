@@ -2,6 +2,7 @@ import time
 
 from agentic_eval.core_evals.fi_metrics.metric_type import MetricType
 from agentic_eval.core_evals.fi_utils.evals_result import EvalResult, EvalResultMetric
+from agentic_eval.core_evals.fi_utils.fi_code_execution import CODE_EVAL_ORG_KEY
 from agentic_eval.core_evals.fi_utils.logging import logger
 
 from ..base_evaluator import BaseEvaluator
@@ -97,6 +98,9 @@ class FunctionEvaluator(BaseEvaluator):
             operator = operations.get(self._function_name)
             if (operator is None) or (not callable(operator)):
                 raise ValueError(f"Unsupported function: {self._function_name}")
+            # The run's organization comes only from the evaluator's own
+            # arguments, never from the inputs a user maps.
+            kwargs.pop(CODE_EVAL_ORG_KEY, None)
             eval_response = operator(**kwargs, **self._function_arguments)
             result_value = eval_response["result"]
             if result_value is None:

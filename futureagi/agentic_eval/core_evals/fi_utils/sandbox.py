@@ -20,6 +20,7 @@ If it crashes, times out, or produces invalid output, the parent returns an erro
 """
 
 import errno
+import functools
 import json
 import os
 import signal
@@ -64,8 +65,57 @@ EXECUTOR_NO_NODE_MESSAGE = (
 )
 # The local JavaScript runner's (CODE_EXECUTOR_LOCAL_FALLBACK) without Node.js.
 LOCAL_NO_NODE_MESSAGE = "Node.js is not available for JavaScript execution"
+
+# Network off (CODE_EVAL_NETWORK, its per-organization lists, or the code
+# executor's own CODE_EXECUTOR_NETWORK). Added to a failed run's error.
+NETWORK_OFF_NOTICE = (
+    "Network access is turned off for this code eval (by its organization's "
+    "or the deployment's setting), so code that connects to other hosts fails."
+)
+# code-executor/server.py's NETWORK_OFF_UNENFORCEABLE, word for word
+# (tests/test_code_eval_network.py compares the two).
+EXECUTOR_NETWORK_OFF_UNENFORCEABLE = (
+    "Network access is turned off for code evals, and this code executor "
+    "cannot enforce that: it needs nsjail or a kernel with Landlock network "
+    "rules (Linux 6.7+)."
+)
+# The worker-local runner (CODE_EXECUTOR_LOCAL_FALLBACK) with network off.
+LOCAL_NETWORK_OFF_UNENFORCEABLE = (
+    "Network access is turned off for code evals, and the worker-local code "
+    "runner (CODE_EXECUTOR_LOCAL_FALLBACK) cannot enforce that: they need the "
+    "code-executor service."
+)
+# An executor that did not say it ran the code without network (an image from
+# before the "network" request field).
+EXECUTOR_NETWORK_UNCONFIRMED_MESSAGE = (
+    "Network access is turned off for code evals, and the code executor did "
+    "not confirm it ran this one without network access, so its result was "
+    "not used. Update the code-executor image."
+)
+# A built-in eval whose own code calls another host, with network off.
+BUILTIN_NEEDS_NETWORK_MESSAGE = (
+    "This built-in eval calls another service from its code, so it cannot "
+    "score without network access. " + NETWORK_OFF_NOTICE
+)
 SETUP_ERROR_MESSAGES = frozenset(
-    {EXECUTOR_UNAVAILABLE_MESSAGE, EXECUTOR_NO_NODE_MESSAGE, LOCAL_NO_NODE_MESSAGE}
+    {
+        EXECUTOR_UNAVAILABLE_MESSAGE,
+        EXECUTOR_NO_NODE_MESSAGE,
+        LOCAL_NO_NODE_MESSAGE,
+        EXECUTOR_NETWORK_OFF_UNENFORCEABLE,
+        LOCAL_NETWORK_OFF_UNENFORCEABLE,
+        EXECUTOR_NETWORK_UNCONFIRMED_MESSAGE,
+        BUILTIN_NEEDS_NETWORK_MESSAGE,
+    }
+)
+
+# Built-in (system) code evals whose own code connects to other hosts: the
+# model-serving API, or a URL from the run's inputs. With network off they
+# cannot score, and would return 0.0 as if it were one, so they fail instead.
+# They are recognised by their code, word for word as shipped in
+# model_hub/system_evals, so an organization's copy of one fails the same way.
+NETWORK_BUILTIN_EVALS = frozenset(
+    {"api_call", "embedding_similarity", "semantic_list_contains"}
 )
 
 # ---------------------------------------------------------------------------
@@ -571,21 +621,120 @@ def _executor_unreachable(reason: object) -> bool:
     return isinstance(reason, OSError) and reason.errno in _UNREACHABLE_ERRNOS
 
 
+_NETWORK_ON_VALUES = frozenset({"true", "1", "yes", "on"})
+_NETWORK_OFF_VALUES = frozenset({"false", "0", "no", "off"})
+
+
+def _network_default() -> bool:
+    """CODE_EVAL_NETWORK as a bool: on when unset or empty, and off, with a
+    warning, for any value that is not a known yes or no."""
+    value = getattr(settings, "CODE_EVAL_NETWORK", True)
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if not text or text in _NETWORK_ON_VALUES:
+        return True
+    if text in _NETWORK_OFF_VALUES:
+        return False
+    logger.warning("code_eval_network_setting_invalid", value=str(value)[:40])
+    return False
+
+
+@functools.lru_cache(maxsize=1)
+def _network_builtin_codes() -> frozenset:
+    """The shipped code of NETWORK_BUILTIN_EVALS. load_yaml_evals logs and
+    skips a file it cannot read."""
+    try:
+        from model_hub.management.commands.seed_system_evals import load_yaml_evals
+
+        definitions = load_yaml_evals()
+    except (ImportError, OSError) as e:
+        logger.warning("network_builtin_evals_unavailable", error=str(e))
+        return frozenset()
+    codes = set()
+    for definition in definitions:
+        if definition.get("name") not in NETWORK_BUILTIN_EVALS:
+            continue
+        config = definition.get("config") or {}
+        code = config.get("code") or definition.get("code")
+        if isinstance(code, str) and code.strip():
+            codes.add(code.strip())
+    return frozenset(codes)
+
+
+def _builtin_needs_network(code: str) -> bool:
+    return isinstance(code, str) and code.strip() in _network_builtin_codes()
+
+
+_BUILTIN_NEEDS_NETWORK_RESULT = {
+    "status": "error",
+    "data": BUILTIN_NEEDS_NETWORK_MESSAGE,
+    "setup_error": True,
+}
+
+
+def _builtin_network_refusal(code: str, network: bool) -> dict | None:
+    """The error for a built-in eval that needs network, when it is off."""
+    if network or not _builtin_needs_network(code):
+        return None
+    logger.warning("code_eval_builtin_needs_network")
+    return dict(_BUILTIN_NEEDS_NETWORK_RESULT)
+
+
+def _org_ids(value) -> frozenset:
+    if isinstance(value, str):
+        value = value.split(",")
+    return frozenset(str(item).strip() for item in value or () if str(item).strip())
+
+
+def code_eval_network_allowed(organization_id=None) -> bool:
+    """Whether code evals for this organization may use the network.
+
+    ``CODE_EVAL_NETWORK`` is the default (on; a value that is not a known yes
+    or no means off). ``CODE_EVAL_NETWORK_ENABLED_ORGS`` and
+    ``CODE_EVAL_NETWORK_DISABLED_ORGS`` override it per organization; with no
+    organization (or none in the request context) the default applies.
+    """
+    if organization_id is None:
+        from tfc.middleware.workspace_context import get_current_organization
+
+        organization = get_current_organization()
+        organization_id = getattr(organization, "id", None)
+    allowed = _network_default()
+    if organization_id is None:
+        return allowed
+    org = str(organization_id)
+    if org in _org_ids(getattr(settings, "CODE_EVAL_NETWORK_DISABLED_ORGS", ())):
+        return False
+    if org in _org_ids(getattr(settings, "CODE_EVAL_NETWORK_ENABLED_ORGS", ())):
+        return True
+    return allowed
+
+
 def _executor_error(language: str, message: str, error: str) -> dict:
     logger.warning("code_executor_service_error", language=language, error=error)
     return {"status": "error", "data": f"Code executor error: {message}"}
 
 
 def _call_executor_service(
-    code: str, input_data: dict, language: str, timeout: int
+    code: str,
+    input_data: dict,
+    language: str,
+    timeout: int,
+    organization_id: str | None = None,
+    *,
+    network: bool | None = None,
 ) -> dict | None:
     """Call the nsjail code-executor service via HTTP.
 
     Returns None only when the executor cannot be reached (DNS failure,
     connection refused, no route) or none is configured (empty
     CODE_EXECUTOR_URL). Any answer from it, including an HTTP error, a timeout
-    or an unusable body, is returned as a result.
+    or an unusable body, is returned as a result. ``network`` is the
+    organization's setting (code_eval_network_allowed) when not given.
     """
+    if network is None:
+        network = code_eval_network_allowed(organization_id)
     if not CODE_EXECUTOR_URL.strip():
         # Not deployed (the Helm chart with codeExecutor.enabled=false): the
         # same as an executor that cannot be reached.
@@ -606,6 +755,7 @@ def _call_executor_service(
                 "input_data": input_data,
                 "language": language,
                 "timeout": timeout,
+                "network": network,
             },
             default=str,
         ).encode("utf-8")
@@ -648,6 +798,25 @@ def _call_executor_service(
     logger.info(
         "code_executor_service_used", language=language, status=result.get("status")
     )
+    if not network and result.get("network") is not False:
+        # An executor from before the "network" field ran the code with
+        # network whatever was asked.
+        logger.warning("code_executor_network_unconfirmed", language=language)
+        return {
+            "status": "error",
+            "data": EXECUTOR_NETWORK_UNCONFIRMED_MESSAGE,
+            "setup_error": True,
+        }
+    if result.get("network") is False and result.get("status") == "error":
+        # Tell the author why a fetch may have failed. A setup error keeps its
+        # exact text, which is how custom_code_eval recognises one.
+        data = result.get("data")
+        if (
+            isinstance(data, str)
+            and data not in SETUP_ERROR_MESSAGES
+            and NETWORK_OFF_NOTICE not in data
+        ):
+            result["data"] = f"{data}\n\n{NETWORK_OFF_NOTICE}"
     return result
 
 
@@ -672,17 +841,55 @@ def _local_fallback_allowed(language: str) -> bool:
     return True
 
 
+_LOCAL_NETWORK_OFF_RESULT = {
+    "status": "error",
+    "data": LOCAL_NETWORK_OFF_UNENFORCEABLE,
+    "setup_error": True,
+}
+
+
+def _run_on_executor(
+    code: str,
+    input_data: dict,
+    language: str,
+    timeout: int,
+    network: bool,
+) -> dict | None:
+    """The code executor's result, or None when it cannot be reached.
+
+    A built-in eval that needs network fails, without running, when network is
+    off for the organization, and also when the executor ran it without
+    network on its own setting (CODE_EXECUTOR_NETWORK=false).
+    """
+    refusal = _builtin_network_refusal(code, network)
+    if refusal is not None:
+        return refusal
+    result = _call_executor_service(
+        code, input_data, language, timeout, network=network
+    )
+    if result is not None and result.get("network") is False:
+        refusal = _builtin_network_refusal(code, False)
+        if refusal is not None:
+            return refusal
+    return result
+
+
 def execute_sandboxed_python(
-    code: str, input_data: dict, timeout: int = DEFAULT_TIMEOUT_SECONDS
+    code: str,
+    input_data: dict,
+    timeout: int = DEFAULT_TIMEOUT_SECONDS,
+    organization_id: str | None = None,
 ) -> dict:
     """
     Execute Python code in a production-grade sandbox.
 
     Runs on the nsjail code-executor service (Tier 1: full namespace isolation).
     Uses the RestrictedPython subprocess sandbox (Tier 2) only when the executor
-    is unreachable and the local fallback is enabled.
+    is unreachable and the local fallback is enabled, and only with network on:
+    that runner cannot take it away.
     """
-    result = _call_executor_service(code, input_data, "python", timeout)
+    network = code_eval_network_allowed(organization_id)
+    result = _run_on_executor(code, input_data, "python", timeout, network)
     if result is not None:
         return result
     if not _local_fallback_allowed("python"):
@@ -691,6 +898,9 @@ def execute_sandboxed_python(
             "data": EXECUTOR_UNAVAILABLE_MESSAGE,
             "setup_error": True,
         }
+    if not network:
+        logger.warning("code_executor_local_fallback_network_off", language="python")
+        return dict(_LOCAL_NETWORK_OFF_RESULT)
     script = _build_python_sandbox_script(code, input_data)
 
     with tempfile.NamedTemporaryFile(
@@ -768,16 +978,21 @@ def execute_sandboxed_python(
 
 
 def execute_sandboxed_javascript(
-    code: str, input_data: dict, timeout: int = DEFAULT_TIMEOUT_SECONDS
+    code: str,
+    input_data: dict,
+    timeout: int = DEFAULT_TIMEOUT_SECONDS,
+    organization_id: str | None = None,
 ) -> dict:
     """
     Execute JavaScript code in a sandboxed subprocess.
 
     Runs on the nsjail code-executor service (Tier 1). Uses the local
     Function() sandbox (Tier 2) only when the executor is unreachable and the
-    local fallback is enabled.
+    local fallback is enabled, and only with network on: that runner cannot
+    take it away.
     """
-    result = _call_executor_service(code, input_data, "javascript", timeout)
+    network = code_eval_network_allowed(organization_id)
+    result = _run_on_executor(code, input_data, "javascript", timeout, network)
     if result is not None:
         return result
     if not _local_fallback_allowed("javascript"):
@@ -786,6 +1001,11 @@ def execute_sandboxed_javascript(
             "data": EXECUTOR_UNAVAILABLE_MESSAGE,
             "setup_error": True,
         }
+    if not network:
+        logger.warning(
+            "code_executor_local_fallback_network_off", language="javascript"
+        )
+        return dict(_LOCAL_NETWORK_OFF_RESULT)
 
     # Fallback: local sandbox
     """

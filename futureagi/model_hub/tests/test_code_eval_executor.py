@@ -316,3 +316,151 @@ class TestNoExecutorConfigured:
         urlopen.assert_not_called()
         local_run.assert_called_once()
         assert result == LOCAL_RESULT
+
+
+def _run_for(execute, code, organization_id):
+    with capture_logs() as logs:
+        result = execute(
+            code, {"output": "x"}, timeout=5, organization_id=organization_id
+        )
+    return result, logs
+
+
+LOCAL_NETWORK_OFF = {
+    "status": "error",
+    "data": sandbox.LOCAL_NETWORK_OFF_UNENFORCEABLE,
+    "setup_error": True,
+}
+
+
+@pytest.mark.parametrize("execute,code", LANGUAGES)
+class TestLocalRunnerWithNetworkOff:
+    """The worker-local runner cannot take network away, so with network off
+    for the organization a code eval fails rather than run there."""
+
+    def test_no_executor_configured(
+        self, execute, code, urlopen, local_run, self_hosted, monkeypatch
+    ):
+        monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "")
+        self_hosted.CODE_EXECUTOR_LOCAL_FALLBACK = True
+        self_hosted.CODE_EVAL_NETWORK = False
+
+        result, logs = _run_for(execute, code, "org-1")
+
+        urlopen.assert_not_called()
+        local_run.assert_not_called()
+        assert result == LOCAL_NETWORK_OFF
+        assert "code_executor_local_fallback_network_off" in _events(logs, "warning")
+
+    def test_executor_unreachable(self, execute, code, urlopen, local_run, self_hosted):
+        self_hosted.CODE_EXECUTOR_LOCAL_FALLBACK = True
+        self_hosted.CODE_EVAL_NETWORK = False
+        urlopen.side_effect = urllib.error.URLError(
+            ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused")
+        )
+
+        result, _ = _run_for(execute, code, "org-1")
+
+        urlopen.assert_called_once()
+        local_run.assert_not_called()
+        assert result == LOCAL_NETWORK_OFF
+
+    def test_only_the_organization_with_network_off_is_refused(
+        self, execute, code, urlopen, local_run, self_hosted
+    ):
+        self_hosted.CODE_EXECUTOR_LOCAL_FALLBACK = True
+        self_hosted.CODE_EVAL_NETWORK = True
+        self_hosted.CODE_EVAL_NETWORK_ENABLED_ORGS = ""
+        self_hosted.CODE_EVAL_NETWORK_DISABLED_ORGS = "org-1"
+        urlopen.side_effect = urllib.error.URLError(
+            ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused")
+        )
+
+        refused, _ = _run_for(execute, code, "org-1")
+        local_run.assert_not_called()
+        ran, _ = _run_for(execute, code, "org-2")
+
+        assert refused == LOCAL_NETWORK_OFF
+        local_run.assert_called_once()
+        assert ran == LOCAL_RESULT
+
+    def test_with_network_on_the_fallback_runs_as_before(
+        self, execute, code, urlopen, local_run, self_hosted
+    ):
+        self_hosted.CODE_EXECUTOR_LOCAL_FALLBACK = True
+        self_hosted.CODE_EVAL_NETWORK = True
+        urlopen.side_effect = urllib.error.URLError(
+            ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused")
+        )
+
+        result, _ = _run_for(execute, code, "org-1")
+
+        local_run.assert_called_once()
+        assert result == LOCAL_RESULT
+
+    def test_without_the_opt_in_the_message_is_unchanged(
+        self, execute, code, urlopen, local_run, self_hosted
+    ):
+        self_hosted.CODE_EVAL_NETWORK = False
+        urlopen.side_effect = urllib.error.URLError(
+            ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused")
+        )
+
+        result, _ = _run_for(execute, code, "org-1")
+
+        local_run.assert_not_called()
+        assert result == {
+            "status": "error",
+            "data": sandbox.EXECUTOR_UNAVAILABLE_MESSAGE,
+            "setup_error": True,
+        }
+
+
+@pytest.mark.parametrize("execute,code", LANGUAGES)
+class TestExecutorMustConfirmNetworkOff:
+    """With network off, only a reply that says it ran without network
+    counts: an executor from before the field ignores it."""
+
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            pytest.param(EXECUTOR_RESULT, id="no-network-field"),
+            pytest.param({**EXECUTOR_RESULT, "network": True}, id="network-true"),
+        ],
+    )
+    def test_an_unconfirmed_reply_is_refused(
+        self, execute, code, reply, urlopen, local_run, self_hosted
+    ):
+        self_hosted.CODE_EVAL_NETWORK = False
+        _respond(urlopen, json.dumps(reply).encode())
+
+        result, logs = _run_for(execute, code, "org-1")
+
+        local_run.assert_not_called()
+        assert result == {
+            "status": "error",
+            "data": sandbox.EXECUTOR_NETWORK_UNCONFIRMED_MESSAGE,
+            "setup_error": True,
+        }
+        assert "code_executor_network_unconfirmed" in _events(logs, "warning")
+
+    def test_a_confirmed_reply_is_returned(
+        self, execute, code, urlopen, local_run, self_hosted
+    ):
+        self_hosted.CODE_EVAL_NETWORK = False
+        reply = {**EXECUTOR_RESULT, "network": False}
+        _respond(urlopen, json.dumps(reply).encode())
+
+        result, _ = _run_for(execute, code, "org-1")
+
+        assert result == reply
+
+    def test_with_network_on_a_reply_without_the_field_is_returned(
+        self, execute, code, urlopen, local_run, self_hosted
+    ):
+        self_hosted.CODE_EVAL_NETWORK = True
+        _respond(urlopen, json.dumps(EXECUTOR_RESULT).encode())
+
+        result, _ = _run_for(execute, code, "org-1")
+
+        assert result == EXECUTOR_RESULT

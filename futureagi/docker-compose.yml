@@ -144,6 +144,8 @@ services:
       dockerfile: Dockerfile
     ports:
       - "127.0.0.1:8060:8060"
+    environment:
+      CODE_EXECUTOR_NETWORK: ${CODE_EXECUTOR_NETWORK:-true}
     # Privileged needed for nsjail namespace creation
     privileged: true
     restart: unless-stopped

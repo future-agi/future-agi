@@ -18,8 +18,14 @@ POST /execute
     "code": "def evaluate(...):\n    ...",
     "input_data": {"key": "value"},
     "language": "python",   # or "javascript"
-    "timeout": 30
+    "timeout": 30,
+    "network": true         # optional; false runs the code without network
 }
+
+CODE_EXECUTOR_NETWORK=false turns network off for every run on this server,
+whatever the request says. With network off, an nsjail run gets its own empty
+network namespace, and a fallback run may open no TCP connection (Landlock);
+a fallback server whose kernel has no Landlock network rules refuses such runs.
 
 Returns:
 {
@@ -57,6 +63,22 @@ NO_NODE_MESSAGE = (
 )
 
 DEFAULT_TIMEOUT = 30
+
+# Whether runs may use the network at all (a ceiling over each request's
+# "network"). On by default: eval code has always been able to fetch URLs.
+NETWORK_ALLOWED = os.environ.get(
+    "CODE_EXECUTOR_NETWORK", "true"
+).strip().lower() not in (
+    "false",
+    "0",
+    "no",
+    "off",
+)
+NETWORK_OFF_UNENFORCEABLE = (
+    "Network access is turned off for code evals, and this code executor "
+    "cannot enforce that: it needs nsjail or a kernel with Landlock network "
+    "rules (Linux 6.7+)."
+)
 MAX_TIMEOUT = 60
 MB = 1024 * 1024
 MAX_OUTPUT_BYTES = 1 * MB
@@ -135,8 +157,8 @@ def _warn_if_egress_is_open() -> None:
 _warn_if_egress_is_open()
 
 # Sets the limits (never above an inherited hard limit) and, unless its port
-# list is "-", allows TCP connections to those ports only and no TCP listening
-# (Landlock), then execs the run. A launcher process instead of preexec_fn,
+# list is "-", allows TCP connections to those ports only ("none": to no port)
+# and no TCP listening (Landlock), then execs the run. A launcher process instead of preexec_fn,
 # which is unsafe in this threaded server. Only Linux must honour every limit
 # (macOS rejects RLIMIT_AS, for local runs of this file). Syscall numbers are
 # those of x86_64 and arm64.
@@ -167,7 +189,7 @@ if sys.argv[7] != "-":
     # landlock_create_ruleset: handled_access_fs 0, handled_access_net
     attr = struct.pack("QQ", 0, BIND_TCP | CONNECT_TCP)
     ruleset = syscall(444, attr, len(attr), 0)
-    for port in sys.argv[7].split(","):
+    for port in ([] if sys.argv[7] == "none" else sys.argv[7].split(",")):
         # landlock_add_rule
         syscall(445, ruleset, RULE_NET_PORT, struct.pack("QQ", CONNECT_TCP, int(port)), 0)
     no_new_privs = [ctypes.c_ulong(value) for value in (1, 0, 0, 0)]
@@ -178,7 +200,15 @@ os.execv(sys.argv[8], sys.argv[8:])
 """
 
 
-def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
+def _network_flag(network: bool) -> list:
+    """nsjail shares the server's network only when asked (-N); otherwise each
+    run gets its own empty network namespace."""
+    return ["-N"] if network else []
+
+
+def _execute_python_nsjail(
+    code: str, input_data: dict, timeout: int, network: bool = True
+) -> dict:
     """Execute Python code inside nsjail sandbox."""
     script = _build_python_script(code, input_data)
 
@@ -203,7 +233,7 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
             "64",  # Max open files (needs more for network)
             "--time_limit",
             str(timeout),  # Wall clock limit
-            "-N",  # Allow network access — code can fetch URLs
+            *_network_flag(network),
             "-R",
             "/",  # Bind-mount root read-only (includes /sandbox/scripts)
             "-T",
@@ -264,8 +294,24 @@ def _read_capped(stream, limit: int) -> str:
     return stream.read(limit).decode("utf-8", errors="replace")
 
 
+def _launcher_ports(network: bool) -> str | None:
+    """The launcher's port argument: the egress ports, "-" for no Landlock
+    rules, "none" for no TCP connection at all; None when network is off but
+    cannot be enforced."""
+    if not network:
+        return "none" if LANDLOCK_TCP_RULES else None
+    if not LANDLOCK_TCP_RULES:
+        return "-"
+    return ",".join(str(port) for port in FALLBACK_EGRESS_PORTS)
+
+
 def _run_contained(
-    argv: list, script: str, suffix: str, timeout: int, address_space_mb: int
+    argv: list,
+    script: str,
+    suffix: str,
+    timeout: int,
+    address_space_mb: int,
+    network: bool = True,
 ) -> dict:
     """Run one eval without nsjail and return its parsed JSON result.
 
@@ -274,6 +320,9 @@ def _run_contained(
     caps it, the server never buffers more than MAX_OUTPUT_BYTES, and the run
     cannot swap them for something else.
     """
+    ports = _launcher_ports(network)
+    if ports is None:
+        return {"status": "error", "data": NETWORK_OFF_UNENFORCEABLE}
     run_dir = tempfile.mkdtemp(prefix="eval-")
     try:
         script_path = os.path.join(run_dir, f"eval{suffix}")
@@ -294,11 +343,7 @@ def _run_contained(
             proc = subprocess.Popen(
                 [PYTHON_PATH, "-I", "-c", _LIMITS_LAUNCHER]
                 + [str(limit) for limit in limits]
-                + [
-                    ",".join(str(port) for port in FALLBACK_EGRESS_PORTS)
-                    if LANDLOCK_TCP_RULES
-                    else "-"
-                ]
+                + [ports]
                 + argv
                 + [script_path],
                 stdin=subprocess.DEVNULL,
@@ -337,7 +382,9 @@ def _run_contained(
         shutil.rmtree(run_dir, ignore_errors=True)
 
 
-def _execute_python_fallback(code: str, input_data: dict, timeout: int) -> dict:
+def _execute_python_fallback(
+    code: str, input_data: dict, timeout: int, network: bool = True
+) -> dict:
     """Fallback: execute Python code in a contained subprocess without nsjail."""
     return _run_contained(
         [PYTHON_PATH, "-I"],
@@ -345,10 +392,13 @@ def _execute_python_fallback(code: str, input_data: dict, timeout: int) -> dict:
         ".py",
         timeout,
         FALLBACK_PYTHON_AS_MB,
+        network,
     )
 
 
-def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
+def _execute_javascript(
+    code: str, input_data: dict, timeout: int, network: bool = True
+) -> dict:
     """Execute JavaScript code in nsjail (or fallback subprocess)."""
     if not NODE_PATH:
         # The backend shows users this exact text, which it keeps a copy of
@@ -363,6 +413,7 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
             ".js",
             timeout,
             FALLBACK_NODE_AS_MB,
+            network,
         )
 
     os.makedirs("/sandbox/scripts", exist_ok=True)
@@ -383,7 +434,7 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
             "64",
             "--time_limit",
             str(timeout),
-            "-N",  # Allow network
+            *_network_flag(network),
             "-R",
             "/",
             "-T",
@@ -556,21 +607,23 @@ class ExecuteResource:
         if not isinstance(code, str) or not code.strip():
             resp.media = {"status": "error", "data": "No code provided"}
             return
+        network = NETWORK_ALLOWED and data.get("network") is not False
 
         start = time.time()
 
         if language == "javascript":
-            result = _execute_javascript(code, input_data, timeout)
+            result = _execute_javascript(code, input_data, timeout, network)
         elif NSJAIL_AVAILABLE:
-            result = _execute_python_nsjail(code, input_data, timeout)
+            result = _execute_python_nsjail(code, input_data, timeout, network)
         else:
-            result = _execute_python_fallback(code, input_data, timeout)
+            result = _execute_python_fallback(code, input_data, timeout, network)
         if not isinstance(result, dict):
             # The run's stdout parsed as JSON, but not as a result object.
             result = {"status": "error", "data": "Invalid result"}
 
         elapsed = time.time() - start
         result["execution_time"] = round(elapsed, 3)
+        result["network"] = network
 
         resp.media = result
 
@@ -584,6 +637,7 @@ class HealthResource:
             "node": NODE_PATH,
             # null: runs can connect to every port.
             "egress_ports": _egress_ports(),
+            "network": NETWORK_ALLOWED,
         }
 
 
