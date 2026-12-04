@@ -1312,6 +1312,26 @@ jobs:
           python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --user pyyaml
           python3 platform/scripts/verify-platform-image-tags.py "$VERSION" \
             eu/gcp/deployment/values.yaml us/gcp/deployment/values.yaml
+      # Production never ran the seeds on its own. The deploy runs each
+      # release step as a one-off Job from the new backend image after
+      # migrations, in each region, and records it in the deploy-release-steps
+      # ConfigMap. Steps are bound to the backend digest, not a tag: the
+      # backend renders as repository@sha256:... with no tag, and an unmatched
+      # selector fails the deploy. Old seed entries are replaced for the same
+      # reason. scripts/test_release_seed_steps.py pins the rewrite.
+      - name: Write per-release seed steps
+        env:
+          BACKEND_DIGEST: ${{ steps.catalog-images.outputs.backend_digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for region in eu us; do
+            test "$(yq '.backend.image.digest' "$region/gcp/deployment/values.yaml")" = "$BACKEND_DIGEST" || {
+              echo "::error::$region backend digest is not this release's; refusing to bind seed steps"
+              exit 1
+            }
+          done
+          python3 platform/scripts/release-seed-steps.py deploy/release-steps.json "$VERSION" "$BACKEND_DIGEST"
       - name: Open bump PR
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -1322,7 +1342,7 @@ jobs:
           git config user.email "release-bot@futureagi.com"
           # Idempotent: a re-run reuses the existing branch instead of failing.
           git switch -c "$branch" 2>/dev/null || git switch "$branch"
-          git add eu/gcp/deployment/values.yaml us/gcp/deployment/values.yaml
+          git add eu/gcp/deployment/values.yaml us/gcp/deployment/values.yaml deploy/release-steps.json
           git diff --cached --quiet && { echo "values already at ${VERSION}; nothing to do"; exit 0; }
           git commit -m "chore(release): bump platform images to ${VERSION}"
           # Plain --force: the bump branch is bot-owned and regenerated from main
