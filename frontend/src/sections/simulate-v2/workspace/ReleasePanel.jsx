@@ -12,6 +12,7 @@ import {
   checksStateOf,
   isRlEnv,
   rewardLabelOf,
+  rlUnavailableReasonOf,
   runChecksPatch,
 } from "../_mock/release";
 import { envLabelOf } from "../_mock/envVersionKinds";
@@ -338,13 +339,20 @@ export default function ReleasePanel({
         )}
       </Stack>
 
-      {/* ── RL access: one line; the tab holds the rest ── */}
-      {isRlEnv(env) && (
+      {/* ── RL training: one line; its tab holds the rest. An
+          environment without one says why here, and only here. ── */}
+      {isRlEnv(env) ? (
         <RlAccessRow
           env={env}
           envState={envState}
           unsaved={unsaved}
-          onOpen={onGo ? () => onGo("rl") : null}
+          onOpen={onGo ? () => onGo("rl-training") : null}
+        />
+      ) : (
+        <RlAccessRow
+          env={env}
+          envState={envState}
+          unavailable={rlUnavailableReasonOf(env)}
         />
       )}
 
@@ -379,11 +387,13 @@ ReleasePanel.propTypes = {
   own: PropTypes.bool,
 };
 
-/* The release's RL access, one line: locked → open, with its runs (from the
-   same list the RL access tab shows) and a link to the tab; not locked → what it needs first, with the same link. */
-function RlAccessRow({ env, envState, unsaved, onOpen }) {
-  const locked = envState.lockedRelease;
-  const runs = useRlRuns(env, envState);
+/* The release's RL training, one line: locked → open, with its runs (the
+   same list the RL training tab shows); not locked → what it needs first.
+   Both open the RL training tab. `unavailable` = this kind of
+   environment has none: the reason, no button. */
+function RlAccessRow({ env, envState, unsaved, onOpen, unavailable }) {
+  const locked = unavailable ? null : envState.lockedRelease;
+  const runs = useRlRuns(env, unavailable ? null : envState);
   const running = runs.filter((r) => r.status === "Running").length;
   const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
   return (
@@ -394,7 +404,7 @@ function RlAccessRow({ env, envState, unsaved, onOpen }) {
       sx={{ borderTop: 1, borderColor: "divider", px: 1.5, py: 1.25 }}
     >
       <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-        RL endpoint
+        RL training
       </Typography>
       <Typography
         noWrap
@@ -404,7 +414,8 @@ function RlAccessRow({ env, envState, unsaved, onOpen }) {
           flex: 1,
         }}
       >
-        {locked
+        {unavailable ||
+          (locked
           ? [
               `Open on ${envLabelOf(env, envState, locked.version)}`,
               runs.length ? plural(runs.length, "run") : null,
@@ -414,7 +425,7 @@ function RlAccessRow({ env, envState, unsaved, onOpen }) {
               .join(" · ")
           : unsaved
             ? "Save this release, then lock it, so rewards stay comparable."
-            : "Lock this release first, so rewards stay comparable."}
+            : "Lock this release first, so rewards stay comparable.")}
       </Typography>
       {onOpen && (
         <Button
@@ -423,7 +434,7 @@ function RlAccessRow({ env, envState, unsaved, onOpen }) {
           onClick={onOpen}
           sx={{ color: "text.primary", borderColor: "divider", flexShrink: 0 }}
         >
-          Open RL endpoint
+          Open RL training
         </Button>
       )}
     </Stack>
@@ -434,4 +445,5 @@ RlAccessRow.propTypes = {
   envState: PropTypes.object.isRequired,
   unsaved: PropTypes.bool,
   onOpen: PropTypes.func,
+  unavailable: PropTypes.string,
 };

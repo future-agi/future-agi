@@ -116,6 +116,19 @@ export const isRlEnv = (env) => {
 };
 
 /**
+ * Why an environment has no RL endpoint, in one short line; null when it has
+ * one. Said once, on the release card (the RL training row); the RL
+ * training tab is left out for these.
+ */
+export const rlUnavailableReasonOf = (env) => {
+  if (!env || isRlEnv(env)) return null;
+  const surface = env.surface || env.template?.surface;
+  if (surface === "voice") return "Not for voice · sessions are text and tool calls";
+  if (surface === "multi") return "Not for multi-agent · a session drives one model";
+  return "Chat and browser environments only";
+};
+
+/**
  * Each scenario's split. Locked: the locked split, read-only. Not locked: a
  * seeded ~80/20 default, with the author's moves on top
  * (envState.rlSplitMoves = { [scenarioId]: "train" | "test" }).

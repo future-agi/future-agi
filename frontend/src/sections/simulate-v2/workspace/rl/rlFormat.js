@@ -57,3 +57,12 @@ export const earlierLocksText = (env, envState) => {
     )
     .join(", ")}`;
 };
+
+/* One calm flash on a row a link pointed at (sx accepts this function). */
+export const flashSx = (theme) => ({
+  "@keyframes rl-row-flash": {
+    "0%, 50%": { backgroundColor: theme.palette.action.selected },
+    "100%": { backgroundColor: "transparent" },
+  },
+  animation: "rl-row-flash 2.4s ease-out 1",
+});

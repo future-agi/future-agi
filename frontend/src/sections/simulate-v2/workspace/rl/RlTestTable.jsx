@@ -2,6 +2,7 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
+  Stack,
   Table,
   TableBody,
   TableCell,
@@ -14,6 +15,7 @@ import {
   NUM_SX,
   TABLE_SX,
   deltaColor,
+  flashSx,
   pctText,
   ptsText,
 } from "./rlFormat";
@@ -31,7 +33,41 @@ const VERDICT = {
   unscored: { label: "Not scored on test", color: "text.tertiary" },
 };
 
-export default function RlTestTable({ rows, onScore }) {
+/* A test run going on in its row: Testing, and the seconds left. */
+function Testing({ endsAt, now }) {
+  const left = Math.max(1, Math.ceil((endsAt - now) / 1000));
+  return (
+    <Stack direction="row" alignItems="center" spacing={0.75}>
+      <Box
+        sx={{
+          width: 10,
+          height: 10,
+          borderRadius: "50%",
+          border: 1.5,
+          borderColor: "divider",
+          borderTopColor: "text.secondary",
+          "@keyframes rl-test-spin": { to: { transform: "rotate(360deg)" } },
+          animation: "rl-test-spin 0.9s linear infinite",
+        }}
+      />
+      <Box component="span" sx={{ color: "text.primary" }}>
+        Testing
+      </Box>
+      <Box
+        component="span"
+        sx={{ color: "text.tertiary", fontVariantNumeric: "tabular-nums" }}
+      >
+        {`· ${left}s left`}
+      </Box>
+    </Stack>
+  );
+}
+Testing.propTypes = {
+  endsAt: PropTypes.number.isRequired,
+  now: PropTypes.number.isRequired,
+};
+
+export default function RlTestTable({ rows, onScore, now, flash }) {
   return (
     <Box>
       <Typography sx={{ typography: "s1", fontWeight: 600 }}>
@@ -51,8 +87,11 @@ export default function RlTestTable({ rows, onScore }) {
           </TableRow>
         </TableHead>
         <TableBody>
-          {rows.map(({ run, result, prev, delta, verdict }) => (
-            <TableRow key={run.id}>
+          {rows.map(({ run, result, prev, delta, verdict, endsAt }) => (
+            <TableRow
+              key={run.id}
+              sx={flash && verdict === "pending" ? flashSx : null}
+            >
               <TableCell sx={{ ...CELL_SX, color: "text.primary" }}>
                 {run.name}
               </TableCell>
@@ -78,7 +117,9 @@ export default function RlTestTable({ rows, onScore }) {
                 {ptsText(delta) || "—"}
               </TableCell>
               <TableCell sx={CELL_SX}>
-                {verdict === "pending" ? (
+                {verdict === "testing" ? (
+                  <Testing endsAt={endsAt} now={now || Date.now()} />
+                ) : verdict === "pending" ? (
                   onScore && (
                     <Button
                       size="small"
@@ -113,4 +154,8 @@ RlTestTable.propTypes = {
   rows: PropTypes.array.isRequired,
   /* Records a test run for a finished agent run; null for a read-only viewer. */
   onScore: PropTypes.func,
+  /* The clock the Testing rows count down against. */
+  now: PropTypes.number,
+  /* Flash the rows still waiting for a score (a link pointed here). */
+  flash: PropTypes.bool,
 };

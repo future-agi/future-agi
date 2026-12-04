@@ -222,7 +222,9 @@ const seriesOf = (attempts, points = SERIES_POINTS) => {
    without one. No key, no anchor, no runs. */
 const anchorOf = (envState) => {
   const lockedAt = Date.parse(envState?.lockedRelease?.at) || 0;
+  /* A key revoked before this lock opens no runs on it. */
   const made = (envState?.rlKeys || [])
+    .filter((k) => !k.revokedAt || Date.parse(k.revokedAt) > lockedAt)
     .map((k) => Date.parse(k.createdAt))
     .filter(Number.isFinite);
   if (!made.length) return null;
@@ -594,16 +596,37 @@ const mockTestScore = (env, envState, run) => {
 export const canScoreOnTest = (run) =>
   !!run && run.status === "Done" && run.way === "agent";
 
-/** Record a test run for a finished agent run (the "Run test split" button). */
+/** How long a test-split run takes in the sample data: long enough to see
+    it running in its row, short enough to wait for. */
+export const TEST_RUN_MS = 25000;
+
+/** Start a test run for a finished agent run (the "Run test split" button).
+    Its score lands when it ends (`endsAt`); until then the row is Testing. */
 export const testRunPatch = (env, envState, run, now = Date.now()) => {
   if (!canScoreOnTest(run)) return null;
   const { passed, total } = mockTestScore(env, envState, run);
   return {
     rlTestRuns: [
-      { runId: run.id, at: new Date(now).toISOString(), passed, total },
+      {
+        runId: run.id,
+        at: new Date(now).toISOString(),
+        endsAt: new Date(now + TEST_RUN_MS).toISOString(),
+        passed,
+        total,
+      },
       ...(envState?.rlTestRuns || []).filter((t) => t.runId !== run.id),
     ],
   };
+};
+
+/** Test runs still going, by run id: { [runId]: endsAt (ms) }. */
+export const testingOf = (envState, now = Date.now()) => {
+  const out = {};
+  (envState?.rlTestRuns || []).forEach((t) => {
+    const ends = Date.parse(t.endsAt);
+    if (ends > now) out[t.runId] = ends;
+  });
+  return out;
 };
 
 /**
@@ -611,8 +634,9 @@ export const testRunPatch = (env, envState, run, now = Date.now()) => {
  * the seeded history — every finished agent run but the newest already has
  * its score. { [runId]: { passed, total, rate, at } }
  */
-export const testRunsOf = (env, envState, runs) => {
+export const testRunsOf = (env, envState, runs, now = Date.now()) => {
   const lockedAt = Date.parse(envState?.lockedRelease?.at) || 0;
+  const testing = testingOf(envState, now);
   const out = {};
   const agents = runs
     .filter(canScoreOnTest)
@@ -625,6 +649,7 @@ export const testRunsOf = (env, envState, runs) => {
   (envState?.rlTestRuns || []).forEach((t) => {
     if (
       Date.parse(t.at) >= lockedAt &&
+      !testing[t.runId] &&
       runs.some((r) => r.id === t.runId) &&
       t.total
     )
@@ -642,11 +667,12 @@ export const testRunsOf = (env, envState, runs) => {
  * Each run's test-split score against the earlier run of the same way that
  * has one: { run, result, prev, prevResult, delta, verdict }, newest first.
  * verdict: "better" | "worse" | "same" | "first" (scored) · "pending"
- * (finished, not scored yet) · "unscored" (a model checkpoint) · "training"
+ * (finished, not scored yet) · "testing" (a test run is going, until endsAt) · "unscored" (a model checkpoint) · "training"
  * · "cancelled".
  */
-export const testResultsOf = (env, envState, runs) => {
-  const tests = testRunsOf(env, envState, runs);
+export const testResultsOf = (env, envState, runs, now = Date.now()) => {
+  const tests = testRunsOf(env, envState, runs, now);
+  const testing = testingOf(envState, now);
   return runs.map((run) => {
     const result = tests[run.id] || null;
     const prev =
@@ -666,6 +692,7 @@ export const testResultsOf = (env, envState, runs) => {
     if (run.status === "Running") verdict = "training";
     else if (run.status === "Cancelled") verdict = "cancelled";
     else if (run.way !== "agent") verdict = "unscored";
+    else if (testing[run.id]) verdict = "testing";
     else if (!result) verdict = "pending";
     else if (!prevResult) verdict = "first";
     else verdict = delta > 0 ? "better" : delta < 0 ? "worse" : "same";
@@ -676,6 +703,7 @@ export const testResultsOf = (env, envState, runs) => {
       prevResult,
       delta,
       verdict,
+      endsAt: testing[run.id] || null,
     };
   });
 };
@@ -685,6 +713,15 @@ export const costEstimateOf = (envState, perTask = ATTEMPTS_PER_TASK) => {
   const tasks = trainIdsOf(envState).length;
   const each = RL_SCALE.creditsPerSession;
   return { tasks, perTask, each, credits: tasks * perTask * each };
+};
+
+/** How many training runs there are on the locked release, for the RL
+    training tab's count. Cheap: never builds a run. */
+export const rlRunCountOf = (envState, now = Date.now()) => {
+  if (!envState?.lockedRelease || !trainIdsOf(envState).length) return 0;
+  const anchor = anchorOf(envState);
+  if (anchor == null) return 0;
+  return RUN_SPECS.filter((s) => anchor + s.at * SEC <= now).length;
 };
 
 /** Training runs still going on a locked environment with a key, for the

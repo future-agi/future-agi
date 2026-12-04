@@ -16,6 +16,8 @@ import {
   rlRunsOf,
   testResultsOf,
   testRunPatch,
+  testingOf,
+  TEST_RUN_MS,
 } from "../rlRuns";
 import {
   canLockSplit,
@@ -285,6 +287,24 @@ describe("test split and cost", () => {
     expect(t.passed / t.total).toBeLessThanOrEqual(
       newest.passRate + 0.5 / t.total,
     );
+  });
+
+  it("shows a started test run as testing until it ends, then scores it", () => {
+    const runs = runsOf(env, state, LATER);
+    const newest = runs.find((r) => r.name === "support-agent@b72c");
+    const next = { ...state, ...testRunPatch(env, state, newest, LATER) };
+    expect(testingOf(next, LATER + 1000)[newest.id]).toBe(LATER + TEST_RUN_MS);
+    const during = testResultsOf(env, next, runs, LATER + 1000).find(
+      (r) => r.run.id === newest.id,
+    );
+    expect(during.verdict).toBe("testing");
+    expect(during.result).toBeNull();
+    expect(during.endsAt).toBe(LATER + TEST_RUN_MS);
+    const after = testResultsOf(env, next, runs, LATER + TEST_RUN_MS + 1).find(
+      (r) => r.run.id === newest.id,
+    );
+    expect(["better", "worse", "same"]).toContain(after.verdict);
+    expect(after.endsAt).toBeNull();
   });
 
   it("scores neither a running run nor a model checkpoint", () => {

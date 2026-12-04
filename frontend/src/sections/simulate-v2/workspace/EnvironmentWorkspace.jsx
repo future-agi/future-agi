@@ -201,7 +201,8 @@ import PrivateUpdateBanner from "./PrivateUpdateBanner";
 import { privateUpdateOf } from "../_mock/envCopy";
 import DesignReview from "../environments/DesignReview";
 import { checksStateOf, isRlEnv, runChecksPatch } from "../_mock/release";
-import RlAccessTab from "./rl/RlAccessTab";
+import { rlRunCountOf, rlRunningCountOf } from "../_mock/rlRuns";
+import RlTrainingView from "./rl/RlTrainingView";
 import useReleaseAutoSave from "./useReleaseAutoSave";
 import { useRebuildForAgent } from "./useRebuildForAgent";
 import SaveFirstRelease from "../environments/SaveFirstRelease";
@@ -304,7 +305,7 @@ const TABS = [
     icon: "solar:magic-stick-3-linear",
     badge: "improvements",
   },
-  { id: "rl", label: "RL endpoint", icon: "solar:cpu-bolt-linear" },
+  { id: "rl-training", label: "RL training", icon: "solar:cpu-bolt-linear" },
   { id: "history", label: "History", icon: "solar:history-linear" },
   { id: "settings", label: "Settings", icon: "solar:settings-linear" },
 ];
@@ -313,9 +314,9 @@ const TABS = [
   The rail groups sibling views so it stays short as features land. Setup
   holds what defines the environment; Runs holds everything that ran against
   it (simulations, epochs, RL training). A group with more than one view shows
-  them as a second row. Settings is a gear at the end of the rail, and History
-  opens from the version pill ("See full history"). Every view keeps its own
-  step in the URL, so old links still land on the same page.
+  them as a second row. History stays a tab of its own (environment, agent and
+  scenario versions). Settings is a gear at the end of the rail. Every view
+  keeps its own step in the URL, so old links still land on the same page.
 */
 const TAB_GROUPS = [
   { id: "overview", label: "Overview", children: ["overview"] },
@@ -330,16 +331,28 @@ const TAB_GROUPS = [
   {
     id: "runs",
     label: "Runs",
-    children: ["runs", "improvements", "rl"],
+    children: ["runs", "improvements"],
     badge: "runs",
   },
+  /* RL training is its own tab: a trainer connects to this environment and
+     we score its attempts — a different job from running your agent. Chat
+     and browser environments only. */
+  {
+    id: "rl-training",
+    label: "RL training",
+    children: ["rl-training"],
+    badge: "rl-training",
+  },
+  /* Every environment, agent and scenario version, so it isn't tucked under
+     the environment's own version pill. */
+  { id: "history", label: "History", children: ["history"] },
 ];
 /* Inside a group, a view can read differently than it did as a tab. */
 const SUB_TAB_LABEL = { runs: "Simulations" };
 
 const PANEL_IDS = TABS.map((t) => t.id);
 /* Tabs that need a built environment — hidden until the first build finishes. */
-const UNBUILT_HIDDEN_TABS = ["runs", "improvements", "rl", "history"];
+const UNBUILT_HIDDEN_TABS = ["runs", "improvements", "rl-training", "history"];
 
 /* Suggested builder prompts per tab — the same console the build screen uses. */
 const CHIPS_BY_TAB = {
@@ -604,6 +617,16 @@ export default function EnvironmentWorkspace() {
      when it mounts) — "Save and connect my agent" after a scratch build. */
   const [connectKey, setConnectKey] = useState(0);
   const missingRate = searchParams.get("price") === "missing";
+  /* The old RL endpoint tab (/rl) is now the RL training tab; a voice,
+     multi-agent or MCP environment has none and lands on Runs. */
+  useEffect(() => {
+    if (step !== "rl" || !env) return;
+    const q = searchParams.toString();
+    navigate(
+      `${paths.dashboard.simulate.environmentStep(envId, isRlEnv(env) ? "rl-training" : "runs")}${q ? `?${q}` : ""}`,
+      { replace: true },
+    );
+  }, [step, env, envId]); // eslint-disable-line react-hooks/exhaustive-deps
   /* `?build=fk` shows a failed foreign-key check once (builder.md example). */
   const fkDemoUsed = useRef(false);
   /* While a first build runs, the tabs follow it until a tab is picked. */
@@ -750,6 +773,12 @@ export default function EnvironmentWorkspace() {
       : null;
   /* Make a copy: null, or { version } when a History entry preselects one. */
   const [copyOpen, setCopyOpen] = useState(null);
+  /* Settings is a drawer over the open tab, from the gear. An old
+     /settings link opens it over the Overview. */
+  const [settingsOpen, setSettingsOpen] = useState(step === "settings");
+  useEffect(() => {
+    if (step === "settings") setSettingsOpen(true);
+  }, [step]);
   const [templateOpen, setTemplateOpen] = useState(false);
   /* A newer release of the world this environment came from. */
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -1527,21 +1556,29 @@ export default function EnvironmentWorkspace() {
      the environment doesn't exist yet, so there's nothing to run, improve,
      chart or version. Those tabs come back once the build finishes. */
   const firstBuildOpen = !!envState?.versionBuild?.first;
-  /* RL access is for chat and browser environments: a voice or multi-agent one has no tab. */
+  /* RL is for chat and browser environments: a voice, multi-agent or MCP one
+     has no RL training tab; its release card says why. */
   const rlTab = isRlEnv(env);
+  /* RL writes: none while viewing an older version, or on a read-only copy
+     before it is locked. */
+  const rlPatch =
+    viewingOlder || (readOnlyEnv && !envState.lockedRelease) ? null : patch;
+  /* The RL training tab's count (training runs) and its live dot. */
+  const rlLive = rlTab ? rlRunningCountOf(envState) : 0;
   const visibleTabs = (
     firstBuildOpen
       ? TABS.filter((t) => !UNBUILT_HIDDEN_TABS.includes(t.id))
       : TABS
-  ).filter((t) => t.id !== "rl" || rlTab);
+  ).filter((t) => t.id !== "rl-training" || rlTab);
 
   /* Analytics is gone (Runs already charts pass rate): old links land on
-     Runs. RL access is a tab of its own again. */
+     Runs. RL training is a Runs view; /rl redirects to it (above). */
   const stepId = step === "analytics" ? "runs" : step;
   const panel =
     PANEL_IDS.includes(stepId) &&
-    !(stepId === "rl" && !rlTab) &&
-    !(firstBuildOpen && UNBUILT_HIDDEN_TABS.includes(stepId))
+    !(stepId === "rl-training" && !rlTab) &&
+    !(firstBuildOpen && UNBUILT_HIDDEN_TABS.includes(stepId)) &&
+    stepId !== "settings"
       ? stepId
       : "overview";
   /* Which horizontal tab is highlighted — `agent` (no tab of its own) keeps
@@ -1556,7 +1593,7 @@ export default function EnvironmentWorkspace() {
       .map((id) => visibleTabs.find((t) => t.id === id))
       .filter(Boolean),
   })).filter((g) => g.kids.length);
-  /* History and Settings sit outside the rail, so none is lit for them. */
+  /* Settings sits outside the rail (the gear), so no tab is lit for it. */
   const activeGroup =
     visibleGroups.find((g) => g.kids.some((t) => t.id === activeTab)) || null;
 
@@ -1571,6 +1608,7 @@ export default function EnvironmentWorkspace() {
        the manual runs put "2" on the tab above a list of 11. */
     runs: runListCount(env, envState) || null,
     improvements: (envState.optimizations || []).length || null,
+    "rl-training": rlTab ? rlRunCountOf(envState) || null : null,
   };
   /*
     Setup gaps are shown as amber dots on the rail items that own them
@@ -4505,6 +4543,66 @@ export default function EnvironmentWorkspace() {
           )}
         </SideDrawer>
         <SideDrawer
+          open={settingsOpen}
+          onClose={() => {
+            setSettingsOpen(false);
+            /* Drop an old /settings link so a refresh doesn't reopen it. */
+            if (step === "settings") go("overview");
+          }}
+          width={{ xs: "100%", md: 640 }}
+        >
+          {settingsOpen && (
+            <Stack sx={{ height: "100%" }}>
+              <Stack
+                direction="row"
+                alignItems="center"
+                gap={1}
+                sx={{
+                  px: 2.5,
+                  py: 1.75,
+                  borderBottom: "1px solid",
+                  borderColor: "divider",
+                }}
+              >
+                <Typography sx={{ flex: 1, typography: "m3", fontWeight: 600 }}>
+                  Settings
+                </Typography>
+                <IconButton
+                  size="small"
+                  aria-label="Close"
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    if (step === "settings") go("overview");
+                  }}
+                >
+                  <Iconify icon="solar:close-linear" width={18} />
+                </IconButton>
+              </Stack>
+              <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+                <SettingsPanel
+                  env={worldEnv}
+                  envState={envState}
+                  patch={patch}
+                  locked={readOnlyEnv}
+                  runMode={
+                    runModeSwitch
+                      ? {
+                          current:
+                            runModeSwitch.to === "live" ? "sealed" : "live",
+                          onSwitch: switchRunMode,
+                        }
+                      : null
+                  }
+                  onFork={() => setCopyOpen({})}
+                  onDelete={
+                    isSeededTemplate ? undefined : () => setConfirmDelete(env)
+                  }
+                />
+              </Box>
+            </Stack>
+          )}
+        </SideDrawer>
+        <SideDrawer
           open={inbox.open}
           onClose={() => setInbox({ open: false, focus: null })}
           width={{ xs: "100%", md: 640 }}
@@ -4886,6 +4984,7 @@ export default function EnvironmentWorkspace() {
                           counts={counts}
                           gaps={g.kids.flatMap((t) => gapsByStep[t.id] || [])}
                           changed={g.kids.some((t) => changedTabs.has(t.id))}
+                          live={g.id === "rl-training" && rlLive > 0}
                         />
                       }
                     />
@@ -4894,18 +4993,13 @@ export default function EnvironmentWorkspace() {
                 <IconButton
                   size="small"
                   aria-label="Settings"
-                  aria-current={panel === "settings" ? "page" : undefined}
-                  onClick={() => {
-                    followBuild.current = false;
-                    go("settings");
-                  }}
+                  aria-pressed={settingsOpen}
+                  onClick={() => setSettingsOpen(true)}
                   sx={{
                     flexShrink: 0,
                     ml: 1,
-                    color:
-                      panel === "settings" ? "text.primary" : "text.secondary",
-                    bgcolor:
-                      panel === "settings" ? "action.selected" : "transparent",
+                    color: settingsOpen ? "text.primary" : "text.secondary",
+                    bgcolor: settingsOpen ? "action.selected" : "transparent",
                   }}
                 >
                   <Iconify icon="solar:settings-linear" width={16} />
@@ -5051,15 +5145,11 @@ export default function EnvironmentWorkspace() {
                       env={{ envId: env.id, label: env.name }}
                     />
                   </Box>
-                ) : panel === "rl" ? (
-                  <RlAccessTab
+                ) : panel === "rl-training" ? (
+                  <RlTrainingView
                     env={worldEnv}
                     envState={envState}
-                    patch={
-                      viewingOlder || (readOnlyEnv && !envState.lockedRelease)
-                        ? null
-                        : patch
-                    }
+                    patch={rlPatch}
                     onGo={go}
                   />
                 ) : panel === "world" ? (
@@ -5094,26 +5184,6 @@ export default function EnvironmentWorkspace() {
                     readOnly={readOnlyEnv}
                     onCopy={(label) => setCopyOpen({ version: label })}
                   />
-                ) : panel === "settings" ? (
-                  <SettingsPanel
-                    env={worldEnv}
-                    envState={envState}
-                    patch={patch}
-                    locked={readOnlyEnv}
-                    runMode={
-                      runModeSwitch
-                        ? {
-                            current:
-                              runModeSwitch.to === "live" ? "sealed" : "live",
-                            onSwitch: switchRunMode,
-                          }
-                        : null
-                    }
-                    onFork={() => setCopyOpen({})}
-                    onDelete={
-                      isSeededTemplate ? undefined : () => setConfirmDelete(env)
-                    }
-                  />
                 ) : panel === "build" ? (
                   <BuildRecordPanel
                     env={worldEnv}
@@ -5145,7 +5215,14 @@ export default function EnvironmentWorkspace() {
 
 /* ── one horizontal tab's label — name + optional count + gap badge ─────── */
 
-function TabLabel({ tab, counts, gaps, changed = false, small = false }) {
+function TabLabel({
+  tab,
+  counts,
+  gaps,
+  changed = false,
+  small = false,
+  live = false,
+}) {
   const count = tab.badge ? counts[tab.id] : null;
   return (
     <Stack direction="row" alignItems="center" spacing={0.75}>
@@ -5170,6 +5247,19 @@ function TabLabel({ tab, counts, gaps, changed = false, small = false }) {
             borderRadius: "50%",
             flexShrink: 0,
             bgcolor: "status.discovery.solid",
+          }}
+        />
+      )}
+      {/* Something is running here right now (a training run). */}
+      {live && (
+        <Box
+          aria-label="Running now"
+          sx={{
+            width: 6,
+            height: 6,
+            borderRadius: "50%",
+            flexShrink: 0,
+            bgcolor: "status.success.fg",
           }}
         />
       )}
@@ -5222,6 +5312,7 @@ function TabLabel({ tab, counts, gaps, changed = false, small = false }) {
 }
 TabLabel.propTypes = {
   changed: PropTypes.bool,
+  live: PropTypes.bool,
   small: PropTypes.bool,
   tab: PropTypes.object,
   counts: PropTypes.object,
