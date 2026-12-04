@@ -2322,14 +2322,6 @@ class TestLiveTrialEvidenceReceiptAuthority:
             lambda *args, **kwargs: None,
         )
 
-        removed_keys: list[str] = []
-
-        def _remove_object(_bucket_name, object_name):
-            removed_keys.append(object_name)
-            storage.objects.pop(object_name, None)
-
-        monkeypatch.setattr(storage, "remove_object", _remove_object, raising=False)
-
         job, attempt_1, executions = _create_vapi_running_job(
             organization, workspace, key_prefix="fenced-same-digest"
         )
@@ -2354,9 +2346,34 @@ class TestLiveTrialEvidenceReceiptAuthority:
         ).encode("utf-8")
         shared_trace_sha = hashlib.sha256(shared_trace_bytes).hexdigest()
         replacement_holder: dict[str, HostedHarnessAttempt] = {}
+        attempt_2_uploaded = False
+        removed_keys: list[str] = []
         original_put_object = storage.put_object
 
-        def _race_replacement_same_digest_upload(
+        def _upload_attempt_2_same_digest():
+            nonlocal attempt_2_uploaded
+            if attempt_2_uploaded:
+                return
+            attempt_2_uploaded = True
+            ingest_artifact(
+                replacement_holder["attempt_2"],
+                digest=shared_trace_sha,
+                kind="tool_trace",
+                size=len(shared_trace_bytes),
+                content_type="application/x-ndjson",
+                scenario_key=target.execution_key,
+                stream=io.BytesIO(shared_trace_bytes),
+            )
+
+        def _remove_object(_bucket_name, object_name):
+            if "attempt_2" in replacement_holder:
+                _upload_attempt_2_same_digest()
+            removed_keys.append(object_name)
+            storage.objects.pop(object_name, None)
+
+        monkeypatch.setattr(storage, "remove_object", _remove_object, raising=False)
+
+        def _supersede_attempt_before_final_tx(
             bucket_name, object_name, data, length, content_type=None, metadata=None
         ):
             original_put_object(
@@ -2371,8 +2388,6 @@ class TestLiveTrialEvidenceReceiptAuthority:
                 shared_trace_sha in object_name
                 and "attempt_2" not in replacement_holder
             ):
-                # Register Attempt 2 (superseding Attempt 1) and upload the identical digest
-                # while Attempt 1 is between put_object and its final atomic block.
                 HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
                     state=HostedHarnessJob.State.COMPLETED,
                     current_stage="completed",
@@ -2388,19 +2403,11 @@ class TestLiveTrialEvidenceReceiptAuthority:
                 job.test_execution.refresh_from_db()
                 with override_settings(HARNESS_PUBLIC_BASE_URL=BASE_URL):
                     rerun_calls_in_run(job.test_execution, [call_execution.id])
-                attempt_2 = register_attempt(job.id, endpoint_base_url=BASE_URL).attempt
-                replacement_holder["attempt_2"] = attempt_2
-                ingest_artifact(
-                    attempt_2,
-                    digest=shared_trace_sha,
-                    kind="tool_trace",
-                    size=len(shared_trace_bytes),
-                    content_type="application/x-ndjson",
-                    scenario_key=target.execution_key,
-                    stream=io.BytesIO(shared_trace_bytes),
-                )
+                replacement_holder["attempt_2"] = register_attempt(
+                    job.id, endpoint_base_url=BASE_URL
+                ).attempt
 
-        monkeypatch.setattr(storage, "put_object", _race_replacement_same_digest_upload)
+        monkeypatch.setattr(storage, "put_object", _supersede_attempt_before_final_tx)
         with pytest.raises(HostedHarnessError) as exc_info:
             ingest_artifact(
                 attempt_1,
@@ -2416,7 +2423,11 @@ class TestLiveTrialEvidenceReceiptAuthority:
         assert exc_info.value.code == "attempt_superseded"
         assert exc_info.value.status_code == status.HTTP_409_CONFLICT
         assert removed_keys == []
+        assert not HostedHarnessArtifact.no_workspace_objects.filter(
+            job=job, sha256=shared_trace_sha
+        ).exists()
 
+        _upload_attempt_2_same_digest()
         attempt_2 = replacement_holder["attempt_2"]
         artifact = HostedHarnessArtifact.no_workspace_objects.get(
             job=job, sha256=shared_trace_sha
