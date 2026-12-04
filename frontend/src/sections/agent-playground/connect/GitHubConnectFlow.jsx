@@ -599,7 +599,7 @@ export default function GitHubConnectFlow({
       },
       onError: (e) => {
         if (currentSource.current !== scannedFor) return;
-        setScanFailed(errorMessage(e));
+        setScanFailed({ key: scannedFor, detail: errorMessage(e) });
       },
     });
   };
@@ -616,6 +616,7 @@ export default function GitHubConnectFlow({
     findAgentsNow.current();
   }, [stage, scanKey, canConnect]);
   const scanCurrent = !!scanSource && JSON.stringify(scanSource) === sourceKey;
+  const scanError = scanFailed?.key === sourceKey ? scanFailed.detail : null;
 
   const chosenFolder = manual ? subfolder.trim() : picked?.subfolder || "";
   const chosenEntry = manual ? "" : picked?.entry || "";
@@ -789,11 +790,11 @@ export default function GitHubConnectFlow({
   let hint;
   if (stage === "pick") {
     let found = null;
-    if (scanFailed) {
+    if (scanError) {
       found = (
         <ErrorState
           title="Couldn't read the repository"
-          detail={scanFailed}
+          detail={scanError}
           onRetry={findAgents}
           sx={{ py: 2 }}
           data-testid="scan-start-error"

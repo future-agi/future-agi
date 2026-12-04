@@ -223,6 +223,29 @@ describe("GitHubConnectFlow", () => {
     expect(mockStartScan).toHaveBeenCalledTimes(2);
   });
 
+  it("drops the read error once the link is cleared or changed", () => {
+    startAt({ mode: "link", link: "acme/one", stage: "pick" });
+    act(() =>
+      mockStartScan.mock.calls[0][1].onError({
+        response: { data: { detail: "GitHub is limiting requests." } },
+      }),
+    );
+    expect(screen.getByTestId("scan-start-error")).toBeInTheDocument();
+
+    const linkBox = screen.getByPlaceholderText(
+      "https://github.com/owner/repo",
+    );
+    fireEvent.change(linkBox, { target: { value: "" } });
+    expect(screen.queryByTestId("scan-start-error")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+
+    fireEvent.change(linkBox, { target: { value: "acme/two" } });
+    expect(screen.queryByTestId("scan-start-error")).toBeNull();
+    fireEvent.blur(linkBox);
+    expect(mockStartScan).toHaveBeenCalledTimes(2);
+    expect(mockStartScan.mock.calls[1][0].repository).toBe("acme/two");
+  });
+
   it("opens a saved scan without scanning again", () => {
     scanState.data = TWO_AGENTS;
     startAt({
