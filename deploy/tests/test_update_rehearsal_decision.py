@@ -484,7 +484,12 @@ class RehearsalWorkflowTest(unittest.TestCase):
         )
 
     def test_each_real_job_records_what_it_proved_only_on_success(self):
-        for job, kind in (("automatic-upgrade", "upgrade"), ("automatic-a-b-c", "abc")):
+        # Each upgrade leg uploads its own marker, named for its scenario; the
+        # file inside stays upgrade.json, the one member the probe accepts.
+        for job, kind, name in (
+            ("automatic-upgrade", "upgrade", "upgrade-${{ matrix.scenario }}"),
+            ("automatic-a-b-c", "abc", "abc"),
+        ):
             body = self.job(job)
             record = self.step(body, "name: Record the rehearsal this run proved")
             self.assertIn("        if: success()\n", record, job)
@@ -500,7 +505,7 @@ class RehearsalWorkflowTest(unittest.TestCase):
                 "        if: success()\n"
                 "        uses: actions/upload-artifact@v4\n"
                 "        with:\n"
-                "          name: real-rehearsal-proof-" + kind + "\n"
+                "          name: real-rehearsal-proof-" + name + "\n"
                 "          path: ${{ runner.temp }}/real-rehearsal-proof/" + kind + ".json\n"
                 "          if-no-files-found: error\n"
                 "          retention-days: 30",
@@ -515,6 +520,128 @@ class RehearsalWorkflowTest(unittest.TestCase):
                 body.index("- name: Retain the proof marker\n"),
             )
         self.assertEqual(self.text.count("name: real-rehearsal-proof-"), 3)
+
+    UPGRADE_NAME = (
+        "Real automatic latest-stable to PR and cold restore (${{ matrix.scenario }})"
+    )
+
+    def test_the_upgrade_job_runs_forward_and_restore_as_two_independent_legs(self):
+        body = self.job("automatic-upgrade")
+        head = body.split("    steps:\n", 1)[0]
+        self.assertTrue(body.startswith("    name: " + self.UPGRADE_NAME + "\n"))
+        # The matrix comes after the job's first if:, which stays as pinned
+        # above, and it is the only matrix key. A failing leg does not cancel
+        # the other.
+        strategy = (
+            "    strategy:\n"
+            "      fail-fast: false\n"
+            "      matrix:\n"
+            "        scenario: [forward, restore]\n"
+            "    runs-on: ubuntu-24.04\n"
+        )
+        self.assertIn(strategy, head)
+        self.assertLess(head.index("\n    if: "), head.index("\n    strategy:\n"))
+        self.assertEqual(head.count("strategy:"), 1)
+        # Nothing passes between legs: no artifact download, cache, or job
+        # that needs another leg.
+        self.assertIn("    needs: changes\n", head)
+        self.assertEqual(head.count("needs:"), 1)
+        for text in ("download-artifact", "actions/cache", "needs.automatic-upgrade"):
+            self.assertNotIn(text, body, text)
+        self.assertIsNone(re.search(r"needs:.*automatic-upgrade", self.text))
+        # Each leg runs only its own scenario.
+        launch = self.step(
+            body,
+            "name: Build PR OCI images, transport only over loopback, qualify, then the scheduler scenario of this leg",
+        )
+        self.assertIn("          SCENARIO: ${{ matrix.scenario }}\n", launch)
+        self.assertIn(
+            'python -I deploy/tests/update_e2e/acceptance.py --mode upgrade --scenario "$SCENARIO" \\\n',
+            launch,
+        )
+        # Each leg uploads under its own names: one result and one marker.
+        self.assertIn(
+            "          name: automatic-upgrade-result-${{ matrix.scenario }}\n", body
+        )
+        self.assertEqual(body.count("uses: actions/upload-artifact@v4\n"), 2)
+        self.assertEqual(body.count("          name: "), 2)
+        record = self.step(body, "name: Record the rehearsal this run proved")
+        self.assertIn(
+            "        env:\n          SCENARIO: ${{ matrix.scenario }}\n        run: |\n",
+            record,
+        )
+
+    def test_the_upgrade_legs_match_what_the_proof_probe_reads(self):
+        # scripts/update-rehearsal-proven.sh finds the legs by job name and
+        # marker name and accepts one extra marker key, "scenario".
+        probe = (ROOT / "scripts/update-rehearsal-proven.sh").read_text()
+        job = re.search(r"^UPGRADE_JOB='([^']+)'$", probe, re.M).group(1)
+        artifact = re.search(r"^UPGRADE_ARTIFACT=(\S+)$", probe, re.M).group(1)
+        name_re = re.search(r"^upgrade_name_re='([^']+)'$", probe, re.M).group(1)
+        scenario_re = re.search(r"^scenario_re='([^']+)'$", probe, re.M).group(1)
+        self.assertIn('common("upgrade"; ["scenario"])', probe)
+        self.assertIn(
+            'keys - ["kind", "run_attempt", "run_id", "schema_version", "source", "tested_commit", "tested_tree"]',
+            probe,
+        )
+        self.assertIn("fetch_marker \"$up_id\" \"$up_size\" upgrade.json", probe)
+        body = self.job("automatic-upgrade")
+        marker = re.search(r"\n          name: (real-rehearsal-proof-[^\n]+)\n", body).group(1)
+        legs = re.search(r"\n        scenario: \[([a-z, ]+)\]\n", body).group(1).split(", ")
+        self.assertEqual(legs, ["forward", "restore"])
+        for scenario in legs:
+            rendered = self.UPGRADE_NAME.replace("${{ matrix.scenario }}", scenario)
+            self.assertEqual(rendered, job + " (" + scenario + ")")
+            self.assertNotEqual(rendered, job)
+            name = marker.replace("${{ matrix.scenario }}", scenario)
+            self.assertEqual(name, artifact + "-" + scenario)
+            self.assertIsNotNone(re.fullmatch(name_re.strip("^$"), name), name)
+            self.assertIsNotNone(re.fullmatch(scenario_re.strip("^$"), scenario))
+            proof = self.upgrade_marker(scenario)
+            self.assertEqual(
+                sorted(proof),
+                [
+                    "kind",
+                    "run_attempt",
+                    "run_id",
+                    "scenario",
+                    "schema_version",
+                    "source",
+                    "tested_commit",
+                    "tested_tree",
+                ],
+            )
+            self.assertEqual(proof["scenario"], scenario)
+            self.assertEqual(sorted(proof["source"]), ["components", "fallback", "latest", "tag"])
+
+    def upgrade_marker(self, scenario):
+        """The marker the upgrade leg writes for `scenario` from a fixed input."""
+        inputs = {
+            "mode": "upgrade",
+            "versions": ["v1.61.0", "v1.62.0"],
+            "candidates": {
+                "v1.61.0": {
+                    "components": {
+                        "standalone": {
+                            "image": "docker.io/futureagi/standalone:v1.61.0",
+                            "digest": "sha256:" + "a" * 64,
+                        }
+                    }
+                },
+                "v1.62.0": {},
+            },
+            "scenarios": [scenario],
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            out, marker = Path(temp), Path(temp) / "upgrade.json"
+            (out / "inputs.json").write_text(json.dumps(inputs))
+            result = self.write_marker(
+                "automatic-upgrade",
+                ["upgrade", str(out), str(marker), "d" * 40],
+                extra={"SCENARIO": scenario},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(marker.read_text())
 
     def test_the_distributed_trials_record_what_they_proved_only_on_success(self):
         body = self.job("distributed-trials-upgrade")
@@ -673,13 +800,15 @@ class RehearsalWorkflowTest(unittest.TestCase):
             "versions": ["v1.61.0", "v1.62.0"],
             "candidates": {"v1.61.0": {"components": components}, "v1.62.0": {}},
             "run_id": 9876543210,
+            "scenarios": ["forward"],
         }
         pins = {
             name: {"image": pin["image"], "digest": pin["digest"]}
             for name, pin in components.items()
         }
+        forward = {"SCENARIO": "forward"}
 
-        def expected(latest, fallback):
+        def expected(latest, fallback, scenario="forward"):
             return json.dumps(
                 {
                     "schema_version": 1,
@@ -688,6 +817,7 @@ class RehearsalWorkflowTest(unittest.TestCase):
                     "run_attempt": 2,
                     "tested_commit": "c" * 40,
                     "tested_tree": tree,
+                    "scenario": scenario,
                     "source": {
                         "tag": "v1.61.0",
                         "latest": latest,
@@ -704,10 +834,17 @@ class RehearsalWorkflowTest(unittest.TestCase):
             out, marker = Path(temp), Path(temp) / "marker.json"
             (out / "inputs.json").write_text(json.dumps(inputs))
             args = ["upgrade", str(out), str(marker), tree]
-            result = self.write_marker("automatic-upgrade", args)
+            result = self.write_marker("automatic-upgrade", args, extra=forward)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(marker.read_text(), expected("v1.61.0", False))
             marker.unlink()
+            # The restore leg records restore.
+            (out / "inputs.json").write_text(json.dumps({**inputs, "scenarios": ["restore"]}))
+            result = self.write_marker("automatic-upgrade", args, extra={"SCENARIO": "restore"})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(marker.read_text(), expected("v1.61.0", False, "restore"))
+            marker.unlink()
+            (out / "inputs.json").write_text(json.dumps(inputs))
             (out / "upgrade-source.json").write_text(
                 json.dumps(
                     {
@@ -718,7 +855,7 @@ class RehearsalWorkflowTest(unittest.TestCase):
                     }
                 )
             )
-            result = self.write_marker("automatic-upgrade", args)
+            result = self.write_marker("automatic-upgrade", args, extra=forward)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(marker.read_text(), expected("v1.62.0", True))
             marker.unlink()
@@ -733,15 +870,39 @@ class RehearsalWorkflowTest(unittest.TestCase):
                 broken = json.loads(json.dumps(inputs))
                 broken["candidates"]["v1.61.0"]["components"]["standalone"][name] = value
                 (out / "inputs.json").write_text(json.dumps(broken))
-                result = self.write_marker("automatic-upgrade", args)
+                result = self.write_marker("automatic-upgrade", args, extra=forward)
                 self.assertNotEqual(result.returncode, 0, value)
                 self.assertFalse(marker.exists(), value)
             (out / "inputs.json").write_text(json.dumps(inputs))
-            result = self.write_marker("automatic-upgrade", args, sha="c" * 39)
+            # A leg scenario that is missing, out of form, or not the one its
+            # acceptance inputs selected writes nothing and fails.
+            for extra in (
+                {},
+                {"SCENARIO": ""},
+                {"SCENARIO": "both"},
+                {"SCENARIO": "Forward"},
+                {"SCENARIO": "forward\n"},
+                {"SCENARIO": "restore"},
+            ):
+                result = self.write_marker("automatic-upgrade", args, extra=extra)
+                self.assertNotEqual(result.returncode, 0, extra)
+                self.assertFalse(marker.exists(), extra)
+            for scenarios in (None, [], ["forward", "restore"], "forward", ["restore"]):
+                selection = dict(inputs)
+                if scenarios is None:
+                    del selection["scenarios"]
+                else:
+                    selection["scenarios"] = scenarios
+                (out / "inputs.json").write_text(json.dumps(selection))
+                result = self.write_marker("automatic-upgrade", args, extra=forward)
+                self.assertNotEqual(result.returncode, 0, scenarios)
+                self.assertFalse(marker.exists(), scenarios)
+            (out / "inputs.json").write_text(json.dumps(inputs))
+            result = self.write_marker("automatic-upgrade", args, sha="c" * 39, extra=forward)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(marker.exists())
             (out / "inputs.json").unlink()
-            result = self.write_marker("automatic-upgrade", args)
+            result = self.write_marker("automatic-upgrade", args, extra=forward)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(marker.exists())
 

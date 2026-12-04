@@ -60,7 +60,7 @@ def _validate_tags(tags: list[str]) -> None:
     ):
         raise SkillsHubError(
             "invalid_tags",
-            "Use up to 20 lowercase tags of at most 40 characters.",
+            f"Use up to {MAX_TAGS} lowercase tags of at most 40 characters.",
             status=400,
         )
 

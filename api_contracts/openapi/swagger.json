@@ -2770,7 +2770,7 @@
             "post": {
                 "operationId": "accounts_organization_members_reactivate_create",
                 "summary": "POST /accounts/organization/members/reactivate/",
-                "description": "Re-activates a deactivated org membership and restores workspace\nmemberships that were soft-deactivated during removal.  If no prior\nworkspace memberships exist, the user is added to the default workspace.",
+                "description": "Re-activates a deactivated org membership and restores workspace\nmemberships that were soft-deactivated during removal.  If no prior\nworkspace memberships exist, the user is added to the default workspace.\n\nAn account that is off as a whole is turned back on only when this\norganization turned it off (``User.deactivation_source``). With\n``ACCOUNT_REACTIVATE_UNSOURCED`` on, one with no recorded source is also\nturned back on when this organization holds its only membership. One\nturned off by staff never is. Any other such account gets the\nno-deactivated-membership answer, and the only change is that an invite\nstill pending for it here is cancelled, along with the membership that\nwas waiting on it.",
                 "parameters": [
                     {
                         "name": "data",
@@ -58418,6 +58418,86 @@
                 }
             ]
         },
+        "/model-hub/skills/limits/": {
+            "get": {
+                "operationId": "model-hub_skills_limits_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "410": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "428": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsConflictError"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsChecksError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsLimitsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "Skills"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/model-hub/skills/loads/": {
             "get": {
                 "operationId": "model-hub_skills_loads_list",
@@ -101301,7 +101381,15 @@
             "get": {
                 "operationId": "tracer_project_read",
                 "description": "Get a single project by ID with sampling rate.",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "include_has_traces",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -101337,6 +101425,7 @@
                 "tags": [
                     "tracer"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "put": {
@@ -172903,6 +172992,69 @@
                 }
             }
         },
+        "SkillsHubLimits": {
+            "required": [
+                "max_tags",
+                "max_files",
+                "max_file_bytes",
+                "max_version_bytes",
+                "max_zip_bytes",
+                "max_unzipped_bytes",
+                "max_import_skills",
+                "max_loose_files"
+            ],
+            "type": "object",
+            "properties": {
+                "max_tags": {
+                    "title": "Max tags",
+                    "type": "integer"
+                },
+                "max_files": {
+                    "title": "Max files",
+                    "type": "integer"
+                },
+                "max_file_bytes": {
+                    "title": "Max file bytes",
+                    "type": "integer"
+                },
+                "max_version_bytes": {
+                    "title": "Max version bytes",
+                    "type": "integer"
+                },
+                "max_zip_bytes": {
+                    "title": "Max zip bytes",
+                    "type": "integer"
+                },
+                "max_unzipped_bytes": {
+                    "title": "Max unzipped bytes",
+                    "type": "integer"
+                },
+                "max_import_skills": {
+                    "title": "Max import skills",
+                    "type": "integer"
+                },
+                "max_loose_files": {
+                    "title": "Max loose files",
+                    "type": "integer"
+                }
+            }
+        },
+        "SkillsLimitsResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/SkillsHubLimits"
+                }
+            }
+        },
         "LoadAgent": {
             "required": [
                 "key",
@@ -203558,6 +203710,64 @@
             },
             "x-nullable": true
         },
+        "RunRegradeEvalChange": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "RunRegradeAvailable": {
+            "description": "Re-gradable eval edits or tool-call evaluation turned on since this run was graded; null when unchanged or not re-gradable.",
+            "required": [
+                "changed_evals",
+                "tool_evaluation_added",
+                "regrade_call_count",
+                "scenario_count",
+                "estimated_credits"
+            ],
+            "type": "object",
+            "properties": {
+                "changed_evals": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RunRegradeEvalChange"
+                    }
+                },
+                "tool_evaluation_added": {
+                    "title": "Tool evaluation added",
+                    "type": "boolean"
+                },
+                "regrade_call_count": {
+                    "title": "Regrade call count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "scenario_count": {
+                    "title": "Scenario count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "estimated_credits": {
+                    "title": "Estimated credits",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "RunExecution": {
             "required": [
                 "id",
@@ -203706,6 +203916,9 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "regrade_available": {
+                    "$ref": "#/definitions/RunRegradeAvailable"
                 }
             }
         },
@@ -209831,8 +210044,7 @@
                     "items": {
                         "type": "string",
                         "format": "uuid"
-                    },
-                    "minItems": 1
+                    }
                 },
                 "enable_tool_evaluation": {
                     "title": "Enable tool evaluation",
@@ -223276,6 +223488,46 @@
                 }
             }
         },
+        "DebugAnalysisCost": {
+            "required": [
+                "status",
+                "credits",
+                "credits_max",
+                "calls_count",
+                "already_run"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "estimated",
+                        "actual",
+                        "unavailable"
+                    ]
+                },
+                "credits": {
+                    "title": "Credits",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "credits_max": {
+                    "title": "Credits max",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "calls_count": {
+                    "title": "Calls count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "already_run": {
+                    "title": "Already run",
+                    "type": "boolean"
+                }
+            }
+        },
         "DebugAnalysisSummary": {
             "required": [
                 "measured_call_count",
@@ -223407,6 +223659,62 @@
                 }
             }
         },
+        "DebugAnalysisScoringWarning": {
+            "required": [
+                "kind",
+                "affected_call_ids",
+                "affected_call_count",
+                "affected_goals",
+                "message",
+                "estimated_regrade_credits",
+                "regrade_call_count"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "tool_evaluation_disabled"
+                    ]
+                },
+                "affected_call_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "affected_call_count": {
+                    "title": "Affected call count",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "affected_goals": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "estimated_regrade_credits": {
+                    "title": "Estimated regrade credits",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "regrade_call_count": {
+                    "title": "Regrade call count",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            },
+            "x-nullable": true
+        },
         "TestExecutionDebugAnalysisResponse": {
             "required": [
                 "test_execution_id",
@@ -223416,9 +223724,11 @@
                 "error_message",
                 "report",
                 "findings",
+                "cost",
                 "summary",
                 "goals",
-                "one_offs"
+                "one_offs",
+                "scoring_warning"
             ],
             "type": "object",
             "properties": {
@@ -223464,6 +223774,9 @@
                         "$ref": "#/definitions/DebugAnalysisFinding"
                     }
                 },
+                "cost": {
+                    "$ref": "#/definitions/DebugAnalysisCost"
+                },
                 "summary": {
                     "$ref": "#/definitions/DebugAnalysisSummary"
                 },
@@ -223478,6 +223791,9 @@
                     "items": {
                         "$ref": "#/definitions/DebugAnalysisWay"
                     }
+                },
+                "scoring_warning": {
+                    "$ref": "#/definitions/DebugAnalysisScoringWarning"
                 }
             }
         },
@@ -251008,6 +251324,26 @@
                 }
             }
         },
+        "LinkedAgentRef": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
         "ProjectListItem": {
             "required": [
                 "id",
@@ -251102,6 +251438,9 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "linked_agent": {
+                    "$ref": "#/definitions/LinkedAgentRef"
                 }
             }
         },
@@ -251285,6 +251624,14 @@
                 "sampling_rate": {
                     "title": "Sampling rate",
                     "type": "number"
+                },
+                "linked_agent": {
+                    "$ref": "#/definitions/LinkedAgentRef"
+                },
+                "has_traces": {
+                    "title": "Has traces",
+                    "type": "boolean",
+                    "x-nullable": true
                 }
             }
         },
@@ -257581,6 +257928,37 @@
         "UserAlertMonitorBulkMuteRequest": {
             "type": "object",
             "properties": {
+                "search_text": {
+                    "title": "Search text",
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "default": []
+                },
+                "status": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "triggered",
+                            "healthy"
+                        ]
+                    },
+                    "default": []
+                },
+                "metric_type": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "default": []
+                },
                 "ids": {
                     "type": "array",
                     "items": {
