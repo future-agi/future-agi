@@ -65,11 +65,18 @@ vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => ({
   },
 }));
 
-// The drawer has its own reads; the page only opens it.
+// The drawers have their own reads; the page only opens them.
 vi.mock("../NewEpochDrawer", () => ({
   default: ({ open }: { open: boolean }) =>
     open ? <p>New epoch drawer</p> : null,
 }));
+vi.mock(
+  "src/sections/simulate/environments/workspace/improvements/VerifyChangeDrawer",
+  () => ({
+    default: ({ open }: { open: boolean }) =>
+      open ? <p>Verify change drawer</p> : null,
+  }),
+);
 
 const { default: EpochsPage } = await import("../EpochsPage");
 
@@ -115,6 +122,10 @@ describe("EpochsPage", () => {
   it("groups the workspace's epochs under their environments, newest group first", () => {
     show();
 
+    expect(
+      screen.getByRole("columnheader", { name: "Pull request" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Hand-off" })).toBeNull();
     const booking = screen.getByTestId(`epoch-group-${BOOKING.id}`);
     const returns = screen.getByTestId(`epoch-group-${RETURNS.id}`);
     expect(within(booking).getByText("Booking line")).toBeInTheDocument();
@@ -312,5 +323,13 @@ describe("EpochsPage", () => {
 
     await user.click(screen.getByRole("button", { name: "New epoch" }));
     expect(screen.getByText("New epoch drawer")).toBeInTheDocument();
+  });
+
+  it("opens the Verify a change drawer", async () => {
+    const user = userEvent.setup();
+    show();
+
+    await user.click(screen.getByRole("button", { name: "Verify a change" }));
+    expect(screen.getByText("Verify change drawer")).toBeInTheDocument();
   });
 });

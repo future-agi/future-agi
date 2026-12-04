@@ -190,6 +190,7 @@ def emit_spans_to_collector(
     workspace_id: str | None,
     service_name: str = "fi-simulation",
     workspace_key: bool = False,
+    resource_attributes: dict[str, Any] | None = None,
 ) -> int:
     """Export ``spans`` to the collector; returns the count exported, 0 on failure.
 
@@ -219,4 +220,5 @@ def emit_spans_to_collector(
         api_key=api_key,
         secret_key=secret_key,
         service_name=service_name,
+        resource_attributes=resource_attributes,
     )

@@ -1551,6 +1551,23 @@ class NativeBoundaryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             real.acceptance_reserve_seconds('restore')
 
+    def test_a_single_scenario_job_reserves_time_for_its_own_scenario_only(self):
+        start=2*real.MEASURED_FIRST_BOOT_SECONDS+60
+        boot=start+4*real.STABILITY_SECONDS
+        update=2*real.CRON_PERIOD_SECONDS+60+start+real.STABILITY_SECONDS+7*real.STABILITY_SECONDS
+        forward=boot+update
+        restore=boot+update+start+2*real.CRON_PERIOD_SECONDS+60
+        self.assertEqual(real.acceptance_reserve_seconds('upgrade',['forward']),forward)
+        self.assertEqual(real.acceptance_reserve_seconds('upgrade',['restore']),restore)
+        # Both scenarios, named or by default, keep the reserve as before.
+        for scenarios in (None,['forward','restore']):
+            self.assertEqual(real.acceptance_reserve_seconds('upgrade',scenarios),forward+restore)
+        self.assertEqual(real.acceptance_reserve_seconds('a-b-c',['forward']),real.acceptance_reserve_seconds('a-b-c'))
+        for mode,scenarios in (('upgrade',[]),('upgrade',['forward','forward']),('upgrade',['other']),
+                               ('a-b-c',['restore'])):
+            with self.subTest(mode=mode,scenarios=scenarios), self.assertRaises(ValueError):
+                real.acceptance_reserve_seconds(mode,scenarios)
+
     def test_product_operations_use_the_runner_proven_isolated_invocation(self):
         h=real.ProductHarness(Path.home()/'fagi-unit-app-python',ROOT,'fagi-upd-e2e-real-unit')
         output=b'Django startup log line\n{"identity":"bucket/key","payload_sha256":"'+b'a'*64+b'"}\n'
@@ -1601,6 +1618,64 @@ class NativeBoundaryTests(unittest.TestCase):
             self.assertEqual([c.kwargs['restore'] for c in exercise.call_args_list],[False,True])
             self.assertEqual([c.args[1] for c in exercise.call_args_list],[versions,versions])
             self.assertEqual(publisher.hide_releases.call_count,2)
+
+    def run_scenario_selection(self,mode,**selection):
+        """Runs the automatic test method on mocks; `scenarios` is set only when given."""
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+        from deploy.tests import test_update_e2e_automatic as automatic
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp:
+            versions=('v1.53.0','v1.54.0','v1.55.0') if mode == 'a-b-c' else ('v1.55.0','v1.55.1')
+            inputs=dict(mode=mode,versions=versions,base=temp,candidates={v:{} for v in versions},
+                deployment_dirs={},run_id=123,deadline_monotonic=9999999999,**selection)
+            path=Path(temp)/'inputs.json'; path.write_text(json.dumps(inputs))
+            publisher=Mock()
+            publisher.transition.return_value='measured'
+            harness=Mock()
+            harness.automatic_publisher.return_value=nullcontext(publisher)
+            case=automatic.AutomaticLifecycleE2E('test_one_opt_in_scheduled_A_B_C')
+            with patch.dict(os.environ,{'FAGI_UPDATE_ACCEPTANCE_INPUTS':str(path)}), \
+                 patch.object(automatic.e2e,'Harness',return_value=harness), \
+                 patch.object(automatic,'acceptance_policy',return_value='measured-policy'), \
+                 patch.object(case,'exercise') as exercise:
+                try:
+                    case.test_one_opt_in_scheduled_A_B_C()
+                    error=None
+                except AssertionError as raised:
+                    error=raised
+            return error,versions,publisher,harness,exercise
+
+    def test_one_upgrade_scenario_runs_alone_after_the_same_single_qualification(self):
+        for scenario,restore in (('forward',False),('restore',True)):
+            with self.subTest(scenario=scenario):
+                error,versions,publisher,harness,exercise=self.run_scenario_selection('upgrade',scenarios=[scenario])
+                self.assertIsNone(error)
+                self.assertEqual([c.args for c in publisher.prepare.call_args_list],[(v,) for v in versions])
+                self.assertEqual([c.kwargs['restore'] for c in exercise.call_args_list],[restore])
+                self.assertEqual([c.args[1] for c in exercise.call_args_list],[versions])
+                self.assertEqual(publisher.hide_releases.call_count,1)
+        # Both named, in either order, runs forward then restore, as the default does.
+        for both in (['forward','restore'],['restore','forward']):
+            error,versions,publisher,harness,exercise=self.run_scenario_selection('upgrade',scenarios=both)
+            self.assertIsNone(error)
+            self.assertEqual([c.kwargs['restore'] for c in exercise.call_args_list],[False,True])
+        # No `scenarios` key: every scenario of the mode, unchanged.
+        for mode,expected in (('upgrade',[False,True]),('a-b-c',[False])):
+            error,versions,publisher,harness,exercise=self.run_scenario_selection(mode)
+            self.assertIsNone(error)
+            self.assertEqual([c.kwargs['restore'] for c in exercise.call_args_list],expected)
+
+    def test_a_bad_scenario_selection_fails_before_any_qualification(self):
+        for mode,scenarios in (('upgrade',[]),('upgrade',['forward','forward']),('upgrade',['both']),
+                               ('upgrade',['Forward']),('upgrade',['one-opt-in']),('upgrade','forward'),
+                               ('upgrade',None),('upgrade',[None]),('upgrade',{'forward':True}),
+                               ('a-b-c',['restore']),('a-b-c',['forward','restore']),('a-b-c',[])):
+            with self.subTest(mode=mode,scenarios=scenarios):
+                error,versions,publisher,harness,exercise=self.run_scenario_selection(mode,scenarios=scenarios)
+                self.assertIsInstance(error,AssertionError)
+                harness.automatic_publisher.assert_not_called()
+                publisher.prepare.assert_not_called()
+                exercise.assert_not_called()
 
     def test_test_only_fault_stops_only_exact_pre_success_candidate_after_migrations(self):
         h=real.ProductHarness(Path.home()/'fagi-unit-fixed-fault',ROOT,'fagi-upd-e2e-real-unit')

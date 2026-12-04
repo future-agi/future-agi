@@ -3683,6 +3683,10 @@
         "properties": {
           "id": {
             "type": "string"
+          },
+          "include_has_traces": {
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -3703,7 +3707,9 @@
           "path": [
             "id"
           ],
-          "query": [],
+          "query": [
+            "include_has_traces"
+          ],
           "body": []
         }
       },
@@ -3778,6 +3784,16 @@
           },
           "interval": {
             "type": "string"
+          },
+          "simulation_filter": {
+            "type": "string",
+            "enum": [
+              "exclude",
+              "include",
+              "only"
+            ],
+            "default": "exclude",
+            "description": "Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both."
           }
         },
         "additionalProperties": false
@@ -3806,7 +3822,8 @@
             "cursor_mode",
             "attribute_keys",
             "allow_sampled",
-            "interval"
+            "interval",
+            "simulation_filter"
           ],
           "body": []
         }
@@ -6289,6 +6306,7 @@
             "enum": [
               "escalating",
               "for_review",
+              "reopened",
               "acknowledged",
               "resolved"
             ]
@@ -7968,6 +7986,41 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "production_project_id": {
+            "anyOf": [
+              {
+                "title": "Production project id",
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "production_project_name": {
+            "anyOf": [
+              {
+                "title": "Production project name",
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reserve_project": {
+            "title": "Reserve project",
+            "type": "boolean",
+            "default": false
+          },
+          "confirm_move": {
+            "title": "Confirm move",
+            "type": "boolean",
+            "default": false
+          },
           "agent_name": {
             "title": "Agent name",
             "type": "string",
@@ -8256,6 +8309,10 @@
           "path": [],
           "query": [],
           "body": [
+            "production_project_id",
+            "production_project_name",
+            "reserve_project",
+            "confirm_move",
             "agent_name",
             "agent_type",
             "commit_message",
@@ -8302,15 +8359,6 @@
           "agent_id": {
             "type": "string"
           },
-          "source_version_id": {
-            "title": "Source version id",
-            "type": "string",
-            "format": "uuid"
-          },
-          "observability_enabled": {
-            "title": "Observability enabled",
-            "type": "boolean"
-          },
           "production_project_id": {
             "anyOf": [
               {
@@ -8322,6 +8370,38 @@
                 "type": "null"
               }
             ]
+          },
+          "production_project_name": {
+            "anyOf": [
+              {
+                "title": "Production project name",
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reserve_project": {
+            "title": "Reserve project",
+            "type": "boolean",
+            "default": false
+          },
+          "confirm_move": {
+            "title": "Confirm move",
+            "type": "boolean",
+            "default": false
+          },
+          "source_version_id": {
+            "title": "Source version id",
+            "type": "string",
+            "format": "uuid"
+          },
+          "observability_enabled": {
+            "title": "Observability enabled",
+            "type": "boolean"
           },
           "agent_name": {
             "title": "Agent name",
@@ -8593,9 +8673,12 @@
           ],
           "query": [],
           "body": [
+            "production_project_id",
+            "production_project_name",
+            "reserve_project",
+            "confirm_move",
             "source_version_id",
             "observability_enabled",
-            "production_project_id",
             "agent_name",
             "agent_type",
             "description",
@@ -8764,6 +8847,41 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "production_project_id": {
+            "anyOf": [
+              {
+                "title": "Production project id",
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "production_project_name": {
+            "anyOf": [
+              {
+                "title": "Production project name",
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reserve_project": {
+            "title": "Reserve project",
+            "type": "boolean",
+            "default": false
+          },
+          "confirm_move": {
+            "title": "Confirm move",
+            "type": "boolean",
+            "default": false
+          },
           "kind": {
             "title": "Kind",
             "type": "string",
@@ -8862,6 +8980,10 @@
           "path": [],
           "query": [],
           "body": [
+            "production_project_id",
+            "production_project_name",
+            "reserve_project",
+            "confirm_move",
             "kind",
             "repository",
             "ref",
@@ -16454,8 +16576,7 @@
             "items": {
               "type": "string",
               "format": "uuid"
-            },
-            "minItems": 1
+            }
           },
           "enable_tool_evaluation": {
             "anyOf": [
@@ -18149,6 +18270,18 @@
             },
             "maxItems": 20,
             "minItems": 1
+          },
+          "diagnosis_override": {
+            "anyOf": [
+              {
+                "title": "Diagnosis override",
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -18175,7 +18308,8 @@
             "cluster_id",
             "project_id",
             "environment_id",
-            "member_ids"
+            "member_ids",
+            "diagnosis_override"
           ]
         }
       },
@@ -18313,6 +18447,18 @@
             },
             "maxItems": 20,
             "minItems": 1
+          },
+          "diagnosis_override": {
+            "anyOf": [
+              {
+                "title": "Diagnosis override",
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -18346,7 +18492,8 @@
             "reply_latency_margin_pct",
             "cost_margin_pct",
             "cost_limit_usd",
-            "case_ids"
+            "case_ids",
+            "diagnosis_override"
           ]
         }
       },

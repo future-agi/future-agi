@@ -1839,6 +1839,7 @@ def _environment_agent_maker(
             user=user,
             repository_id=repository_id,
             source_fingerprint=source_fingerprint,
+            agent_reused=agent_reused,
         )
 
     return make

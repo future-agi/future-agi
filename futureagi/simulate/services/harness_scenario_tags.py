@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.http import QueryDict
+from django.utils import timezone
 
 from simulate.models import HostedHarnessJob, HostedHarnessScenario
 from simulate.models.evidence_import import HarnessScenarioLabel
@@ -98,8 +99,9 @@ def tags_by_key(
 def environment_tags(environment: HostedHarnessJob) -> list[str]:
     """Every tag the environment's scenarios carry, for the picker and the filter."""
     seen: set[str] = set()
-    for tags in _rows(environment).values_list("tags", flat=True):
-        seen.update(one for one in tags or [] if isinstance(one, str))
+    for source in (_labels(environment), _rows(environment)):
+        for tags in source.values_list("tags", flat=True):
+            seen.update(one for one in tags or [] if isinstance(one, str))
     return sorted(seen, key=str.casefold)
 
 
@@ -109,6 +111,13 @@ def _hold(environment: HostedHarnessJob) -> None:
         .filter(id=environment.id)
         .values_list("id", flat=True)
     )
+
+
+def _drop_label_tags(environment: HostedHarnessJob, keys: list[str]) -> None:
+    if keys:
+        _labels(environment).filter(scenario_key__in=keys).update(
+            tags=[], updated_at=timezone.now()
+        )
 
 
 def _store(environment: HostedHarnessJob, key: str, tags: list[str]) -> None:
@@ -128,6 +137,7 @@ def set_tags(environment: HostedHarnessJob, key: str, tags: Iterable[Any]) -> li
     with transaction.atomic():
         _hold(environment)
         _store(environment, key, cleaned)
+        _drop_label_tags(environment, [key])
     return cleaned
 
 
@@ -154,11 +164,8 @@ def change_tags(
     changed: dict[str, list[str]] = {}
     with transaction.atomic():
         _hold(environment)
-        held = dict(
-            _rows(environment)
-            .filter(scenario_key__in=wanted)
-            .values_list("scenario_key", "tags")
-        )
+        held = tags_by_key(environment, wanted)
+        stored: list[str] = []
         for key in wanted:
             before = list(held.get(key) or [])
             after = clean_tags(
@@ -167,7 +174,9 @@ def change_tags(
             )
             if after != before:
                 _store(environment, key, after)
+                stored.append(key)
             changed[key] = after
+        _drop_label_tags(environment, stored)
     return changed
 
 
