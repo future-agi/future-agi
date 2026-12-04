@@ -95,8 +95,9 @@ def start_sos_session(
     Returns: {'access': encrypted_token, 'refresh': encrypted_token}
     """
     organization = target_organization(target)
-    if reason := refused_target_reason(target, organization):
-        raise SosTargetRefused(reason)
+    reason = refused_target_reason(target, organization)
+    if reason or organization is None:
+        raise SosTargetRefused(reason or "Support login is not available.")
     with transaction.atomic():
         AuditLog.objects.create(
             organization=organization,
