@@ -205,12 +205,7 @@ class _Reached(Exception):
 
 
 class TestLaunch:
-    # `auto` with a Vapi key name resolves to Vapi, as the gateway's egress policy does.
-    @pytest.mark.parametrize(
-        "connector, refs",
-        [("vapi", None), ("auto", {"VAPI_API_KEY": VAPI_REF})],
-        ids=["vapi", "auto_with_vapi_key"],
-    )
+    @pytest.mark.parametrize("connector, refs", [("vapi", None)], ids=["vapi"])
     def test_while_paused_a_vapi_environment_launch_is_refused(
         self, organization, settings, connector, refs
     ):
@@ -247,6 +242,17 @@ class TestLaunch:
     ):
         job = _environment(organization, connector, config=config)
         settings.HARNESS_PLATFORM_TELEPHONY_PAUSED = pause
+
+        with patch(FIRST_STEP, side_effect=_Reached), pytest.raises(_Reached):
+            _gateway().launch(job, endpoint_base_url=ENDPOINT)
+
+    def test_an_auto_launch_with_a_vapi_key_name_is_not_paused(
+        self, organization, settings
+    ):
+        # Only the stored connector counts: a key named like Vapi's never makes an
+        # ``auto`` job a Vapi one, so the pause leaves it to the launch's own checks.
+        job = _environment(organization, "auto", {"VAPI_API_KEY": VAPI_REF})
+        settings.HARNESS_PLATFORM_TELEPHONY_PAUSED = True
 
         with patch(FIRST_STEP, side_effect=_Reached), pytest.raises(_Reached):
             _gateway().launch(job, endpoint_base_url=ENDPOINT)
