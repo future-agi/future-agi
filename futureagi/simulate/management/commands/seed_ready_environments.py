@@ -2,12 +2,13 @@
 Register the ready environments the pinned list names, as system releases.
 
 The list is simulate/ready_environments.json, which an agent-learning-kit release updates by pull
-request. The bootstrap runs this with `--lock` after `migrate` and `seed_system_evals` on every install and
+request. The bootstrap runs this after `migrate` and `seed_system_evals` on every install and
 upgrade; an environment already registered is skipped without a download.
 
 Usage:
     python manage.py seed_ready_environments
     python manage.py seed_ready_environments --list PATH   # another list, e.g. a mirror's
+    python manage.py seed_ready_environments --register-only   # defer publication explicitly
 """
 
 from __future__ import annotations
@@ -21,14 +22,22 @@ from simulate.services.ready_environments import PINNED, ReadyEnvironmentError
 
 
 class Command(BaseCommand):
-    help = "Register the pinned ready environments as system releases."
+    help = "Register and verify-lock the pinned ready environments as system releases."
 
     def add_arguments(self, parser):
         parser.add_argument("--list", type=Path, default=PINNED)
-        parser.add_argument(
+        publication = parser.add_mutually_exclusive_group()
+        publication.add_argument(
             "--lock",
             action="store_true",
+            default=True,
             help="Verify and lock the pinned releases, including already registered ones.",
+        )
+        publication.add_argument(
+            "--register-only",
+            dest="lock",
+            action="store_false",
+            help="Register packages without publishing their locks.",
         )
 
     def handle(self, *args, **options):

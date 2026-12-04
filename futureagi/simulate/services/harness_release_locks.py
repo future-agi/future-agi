@@ -12,6 +12,7 @@ import json
 import tempfile
 import uuid
 from pathlib import Path
+from typing import NoReturn
 
 from django.db import connection, transaction
 from django.utils import timezone
@@ -30,7 +31,7 @@ SCHEMA = "futureagi.ready-release-lock.v1"
 SPLIT_SCHEMA = "futureagi.ready-splits.v1"
 
 
-def _refuse(message):
+def _refuse(message) -> NoReturn:
     raise HostedHarnessError("release_not_lockable", message, status_code=422)
 
 

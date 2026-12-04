@@ -1193,7 +1193,9 @@ python manage.py seed_ready_environments --lock
 This is idempotent: already registered packages use their stored archives, and already
 locked suites keep their original lock. Failures are reported per environment and the
 command exits unsuccessfully; the UI never labels a failed publication as locked.
-Normal seeding without `--lock` retains its existing registration-only behavior.
+The command publishes locks by default, including when called by installation
+bootstrap. Operators can explicitly use `--register-only` to defer publication;
+`--lock` remains an explicit alias for the default.
 For a new sealed package, use `register_harness_release --environment DIR/environment
 --suite DIR/suite --lock`, or `register_harness_release --from-design JOB_ID --lock`.
 Only system releases can be published this way.

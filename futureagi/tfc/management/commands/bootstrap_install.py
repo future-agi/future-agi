@@ -254,7 +254,7 @@ def ready_environments(log: Callable[[str], None]) -> None:
     to GitHub, storage refused) is logged and left off the shelf; the next run tries again,
     and the rest of the install still starts."""
     try:
-        call("seed_ready_environments", log, lock=True)
+        call("seed_ready_environments", log)
     except BootstrapError:
         raise
     except Exception as exc:  # noqa: BLE001 - advisory step, logged and retried next run
