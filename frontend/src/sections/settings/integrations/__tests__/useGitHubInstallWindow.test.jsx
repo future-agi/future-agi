@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "src/utils/test-utils";
 import useGitHubInstallWindow, {
+  GITHUB_INSTALL_CHANNEL,
   GITHUB_INSTALL_MESSAGE,
-  reportToOpener,
+  GITHUB_INSTALL_PENDING,
+  reportInstallOutcome,
 } from "../useGitHubInstallWindow";
 
 const mockStartInstall = vi.fn();
@@ -19,20 +21,48 @@ const wrapper = ({ children }) => (
   </QueryClientProvider>
 );
 
+const channels = new Set();
+
+class FakeChannel {
+  constructor(name) {
+    this.name = name;
+    this.onmessage = null;
+    channels.add(this);
+  }
+
+  postMessage(data) {
+    channels.forEach((other) => {
+      if (other !== this && other.name === this.name) {
+        other.onmessage?.({ data });
+      }
+    });
+  }
+
+  close() {
+    channels.delete(this);
+  }
+}
+
+const pendingToken = () =>
+  JSON.parse(window.localStorage.getItem(GITHUB_INSTALL_PENDING)).token;
+
 const fromGitHubWindow = (data) =>
   act(() => {
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        origin: window.location.origin,
-        data: { type: GITHUB_INSTALL_MESSAGE, ...data },
-      }),
-    );
+    const channel = new FakeChannel(GITHUB_INSTALL_CHANNEL);
+    channel.postMessage({
+      type: GITHUB_INSTALL_MESSAGE,
+      token: pendingToken(),
+      ...data,
+    });
+    channel.close();
   });
 
 let popup;
 let open;
 
 beforeEach(() => {
+  vi.stubGlobal("BroadcastChannel", FakeChannel);
+  window.localStorage.clear();
   mockStartInstall.mockReset();
   popup = { location: {}, closed: false, close: vi.fn(), focus: vi.fn() };
   open = vi.spyOn(window, "open").mockReturnValue(popup);
@@ -41,6 +71,8 @@ beforeEach(() => {
 afterEach(() => {
   open.mockRestore();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
+  channels.clear();
 });
 
 describe("useGitHubInstallWindow", () => {
@@ -117,7 +149,7 @@ describe("useGitHubInstallWindow", () => {
     );
   });
 
-  it("ignores messages from another site", () => {
+  it("ignores an outcome meant for another install", () => {
     const onFinished = vi.fn();
     const { result } = renderHook(
       () => useGitHubInstallWindow({ onFinished }),
@@ -126,32 +158,100 @@ describe("useGitHubInstallWindow", () => {
     act(() => result.current.open());
 
     act(() => {
-      window.dispatchEvent(
-        new MessageEvent("message", {
-          origin: "https://evil.example",
-          data: { type: GITHUB_INSTALL_MESSAGE, outcome: "connected" },
-        }),
-      );
+      const channel = new FakeChannel(GITHUB_INSTALL_CHANNEL);
+      channel.postMessage({
+        type: GITHUB_INSTALL_MESSAGE,
+        token: "another-install",
+        outcome: "connected",
+      });
+      channel.close();
     });
 
     expect(onFinished).not.toHaveBeenCalled();
     expect(result.current.status).toBe("waiting");
   });
 
-  it("says nothing changed when the window is closed before it finishes", () => {
+  it("hears the outcome from a GitHub window that lost its opener", () => {
+    const onFinished = vi.fn();
+    const close = vi.spyOn(window, "close").mockImplementation(() => {});
+    const { result } = renderHook(
+      () => useGitHubInstallWindow({ onFinished }),
+      { wrapper },
+    );
+    act(() => result.current.open());
+    expect(window.opener).toBeFalsy();
+
+    let reported;
+    act(() => {
+      reported = reportInstallOutcome({ outcome: "connected" });
+    });
+
+    expect(reported).toBe(true);
+    expect(onFinished).toHaveBeenCalledWith("connected");
+    expect(result.current.status).toBe("idle");
+    expect(window.localStorage.getItem(GITHUB_INSTALL_PENDING)).toBeNull();
+    close.mockRestore();
+  });
+
+  it("checks the connection again when the window reads as closed", async () => {
     vi.useFakeTimers();
     const { result } = renderHook(() => useGitHubInstallWindow(), { wrapper });
     act(() => result.current.open());
 
     popup.closed = true;
-    act(() => vi.advanceTimersByTime(1000));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
 
     expect(result.current.status).toBe("closed");
   });
+
+  it("still takes the outcome after the window read as closed", async () => {
+    vi.useFakeTimers();
+    const onFinished = vi.fn();
+    const { result } = renderHook(
+      () => useGitHubInstallWindow({ onFinished }),
+      { wrapper },
+    );
+    act(() => result.current.open());
+    popup.closed = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+
+    fromGitHubWindow({ outcome: "connected" });
+
+    expect(onFinished).toHaveBeenCalledWith("connected");
+    expect(result.current.status).toBe("idle");
+  });
+
+  it("leaves another tab's pending install alone when it unmounts", () => {
+    const { result, unmount } = renderHook(() => useGitHubInstallWindow(), {
+      wrapper,
+    });
+    act(() => result.current.open());
+    window.localStorage.setItem(
+      GITHUB_INSTALL_PENDING,
+      JSON.stringify({ token: "other-tab", at: Date.now() }),
+    );
+
+    unmount();
+
+    expect(pendingToken()).toBe("other-tab");
+  });
 });
 
-describe("reportToOpener", () => {
+describe("reportInstallOutcome", () => {
   it("leaves a page that no install window opened alone", () => {
-    expect(reportToOpener({ outcome: "connected" })).toBe(false);
+    expect(reportInstallOutcome({ outcome: "connected" })).toBe(false);
+  });
+
+  it("leaves a page alone when the pending install is stale", () => {
+    window.localStorage.setItem(
+      GITHUB_INSTALL_PENDING,
+      JSON.stringify({ token: "old", at: Date.now() - 31 * 60 * 1000 }),
+    );
+
+    expect(reportInstallOutcome({ outcome: "connected" })).toBe(false);
   });
 });

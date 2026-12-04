@@ -7,6 +7,7 @@ import {
   screen,
   within,
 } from "src/utils/test-utils";
+import { GITHUB_INSTALL_OUTCOMES } from "src/sections/settings/integrations/constants";
 import GitHubConnectFlow from "../GitHubConnectFlow";
 
 const mockConnect = vi.fn();
@@ -166,16 +167,44 @@ describe("GitHubConnectFlow", () => {
     const [scanned, callbacks] = mockStartScan.mock.calls[0];
     expect(scanned.repository).toBe("acme/one");
 
-    fireEvent.change(
-      screen.getByPlaceholderText("https://github.com/owner/repo"),
-      { target: { value: "acme/two" } },
+    const linkBox = screen.getByPlaceholderText(
+      "https://github.com/owner/repo",
     );
+    fireEvent.change(linkBox, { target: { value: "acme/two" } });
+    fireEvent.blur(linkBox);
     expect(mockStartScan.mock.calls[1][0].repository).toBe("acme/two");
     scanState.data = TWO_AGENTS;
     act(() => callbacks.onSuccess({ id: "scan-1" }));
 
     expect(screen.queryByTestId("found-agent-x")).toBeNull();
     expect(continueButton()).toBeDisabled();
+  });
+
+  it("waits for Enter, a paste or leaving the field before reading a typed link", () => {
+    startAt({ mode: "link", link: "", stage: "pick" });
+    const linkBox = screen.getByPlaceholderText(
+      "https://github.com/owner/repo",
+    );
+    const branchBox = screen.getByPlaceholderText("Default branch");
+
+    fireEvent.change(linkBox, { target: { value: "openai/agen" } });
+    fireEvent.change(linkBox, { target: { value: "openai/agents-sdk" } });
+    expect(mockStartScan).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(linkBox, { key: "Enter" });
+    expect(mockStartScan).toHaveBeenCalledTimes(1);
+    expect(mockStartScan.mock.calls[0][0].repository).toBe("openai/agents-sdk");
+
+    fireEvent.change(branchBox, { target: { value: "rel" } });
+    expect(mockStartScan).toHaveBeenCalledTimes(1);
+    fireEvent.blur(branchBox);
+    expect(mockStartScan).toHaveBeenCalledTimes(2);
+    expect(mockStartScan.mock.calls[1][0].ref).toBe("rel");
+
+    fireEvent.paste(linkBox);
+    fireEvent.change(linkBox, { target: { value: "acme/one" } });
+    expect(mockStartScan).toHaveBeenCalledTimes(3);
+    expect(mockStartScan.mock.calls[2][0]).toEqual({ ...SCANNED, ref: "rel" });
   });
 
   it("says why the scan couldn't start and tries it again", () => {
@@ -246,9 +275,49 @@ describe("GitHubConnectFlow", () => {
     expect(installWindow.open).toHaveBeenCalledTimes(1);
     blocked.unmount();
 
+    installWindow.status = "checking";
+    const checking = renderWithRouter(<GitHubConnectFlow />);
+    expect(
+      screen.getByText("Checking the GitHub connection…"),
+    ).toBeInTheDocument();
+    checking.unmount();
+
     installWindow.status = "closed";
     renderWithRouter(<GitHubConnectFlow />);
-    expect(screen.getByText(/Nothing changed/)).toBeInTheDocument();
+    expect(screen.getByText(/isn't connected yet/)).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing changed/)).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Try again" }),
+    ).toBeInTheDocument();
+  });
+
+  it("says GitHub is connected when the window closed after the install finished", () => {
+    const view = renderWithRouter(<GitHubConnectFlow />);
+    fireEvent.click(screen.getByRole("button", { name: "Install GitHub App" }));
+
+    githubState.data = { id: "conn-1", status: "active", display_name: "acme" };
+    installWindow.status = "closed";
+    view.rerender(<GitHubConnectFlow />);
+
+    expect(
+      screen.getByText(GITHUB_INSTALL_OUTCOMES.connected.text),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("says added repositories show when the window closes on a connected account", () => {
+    githubState.data = { id: "conn-1", status: "active", display_name: "acme" };
+    const view = renderWithRouter(<GitHubConnectFlow />);
+    fireEvent.click(
+      screen.getByText("Missing a repository or an account? Add it on GitHub"),
+    );
+
+    installWindow.status = "closed";
+    view.rerender(<GitHubConnectFlow />);
+
+    expect(
+      screen.getByText(/Repositories you added there show in the list/),
+    ).toBeInTheDocument();
   });
 
   it("shows why the install failed", () => {

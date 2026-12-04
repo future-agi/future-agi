@@ -61,16 +61,40 @@ import {
 
 const keepAll = (options) => options;
 
-function InstallWindowNote({ installWindow, onInstall }) {
+const closedNote = (connected, connectedBefore) => {
+  if (connected && !connectedBefore) return GITHUB_INSTALL_OUTCOMES.connected;
+  if (connected) {
+    return {
+      severity: "info",
+      text: "The GitHub window was closed. Repositories you added there show in the list.",
+      done: true,
+    };
+  }
+  return {
+    severity: "info",
+    text: "The GitHub window closed and GitHub isn't connected yet. If you finished the install there, this updates in a moment. Otherwise, try again.",
+  };
+};
+
+function InstallWindowNote({
+  installWindow,
+  onInstall,
+  connected,
+  connectedBefore,
+}) {
   const { status, error, focus, dismiss } = installWindow;
-  if (status === "waiting") {
+  if (status === "waiting" || status === "checking") {
     return (
       <Stack direction="row" alignItems="center" spacing={1}>
         <CircularProgress size={14} />
         <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-          Finish in the GitHub window. This updates as soon as you&apos;re done.
+          {status === "checking"
+            ? "Checking the GitHub connection…"
+            : "Finish in the GitHub window. This updates as soon as you're done."}
         </Typography>
-        <TextLink onClick={focus}>Show the window</TextLink>
+        {status === "waiting" && (
+          <TextLink onClick={focus}>Show the window</TextLink>
+        )}
       </Stack>
     );
   }
@@ -79,22 +103,24 @@ function InstallWindowNote({ installWindow, onInstall }) {
       severity: "warning",
       text: "Your browser blocked the GitHub window. Allow pop-ups for this site, then try again.",
     },
-    closed: {
-      severity: "info",
-      text: "The GitHub window was closed before the install finished. Nothing changed.",
-    },
     error: { severity: "error", text: error },
   };
-  const note = notes[status];
+  const note =
+    status === "closed"
+      ? closedNote(connected, connectedBefore)
+      : notes[status];
   if (!note) return null;
+  const finished = note.done || note.severity === "success";
   return (
     <Alert
       severity={note.severity}
       onClose={dismiss}
       action={
-        <Button size="small" color="inherit" onClick={onInstall}>
-          Try again
-        </Button>
+        finished ? undefined : (
+          <Button size="small" color="inherit" onClick={onInstall}>
+            Try again
+          </Button>
+        )
       }
     >
       {note.text}
@@ -109,6 +135,8 @@ InstallWindowNote.propTypes = {
     dismiss: PropTypes.func.isRequired,
   }).isRequired,
   onInstall: PropTypes.func.isRequired,
+  connected: PropTypes.bool,
+  connectedBefore: PropTypes.bool,
 };
 
 function InstallApp({ onInstall, onPaste, canInstall, waiting }) {
@@ -346,7 +374,25 @@ PickFromGitHub.propTypes = {
   onInstall: PropTypes.func,
 };
 
-function PasteLink({ link, onLink, branch, onBranch, onPick }) {
+function PasteLink({ link, onLink, branch, onBranch, onCommit, onPick }) {
+  const pasted = useRef(null);
+  const typed = (field, onValue) => (value) => {
+    onValue(value);
+    if (pasted.current !== field) return;
+    pasted.current = null;
+    onCommit({ [field]: value });
+  };
+  const commitOn = (field, value) => ({
+    onPaste: () => {
+      pasted.current = field;
+    },
+    onBlur: () => onCommit({ [field]: value }),
+    onKeyDown: (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      onCommit({ [field]: value });
+    },
+  });
   return (
     <Stack spacing={1.5}>
       <Field
@@ -355,13 +401,14 @@ function PasteLink({ link, onLink, branch, onBranch, onPick }) {
         mono
         placeholder="https://github.com/owner/repo"
         value={link}
-        onChange={onLink}
+        onChange={typed("link", onLink)}
+        inputProps={commitOn("link", link)}
         error={
           link.trim() && !parseGitHubInput(link)
             ? "Enter a GitHub link or owner/repo."
             : ""
         }
-        helper="Public repositories only. Private ones need the GitHub App."
+        helper="Public repositories only. Private ones need the GitHub App. Paste the link or press Enter to find its agents."
       />
       <Box sx={{ maxWidth: 320 }}>
         <Field
@@ -369,7 +416,8 @@ function PasteLink({ link, onLink, branch, onBranch, onPick }) {
           mono
           placeholder="Default branch"
           value={branch}
-          onChange={onBranch}
+          onChange={typed("branch", onBranch)}
+          inputProps={commitOn("branch", branch)}
         />
       </Box>
       <TextLink onClick={onPick}>Pick from GitHub instead</TextLink>
@@ -381,6 +429,7 @@ PasteLink.propTypes = {
   onLink: PropTypes.func.isRequired,
   branch: PropTypes.string.isRequired,
   onBranch: PropTypes.func.isRequired,
+  onCommit: PropTypes.func.isRequired,
   onPick: PropTypes.func.isRequired,
 };
 
@@ -422,6 +471,12 @@ export default function GitHubConnectFlow({
   const [branch, setBranch] = useState(draft.branch || "");
   const [link, setLink] = useState(draft.link || "");
   const [linkBranch, setLinkBranch] = useState(draft.linkBranch || "");
+  const [committedLink, setCommittedLink] = useState(() => ({
+    link: draft.link || "",
+    branch: draft.linkBranch || "",
+  }));
+  const commitLink = (next) =>
+    setCommittedLink({ link, branch: linkBranch, ...next });
   const resumable = !!(draft.scanId && draft.scanSource);
   const [stage, setStage] = useState(resumable ? stageOf(draft.stage) : "pick");
   const [scanId, setScanId] = useState(resumable ? draft.scanId : null);
@@ -502,8 +557,10 @@ export default function GitHubConnectFlow({
   const canInstall =
     !!RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role];
   const canConnect = canInstall;
+  const [connectedAtInstall, setConnectedAtInstall] = useState(false);
   const install = () => {
     setInstallOutcome(null);
+    setConnectedAtInstall(connection?.status === "active");
     installWindow.open();
   };
 
@@ -548,10 +605,9 @@ export default function GitHubConnectFlow({
   };
   const findAgentsNow = useRef(findAgents);
   findAgentsNow.current = findAgents;
-  const settledKey = useDebounce(sourceKey, 600);
   const sourceSettled =
     mode === "link"
-      ? settledKey === sourceKey
+      ? committedLink.link === link && committedLink.branch === linkBranch
       : connection?.status === "active";
   const scanKey = sourceSettled ? sourceKey : "";
   useEffect(() => {
@@ -800,6 +856,8 @@ export default function GitHubConnectFlow({
           <InstallWindowNote
             installWindow={installWindow}
             onInstall={install}
+            connected={connection?.status === "active"}
+            connectedBefore={connectedAtInstall}
           />
         )}
         {mode === "app" ? (
@@ -810,6 +868,7 @@ export default function GitHubConnectFlow({
             onLink={setLink}
             branch={linkBranch}
             onBranch={setLinkBranch}
+            onCommit={commitLink}
             onPick={() => setMode("app")}
           />
         )}

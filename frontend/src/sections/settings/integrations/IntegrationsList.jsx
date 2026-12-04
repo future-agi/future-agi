@@ -29,7 +29,7 @@ import { GITHUB_INSTALL_OUTCOMES, INSTALL_FLOWS, PLATFORMS } from "./constants";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { getErrorMessage } from "./utils";
-import { reportToOpener } from "./useGitHubInstallWindow";
+import { reportInstallOutcome } from "./useGitHubInstallWindow";
 
 const SLACK_RETURN_TO_KEY = "slack-integration-return-to";
 const GITHUB_RETURN_TO_KEY = "github-integration-return-to";
@@ -84,7 +84,10 @@ export default function IntegrationsList() {
     }
     const githubOutcome = params.get("github");
     const finishGitHub = (outcome) => {
-      if (reportToOpener({ outcome })) return;
+      if (reportInstallOutcome({ outcome })) {
+        setInstallMessage(GITHUB_INSTALL_OUTCOMES[outcome]);
+        return;
+      }
       queryClient.invalidateQueries({
         queryKey: integrationKeys.connections(),
       });
@@ -117,7 +120,7 @@ export default function IntegrationsList() {
             error,
             "Could not connect GitHub. Please try again.",
           );
-          if (reportToOpener({ outcome: "error", message: text })) return;
+          reportInstallOutcome({ outcome: "error", message: text });
           setInstallMessage({ severity: "error", text });
         },
         onSettled: () => {
@@ -128,9 +131,8 @@ export default function IntegrationsList() {
       finishGitHub(githubOutcome);
     } else if (githubOutcome === "error") {
       const text = "Could not connect GitHub. Please try again.";
-      if (!reportToOpener({ outcome: "error", message: text })) {
-        setInstallMessage({ severity: "error", text });
-      }
+      reportInstallOutcome({ outcome: "error", message: text });
+      setInstallMessage({ severity: "error", text });
     }
   }, [
     location.search,

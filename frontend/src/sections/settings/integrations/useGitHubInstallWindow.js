@@ -4,31 +4,66 @@ import { integrationKeys, useStartGitHubInstall } from "src/api/integrations";
 import { getErrorMessage } from "./utils";
 
 export const GITHUB_INSTALL_MESSAGE = "futureagi:github-install";
+export const GITHUB_INSTALL_CHANNEL = "futureagi-github-install";
+export const GITHUB_INSTALL_PENDING = "futureagi:github-install-pending";
 
 const WINDOW_NAME = "futureagi-github-install";
 const WINDOW_FEATURES = "popup,width=1020,height=760";
-const OPENER_FLAG = "__futureagiGitHubInstall";
+const PENDING_MS = 30 * 60 * 1000;
 const CLOSED_POLL_MS = 700;
 
-const openerWaiting = () => {
+const channelSupported = () => typeof BroadcastChannel !== "undefined";
+
+const readPending = () => {
   try {
-    return (
-      !!window.opener &&
-      !window.opener.closed &&
-      window.opener.location.origin === window.location.origin &&
-      window.opener[OPENER_FLAG] === true
+    const pending = JSON.parse(
+      window.localStorage.getItem(GITHUB_INSTALL_PENDING) || "null",
     );
+    return pending && Date.now() - Number(pending.at) < PENDING_MS
+      ? pending
+      : null;
   } catch {
-    return false;
+    return null;
   }
 };
 
-export function reportToOpener(result) {
-  if (!openerWaiting()) return false;
-  window.opener.postMessage(
-    { type: GITHUB_INSTALL_MESSAGE, ...result },
-    window.location.origin,
-  );
+const writePending = (token) => {
+  try {
+    window.localStorage.setItem(
+      GITHUB_INSTALL_PENDING,
+      JSON.stringify({ token, at: Date.now() }),
+    );
+  } catch {
+    return;
+  }
+};
+
+const clearPending = (token) => {
+  try {
+    if (token && readPending()?.token === token) {
+      window.localStorage.removeItem(GITHUB_INSTALL_PENDING);
+    }
+  } catch {
+    return;
+  }
+};
+
+const newToken = () =>
+  window.crypto?.randomUUID?.() ||
+  `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+export function reportInstallOutcome(result) {
+  if (!channelSupported()) return false;
+  const pending = readPending();
+  if (!pending) return false;
+  clearPending(pending.token);
+  const channel = new BroadcastChannel(GITHUB_INSTALL_CHANNEL);
+  channel.postMessage({
+    type: GITHUB_INSTALL_MESSAGE,
+    token: pending.token,
+    ...result,
+  });
+  channel.close();
   window.close();
   return true;
 }
@@ -39,17 +74,18 @@ export default function useGitHubInstallWindow({ onFinished } = {}) {
   const [status, setStatus] = useState("idle");
   const [error, setError] = useState(null);
   const popup = useRef(null);
-  const finished = useRef(false);
+  const token = useRef(null);
   const onFinishedNow = useRef(onFinished);
   onFinishedNow.current = onFinished;
 
   const refresh = useCallback(
-    () => queryClient.invalidateQueries({ queryKey: integrationKeys.all }),
+    () => queryClient.refetchQueries({ queryKey: integrationKeys.all }),
     [queryClient],
   );
 
   const fail = (message) => {
-    window[OPENER_FLAG] = false;
+    clearPending(token.current);
+    token.current = null;
     setError(message);
     setStatus("error");
   };
@@ -61,8 +97,8 @@ export default function useGitHubInstallWindow({ onFinished } = {}) {
       return;
     }
     popup.current = win;
-    finished.current = false;
-    window[OPENER_FLAG] = true;
+    token.current = newToken();
+    writePending(token.current);
     setError(null);
     setStatus("waiting");
     startInstall(undefined, {
@@ -90,22 +126,23 @@ export default function useGitHubInstallWindow({ onFinished } = {}) {
   };
 
   useEffect(() => {
-    const receive = (event) => {
-      if (event.origin !== window.location.origin) return;
-      if (event.data?.type !== GITHUB_INSTALL_MESSAGE) return;
-      finished.current = true;
-      window[OPENER_FLAG] = false;
+    if (!channelSupported()) return undefined;
+    const channel = new BroadcastChannel(GITHUB_INSTALL_CHANNEL);
+    channel.onmessage = (event) => {
+      const data = event.data;
+      if (data?.type !== GITHUB_INSTALL_MESSAGE) return;
+      if (!token.current || data.token !== token.current) return;
+      token.current = null;
       refresh();
-      if (event.data.outcome === "error") {
-        setError(event.data.message || "Couldn't connect GitHub. Try again.");
+      if (data.outcome === "error") {
+        setError(data.message || "Couldn't connect GitHub. Try again.");
         setStatus("error");
         return;
       }
       setStatus("idle");
-      onFinishedNow.current?.(event.data.outcome);
+      onFinishedNow.current?.(data.outcome);
     };
-    window.addEventListener("message", receive);
-    return () => window.removeEventListener("message", receive);
+    return () => channel.close();
   }, [refresh]);
 
   useEffect(() => {
@@ -113,17 +150,17 @@ export default function useGitHubInstallWindow({ onFinished } = {}) {
     const timer = setInterval(() => {
       if (!popup.current?.closed) return;
       clearInterval(timer);
-      if (finished.current) return;
-      window[OPENER_FLAG] = false;
-      refresh();
-      setStatus("closed");
+      setStatus("checking");
+      Promise.resolve(refresh())
+        .catch(() => null)
+        .then(() => setStatus((now) => (now === "checking" ? "closed" : now)));
     }, CLOSED_POLL_MS);
     return () => clearInterval(timer);
   }, [status, refresh]);
 
   useEffect(
     () => () => {
-      window[OPENER_FLAG] = false;
+      clearPending(token.current);
     },
     [],
   );
