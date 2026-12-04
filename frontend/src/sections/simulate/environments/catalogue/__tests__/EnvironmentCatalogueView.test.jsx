@@ -68,9 +68,13 @@ const makeRelease = (id, name, title, scenarioCount = 100) => ({
   digest: "sha256:" + "ab".repeat(32),
   name,
   system: true,
-  tools: [{ name: "get_record", description: "Read a record", mutates_state: false }],
+  tools: [
+    { name: "get_record", description: "Read a record", mutates_state: false },
+  ],
   policy: { parameters: [], agent_rules: [] },
-  suites: [{ id: `suite-${id}`, name: `${name}_base`, scenario_count: scenarioCount }],
+  suites: [
+    { id: `suite-${id}`, name: `${name}_base`, scenario_count: scenarioCount },
+  ],
   catalogue: {
     title,
     summary: `${title} summary.`,
@@ -81,7 +85,12 @@ const makeRelease = (id, name, title, scenarioCount = 100) => ({
   },
 });
 
-const RETAIL_RELEASE = makeRelease("rel-retail", "retail", "Retail Order Desk", 220);
+const RETAIL_RELEASE = makeRelease(
+  "rel-retail",
+  "retail",
+  "Retail Order Desk",
+  220,
+);
 const TAU_RELEASE = makeRelease(
   "rel-tau-retail",
   "tau_bench_retail",
@@ -136,7 +145,8 @@ const SEED_ENTRIES = [
     id: "e2",
     entry_key: "public_benchmark:tau_bench_retail",
     name: "τ-bench · Retail",
-    tagline: "Help a retail customer change, return or cancel orders under store policy.",
+    tagline:
+      "Help a retail customer change, return or cancel orders under store policy.",
     description: "Public retail customer-service benchmark.",
     source_kind: "public_benchmark",
     source_label: "Public benchmark",
@@ -270,7 +280,8 @@ const SEED_ENTRIES = [
     category_label: "Logistics",
     support_status: "discovered_unsupported",
     support_label: "Discovered · Unsupported",
-    support_note: "Found in a public repository. It has no splits or tested adapter, so it can't run here.",
+    support_note:
+      "Found in a public repository. It has no splits or tested adapter, so it can't run here.",
     can_run: false,
     tasks_count: null,
     splits: [],
@@ -324,9 +335,7 @@ const buildFacets = (entries) => {
         label: s[0].toUpperCase() + s.slice(1),
       })),
     ),
-    source: countBy((e) => [
-      { value: e.source_kind, label: e.source_label },
-    ]),
+    source: countBy((e) => [{ value: e.source_kind, label: e.source_label }]),
     release: countBy((e) => [
       { value: e.release_status, label: e.release_status_label },
     ]),
@@ -416,7 +425,9 @@ beforeEach(() => {
       });
     }
     if (
-      url.includes("/simulate/api/harness-releases/catalogue/open-environments/")
+      url.includes(
+        "/simulate/api/harness-releases/catalogue/open-environments/",
+      )
     ) {
       const added = {
         id: "e-added",
@@ -463,7 +474,7 @@ beforeEach(() => {
 });
 
 describe("T29 Environment Catalogue", () => {
-  it("opens from EnvironmentsHome via Build environment -> Browse all and returns to build drawer", async () => {
+  it("opens from EnvironmentsHome inside the 960px SideDrawer via Build environment -> Browse all, goes back to build, and closes cleanly", async () => {
     renderWithQuery(
       <EnvironmentsHome />,
       "/dashboard/simulate/environments?keep=1",
@@ -475,10 +486,19 @@ describe("T29 Environment Catalogue", () => {
     expect(
       await screen.findByRole("heading", { name: "Catalogue" }),
     ).toBeInTheDocument();
+    const catalogueSurface = document.querySelector(
+      '.MuiDrawer-paper [data-catalogue-surface="drawer"]',
+    );
+    expect(catalogueSurface).not.toBeNull();
+    // EnvironmentsHome stays mounted behind the right-hand SideDrawer.
+    expect(
+      screen.getByRole("tab", { name: /^My environments/, hidden: true }),
+    ).toBeInTheDocument();
     expect(window.location.search).toContain("view=worlds");
     expect(window.location.search).toContain("from=build");
     expect(window.location.search).toContain("keep=1");
 
+    // Back arrow returns to Build environment inside the same drawer.
     fireEvent.click(
       screen.getByRole("button", { name: "Back to build environment" }),
     );
@@ -486,16 +506,81 @@ describe("T29 Environment Catalogue", () => {
     expect(window.location.search).not.toContain("view=worlds");
     expect(window.location.search).toContain("build=");
     expect(window.location.search).toContain("keep=1");
+
+    // Re-enter Catalogue and click X Close to return cleanly to EnvironmentsHome.
+    fireEvent.click(await screen.findByRole("button", { name: "Browse all" }));
+    expect(
+      await screen.findByRole("heading", { name: "Catalogue" }),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(
+        document.querySelector('[data-catalogue-surface="drawer"]'),
+      ).getByRole("button", { name: "Close" }),
+    );
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-catalogue-surface="drawer"]'),
+      ).toBeNull(),
+    );
+    expect(window.location.search).not.toContain("view=worlds");
+    expect(window.location.search).not.toContain("build=");
+    expect(window.location.search).toContain("keep=1");
+    expect(
+      screen.getByRole("tab", { name: /^My environments/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens directly inside the SideDrawer on ?view=worlds deep-link while preserving underlying tab and unknown params on close", async () => {
+    renderWithQuery(
+      <EnvironmentsHome />,
+      "/dashboard/simulate/environments?tab=personas&view=worlds&source=open_environments&utm=keep",
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Catalogue" }),
+    ).toBeInTheDocument();
+    const drawerSurface = document.querySelector(
+      '.MuiDrawer-paper [data-catalogue-surface="drawer"]',
+    );
+    expect(drawerSurface).not.toBeNull();
+    expect(
+      screen.getByRole("tab", { name: "Personas", hidden: true }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      within(screen.getByLabelText("Active filters")).getByText(
+        "Source: Open environments",
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      within(drawerSurface).getByRole("button", { name: "Close" }),
+    );
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-catalogue-surface="drawer"]'),
+      ).toBeNull(),
+    );
+    expect(window.location.search).not.toContain("view=worlds");
+    expect(window.location.search).not.toContain("source=");
+    expect(window.location.search).toContain("tab=personas");
+    expect(window.location.search).toContain("utm=keep");
   });
 
   it("renders tasks, splits, RL access on one line, exactly one support tag, and valid button HTML", async () => {
     renderWithQuery(<EnvironmentCatalogueView onBack={vi.fn()} />);
 
+    expect(
+      document.querySelector('[data-catalogue-surface="page"]'),
+    ).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+
     const retailCard = await findCardByKey("release:rel-retail");
     expect(retailCard).toHaveTextContent(
       "220 tasks · Train / Validation / Test · RL ready",
     );
-    expect(retailCard.querySelectorAll("[data-support-status]")).toHaveLength(1);
+    expect(retailCard.querySelectorAll("[data-support-status]")).toHaveLength(
+      1,
+    );
     expect(within(retailCard).getByText("Ready to run")).toBeInTheDocument();
     // Valid HTML: no <p> tags inside card <button>.
     expect(retailCard.querySelector("button p")).toBeNull();
@@ -529,9 +614,7 @@ describe("T29 Environment Catalogue", () => {
       "Release",
       "Sort",
     ]) {
-      expect(
-        screen.getByRole("combobox", { name: label }),
-      ).toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: label })).toBeInTheDocument();
     }
 
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Source" }));
@@ -566,12 +649,13 @@ describe("T29 Environment Catalogue", () => {
     await findCardByKey("release:rel-retail");
 
     // Debounced search updates URL after debounce interval.
-    fireEvent.change(screen.getByRole("textbox", { name: "Search catalogue" }), {
-      target: { value: "Flight" },
-    });
-    await waitFor(() =>
-      expect(window.location.search).toContain("q=Flight"),
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Search catalogue" }),
+      {
+        target: { value: "Flight" },
+      },
     );
+    await waitFor(() => expect(window.location.search).toContain("q=Flight"));
     await findCardByKey("open_environments:flight_change_desk");
   });
 
@@ -743,7 +827,9 @@ describe("T29 Environment Catalogue", () => {
     expect(within(dialog).getByText("Terminal-Bench")).toBeInTheDocument();
 
     fireEvent.click(
-      within(dialog).getByRole("button", { name: "View all public benchmarks" }),
+      within(dialog).getByRole("button", {
+        name: "View all public benchmarks",
+      }),
     );
 
     await waitFor(() =>

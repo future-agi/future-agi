@@ -1,6 +1,13 @@
 import PropTypes from "prop-types";
 import { useMemo, useState } from "react";
-import { Alert, Box, Button, IconButton, Stack, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  IconButton,
+  Stack,
+  Typography,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 import SideDrawer from "../components/SideDrawer";
 import { BTN_SX, T12, T13, T14 } from "../buildDrawer/drawerStyles";
@@ -124,6 +131,7 @@ export default function CatalogueEntryDrawer({
     >
       {entry && (
         <Box
+          data-catalogue-surface="entry-drawer"
           sx={{
             height: "100%",
             display: "flex",

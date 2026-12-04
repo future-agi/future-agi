@@ -42,6 +42,7 @@ import { FORMS_BY_PANEL } from "./forms/formsByPanel";
 import WorldsBrowser from "./starts/WorldsBrowser";
 import { QuietTag } from "./starts/startBits";
 import { SCRATCH_ITEM, worldItem, worldWayOf } from "./starts/startItems";
+import EnvironmentCatalogueView from "../catalogue/EnvironmentCatalogueView";
 
 const requiresReading = (item) =>
   item?.id === "github" || item?.id === "upload";
@@ -98,13 +99,20 @@ export default function BuildEnvironmentDrawer({
   open,
   onClose,
   way = null,
+  catalogueOpen = false,
   onWayChange,
   onBrowseCatalogue,
+  onBackFromCatalogue,
 }) {
+  // Keep the last open view while closing so the Build screen doesn't flash
+  // during MUI Drawer's exit slide transition.
+  const lastCatalogue = useRef(Boolean(catalogueOpen));
+  if (open) lastCatalogue.current = Boolean(catalogueOpen);
+  const showingCatalogue = lastCatalogue.current;
   // { kind: "setup", item, at, connect? } or { kind: "connect", modality,
   // onConnected, at }. `at` keys a layer, so opening a way again starts fresh.
   const [layers, setLayers] = useState([]);
-  // "catalog", or "worlds" while browsing every prebuilt world.
+  // "catalog", or "worlds" while browsing every prebuilt world (standalone fallback).
   const [view, setView] = useState("catalog");
   const [busy, setBusy] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -133,7 +141,7 @@ export default function BuildEnvironmentDrawer({
     isLoaded: worldsLoaded,
     error: worldsError,
     refetch: refetchWorlds,
-  } = useReadyEnvironments({ enabled: open });
+  } = useReadyEnvironments({ enabled: open && !showingCatalogue });
   const nextAt = useRef(0);
   const backRef = useRef(null);
   const scrollBoxes = useRef(new Map());
@@ -229,6 +237,11 @@ export default function BuildEnvironmentDrawer({
       back();
       return;
     }
+    if (showingCatalogue) {
+      if (onBackFromCatalogue) onBackFromCatalogue();
+      else finish();
+      return;
+    }
     if (view === "worlds") {
       setView("catalog");
       return;
@@ -237,9 +250,43 @@ export default function BuildEnvironmentDrawer({
   };
   const closeAll = requestClose;
 
+  // Transitioning into the Catalogue view clears any open build layers so no
+  // stale setup layer lingers or writes `build=` back into the URL.
+  useEffect(() => {
+    if (!showingCatalogue) return;
+    setLayers([]);
+    setAgentWay(null);
+    setResumeFrom(null);
+    setView("catalog");
+  }, [showingCatalogue]);
+
+  // Keep keyboard focus anchored when switching between Build and Catalogue
+  // inside the drawer so unmounting the trigger doesn't drop focus to the paper.
+  const prevCatalogueOpen = useRef(Boolean(open && catalogueOpen));
+  useEffect(() => {
+    const activeCatalogue = Boolean(open && catalogueOpen);
+    const prev = prevCatalogueOpen.current;
+    prevCatalogueOpen.current = activeCatalogue;
+    if (!open || prev === activeCatalogue) return;
+    const root = stageRef.current;
+    if (!root) return;
+    if (activeCatalogue) {
+      root
+        .querySelector('button[aria-label="Back to build environment"]')
+        ?.focus({ preventScroll: true });
+      return;
+    }
+    const browseBtn = Array.from(root.querySelectorAll("button")).find((btn) =>
+      /^Browse all(?:\s+\d+)?$/.test((btn.textContent || "").trim()),
+    );
+    (browseBtn || root.querySelector('button[aria-label="Close"]'))?.focus({
+      preventScroll: true,
+    });
+  }, [open, catalogueOpen]);
+
   const resumed = useRef(false);
   useEffect(() => {
-    if (!open) {
+    if (!open || showingCatalogue) {
       resumed.current = false;
       return;
     }
@@ -263,6 +310,7 @@ export default function BuildEnvironmentDrawer({
       push({ kind: "setup", item });
   }, [
     open,
+    showingCatalogue,
     way,
     push,
     worlds,
@@ -276,10 +324,15 @@ export default function BuildEnvironmentDrawer({
   const setupWay = live.find((l) => l.kind === "setup")?.item?.id || "";
   const currentWay = setupWay || agentWay || "";
   useEffect(() => {
-    if (open && resumed.current && currentWay !== (way ?? "")) {
+    if (
+      open &&
+      !showingCatalogue &&
+      resumed.current &&
+      currentWay !== (way ?? "")
+    ) {
       onWayChange?.(currentWay);
     }
-  }, [open, way, currentWay, onWayChange]);
+  }, [open, showingCatalogue, way, currentWay, onWayChange]);
 
   const layerHeader = (layer) => {
     const index = live.indexOf(layer);
@@ -513,8 +566,19 @@ export default function BuildEnvironmentDrawer({
               minHeight: 0,
             }}
           >
-            {header}
-            <Box sx={{ ...scrollSx, px: 3, pt: 2.5 }}>{list}</Box>
+            {showingCatalogue ? (
+              <EnvironmentCatalogueView
+                inDrawer
+                onBack={onBackFromCatalogue || finish}
+                backLabel="Back to build environment"
+                onClose={closeAll}
+              />
+            ) : (
+              <>
+                {header}
+                <Box sx={{ ...scrollSx, px: 3, pt: 2.5 }}>{list}</Box>
+              </>
+            )}
           </Box>
           {layers.map((layer) => (
             <Slide
@@ -582,6 +646,8 @@ BuildEnvironmentDrawer.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func.isRequired,
   way: PropTypes.string,
+  catalogueOpen: PropTypes.bool,
   onWayChange: PropTypes.func,
   onBrowseCatalogue: PropTypes.func,
+  onBackFromCatalogue: PropTypes.func,
 };

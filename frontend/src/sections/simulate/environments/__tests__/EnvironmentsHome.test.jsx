@@ -30,6 +30,26 @@ vi.mock("src/api/simulate-environments/harnessEnvironments", () => ({
   deleteHarnessEnvironment: vi.fn(),
 }));
 
+vi.mock("src/api/harness/releases", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useHarnessReleases: () => ({ data: [], isLoading: false, error: null }),
+  useHarnessCatalogue: () => ({
+    data: { results: [], total: 0, filtered_total: 0, facets: {} },
+    isLoading: false,
+    isFetching: false,
+    error: null,
+    refetch: vi.fn(),
+  }),
+  useRecordCatalogueInterest: () => ({
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
+  useAddCatalogueOpenEnvironment: () => ({
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
+}));
+
 vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
   ...(await importOriginal()),
   trackEvent: vi.fn(),
@@ -279,5 +299,31 @@ describe("EnvironmentsHome", () => {
     renderHome("/dashboard/simulate/environments");
     const tab = screen.getByRole("tab", { name: /^My environments/ });
     expect(await within(tab).findByText("1")).toBeInTheDocument();
+  });
+
+  it("opens the Catalogue inside the SideDrawer over EnvironmentsHome on ?view=worlds and clears params on close", async () => {
+    const user = userEvent.setup();
+    renderHome(
+      "/dashboard/simulate/environments?tab=personas&view=worlds&source=open_environments",
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Catalogue" }),
+    ).toBeInTheDocument();
+    expect(
+      document.querySelector(
+        '.MuiDrawer-paper [data-catalogue-surface="drawer"]',
+      ),
+    ).not.toBeNull();
+    expect(
+      screen.getByRole("tab", { name: "Personas", hidden: true }),
+    ).toHaveAttribute("aria-selected", "true");
+
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(lastSearch).toBe("?tab=personas");
+    expect(screen.getByRole("tab", { name: "Personas" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 });

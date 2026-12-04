@@ -91,21 +91,23 @@ test(
       id: 'SIM-E2E-057',
       area: 'simulate',
       userGoal:
-        'A developer opens the unified Environment Catalogue from Build environment, refuses an unsupported URL, adds a GitHub environment link that renders honestly as Discovered · Unsupported, filters with removable URL-synced chips, and records demand that persists across reload',
+        'A developer opens the unified Environment Catalogue inside the right-hand Build environment SideDrawer over EnvironmentsHome, refuses an unsupported URL, adds a GitHub environment link that renders honestly as Discovered · Unsupported, filters with removable URL-synced chips, records demand that persists across reload, and navigates back/closes cleanly',
       steps: [
-        'open /dashboard/simulate/environments, click Build environment, and click Browse all to enter ?view=worlds',
+        'open /dashboard/simulate/environments, click Build environment, and click Browse all to enter ?view=worlds inside the 960px SideDrawer over EnvironmentsHome',
         'open Add open environment and submit a non-GitHub/OpenReward URL to confirm inline refusal',
         'submit a unique GitHub repository URL and inspect the immediate unread detail drawer and highlighted card',
-        'apply Support and Search filters, remove a single filter chip, clear all filters, and deep-link with URL query params',
-        'click Tell us you need this on the added card and reload the page to confirm persistence',
+        'apply Support and Search filters, remove a single filter chip, clear all filters, and deep-link ?view=worlds directly into the SideDrawer',
+        'click Tell us you need this on the added card and reload the page to confirm persistence inside the SideDrawer',
+        'click Back to build environment (<) to return to ?build= inside the drawer, re-enter Catalogue, and click Close (X) to return cleanly to EnvironmentsHome',
         'verify backend API refusal, idempotent link/interest replay, and Postgres rows in both catalogue tables',
       ],
       browserChecks: [
-        'Build environment -> Browse all navigates to ?view=worlds&from=build and renders the Catalogue heading, subtitle, and all 8 filter/sort comboboxes',
+        'Build environment -> Browse all transitions inside the 960px right-hand SideDrawer to ?view=worlds&from=build while EnvironmentsHome stays mounted behind it, rendering the Catalogue heading, subtitle, and all 8 filter/sort comboboxes',
         'invalid non-GitHub/OpenReward URL marks the field invalid with the 1-line supported-hosts error',
-        'valid GitHub link answers 201, opens the honest unread drawer ("Not read yet"), and renders the highlighted card as Discovered · Unsupported with Not runnable and no unread task count or runnable button',
-        'Support and Search filters sync to URL params and Active filters chips; removing one chip drops only that param, Clear all preserves view=worlds, and direct URL deep-linking restores the chips',
+        'valid GitHub link answers 201, opens the honest unread entry detail drawer ("Not read yet"), and renders the highlighted card as Discovered · Unsupported with Not runnable and no unread task count or runnable button',
+        'Support and Search filters sync to URL params and Active filters chips; removing one chip drops only that param, Clear all preserves view=worlds, and direct ?view=worlds URL deep-linking opens the SideDrawer with chips restored',
         'Tell us you need this updates the card to role="status" "Thanks, noted · 1" and persists after a full page reload',
+        'Back arrow (<) returns cleanly to Build environment (?build=) inside the same drawer and Close (X) closes the drawer back to EnvironmentsHome with view=worlds and catalogue filters cleared',
       ],
       backendChecks: [
         'POST /simulate/api/harness-releases/catalogue/open-environments/ returns 201 for a valid GitHub link and persists a row in simulate_harness_catalogue_external_entry',
@@ -117,8 +119,8 @@ test(
     }),
   },
   async ({ page, actor, probe }, testInfo) => {
-    // 6 UI_READY browser steps (360s) + API/PG checks + 60s headroom.
-    test.setTimeout(420_000);
+    // 7 UI_READY browser steps (420s) + API/PG checks + 60s headroom.
+    test.setTimeout(480_000);
     const runSlug = `sim57-${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const repoOwner = 'future-agi-e2e';
     const repoName = `open-env-${runSlug}`;
@@ -139,8 +141,12 @@ test(
       }),
     });
 
+    const catalogueDrawer = page
+      .locator('.MuiDrawer-paper')
+      .filter({ has: page.locator('[data-catalogue-surface="drawer"]') });
+
     await test.step(
-      'ui: open Build environment drawer and navigate via Browse all into ?view=worlds Catalogue',
+      'ui: open Build environment drawer and navigate via Browse all into ?view=worlds Catalogue inside the 960px SideDrawer over EnvironmentsHome',
       async () => {
         await page.goto(ENVIRONMENTS);
         await expect(page).toHaveURL(exactPath(ENVIRONMENTS), { timeout: UI_READY });
@@ -163,19 +169,26 @@ test(
             url.searchParams.get('from') === 'build',
           { timeout: UI_READY },
         );
+        await expect(catalogueDrawer).toBeVisible({ timeout: UI_READY });
+        // EnvironmentsHome remains mounted behind the right-hand SideDrawer.
         await expect(
-          page.getByRole('heading', { name: 'Catalogue' }),
+          page.locator('[role="tab"]', { hasText: /My environments/ }),
+        ).toBeAttached({ timeout: UI_READY });
+        await expect(
+          catalogueDrawer.getByRole('heading', { name: 'Catalogue' }),
         ).toBeVisible({ timeout: UI_READY });
         await expect(
-          page.getByText(CATALOGUE_SUBTITLE, { exact: true }),
+          catalogueDrawer.getByText(CATALOGUE_SUBTITLE, { exact: true }),
         ).toBeVisible({ timeout: UI_READY });
         // Count text renders only after the initial GET /catalogue/ query succeeds.
-        await expect(page.getByText(/^\d+\s+environments?$/).first()).toBeVisible({
+        await expect(
+          catalogueDrawer.getByText(/^\d+\s+environments?$/).first(),
+        ).toBeVisible({
           timeout: UI_READY,
         });
         for (const label of FILTER_LABELS) {
           await expect(
-            page.getByRole('combobox', { name: label }),
+            catalogueDrawer.getByRole('combobox', { name: label }),
           ).toBeVisible({ timeout: UI_READY });
         }
       },
@@ -189,7 +202,9 @@ test(
     await test.step(
       'ui: refuse an unsupported non-GitHub/OpenReward URL inline without writing to Postgres',
       async () => {
-        await page.getByRole('button', { name: 'Add open environment' }).click();
+        await catalogueDrawer
+          .getByRole('button', { name: 'Add open environment' })
+          .click();
         await expect(dialog).toBeVisible({ timeout: UI_READY });
 
         await urlInput.fill(invalidUrl);
@@ -211,7 +226,9 @@ test(
       { timeout: UI_READY },
     );
 
-    const addedCard = page.locator(`li[data-entry-key="${expectedEntryKey}"]`);
+    const addedCard = catalogueDrawer.locator(
+      `li[data-entry-key="${expectedEntryKey}"]`,
+    );
 
     await test.step(
       'ui: submit a valid GitHub link, verify 201 + unread drawer + Discovered · Unsupported card + Postgres row',
@@ -255,7 +272,7 @@ test(
         // Newly added link opens its detail drawer immediately with honest unread state.
         const entryDrawer = page
           .locator('.MuiDrawer-paper')
-          .filter({ hasText: expectedName });
+          .filter({ has: page.locator('[data-catalogue-surface="entry-drawer"]') });
         await expect(
           entryDrawer.getByText('Not read yet', { exact: true }),
         ).toBeVisible({ timeout: UI_READY });
@@ -265,8 +282,9 @@ test(
         await entryDrawer.getByRole('button', { name: 'Close' }).click();
         await expect(entryDrawer).toBeHidden({ timeout: UI_READY });
 
+        await expect(catalogueDrawer).toBeVisible({ timeout: UI_READY });
         await expect(
-          page.getByText(
+          catalogueDrawer.getByText(
             `${expectedName} was added as Discovered · Unsupported. It cannot run until an adapter is verified.`,
             { exact: true },
           ),
@@ -323,12 +341,12 @@ test(
       'ui: filter with Support + debounced Search, remove one chip, clear all, and restore via URL deep-link',
       async () => {
         // Select Support = Discovered · Unsupported (guaranteed present in facets from our added entry).
-        await page.getByRole('combobox', { name: 'Support' }).click();
+        await catalogueDrawer.getByRole('combobox', { name: 'Support' }).click();
         await page
           .getByRole('option', { name: /Discovered · Unsupported/ })
           .click();
 
-        await page
+        await catalogueDrawer
           .getByRole('textbox', { name: 'Search catalogue' })
           .fill(repoName);
 
@@ -342,7 +360,7 @@ test(
           { timeout: UI_READY },
         );
 
-        const chipBar = page.getByLabel('Active filters');
+        const chipBar = catalogueDrawer.getByLabel('Active filters');
         await expect(
           chipBar.getByText(`Search: ${repoName}`, { exact: true }),
         ).toBeVisible({ timeout: UI_READY });
@@ -353,7 +371,9 @@ test(
           chipBar.getByText('Source: Open environments', { exact: true }),
         ).toBeVisible({ timeout: UI_READY });
         await expect(addedCard).toBeVisible({ timeout: UI_READY });
-        await expect(page.getByText(/^1 of \d+ environments$/)).toBeVisible({
+        await expect(
+          catalogueDrawer.getByText(/^1 of \d+ environments$/),
+        ).toBeVisible({
           timeout: UI_READY,
         });
 
@@ -392,11 +412,15 @@ test(
         );
         await expect(chipBar).toHaveCount(0);
 
-        // Deep-linking with URL query params restores filter chips and matching card.
+        // Deep-linking with URL query params opens the Catalogue SideDrawer over EnvironmentsHome.
         const filteredUrl = `${ENVIRONMENTS}?view=worlds&source=open_environments&support=discovered_unsupported&q=${encodeURIComponent(repoName)}`;
         await page.goto(filteredUrl);
+        await expect(catalogueDrawer).toBeVisible({ timeout: UI_READY });
         await expect(
-          page
+          page.locator('[role="tab"]', { hasText: /My environments/ }),
+        ).toBeAttached({ timeout: UI_READY });
+        await expect(
+          catalogueDrawer
             .getByLabel('Active filters')
             .getByText('Support: Discovered · Unsupported', { exact: true }),
         ).toBeVisible({ timeout: UI_READY });
@@ -437,8 +461,9 @@ test(
         });
         await expect(interestBtn).toHaveCount(0);
 
-        // Full reload reads persisted interest state from Postgres via GET /catalogue/.
+        // Full reload reads persisted interest state from Postgres via GET /catalogue/ inside the SideDrawer.
         await page.reload();
+        await expect(catalogueDrawer).toBeVisible({ timeout: UI_READY });
         await expect(addedCard).toBeVisible({ timeout: UI_READY });
         await expect(addedCard.getByRole('status')).toContainText(
           'Thanks, noted',
@@ -453,6 +478,37 @@ test(
           [actor.organizationId, expectedEntryKey],
         );
         expect(interestRows[0]?.total).toBe('1');
+      },
+      { timeout: UI_READY },
+    );
+
+    await test.step(
+      'ui: return to Build environment via < Back and close the Catalogue SideDrawer cleanly via X Close',
+      async () => {
+        await catalogueDrawer
+          .getByRole('button', { name: 'Back to build environment' })
+          .click();
+        await expect(page).toHaveURL(exactPath(`${ENVIRONMENTS}?build=`), {
+          timeout: UI_READY,
+        });
+        await expect(catalogueDrawer).toBeHidden({ timeout: UI_READY });
+        await expect(
+          page.getByRole('button', { name: /^Browse all(?:\s+\d+)?$/ }),
+        ).toBeVisible({ timeout: UI_READY });
+
+        // Re-open Catalogue inside the drawer and click X Close to return cleanly to EnvironmentsHome.
+        await page
+          .getByRole('button', { name: /^Browse all(?:\s+\d+)?$/ })
+          .click();
+        await expect(catalogueDrawer).toBeVisible({ timeout: UI_READY });
+        await catalogueDrawer.getByRole('button', { name: 'Close' }).click();
+        await expect(catalogueDrawer).toBeHidden({ timeout: UI_READY });
+        await expect(page).toHaveURL(exactPath(ENVIRONMENTS), {
+          timeout: UI_READY,
+        });
+        await expect(
+          page.getByRole('tab', { name: /My environments/ }),
+        ).toBeVisible({ timeout: UI_READY });
       },
       { timeout: UI_READY },
     );

@@ -12,7 +12,6 @@ import { DEFAULT_PAGE_SIZE } from "./myEnvironments.constants";
 import PersonasTab from "./PersonasTab";
 import BuildEnvironmentDrawer from "./buildDrawer/BuildEnvironmentDrawer";
 import { BUILD_PARAM } from "./buildDrawer/buildDraft";
-import EnvironmentCatalogueView from "./catalogue/EnvironmentCatalogueView";
 import {
   CATALOGUE_VIEW_VALUE,
   exitCatalogueParams,
@@ -65,7 +64,7 @@ export default function EnvironmentsHome() {
   const [params, setParams] = useSearchParams();
   const buildWay = params.get(BUILD_PARAM);
   const isCatalogueView = params.get("view") === CATALOGUE_VIEW_VALUE;
-  const fromBuild = params.get("from") === "build";
+  const drawerOpen = buildWay !== null || isCatalogueView;
 
   const setBuildWay = useCallback(
     (next) =>
@@ -83,23 +82,38 @@ export default function EnvironmentsHome() {
 
   const openCatalogue = useCallback(
     () =>
-      setParams((current) => {
-        const q = new URLSearchParams(current);
-        q.delete(BUILD_PARAM);
-        q.set("view", CATALOGUE_VIEW_VALUE);
-        q.set("from", "build");
-        return q;
-      }),
+      setParams(
+        (current) => {
+          const q = new URLSearchParams(current);
+          q.delete(BUILD_PARAM);
+          q.set("view", CATALOGUE_VIEW_VALUE);
+          q.set("from", "build");
+          return q;
+        },
+        { replace: true },
+      ),
     [setParams],
   );
 
-  const exitCatalogue = useCallback(
+  const backToBuild = useCallback(
     () =>
       setParams(
         (current) => {
-          const returnToBuild = current.get("from") === "build";
           const next = exitCatalogueParams(current);
-          if (returnToBuild) next.set(BUILD_PARAM, "");
+          next.set(BUILD_PARAM, "");
+          return next;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
+
+  const closeDrawer = useCallback(
+    () =>
+      setParams(
+        (current) => {
+          const next = exitCatalogueParams(current);
+          next.delete(BUILD_PARAM);
           return next;
         },
         { replace: true },
@@ -137,17 +151,6 @@ export default function EnvironmentsHome() {
   useEffect(() => {
     resetEnvironmentsEntryState();
   }, []);
-
-  if (isCatalogueView) {
-    return (
-      <EnvironmentCatalogueView
-        onBack={exitCatalogue}
-        backLabel={
-          fromBuild ? "Back to build environment" : "Back to environments"
-        }
-      />
-    );
-  }
 
   return (
     <Box
@@ -210,11 +213,13 @@ export default function EnvironmentsHome() {
 
       <TabPanel onBuild={() => setBuildWay("")} />
       <BuildEnvironmentDrawer
-        open={buildWay !== null}
+        open={drawerOpen}
         way={buildWay}
+        catalogueOpen={isCatalogueView}
         onWayChange={setBuildWay}
         onBrowseCatalogue={openCatalogue}
-        onClose={() => setBuildWay(null)}
+        onBackFromCatalogue={backToBuild}
+        onClose={closeDrawer}
       />
     </Box>
   );

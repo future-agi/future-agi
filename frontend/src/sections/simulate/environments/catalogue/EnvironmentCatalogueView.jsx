@@ -28,12 +28,7 @@ import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import ViewerLock from "../components/ViewerLock";
 import useSimulationAccess from "../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../workspace/workspace.constants";
-import {
-  BTN_SX,
-  OUTLINED_BTN_SX,
-  T12,
-  T14,
-} from "../buildDrawer/drawerStyles";
+import { BTN_SX, OUTLINED_BTN_SX, T12, T14 } from "../buildDrawer/drawerStyles";
 import AddOpenEnvironmentDialog from "./AddOpenEnvironmentDialog";
 import CatalogueCard from "./CatalogueCard";
 import CatalogueEntryDrawer from "./CatalogueEntryDrawer";
@@ -74,6 +69,8 @@ const SELECT_SX = {
 export default function EnvironmentCatalogueView({
   onBack,
   backLabel = "Back to environments",
+  onClose,
+  inDrawer = false,
   onImportBenchmark,
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -215,6 +212,7 @@ export default function EnvironmentCatalogueView({
   const handleViewAllBenchmarks = useCallback(() => {
     setSearchInput("");
     setHighlightedKey(null);
+    setAddedBanner(null);
     setSearchParams(
       (current) =>
         writeCatalogueParams(clearCatalogueFilters(current), {
@@ -242,6 +240,7 @@ export default function EnvironmentCatalogueView({
 
   return (
     <Box
+      data-catalogue-surface={inDrawer ? "drawer" : "page"}
       sx={{
         height: "100%",
         display: "flex",
@@ -252,11 +251,8 @@ export default function EnvironmentCatalogueView({
     >
       <Stack
         direction="row"
-        alignItems="center"
-        justifyContent="space-between"
-        spacing={2}
-        flexWrap="wrap"
-        useFlexGap
+        alignItems="flex-start"
+        spacing={1.5}
         sx={{
           px: 3,
           py: 2,
@@ -265,72 +261,103 @@ export default function EnvironmentCatalogueView({
           flexShrink: 0,
         }}
       >
-        <Stack direction="row" alignItems="center" spacing={1.25} minWidth={0}>
-          <IconButton
-            aria-label={backLabel}
-            size="small"
-            onClick={onBack}
-            sx={{ color: "text.secondary", flexShrink: 0 }}
-          >
-            <Iconify icon="solar:alt-arrow-left-linear" width={18} />
-          </IconButton>
-          <Box minWidth={0}>
-            <Stack direction="row" alignItems="center" spacing={0.75}>
-              <Typography component="h1" sx={{ ...T14, fontWeight: 600 }}>
-                Catalogue
-              </Typography>
-              {!isLoading && !error && (
-                <Box
-                  component="span"
-                  sx={{
-                    ...T12,
-                    color: "text.secondary",
-                    fontWeight: 500,
-                    fontVariantNumeric: "tabular-nums",
-                  }}
-                >
-                  {total}
-                </Box>
-              )}
-            </Stack>
-            <Typography sx={{ ...T12, color: "text.secondary" }}>
-              Find every environment we can run, and see at a glance which ones
-              run here.
-            </Typography>
-          </Box>
-        </Stack>
-
         <Stack
           direction="row"
-          spacing={1}
           alignItems="center"
+          justifyContent="space-between"
+          spacing={1.5}
           flexWrap="wrap"
           useFlexGap
+          sx={{ flex: 1, minWidth: 0 }}
         >
-          <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.create}>
+          <Stack
+            direction="row"
+            alignItems="flex-start"
+            spacing={1.25}
+            sx={{ flex: "1 1 260px", minWidth: 0 }}
+          >
+            <IconButton
+              aria-label={backLabel}
+              size="small"
+              onClick={onBack}
+              sx={{ color: "text.secondary", flexShrink: 0, mt: 0.25 }}
+            >
+              <Iconify icon="solar:alt-arrow-left-linear" width={18} />
+            </IconButton>
+            <Box minWidth={0}>
+              <Stack direction="row" alignItems="center" spacing={0.75}>
+                <Typography
+                  component={inDrawer ? "h2" : "h1"}
+                  sx={{ ...T14, fontWeight: 600 }}
+                >
+                  Catalogue
+                </Typography>
+                {!isLoading && !error && (
+                  <Box
+                    component="span"
+                    sx={{
+                      ...T14,
+                      color: "text.secondary",
+                      fontWeight: 500,
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {total}
+                  </Box>
+                )}
+              </Stack>
+              <Typography sx={{ ...T12, color: "text.secondary" }}>
+                Find every environment we can run, and see at a glance which
+                ones run here.
+              </Typography>
+            </Box>
+          </Stack>
+
+          <Stack
+            direction="row"
+            spacing={1}
+            alignItems="center"
+            flexWrap="wrap"
+            useFlexGap
+          >
+            <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.create}>
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                disabled={!canEdit}
+                startIcon={
+                  <Iconify icon="solar:link-round-linear" width={14} />
+                }
+                onClick={() => setAddOpen(true)}
+                sx={{ ...OUTLINED_BTN_SX, borderColor: "divider" }}
+              >
+                Add open environment
+              </Button>
+            </ViewerLock>
             <Button
               size="small"
               variant="outlined"
               color="inherit"
-              disabled={!canEdit}
-              startIcon={<Iconify icon="solar:link-round-linear" width={14} />}
-              onClick={() => setAddOpen(true)}
+              startIcon={<Iconify icon="solar:import-linear" width={14} />}
+              onClick={() => setImportOpen(true)}
               sx={{ ...OUTLINED_BTN_SX, borderColor: "divider" }}
             >
-              Add open environment
+              Import benchmark
             </Button>
-          </ViewerLock>
-          <Button
-            size="small"
-            variant="outlined"
-            color="inherit"
-            startIcon={<Iconify icon="solar:import-linear" width={14} />}
-            onClick={() => setImportOpen(true)}
-            sx={{ ...OUTLINED_BTN_SX, borderColor: "divider" }}
-          >
-            Import benchmark
-          </Button>
+          </Stack>
         </Stack>
+
+        {onClose && (
+          <IconButton
+            aria-label="Close"
+            size="small"
+            onClick={onClose}
+            sx={{ color: "text.secondary", flexShrink: 0, mt: 0.25 }}
+          >
+            <Iconify icon="solar:close-linear" width={18} />
+          </IconButton>
+        )}
       </Stack>
 
       <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", px: 3, py: 2 }}>
@@ -485,7 +512,10 @@ export default function EnvironmentCatalogueView({
                     spacing={0.5}
                     role="status"
                   >
-                    <CircularProgress size={12} aria-label="Updating catalogue" />
+                    <CircularProgress
+                      size={12}
+                      aria-label="Updating catalogue"
+                    />
                     <Typography
                       component="span"
                       sx={{ ...T12, color: "text.tertiary" }}
@@ -525,12 +555,7 @@ export default function EnvironmentCatalogueView({
                   variant="outlined"
                   label={`${chip.label}: ${chip.valueLabel}`}
                   onDelete={() => handleRemoveChip(chip.key)}
-                  sx={{
-                    ...T12,
-                    height: 26,
-                    borderRadius: "6px",
-                    borderColor: "divider",
-                  }}
+                  sx={{ borderColor: "divider" }}
                 />
               ))}
               <Button
@@ -547,6 +572,7 @@ export default function EnvironmentCatalogueView({
           {addedBanner && (
             <Alert
               severity="info"
+              closeText="Dismiss"
               onClose={() => {
                 setAddedBanner(null);
                 setHighlightedKey(null);
@@ -658,5 +684,7 @@ export default function EnvironmentCatalogueView({
 EnvironmentCatalogueView.propTypes = {
   onBack: PropTypes.func.isRequired,
   backLabel: PropTypes.string,
+  onClose: PropTypes.func,
+  inDrawer: PropTypes.bool,
   onImportBenchmark: PropTypes.func,
 };

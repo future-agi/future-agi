@@ -29,7 +29,9 @@ const { default: PrebuiltEnvironmentsBrowse } = await import(
 const renderBrowse = () =>
   render(
     <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
     >
       <PrebuiltEnvironmentsBrowse />
     </QueryClientProvider>,
@@ -90,10 +92,14 @@ describe("PrebuiltEnvironmentsBrowse", () => {
     });
   });
 
-  it("renders the full Environment Catalogue and navigates back to environments", async () => {
+  it("renders the full Environment Catalogue in standalone page mode and navigates back to environments", async () => {
     renderBrowse();
 
     expect(await screen.findByText("Clinic front desk")).toBeInTheDocument();
+    expect(
+      document.querySelector('[data-catalogue-surface="page"]'),
+    ).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
     expect(
       screen.getByText("120 tasks · Train / Validation / Test · RL ready"),
     ).toBeInTheDocument();
