@@ -597,21 +597,50 @@ export default function RunDialog({
   const scenarioLine = () => {
     const repeats = trials > 1 ? ` ${COPY.trials(trials)}` : "";
     if (blocked) return null;
-    if (!runAll) return `${COPY.selectedScenarios(runIds.length)}${repeats}`;
+    const selectedTotal = !runAll
+      ? runIds.length
+      : runSplit
+        ? splitKeys?.length ?? lockedVersion[runSplit]
+        : memberKeys?.length ?? null;
+    const describesSelectionOnly =
+      liveViewEnabled &&
+      (blockedForLivePlan ||
+        (!plan.data && !selection) ||
+        (plan.data?.held_back ?? 0) > 0 ||
+        (selection?.held_back?.count ?? 0) > 0 ||
+        (Number.isInteger(runnableScenarioCount) &&
+          Number.isInteger(selectedTotal) &&
+          runnableScenarioCount < selectedTotal));
+    if (!runAll) {
+      const line = describesSelectionOnly
+        ? LIVE_RUN_PLAN_COPY.selectedScenarios(runIds.length)
+        : COPY.selectedScenarios(runIds.length);
+      return `${line}${repeats}`;
+    }
     if (runSplit) {
-      const line = COPY.split.line(
-        runSplit,
-        splitKeys?.length ?? lockedVersion[runSplit],
-        lockedVersion.label,
-      );
+      const splitCount = splitKeys?.length ?? lockedVersion[runSplit];
+      const line = describesSelectionOnly
+        ? LIVE_RUN_PLAN_COPY.selectedSplit(
+            runSplit,
+            splitCount,
+            lockedVersion.label,
+          )
+        : COPY.split.line(runSplit, splitCount, lockedVersion.label);
       return `${line}${repeats}`;
     }
     if (!selected.suite) return null;
-    if (!needsMembers)
-      return `${COPY.allCurrentScenarios(named(suite))}${repeats}`;
+    if (!needsMembers) {
+      const line = describesSelectionOnly
+        ? LIVE_RUN_PLAN_COPY.selectedAllCurrentScenarios(named(suite))
+        : COPY.allCurrentScenarios(named(suite));
+      return `${line}${repeats}`;
+    }
     if (members.isLoading) return COPY.membersLoading;
     if (!memberKeys) return null;
-    return `${COPY.allScenarios(memberKeys.length, named(suite))}${repeats}`;
+    const line = describesSelectionOnly
+      ? LIVE_RUN_PLAN_COPY.selectedAllScenarios(memberKeys.length, named(suite))
+      : COPY.allScenarios(memberKeys.length, named(suite));
+    return `${line}${repeats}`;
   };
 
   // The held-back box names every reason, the blocked tools' among them.

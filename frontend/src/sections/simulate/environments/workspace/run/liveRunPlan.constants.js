@@ -153,6 +153,14 @@ export const LIVE_RUN_PLAN_COPY = Object.freeze({
   conversationsFormula: (trials, runnableScenarios, conversations) =>
     `${trials} × ${plural(runnableScenarios, "scenario", "scenarios")} = ${plural(conversations, "conversation", "conversations")}`,
   limitsLabel: "Limits",
+  selectedScenarios: (count) =>
+    `Selected: ${plural(count, "scenario", "scenarios")}.`,
+  selectedSplit: (split, count, label) =>
+    `Selected: the ${split} split of lock ${label}: ${plural(count, "scenario", "scenarios")}.`,
+  selectedAllCurrentScenarios: (suiteName) =>
+    `Selected: all scenarios in ${suiteName}.`,
+  selectedAllScenarios: (count, suiteName) =>
+    `Selected: all ${plural(count, "scenario", "scenarios")} in ${suiteName}.`,
   readinessTitle: "Ready to run",
   readinessNoBlocker: "No blocker",
   readinessBlockers: (count) =>

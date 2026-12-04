@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   cleanup,
@@ -19,7 +25,11 @@ import {
   READINESS_LINE_STATUS,
   RUN_SUBMIT_OUTCOME,
 } from "../run/liveRunPlan.constants";
-import { resetUnconfirmedSubmissionStore } from "../run/unconfirmedSubmissionStore";
+import {
+  readUnconfirmedSubmission,
+  resetUnconfirmedSubmissionStore,
+  writeUnconfirmedSubmission,
+} from "../run/unconfirmedSubmissionStore";
 
 let keySeq = 0;
 let liveViewAllowed = true;
@@ -155,8 +165,23 @@ const NO_AGENT_JOB = {
 
 function LocationProbe() {
   const location = useLocation();
+  const navigate = useNavigate();
   return (
-    <div data-testid="location">{`${location.pathname}${location.search}`}</div>
+    <>
+      <div data-testid="location">{`${location.pathname}${location.search}`}</div>
+      <button
+        type="button"
+        onClick={() => navigate("/dashboard/simulate/environments/job-live")}
+      >
+        switch to env A
+      </button>
+      <button
+        type="button"
+        onClick={() => navigate("/dashboard/simulate/environments/job-other")}
+      >
+        switch to env B
+      </button>
+    </>
   );
 }
 
@@ -645,6 +670,231 @@ describe("EnvironmentWorkspace LV-F12 submit outcomes & no-agent run URL", () =>
     const voiceLimits = await screen.findByTestId("run-plan-limits");
     expect(voiceLimits).toHaveTextContent("1 hr run limit");
     expect(voiceLimits).not.toHaveTextContent(/a call|a conversation/i);
+  });
+
+  it("keeps a delayed 202 response scoped to environment A after navigating to environment B", async () => {
+    const OTHER_JOB = {
+      ...CONNECTED_JOB,
+      job: {
+        ...CONNECTED_JOB.job,
+        job_id: "job-other",
+        metadata: { name: "Billing Desk" },
+      },
+    };
+    getHarnessJob.mockImplementation((id) =>
+      Promise.resolve(id === "job-other" ? OTHER_JOB : CONNECTED_JOB),
+    );
+    const baseGet = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url, config) => {
+      if (url.endsWith("/harness-environments/job-other/")) {
+        return Promise.resolve({
+          data: {
+            id: "job-other",
+            overview: {
+              id: "job-other",
+              name: "Billing Desk",
+              status: "completed",
+              stage: "completed",
+              scenario_count: 2,
+              agent: { id: "agent-2", name: "Billing Agent" },
+              run: { run_test_id: "rt2", test_execution_id: "ex2" },
+            },
+            settings: {
+              agent: {
+                connector: "vapi",
+                config: { voice_call_timeout_seconds: 600 },
+              },
+            },
+            contract: {
+              end_conditions: { max_duration_seconds: 3600, max_turns: null },
+            },
+          },
+        });
+      }
+      if (url.includes("/harness-environments/job-other/")) {
+        return baseGet(url.replace("/job-other/", "/job-live/"), config);
+      }
+      return baseGet(url, config);
+    });
+
+    let resolveEnvASubmit;
+    axios.post.mockImplementation((url) => {
+      if (url.endsWith("/harness-environments/job-live/run/")) {
+        return new Promise((resolve) => {
+          resolveEnvASubmit = resolve;
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    const user = userEvent.setup();
+    renderWorkspace("/dashboard/simulate/environments/job-live");
+
+    const envARunBtn = await screen.findByRole("button", {
+      name: /Run simulation/,
+    });
+    await waitFor(() => expect(envARunBtn).toBeEnabled(), { timeout: 5000 });
+    await user.click(envARunBtn);
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
+
+    const dialogRunBtn = await screen.findByRole("button", {
+      name: "Run 2 scenarios",
+    });
+    await user.click(dialogRunBtn);
+    await waitFor(() => expect(resolveEnvASubmit).toBeTypeOf("function"));
+
+    await user.click(screen.getByRole("button", { name: "switch to env B" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(
+        "/dashboard/simulate/environments/job-other",
+      ),
+    );
+    await waitFor(() => expect(screen.getByText("Billing Desk")).toBeVisible());
+
+    resolveEnvASubmit({
+      status: 202,
+      data: {
+        code: RUN_SUBMIT_OUTCOME.RUN_SUBMIT_UNCONFIRMED,
+        idempotency_key: "key-env-a-delayed",
+      },
+    });
+
+    await waitFor(() =>
+      expect(readUnconfirmedSubmission("job-live")).toEqual({
+        code: RUN_SUBMIT_OUTCOME.RUN_SUBMIT_UNCONFIRMED,
+        idempotencyKey: "key-env-a-delayed",
+      }),
+    );
+
+    expect(readUnconfirmedSubmission("job-other")).toBeNull();
+    expect(screen.queryByTestId("run-submit-unconfirmed")).toBeNull();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Run simulation/ }),
+      ).toBeEnabled(),
+    );
+
+    await user.click(screen.getByRole("button", { name: "switch to env A" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("run-submit-unconfirmed")).toBeVisible(),
+    );
+    expect(
+      screen.getByRole("button", { name: /Run simulation/ }),
+    ).toBeDisabled();
+  });
+
+  it("clears only environment A's 202 record when a delayed lookup resolves after navigating to environment B", async () => {
+    const OTHER_JOB = {
+      ...CONNECTED_JOB,
+      job: {
+        ...CONNECTED_JOB.job,
+        job_id: "job-other",
+        metadata: { name: "Billing Desk" },
+      },
+    };
+    getHarnessJob.mockImplementation((id) =>
+      Promise.resolve(id === "job-other" ? OTHER_JOB : CONNECTED_JOB),
+    );
+    const baseGet = axios.get.getMockImplementation();
+    let resolveEnvALookup;
+    axios.get.mockImplementation((url, config) => {
+      if (
+        url.endsWith("/harness-environments/job-live/runs/by-idempotency-key/")
+      ) {
+        return new Promise((resolve) => {
+          resolveEnvALookup = resolve;
+        });
+      }
+      if (url.endsWith("/harness-environments/job-other/")) {
+        return Promise.resolve({
+          data: {
+            id: "job-other",
+            overview: {
+              id: "job-other",
+              name: "Billing Desk",
+              status: "completed",
+              stage: "completed",
+              scenario_count: 2,
+              agent: { id: "agent-2", name: "Billing Agent" },
+              run: { run_test_id: "rt2", test_execution_id: "ex2" },
+            },
+            settings: {
+              agent: {
+                connector: "vapi",
+                config: { voice_call_timeout_seconds: 600 },
+              },
+            },
+            contract: {
+              end_conditions: { max_duration_seconds: 3600, max_turns: null },
+            },
+          },
+        });
+      }
+      if (url.includes("/harness-environments/job-other/")) {
+        return baseGet(url.replace("/job-other/", "/job-live/"), config);
+      }
+      return baseGet(url, config);
+    });
+
+    writeUnconfirmedSubmission("job-live", {
+      code: RUN_SUBMIT_OUTCOME.RUN_SUBMIT_UNCONFIRMED,
+      idempotencyKey: "key-env-a-lookup",
+    });
+    writeUnconfirmedSubmission("job-other", {
+      code: RUN_SUBMIT_OUTCOME.RUN_SUBMIT_UNCONFIRMED,
+      idempotencyKey: "key-env-b-lookup",
+    });
+
+    const user = userEvent.setup();
+    renderWorkspace("/dashboard/simulate/environments/job-live");
+
+    const envABanner = await screen.findByTestId("run-submit-unconfirmed");
+    await user.click(
+      within(envABanner).getByRole("button", { name: "Find submitted run" }),
+    );
+    await waitFor(() => expect(resolveEnvALookup).toBeTypeOf("function"));
+
+    await user.click(screen.getByRole("button", { name: "switch to env B" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(
+        "/dashboard/simulate/environments/job-other",
+      ),
+    );
+    await waitFor(() => expect(screen.getByText("Billing Desk")).toBeVisible());
+
+    resolveEnvALookup({
+      data: {
+        run_test_id: "rt-found-a",
+        test_execution_id: "ex-found-a",
+        status: "running",
+      },
+    });
+
+    await waitFor(() =>
+      expect(readUnconfirmedSubmission("job-live")).toBeNull(),
+    );
+
+    expect(readUnconfirmedSubmission("job-other")).toEqual({
+      code: RUN_SUBMIT_OUTCOME.RUN_SUBMIT_UNCONFIRMED,
+      idempotencyKey: "key-env-b-lookup",
+    });
+    expect(screen.getByTestId("run-submit-unconfirmed")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: /Run simulation/ }),
+    ).toBeDisabled();
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/dashboard/simulate/environments/job-other",
+    );
+
+    await user.click(screen.getByRole("button", { name: "switch to env A" }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("run-submit-unconfirmed")).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Run simulation/ }),
+      ).toBeEnabled(),
+    );
   });
 
   it("renders no-agent state with Overview link when opening a run URL without a connected agent (F25)", async () => {

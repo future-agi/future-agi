@@ -317,6 +317,9 @@ describe("RunDialog live view enhancements (LV-F12)", () => {
       screen.getByRole("heading", { name: "Run 62 scenarios" }),
     ).toBeVisible();
     expect(
+      screen.getByText("Runs all 62 scenarios in v1. 3 repeats each."),
+    ).toBeVisible();
+    expect(
       screen.getByRole("button", { name: "Run 62 scenarios" }),
     ).toBeEnabled();
 
@@ -326,6 +329,12 @@ describe("RunDialog live view enhancements (LV-F12)", () => {
   });
 
   it("uses the runnable count after holds, never the pre-hold count", () => {
+    state.members = {
+      s1: Array.from({ length: 10 }, (_, idx) => ({
+        scenario_key: `s${idx + 1}`,
+        name: `Scenario ${idx + 1}`,
+      })),
+    };
     state.selection = {
       requested: 10,
       running: 6,
@@ -356,6 +365,10 @@ describe("RunDialog live view enhancements (LV-F12)", () => {
       "3 × 6 scenarios = 18 conversations",
     );
     expect(
+      screen.getByText("Selected: all 10 scenarios in v1. 3 repeats each."),
+    ).toBeVisible();
+    expect(screen.queryByText(/Runs all 10 scenarios/)).toBeNull();
+    expect(
       screen.getByRole("button", { name: "Run 6 scenarios" }),
     ).toBeEnabled();
     expect(
@@ -381,6 +394,10 @@ describe("RunDialog live view enhancements (LV-F12)", () => {
 
     renderDialog({ trials: 3 });
 
+    expect(
+      screen.getByText("Selected: all 62 scenarios in v1. 3 repeats each."),
+    ).toBeVisible();
+    expect(screen.queryByText(/Runs all 62 scenarios/)).toBeNull();
     const runBtn = screen.getByRole("button", { name: "Run 0 scenarios" });
     expect(runBtn).toBeDisabled();
     expect(screen.queryByTestId("run-blocked")).toBeNull();

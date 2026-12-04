@@ -28,8 +28,34 @@ const scopeSegment = (sessionKey) => {
   }
 };
 
-export const unconfirmedSubmissionStorageKey = (envId) =>
-  `${STORAGE_PREFIX}:${scopeSegment(SS_KEY_USER_ID)}:${scopeSegment(SS_KEY_ORG_ID)}:${scopeSegment(SS_KEY_WORKSPACE_ID)}:${envId}`;
+const normalizeScope = (scope) => ({
+  userId: scope?.userId ? String(scope.userId) : DEFAULT_SCOPE,
+  orgId: scope?.orgId ? String(scope.orgId) : DEFAULT_SCOPE,
+  workspaceId: scope?.workspaceId ? String(scope.workspaceId) : DEFAULT_SCOPE,
+});
+
+export const captureUnconfirmedSubmissionScope = () => ({
+  userId: scopeSegment(SS_KEY_USER_ID),
+  orgId: scopeSegment(SS_KEY_ORG_ID),
+  workspaceId: scopeSegment(SS_KEY_WORKSPACE_ID),
+});
+
+export const isSameUnconfirmedSubmissionScope = (firstScope, secondScope) => {
+  const first = normalizeScope(firstScope);
+  const second = normalizeScope(secondScope);
+  return (
+    first.userId === second.userId &&
+    first.orgId === second.orgId &&
+    first.workspaceId === second.workspaceId
+  );
+};
+
+export const unconfirmedSubmissionStorageKey = (envId, scope = null) => {
+  const resolved = scope
+    ? normalizeScope(scope)
+    : captureUnconfirmedSubmissionScope();
+  return `${STORAGE_PREFIX}:${resolved.userId}:${resolved.orgId}:${resolved.workspaceId}:${envId}`;
+};
 
 const isValidSubmission = (record) =>
   Boolean(
@@ -39,9 +65,9 @@ const isValidSubmission = (record) =>
       record.idempotencyKey.length > 0,
   );
 
-export const readUnconfirmedSubmission = (envId) => {
+export const readUnconfirmedSubmission = (envId, scope = null) => {
   if (!envId) return null;
-  const key = unconfirmedSubmissionStorageKey(envId);
+  const key = unconfirmedSubmissionStorageKey(envId, scope);
   const storage = getSessionStorage();
   if (storage) {
     try {
@@ -61,9 +87,9 @@ export const readUnconfirmedSubmission = (envId) => {
   return isValidSubmission(cached) ? cached : null;
 };
 
-export const writeUnconfirmedSubmission = (envId, submission) => {
+export const writeUnconfirmedSubmission = (envId, submission, scope = null) => {
   if (!envId || !isValidSubmission(submission)) return;
-  const key = unconfirmedSubmissionStorageKey(envId);
+  const key = unconfirmedSubmissionStorageKey(envId, scope);
   const record = {
     code: submission.code,
     idempotencyKey: submission.idempotencyKey,
@@ -79,9 +105,9 @@ export const writeUnconfirmedSubmission = (envId, submission) => {
   }
 };
 
-export const clearUnconfirmedSubmission = (envId) => {
+export const clearUnconfirmedSubmission = (envId, scope = null) => {
   if (!envId) return;
-  const key = unconfirmedSubmissionStorageKey(envId);
+  const key = unconfirmedSubmissionStorageKey(envId, scope);
   memoryStore.delete(key);
   const storage = getSessionStorage();
   if (storage) {
