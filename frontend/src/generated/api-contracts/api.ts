@@ -1097,6 +1097,7 @@ import type {
   ModelHubSkillsContextsVersionsManifestListParams,
   ModelHubSkillsDownloadListParams,
   ModelHubSkillsDraftCheckpointsListParams,
+  ModelHubSkillsDraftDeleteParams,
   ModelHubSkillsEvidenceAnnotationsListParams,
   ModelHubSkillsFilterValuesListParams,
   ModelHubSkillsImportCreateBody,
@@ -71312,17 +71313,37 @@ export type modelHubSkillsDraftDeleteResponse =
   | modelHubSkillsDraftDeleteResponseSuccess
   | modelHubSkillsDraftDeleteResponseError;
 
-export const getModelHubSkillsDraftDeleteUrl = (skillId: string) => {
-  return `/model-hub/skills/${skillId}/draft/`;
+export const getModelHubSkillsDraftDeleteUrl = (
+  skillId: string,
+  params: ModelHubSkillsDraftDeleteParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/skills/${skillId}/draft/?${stringifiedParams}`
+    : `/model-hub/skills/${skillId}/draft/`;
 };
 
 export const modelHubSkillsDraftDelete = async (
   skillId: string,
   skillsHubEmptyRequestApi: SkillsHubEmptyRequestApi,
+  params: ModelHubSkillsDraftDeleteParams,
   options?: RequestInit,
 ): Promise<modelHubSkillsDraftDeleteResponse> => {
   return apiMutator<modelHubSkillsDraftDeleteResponse>(
-    getModelHubSkillsDraftDeleteUrl(skillId),
+    getModelHubSkillsDraftDeleteUrl(skillId, params),
     {
       ...options,
       method: "DELETE",
