@@ -393,16 +393,22 @@ def _request(
     if not base_name:
         return requests.request(method, url, timeout=timeout, **kwargs)
     try:
-        if method not in ("GET", "HEAD"):
-            # Only the headers are forwarded below; a body would be dropped.
-            raise ValueError(f"{method} is not sent to a configured base URL.")
+        headers = dict(kwargs.get("headers") or {})
+        body = None
+        if kwargs.get("json") is not None:
+            # A JSON body goes through the checked connection as bytes; nothing else is a body here.
+            body = json.dumps(kwargs["json"]).encode()
+            headers.setdefault("Content-Type", "application/json")
+        elif method not in ("GET", "HEAD"):
+            raise ValueError(f"{method} without a JSON body is not sent to a configured base URL.")
         return safe_fetch(
             url,
             method=method,
             timeout=timeout,
-            headers=dict(kwargs.get("headers") or {}),
+            headers=headers,
             follow_redirects=False,
             allow_private=private_provider_urls_allowed(),
+            body=body,
         )
     except SsrfBlocked:
         raise BaseUrlRefused(
