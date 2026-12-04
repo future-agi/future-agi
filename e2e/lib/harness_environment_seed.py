@@ -504,6 +504,7 @@ def seed_environment(
     workers=None,
     refund_worker_budget=False,
     chat_calls=None,
+    chat_eval=None,
 ):
     """A completed, backfilled Environment of ``refunds`` + ``lookups`` scenarios; ``trial`` picks a
     ``TRIAL_STATES`` variant for its finished trial.
@@ -512,6 +513,10 @@ def seed_environment(
     run with one completed chat call per item, the n-th on the n-th scenario, its transcript the
     customer's line then that reply (no transcript at all when the reply is None), and the run's task
     checks ending in that outcome.
+
+    ``chat_eval`` (``{"name": str}``, with ``chat_calls``) gives that run a live eval config of that name, and
+    every chat call then carries ``"eval": "passed" | "failed" | "input_missing"``: its result for that eval,
+    stored in the shape the eval writer stores it, so the run's analytics count it as they count a graded run.
 
     ``proofs`` (``{key: format-2 entry}``) is the default pair's validation; without it every
     case is proved, so a flow about something else is not held back for validation. A key the
@@ -639,12 +644,14 @@ def seed_environment(
         if trial
         else {}
     )
+    if chat_eval is not None and not chat_calls:
+        raise ValueError("chat_eval grades the chat_calls run; give chat_calls too")
     if chat_calls:
         if trial:
             raise ValueError("chat_calls and trial each make the run; pick one")
         if len(chat_calls) > len(documents):
             raise ValueError("chat_calls needs a scenario per call; raise refunds or lookups")
-        trial_ids = _finished_chat_calls(environment, definition, documents, chat_calls)
+        trial_ids = _finished_chat_calls(environment, definition, documents, chat_calls, chat_eval)
     return {
         **trial_ids,
         **pending,
@@ -745,20 +752,70 @@ def _finished_trial(environment, definition, document, trial_state):
     }
 
 
-def _finished_chat_calls(environment, definition, documents, calls):
+CHAT_EVAL_RESULTS = ("passed", "failed", "input_missing")
+
+
+def _chat_eval_output(result, name):
+    """A call's stored result for one eval config, in the shape the eval writer stores it.
+
+    Pinned from futureagi/simulate/tests/test_missing_input_counted.py
+    (test_run_analytics_count_missing_inputs_apart_and_the_counts_add_up), which holds the writer and the run
+    analytics to these shapes."""
+    if result == "input_missing":
+        return {
+            "status": "skipped",
+            "reason_code": "input_missing",
+            "missing_fields": ["summary"],
+            "reason": "No input received for 'summary'. Please check your input.",
+            "output": None,
+            "output_type": "Pass/Fail",
+            "name": name,
+        }
+    return {"status": "completed", "output": result.capitalize(), "output_type": "Pass/Fail", "name": name}
+
+
+def _chat_eval_config(environment, chat_eval):
+    """A live eval config on the Environment's run, named by the flow, mapping a field of the call."""
+    from model_hub.models.choices import StatusType
+    from model_hub.models.evals_metric import EvalTemplate
+    from simulate.models.eval_config import SimulateEvalConfig
+
+    template = EvalTemplate.objects.create(
+        name=f"{chat_eval['name']} template",
+        config={"prompt": "Judge the summary", "required_keys": ["summary"]},
+        organization=environment.organization,
+    )
+    return SimulateEvalConfig.objects.create(
+        name=chat_eval["name"],
+        eval_template=template,
+        run_test_id=environment.run_test_id,
+        mapping={"summary": "call.call_summary"},
+        config={},
+        status=StatusType.COMPLETED.value,
+    )
+
+
+def _finished_chat_calls(environment, definition, documents, calls, chat_eval=None):
     """One finished run of the Environment with a completed chat call per item, the n-th on the n-th scenario,
     each carrying its scenario key (so the run's table can tick it), its transcript as a chat run stores it (the
     customer's line, then the agent's reply; nothing when the reply is None) and the outcome the run's task checks
-    gave it."""
+    gave it. With ``chat_eval``, the run has that live eval config and each call its ``eval`` result for it."""
     from simulate.models import Scenarios
     from simulate.models.chat_message import ChatMessageModel
     from simulate.models.test_execution import CallExecution, TestExecution
 
+    if chat_eval is not None and not (isinstance(chat_eval.get("name"), str) and chat_eval["name"]):
+        raise ValueError("chat_eval needs the eval's name")
     for one in calls:
         if one.get("outcome") not in ("passed", "failed"):
             raise ValueError(f"a chat call's outcome is passed or failed, not {one.get('outcome')!r}")
         if one.get("reply") is not None and not isinstance(one["reply"], str):
             raise ValueError("a chat call's reply is text or None")
+        if chat_eval is None and "eval" in one:
+            raise ValueError("a chat call's eval result needs chat_eval")
+        if chat_eval is not None and one.get("eval") not in CHAT_EVAL_RESULTS:
+            raise ValueError(f"a chat call's eval is one of {CHAT_EVAL_RESULTS}, not {one.get('eval')!r}")
+    config = _chat_eval_config(environment, chat_eval) if chat_eval is not None else None
     execution = TestExecution.objects.create(
         run_test_id=environment.run_test_id,
         status=TestExecution.ExecutionStatus.COMPLETED,
@@ -784,9 +841,13 @@ def _finished_chat_calls(environment, definition, documents, calls):
                 "harness_scenario_key": document["scenario_key"],
                 "harness_trial_index": 0,
                 "harness_outcome_status": one["outcome"],
+                **({"eval_started": True, "eval_completed": True} if config else {}),
             },
-            # Not a live eval config, so it does not move the call's outcome.
-            eval_outputs={"e2e_seed_check": {"output_bool": one["outcome"] == "passed"}},
+            # e2e_seed_check is not a live eval config, so it does not move the call's outcome; chat_eval's is.
+            eval_outputs={
+                "e2e_seed_check": {"output_bool": one["outcome"] == "passed"},
+                **({str(config.id): _chat_eval_output(one["eval"], config.name)} if config else {}),
+            },
         )
         if one.get("reply") is not None:
             for role, text in (
@@ -807,6 +868,7 @@ def _finished_chat_calls(environment, definition, documents, calls):
         "runTestId": str(environment.run_test_id),
         "testExecutionId": str(execution.id),
         "callIds": call_ids,
+        **({"evalConfigId": str(config.id)} if config else {}),
     }
 
 
