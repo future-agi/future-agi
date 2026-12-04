@@ -28,6 +28,8 @@ from agentcc.services.config_push import (
     error_log_fields,
     extra_config_secret_fallback,
     kept_extra_config_secrets,
+    measure_org_payload,
+    provider_write_error,
     push_org_config,
 )
 from agentcc.services.credential_manager import (
@@ -210,19 +212,27 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
 
             encrypted = CredentialManager.encrypt(data["credentials"])
 
-            credential = AgentccProviderCredential.no_workspace_objects.create(
-                organization=org,
-                provider_name=data["provider_name"],
-                display_name=data.get("display_name", ""),
-                encrypted_credentials=encrypted,
-                base_url=data.get("base_url", ""),
-                api_format=data.get("api_format", "openai"),
-                models_list=data.get("models_list", []),
-                default_timeout_seconds=data.get("default_timeout_seconds", 60),
-                max_concurrent=data.get("max_concurrent", 100),
-                conn_pool_size=data.get("conn_pool_size", 100),
-                extra_config=data.get("extra_config", {}),
-            )
+            with transaction.atomic():
+                before = measure_org_payload(org.id)
+                credential = AgentccProviderCredential.no_workspace_objects.create(
+                    organization=org,
+                    provider_name=data["provider_name"],
+                    display_name=data.get("display_name", ""),
+                    encrypted_credentials=encrypted,
+                    base_url=data.get("base_url", ""),
+                    api_format=data.get("api_format", "openai"),
+                    models_list=data.get("models_list", []),
+                    default_timeout_seconds=data.get("default_timeout_seconds", 60),
+                    max_concurrent=data.get("max_concurrent", 100),
+                    conn_pool_size=data.get("conn_pool_size", 100),
+                    extra_config=data.get("extra_config", {}),
+                )
+                # Measured as the gateway would receive it: a row it would
+                # leave out, or one that takes the organization over its
+                # size limit, is not kept.
+                if reason := provider_write_error(org.id, before, credential):
+                    transaction.set_rollback(True)
+                    return self._gm.bad_request(reason)
 
             synced = self._push_config_to_gateway(org)
 
@@ -307,6 +317,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 data, migrated_credentials = _resolve_saved_secrets(
                     instance, data, moves
                 )
+                before = measure_org_payload(instance.organization_id)
 
                 safe_fields = {
                     "display_name",
@@ -337,6 +348,11 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                     )
                     update_fields.append("encrypted_credentials")
                 instance.save(update_fields=update_fields)
+                if reason := provider_write_error(
+                    instance.organization_id, before, instance
+                ):
+                    transaction.set_rollback(True)
+                    return self._gm.bad_request(reason)
 
             synced = self._push_config_to_gateway(instance.organization)
 
@@ -365,6 +381,9 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             instance.deleted = True
             instance.deleted_at = timezone.now()
             instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
+            # Never refused: removing a provider only shrinks the config. The
+            # push reports it not synced while the organization is still over
+            # its size limit, or the last bulk sync left it out.
             synced = self._push_config_to_gateway(instance.organization)
             data = {"deleted": True, "gateway_synced": synced}
             if not synced:
@@ -406,6 +425,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                     for key, value in sent.items()
                 }
                 update_fields = ["encrypted_credentials", "last_rotated_at"]
+                before = measure_org_payload(instance.organization_id)
                 # The new credentials replace every saved secret, one an
                 # older save left in extra_config included.
                 kept = _without_pushed_secrets(instance.extra_config)
@@ -415,6 +435,14 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 instance.encrypted_credentials = CredentialManager.encrypt(credentials)
                 instance.last_rotated_at = timezone.now()
                 instance.save(update_fields=[*update_fields, "updated_at"])
+                # Only the key changes, so an organization already over its
+                # size limit can still replace one; the push then reports it
+                # not synced.
+                if reason := provider_write_error(
+                    instance.organization_id, before, instance, key_only=True
+                ):
+                    transaction.set_rollback(True)
+                    return self._gm.bad_request(reason)
 
             synced = self._push_config_to_gateway(instance.organization)
 

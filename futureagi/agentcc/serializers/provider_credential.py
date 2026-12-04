@@ -391,10 +391,120 @@ def nul_character_error(value, what):
     return f"{what} cannot hold a NUL character (\\u0000), found at {shown}."
 
 
+def _encodes(text):
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _shown(path):
+    """``path`` with any character UTF-8 cannot hold written as an escape."""
+    return path.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def _unencodable_paths(value):
+    """The dotted paths in ``value`` whose key or text is not valid UTF-8
+    (a lone surrogate such as \\ud800). Walked without recursion."""
+    found = []
+    pending = [(value, "")]
+    while pending:
+        item, path = pending.pop()
+        if isinstance(item, str):
+            if not _encodes(item):
+                found.append(path or "value")
+        elif isinstance(item, Mapping):
+            for key, child in item.items():
+                name = str(key)
+                where = f"{path}.{name}" if path else name
+                if not _encodes(name):
+                    found.append(where)
+                else:
+                    pending.append((child, where))
+        elif isinstance(item, (list, tuple)):
+            pending.extend((child, f"{path}[{i}]") for i, child in enumerate(item))
+    return sorted(found)
+
+
+def unencodable_text_error(value, what):
+    """Why ``value`` cannot be saved for text that is not valid UTF-8, or
+    ``None``.
+
+    The gateway reads its config as UTF-8 JSON, and a push holding such
+    text cannot be sent at all. Only the paths are named, never a value.
+    """
+    paths = _unencodable_paths(value)
+    if not paths:
+        return None
+    shown = ", ".join(_shown(p) for p in paths[:5])
+    return f"{what} holds text that is not valid UTF-8, found at {shown}."
+
+
+# The range of Go's int, which the gateway decodes an integer setting into.
+_INT64_MIN = -(2**63)
+_INT64_MAX = 2**63 - 1
+
+
+def _int_setting_names():
+    names = set()
+    for field_name, field in ProviderConfig.model_fields.items():
+        args = typing.get_args(field.annotation) or (field.annotation,)
+        if int in args:
+            names |= _contract_names(field_name, field)
+    return frozenset(names)
+
+
+def _out_of_range_paths(value):
+    """The dotted paths in ``value`` holding an integer the gateway cannot
+    decode: outside float64's range anywhere (a value of any type decodes as
+    float64), or outside int64 under an integer provider setting's name."""
+    found = []
+    pending = [(value, "", None)]
+    while pending:
+        item, path, key = pending.pop()
+        if isinstance(item, Mapping):
+            for name, child in item.items():
+                where = f"{path}.{name}" if path else str(name)
+                pending.append((child, where, name))
+        elif isinstance(item, (list, tuple)):
+            pending.extend(
+                (child, f"{path}[{i}]", None) for i, child in enumerate(item)
+            )
+        elif isinstance(item, int) and not isinstance(item, bool):
+            try:
+                float(item)
+            except OverflowError:
+                found.append(path or "value")
+                continue
+            if key in _INT_SETTING_NAMES and not _INT64_MIN <= item <= _INT64_MAX:
+                found.append(path or "value")
+    return sorted(found)
+
+
+_INT_SETTING_NAMES = _int_setting_names()
+
+
+def out_of_range_error(value, what):
+    """Why ``value`` cannot be saved for a number the gateway cannot read,
+    or ``None``. Only the paths are named, never a value."""
+    paths = _out_of_range_paths(value)
+    if not paths:
+        return None
+    shown = ", ".join(_shown(p) for p in paths[:5])
+    return f"{what} has a number too large for the gateway to read at {shown}."
+
+
 def extra_config_value_error(extra_config):
-    """Why ``extra_config``'s values cannot be saved, or ``None``."""
-    reason = nul_character_error(extra_config, "extra_config")
+    """Why ``extra_config``'s values cannot be saved, or ``None``.
+
+    Text that is not valid UTF-8 is checked first: the other messages name
+    paths, and a path holding such text could not be sent back.
+    """
+    reason = unencodable_text_error(extra_config, "extra_config")
+    reason = reason or nul_character_error(extra_config, "extra_config")
     reason = reason or not_finite_error(extra_config, "extra_config")
+    reason = reason or out_of_range_error(extra_config, "extra_config")
     return reason or extra_config_type_error(extra_config)
 
 
@@ -565,7 +675,10 @@ def normalized_base_url(url):
 
     Surrounding whitespace and trailing slashes are dropped and the scheme and
     host are lowercased; the path keeps its case. Empty and ``None`` are both
-    the provider's default endpoint.
+    the provider's default endpoint. A "?" or "#" is kept even with nothing
+    after it: the gateway appends each path to base_url as text, so
+    "https://host?" sends the path in the query, not to the same URL as
+    "https://host".
     """
     url = (url or "").strip().rstrip("/")
     if not url:
@@ -575,15 +688,20 @@ def normalized_base_url(url):
     except ValueError:
         return url
     userinfo, at, hostport = parts.netloc.rpartition("@")
-    return urlunsplit(
+    base = urlunsplit(
         (
             parts.scheme.lower(),
             userinfo + at + hostport.lower(),
             parts.path,
-            parts.query,
-            parts.fragment,
+            "",
+            "",
         )
     )
+    if "?" in url.partition("#")[0]:
+        base += "?" + parts.query
+    if "#" in url:
+        base += "#" + parts.fragment
+    return base
 
 
 def _normalized_api_format(api_format):
@@ -638,6 +756,63 @@ def applies_api_path_prefix(api_format):
     return _normalized_api_format(api_format) in PATH_PREFIX_FORMATS
 
 
+# The System One vendors the gateway tells apart (systemone/dialects.go), in
+# its order, each with the host suffix and provider-ID prefix that name it
+# and the path prefix it uses when the provider states none. Any other
+# System One endpoint is the generic one, whose default is "/v1".
+_SYSTEM_ONE_VENDOR_PREFIXES = (
+    ("typesafe.ai", "typesafe", "/v1"),
+    ("perplexity.ai", "perplexity", "/v1"),
+    ("openrouter.ai", "openrouter", "/api/alpha"),
+)
+_SYSTEM_ONE_GENERIC_PREFIX = "/v1"
+
+
+def _system_one_default_prefix(provider_name, base_url):
+    """The prefix the gateway uses for a System One provider stating none.
+
+    As its DialectFor picks the vendor: by base_url host suffix first, then
+    by provider-ID prefix; otherwise the generic endpoint.
+    """
+    try:
+        host = (urlsplit((base_url or "").strip()).hostname or "").rstrip(".")
+    except ValueError:
+        host = ""
+    for suffix, _, prefix in _SYSTEM_ONE_VENDOR_PREFIXES:
+        if host == suffix or host.endswith("." + suffix):
+            return prefix
+    name = (provider_name or "").lower().partition("_org_")[0]
+    for _, id_prefix, prefix in _SYSTEM_ONE_VENDOR_PREFIXES:
+        if name.startswith(id_prefix):
+            return prefix
+    return _SYSTEM_ONE_GENERIC_PREFIX
+
+
+def _gateway_api_path_prefix(instance, extra_config):
+    """The path prefix the gateway builds ``instance``'s URLs with when its
+    extra_config is ``extra_config``, as compared for a destination change.
+
+    A row with no base_url may be built from the operator's config.yaml
+    entry for its provider ID, in that entry's format, and the gateway still
+    applies the row's stated prefix there; one stating none inherits the
+    entry's. So for it any stated prefix counts whatever the row's format.
+    Otherwise the prefix counts only for a format the gateway applies it
+    to. An unstated one is the default the format uses: per vendor for
+    System One, "/v1" for any other (what the config read shows for it, and
+    the dialog sends back).
+    """
+    prefix = stated_api_path_prefix(extra_config)
+    api_format = _normalized_api_format(instance.api_format)
+    if (
+        normalized_base_url(instance.base_url)
+        and api_format not in PATH_PREFIX_FORMATS
+    ):
+        return None
+    if prefix is None and api_format == "systemone":
+        return _system_one_default_prefix(instance.provider_name, instance.base_url)
+    return normalized_api_path_prefix(prefix)
+
+
 def changes_destination(instance, data):
     """Whether saving ``data`` moves ``instance`` to another endpoint.
 
@@ -645,8 +820,9 @@ def changes_destination(instance, data):
     a change to any of the three moves the provider. Only the keys ``data``
     carries are compared, so a partial update that leaves one out does not
     move it. ``extra_config`` replaces the saved one whole, so a prefix it
-    leaves out goes back to the default. The prefix is compared only for a
-    format the gateway applies it to; for any other it moves nothing.
+    leaves out goes back to the default. The prefix is compared as the
+    gateway applies it (``_gateway_api_path_prefix``): for a format that
+    ignores it, it moves nothing, unless the row has no base_url.
     """
     if "base_url" in data:
         new_url = normalized_base_url(data["base_url"])
@@ -656,13 +832,10 @@ def changes_destination(instance, data):
         new_format = _normalized_api_format(data["api_format"])
         if new_format != _normalized_api_format(instance.api_format):
             return True
-    if "extra_config" not in data or not applies_api_path_prefix(instance.api_format):
+    if "extra_config" not in data:
         return False
-    new_prefix = stated_api_path_prefix(data["extra_config"])
-    saved_prefix = stated_api_path_prefix(instance.extra_config)
-    return normalized_api_path_prefix(new_prefix) != normalized_api_path_prefix(
-        saved_prefix
-    )
+    new_prefix = _gateway_api_path_prefix(instance, data["extra_config"])
+    return new_prefix != _gateway_api_path_prefix(instance, instance.extra_config)
 
 
 def _shown_credentials(instance):
@@ -744,7 +917,8 @@ def new_credentials_error(credentials, provider_name, api_format, base_url=None)
     """Why ``credentials`` cannot be saved as new ones, or ``None``.
 
     The one check create, PATCH/PUT and rotate make, on the credentials as
-    sent. Each value must be a string with no NUL character, no value may
+    sent. Each value must be a string of valid UTF-8 text (no lone
+    surrogate) with no NUL character, no value may
     have a masked shape, each name must be a credential field, and a
     service-account JSON must be a valid key. These replace the saved
     credentials whole, so AWS keys come as a pair (``aws_key_pair_error``).
@@ -755,6 +929,9 @@ def new_credentials_error(credentials, provider_name, api_format, base_url=None)
     api_key, so an empty one is refused.
     """
     if reason := credential_type_error(credentials):
+        return reason
+    # Before any check that names a path: such text cannot be sent back.
+    if reason := unencodable_text_error(credentials, "credentials"):
         return reason
     if reason := nul_character_error(credentials, "credentials"):
         return reason

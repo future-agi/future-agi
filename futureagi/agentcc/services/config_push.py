@@ -7,13 +7,16 @@ import copy
 import functools
 import json
 import math
+import types
 import uuid
-from typing import Any
+from typing import Any, Union, get_args, get_origin
 
 import httpx
 import structlog
 from django.conf import settings as django_settings
-from pydantic import ValidationError
+from django.core.cache import cache
+from django.db import transaction
+from pydantic import BaseModel, ValidationError
 from rest_framework.renderers import JSONRenderer
 from rest_framework.settings import api_settings
 from rest_framework.utils import encoders
@@ -47,14 +50,34 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
-# What a save that stores a config but cannot update the gateway reports.
-# The gateway keeps the last config it loaded for the organization: running
-# replicas go on using it, the provider keys in it included, until a later
-# push or sync of the organization succeeds.
+# What a save that is kept but does not reach every running gateway reports:
+# the push failed, the organization's config could not be built or sent, or
+# the bulk sync leaves the organization out (over its size limit, or over
+# the response budget). The gateway keeps the last config it loaded for the
+# organization, provider keys included. Nothing here promises that a later
+# sync fixes it: one does only once the organization's config can be built
+# and sent again.
 GATEWAY_SYNC_WARNING = (
-    "Config saved, but the gateway was not updated. Running gateways keep "
-    "the previous config, previous provider keys included, until a later "
-    "sync succeeds."
+    "Saved, but not every running gateway was updated. Running gateways "
+    "keep the previous config, previous provider keys included, until this "
+    "organization's config is sent to them. If this keeps happening, the "
+    "saved config may be one the gateway cannot load: make it smaller or "
+    "correct it, then save again."
+)
+
+# What a routing-policy save reports when the policy is kept but the org
+# config it makes is not one the gateway contract accepts, so nothing is
+# sent. Running gateways keep the routing they have.
+ROUTING_POLICY_NOT_SENT_WARNING = (
+    "Policy saved, but not sent to the gateway: the gateway config cannot "
+    "hold it, so running gateways keep their current routing. {reason}"
+)
+
+# What a routing-policy save reports when the organization has no active
+# config to put the policy in: nothing is sent.
+ROUTING_POLICY_NO_CONFIG_WARNING = (
+    "Policy saved, but not sent to the gateway: the organization has no "
+    "active gateway config to hold it."
 )
 
 # The gateway reads the whole bulk sync response, every organization's
@@ -633,6 +656,17 @@ def _provider_entry(provider_name, raw):
     except ValidationError as e:
         fields = {str(error["loc"][0]) for error in e.errors() if error["loc"]}
         raise ProviderConfigRefused(provider_name, fields) from None
+    # A row saved before such values were refused (text that is not valid
+    # UTF-8, a number the gateway cannot decode) is left out on its own, so
+    # it cannot stop the push of the organization's other providers.
+    found = _undecodable_paths(entry)
+    bad = set(found["unencodable"]) | set(found["out_of_range"])
+    int64 = set()
+    _int64_paths(GatewayProviderConfig, entry, "", int64)
+    bad |= int64
+    if bad:
+        fields = {_shown_path(p.split(".")[0].split("[")[0]) for p in bad}
+        raise ProviderConfigRefused(provider_name, fields)
     not_finite = sorted(
         key
         for key, value in entry.items()
@@ -646,6 +680,59 @@ def _provider_entry(provider_name, raw):
         )
         entry = {k: v for k, v in entry.items() if k not in not_finite}
     return entry
+
+
+def _provider_raw(cred, decrypted):
+    """The provider config the push assembles for ``cred``, before the
+    contract reads it. ``decrypted`` is the row's decrypted credentials."""
+    saved = _normalize_provider_credentials(cred.provider_name, decrypted)
+    return {
+        **_normalize_provider_extra_config(cred.provider_name, cred.extra_config),
+        **_extra_config_secret_fallback(cred.provider_name, cred.extra_config, saved),
+        **saved,
+        "base_url": cred.base_url,
+        "api_format": cred.api_format,
+        "models": cred.models_list,
+        "enabled": True,
+        "timeout": cred.default_timeout_seconds,
+        "max_concurrent": cred.max_concurrent,
+        "conn_pool_size": cred.conn_pool_size,
+    }
+
+
+PROVIDER_LEFT_OUT_ERROR = (
+    "The gateway cannot accept this provider, so it would be left out of "
+    "every config sent to the gateway: {fields} holds a value of the wrong "
+    "type, text that is not valid UTF-8, or a number too large for the "
+    "gateway to read."
+)
+
+
+def provider_row_error(cred):
+    """``PROVIDER_LEFT_OUT_ERROR`` for a row the push would leave out, or None.
+
+    The row is assembled and checked as the push does it. Only an active,
+    undeleted row is checked, so a row saved before these checks can still be
+    turned off or removed. One whose credentials cannot be decrypted is not
+    checked here: the push skips it, and a new key replaces it.
+    """
+    from integrations.services.credentials import CredentialManager
+
+    if not cred.is_active or cred.deleted:
+        return None
+    try:
+        decrypted = CredentialManager.decrypt(bytes(cred.encrypted_credentials))
+    except Exception:
+        return None
+    if not isinstance(decrypted, dict):
+        return None
+    try:
+        _provider_entry(cred.provider_name, _provider_raw(cred, decrypted))
+    except ProviderConfigRefused as e:
+        return PROVIDER_LEFT_OUT_ERROR.format(
+            fields=", ".join(e.fields) or "its config"
+        )
+    return None
 
 
 def _assemble_providers(org_id):
@@ -671,23 +758,7 @@ def _assemble_providers(org_id):
             continue
 
         try:
-            saved = _normalize_provider_credentials(cred.provider_name, decrypted)
-            raw = {
-                **_normalize_provider_extra_config(
-                    cred.provider_name, cred.extra_config
-                ),
-                **_extra_config_secret_fallback(
-                    cred.provider_name, cred.extra_config, saved
-                ),
-                **saved,
-                "base_url": cred.base_url,
-                "api_format": cred.api_format,
-                "models": cred.models_list,
-                "enabled": True,
-                "timeout": cred.default_timeout_seconds,
-                "max_concurrent": cred.max_concurrent,
-                "conn_pool_size": cred.conn_pool_size,
-            }
+            raw = _provider_raw(cred, decrypted)
             providers[cred.provider_name] = _provider_entry(cred.provider_name, raw)
         except ProviderConfigRefused as e:
             # One row the contract refuses (one saved before its values were
@@ -1239,15 +1310,127 @@ def _build_payload(org_id, config):
 class OrgPayloadUnbuildable(ValueError):
     """A built org payload that cannot be sent to the gateway.
 
-    ``reason`` is the reason class ("non_finite" or "too_large") and
-    ``sections`` the top-level sections holding a number that is not finite.
-    Neither carries a value from the payload.
+    ``reason`` is the reason class: "non_finite", "too_large", "out_of_range"
+    (a number the gateway cannot decode) or "unencodable" (text that is not
+    valid UTF-8). ``sections`` names where: top-level sections for
+    "non_finite", dotted paths for the other two. None carries a value.
     """
 
     def __init__(self, reason, sections=()):
         self.reason = reason
         self.sections = tuple(sorted(sections))
         super().__init__(f"org payload not sendable: {reason}")
+
+
+# The range of Go's int (int64 on the gateway's platforms), which every
+# integer-typed contract field decodes into.
+_INT64_MIN = -(2**63)
+_INT64_MAX = 2**63 - 1
+
+# The most paths a message or error names; each is cut to this many chars.
+_MAX_PATHS = 5
+_MAX_PATH_CHARS = 80
+
+
+def _shown_path(path):
+    """``path`` as safe text: any character UTF-8 cannot hold is escaped."""
+    text = path.encode("utf-8", "backslashreplace").decode("utf-8")
+    if len(text) > _MAX_PATH_CHARS:
+        text = text[: _MAX_PATH_CHARS - 3] + "..."
+    return text
+
+
+def _encodes(text):
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _undecodable_paths(body):
+    """Paths in ``body`` the gateway's decoder cannot read, by reason.
+
+    Walked without recursion, so a deep value cannot exhaust the stack.
+    Text (a key or a value) that is not valid UTF-8, such as a lone
+    surrogate, is "unencodable". An integer outside float64's range is
+    "out_of_range": a value typed as any JSON value decodes as float64 in
+    the gateway, the same bound key-policy configs are held to.
+    """
+    found = {"unencodable": [], "out_of_range": []}
+    pending = [(body, "")]
+    while pending:
+        item, path = pending.pop()
+        if isinstance(item, dict):
+            for key, value in item.items():
+                where = f"{path}.{key}" if path else str(key)
+                if isinstance(key, str) and not _encodes(key):
+                    found["unencodable"].append(where)
+                    continue
+                pending.append((value, where))
+        elif isinstance(item, (list, tuple)):
+            pending.extend((value, f"{path}[{i}]") for i, value in enumerate(item))
+        elif isinstance(item, str):
+            if not _encodes(item):
+                found["unencodable"].append(path or "value")
+        elif isinstance(item, int) and not isinstance(item, bool):
+            try:
+                float(item)
+            except OverflowError:
+                found["out_of_range"].append(path or "value")
+    return found
+
+
+def _int64_paths(annotation, value, path, found):
+    """Add to ``found`` the paths in ``value`` outside int64 where the
+    contract types the value as an integer, which the gateway decodes into
+    Go's int. Values typed as any JSON value are not entered."""
+    origin = get_origin(annotation)
+    if origin in (Union, types.UnionType):
+        for arg in get_args(annotation):
+            if arg is not type(None):
+                _int64_paths(arg, value, path, found)
+        return
+    if annotation is int:
+        if (
+            isinstance(value, int)
+            and not isinstance(value, bool)
+            and not _INT64_MIN <= value <= _INT64_MAX
+        ):
+            found.add(path)
+        return
+    args = get_args(annotation)
+    if origin is list and isinstance(value, list) and args:
+        for i, item in enumerate(value):
+            _int64_paths(args[0], item, f"{path}[{i}]", found)
+    elif origin is dict and isinstance(value, dict) and len(args) == 2:
+        for key, item in value.items():
+            _int64_paths(args[1], item, f"{path}.{key}" if path else str(key), found)
+    elif (
+        isinstance(annotation, type)
+        and issubclass(annotation, BaseModel)
+        and isinstance(value, dict)
+    ):
+        for name, field in annotation.model_fields.items():
+            key = field.alias or name
+            if key in value:
+                where = f"{path}.{key}" if path else key
+                _int64_paths(field.annotation, value[key], where, found)
+
+
+def _unsendable_error(body):
+    """``OrgPayloadUnbuildable`` for a value the gateway cannot decode, or None."""
+    found = _undecodable_paths(body)
+    int64 = set()
+    if isinstance(body, dict):
+        _int64_paths(GatewayOrgConfig, body, "", int64)
+    found["out_of_range"].extend(sorted(int64 - set(found["out_of_range"])))
+    for reason in ("unencodable", "out_of_range"):
+        paths = found[reason]
+        if paths:
+            shown = sorted({_shown_path(p) for p in paths})[:_MAX_PATHS]
+            return OrgPayloadUnbuildable(reason, shown)
+    return None
 
 
 def _json_text(value):
@@ -1283,14 +1466,21 @@ def _non_finite_sections(body):
 def rendered_org_payload(body, max_bytes=ORG_PAYLOAD_MAX_BYTES):
     """``body`` rendered as UTF-8 JSON, or ``OrgPayloadUnbuildable``.
 
-    A number that is not finite cannot be rendered. With ``max_bytes``, a
-    rendering longer than that is refused too.
+    Refused, by reason: text that is not valid UTF-8 or a number the
+    gateway cannot decode (``_unsendable_error``), a number that is not
+    finite, and, with ``max_bytes``, a rendering longer than that.
     """
+    if (error := _unsendable_error(body)) is not None:
+        raise error
     try:
         text = _json_text(body)
     except ValueError:
         raise OrgPayloadUnbuildable("non_finite", _non_finite_sections(body)) from None
-    data = text.encode("utf-8")
+    try:
+        data = text.encode("utf-8")
+    except UnicodeEncodeError:
+        # Found by the walk above in any value it can reach; kept typed here.
+        raise OrgPayloadUnbuildable("unencodable") from None
     if max_bytes is not None and len(data) > max_bytes:
         raise OrgPayloadUnbuildable("too_large")
     return data
@@ -1328,6 +1518,16 @@ def _not_sendable_message(error):
             "Make model_map, routing or other large settings smaller."
         )
     where = ", ".join(error.sections) or "the config"
+    if error.reason == "out_of_range":
+        return (
+            f"The gateway cannot accept this config: {where} holds a number "
+            "too large for the gateway to read."
+        )
+    if error.reason == "unencodable":
+        return (
+            f"The gateway cannot accept this config: {where} holds text that "
+            "is not valid UTF-8."
+        )
     return (
         f"The gateway cannot accept this config: {where} holds a number that "
         "is not finite (NaN or Infinity)."
@@ -1350,7 +1550,8 @@ def validate_org_config(config):
         body = _build_payload(str(config.organization_id), config)
     except ValidationError as e:
         fields = "; ".join(
-            f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
+            f"{'.'.join(_shown_path(str(part)) for part in error['loc'])}: "
+            f"{error['msg']}"
             for error in e.errors()
         )
         # Not chained: the contract's error repeats the value it refused, and
@@ -1358,30 +1559,56 @@ def validate_org_config(config):
         raise OrgConfigRejected(
             f"The gateway cannot accept this config. {fields}"
         ) from None
+    except (TypeError, ValueError, OverflowError, RecursionError) as e:
+        # Any other error's text can repeat a value from the config.
+        logger.warning(
+            "org_config_build_refused",
+            org_id=str(config.organization_id),
+            **error_log_fields(e),
+        )
+        raise OrgConfigRejected(
+            f"The gateway cannot accept this config ({type(e).__name__})."
+        ) from None
     try:
         rendered_org_payload(body)
     except OrgPayloadUnbuildable as e:
         raise OrgConfigRejected(_not_sendable_message(e)) from None
 
 
-def push_org_config(org_id, config):
+def push_org_config(org_id, config, *, replica_only=False):
     """
     Push an org config to the gateway.
 
     Args:
         org_id: Organization UUID string
         config: AgentccOrgConfig instance
+        replica_only: report whether the one replica the push reaches took
+            it, for a caller that then uses that replica only (the
+            playground). By default a push counts as synced only when the
+            bulk sync also serves the org to every other replica.
 
     Returns:
         True on success, False on failure.
     """
     try:
         client = get_gateway_client()
-        payload = _built_for_push(org_id, config)
-        if payload is None:
+        built = _built_for_push(org_id, config)
+        if built is None:
             return False
+        payload, size = built
         client.set_org_config(org_id, payload)
         logger.info("config_push_success", org_id=org_id, version=config.version)
+        # The push reached one replica. Every other one loads the org from
+        # the bulk sync, which leaves out an org over the per-org limit and
+        # one its last run named unbuilt (over the response budget, say):
+        # for those, running gateways are not up to date.
+        if replica_only:
+            return True
+        if size > ORG_PAYLOAD_MAX_BYTES:
+            log_org_config_unbuilt(org_id, "too_large")
+            return False
+        if org_left_out_of_last_bulk(org_id):
+            return False
         return True
     except GatewayClientError as e:
         logger.warning("config_push_failed", org_id=org_id, **error_log_fields(e))
@@ -1394,23 +1621,121 @@ def push_org_config(org_id, config):
 
 
 def _built_for_push(org_id, config):
-    """The payload to push for ``config``, or ``None`` if it cannot be sent.
+    """``(payload, rendered size)`` to push for ``config``, or ``None``.
 
-    One the contract refuses or JSON cannot hold is logged as unbuilt: the
-    gateway keeps the org's previous config. Size is not checked here. The
-    per-org push has no size limit, and sending a large config keeps running
-    replicas current; the bulk sync leaves it out instead.
+    One the contract refuses or the gateway cannot decode is logged as
+    unbuilt: the gateway keeps the org's previous config. Size does not stop
+    the push: the per-org endpoint has no size limit, and sending keeps the
+    replica it reaches current. The caller reports an org over the limit as
+    not synced, since the bulk sync leaves it out.
     """
     try:
         payload = _build_payload(org_id, config)
-        rendered_org_payload(payload, max_bytes=None)
+        size = len(rendered_org_payload(payload, max_bytes=None))
     except (TypeError, ValueError, OverflowError, RecursionError) as e:
         # The contract's ValidationError and the payload errors are among
         # these. A database error is not: it is not a property of the config.
         log_org_config_unbuilt(org_id, unbuilt_reason(e))
         logger.warning("config_push_error", org_id=org_id, **error_log_fields(e))
         return None
-    return payload
+    return payload, size
+
+
+# The org ids the last bulk sync left out, so a later write for one of them
+# says it is not synced even when its own push reached a replica.
+_LAST_BULK_UNBUILT_KEY = "agentcc:org_config_bulk:unbuilt_org_ids"
+_LAST_BULK_UNBUILT_TTL = 60 * 60
+
+
+def remember_last_bulk_unbuilt(org_ids):
+    """Record the org ids a bulk sync left out, replacing the last record."""
+    try:
+        cache.set(_LAST_BULK_UNBUILT_KEY, sorted(org_ids), _LAST_BULK_UNBUILT_TTL)
+    except Exception as e:
+        logger.warning("org_config_bulk_record_failed", **error_log_fields(e))
+
+
+def org_left_out_of_last_bulk(org_id):
+    """Whether the last bulk sync left ``org_id`` out. False when unknown."""
+    try:
+        return str(org_id) in (cache.get(_LAST_BULK_UNBUILT_KEY) or ())
+    except Exception as e:
+        logger.warning("org_config_bulk_record_failed", **error_log_fields(e))
+        return False
+
+
+def measure_org_payload(org_id):
+    """``(rendered size, None)`` for the org's payload, or ``(None, reason)``.
+
+    Built from the org's active config (an unsaved default when it has
+    none) and its provider rows as the database holds them now, inside the
+    caller's transaction, and rendered as the bulk sync renders it. Writes
+    nothing, sends nothing and never raises: a failure is its reason class.
+    """
+    try:
+        # Its own savepoint: a database error here rolls back to it, and the
+        # caller's transaction stays usable.
+        with transaction.atomic():
+            config = AgentccOrgConfig.no_workspace_objects.filter(
+                organization_id=org_id, is_active=True, deleted=False
+            ).first()
+            if config is None:
+                config = AgentccOrgConfig(organization_id=org_id)
+            body = _build_payload(str(org_id), config)
+        return len(rendered_org_payload(body, max_bytes=None)), None
+    except Exception as e:
+        reason = unbuilt_reason(e)
+        logger.info("org_payload_measure_failed", org_id=str(org_id), reason=reason)
+        return None, reason
+
+
+ORG_PAYLOAD_GROWTH_ERROR = (
+    "This change would make the organization's gateway config larger than "
+    f"the {ORG_PAYLOAD_MAX_BYTES >> 20} MiB one organization may use, so it "
+    "is not saved. Remove models or other settings first."
+)
+
+
+def provider_change_error(before, after, *, key_only=False):
+    """``ORG_PAYLOAD_GROWTH_ERROR`` for a provider write, or ``None``.
+
+    ``before`` and ``after`` are ``measure_org_payload`` results around the
+    write. It is refused when it leaves the payload over the per-org limit
+    and made it larger. One that shrinks it, or keeps its size, is allowed,
+    so an org already over the limit can still remove a key or a provider.
+    ``key_only`` marks a write that only replaces a key (rotate): for an org
+    already over the limit it is allowed whatever the new key's length, so a
+    key can always be replaced; the push then reports it not synced. One the
+    payload cannot be built after is not refused here: the row checks refuse
+    what a row could add, and the push reports it not synced.
+    """
+    size, _ = after
+    if size is None or size <= ORG_PAYLOAD_MAX_BYTES:
+        return None
+    old_size, _ = before
+    if old_size is not None and size <= old_size:
+        return None
+    if key_only and old_size is not None and old_size > ORG_PAYLOAD_MAX_BYTES:
+        return None
+    return ORG_PAYLOAD_GROWTH_ERROR
+
+
+def provider_write_error(org_id, before, cred=None, *, key_only=False):
+    """Why a provider write cannot be kept, as a fixed message, or ``None``.
+
+    Call it inside the write's transaction, after the row is saved, with
+    ``before`` measured (``measure_org_payload``) before it was. ``cred`` is
+    the row written, if one is kept: the push would leave it out when the
+    gateway cannot read one of its values (``provider_row_error``). The
+    organization's payload is then measured as the gateway would receive it,
+    and a write that takes it over the per-org limit is refused
+    (``provider_change_error``). The caller rolls the write back on a
+    message.
+    """
+    if cred is not None and (reason := provider_row_error(cred)):
+        return reason
+    after = measure_org_payload(org_id)
+    return provider_change_error(before, after, key_only=key_only)
 
 
 def delete_org_config(org_id):
@@ -1444,11 +1769,11 @@ def push_all_org_configs():
     for cfg in configs:
         org_id = str(cfg.organization_id)
         try:
-            payload = _built_for_push(org_id, cfg)
-            if payload is None:
+            built = _built_for_push(org_id, cfg)
+            if built is None:
                 failed += 1
                 continue
-            client.set_org_config(org_id, payload)
+            client.set_org_config(org_id, built[0])
             success += 1
         except GatewayClientError as e:
             logger.warning("config_push_failed", org_id=org_id, **error_log_fields(e))

@@ -77,8 +77,11 @@ from agentcc.serializers.provider_credential import (
     masked_value_error,
     not_finite_error,
     nul_character_error,
+    out_of_range_error,
+    saved_credentials,
     sends_new_aws_key_id,
     stated_api_path_prefix,
+    unencodable_text_error,
     validated_service_account_json,
 )
 from agentcc.services.config_push import (
@@ -86,6 +89,8 @@ from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
     error_log_fields,
     kept_extra_config_secrets,
+    measure_org_payload,
+    provider_write_error,
     push_all_org_configs_activity,
     push_org_config,
     validate_org_config,
@@ -115,6 +120,15 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 
 _GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
+
+# What update-provider answers when the request keeps part of the saved
+# credentials (no key sent, or only part of the AWS keys) and they cannot be
+# decrypted, so nothing can be kept or merged.
+SAVED_CREDENTIALS_UNREADABLE = (
+    "The saved credentials cannot be read, so nothing of them can be kept. "
+    "Send the full key (for AWS, the access key ID and secret access key) "
+    "to replace them."
+)
 
 # Each AWS credential's names in the encrypted credentials, contract name
 # first.
@@ -764,10 +778,18 @@ class AgentccGatewayViewSet(ViewSet):
             if not provider_name or not provider_config:
                 return self._gm.bad_request("name and config are required")
             provider_config = _fold_credential_spellings(provider_config)
+            # The gateway reads its config as UTF-8 JSON, so text that is not
+            # valid UTF-8 (a lone surrogate) in a key or setting could never
+            # be sent. Checked first: the messages below name paths.
+            if reason := unencodable_text_error(provider_config, "config"):
+                return self._gm.bad_request(reason)
             # JSON has no inf or nan, and a push holding one fails the
             # gateway's bulk sync, so none is saved (text such as "NaN"
             # included, which the contract reads as a number).
             if reason := not_finite_error(provider_config, "config"):
+                return self._gm.bad_request(reason)
+            # Nor a number the gateway cannot decode.
+            if reason := out_of_range_error(provider_config, "config"):
                 return self._gm.bad_request(reason)
             # The database refuses a NUL character in a JSON value, and its
             # error quotes the stored text around it.
@@ -857,6 +879,20 @@ class AgentccGatewayViewSet(ViewSet):
                 k: v.strip() if isinstance(v, str) else v
                 for k, v in new_cred_values.items()
             }
+            # Whether the provider is turned on, only when the request says
+            # so: a save that leaves it out keeps the saved state, so an edit
+            # cannot turn a provider that was turned off back on with its
+            # saved key. A new provider is turned on.
+            activation = [
+                provider_config.pop(name)
+                for name in ("is_active", "enabled")
+                if name in provider_config
+            ]
+            if any(not isinstance(value, bool) for value in activation):
+                return self._gm.bad_request("is_active must be true or false.")
+            if len(set(activation)) > 1:
+                return self._gm.bad_request("is_active and enabled must agree.")
+            sent_active = activation[0] if activation else None
 
             defaults = {
                 "base_url": provider_config.get("base_url", ""),
@@ -893,7 +929,6 @@ class AgentccGatewayViewSet(ViewSet):
                         "conn_pool_size",
                     )
                 },
-                "is_active": True,
                 "display_name": provider_config.get("display_name", "")
                 or provider_name,
             }
@@ -947,6 +982,10 @@ class AgentccGatewayViewSet(ViewSet):
                 )
                 if moves and not sends_secret and holds_saved_credentials(cred):
                     return self._gm.bad_request(REENTER_KEY_FOR_DESTINATION)
+                if sent_active is not None:
+                    defaults["is_active"] = sent_active
+                else:
+                    defaults["is_active"] = cred.is_active if cred is not None else True
 
                 # What the request sends is set over what is saved, or
                 # replaces it:
@@ -964,11 +1003,6 @@ class AgentccGatewayViewSet(ViewSet):
                 #   as api_path_prefix does not stay live beside it.
                 # A move keeps nothing saved. An explicit empty key must still
                 # pass the same rules as a new provider.
-                saved = (
-                    CredentialManager.decrypt(bytes(cred.encrypted_credentials))
-                    if cred is not None and not moves
-                    else {}
-                )
                 aws_only = all(
                     field in AWS_KEY_NAMES
                     for field in new_cred_values
@@ -977,6 +1011,19 @@ class AgentccGatewayViewSet(ViewSet):
                 merges = not sends_secret or (
                     aws_only and not sends_new_aws_key_id(new_cred_values)
                 )
+                # The saved credentials are read only where something of
+                # them is kept. A full replacement needs none of them, so a
+                # row whose saved credentials cannot be decrypted can still
+                # be given a new key; a merge over them cannot be made.
+                saved = {}
+                if cred is not None and not moves and (merges or aws_only):
+                    saved = saved_credentials(cred)
+                    if saved is None and merges:
+                        return self._gm.bad_request(SAVED_CREDENTIALS_UNREADABLE)
+                    if saved is None:
+                        # A new AWS pair keeps the saved region and other
+                        # settings; none can be read, so none is kept.
+                        saved = {}
                 if merges:
                     credentials = dict(saved)
                 elif aws_only:
@@ -1033,6 +1080,7 @@ class AgentccGatewayViewSet(ViewSet):
                         "API key or provider credentials are required"
                     )
 
+                before = measure_org_payload(org.id)
                 if cred is not None:
                     for k, v in defaults.items():
                         setattr(cred, k, v)
@@ -1050,6 +1098,12 @@ class AgentccGatewayViewSet(ViewSet):
                     cred = AgentccProviderCredential.no_workspace_objects.create(
                         **lookup, **defaults
                     )
+                # Measured as the gateway would receive it: a row it would
+                # leave out, or one that takes the organization over its
+                # size limit, is not kept.
+                if reason := provider_write_error(org.id, before, cred):
+                    transaction.set_rollback(True)
+                    return self._gm.bad_request(reason)
 
             synced = self._push_current_config(org)
 
@@ -1448,7 +1502,9 @@ class AgentccGatewayViewSet(ViewSet):
             if not config:
                 return True
 
-            if not push_org_config(org_id, config):
+            # The playground calls the replica the push reaches, so whether
+            # the bulk sync serves the org to the others does not matter here.
+            if not push_org_config(org_id, config, replica_only=True):
                 logger.warning("playground_config_push_failed", org_id=org_id)
                 return False
 

@@ -1,5 +1,6 @@
 """Bulk org-config sync endpoint: admin-token gating and envelope shape."""
 
+import json
 from unittest.mock import patch
 
 import pytest
@@ -9,6 +10,10 @@ from rest_framework.test import APIClient
 from accounts.models import Organization
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
+from agentcc.services.config_push import (
+    org_left_out_of_last_bulk,
+    remember_last_bulk_unbuilt,
+)
 from integrations.services.credentials import CredentialManager
 
 ADMIN_TOKEN = "agentcc-admin-secret"
@@ -22,6 +27,14 @@ BIG_MODEL_MAP = {"model_map": {f"m{i:06d}": "p" * 100 for i in range(12000)}}
 def _set_agentcc_admin_token():
     with patch("agentcc.permissions.AGENTCC_ADMIN_TOKEN", ADMIN_TOKEN):
         yield
+
+
+@pytest.fixture(autouse=True)
+def _no_bulk_record():
+    # Each bulk sync records the orgs it left out in the cache, which
+    # outlives one test.
+    yield
+    remember_last_bulk_unbuilt([])
 
 
 @pytest.fixture
@@ -279,6 +292,73 @@ class TestOrgConfigBulk:
         push_logger.warning.assert_any_call(
             "org_config_unbuilt", org_id=second, reason="too_large"
         )
+
+    def test_the_budget_leaves_out_the_largest_org_not_the_last_by_id(
+        self, admin_client, organization, db
+    ):
+        # The org whose id sorts first is the larger one. Filled in id order
+        # it would take the budget and push the smaller one out; filled
+        # smallest first, only the larger one is left out.
+        _make_active_config(organization)
+        org_b = Organization.objects.create(name="Bulk Sync Peer Org")
+        _make_active_config(org_b)
+        first, second = sorted([str(organization.id), str(org_b.id)])
+        small = {"routing": {}}
+        large = {"model_map": {"m": "x" * 200}}
+        budget = len(json.dumps(large, separators=(",", ":"))) + len(first) + 4
+
+        def _payload(org_id, cfg):
+            return large if org_id == first else small
+
+        with (
+            patch("agentcc.views.org_config_bulk._build_payload", side_effect=_payload),
+            patch("agentcc.views.org_config_bulk.BULK_RESULT_MAX_BYTES", budget),
+            patch("agentcc.services.config_push.logger") as push_logger,
+        ):
+            response = admin_client.get("/agentcc/org-configs/bulk/")
+
+        assert response.status_code == status.HTTP_200_OK
+        body = response.json()
+        assert body["result"] == {second: small}
+        assert body["unbuilt_org_ids"] == [first]
+        push_logger.warning.assert_any_call(
+            "org_config_unbuilt", org_id=first, reason="too_large"
+        )
+
+    def test_a_number_the_gateway_cannot_decode_leaves_the_org_out(
+        self, admin_client, organization, db
+    ):
+        # A row saved before such numbers were refused: Python renders it,
+        # the gateway's decoder could not read it, so the org is named
+        # unbuilt (its last good config kept) rather than served.
+        route = {"field": "x", "operator": "$eq", "value": 10**400}
+        _make_active_config(organization, routing={"conditional_routes": [route]})
+        org_b = Organization.objects.create(name="Bulk Sync Healthy Org")
+        _make_active_config(org_b)
+
+        with patch("agentcc.services.config_push.logger") as push_logger:
+            response = admin_client.get("/agentcc/org-configs/bulk/")
+
+        assert response.status_code == status.HTTP_200_OK
+        body = response.json()
+        assert str(org_b.id) in body["result"]
+        assert str(organization.id) not in body["result"]
+        assert body["unbuilt_org_ids"] == [str(organization.id)]
+        push_logger.warning.assert_any_call(
+            "org_config_unbuilt", org_id=str(organization.id), reason="out_of_range"
+        )
+
+    def test_the_orgs_left_out_are_recorded_for_later_writes(
+        self, admin_client, organization, db
+    ):
+        _make_active_config(organization)
+
+        with patch("agentcc.views.org_config_bulk.BULK_RESULT_MAX_BYTES", 1):
+            admin_client.get("/agentcc/org-configs/bulk/")
+        assert org_left_out_of_last_bulk(organization.id) is True
+
+        admin_client.get("/agentcc/org-configs/bulk/")
+        assert org_left_out_of_last_bulk(organization.id) is False
 
     def test_soft_deleted_configs_excluded(self, admin_client, organization, db):
         # Soft-deleted rows are still present in the DB but must be filtered
