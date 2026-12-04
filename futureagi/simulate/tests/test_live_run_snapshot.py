@@ -16,6 +16,7 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status
+from rest_framework.test import APIClient
 
 from accounts.models import Organization, User, Workspace
 from conftest import WorkspaceAwareAPIClient
@@ -58,6 +59,7 @@ from simulate.selectors.live_run import (
     invalidate_live_run_snapshot,
     live_run_snapshot_cache_key,
     live_run_snapshot_epoch_cache_key,
+    scoped_live_execution,
 )
 from simulate.serializers.hosted_harness import HARNESS_FAILURE_DOMAINS
 from simulate.serializers.live_view import (
@@ -70,6 +72,7 @@ from simulate.services.hosted_harness import (
     project_terminal_job_onto_run,
     register_attempt,
     request_cancellation,
+    rerun_calls_in_run,
 )
 from simulate.services.hosted_harness_ingestion import (
     ingest_event_batch,
@@ -78,10 +81,15 @@ from simulate.services.hosted_harness_ingestion import (
 from simulate.testing.fake_guest import FakeGuestReplayer, load_script
 from simulate.tests.test_fake_guest import (
     BASE_URL,
+    EXPECTED_SCRIPTS,
     _create_run_for_script,
     _forbid_sleep,
     _RecordingDjangoTransport,
     _trigger_real_stop,
+)
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    set_workspace_context,
 )
 
 
@@ -227,10 +235,11 @@ def _run_fake_guest(
         endpoint_base_url=BASE_URL,
         speed=0.0,
         sleep_fn=_forbid_sleep,
+        start_time=datetime(2026, 12, 4, 10, 0, 0, tzinfo=UTC),
         cancel_event=cancel_event if cancel_after_steps else None,
         on_await_cancel=_trigger_real_stop if cancel_after_steps else None,
     )
-    replayer.run()
+    return replayer.run()
 
 
 class TestLiveEndedReasonMapping:
@@ -276,25 +285,32 @@ class TestLiveEndedReasonMapping:
             assert serializer.is_valid(), (code, serializer.errors)
 
 
+_T1_SCRIPT_CASES: tuple[tuple[str, bool, str], ...] = (
+    ("chat_code_agent_happy", False, LiveRunStatus.COMPLETED.value),
+    ("voice_vapi_happy", False, LiveRunStatus.COMPLETED.value),
+    ("voice_provider_429", False, LiveRunStatus.COMPLETED.value),
+    ("mcp_tool_log", False, LiveRunStatus.COMPLETED.value),
+    ("multi_agent_handoffs", False, LiveRunStatus.COMPLETED.value),
+    ("stalled_guest", False, LiveRunStatus.COMPLETED.value),
+    ("infra_failures", False, LiveRunStatus.INTERRUPTED.value),
+    ("legacy_guest_no_turns", False, LiveRunStatus.COMPLETED.value),
+    ("voice_stop_confirmed", True, LiveRunStatus.STOPPED.value),
+    ("voice_stop_unconfirmed", True, LiveRunStatus.STOP_UNCONFIRMED.value),
+    ("sandbox_stop_cleanup_ok", True, LiveRunStatus.STOPPED.value),
+    ("sandbox_stop_cleanup_failed", True, LiveRunStatus.CLEANUP_FAILED.value),
+    ("endpoint_stop_never_confirmed", True, LiveRunStatus.STOP_UNCONFIRMED.value),
+)
+
+
 @pytest.mark.django_db
 class TestCountInvariantsAcrossFakeGuestScripts:
+    def test_t1_parametrize_covers_every_bundled_fake_guest_script(self):
+        covered = {script_name for script_name, _, _ in _T1_SCRIPT_CASES}
+        assert covered == set(EXPECTED_SCRIPTS)
+
     @pytest.mark.parametrize(
         ("script_name", "is_stop_script", "expected_status"),
-        [
-            ("chat_code_agent_happy", False, LiveRunStatus.COMPLETED.value),
-            ("voice_vapi_happy", False, LiveRunStatus.COMPLETED.value),
-            ("infra_failures", False, LiveRunStatus.INTERRUPTED.value),
-            ("legacy_guest_no_turns", False, LiveRunStatus.COMPLETED.value),
-            ("voice_stop_confirmed", True, LiveRunStatus.STOPPED.value),
-            ("voice_stop_unconfirmed", True, LiveRunStatus.STOP_UNCONFIRMED.value),
-            ("sandbox_stop_cleanup_ok", True, LiveRunStatus.STOPPED.value),
-            ("sandbox_stop_cleanup_failed", True, LiveRunStatus.CLEANUP_FAILED.value),
-            (
-                "endpoint_stop_never_confirmed",
-                True,
-                LiveRunStatus.STOP_UNCONFIRMED.value,
-            ),
-        ],
+        _T1_SCRIPT_CASES,
     )
     def test_t1_invariants_hold_at_every_step(
         self,
@@ -1328,6 +1344,229 @@ class TestLiveRunSnapshotCache:
         assert second_read["cursor"] == "1"
         assert second_read["run"]["counts"]["running"] == 1
 
+    def test_resume_committed_between_scope_load_and_snapshot_cannot_poison_new_epoch(
+        self,
+        organization,
+        workspace,
+        storage,
+        django_capture_on_commit_callbacks,
+    ):
+        script = load_script("voice_stop_confirmed")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="cache-resume-race"
+        )
+        _run_fake_guest(run_job, "voice_stop_confirmed", cancel_after_steps=True)
+
+        # Request A loads execution + stopped job BEFORE reading cache epoch.
+        stale_execution = scoped_live_execution(
+            test_execution_id=run_job.test_execution_id,
+            organization=organization,
+            workspace=workspace,
+        )
+        assert stale_execution is not None
+        assert (
+            stale_execution.hosted_harness_job.state == HostedHarnessJob.State.CANCELED
+        )
+
+        unfinished_call_ids = list(
+            HostedHarnessExecution.no_workspace_objects.filter(job=run_job)
+            .order_by("execution_key")
+            .values_list("call_execution_id", flat=True)
+        )[1:]
+
+        # Concurrent resume commits and bumps cache epoch BEFORE Request A calls get_live_run_snapshot.
+        with (
+            override_settings(HARNESS_PUBLIC_BASE_URL="https://platform.example"),
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=False,
+            ),
+            patch(
+                "simulate.temporal.client.start_hosted_harness_gateway_workflow",
+                return_value=None,
+            ),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            rerun_calls_in_run(stale_execution, unfinished_call_ids)
+
+        # Request A misses cache under the new epoch and reloads fresh projection inputs instead
+        # of caching the stale pre-resume stopped job under the new epoch.
+        first_snapshot = get_live_run_snapshot(stale_execution, use_cache=True)
+        _assert_snapshot_invariants(first_snapshot)
+        assert first_snapshot["run"]["status"] == LiveRunStatus.QUEUED.value
+
+        # Subsequent warm-cache reads under the same epoch also observe queued, never stale stopped.
+        fresh_execution = scoped_live_execution(
+            test_execution_id=run_job.test_execution_id,
+            organization=organization,
+            workspace=workspace,
+        )
+        assert fresh_execution is not None
+        with CaptureQueriesContext(connection) as hit_queries:
+            second_snapshot = get_live_run_snapshot(fresh_execution, use_cache=True)
+        assert len(hit_queries) == 0
+        assert second_snapshot["run"]["status"] == LiveRunStatus.QUEUED.value
+
+    def test_queued_rerun_excludes_prior_cycle_events_before_register_attempt(
+        self,
+        organization,
+        workspace,
+        django_capture_on_commit_callbacks,
+    ):
+        script = load_script("voice_stop_confirmed")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="rerun-stale-events"
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            attempt = register_attempt(run_job.id, endpoint_base_url=BASE_URL).attempt
+        run_job.state = HostedHarnessJob.State.RUNNING
+        run_job.save(update_fields=["state", "updated_at"])
+
+        executions = list(
+            HostedHarnessExecution.no_workspace_objects.filter(job=run_job)
+            .select_related("source_scenario", "call_execution")
+            .order_by("execution_key")
+        )
+        now = timezone.now()
+
+        # Trial 0 completes with a passed receipt.
+        with django_capture_on_commit_callbacks(execute=True):
+            ingest_result_receipt(
+                attempt,
+                _make_signed_receipt(
+                    attempt,
+                    executions[0],
+                    receipt_status="passed",
+                    call_payload={
+                        "started_at": (now - timedelta(seconds=10))
+                        .astimezone(UTC)
+                        .isoformat()
+                        .replace("+00:00", "Z"),
+                        "ended_at": now.astimezone(UTC)
+                        .isoformat()
+                        .replace("+00:00", "Z"),
+                        "duration_ms": 10000,
+                        "turns": 2,
+                        "transcript_artifact": None,
+                        "recording_artifacts": [],
+                        "stop_reason": "script_completed",
+                        "script_completed": True,
+                    },
+                ),
+                replay_usage=False,
+            )
+
+        # Trial 1 emits live events (started, connected, active Vapi monitor, turns, grading)
+        # before the run is stopped without a receipt for trial 1.
+        _create_accepted_event(
+            attempt,
+            sequence=1,
+            event_type=LiveViewEventType.SCENARIO_STARTED.value,
+            payload={"scenario_key": executions[1].execution_key, "world_index": 0},
+        )
+        _create_accepted_event(
+            attempt,
+            sequence=2,
+            event_type=LiveViewEventType.CALL_CONNECTED.value,
+            payload={
+                "scenario_key": executions[1].execution_key,
+                "provider_call_id": "vapi-prior-call",
+            },
+        )
+        _create_accepted_event(
+            attempt,
+            sequence=3,
+            event_type=LiveViewEventType.CALL_MONITOR.value,
+            payload={
+                "scenario_key": executions[1].execution_key,
+                "provider": CallMonitorProvider.VAPI.value,
+                "expires_at": (now + timedelta(minutes=10))
+                .astimezone(UTC)
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "redacted": True,
+            },
+        )
+        _create_accepted_event(
+            attempt,
+            sequence=4,
+            event_type=LiveViewEventType.SCENARIO_TURN.value,
+            payload={
+                "scenario_key": executions[1].execution_key,
+                "turn": 0,
+                "role": LiveTurnRole.CALLER.value,
+                "text": "Prior attempt caller turn",
+            },
+        )
+        _create_accepted_event(
+            attempt,
+            sequence=5,
+            event_type=LiveViewEventType.SCENARIO_GRADING.value,
+            payload={"scenario_key": executions[1].execution_key},
+        )
+
+        # Stop and settle the run so rerun_calls_in_run can re-queue unfinished trials.
+        request_cancellation(run_job, "user_canceled")
+        run_job.refresh_from_db()
+        run_job.state = HostedHarnessJob.State.CANCELED
+        run_job.terminal_at = now
+        run_job.save(update_fields=["state", "terminal_at", "updated_at"])
+        record_confirmation(run_job.id, Confirmation.PROVIDER_CALL_ENDED)
+        run_job.refresh_from_db()
+        project_terminal_job_onto_run(run_job, now)
+
+        test_execution = TestExecution.no_workspace_objects.get(
+            id=run_job.test_execution_id
+        )
+        rerun_call_ids = [item.call_execution_id for item in executions[1:]]
+        with (
+            override_settings(HARNESS_PUBLIC_BASE_URL="https://platform.example"),
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=False,
+            ),
+            patch(
+                "simulate.temporal.client.start_hosted_harness_gateway_workflow",
+                return_value=None,
+            ),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            rerun_calls_in_run(test_execution, rerun_call_ids)
+
+        # Snapshot between rerun_calls_in_run committing and register_attempt running.
+        queued_execution = scoped_live_execution(
+            test_execution_id=run_job.test_execution_id,
+            organization=organization,
+            workspace=workspace,
+        )
+        assert queued_execution is not None
+        snapshot = get_live_run_snapshot(
+            queued_execution, use_cache=True, server_now=now
+        )
+        _assert_snapshot_invariants(snapshot)
+
+        assert snapshot["run"]["status"] == LiveRunStatus.QUEUED.value
+        assert snapshot["cursor"] == "5"
+        assert snapshot["run"]["listen_live"] == {
+            "available": False,
+            "reason": LiveListenUnavailableReason.NOT_CONNECTED.value,
+        }
+
+        by_key = {trial["scenario_key"]: trial for trial in snapshot["trials"]}
+        assert by_key[executions[0].execution_key]["state"] == LiveTrialState.DONE.value
+        assert (
+            by_key[executions[0].execution_key]["verdict"]
+            == LiveTrialVerdict.PASSED.value
+        )
+
+        reset_trial = by_key[executions[1].execution_key]
+        assert reset_trial["state"] == LiveTrialState.QUEUED.value
+        assert reset_trial["verdict"] is None
+        assert reset_trial["ended_reason"] is None
+        assert reset_trial["started_at"] is None
+        assert reset_trial["ended_at"] is None
+        assert reset_trial["turn_count"] == 0
+
     def test_warm_cache_rebuilds_when_listen_monitor_expires(
         self, organization, workspace
     ):
@@ -1559,3 +1798,109 @@ class TestRunLiveSnapshotEndpoint:
             viewer_response = viewer.get(url)
             assert viewer_response.status_code == status.HTTP_200_OK
             _assert_snapshot_invariants(viewer_response.json(), job=run_job)
+
+    def test_authenticated_caller_without_accessible_workspace_gets_404_even_with_hot_cache(
+        self, auth_client, organization, workspace, user
+    ):
+        default_ws_job = _create_run_for_script(
+            organization,
+            workspace,
+            load_script("legacy_guest_no_turns"),
+            key_prefix="endpoint-no-ws-default",
+        )
+        isolated_workspace = Workspace.objects.create(
+            name="Private Workspace",
+            organization=organization,
+            created_by=user,
+            is_default=False,
+        )
+        set_workspace_context(
+            workspace=isolated_workspace,
+            organization=organization,
+            user=user,
+        )
+        try:
+            isolated_job = _create_run_for_script(
+                organization,
+                isolated_workspace,
+                load_script("legacy_guest_no_turns"),
+                key_prefix="endpoint-no-ws-isolated",
+            )
+        finally:
+            set_workspace_context(
+                workspace=workspace,
+                organization=organization,
+                user=user,
+            )
+
+        default_url = (
+            f"/simulate/v3/test-executions/{default_ws_job.test_execution_id}/live/"
+        )
+        isolated_url = (
+            f"/simulate/v3/test-executions/{isolated_job.test_execution_id}/live/"
+        )
+
+        isolated_client = WorkspaceAwareAPIClient()
+        isolated_client.force_authenticate(user=user)
+        isolated_client.set_workspace(isolated_workspace)
+
+        no_ws_user = User.objects.create_user(
+            email=f"no-ws-{uuid.uuid4().hex[:8]}@example.com",
+            password="test-password-123",
+            organization=organization,
+        )
+        no_ws_client = APIClient()
+        no_ws_client.force_authenticate(user=no_ws_user)
+
+        try:
+            with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+                # Warm Redis caches for both runs via authorized workspace clients.
+                assert auth_client.get(default_url).status_code == status.HTTP_200_OK
+                assert (
+                    isolated_client.get(isolated_url).status_code == status.HTTP_200_OK
+                )
+
+                # Authenticated caller in same org with request.workspace=None must NEVER
+                # read another workspace's run, even when cache is warm.
+                clear_workspace_context()
+                for target_url in (default_url, isolated_url):
+                    resp = no_ws_client.get(target_url)
+                    assert resp.status_code == status.HTTP_404_NOT_FOUND
+                    assert resp.json()["code"] == "not_found"
+
+        finally:
+            isolated_client.stop_workspace_injection()
+
+    def test_inaccessible_workspace_header_returns_403(self, organization, user):
+        isolated_workspace = Workspace.objects.create(
+            name="Restricted Workspace",
+            organization=organization,
+            created_by=user,
+            is_default=False,
+        )
+        set_workspace_context(
+            workspace=isolated_workspace,
+            organization=organization,
+            user=user,
+        )
+        try:
+            isolated_job = _create_run_for_script(
+                organization,
+                isolated_workspace,
+                load_script("legacy_guest_no_turns"),
+                key_prefix="endpoint-403-ws",
+            )
+        finally:
+            clear_workspace_context()
+        no_ws_user = User.objects.create_user(
+            email=f"denied-ws-{uuid.uuid4().hex[:8]}@example.com",
+            password="test-password-123",
+            organization=organization,
+        )
+        client = APIClient()
+        client.force_authenticate(user=no_ws_user)
+        url = f"/simulate/v3/test-executions/{isolated_job.test_execution_id}/live/"
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            denied = client.get(url, HTTP_X_WORKSPACE_ID=str(isolated_workspace.id))
+        assert denied.status_code == status.HTTP_403_FORBIDDEN
