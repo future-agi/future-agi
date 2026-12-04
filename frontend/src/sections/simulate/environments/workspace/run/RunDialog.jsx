@@ -31,8 +31,15 @@ import {
   useFixRun,
 } from "src/api/simulate-environments/readinessFix";
 import { DRAFTS_COPY, RUN_DIALOG_COPY as COPY } from "../workspace.constants";
-import { inlineRunError, planRefusal, seedRefusal } from "./runErrors";
+import {
+  inlineRunError,
+  planRefusal,
+  runLimitRefusal,
+  seedRefusal,
+} from "./runErrors";
 import RunBlockedLine from "./RunBlockedLine";
+import RunCostSection from "./RunCostSection";
+import { validateRunMaxCredits } from "./runCostValidation";
 import RunPlanDrawer from "./RunPlanDrawer";
 import RunPlanNote from "./RunPlanNote";
 import RunSeedLine from "./RunSeedLine";
@@ -80,6 +87,7 @@ export default function RunDialog({
   trials = 1,
   initialPicks,
   initialSeed = null,
+  initialMaxCredits = null,
   onClose,
   onOpenAgentVersions,
   onGoToChat,
@@ -125,6 +133,13 @@ export default function RunDialog({
   // Empty keeps the environment's seed; sent as typed so the server validates it.
   const [seed, setSeed] = useState(() => initialSeed ?? "");
   const seedValue = seed.trim() || null;
+  // Per-run credit limit at list rates; seeded from initialMaxCredits or the workspace max.
+  const [maxCreditsInput, setMaxCreditsInput] = useState(() =>
+    initialMaxCredits != null ? String(initialMaxCredits) : "",
+  );
+  const [maxCreditsTouched, setMaxCreditsTouched] = useState(
+    () => initialMaxCredits != null,
+  );
   // Per piece, the fix's saved version whose switch prompt was turned down.
   const [kept, setKept] = useState({});
 
@@ -186,7 +201,27 @@ export default function RunDialog({
     enabled: open && versionsReady,
     scenarioKeys: runIds ?? null,
     split: runSplit,
+    trials,
   });
+  const planCost = plan.data?.cost ?? null;
+  useEffect(() => {
+    if (maxCreditsTouched || !planCost || planCost.reason === "billing_off") {
+      return;
+    }
+    if (planCost.max_allowed != null) {
+      setMaxCreditsInput(String(planCost.max_allowed));
+    }
+  }, [maxCreditsTouched, planCost]);
+  useEffect(() => {
+    if (
+      initialMaxCredits != null &&
+      planCost?.max_allowed != null &&
+      initialMaxCredits > planCost.max_allowed &&
+      maxCreditsInput === String(initialMaxCredits)
+    ) {
+      setMaxCreditsInput(String(planCost.max_allowed));
+    }
+  }, [initialMaxCredits, planCost?.max_allowed, maxCreditsInput]);
   const allWarnings = plan.data?.warnings || [];
   const changed = allWarnings.filter(
     (one) => one.code === CHANGED_SINCE_PROVED,
@@ -311,9 +346,16 @@ export default function RunDialog({
       ? inlineRunError(error)
       : null;
   const seedError = submitError ? seedRefusal(submitError) : null;
+  const limitServerError = submitError ? runLimitRefusal(submitError) : null;
+  const voice = env?.agentType != null ? env.agentType === "voice" : undefined;
+  const maxCreditsValidation = validateRunMaxCredits(
+    maxCreditsInput,
+    planCost,
+    voice,
+  );
   // A re-run's refused versions fall back to the defaults instead.
   const shownError =
-    (seedError ? null : submitError) ||
+    (seedError || limitServerError ? null : submitError) ||
     (rerun === "checking" ? null : refusedPlan);
   const pickerError =
     shownError?.error === "version_not_pickable" &&
@@ -337,6 +379,7 @@ export default function RunDialog({
     !refusedPlan &&
     !blocked &&
     !seedError &&
+    !maxCreditsValidation.error &&
     // The server refuses a run while the pair is checked or after its check failed; the section says which.
     !readyView?.holdsRun &&
     !sendingCheck &&
@@ -368,15 +411,19 @@ export default function RunDialog({
     // agent version is pickable only when the server says true, while an
     // environment or suite default carries `pickable: null` unless it is a
     // release, so only an explicit false rules it out.
-    const pinnable = (version) => Boolean(version) && version.pickable !== false;
+    const pinnable = (version) =>
+      Boolean(version) && version.pickable !== false;
     const canPinRuns =
       pinnable(data?.defaults?.environment) && pinnable(data?.defaults?.suite);
+    const maxCreditsArgs =
+      maxCreditsValidation.value != null ? [maxCreditsValidation.value] : [];
     onSubmit?.(
       picks,
       runIds,
       canPinRuns ? selected : picks,
       seedValue,
       runSplit,
+      ...maxCreditsArgs,
     );
   };
 
@@ -638,6 +685,29 @@ export default function RunDialog({
             setDismissedError(error);
           }}
         />
+        <RunCostSection
+          cost={planCost}
+          value={maxCreditsInput}
+          onChange={(next) => {
+            setMaxCreditsInput(next);
+            setMaxCreditsTouched(true);
+            setDismissedError(error);
+          }}
+          totalCalls={
+            selection?.running > 0
+              ? selection.running * trials
+              : !runAll && runIds
+                ? runIds.length * trials
+                : runSplit && (splitKeys?.length ?? lockedVersion?.[runSplit])
+                  ? (splitKeys?.length ?? lockedVersion[runSplit]) * trials
+                  : memberKeys?.length
+                    ? memberKeys.length * trials
+                    : null
+          }
+          voice={voice}
+          disabled={submitting}
+          serverError={limitServerError}
+        />
         {drafts?.any && !(fixOffered && fixActive) && (
           <RunPlanNote
             data-testid="run-drafts-note"
@@ -771,6 +841,7 @@ RunDialog.propTypes = {
   env: PropTypes.shape({
     id: PropTypes.string,
     name: PropTypes.string,
+    agentType: PropTypes.string,
     versioning: PropTypes.shape({ enabled: PropTypes.bool }),
   }),
   // Undefined runs every scenario.
@@ -780,6 +851,7 @@ RunDialog.propTypes = {
   // "test"), pre-selected (a re-run's versions and split).
   initialPicks: PropTypes.objectOf(PropTypes.string),
   initialSeed: PropTypes.string,
+  initialMaxCredits: PropTypes.number,
   onClose: PropTypes.func,
   // Opens the agent's versions for a fix made on the agent; absent where that can't open.
   onOpenAgentVersions: PropTypes.func,

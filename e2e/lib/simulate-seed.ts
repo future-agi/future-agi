@@ -1467,3 +1467,25 @@ export function seedUnfinishedRunsJourney(opts: {
     opts,
   );
 }
+
+/** Seeded finalized basis runs + stopped-at-limit run on an environment from `seedHarnessEnvironment`. */
+export interface RunBudgetsSeed {
+  stoppedJobId: string;
+  stoppedRunTestId: string;
+  stoppedTestExecutionId: string;
+}
+
+/**
+ * Seeds two finalized 6-call basis runs (15 and 25 credits/call -> 90-150 credit estimate)
+ * and one stopped-at-limit run (124 credits final with +4 late-usage adjustment, 2 calls
+ * not started due to `usage_exhausted`) on a built Environment. See e2e/lib/run_budgets_seed.py.
+ */
+export function seedRunBudgetsData(opts: { environmentId: string }): RunBudgetsSeed {
+  const suffix = seedSuffix();
+  return runSeedScript(
+    resolveBackendContainer(),
+    fileURLToPath(new URL('./run_budgets_seed.py', import.meta.url)),
+    `run-budgets-seed-${suffix}.py`,
+    { SEED_ENVIRONMENT_ID: opts.environmentId },
+  ) as RunBudgetsSeed;
+}
