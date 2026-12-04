@@ -521,26 +521,39 @@ func (s *Server) RunWithReady(ctx context.Context, ready func(httpAddr, grpcAddr
 // in-flight batch. Called once from Run on either ctx cancel or a serve
 // error. Safe to call when one of grpc/httpd is nil.
 //
-// Config.ShutdownDrainTimeout after it starts, the drains and listeners stop
-// waiting: gRPC calls not answered yet are cut (clients retry; rows they had
-// enqueued may come twice), and the writer dead-letters the rows not stored
-// (span and curated, each to its own file). One WARN then gives the counts.
+// The listeners wait at most half of Config.ShutdownDrainTimeout: gRPC calls
+// not answered by then are cut (clients retry; rows they had enqueued may come
+// twice), and the HTTP listener stops waiting on open requests. The drains
+// wait until the full ShutdownDrainTimeout, so the final drain always has at
+// least the second half to insert the rows the listeners left. Then the
+// writer dead-letters the rows not stored (span and curated, each to its own
+// file), and one WARN gives the counts.
 func (s *Server) shutdown() {
 	before := s.writerStats()
-	deadline := time.AfterFunc(s.cfg.ShutdownDrainTimeout, func() {
-		s.endDrains()
+	listenersEnd := time.Now().Add(s.cfg.ShutdownDrainTimeout / 2)
+	var callsCut atomic.Bool
+	cutCalls := time.AfterFunc(time.Until(listenersEnd), func() {
 		if s.grpc != nil {
+			callsCut.Store(true)
 			s.grpc.Stop() // ends a GracefulStop still waiting on calls
 		}
 	})
+	deadline := time.AfterFunc(s.cfg.ShutdownDrainTimeout, s.endDrains)
 	defer s.endDrains()
 	if s.grpc != nil {
 		s.grpc.GracefulStop()
 	}
+	cutCalls.Stop()
+	httpCut := false
 	if s.httpd != nil {
-		shCtx, cancel := context.WithTimeout(s.drainCtx, 5*time.Second)
-		defer cancel()
-		_ = s.httpd.Shutdown(shCtx)
+		shCtx, cancel := context.WithDeadline(context.Background(), listenersEnd)
+		httpCut = s.httpd.Shutdown(shCtx) != nil
+		cancel()
+	}
+	if callsCut.Load() || httpCut {
+		s.log.Warn("shutdown listener deadline reached; requests still open were cut",
+			"event", "shutdown_listener_deadline", "timeout", (s.cfg.ShutdownDrainTimeout / 2).String(),
+			"grpc_cut", callsCut.Load(), "http_cut", httpCut)
 	}
 	s.closeAdmission()
 	close(s.stopCh)

@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
+	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc"
@@ -296,6 +299,77 @@ func TestShutdownDeadlineCutsWaitingGRPCCalls(t *testing.T) {
 	var resp []byte
 	if err := stream.RecvMsg(&resp); err == nil {
 		t.Error("the cut call was answered")
+	}
+}
+
+// A call still open when the listeners' half of the deadline ends is cut, but
+// the final drain keeps the rest of the window: against a healthy ClickHouse
+// the rows parked before shutdown are inserted, not dead-lettered.
+func TestShutdownCutCallLeavesTheFinalDrainItsTime(t *testing.T) {
+	var requests atomic.Int32
+	dlPath := filepath.Join(t.TempDir(), "dl.jsonl")
+	w, err := chwriter.New(chwriter.Config{URL: shutdownCH(t, false, &requests), MaxRetries: 1,
+		InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond, RequestTimeout: 5 * time.Second,
+		DeadLetterFile: dlPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	addr := testTCPAddr(t)
+	var logs bytes.Buffer
+	s := New(Config{GRPCAddr: addr, BatchMaxRows: 1 << 30, BatchMaxAge: time.Hour,
+		ShutdownDrainTimeout: 400 * time.Millisecond}, w, nil, nil, nil,
+		WithLogger(slog.New(slog.NewJSONHandler(&logs, nil))))
+	s.cfg.HTTPAddr = ""
+	s.readTimeout = 10 * time.Second // far over the deadline
+	entered := make(chan struct{}, 1)
+	s.grpcAuth = func(ctx context.Context) (context.Context, error) {
+		entered <- struct{}{}
+		return ctx, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = s.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	if !waitPort(addr, 2*time.Second) {
+		t.Fatalf("server didn't listen on %s", addr)
+	}
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	if _, err := conn.NewStream(context.Background(), &grpc.StreamDesc{ClientStreams: true}, exportMethod,
+		grpc.ForceCodec(rawProtoCodec{})); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered: // the handler runs; the client never sends its message
+	case <-time.After(2 * time.Second):
+		t.Fatal("the call's handler did not run")
+	}
+	s.enqueue(drainWriteRows(), shutdownCurated())
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("shutdown still waits on the call after 5s")
+	}
+
+	st := w.Snapshot()
+	if st.RowsInserted != 2 || st.RowsDeadLettered != 0 || st.RowsLost != 0 ||
+		st.CuratedRowsDeadLettered != 0 || st.CuratedRowsLost != 0 {
+		t.Errorf("stats %+v, want 2 inserted and nothing dead-lettered or lost", st)
+	}
+	if ids := deadLetterIDs(t, dlPath); ids != nil {
+		t.Errorf("span dead-letter ids %v, want none", ids)
+	}
+	if n := len(logEvents(t, logs.String(), "shutdown_listener_deadline")); n != 1 {
+		t.Errorf("%d shutdown_listener_deadline lines, want 1:\n%s", n, logs.String())
+	}
+	if strings.Contains(logs.String(), "shutdown_drain_deadline") {
+		t.Errorf("drain deadline logged against a healthy ClickHouse:\n%s", logs.String())
 	}
 }
 
