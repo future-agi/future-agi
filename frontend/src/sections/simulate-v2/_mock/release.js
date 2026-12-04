@@ -301,9 +301,13 @@ export const RL_REFUSALS = {
   },
 };
 
-/** A new RL trainer key — only its masked form is ever kept. One key works on every RL environment in the workspace. */
-export const rlKeyPatch = (envState, split = "train") => {
-  const tail = Math.random().toString(36).slice(2, 6);
+/** A new RL trainer key — only its masked form is ever kept. One key works on every RL environment in the workspace.
+    `tail` = the last four characters of the key shown once at creation. */
+export const rlKeyPatch = (
+  envState,
+  split = "train",
+  tail = Math.random().toString(36).slice(2, 6),
+) => {
   return {
     rlKeys: [
       {

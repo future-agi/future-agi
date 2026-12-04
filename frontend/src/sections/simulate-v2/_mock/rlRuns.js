@@ -387,6 +387,65 @@ export const comparableRunsOf = (runs, run) =>
 export const deltaPts = (a, b) =>
   a == null || b == null ? null : Math.round((a - b) * 100);
 
+/** A change within this many points is "about the same": with ~20 attempts
+    a scenario, one attempt moves the rate 5 points. */
+export const SAME_WITHIN_PTS = 10;
+
+/** The two runs in time order: [earlier, later]. */
+export const inTimeOrder = (a, b) =>
+  Date.parse(a.startedAt) <= Date.parse(b.startedAt) ? [a, b] : [b, a];
+
+/** A scenario's variant ("rushed", "off-topic"…), which tells apart
+    scenarios that share a title. */
+export const variantOfScenarioId = (id) => {
+  const m = String(id).match(/-\d+-([a-z-]+)$/);
+  return m ? m[1].replace(/-/g, " ") : null;
+};
+
+/**
+ * Two runs compared in time order, earlier → later, whatever order they were
+ * picked in: overall change, how many scenarios got better / worse / stayed
+ * about the same, and each scenario's rows, worst change first.
+ */
+export const compareRuns = (a, b) => {
+  const [from, to] = inTimeOrder(a, b);
+  const rows = to.perScenario
+    .map((s) => {
+      const o = from.perScenario.find((x) => x.id === s.id) || null;
+      const rate = s.scored ? s.passed / s.scored : null;
+      const was = o && o.scored ? o.passed / o.scored : null;
+      const delta = deltaPts(rate, was);
+      const change =
+        delta == null
+          ? "none"
+          : delta >= SAME_WITHIN_PTS
+            ? "better"
+            : delta <= -SAME_WITHIN_PTS
+              ? "worse"
+              : "same";
+      return {
+        ...s,
+        variant: variantOfScenarioId(s.id),
+        before: o,
+        rate,
+        was,
+        delta,
+        change,
+      };
+    })
+    .sort((x, y) => (x.delta ?? 999) - (y.delta ?? 999));
+  const count = (c) => rows.filter((r) => r.change === c).length;
+  return {
+    from,
+    to,
+    rows,
+    delta: deltaPts(to.passRate, from.passRate),
+    better: count("better"),
+    worse: count("worse"),
+    same: count("same"),
+  };
+};
+
 /** Per-scenario pass rates, this run against another. */
 export const compareScenarios = (a, b) =>
   a.perScenario.map((s) => {

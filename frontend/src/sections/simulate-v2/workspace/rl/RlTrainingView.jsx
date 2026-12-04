@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Box,
@@ -28,13 +28,13 @@ import {
   testRunPatch,
   testingOf,
 } from "../../_mock/rlRuns";
-import { RlScaleFacts } from "../RlScaleFacts";
 import RlGuideDrawer from "../RlGuideDrawer";
 import RlCompareView from "./RlCompareView";
 import RlConnect from "./RlConnect";
 import RlLockDialog from "./RlLockDialog";
 import RlRunView from "./RlRunView";
 import RlRunsTable from "./RlRunsTable";
+import RlSplitDrawer from "./RlSplitDrawer";
 import RlUnlockDialog from "./RlUnlockDialog";
 import useRlRuns from "./useRlRuns";
 import { TextLink } from "./RlParts";
@@ -142,9 +142,36 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
   const runs = useRlRuns(env, envState, listeningFor ? 3000 : undefined);
   const listening = listeningFor && runs.length === 0;
 
+  /* Opening a run or a comparison starts at its top (the back arrow is
+     there); going back returns to where you were in the list. */
+  const rootRef = useRef(null);
+  const listScroll = useRef(0);
+  const openedId = params.get("rlRun") || params.get("rlCompare") || null;
+  useEffect(() => {
+    let el = rootRef.current?.parentElement || null;
+    while (el && !/(auto|scroll)/.test(getComputedStyle(el).overflowY))
+      el = el.parentElement;
+    if (!el) return;
+    if (openedId) {
+      el.scrollTop = 0;
+    } else {
+      el.scrollTop = listScroll.current;
+    }
+  }, [openedId]);
+  const rememberScroll = () => {
+    let el = rootRef.current?.parentElement || null;
+    while (el && !/(auto|scroll)/.test(getComputedStyle(el).overflowY))
+      el = el.parentElement;
+    listScroll.current = el?.scrollTop || 0;
+  };
+
   const [guide, setGuide] = useState(false);
+  /* Review split opens in a drawer here, so the flow stays on this tab. */
+  const [splitOpen, setSplitOpen] = useState(false);
   const [confirm, setConfirm] = useState(null);
-  /* The setup accordion: null = follow the default (see below). */
+  /* The setup accordion: null = follow the default (open until a trainer
+     has sent runs). Locking or creating a key pins it open, so it never
+     folds under you while you work in it; your toggle decides after that. */
   const [setupOpen, setSetupOpen] = useState(null);
 
   /* A test run ends in seconds: tick while one is going. */
@@ -179,7 +206,7 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
     const b = other?.way === a.way ? other : previousRunOf(runs, a);
     if (b)
       return (
-        <Box sx={{ p: 2 }}>
+        <Box ref={rootRef} sx={{ p: 2 }}>
           <RlCompareView
             a={a}
             b={b}
@@ -193,7 +220,7 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
   const runId = params.get("rlRun");
   if (locked && find(runId)) {
     return (
-      <Box sx={{ p: 2 }}>
+      <Box ref={rootRef} sx={{ p: 2 }}>
         <RlRunView
           env={env}
           envState={envState}
@@ -256,6 +283,14 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
 
   const dialogs = (
     <>
+      <RlSplitDrawer
+        open={splitOpen}
+        onClose={() => setSplitOpen(false)}
+        envState={envState}
+        patch={patch}
+        version={version}
+        onOpenScenarios={toSplit}
+      />
       <RlGuideDrawer
         open={guide}
         onClose={() => setGuide(false)}
@@ -323,8 +358,6 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
   /* ── One page: the setup box (an accordion), then the training runs ── */
   const step = !locked ? 1 : !keyLive ? 2 : 3;
   const setupDone = step === 3;
-  /* Open while setup isn't finished or nothing has come back yet; folded
-     once a trainer has sent runs. The user's toggle wins after that. */
   const open = setupOpen ?? !(setupDone && runs.length > 0);
   const cost = costEstimateOf(envState);
   const summary = [
@@ -351,7 +384,7 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
   const credits = runs.reduce((n, r) => n + r.credits, 0);
 
   return (
-    <Box sx={{ p: 2 }}>
+    <Box ref={rootRef} sx={{ p: 2 }}>
       <Stack spacing={2}>
         <Box>
           <Typography sx={{ typography: "s1", fontWeight: 600 }}>
@@ -389,21 +422,30 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
               "&:focus-visible": { outline: 2, outlineColor: "primary.main" },
             }}
           >
-            <Iconify
-              icon="solar:alt-arrow-down-linear"
-              width={16}
+            {/* Same 20px slot as the step circles, so the columns line up. */}
+            <Box
               sx={{
-                color: "text.secondary",
+                width: 20,
                 flexShrink: 0,
-                transform: open ? "none" : "rotate(-90deg)",
-                transition: "transform 150ms ease",
+                display: "grid",
+                placeItems: "center",
               }}
-            />
+            >
+              <Iconify
+                icon="solar:alt-arrow-down-linear"
+                width={16}
+                sx={{
+                  color: "text.secondary",
+                  transform: open ? "none" : "rotate(-90deg)",
+                  transition: "transform 150ms ease",
+                }}
+              />
+            </Box>
             <Typography
               sx={{
                 typography: "s2",
                 fontWeight: 600,
-                width: 168,
+                width: 200,
                 flexShrink: 0,
               }}
             >
@@ -467,7 +509,10 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
                       View checks
                     </TextLink>
                   )}
-                  <TextLink onClick={toSplit} disabled={!tasks}>
+                  <TextLink
+                    onClick={() => setSplitOpen(true)}
+                    disabled={!tasks}
+                  >
                     Review split
                   </TextLink>
                   {patch && (
@@ -478,7 +523,10 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
                           variant="contained"
                           color="primary"
                           disabled={!canLock}
-                          onClick={() => setConfirm("lock")}
+                          onClick={() => {
+                            setSetupOpen(true);
+                            setConfirm("lock");
+                          }}
                           startIcon={
                             <Iconify
                               icon="solar:lock-keyhole-linear"
@@ -510,18 +558,14 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
               }
             >
               {step >= 2 && (
-                <Stack spacing={1.5}>
-                  <RlConnect
-                    env={env}
-                    envState={envState}
-                    patch={patch}
-                    runs={runs}
-                    onOpenGuide={() => setGuide(true)}
-                  />
-                  {runs.length > 0 && (
-                    <RlScaleFacts running={running} credits={credits} />
-                  )}
-                </Stack>
+                <RlConnect
+                  onKeyCreated={() => setSetupOpen(true)}
+                  env={env}
+                  envState={envState}
+                  patch={patch}
+                  runs={runs}
+                  onOpenGuide={() => setGuide(true)}
+                />
               )}
             </Step>
             {earlier && (
@@ -563,7 +607,10 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
           {runs.length ? (
             <RlRunsTable
               runs={runs}
-              onOpen={(id) => setQuery({ rlRun: id })}
+              onOpen={(id) => {
+                rememberScroll();
+                setQuery({ rlRun: id });
+              }}
               tests={tests}
               now={now}
               onScore={

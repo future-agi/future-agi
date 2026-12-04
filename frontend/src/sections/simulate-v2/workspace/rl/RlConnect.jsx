@@ -7,13 +7,16 @@ import {
   MenuItem,
   Stack,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CodeBlock from "src/components/code-block";
 import { paths } from "src/routes/paths";
 import {
+  RL_ISOLATION,
   RL_REFUSALS,
+  RL_SCALE,
   TOOL_FORMATS,
   activeKeyOf,
   isBrowserRlEnv,
@@ -32,6 +35,7 @@ import { rlAgentNameOf } from "../../_mock/rlBrowser";
 import { driveFitOf, firstWayOf, rlWaysOf } from "../../_mock/rlWays";
 import { RlRefusal } from "../RlAccessParts";
 import { RlStepSheet } from "./RlBrowserParts";
+import { RlNewKeyDialog, RlSendToEngineerDialog } from "./RlKeyDialogs";
 import { CopyButton, KvRows, TextLink } from "./RlParts";
 import { plural } from "./rlFormat";
 
@@ -47,7 +51,14 @@ const OUTLINE = {
   in (your agent drives) is the default; the hosted way is one link below
   the command, not a choice to make first.
 */
-export default function RlConnect({ env, envState, patch, runs, onOpenGuide }) {
+export default function RlConnect({
+  env,
+  envState,
+  patch,
+  runs,
+  onOpenGuide,
+  onKeyCreated,
+}) {
   const ways = rlWaysOf(env, envState);
   const [picked, setPicked] = useState(null);
   const drive = ways.find((w) => w.id === picked && w.enabled)
@@ -58,13 +69,47 @@ export default function RlConnect({ env, envState, patch, runs, onOpenGuide }) {
   const [checked, setChecked] = useState(null);
   const key = activeKeyOf(envState);
   const live = key && !key.revokedAt;
+  /* The key just made, in full: shown once in a popup and filled into the
+     command while this page is open. Only the masked form is stored. */
+  const [revealed, setRevealed] = useState(null);
+  const [dialog, setDialog] = useState(null);
+  const shownKey = live && revealed?.id === key.id ? revealed : null;
   const endpoint = rlEndpointOf(env);
-  const command = rlCommandOf(
+  const baseCommand = rlCommandOf(
     drive,
     env,
     nextRunNameOf(runs, way.way, rlAgentNameOf(env, envState)),
   );
+  const keyLine = (api, secret) =>
+    `export FI_API_KEY=${api} FI_SECRET_KEY=${secret}   # RL trainer key`;
+  /* With the new key in hand the command is ready to paste as it is. */
+  const command = !shownKey
+    ? baseCommand
+    : baseCommand.includes("FI_API_KEY=…")
+      ? baseCommand.replace(
+          /export FI_API_KEY=… FI_SECRET_KEY=….*$/m,
+          keyLine(shownKey.api, shownKey.secret),
+        )
+      : `${keyLine(shownKey.api, shownKey.secret)}\n${baseCommand}`;
+  const createKey = () => {
+    const rand = (n) =>
+      Array.from({ length: n }, () =>
+        "abcdefghijklmnopqrstuvwxyz0123456789".charAt(
+          Math.floor(Math.random() * 36),
+        ),
+      ).join("");
+    const api = `fi_rl_${rand(24)}`;
+    const secret = `fi_sk_${rand(32)}`;
+    const p = rlKeyPatch(envState, "train", api.slice(-4));
+    patch(p);
+    setRevealed({ id: p.rlKeys[0].id, api, secret });
+    setChecked(null);
+    setDialog("key");
+    onKeyCreated?.();
+  };
   const fit = driveFitOf(env, envState);
+  const running = runs.filter((r) => r.status === "Running").length;
+  const used = runs.reduce((n, r) => n + r.credits, 0);
   const cost = costEstimateOf(envState);
   /* ?rl=capacity or ?rl=credits shows a refused session; ?rl_format=x is unknown. */
   const [params] = useSearchParams();
@@ -114,6 +159,7 @@ export default function RlConnect({ env, envState, patch, runs, onOpenGuide }) {
               onClick={() => {
                 patch(revokeKeyPatch(envState, key.id));
                 setChecked(null);
+                setRevealed(null);
               }}
               sx={{
                 ml: 1.5,
@@ -139,6 +185,15 @@ export default function RlConnect({ env, envState, patch, runs, onOpenGuide }) {
           </Typography>
         )}
       </Box>
+      <Button
+        size="small"
+        variant="outlined"
+        onClick={() => setDialog("engineer")}
+        startIcon={<Iconify icon="solar:letter-linear" width={14} />}
+        sx={OUTLINE}
+      >
+        Send to your engineer
+      </Button>
       {live ? (
         <Button
           size="small"
@@ -154,10 +209,7 @@ export default function RlConnect({ env, envState, patch, runs, onOpenGuide }) {
             size="small"
             variant="contained"
             color="primary"
-            onClick={() => {
-              patch(rlKeyPatch(envState, "train"));
-              setChecked(null);
-            }}
+            onClick={createKey}
             startIcon={
               <Iconify icon="solar:key-minimalistic-linear" width={14} />
             }
@@ -176,29 +228,16 @@ export default function RlConnect({ env, envState, patch, runs, onOpenGuide }) {
         <Box sx={{ px: 1.5, pb: 1.5 }}>
           <RlRefusal refusal={refusal} />
           <CodeBlock code={command} />
-          <Stack
-            direction="row"
-            spacing={1}
-            alignItems="baseline"
-            sx={{ mt: 0.75 }}
+          {/* Where the command goes, and whether the key is in it. */}
+          <Typography
+            sx={{ typography: "s3", color: "text.tertiary", mt: 0.5 }}
           >
-            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-              {way.label}
-            </Typography>
-            {other &&
-              (other.enabled ? (
-                <TextLink
-                  onClick={() => setPicked(other.id)}
-                  sx={{ typography: "s3", fontWeight: 400 }}
-                >
-                  {`Or: ${other.label.toLowerCase()}`}
-                </TextLink>
-              ) : (
-                <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-                  {`· ${other.label}: ${other.reason.toLowerCase()}`}
-                </Typography>
-              ))}
-          </Stack>
+            {shownKey
+              ? "Paste in a terminal where your trainer runs · your key is filled in"
+              : live
+                ? "Paste in a terminal where your trainer runs · put your key where it says …"
+                : "Paste in a terminal where your trainer runs · create a key first"}
+          </Typography>
         </Box>
         <Box sx={{ borderTop: 1, borderColor: "divider" }}>
           <KvRows
@@ -214,6 +253,27 @@ export default function RlConnect({ env, envState, patch, runs, onOpenGuide }) {
                   </Typography>
                 ),
                 action: <CopyButton value={endpoint} label="Copy endpoint" />,
+              },
+              {
+                k: "Way in",
+                v: (
+                  <>
+                    {way.label}
+                    {other &&
+                      (other.enabled ? (
+                        <TextLink
+                          onClick={() => setPicked(other.id)}
+                          sx={{ ml: 1, typography: "s2", fontWeight: 400 }}
+                        >
+                          {`Or: ${other.label.toLowerCase()}`}
+                        </TextLink>
+                      ) : (
+                        <Box component="span" sx={{ color: "text.tertiary" }}>
+                          {` · ${other.label}: ${other.reason.toLowerCase()}`}
+                        </Box>
+                      ))}
+                  </>
+                ),
               },
               ...(drive === "whole_agent" && fit.refused > 0
                 ? [
@@ -245,7 +305,11 @@ export default function RlConnect({ env, envState, patch, runs, onOpenGuide }) {
                       renderValue: (v) =>
                         TOOL_FORMATS.find((f) => f.id === v)?.label || v,
                     }}
-                    sx={{ minWidth: 180, "& .MuiInputBase-input": { py: 0.5 } }}
+                    sx={{
+                      minWidth: 160,
+                      "& .MuiInputBase-root": { height: 28, typography: "s2" },
+                      "& .MuiInputBase-input": { py: 0 },
+                    }}
                   >
                     {badFormat && (
                       <MenuItem value={format} disabled>
@@ -274,6 +338,29 @@ export default function RlConnect({ env, envState, patch, runs, onOpenGuide }) {
                   <TextLink onClick={onOpenGuide}>Read the guide</TextLink>
                 ) : null,
               },
+              {
+                k: "Limits",
+                v: (
+                  <>
+                    {`${RL_SCALE.limit} sessions at once per organisation`}
+                    {running > 0 && ` · ${running} running`}
+                    {runs.length > 0 &&
+                      ` · ${used.toLocaleString()} credits used`}
+                    <Tooltip arrow title={RL_ISOLATION}>
+                      <Box
+                        component="span"
+                        sx={{
+                          color: "status.success.fg",
+                          ml: 1,
+                          cursor: "help",
+                        }}
+                      >
+                        · Isolated
+                      </Box>
+                    </Tooltip>
+                  </>
+                ),
+              },
             ]}
           />
           {badFormat && (
@@ -291,6 +378,31 @@ export default function RlConnect({ env, envState, patch, runs, onOpenGuide }) {
         </Box>
       </Box>
       {isBrowserRlEnv(env) && <RlStepSheet env={env} envState={envState} />}
+      {dialog === "key" && shownKey && (
+        <RlNewKeyDialog
+          apiKey={shownKey.api}
+          secretKey={shownKey.secret}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === "engineer" && (
+        <RlSendToEngineerDialog
+          message={[
+            `Can you connect our trainer to the "${env.name}" RL environment on Future AGI?`,
+            "",
+            `1. Open ${typeof window !== "undefined" ? window.location.origin : ""}${paths.dashboard.simulate.environmentStep(env.id, "rl-training")}`,
+            "2. Create a trainer key there (it is shown once).",
+            "3. In a terminal where the trainer runs, with the key in place of …:",
+            "",
+            baseCommand,
+            "",
+            `Endpoint: ${endpoint}`,
+            `Way in: ${way.label} · tool format ${TOOL_FORMATS.find((f) => f.id === format)?.label || format}`,
+            `Tasks: ${cost.tasks} to train on · ≈ ${cost.credits.toLocaleString()} credits per run`,
+          ].join("\n")}
+          onClose={() => setDialog(null)}
+        />
+      )}
     </Stack>
   );
 }
@@ -301,4 +413,6 @@ RlConnect.propTypes = {
   patch: PropTypes.func,
   runs: PropTypes.array.isRequired,
   onOpenGuide: PropTypes.func,
+  /* Called after a new key is made (the setup box stays open). */
+  onKeyCreated: PropTypes.func,
 };

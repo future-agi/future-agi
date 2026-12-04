@@ -1,8 +1,16 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
-import { Box, IconButton, Stack, Tooltip, Typography } from "@mui/material";
+import { useEffect, useRef, useState } from "react";
+import {
+  Box,
+  Collapse,
+  IconButton,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
+import { SectionCard } from "../../components/primitives";
 
 /* Small pieces the RL access tab is made of: key-value rows, a text button,
    a sparkline, the pass-rate chart and the last-20 dots. */
@@ -121,8 +129,10 @@ Sparkline.propTypes = {
   height: PropTypes.number,
 };
 
-const W = 640;
-const H = 160;
+/* Drawn at the panel's real width (measured), at a fixed height, so the
+   labels stay at 11px however wide the panel is. */
+const H = 140;
+const FONT = 11;
 const L = 36;
 const B = 20;
 
@@ -130,6 +140,18 @@ const B = 20;
    [{ name, series, dashed }]; the first is drawn in the strongest colour. */
 export function PassRateChart({ lines }) {
   const theme = useTheme();
+  const boxRef = useRef(null);
+  const [W, setW] = useState(600);
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return undefined;
+    const read = () => setW(Math.max(240, Math.round(el.clientWidth)));
+    read();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const colors = [
     theme.palette.text.primary,
     theme.palette.text.tertiary,
@@ -138,10 +160,11 @@ export function PassRateChart({ lines }) {
   const x = (i, n) => L + (n > 1 ? (i / (n - 1)) * (W - L - 8) : 0);
   const y = (v) => 8 + (1 - v) * (H - B - 8);
   return (
-    <Box>
+    <Box ref={boxRef}>
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        width="100%"
+        width={W}
+        height={H}
         role="img"
         aria-label="Pass rate over time"
         style={{ display: "block", overflow: "visible" }}
@@ -160,21 +183,26 @@ export function PassRateChart({ lines }) {
               x={L - 6}
               y={y(g) + 3}
               textAnchor="end"
-              fontSize="10"
+              fontSize={FONT}
               fill={theme.palette.text.tertiary}
             >
               {`${g * 100}%`}
             </text>
           </g>
         ))}
-        <text x={L} y={H - 4} fontSize="10" fill={theme.palette.text.tertiary}>
+        <text
+          x={L}
+          y={H - 4}
+          fontSize={FONT}
+          fill={theme.palette.text.tertiary}
+        >
           First attempts
         </text>
         <text
           x={W - 8}
           y={H - 4}
           textAnchor="end"
-          fontSize="10"
+          fontSize={FONT}
           fill={theme.palette.text.tertiary}
         >
           Latest
@@ -305,4 +333,62 @@ export function CopyButton({ value, label = "Copy" }) {
 CopyButton.propTypes = {
   value: PropTypes.string.isRequired,
   label: PropTypes.string,
+};
+
+/* Whether the pass-rate chart is folded: one choice for every run and
+   comparison, kept in this browser. */
+const CHART_FOLD_KEY = "fagi.rl.chartFolded";
+const readFolded = () => {
+  try {
+    return window.localStorage.getItem(CHART_FOLD_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+
+/* A card whose body folds away from the chevron in its header. */
+export function FoldableChartCard({ title, children }) {
+  const [folded, setFolded] = useState(readFolded);
+  const toggle = () => {
+    const next = !folded;
+    setFolded(next);
+    try {
+      window.localStorage.setItem(CHART_FOLD_KEY, next ? "1" : "0");
+    } catch {
+      /* storage blocked: the choice lasts this visit only */
+    }
+  };
+  return (
+    <SectionCard
+      dense
+      title={title}
+      sx={folded ? { "& > :first-of-type": { borderBottom: 0 } } : undefined}
+      action={
+        <Tooltip arrow title={folded ? "Show chart" : "Hide chart"}>
+          <IconButton
+            size="small"
+            onClick={toggle}
+            aria-expanded={!folded}
+            aria-label={folded ? "Show chart" : "Hide chart"}
+          >
+            <Iconify
+              icon="solar:alt-arrow-down-linear"
+              width={16}
+              sx={{
+                color: "text.secondary",
+                transform: folded ? "rotate(-90deg)" : "none",
+                transition: "transform 150ms ease",
+              }}
+            />
+          </IconButton>
+        </Tooltip>
+      }
+    >
+      <Collapse in={!folded}>{children}</Collapse>
+    </SectionCard>
+  );
+}
+FoldableChartCard.propTypes = {
+  title: PropTypes.node.isRequired,
+  children: PropTypes.node,
 };

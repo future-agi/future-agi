@@ -3,7 +3,9 @@ import { getEnvironment } from "../environments";
 import {
   canScoreOnTest,
   comparableRunsOf,
+  compareRuns,
   compareScenarios,
+  variantOfScenarioId,
   costEstimateOf,
   keyCheckOf,
   logInputsOf,
@@ -241,6 +243,34 @@ describe("replayOf marks the step the failure names", () => {
             ).toBeGreaterThanOrEqual(1);
         });
     });
+  });
+});
+
+describe("compare runs", () => {
+  it("reads earlier → later whatever order the runs are picked in", () => {
+    const runs = runsOf(env, state, LATER);
+    const later = runs[0];
+    const earlier = previousRunOf(runs, later);
+    const one = compareRuns(later, earlier);
+    const two = compareRuns(earlier, later);
+    expect(one.from.id).toBe(earlier.id);
+    expect(one.to.id).toBe(later.id);
+    expect(two.from.id).toBe(earlier.id);
+    expect(one.delta).toBe(two.delta);
+    /* every scenario is better, worse or about the same, worst first */
+    expect(one.better + one.worse + one.same).toBe(
+      one.rows.filter((r) => r.change !== "none").length,
+    );
+    const deltas = one.rows.map((r) => r.delta).filter((d) => d != null);
+    expect(deltas).toEqual([...deltas].sort((x, y) => x - y));
+  });
+
+  it("names a scenario's variant from its id", () => {
+    expect(variantOfScenarioId("env-chat-banking-core-0-off-topic")).toBe(
+      "off topic",
+    );
+    expect(variantOfScenarioId("env-x-core-3-rushed")).toBe("rushed");
+    expect(variantOfScenarioId("plain")).toBeNull();
   });
 });
 

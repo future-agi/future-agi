@@ -5148,6 +5148,7 @@ export default function EnvironmentWorkspace() {
                   </Box>
                 ) : panel === "rl-training" ? (
                   <RlTrainingView
+                    key={env.id}
                     env={worldEnv}
                     envState={envState}
                     patch={rlPatch}

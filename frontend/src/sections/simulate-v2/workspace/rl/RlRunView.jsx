@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import {
   Box,
   Button,
+  IconButton,
   Stack,
   Tab,
   Table,
@@ -14,6 +15,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
+import Iconify from "src/components/iconify";
 import MetricStrip from "src/components/metric-strip";
 import { CustomTabs, SegmentedTabs } from "src/components/tabs/tabs";
 import StatusBadge from "src/components/status-badge/StatusBadge";
@@ -33,7 +35,7 @@ import {
   stepCountOf,
 } from "../../_mock/rlRuns";
 import RlAttemptDrawer from "./RlAttemptDrawer";
-import { Dots, PassRateChart, TextLink } from "./RlParts";
+import { Dots, FoldableChartCard, PassRateChart, TextLink } from "./RlParts";
 import { CELL_SX, NUM_SX, TABLE_SX, pctText, ptsText } from "./rlFormat";
 
 const PAGE = 100;
@@ -265,6 +267,15 @@ export default function RlRunView({
       </Typography>
 
       <Stack direction="row" alignItems="center" spacing={1.5}>
+        {/* Back to the training runs, like every page's back arrow. */}
+        <IconButton
+          size="small"
+          onClick={onBack}
+          aria-label="Back to training runs"
+          sx={{ flexShrink: 0 }}
+        >
+          <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+        </IconButton>
         <Box flex={1} minWidth={0}>
           <Typography noWrap sx={{ typography: "m3", fontWeight: 600 }}>
             {run.name}
@@ -280,10 +291,7 @@ export default function RlRunView({
           </Stack>
         </Box>
         {/* Only a run of the same way in is a fair comparison. */}
-        <Tooltip
-          arrow
-          title={other ? "" : "No other run from the same way in"}
-        >
+        <Tooltip arrow title={other ? "" : "No other run from the same way in"}>
           <span>
             <Button
               size="small"
@@ -315,7 +323,7 @@ export default function RlRunView({
         ]}
       />
 
-      <SectionCard dense title="Pass rate over time">
+      <FoldableChartCard title="Pass rate over time">
         <Box sx={{ p: 1.5 }}>
           <PassRateChart
             lines={[
@@ -326,7 +334,7 @@ export default function RlRunView({
             ]}
           />
         </Box>
-      </SectionCard>
+      </FoldableChartCard>
 
       <Box>
         <CustomTabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 1.5 }}>
