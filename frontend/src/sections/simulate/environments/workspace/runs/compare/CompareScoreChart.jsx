@@ -47,9 +47,9 @@ export default function CompareScoreChart({
     label: `${run.ordinal} · ${COMPARE_COPY.runLabel(run.agentLabel, run.environmentLabel)}`,
     colorIndex: run.colorIndex,
   }));
-  const [open, setOpen] = useState(false);
+  // Open by default: closed, it was easy to miss.
+  const [open, setOpen] = useState(true);
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-  // Closed by default, as the design has it: the table is what people came for.
   return (
     // The top of the comparison card, above the table's bar.
     <Box

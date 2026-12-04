@@ -830,9 +830,6 @@ describe("RunCompare", () => {
   });
 
   const plotted = () => bars.mock.calls.at(-1)[0].rows;
-  // The chart opens closed, as the design has it.
-  const openChart = () =>
-    fireEvent.click(screen.getByRole("button", { name: /Score distribution/ }));
 
   it("charts the first evaluation that has scores", async () => {
     const response = compareRunsResponse();
@@ -842,7 +839,6 @@ describe("RunCompare", () => {
     });
     renderCompare({ response });
     await loaded();
-    openChart();
 
     // Refund correctness has no scores, so Tone is charted.
     expect(plotted()[5]).toMatchObject({ [RUN.a]: 1, [RUN.b]: 0, [RUN.c]: 0 });
@@ -864,7 +860,6 @@ describe("RunCompare", () => {
     });
     renderCompare({ response });
     await loaded();
-    openChart();
 
     expect(screen.queryByText("No evaluation scores in these runs")).toBeNull();
     expect(plotted()[9]).toMatchObject({ [RUN.a]: 2, [RUN.b]: 2, [RUN.c]: 2 });
@@ -876,7 +871,6 @@ describe("RunCompare", () => {
   it("charts the evaluation picked", async () => {
     renderCompare();
     await loaded();
-    openChart();
     expect(plotted()[0]).toMatchObject({ [RUN.a]: 1 });
 
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Evaluation" }));
@@ -892,7 +886,6 @@ describe("RunCompare", () => {
     response.runs[1].execution.ordinal = 9;
     renderCompare({ response });
     await loaded();
-    openChart();
 
     const { series } = bars.mock.calls.at(-1)[0];
     expect(series.map((one) => one.colorIndex)).toEqual([0, 1, 2]);
