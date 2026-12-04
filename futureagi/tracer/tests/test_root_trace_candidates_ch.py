@@ -62,7 +62,9 @@ def reader():
             parent_span_id String,
             is_deleted     UInt8,
             start_time     DateTime64(6, 'UTC'),
-            created_at     DateTime64(6, 'UTC')
+            created_at     DateTime64(6, 'UTC'),
+            attrs_string   Map(LowCardinality(String), String) DEFAULT map(),
+            resource_attrs JSON(max_dynamic_paths=512)
         ) ENGINE = MergeTree() ORDER BY (project_id, trace_id)
         """
     )
@@ -165,3 +167,50 @@ class TestRootTraceCandidates:
         )
         got = reader.root_trace_candidates(str(pid), lower, upper)
         assert got == [("D", first)]
+
+    def test_excludes_simulated_root_and_child_marked_traces(self, reader):
+        pid = uuid.uuid4()
+        now = datetime(2026, 6, 24, 12, 0, 0, tzinfo=_UTC)
+        lower, upper = now - timedelta(hours=1), now
+        ts = now - timedelta(minutes=15)
+        cols = [*_COLS, "attrs_string", "resource_attrs"]
+        reader._admin.insert(
+            f"{_TEST_DB}.spans",
+            [
+                ["prod", pid, "", 0, ts, ts, {"env": "prod"}, "{}"],
+                [
+                    "sim_root_attr",
+                    pid,
+                    "",
+                    0,
+                    ts,
+                    ts,
+                    {"fi.simulation.origin": "simulation"},
+                    "{}",
+                ],
+                [
+                    "sim_root_res",
+                    pid,
+                    "",
+                    0,
+                    ts,
+                    ts,
+                    {},
+                    '{"fi.simulation.origin":"simulation"}',
+                ],
+                ["sim_child", pid, "", 0, ts, ts, {}, "{}"],
+                [
+                    "sim_child",
+                    pid,
+                    "root-id",
+                    0,
+                    ts,
+                    ts,
+                    {"fi.simulation.origin": "simulation"},
+                    "{}",
+                ],
+            ],
+            column_names=cols,
+        )
+        got = dict(reader.root_trace_candidates(str(pid), lower, upper))
+        assert set(got) == {"prod"}

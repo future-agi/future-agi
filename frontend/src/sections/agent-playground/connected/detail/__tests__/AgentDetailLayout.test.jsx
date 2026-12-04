@@ -199,6 +199,47 @@ describe("AgentDetailLayout", () => {
     },
   );
 
+  it("re-enters a connected agent's credentials for an explicitly chosen destination", async () => {
+    serve({ ...HOSTED, connected: true });
+    axios.put.mockResolvedValue({ data: {} });
+    renderAt(`${base(HOSTED)}/overview`);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "More actions" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", {
+        name: "Re-enter voice credentials",
+      }),
+    );
+    const save = await screen.findByRole("button", {
+      name: "Save credentials",
+    });
+    expect(save).toBeDisabled();
+    expect(screen.getByLabelText("Provider")).toHaveValue("");
+    expect(screen.getByLabelText("Assistant ID")).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("Provider"), {
+      target: { value: "bland" },
+    });
+    fireEvent.change(screen.getByLabelText("Pathway ID"), {
+      target: { value: "new-pathway" },
+    });
+    fireEvent.change(screen.getByLabelText("API key"), {
+      target: { value: "example-key" },
+    });
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(axios.put).toHaveBeenCalledWith(
+        `/simulate/agent-definitions/${HOSTED.id}/edit/`,
+        {
+          provider: "bland",
+          assistant_id: "new-pathway",
+          api_key: "example-key",
+          source_version_id: HOSTED.active_version.id,
+        },
+      ),
+    );
+  });
+
   it("keeps Sync from a viewer", async () => {
     auth.role = "workspace_viewer";
     serve(HOSTED);
