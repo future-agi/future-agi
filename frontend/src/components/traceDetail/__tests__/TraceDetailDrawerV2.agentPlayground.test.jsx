@@ -72,7 +72,7 @@ vi.mock("../SpanDetailPane", () => ({
 
 import TraceDetailDrawerV2 from "../TraceDetailDrawerV2";
 
-const renderDrawer = () =>
+const renderDrawer = (props = {}) =>
   render(
     <QueryClientProvider client={new QueryClient()}>
       <TraceDetailDrawerV2
@@ -80,6 +80,7 @@ const renderDrawer = () =>
         open
         onClose={vi.fn()}
         projectId="project-1"
+        {...props}
       />
     </QueryClientProvider>,
   );
@@ -124,7 +125,7 @@ describe("TraceDetailDrawerV2 'Iterate in agent playground' action", () => {
     ]);
   });
 
-  it("creates a graph from the trace and opens it in the agent playground", async () => {
+  it("creates a graph from the drawer's copy of the trace and opens it in the agent playground", async () => {
     const post = vi.spyOn(axios, "post").mockResolvedValue({
       data: { result: { graph_id: "graph-1", version_id: "version-1" } },
     });
@@ -140,7 +141,7 @@ describe("TraceDetailDrawerV2 'Iterate in agent playground' action", () => {
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
         endpoints.agentPlayground.createGraphFromTrace,
-        { trace_id: "trace-1" },
+        { trace_id: "trace-1", project_id: "project-1" },
       ),
     );
     await waitFor(() =>
@@ -149,6 +150,35 @@ describe("TraceDetailDrawerV2 'Iterate in agent playground' action", () => {
       ),
     );
     expect(mocks.enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("sends only the trace id when the drawer has no project", async () => {
+    const post = vi.spyOn(axios, "post").mockResolvedValue({
+      data: { result: { graph_id: "graph-1", version_id: "version-1" } },
+    });
+    renderDrawer({ projectId: undefined });
+
+    const menu = openActionsMenu();
+    fireEvent.click(
+      within(menu).getByRole("menuitem", {
+        name: "Iterate in agent playground",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        endpoints.agentPlayground.createGraphFromTrace,
+        { trace_id: "trace-1" },
+      ),
+    );
+  });
+
+  it("gives a read-only drawer no actions", () => {
+    // Shared issue traces open with readOnly too (error-feed TracesTab).
+    renderDrawer({ readOnly: true });
+
+    expect(mocks.spanPaneProps).toHaveBeenCalled();
+    expect(mocks.spanPaneProps.mock.lastCall[0].onAction).toBeUndefined();
   });
 
   it("shows the existing error when the trace cannot be converted", async () => {

@@ -9,12 +9,46 @@ from agent_playground.serializers.trace_import import (
     TraceToGraphResponseSerializer,
 )
 from agent_playground.services.trace_to_graph import convert_trace_to_graph
-from model_hub.utils.workspace_scope import request_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
+from tracer.models.project import Project
 from tracer.models.trace import Trace
 
 logger = structlog.get_logger(__name__)
+
+
+def _resolve_trace(request, trace_id: str, project_id) -> Trace | None:
+    """The trace as trace detail resolves it, or ``None`` outside the caller's scope.
+
+    Collector traces live only in ClickHouse. The caller's projects come from
+    Postgres (org plus workspace scope, optionally pinned to ``project_id``);
+    among them the newest live copy of the trace wins
+    (``query_builders/trace_detail.py`` and ``read_trace_detail``).
+    """
+    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.clickhouse.v2.eval_loader import trace_from_ch_row
+    from tracer.views.trace import _project_workspace_scope_q
+
+    project_manager = getattr(Project, "no_workspace_objects", Project.objects)
+    project_scope = project_manager.filter(
+        _project_workspace_scope_q(request, project_prefix="")
+    )
+    if project_id:
+        project_scope = project_scope.filter(id=project_id)
+    authorized_project_ids = [
+        str(value) for value in project_scope.values_list("id", flat=True)[:4097]
+    ]
+
+    with get_reader() as reader:
+        resolved_project_id = reader.newest_trace_project(
+            trace_id, authorized_project_ids
+        )
+        if not resolved_project_id:
+            return None
+        row = reader.get_trace_row(trace_id, project_id=resolved_project_id)
+    if row:
+        return trace_from_ch_row(row)
+    return Trace(id=trace_id, project_id=resolved_project_id)
 
 
 class TraceToGraphView(APIView):
@@ -36,22 +70,14 @@ class TraceToGraphView(APIView):
         reject_unknown_fields=True,
     )
     def post(self, request):
-        trace_id = request.validated_data["trace_id"]
+        trace_id = str(request.validated_data["trace_id"])
+        project_id = request.validated_data.get("project_id")
 
         try:
-            trace = (
-                Trace.no_workspace_objects.select_related("project")
-                .filter(
-                    request_workspace_filter(request, field_name="project__workspace"),
-                    id=trace_id,
-                    project__organization=request.organization,
-                )
-                .get()
-            )
-        except Trace.DoesNotExist:
-            return self._gm.not_found("Trace not found")
+            trace = _resolve_trace(request, trace_id, project_id)
+            if trace is None:
+                return self._gm.not_found("Trace not found")
 
-        try:
             graph, version = convert_trace_to_graph(
                 trace=trace,
                 user=request.user,
@@ -65,7 +91,7 @@ class TraceToGraphView(APIView):
                 }
             )
         except ValidationError as e:
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request(" ".join(e.messages))
         except Exception:
             logger.exception("Error creating graph from trace", trace_id=trace_id)
             return self._gm.internal_server_error_response(

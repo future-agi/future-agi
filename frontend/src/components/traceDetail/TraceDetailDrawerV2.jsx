@@ -1208,7 +1208,12 @@ const TraceDetailDrawerV2 = ({
         }
         case "playground":
           if (traceId) {
-            createGraphFromTrace({ trace_id: traceId });
+            // A trace id can be held by several projects: build from this
+            // drawer's copy, as its detail read is pinned.
+            createGraphFromTrace({
+              trace_id: traceId,
+              ...(projectId && { project_id: projectId }),
+            });
           }
           break;
         case "tags":
