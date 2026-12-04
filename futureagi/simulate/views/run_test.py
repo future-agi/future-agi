@@ -4286,14 +4286,19 @@ class CallExecutionLogsView(APIView):
                             call_execution_id=str(call_execution.id),
                         )
                     else:
-                        # The worker reads credentials from the execution's pin.
+                        # The task resolves the call-log key for the execution's
+                        # version itself.
+                        provider_call_id = (
+                            vapi.get("id") if isinstance(vapi, dict) else None
+                        )
+
                         try:
                             ingest_call_logs_task.apply_async(
                                 args=(str(call_execution.id), log_url),
                                 kwargs={
                                     "verify_ssl": False,
                                     "source": CallLogEntry.LogSource.CUSTOMER,
-                                    "call_id": vapi.get("id"),
+                                    "call_id": provider_call_id,
                                 },
                             )
                         except Exception:

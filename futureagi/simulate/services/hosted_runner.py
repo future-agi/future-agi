@@ -361,7 +361,7 @@ def build_start_runner_job(
             "config": {"max_turns": 6, "min_turns": 2, "modality": "text"},
             "secret_refs": {},
         },
-        "target": _build_target(agent_definition),
+        "target": _build_target(agent_definition, run_id=run_id),
         "simulator": {
             "adapter": "synthetic_user",
             "adapter_version": "1",
@@ -511,13 +511,18 @@ def _parse_persona(value: str | None) -> dict[str, Any]:
     return {"description": value}
 
 
-def _build_target(agent_definition) -> dict[str, Any]:
+def _build_target(agent_definition, *, run_id: str | None = None) -> dict[str, Any]:
     server_url = _provider_server_url(agent_definition)
     if server_url:
+        from tracer.services.simulation_mark import simulation_request_headers
+
         return {
             "adapter": "http",
             "adapter_version": "1",
-            "config": {"url": server_url},
+            "config": {
+                "url": server_url,
+                "headers": simulation_request_headers(run_id=run_id),
+            },
             "secret_refs": {
                 "api_key": _env_secret_ref("ALK_RUNNER_TARGET_API_KEY", "api_key"),
             },
