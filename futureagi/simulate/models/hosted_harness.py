@@ -6,6 +6,7 @@ from typing import Any
 from django.conf import settings
 from django.contrib.postgres.indexes import GinIndex
 from django.db import models
+from django.db.models.fields.json import KeyTextTransform
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
@@ -485,7 +486,19 @@ class HostedHarnessEvent(BaseModel):
             )
         ]
         indexes = [
-            models.Index(fields=["attempt", "sequence"], name="idx_hevent_attempt_seq")
+            models.Index(fields=["attempt", "sequence"], name="idx_hevent_attempt_seq"),
+            models.Index(
+                fields=["attempt", "live_seq"],
+                condition=models.Q(live_seq__isnull=False),
+                name="idx_hevent_attempt_live_seq",
+            ),
+            models.Index(
+                models.F("attempt"),
+                KeyTextTransform("scenario_key", "payload"),
+                models.F("live_seq"),
+                condition=models.Q(live_seq__isnull=False),
+                name="idx_hevent_attempt_scen_lseq",
+            ),
         ]
 
 
