@@ -6,10 +6,68 @@ import hmac
 import json
 import secrets
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
+
+# Private-use URI schemes (RFC 8252 section 7.1) that MCP clients register as
+# OAuth redirect URIs. Any other non-http(s) scheme is refused. Compared in
+# lower case.
+ALLOWED_PRIVATE_USE_REDIRECT_SCHEMES = frozenset(
+    {
+        "cursor",
+        "vscode",
+        "vscode-insiders",
+        "claude",
+        "windsurf",
+    }
+)
+
+# Hosts for which a plain http redirect URI is accepted (RFC 8252 section 7.3,
+# loopback interface redirection; any port). urlsplit() gives the IPv6 host
+# without brackets.
+LOOPBACK_REDIRECT_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _has_control_or_space(value: str) -> bool:
+    return any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+
+
+def _port_is_valid(parts) -> bool:
+    # Reading .port raises ValueError for a malformed or out-of-range port.
+    try:
+        return parts.port != 0
+    except ValueError:
+        return False
+
+
+def is_allowed_redirect_uri(uri) -> bool:
+    """Whether ``uri`` may be used as an OAuth redirect URI.
+
+    Allowed: https with a host; http with a loopback host; a private-use
+    scheme from ALLOWED_PRIVATE_USE_REDIRECT_SCHEMES. Refused: every other
+    scheme, a missing scheme or host, user information, a fragment (RFC 6749
+    section 3.1.2), backslashes, and whitespace or control characters.
+    """
+    if not isinstance(uri, str) or not uri:
+        return False
+    if _has_control_or_space(uri) or "\\" in uri or "#" in uri:
+        return False
+    try:
+        parts = urlsplit(uri)
+    except ValueError:
+        return False
+    scheme = parts.scheme.lower()
+    if not scheme or "@" in parts.netloc or not _port_is_valid(parts):
+        return False
+    if scheme in ("https", "http"):
+        host = parts.hostname
+        if not host:
+            return False
+        return scheme == "https" or host in LOOPBACK_REDIRECT_HOSTS
+    return scheme in ALLOWED_PRIVATE_USE_REDIRECT_SCHEMES
 
 
 def _get_fernet():
