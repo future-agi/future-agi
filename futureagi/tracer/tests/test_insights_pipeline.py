@@ -1288,3 +1288,31 @@ def test_a_stop_between_agent_calls_charges_the_first_call_only(
     assert run.progress["done"] == 8
     assert run.cost_usd == pytest.approx(0.16)
     assert run.settings[pipeline.SPENT_AFTER_STOP] == pytest.approx(0.08)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_retry_failed_leaves_a_deleted_runs_units_alone(report, user, loaded):
+    """A deleted run keeps its rows, but its failed units are never queued again;
+    the same units of a live run are."""
+    run = pipeline.create_run(
+        config=report,
+        scope={"window": WINDOW, "preset": "Custom"},
+        population=[{"id": unit_id} for unit_id in ids(order=3)],
+        sample_size=3,
+        user=user,
+    )
+    units = InsightUnit.objects.filter(run=run)
+    assert units.count() == 3
+    units.update(status="failed", error="provider timeout")
+    InsightRun.all_objects.filter(pk=run.pk).update(deleted=True)
+
+    assert pipeline.retry_failed(str(run.id)) == []
+    assert sorted(units.values_list("status", "error")) == [
+        ("failed", "provider timeout")
+    ] * 3
+
+    InsightRun.all_objects.filter(pk=run.pk).update(deleted=False)
+
+    retried = pipeline.retry_failed(str(run.id))
+    assert sorted(retried) == sorted(units.values_list("pk", flat=True))
+    assert sorted(units.values_list("status", "error")) == [("pending", "")] * 3
