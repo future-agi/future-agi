@@ -118,6 +118,8 @@ function SourceReviewEditor({
   compact,
   readingNames = [],
   onRepair,
+  rereadByButton,
+  onReprepare,
   stale,
   actionsEl,
   inlineActions,
@@ -149,7 +151,8 @@ function SourceReviewEditor({
   const sources = preview?.sources ?? [];
   // Prepare again re-reads files already shown: the button shows the wait, the old preview stays.
   const rereading =
-    reprepare.isPending || (state === "reading" && sources.length > 0);
+    rereadByButton &&
+    (reprepare.isPending || (state === "reading" && sources.length > 0));
   const tables = preview?.destination_tables ?? scope.destination_tables ?? [];
   const inferRepairs = scope.kind !== "environment" && !scope.target_table;
   const diagnostics = preview?.diagnostics || [];
@@ -280,7 +283,8 @@ function SourceReviewEditor({
     ) &&
     !changingTable;
 
-  const doRepair = (body) => {
+  const doRepair = (body, byButton = false) => {
+    onReprepare(byButton);
     reprepare
       .mutateAsync({
         ...pins,
@@ -307,7 +311,8 @@ function SourceReviewEditor({
             : "",
         );
       })
-      .catch(() => {}); // The mutation error is rendered in the review.
+      // The mutation error is rendered in the review.
+      .catch(() => onReprepare(false));
   };
   const acceptBody = () => ({
     expected_draft_digest: digest,
@@ -588,6 +593,11 @@ function SourceReviewEditor({
           <Typography>Reading sources…</Typography>
         </Stack>
       )}
+      {reprepare.isPending && !rereading && (
+        <Typography role="status">
+          Preparing the revised source preview…
+        </Typography>
+      )}
       {rereading && (
         <Box role="status" sx={visuallyHidden}>
           Reading the sources again with your changes…
@@ -633,12 +643,19 @@ function SourceReviewEditor({
           // onShown runs once the body has slid fully open, so its full height is there.
           <Collapse in appear timeout={timeout} onEntered={onShown}>
             {groups.map(({ group, items: inGroup }, index) => (
-              <Box key={group}>
+              <Box
+                key={group}
+                // Compact: the container already spaces the first heading from the line above.
+                sx={
+                  compact && index === 0
+                    ? { "& > :first-child": { pt: 0 } }
+                    : undefined
+                }
+              >
                 <ProposalGroupHeading
                   group={group}
                   count={inGroup.length}
                   first={index === 0}
-                  flush={compact}
                   inset={0}
                 />
                 {inGroup.map(renderItem)}
@@ -818,7 +835,7 @@ function SourceReviewEditor({
                 size="small"
                 loading={rereading}
                 disabled={!editable || !canRepair}
-                onClick={() => doRepair(repairBody)}
+                onClick={() => doRepair(repairBody, true)}
               >
                 {changingTable || tables.length > 0
                   ? "Prepare for this table"
@@ -863,6 +880,10 @@ SourceReviewEditor.propTypes = {
   readingNames: PropTypes.arrayOf(PropTypes.string),
   compact: PropTypes.bool,
   onRepair: PropTypes.func.isRequired,
+  // Prepare again started the last re-read, so its button shows the wait.
+  rereadByButton: PropTypes.bool,
+  // Told on each re-read whether Prepare again started it.
+  onReprepare: PropTypes.func.isRequired,
   stale: PropTypes.bool,
   actionsEl: PropTypes.object,
   // In a chat card the footer follows the review instead of sticking to the scroll box.
@@ -883,6 +904,8 @@ export default function SourceReviewPanel({
   ...editor
 }) {
   const [repairNotice, setRepairNotice] = useState(null);
+  // A repair remounts the editor, so whether Prepare again started the re-read is kept here.
+  const [rereadBy, setRereadBy] = useState(null);
   const query = useEnvironmentSourceReview(reviewId);
   const review = query.data;
   // The accept request whose background apply is still running.
@@ -893,6 +916,12 @@ export default function SourceReviewPanel({
     waiting.current = null;
     if (review?.state === "accepted") onAccepted?.(review, request);
   }, [review, onAccepted]);
+  // Once that re-read lands, a later one (a file added to the review) isn't the button's.
+  const wasReading = useRef(false);
+  useEffect(() => {
+    if (wasReading.current && review?.state !== "reading") setRereadBy(null);
+    wasReading.current = review?.state === "reading";
+  }, [review?.state]);
   if (query.isError) {
     return (
       <Stack spacing={1}>
@@ -930,6 +959,8 @@ export default function SourceReviewPanel({
       )}
       <SourceReviewEditor
         onRepair={(message) => setRepairNotice({ id: reviewId, message })}
+        rereadByButton={rereadBy === reviewId}
+        onReprepare={(byButton) => setRereadBy(byButton ? reviewId : null)}
         key={`${review.id}:${review.revision}`}
         review={review}
         stale={stale}

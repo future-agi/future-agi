@@ -3,7 +3,7 @@ import { cloneElement, useState } from "react";
 import { Box, Stack, Typography } from "@mui/material";
 import PageHeader from "src/components/page-header";
 import SectionCard from "../components/SectionCard";
-import { PlanRow } from "./planParts";
+import { PlanLine, PlanRow } from "./planParts";
 
 const CHANNELS = { chat: "Chat", voice: "Voice" };
 
@@ -61,13 +61,11 @@ export default function SourceReviewDesign({ requirements, modality, review }) {
           </Box>
         </PlanRow>
         <PlanRow label="Design" count="">
-          <Typography
-            sx={{ typography: "s1", color: "text.tertiary", py: 1.25 }}
-          >
+          <PlanLine empty flush>
             After you approve the sources, the builder drafts the records,
             tools, rules, people and scenarios. Nothing is built until you
             approve the design.
-          </Typography>
+          </PlanLine>
         </PlanRow>
       </Stack>
     </Box>
