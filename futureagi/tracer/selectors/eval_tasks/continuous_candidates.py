@@ -732,11 +732,8 @@ def _read_changed_eval_refs(
         }
     else:
         arrival_column = "_peerdb_synced_at"
-        arrival_predicate = (
-            "_peerdb_synced_at >= %(arrival_floor)s "
-            "AND _peerdb_synced_at < %(arrival_ceiling)s"
-        )
-        bounds = {"arrival_floor": floor, "arrival_ceiling": ceiling}
+        arrival_predicate = _arrival_window_sql(arrival_column)
+        bounds = _arrival_window_bounds(floor, ceiling)
     return _read_relation_refs_paged(
         analytics,
         project_id=project_id,
@@ -765,11 +762,8 @@ def _read_changed_annotation_refs(
         project_id=project_id,
         table="model_hub_score",
         arrival_column="_peerdb_synced_at",
-        arrival_predicate=(
-            "_peerdb_synced_at >= %(arrival_floor)s "
-            "AND _peerdb_synced_at < %(arrival_ceiling)s"
-        ),
-        bounds={"arrival_floor": floor, "arrival_ceiling": ceiling},
+        arrival_predicate=_arrival_window_sql("_peerdb_synced_at"),
+        bounds=_arrival_window_bounds(floor, ceiling),
         project_predicate="AND tracer_project_id = toUUID(%(project_id)s)",
         budget=budget,
     )
@@ -799,6 +793,9 @@ def _read_relation_refs_paged(
     affected: list[tuple[str, str, str]] = []
     after_order: Any | None = None
     after_id = ""
+    # An integer key: a bound datetime would lose its microseconds, and a page
+    # of rows sharing one second would then never advance.
+    order_sql = _arrival_order_sql(arrival_column)
     while True:
         keyset = ""
         params: dict[str, Any] = {
@@ -813,9 +810,9 @@ def _read_relation_refs_paged(
             )
             keyset = f"""
               AND (
-                  {arrival_column} > %(relation_after_order)s
+                  {order_sql} > %(relation_after_order)s
                   OR (
-                      {arrival_column} = %(relation_after_order)s
+                      {order_sql} = %(relation_after_order)s
                       AND toString(id) > %(relation_after_id)s
                   )
               )
@@ -824,7 +821,7 @@ def _read_relation_refs_paged(
             analytics,
             f"""
             SELECT
-                {arrival_column} AS arrival_order,
+                {order_sql} AS arrival_order,
                 toString(id) AS relation_id,
                 ifNull(toString(trace_id), '') AS trace_id,
                 ifNull(toString(observation_span_id), '') AS span_id,
@@ -841,6 +838,12 @@ def _read_relation_refs_paged(
         )
         if not page:
             break
+        last = page[-1]
+        key = (last["arrival_order"], str(last["relation_id"]))
+        if after_order is not None and key <= (after_order, after_id):
+            raise ContinuousCandidateReadError(
+                "continuous relation page did not advance"
+            )
         refs = [
             (str(row["trace_id"]), str(row["span_id"]), str(row["session_id"]))
             for row in page
@@ -861,9 +864,7 @@ def _read_relation_refs_paged(
             ),
             budget=budget,
         )
-        last = page[-1]
-        after_order = last["arrival_order"]
-        after_id = str(last["relation_id"])
+        after_order, after_id = key
         if len(page) < _RELATION_PAGE_SIZE:
             break
     return list(dict.fromkeys(affected))
@@ -1312,6 +1313,39 @@ def _epoch_nanoseconds(value: datetime) -> int:
         + delta.seconds * 1_000_000_000
         + delta.microseconds * 1_000
     )
+
+
+def _epoch_microseconds(value: datetime) -> int:
+    return _epoch_nanoseconds(value) // 1_000
+
+
+def _arrival_order_sql(arrival_column: str) -> str:
+    """The arrival key as an integer that a bound parameter compares exactly.
+
+    clickhouse-driver binds a ``datetime`` parameter in whole seconds, so a
+    DateTime64 arrival column is compared, ordered and paged by its epoch
+    microseconds. ``_version`` already holds integer nanoseconds.
+    """
+
+    if arrival_column == "_version":
+        return arrival_column
+    return f"toUnixTimestamp64Micro({arrival_column})"
+
+
+def _arrival_window_sql(arrival_column: str) -> str:
+    """``[floor, ceiling)`` on a DateTime64 arrival column, in microseconds."""
+
+    order_sql = _arrival_order_sql(arrival_column)
+    return (
+        f"{order_sql} >= %(arrival_floor_us)s AND {order_sql} < %(arrival_ceiling_us)s"
+    )
+
+
+def _arrival_window_bounds(floor: datetime, ceiling: datetime) -> dict[str, int]:
+    return {
+        "arrival_floor_us": _epoch_microseconds(floor),
+        "arrival_ceiling_us": _epoch_microseconds(ceiling),
+    }
 
 
 __all__ = [

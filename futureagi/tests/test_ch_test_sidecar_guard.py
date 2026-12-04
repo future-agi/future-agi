@@ -56,6 +56,7 @@ _LIVE_MODULES = (
     "tracer/tests/test_analysis_source_arrivals.py",
     "tracer/tests/test_bounded_filter_key_ch25.py",
     "tracer/tests/test_ch25_typed_json_roundtrip.py",
+    "tracer/tests/test_continuous_arrival_pager_ch25.py",
     "tracer/tests/test_eval_status_reads_ch25.py",
     "tracer/tests/test_hourly_aggregate_state_exactness_ch25.py",
     "tracer/tests/test_openrouter_broadcast_list_rollups_ch25.py",
