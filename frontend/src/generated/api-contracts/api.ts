@@ -320,6 +320,7 @@ import type {
   ClassifyColumnRequestApi,
   ClickHouseHealthErrorResponseApi,
   ClickHouseHealthResponseApi,
+  ClientLibrariesResponseApi,
   CloneDatasetRequestApi,
   ColumnConfigResponseApi,
   ColumnTypeConversionResponseApi,
@@ -3454,6 +3455,76 @@ export const accountsAwsMarketplaceVerifyTokenCreate = async (
       body: formUrlEncoded,
     },
   );
+};
+
+export type accountsClientsListResponse200 = {
+  data: ClientLibrariesResponseApi;
+  status: 200;
+};
+
+export type accountsClientsListResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsClientsListResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsClientsListResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsClientsListResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsClientsListResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsClientsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsClientsListResponseSuccess =
+  accountsClientsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsClientsListResponseError = (
+  | accountsClientsListResponse400
+  | accountsClientsListResponse401
+  | accountsClientsListResponse403
+  | accountsClientsListResponse404
+  | accountsClientsListResponse500
+  | accountsClientsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsClientsListResponse =
+  | accountsClientsListResponseSuccess
+  | accountsClientsListResponseError;
+
+export const getAccountsClientsListUrl = () => {
+  return `/accounts/clients/`;
+};
+
+/**
+ * List API client libraries seen in the caller's workspace over the last 30 days.
+ */
+export const accountsClientsList = async (
+  options?: RequestInit,
+): Promise<accountsClientsListResponse> => {
+  return apiMutator<accountsClientsListResponse>(getAccountsClientsListUrl(), {
+    ...options,
+    method: "GET",
+  });
 };
 
 export type accountsConfigListResponse200 = {

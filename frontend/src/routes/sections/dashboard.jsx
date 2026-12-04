@@ -67,6 +67,9 @@ const AIProviders = lazyWithRetry(
 const IntegrationsPage = lazyWithRetry(
   () => import("src/pages/dashboard/settings/Integrations"),
 );
+const DeveloperSettingsPage = lazyWithRetry(
+  () => import("src/pages/dashboard/settings/Developer"),
+);
 const MCPServerPage = lazyWithRetry(
   () => import("src/pages/dashboard/settings/MCPServer"),
 );
@@ -802,6 +805,10 @@ export const dashboardRoutes = (
           <IntegrationDetailPage />
         </RoleProtection>
       ),
+    },
+    {
+      path: "developer",
+      element: <DeveloperSettingsPage />,
     },
     {
       path: "mcp-server",

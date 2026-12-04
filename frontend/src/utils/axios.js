@@ -403,6 +403,9 @@ export const endpoints = {
     deleteKey: apiPath("/accounts/key/delete_secret_key/"),
     generateSecretKey: apiPath("/accounts/key/generate_secret_key/"),
   },
+  accounts: {
+    clients: apiPath("/accounts/clients/"),
+  },
   auth: {
     me: apiPath("/accounts/user-info/"),
     login: apiPath("/accounts/token/"),
