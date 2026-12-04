@@ -22,6 +22,7 @@ const setup = (props) => {
     idList: [],
     replace: vi.fn(),
     replaceAll: vi.fn(),
+    quietRef: { current: false },
   };
   const onPlanKeysChange = vi.fn();
   const base = {
@@ -89,6 +90,41 @@ describe("usePlanSelectionSync: the scenarios table and the run plan as one pick
     rerender({ ...base, planExclude: [] });
     await waitFor(() =>
       expect(selection.replaceAll).toHaveBeenLastCalledWith([]),
+    );
+  });
+
+  it("keeps the plan's pick when a search clears the table, and gives it back to the table when the search ends", async () => {
+    const { rerender, base, selection, onPlanKeysChange } = setup({
+      planExclude: ["kB"],
+    });
+    await waitFor(() =>
+      expect(selection.replaceAll).toHaveBeenCalledWith(["rB"]),
+    );
+    // The table now shows the plan's pick, then a search clears it.
+    rerender({
+      ...base,
+      selection: { ...selection, mode: "all", idList: ["rB"] },
+      selectionSig: "all:1:rB",
+    });
+    await new Promise((done) => setTimeout(done, 400));
+    const cleared = { ...selection, quietRef: { current: true } };
+    rerender({
+      ...base,
+      selection: cleared,
+      selectionSig: "include:0:",
+      filtered: true,
+    });
+    await new Promise((done) => setTimeout(done, 400));
+    expect(onPlanKeysChange).not.toHaveBeenCalled();
+    selection.replaceAll.mockClear();
+    rerender({
+      ...base,
+      selection: cleared,
+      selectionSig: "include:0:",
+      filtered: false,
+    });
+    await waitFor(() =>
+      expect(selection.replaceAll).toHaveBeenCalledWith(["rB"]),
     );
   });
 });

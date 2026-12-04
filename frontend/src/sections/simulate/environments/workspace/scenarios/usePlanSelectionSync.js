@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   resolveScenarioSelection,
   runnableScenarioKey,
@@ -63,8 +63,9 @@ const keepUnlisted = ({ keys, exclude }, plan, listed) => {
  * either shows in the other. A pick is either only some keys, or every scenario but some (the left-out ones). The
  * table holds row ids, so its rows are read once while the plan is open and both sides map through them. A key the
  * table doesn't list (another scenario version's) stays in the plan. A plan that opens on everything leaves the
- * table as it is; one that comes back to everything takes the table back to every row too. A failed read leaves
- * nothing agreed, so the next change syncs again.
+ * table as it is; one that comes back to everything takes the table back to every row too. A pick the table drops on
+ * its own (a search, a filter, a finished bulk action) never reaches the plan; the plan's pick goes back to the table.
+ * A failed read leaves nothing agreed, so the next change syncs again.
  */
 export default function usePlanSelectionSync({
   envId,
@@ -93,6 +94,8 @@ export default function usePlanSelectionSync({
   const plan = useRef({});
   plan.current = { keys: planKeys, exclude: planExclude };
   const planSig = planOpen ? pickSig(planKeys, planExclude) : null;
+  // Bumped when the table's pick changed without the user (a search, a bulk action): the plan's pick goes back to it.
+  const [resync, setResync] = useState(0);
 
   useEffect(() => {
     agreed.current = null;
@@ -104,10 +107,12 @@ export default function usePlanSelectionSync({
     if (planSig === null || planSig === agreed.current) return undefined;
     // Opening on everything, with nothing agreed yet: the table keeps its own pick.
     const everything = !planKeys && !planExclude?.length;
-    if ((everything && agreed.current === null) || (!planKeys && filtered)) {
+    if (everything && agreed.current === null) {
       agreed.current = planSig;
       return undefined;
     }
+    // A searched table's "all" means only the matches: the all-but pick stays in the plan until the search ends.
+    if (!planKeys && filtered) return undefined;
     let live = true;
     const timer = setTimeout(() => {
       rowsOf()
@@ -130,7 +135,7 @@ export default function usePlanSelectionSync({
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- planSig stands for planKeys and planExclude; the selection's setters are stable
-  }, [envId, planSig, filtered]);
+  }, [envId, planSig, filtered, resync]);
 
   // The table's pick → the plan, only when the user changes it: the table opening (the Scenarios tab shown while the
   // plan is open) must not wipe the plan's ticks with its empty pick.
@@ -139,6 +144,11 @@ export default function usePlanSelectionSync({
     if (selectionSig === lastSig.current) return undefined;
     lastSig.current = selectionSig;
     if (!planOpen || !onPlanKeysChange) return undefined;
+    if (selection.quietRef?.current) {
+      agreed.current = null;
+      setResync((n) => n + 1);
+      return undefined;
+    }
     let live = true;
     const timer = setTimeout(async () => {
       try {

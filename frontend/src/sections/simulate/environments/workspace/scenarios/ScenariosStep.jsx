@@ -249,7 +249,8 @@ export default function ScenariosStep({
   const setGroupBy = (next) => {
     setGroupByRaw(next);
     setHiddenGroupIds([]);
-    resetView();
+    // Grouping changes no match, so the pick stays.
+    setPage(0);
   };
   const handleQueryChange = (next) => {
     setQuery(next);
@@ -320,13 +321,11 @@ export default function ScenariosStep({
       ? pageData.proofCounts.must_pass
       : pageData.rows.filter((row) => row.lifecycle?.must_pass === true).length;
 
-  // A change to the search, the filters or the grouping moves the matching set,
-  // so the page position and the selection predicate are reset in each change
-  // handler below (resetView) — not in an effect, which needed an exhaustive-deps
-  // disable and reset a tick late.
+  // A change to the search or the filters moves the matching set, so each change handler below (resetView) goes back
+  // to the first page and drops an all-matching pick; ticked rows stay. Not in an effect, which reset a tick late.
   const resetView = () => {
     setPage(0);
-    sel.clearRef.current();
+    sel.resetRef.current({ keepPicked: true });
   };
 
   // Deleting the last rows of the last page shrinks the suite, so the current
@@ -613,7 +612,7 @@ export default function ScenariosStep({
       { rework: true, changes: [{ op: "drop", scenarios: names }] },
       {
         onSuccess: (data) => {
-          sel.clear();
+          sel.reset();
           surfaceReceipts(
             data,
             names.length === 1
@@ -793,7 +792,7 @@ export default function ScenariosStep({
                         }
                         onDone={() => {
                           setTagAnchor(null);
-                          sel.clear();
+                          sel.reset();
                         }}
                       />
                     )}
