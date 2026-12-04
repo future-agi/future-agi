@@ -1,6 +1,14 @@
 import { alpha } from "@mui/material/styles";
 import { buttonClasses } from "@mui/material/Button";
 
+// Filled (main) buttons — Design System D1: brand purple in light theme,
+// white with dark text in dark theme. Applies to color "primary" and to a
+// filled button with no colour set ("inherit"); error/warning/etc. keep theirs.
+const FILL = {
+  light: { bg: "#7857FC", hover: "#5A41BD", fg: "#FFFFFF" },
+  dark: { bg: "#FFFFFF", hover: "#D0D5DD", fg: "#1D2939" },
+};
+
 // ----------------------------------------------------------------------
 
 const COLORS = ["primary", "secondary", "info", "success", "warning", "error"];
@@ -9,6 +17,7 @@ const COLORS = ["primary", "secondary", "info", "success", "warning", "error"];
 
 export function button(theme) {
   const lightMode = theme.palette.mode === "light";
+  const fill = lightMode ? FILL.light : FILL.dark;
 
   const rootStyles = (ownerState) => {
     const inheritColor = ownerState.color === "inherit";
@@ -34,17 +43,9 @@ export function button(theme) {
       ...(inheritColor && {
         // CONTAINED
         ...(containedVariant && {
-          color: lightMode
-            ? theme.palette.common.white
-            : theme.palette.grey[800],
-          backgroundColor: lightMode
-            ? theme.palette.grey[800]
-            : theme.palette.common.white,
-          "&:hover": {
-            backgroundColor: lightMode
-              ? theme.palette.grey[700]
-              : theme.palette.grey[400],
-          },
+          color: fill.fg,
+          backgroundColor: fill.bg,
+          "&:hover": { backgroundColor: fill.hover },
         }),
         // OUTLINED: the DS secondary button, same as every other outlined
         // button — hairline border.default, never the text colour.
@@ -131,9 +132,14 @@ export function button(theme) {
         // CONTAINED
         ...(containedVariant && {
           boxShadow: "none",
+          ...(color === "primary" && {
+            color: fill.fg,
+            backgroundColor: fill.bg,
+          }),
           "&:hover": {
             boxShadow: "none",
-            backgroundColor: theme.palette[color].dark,
+            backgroundColor:
+              color === "primary" ? fill.hover : theme.palette[color].dark,
           },
         }),
         // OUTLINED: neutral secondary button
