@@ -237,7 +237,16 @@ export default function MoveAgentDialog({
                   selected={option.id === platform.id}
                   isCurrent={option.id === fromPlatformId}
                   onSelect={() => {
+                    if (option.id === platformId) return;
                     setPlatformId(option.id);
+                    setTargetId("");
+                    setApiKey("");
+                    setApiSecret("");
+                    setLivekitUrl(
+                      option.id === fromPlatformId
+                        ? agent.livekitUrl || version?.config?.livekit_url || ""
+                        : "",
+                    );
                     setSubmitError(null);
                   }}
                 />

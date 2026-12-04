@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { format } from "date-fns";
 import { Link as RouterLink, useLocation, useNavigate } from "react-router-dom";
 import { useSnackbar } from "notistack";
@@ -198,6 +198,16 @@ export default function AgentConnectionsTab() {
   const [editingEndpoint, setEditingEndpoint] = useState(false);
   const [endpointDraft, setEndpointDraft] = useState("");
   const [endpointError, setEndpointError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setReplacingKey(false);
+    setMoving(false);
+    setAddingVersion(false);
+    setTracingPanelMode(null);
+    setConfirmDelete(false);
+    setEditingEndpoint(false);
+    setEndpointError(null);
+  }, [agentId]);
 
   if (!agent) {
     return <ConnectionsSkeleton />;
@@ -1016,7 +1026,7 @@ export default function AgentConnectionsTab() {
                         to={paths.dashboard.simulate.environments.detail(
                           env.id,
                         )}
-                        underline="hover"
+                        underline="always"
                         sx={{ typography: "s2", fontWeight: 500 }}
                       >
                         {env.name}

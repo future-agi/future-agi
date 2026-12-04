@@ -247,4 +247,39 @@ describe("MoveAgentDialog", () => {
     ).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it("clears entered target ID and credentials when switching platforms so keys never leak across slots", () => {
+    renderDialog();
+
+    const targetInput = screen.getByTestId(
+      "move-target-id-input",
+    ) as HTMLInputElement;
+    const keyInput = screen.getByTestId(
+      "move-api-key-input",
+    ) as HTMLInputElement;
+
+    fireEvent.change(targetInput, { target: { value: "asst_vapi_new" } });
+    fireEvent.change(keyInput, { target: { value: "vapi-secret-must-clear" } });
+    expect(screen.getByTestId("move-agent-submit")).toBeEnabled();
+
+    fireEvent.click(screen.getByTestId("move-platform-retell"));
+    expect(targetInput.value).toBe("");
+    expect(keyInput.value).toBe("");
+    expect(screen.getByTestId("move-agent-submit")).toBeDisabled();
+
+    // Switching to LiveKit and back to current platform clears LiveKit secret/URL too.
+    fireEvent.click(screen.getByTestId("move-platform-livekit"));
+    const lkUrlInput = screen.getByTestId(
+      "move-livekit-url-input",
+    ) as HTMLInputElement;
+    const lkSecretInput = screen.getByTestId(
+      "move-api-secret-input",
+    ) as HTMLInputElement;
+    fireEvent.change(lkUrlInput, { target: { value: "wss://other.lk" } });
+    fireEvent.change(lkSecretInput, { target: { value: "lk-secret-clear" } });
+
+    fireEvent.click(screen.getByTestId("move-platform-vapi"));
+    expect(keyInput.value).toBe("");
+    expect(targetInput.value).toBe("");
+  });
 });
