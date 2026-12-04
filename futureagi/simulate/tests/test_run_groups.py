@@ -1679,37 +1679,52 @@ def test_expired_lease_takeover_dispatches_and_fences_stale_owner_refusal(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_expired_lease_takeover_records_refusal_and_fences_stale_owner_success(
+def test_expired_lease_takeover_preserves_child_on_takeover_refusal_after_prior_dispatch(
     user, organization, workspace
 ):
-    refused_env = _make_environment(
-        organization, workspace, key="fence-success-refused", name="Refused Env"
+    from simulate.services import run_groups as run_groups_module
+    from simulate.services.harness_submit import sweep_orphaned_queued_runs
+
+    target_env = _make_environment(
+        organization, workspace, key="takeover-preserve-target", name="Target Env"
     )
     sibling_env = _make_environment(
-        organization, workspace, key="fence-success-sibling", name="Sibling Env"
+        organization, workspace, key="takeover-preserve-sibling", name="Sibling Env"
     )
 
-    worker_a_in_dispatch = threading.Event()
+    worker_a_dispatched = threading.Event()
     worker_b_done = threading.Event()
     results: dict[str, object] = {}
-    refused_dispatches = 0
-    refused_dispatches_guard = threading.Lock()
+    target_dispatches = 0
+    target_dispatches_guard = threading.Lock()
+    original_finalize = run_groups_module._finalize_member_queued
 
     def dispatch_side_effect(job_id, *args, **kwargs):
-        nonlocal refused_dispatches
+        nonlocal target_dispatches
         child = HostedHarnessJob.no_workspace_objects.get(id=job_id)
-        if child.environment_id != refused_env.id:
+        if child.environment_id != target_env.id:
             return
-        with refused_dispatches_guard:
-            refused_dispatches += 1
-            attempt = refused_dispatches
+        with target_dispatches_guard:
+            target_dispatches += 1
+            attempt = target_dispatches
         if attempt == 1:
-            worker_a_in_dispatch.set()
-            assert worker_b_done.wait(timeout=10)
-            # Stale Worker A wakes without error after Worker B already deleted the
-            # refused child and finalized FAILED.
+            # Worker A's workflow IS accepted by Temporal (before attempt registration).
             return
-        raise ConnectionRefusedError("temporal refusing on takeover")
+        # Worker B's takeover dispatch attempt hits a local/network ConnectionRefusedError;
+        # this does NOT prove Worker A never started the workflow.
+        raise ConnectionRefusedError("worker b failed to connect to temporal")
+
+    def delayed_worker_a_finalize(*, group, position, claim_token, child):
+        if position == 1 and child.environment_id == target_env.id:
+            if not worker_a_dispatched.is_set():
+                worker_a_dispatched.set()
+                assert worker_b_done.wait(timeout=10)
+        return original_finalize(
+            group=group,
+            position=position,
+            claim_token=claim_token,
+            child=child,
+        )
 
     def run_worker_a():
         try:
@@ -1717,8 +1732,8 @@ def test_expired_lease_takeover_records_refusal_and_fences_stale_owner_success(
                 organization=organization,
                 workspace=workspace,
                 user=user,
-                idempotency_key="idem-lease-expiry-fence-success",
-                environment_ids=[refused_env.id, sibling_env.id],
+                idempotency_key="idem-takeover-preserve-child",
+                environment_ids=[target_env.id, sibling_env.id],
                 trials=1,
             )
         except Exception as exc:
@@ -1726,32 +1741,45 @@ def test_expired_lease_takeover_records_refusal_and_fences_stale_owner_success(
         finally:
             connection.close()
 
-    with patch(
-        "simulate.services.run_groups.start_hosted_harness_gateway_workflow",
-        side_effect=dispatch_side_effect,
+    with (
+        patch(
+            "simulate.services.run_groups.start_hosted_harness_gateway_workflow",
+            side_effect=dispatch_side_effect,
+        ),
+        patch(
+            "simulate.services.run_groups._finalize_member_queued",
+            side_effect=delayed_worker_a_finalize,
+        ),
     ):
         thread_a = threading.Thread(target=run_worker_a)
         thread_a.start()
-        assert worker_a_in_dispatch.wait(timeout=10)
+        assert worker_a_dispatched.wait(timeout=10)
 
         group = SimulationRunGroup.no_workspace_objects.get(
-            idempotency_key="idem-lease-expiry-fence-success"
+            idempotency_key="idem-takeover-preserve-child"
         )
         member = SimulationRunGroupMember.no_workspace_objects.get(
             group=group, position=1
         )
+        assert member.launch_status == SimulationRunGroupMember.LaunchState.DISPATCHING
+        assert member.job_id is not None
+        original_child_id = member.job_id
+        original_child = HostedHarnessJob.no_workspace_objects.get(id=original_child_id)
+
+        # Deterministically expire Worker A's lease after Temporal accepted its dispatch
+        # and before any attempt is registered.
         SimulationRunGroupMember.no_workspace_objects.filter(id=member.id).update(
             claim_expires_at=timezone.now() - timedelta(seconds=1)
         )
 
-        # Worker B actively dispatches on takeover (never blindly marking QUEUED), hits
-        # confirmed refusal, deletes the unstarted child, and finalizes FAILED.
+        # Worker B takes over, retries dispatch, gets ConnectionRefusedError, and MUST
+        # preserve the existing child and its run IDs instead of deleting it.
         result_b = create_run_group(
             organization=organization,
             workspace=workspace,
             user=user,
-            idempotency_key="idem-lease-expiry-fence-success",
-            environment_ids=[refused_env.id, sibling_env.id],
+            idempotency_key="idem-takeover-preserve-child",
+            environment_ids=[target_env.id, sibling_env.id],
             trials=1,
         )
         worker_b_done.set()
@@ -1760,18 +1788,66 @@ def test_expired_lease_takeover_records_refusal_and_fences_stale_owner_success(
 
     assert "a_error" not in results, results.get("a_error")
     assert results["a"] == result_b
-    assert result_b["runs"][0]["status"] == RunGroupMemberStatus.FAILED
-    assert result_b["runs"][0]["run_test_id"] is None
-    assert result_b["runs"][0]["test_execution_id"] is None
-    assert result_b["runs"][0]["error"]["code"] == RunSubmitOutcomeCode.RUN_NOT_CREATED
+    assert result_b["runs"][0]["status"] == RunGroupMemberStatus.QUEUED
+    assert result_b["runs"][0]["run_test_id"] == original_child.run_test_id
+    assert result_b["runs"][0]["test_execution_id"] == original_child.test_execution_id
+    assert result_b["runs"][0]["error"] is None
     assert result_b["runs"][1]["status"] == RunGroupMemberStatus.QUEUED
-    assert (
-        HostedHarnessJob.no_workspace_objects.filter(environment=refused_env).count()
-        == 0
-    )
+    assert target_dispatches == 2
+
+    # Child job, TestExecution, and RunGroupMember link all survive intact.
+    preserved_child = HostedHarnessJob.no_workspace_objects.get(id=original_child_id)
+    assert preserved_child.state == HostedHarnessJob.State.QUEUED
+    assert preserved_child.run_group_id == group.id
+    assert preserved_child.run_group_position == 1
+    assert SimulationTestExecution.no_workspace_objects.filter(
+        id=original_child.test_execution_id
+    ).exists()
     member.refresh_from_db()
-    assert member.launch_status == SimulationRunGroupMember.LaunchState.FAILED
-    assert member.job_id is None
+    assert member.launch_status == SimulationRunGroupMember.LaunchState.QUEUED
+    assert member.job_id == original_child_id
+
+    detail = get_run_group_detail(
+        group_id=group.id,
+        organization=organization,
+        workspace=workspace,
+    )
+    assert detail is not None
+    assert detail["members"][0]["status"] == LiveRunStatus.QUEUED
+    assert detail["members"][0]["run_test_id"] == original_child.run_test_id
+    assert detail["members"][0]["test_execution_id"] == original_child.test_execution_id
+    assert detail["members"][0]["error"] is None
+
+    # Replay returns the exact same group without re-dispatching.
+    with patch(
+        "simulate.services.run_groups.start_hosted_harness_gateway_workflow"
+    ) as replay_dispatch:
+        replay = create_run_group(
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            idempotency_key="idem-takeover-preserve-child",
+            environment_ids=[target_env.id, sibling_env.id],
+            trials=1,
+        )
+    assert replay == result_b
+    assert replay_dispatch.call_count == 0
+
+    # If the earlier dispatch never actually reached Temporal, LV-B7's orphan sweeper
+    # reconciles and re-dispatches the preserved queued child after the grace period.
+    with (
+        patch(
+            "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+            return_value=False,
+        ),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as sweeper_dispatch,
+    ):
+        swept = sweep_orphaned_queued_runs(now=timezone.now() + timedelta(minutes=3))
+    assert swept["dispatched"] >= 1
+    dispatched_job_ids = {call.args[0] for call in sweeper_dispatch.call_args_list}
+    assert str(original_child_id) in dispatched_job_ids
 
 
 def test_own_expired_lease_fails_closed_without_deleting_child_when_no_takeover_occurred(

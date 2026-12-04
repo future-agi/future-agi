@@ -423,6 +423,7 @@ def _bind_member_child(
                 created
                 and member.launch_status in _FINAL_LAUNCH_STATES
                 and member.job_id != child.id
+                and child.updated_at + _MEMBER_CLAIM_TTL > now
             ):
                 delete_unstarted_run(child)
             return False, _resolve_fence_lost(member)
@@ -572,7 +573,7 @@ def _cleanup_refused_and_finalize_failed(
             position=position,
             deleted=False,
         )
-        if not _is_claim_held(member, claim_token, now):
+        if not _is_claim_held(member, claim_token, now) or member.job_id != child.id:
             return _resolve_fence_lost(member)
 
         if delete_unstarted_run(child):
@@ -766,7 +767,12 @@ def _launch_and_persist_group_member(
                 environment.id,
                 child.id,
             )
-            if classify_dispatch_error(exc) == RunSubmitOutcomeCode.RUN_NOT_CREATED:
+            # Only delete when this request freshly created the child; recovered
+            # children may have a prior in-flight/accepted dispatch (sweeper reconciles).
+            if (
+                created
+                and classify_dispatch_error(exc) == RunSubmitOutcomeCode.RUN_NOT_CREATED
+            ):
                 return _cleanup_refused_and_finalize_failed(
                     group=group,
                     position=position,
