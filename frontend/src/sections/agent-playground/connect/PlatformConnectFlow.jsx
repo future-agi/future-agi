@@ -91,6 +91,14 @@ const refusalOf = (error) => {
 /**
  * Persist a hosted agent. Standalone connections open Agents; embedded
  * callers receive the saved ID. Retell also supports chat worlds.
+ *
+ * @param {Object} props
+ * @param {"vapi" | "retell" | "livekit" | "phone"} props.platform
+ * @param {"voice" | "text"} [props.modality]
+ * @param {(agentId: string) => void} [props.onConnected]
+ * @param {(busy: boolean) => void} [props.onBusyChange]
+ * @param {string | null} [props.prefillProjectId]
+ * @param {string | null} [props.prefillProjectName]
  */
 export default function PlatformConnectFlow({
   platform,
