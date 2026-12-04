@@ -1,6 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "src/utils/test-utils";
 
+vi.mock("src/hooks/useCapabilities", async (orig) => ({
+  ...(await orig()),
+  useCapabilities: () => ({ data: {} }),
+}));
+
 import SelectionBar from "../SelectionBar";
 
 vi.mock("src/hooks/useCapabilities", () => ({

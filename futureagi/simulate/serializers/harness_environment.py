@@ -373,7 +373,7 @@ class HarnessEnvironmentRunEvaluationsSerializer(serializers.Serializer):
     """Which of the environment's evals to grade a finished run's calls with again."""
 
     eval_config_ids = serializers.ListField(
-        child=serializers.UUIDField(), allow_empty=False, min_length=1
+        child=serializers.UUIDField(), allow_empty=True
     )
     # allow_null makes a form body without the key read as None (left
     # alone) rather than DRF's html default of False.
@@ -387,6 +387,16 @@ class HarnessEnvironmentRunEvaluationsSerializer(serializers.Serializer):
         if len(set(value)) != len(value):
             raise serializers.ValidationError("Each evaluation can be sent only once.")
         return value
+
+    def validate(self, attrs):
+        if (
+            not attrs.get("eval_config_ids")
+            and attrs.get("enable_tool_evaluation") is not True
+        ):
+            raise serializers.ValidationError(
+                {"eval_config_ids": ["This list may not be empty."]}
+            )
+        return attrs
 
 
 class HarnessEnvironmentRunEvaluationsQueuedSerializer(serializers.Serializer):

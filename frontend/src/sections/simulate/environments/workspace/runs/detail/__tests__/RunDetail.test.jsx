@@ -806,10 +806,10 @@ describe("RunDetail", () => {
     renderDetail();
 
     expect(screen.getByText(/^Check run c2-target for/)).toHaveTextContent(
-      "Check run c2-target for this fix",
+      "Check run c2-target for this Epoch",
     );
     expect(screen.getByText(/^agent v2/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "this fix" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "this Epoch" })).toHaveAttribute(
       "href",
       "/dashboard/simulate/environments/env-1/improvements/fix-1",
     );
@@ -1466,6 +1466,27 @@ describe("RunDetail", () => {
       split: "test",
     });
     stubTickable = true;
+  });
+
+  it("hides Run Epoch in Debug failures for hosted non-code agents and shows the diagnosis-only note", async () => {
+    eligibleDebugRun();
+    const user = userEvent.setup();
+    renderDetail({
+      env: { ...ENV, agentMode: "connect_only", source: { kind: "vapi" } },
+    });
+
+    // Header Run Epoch is hidden for hosted non-code agents before opening Debug failures.
+    expect(
+      screen.queryByRole("button", { name: "Run Epoch" }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Debug failures" }));
+    expect(await screen.findByTestId("diagnosis-only-note")).toHaveTextContent(
+      "Diagnosis only — this agent runs outside Future AGI. Apply changes where it is hosted.",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Run Epoch" }),
+    ).not.toBeInTheDocument();
   });
 
   it("names the run's locked version and split in the sub-line's hover card", async () => {

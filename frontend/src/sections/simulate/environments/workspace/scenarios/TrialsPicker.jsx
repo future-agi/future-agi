@@ -12,13 +12,13 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { useCapabilities } from "src/hooks/useCapabilities";
 import { CompositionLabels } from "../composition/CompositionPanel";
 import {
   MAX_TRIALS,
   MIN_TRIALS,
   TRIALS_COPY,
   trialsProblem,
+  useMaxRuns,
 } from "./trialsLimits";
 
 // Reliability dial — pick how many times each scenario should run. 1 is the
@@ -52,13 +52,8 @@ export default function TrialsPicker({
     setCustomOpen(false);
     setCustomValue(String(v));
   };
-  const { data: capabilities } = useCapabilities();
-  const maxRuns = capabilities?.run_limits?.max_executions_per_run;
-  const customProblem = trialsProblem(
-    customValue,
-    scenarioCount,
-    Number.isInteger(maxRuns) ? maxRuns : undefined,
-  );
+  const maxRuns = useMaxRuns();
+  const customProblem = trialsProblem(customValue, scenarioCount, maxRuns);
   const commitCustom = () => {
     if (customProblem) return;
     apply(Number(customValue));

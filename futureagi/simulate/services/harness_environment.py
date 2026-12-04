@@ -1376,6 +1376,42 @@ def sub_goal_catalogue(
     return {}
 
 
+def environment_has_tools(run_test_id, *, test_execution_id=None) -> bool:
+    """Whether the run's environment declares any tools in its contract."""
+    jobs = HostedHarnessJob.no_workspace_objects.filter(
+        run_test_id=run_test_id, environment_id__isnull=False
+    )
+    if test_execution_id is not None:
+        jobs = jobs.filter(test_execution_id=test_execution_id)
+    environment_ids = list(
+        jobs.order_by("-created_at").values_list("environment_id", flat=True)[:1]
+    )
+    if environment_ids:
+        environment = HostedHarnessJob.no_workspace_objects.filter(
+            id=environment_ids[0]
+        ).first()
+    else:
+        environment = (
+            HostedHarnessJob.no_workspace_objects.filter(
+                run_test_id=run_test_id, environment_id__isnull=True
+            )
+            .order_by("-created_at")
+            .first()
+        )
+    if environment is None:
+        return False
+    contract = contract_data(environment)
+    tools = contract.get("tools")
+    if isinstance(tools, list) and len(tools) > 0:
+        return True
+    workers = contract.get("workers")
+    if isinstance(workers, list):
+        for worker in workers:
+            if isinstance(worker, dict) and worker.get("tools"):
+                return True
+    return False
+
+
 def _status_of(reg, receipt: HostedHarnessReceipt | None) -> str:
     if not reg.call_execution_id:
         return "registered"

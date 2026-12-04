@@ -1071,7 +1071,8 @@ export const BUILD_STOPPED_COPY = {
 
 export const TAB_UNAVAILABLE_COPY = {
   runs: "Runs opens once this environment has a run. Showing the Overview.",
-  improvements: "Epochs opens once a fix has run here. Showing the Overview.",
+  improvements:
+    "Epochs opens once an Epoch has run here. Showing the Overview.",
   versions: "History is off for this environment. Showing the Overview.",
   actors: "This environment has no actors to show. Showing the Overview.",
 };
