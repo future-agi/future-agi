@@ -5,7 +5,7 @@ environment, the environment itself) was made, so every later run of it showed t
 KPI now reports the execution's own start.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -14,8 +14,8 @@ from simulate.models.test_execution import TestExecution as SimulationExecution
 
 pytestmark = [pytest.mark.integration, pytest.mark.api]
 
-MADE = datetime(2026, 12, 3, 16, 25, 16, tzinfo=timezone.utc)
-STARTED = datetime(2026, 12, 3, 16, 33, 19, tzinfo=timezone.utc)
+MADE = datetime(2026, 12, 3, 16, 25, 16, tzinfo=UTC)
+STARTED = datetime(2026, 12, 3, 16, 33, 19, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -29,7 +29,10 @@ def run(db, organization, workspace):
         languages=["en"],
     )
     run = RunTest.objects.create(
-        organization=organization, workspace=workspace, name="Run start", agent_definition=agent
+        organization=organization,
+        workspace=workspace,
+        name="Run start",
+        agent_definition=agent,
     )
     RunTest.objects.filter(id=run.id).update(created_at=MADE)
     return run
@@ -47,7 +50,9 @@ def _parsed(value):
 
 def test_a_run_reports_its_own_start_not_when_its_test_was_made(auth_client, run):
     execution = SimulationExecution.objects.create(
-        run_test=run, status=SimulationExecution.ExecutionStatus.COMPLETED, started_at=STARTED
+        run_test=run,
+        status=SimulationExecution.ExecutionStatus.COMPLETED,
+        started_at=STARTED,
     )
 
     assert _parsed(_kpis(auth_client, execution)["started_at"]) == STARTED
@@ -55,11 +60,15 @@ def test_a_run_reports_its_own_start_not_when_its_test_was_made(auth_client, run
 
 def test_two_runs_of_one_test_report_two_starts(auth_client, run):
     first = SimulationExecution.objects.create(
-        run_test=run, status=SimulationExecution.ExecutionStatus.COMPLETED, started_at=STARTED
+        run_test=run,
+        status=SimulationExecution.ExecutionStatus.COMPLETED,
+        started_at=STARTED,
     )
     later = STARTED + timedelta(days=7)
     second = SimulationExecution.objects.create(
-        run_test=run, status=SimulationExecution.ExecutionStatus.COMPLETED, started_at=later
+        run_test=run,
+        status=SimulationExecution.ExecutionStatus.COMPLETED,
+        started_at=later,
     )
 
     assert _parsed(_kpis(auth_client, first)["started_at"]) == STARTED

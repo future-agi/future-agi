@@ -33,7 +33,10 @@ def watched_in_run(documents: Mapping[str, Any] | None) -> frozenset[str]:
     """
     names: set[str] = set()
     for output in (documents or {}).get("stage_outputs") or []:
-        if not isinstance(output, Mapping) or output.get("kind") != "tool_certification":
+        if (
+            not isinstance(output, Mapping)
+            or output.get("kind") != "tool_certification"
+        ):
             continue
         data = output.get("data")
         for tool in (data.get("tools") if isinstance(data, Mapping) else None) or []:
