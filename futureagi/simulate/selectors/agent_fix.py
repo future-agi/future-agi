@@ -92,10 +92,13 @@ from simulate.pydantic_schemas.agent_fix import (
     Surface,
     VerdictTier,
     VerdictTierPart,
+    read_epoch_constraints,
+)
+from simulate.pydantic_schemas.agent_fix import (
+    model_key as model_key,
 )
 from simulate.selectors.evidence_import import evidence_origins
 from simulate.selectors.runs import user_executions
-from simulate.services.agent_epoch_constraints import read_epoch_constraints
 from simulate.services.agent_fix_agents import (
     AgentKind,
     agent_kind,

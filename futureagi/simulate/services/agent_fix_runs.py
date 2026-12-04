@@ -25,6 +25,7 @@ from simulate.pydantic_schemas.agent_fix import (
     EvalGrading,
     FixRequest,
     Surface,
+    model_key,
 )
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
@@ -39,7 +40,6 @@ from simulate.selectors.agent_fix import (
     is_retryable,
     launch_blocker,
     measured_automatically,
-    model_key,
     models_called,
     overridable_regressions,
     recent_lost_models,
