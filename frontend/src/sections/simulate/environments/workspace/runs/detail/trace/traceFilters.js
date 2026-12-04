@@ -1,4 +1,5 @@
 import { OUTCOME_LABELS } from "./traceTable.constants";
+import { SCENARIO_RESULT_META } from "../../runs.constants";
 
 // The Scenarios tab's filters, shared by the run's calls table and the run
 // compare table so both ask the server the same question.
@@ -57,6 +58,14 @@ const callActorChoiceLabel = (item) => {
 // Fields whose values the server names in `level_labels`, as the Scenarios tab does.
 const LABELLED_KEYS = new Set(["attack", "task", "subGoal"]);
 
+const SCENARIO_RESULT_CHOICES = [
+  "running",
+  "failed",
+  "flaky",
+  "passed",
+  "not_scored",
+];
+
 /**
  * The Filter panel's fields, in the Scenarios tab's order and with its labels,
  * with choices from the server's facets. An enum field shows only when its
@@ -66,8 +75,13 @@ const LABELLED_KEYS = new Set(["attack", "task", "subGoal"]);
  *   attack?: Array<{value: string}>, task?: Array<{value: string}>,
  *   actor?: Array<{value: string, label: string, count?: number}> }} facets
  * @param {Object<string, string>} levelLabels  the server's `level_labels`
+ * @param {{ scenarioResult?: boolean }} options  scenarioResult: the table has scenario result chips
  */
-export function buildTraceFilterFields(facets = {}, levelLabels = {}) {
+export function buildTraceFilterFields(
+  facets = {},
+  levelLabels = {},
+  { scenarioResult = false } = {},
+) {
   const enumFields = (entries) =>
     entries
       .filter(([, facet]) => facet?.length)
@@ -100,6 +114,25 @@ export function buildTraceFilterFields(facets = {}, levelLabels = {}) {
               facets.actor.map((item) => [
                 item.value,
                 callActorChoiceLabel(item),
+              ]),
+            ),
+          },
+        ]
+      : []),
+    // The result chips' own field, so a chip and the panel show one filter.
+    // The server has no "is not" for it.
+    ...(scenarioResult
+      ? [
+          {
+            value: "scenario_result",
+            label: "Scenario result",
+            type: "enum",
+            operators: ["is"],
+            choices: SCENARIO_RESULT_CHOICES,
+            choiceLabels: Object.fromEntries(
+              SCENARIO_RESULT_CHOICES.map((id) => [
+                id,
+                SCENARIO_RESULT_META[id].label,
               ]),
             ),
           },

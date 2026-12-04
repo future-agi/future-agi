@@ -28,6 +28,7 @@ export default function CompareTableBar({
   chips,
   showDiff,
   onShowDiff,
+  disabled = false,
 }) {
   const [anchor, setAnchor] = useState(null);
   return (
@@ -95,7 +96,9 @@ export default function CompareTableBar({
                 </MenuItem>
               ))}
             </Menu>
-            <span>{COMPARE_COPY.vsRun(baselineRun.ordinal)}</span>
+            {numbersForId !== baselineRun.id && (
+              <span>{COMPARE_COPY.vsRun(baselineRun.ordinal)}</span>
+            )}
           </Stack>
         ) : (
           COMPARE_COPY.tableTitle
@@ -109,6 +112,7 @@ export default function CompareTableBar({
               <Switch
                 size="small"
                 checked={showDiff}
+                disabled={disabled}
                 onChange={(e) => onShowDiff(e.target.checked)}
               />
             }
@@ -134,12 +138,17 @@ CompareTableBar.propTypes = {
   runs: PropTypes.arrayOf(
     PropTypes.shape({ id: PropTypes.string, ordinal: PropTypes.number }),
   ).isRequired,
-  baselineRun: PropTypes.shape({ ordinal: PropTypes.number }),
+  baselineRun: PropTypes.shape({
+    id: PropTypes.string,
+    ordinal: PropTypes.number,
+  }),
   changedCount: PropTypes.number,
   numbersForId: PropTypes.string,
   onNumbersFor: PropTypes.func.isRequired,
   // The result chips, as the page wires them.
   chips: PropTypes.node,
   showDiff: PropTypes.bool.isRequired,
+  // While the comparison loads.
+  disabled: PropTypes.bool,
   onShowDiff: PropTypes.func.isRequired,
 };

@@ -26,7 +26,7 @@ import VoiceLeftPanel from "./VoiceLeftPanel";
 import { LEFT_PANEL_TAB_SHAPE } from "./constants";
 import VoiceRightPanel from "./VoiceRightPanel";
 import { shareResourceFor } from "./shareResource";
-import ContentSkeleton from "src/components/content-skeleton";
+import VoiceDrawerSkeleton from "./VoiceDrawerSkeleton";
 
 const VOICE_IMAGINE_PROMPTS = [
   { label: "Summarize this call", icon: "solar:notes-linear" },
@@ -416,16 +416,7 @@ const VoiceDetailDrawerV2 = ({
         }}
       >
         {isLoading || isFetching === "initial" ? (
-          <Box
-            sx={{
-              flex: 1,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <ContentSkeleton variant="panel" />
-          </Box>
+          <VoiceDrawerSkeleton leftWidth={leftPanelWidth} />
         ) : isImagineActive ? (
           <ImagineTab
             traceId={data?.trace_id || data?.id}

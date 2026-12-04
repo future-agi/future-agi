@@ -775,6 +775,8 @@ export const COMPARE_COPY = {
   run: (ordinal) => `Run ${ordinal}`,
   removeRun: (ordinal) => `Remove run ${ordinal}`,
   removeFromComparison: "Remove from this comparison",
+  makeBaseline: "Make baseline",
+  makeRunBaseline: (ordinal) => `Make run ${ordinal} the baseline`,
   addRun: "Add run",
   noMoreRuns: "No other finished runs",
   loading: "Comparing runs…",
@@ -806,7 +808,8 @@ export const COMPARE_COPY = {
   baselineTag: "Baseline",
   mustPassRegressed: (n) => `${n} must-pass ${n === 1 ? "test" : "tests"}`,
   // Only "not failed on the baseline" is known: it may not have run there.
-  mustPassRegressedTail: " fail now and didn't fail on the baseline",
+  mustPassRegressedTail: (n) =>
+    ` ${n === 1 ? "fails" : "fail"} now and didn't fail on the baseline`,
   mustPassFailsIn: (ordinals) =>
     `fails in ${ordinals.map((o) => `Run ${o}`).join(", ")}`,
   show: "Show",

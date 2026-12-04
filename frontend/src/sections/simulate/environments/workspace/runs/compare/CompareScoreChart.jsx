@@ -47,9 +47,10 @@ export default function CompareScoreChart({
     label: `${run.ordinal} · ${COMPARE_COPY.runLabel(run.agentLabel, run.environmentLabel)}`,
     colorIndex: run.colorIndex,
   }));
-  const [open, setOpen] = useState(false);
+  // Open when there's something to chart, until the user toggles it.
+  const [picked, setOpen] = useState(null);
+  const open = picked ?? !!evalId;
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-  // Closed by default, as the design has it: the table is what people came for.
   return (
     // The top of the comparison card, above the table's bar.
     <Box
@@ -65,7 +66,7 @@ export default function CompareScoreChart({
         <ButtonBase
           disableRipple
           aria-expanded={open}
-          onClick={() => setOpen((v) => !v)}
+          onClick={() => setOpen(!open)}
           sx={{
             flex: 1,
             justifyContent: "space-between",

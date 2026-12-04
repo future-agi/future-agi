@@ -129,7 +129,7 @@ export default function RunDetail({
   // The open call, where it was opened from ("table", "analytics" or "link")
   // and, after a prev/next step, the table page it sits on so the table can
   // follow. Mirrored in `?rowId=`.
-  const { openCall, showCall, openById } = useOpenCallParam({
+  const { openCall, showCall, openById, openingId } = useOpenCallParam({
     executionId,
     tableQuery,
     tableShown: tab === "tasks",
@@ -318,7 +318,8 @@ export default function RunDetail({
   const exportResults = async () => {
     setExporting(true);
     try {
-      await exportRunResults(executionId);
+      // What the table shows: its search and filters.
+      await exportRunResults(executionId, tableQuery);
       enqueueSnackbar("Run export downloaded", { variant: "success" });
     } catch {
       enqueueSnackbar("Run export could not be generated", {
@@ -900,6 +901,7 @@ export default function RunDetail({
           });
         }}
         onOpenTrial={openById}
+        openingId={openingId}
         executionId={backed ? executionId : null}
         agentType={stats.agentType}
         onClose={() => showCall(null)}

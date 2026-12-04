@@ -235,6 +235,17 @@ describe("RunCompare", () => {
     await waitFor(() => expect(lastParams().runs).toBe(`${RUN.a},${RUN.c}`));
   });
 
+  it("makes a run the baseline by moving it first", async () => {
+    renderCompare();
+    await loaded();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Make run 3 the baseline" }),
+    );
+    await waitFor(() =>
+      expect(lastParams().runs).toBe(`${RUN.c},${RUN.a},${RUN.b}`),
+    );
+  });
+
   it("offers no remove with two runs", async () => {
     const response = compareRunsResponse();
     response.runs = response.runs.slice(0, 2);
@@ -421,6 +432,13 @@ describe("RunCompare", () => {
       expect(lastParams().filters).toBe('{"scenario_result":["flaky"]}'),
     );
     expect(flaky).toHaveAttribute("aria-pressed", "true");
+    // The chip and the panel's Scenario result field are one filter.
+    expect(filterPanel.mock.lastCall[0].currentFilters).toEqual({
+      scenario_result: ["flaky"],
+    });
+    expect(
+      filterPanel.mock.lastCall[0].filterFields.map((f) => f.value),
+    ).toContain("scenario_result");
     // All drops it again (the unfiltered page is cached).
     fireEvent.click(screen.getByRole("button", { name: "All" }));
     await waitFor(() =>
@@ -823,9 +841,6 @@ describe("RunCompare", () => {
   });
 
   const plotted = () => bars.mock.calls.at(-1)[0].rows;
-  // The chart opens closed, as the design has it.
-  const openChart = () =>
-    fireEvent.click(screen.getByRole("button", { name: /Score distribution/ }));
 
   it("charts the first evaluation that has scores", async () => {
     const response = compareRunsResponse();
@@ -835,7 +850,6 @@ describe("RunCompare", () => {
     });
     renderCompare({ response });
     await loaded();
-    openChart();
 
     // Refund correctness has no scores, so Tone is charted.
     expect(plotted()[5]).toMatchObject({ [RUN.a]: 1, [RUN.b]: 0, [RUN.c]: 0 });
@@ -857,7 +871,6 @@ describe("RunCompare", () => {
     });
     renderCompare({ response });
     await loaded();
-    openChart();
 
     expect(screen.queryByText("No evaluation scores in these runs")).toBeNull();
     expect(plotted()[9]).toMatchObject({ [RUN.a]: 2, [RUN.b]: 2, [RUN.c]: 2 });
@@ -869,7 +882,6 @@ describe("RunCompare", () => {
   it("charts the evaluation picked", async () => {
     renderCompare();
     await loaded();
-    openChart();
     expect(plotted()[0]).toMatchObject({ [RUN.a]: 1 });
 
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Evaluation" }));
@@ -879,17 +891,21 @@ describe("RunCompare", () => {
     expect(plotted()[8]).toMatchObject({ [RUN.a]: 0, [RUN.b]: 1, [RUN.c]: 0 });
   });
 
-  it("colours each compared run by its place, so no two share a colour", async () => {
+  it("colours runs by their rank by run number, so no two share a colour", async () => {
     const response = compareRunsResponse();
-    // Runs 1 and 9 wrap to the same colour by number.
+    // Runs 1 and 9 would wrap to the same colour by number alone.
     response.runs[1].execution.ordinal = 9;
     renderCompare({ response });
     await loaded();
-    openChart();
 
     const { series } = bars.mock.calls.at(-1)[0];
-    expect(series.map((one) => one.colorIndex)).toEqual([0, 1, 2]);
-    expect(series[1].label).toMatch(/^9 · /);
+    const ordinals = series.map((one) => Number(one.label.split(" · ")[0]));
+    const ranked = [...ordinals].sort((a, b) => a - b);
+    // A new baseline moves a run, not its colour.
+    expect(series.map((one) => one.colorIndex)).toEqual(
+      ordinals.map((n) => ranked.indexOf(n)),
+    );
+    expect(new Set(series.map((one) => one.colorIndex)).size).toBe(3);
   });
 
   it("moves to the last page when a refetch leaves fewer pages", async () => {

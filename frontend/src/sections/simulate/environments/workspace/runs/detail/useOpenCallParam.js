@@ -34,7 +34,8 @@ const detailOptions = {
  *   page is worth waiting for.
  * @returns {{ openCall: ?{ task: Object, source: string, page: ?number },
  *   showCall: (next: ?{ task: Object, source: string, page: ?number }) => void,
- *   openById: (id: string, stepKey?: ?number) => void }}
+ *   openById: (id: string, stepKey?: ?number) => void,
+ *   openingId: ?string }}  `openingId` is a call asked for by id while another is still shown.
  */
 export default function useOpenCallParam({
   executionId,
@@ -160,5 +161,5 @@ export default function useOpenCallParam({
     }
   }, [rowId]);
 
-  return { openCall, showCall, openById };
+  return { openCall, showCall, openById, openingId: openCall ? pending : null };
 }

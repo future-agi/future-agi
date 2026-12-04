@@ -73,8 +73,31 @@ describe("TraceCheckLines", () => {
     );
 
     expect(screen.getAllByText(/^goal_/)).toHaveLength(3);
-    await userEvent.click(screen.getByRole("button", { name: "+ 2 more" }));
+    await userEvent.click(screen.getByRole("button", { name: "Show all" }));
     expect(screen.getAllByText(/^goal_/)).toHaveLength(5);
+    expect(screen.getByRole("button", { name: "Hide" })).toBeInTheDocument();
+  });
+
+  it("says a finished call had no sub-goals, and stays quiet while it runs", () => {
+    const { rerender } = render(<TraceCheckLines />);
+    expect(screen.queryByText("No sub-goals")).not.toBeInTheDocument();
+    rerender(<TraceCheckLines finished />);
+    expect(screen.getByText("No sub-goals")).toBeInTheDocument();
+  });
+
+  it("tags a critical sub-goal and puts it first among its state", () => {
+    render(
+      <TraceCheckLines
+        subGoals={[
+          { name: "greet", passed: false },
+          { name: "refund", passed: false, critical: true },
+        ]}
+      />,
+    );
+
+    const lines = screen.getAllByText(/^(greet|refund)$/);
+    expect(lines.map((line) => line.textContent)).toEqual(["refund", "greet"]);
+    expect(screen.getAllByText("critical")).toHaveLength(1);
   });
 
   it("counts the required evals that couldn't score", () => {

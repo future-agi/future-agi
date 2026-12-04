@@ -68,11 +68,24 @@ const ADD_RUN_PAGE_SIZE = 50;
 // The page box's padding, top and bottom.
 const PAGE_PADDING_PX = 32;
 
+// Colour ranks by run number, lowest first; a run with no number goes last.
+const colorRanks = (runs) =>
+  new Map(
+    [...runs]
+      .sort(
+        (a, b) =>
+          (a.ordinal ?? Infinity) - (b.ordinal ?? Infinity) ||
+          String(a.id).localeCompare(String(b.id)),
+      )
+      .map((run, rank) => [run.id, rank]),
+  );
+
 /**
  * Runs compared scenario by scenario, at
  * `environments/:envId/compare?runs=a,b,c` (the first is the baseline). The
  * toolbar, columns and cells are the run detail calls table's.
  */
+
 export function RunCompare({ env, envState }) {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -146,11 +159,17 @@ export function RunCompare({ env, envState }) {
   // list poll leaves a loaded comparison's runs, and its table, alone.
   const refusedRuns = useMemo(() => {
     if (!failed) return [];
+    const ranks = colorRanks(
+      runIds.map((id) => ({
+        id,
+        ordinal: recentRuns.find((r) => r.executionId === id)?.ordinal,
+      })),
+    );
     return runIds.map((id, i) => {
       const known = recentRuns.find((r) => r.executionId === id);
       return {
         id,
-        colorIndex: i,
+        colorIndex: ranks.get(id),
         ordinal: known?.ordinal ?? null,
         isBaseline: i === 0,
         agentLabel: known?.agentVersion ?? null,
@@ -159,11 +178,13 @@ export function RunCompare({ env, envState }) {
       };
     });
   }, [failed, runIds, recentRuns]);
-  // Each run's colour is its place in the comparison.
-  const loadedRuns = useMemo(
-    () => data?.runs?.map((run, i) => ({ ...run, colorIndex: i })) ?? null,
-    [data],
-  );
+  // Each run's colour goes by its run number, not its place, so a new
+  // baseline doesn't repaint the runs.
+  const loadedRuns = useMemo(() => {
+    if (!data?.runs) return null;
+    const ranks = colorRanks(data.runs);
+    return data.runs.map((run) => ({ ...run, colorIndex: ranks.get(run.id) }));
+  }, [data]);
   const runs = loadedRuns ?? refusedRuns;
   // The runs whose results against the baseline don't mean better or worse.
   const notComparable = (loadedRuns ?? [])
@@ -228,6 +249,7 @@ export function RunCompare({ env, envState }) {
     task: taskFacet,
   } = data?.facets ?? {};
   const levelLabels = data?.levelLabels;
+  const hasScenarioChips = !!data?.scenarioStatusCounts;
   const filterFields = useMemo(
     () =>
       buildTraceFilterFields(
@@ -240,8 +262,10 @@ export function RunCompare({ env, envState }) {
           task: taskFacet,
         },
         levelLabels,
+        { scenarioResult: hasScenarioChips },
       ),
     [
+      hasScenarioChips,
       goalFacet,
       subGoalFacet,
       personaFacet,
@@ -383,6 +407,7 @@ export function RunCompare({ env, envState }) {
   const toolbar = (
     <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1.25}>
       <TraceGroupByPicker
+        disabled={isPending}
         value={groupBy}
         onChange={(value) => {
           setGroupBy(value);
@@ -390,7 +415,7 @@ export function RunCompare({ env, envState }) {
         }}
       />
       <CustomTooltip
-        show
+        show={!isPending}
         size="small"
         arrow
         title={filterCount ? `Filter · ${filterCount}` : "Filter"}
@@ -398,6 +423,7 @@ export function RunCompare({ env, envState }) {
         <Button
           size="small"
           variant="outlined"
+          disabled={isPending}
           onClick={(e) => setFilterAnchor(e.currentTarget)}
           startIcon={
             <Iconify
@@ -426,6 +452,7 @@ export function RunCompare({ env, envState }) {
         </Button>
       </CustomTooltip>
       <TraceColumnsPicker
+        disabled={isPending}
         value={visibleColumns}
         onChange={setVisibleColumns}
         hidden={hiddenColumns}
@@ -498,6 +525,7 @@ export function RunCompare({ env, envState }) {
           columns={shownColumns}
           evals={gridEvals}
           showDiff={showDiff}
+          matchResults={filters.scenario_result ?? null}
           onOpenRow={openRowFor}
         />
       </Box>
@@ -566,8 +594,15 @@ export function RunCompare({ env, envState }) {
           // From the URL: a loading comparison still shows the previous runs.
           canRemove={runIds.length > MIN_COMPARE_RUNS}
           full={runIds.length >= MAX_COMPARE_RUNS}
+          disabled={isPending}
           onRemove={(id) => setRuns(runIds.filter((r) => r !== id))}
           onAdd={(id) => setRuns([...runIds, id])}
+          // The server compares every run with the first.
+          onMakeBaseline={(id) => {
+            // Its numbers were on show: show the old baseline's against it.
+            if (id === numbersForId) setNumbersFor(baselineRun?.id ?? null);
+            setRuns([id, ...runIds.filter((r) => r !== id)]);
+          }}
         />
       </Stack>
 
@@ -615,6 +650,7 @@ export function RunCompare({ env, envState }) {
               }
               showDiff={showDiff}
               onShowDiff={setShowDiff}
+              disabled={isPending}
             />
             {body}
             {!isPending && !failed && totalPages > 1 && (
@@ -648,13 +684,7 @@ export function RunCompare({ env, envState }) {
         filterFields={filterFields}
         currentFilters={filters}
         onApply={(result) => {
-          // The scenario chips aren't a panel field: keep what they picked.
-          setFilters((current) => ({
-            ...panelResultToFilters(result),
-            ...(current.scenario_result && {
-              scenario_result: current.scenario_result,
-            }),
-          }));
+          setFilters(panelResultToFilters(result));
           setPage(1);
         }}
         showAiFilter={false}
