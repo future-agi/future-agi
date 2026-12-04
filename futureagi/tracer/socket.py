@@ -370,16 +370,21 @@ class GraphDataConsumer(DataConsumer):
         WHERE os.project_id = %s
         """
 
-        query = FilterEngine.get_sql_filter_conditions_for_system_metrics(
-            self.filters, query
+        query, system_params = (
+            FilterEngine.get_sql_filter_conditions_for_system_metrics(
+                self.filters, query
+            )
         )
-        query, having = FilterEngine.get_sql_filter_conditions_for_eval_metrics(
-            self.filters, query
+        query, eval_params, having, having_params = (
+            FilterEngine.get_sql_filter_conditions_for_eval_metrics(self.filters, query)
         )
         query += f"""
         GROUP BY timestamp, config_id, tcec.name{", id_trace" if self.graph == "trace" else ""}{", id_span" if self.graph == "span" else ""}{";" if not having else " " + having}"""
 
+        # Parameters follow placeholder order in the SQL text: the five
+        # project ids, then WHERE filter values, then HAVING values.
         params = [self.project_id for _ in range(5)]
+        params += system_params + eval_params + having_params
         rows = await self.fetch_raw_data(query, params)
 
         if self.eval_id:

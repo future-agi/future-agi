@@ -197,3 +197,82 @@ async def test_selected_evaluation_with_only_other_rows_keeps_empty_series():
     assert consumer.send_json.await_args.args[0]["data"] == {
         "config-1": {"name": "", "data": [{"name": "Quality", "value": []}]}
     }
+
+
+def _filter(column_id, filter_type, filter_op, filter_value):
+    return {
+        "column_id": column_id,
+        "filter_config": {
+            "filter_type": filter_type,
+            "filter_op": filter_op,
+            "filter_value": filter_value,
+        },
+    }
+
+
+def _charts_consumer(filters):
+    consumer = GraphDataConsumer()
+    consumer.project_id = "project-1"
+    consumer.interval = "hour"
+    consumer.graph = "charts"
+    consumer.eval_id = ""
+    consumer.property = ""
+    consumer.filters = filters
+    consumer.fetch_raw_data = AsyncMock(return_value=[])
+    consumer.send_json = AsyncMock()
+    return consumer
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("value", "choice"),
+    [("checkout", "yes"), ("alpha' OR '1'='1", "ye's")],
+    ids=["plain-values", "quoted-values"],
+)
+async def test_evaluation_query_passes_filter_values_as_parameters(value, choice):
+    consumer = _charts_consumer(
+        [
+            _filter("run_name", "text", "contains", value),
+            _filter("node_type", "text", "equals", value),
+            _filter(f"cfg_{choice}", "number", "greater_than", 50),
+            _filter("cfg", "array", "contains", value),
+        ]
+    )
+
+    await consumer.send_evaluation_data()
+
+    sql, params = consumer.fetch_raw_data.await_args_list[0].args
+    assert params == [
+        *(["project-1"] * 5),
+        f"%{value}%",
+        value,
+        f"%{value}%",
+        "metric_cfg",
+        choice,
+        50.0,
+    ]
+    assert value not in sql
+    assert f"'{choice}'" not in sql
+    assert sql.count("%s") == len(params)
+    assert "%" not in sql.replace("%s", "")
+    assert "t.run_name ILIKE %s AND os.observation_type = %s" in sql
+    assert "str_list_values::text ILIKE %s" in sql
+    assert sql.rindex("GROUP BY") < sql.index("having COALESCE(")
+    assert "%s, %s, 'score'" in sql
+    assert sql.rstrip().endswith("> %s;")
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_evaluation_query_without_filters_binds_only_project_ids():
+    consumer = _charts_consumer([])
+
+    await consumer.send_evaluation_data()
+
+    sql, params = consumer.fetch_raw_data.await_args_list[0].args
+    assert params == ["project-1"] * 5
+    assert sql.count("%s") == 5
+    assert "%" not in sql.replace("%s", "")
+    assert sql.rstrip().endswith(";")
+    assert "having" not in sql
