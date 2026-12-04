@@ -40,10 +40,10 @@ describe("workspace tab constants", () => {
     WORKSPACE_TABS.forEach((tab) => expect(tab.hint).toBeUndefined());
   });
 
-  it("groups the rail as Overview, Setup, Scenarios, Evaluations, Runs and History", () => {
+  it("groups the rail as Overview, World, Scenarios, Evaluations, Runs and History", () => {
     expect(WORKSPACE_TAB_GROUPS.map((g) => g.label)).toEqual([
       "Overview",
-      "Setup",
+      "World",
       "Scenarios",
       "Evaluations",
       "Runs",

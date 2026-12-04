@@ -157,21 +157,21 @@ describe("WorkspacePanels", () => {
     expect(screen.getByText(/^overview-body/)).toBeInTheDocument();
   });
 
-  it("groups the rail as Overview, Setup, Scenarios, Evaluations and Runs once a run exists, with Settings as a gear", () => {
+  it("groups the rail as Overview, World, Scenarios, Evaluations and Runs once a run exists, with Settings as a gear", () => {
     renderPanels({ envState: baseEnvState({ runs: [{ id: "r1" }] }) });
     expect(
       screen.getAllByRole("tab").map((tab) => tab.textContent.replace(/\d+/g, "")),
-    ).toEqual(["Overview", "Setup", "Scenarios", "Evaluations", "Runs"]);
+    ).toEqual(["Overview", "World", "Scenarios", "Evaluations", "Runs"]);
     expect(screen.getByRole("button", { name: "Settings" })).toBeInTheDocument();
   });
 
   it("lists a group's views in a second row, and only for the open group", () => {
     renderPanels({ tab: "contract" });
-    expect(screen.getByRole("tab", { name: "Setup" })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: "World" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    const views = within(screen.getByRole("tablist", { name: "Setup views" }));
+    const views = within(screen.getByRole("tablist", { name: "World views" }));
     expect(views.getAllByRole("tab").map((t) => t.textContent)).toEqual([
       "World & tools",
       "Contract",
@@ -237,7 +237,7 @@ describe("WorkspacePanels", () => {
   it("hides the Runs tab until the environment has a run", () => {
     renderPanels();
     expect(screen.queryByRole("tab", { name: /Runs/ })).toBeNull();
-    ["Overview", "Setup", "Scenarios", "Evaluations"].forEach((label) => {
+    ["Overview", "World", "Scenarios", "Evaluations"].forEach((label) => {
       expect(
         screen.getByRole("tab", { name: new RegExp(label) }),
       ).toBeInTheDocument();
@@ -397,9 +397,9 @@ describe("WorkspacePanels", () => {
     );
   });
 
-  it("puts World & tools before Contract in Setup", () => {
+  it("puts World & tools before Contract in World", () => {
     renderPanels({ tab: "world" });
-    const names = within(screen.getByRole("tablist", { name: "Setup views" }))
+    const names = within(screen.getByRole("tablist", { name: "World views" }))
       .getAllByRole("tab")
       .map((tab) => tab.textContent);
     expect(names.slice(0, 2)).toEqual(["World & tools", "Contract"]);
@@ -414,7 +414,7 @@ describe("WorkspacePanels", () => {
   it("shows no hover hint on the rail or the second row", async () => {
     const user = userEvent.setup();
     renderPanels({ tab: "world" });
-    await user.hover(screen.getByRole("tab", { name: "Setup" }));
+    await user.hover(screen.getByRole("tab", { name: "World" }));
     await user.hover(screen.getByRole("tab", { name: "World & tools" }));
     await act(() => new Promise((r) => setTimeout(r, 700)));
     expect(screen.queryByRole("tooltip")).toBeNull();
@@ -458,7 +458,7 @@ describe("WorkspacePanels", () => {
     const onTabChange = vi.fn();
     const { unmount } = renderPanels({ onTabChange });
 
-    await user.click(screen.getByRole("tab", { name: /Setup/ }));
+    await user.click(screen.getByRole("tab", { name: "World" }));
     expect(onTabChange).toHaveBeenCalledWith("world");
     unmount();
 

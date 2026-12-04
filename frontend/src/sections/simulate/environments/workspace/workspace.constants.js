@@ -49,7 +49,7 @@ export const WORKSPACE_TABS = [
   },
 ];
 
-// The rail, kept short as features land. Setup holds what defines the
+// The rail, kept short as features land. World holds what defines the
 // environment; Runs holds everything that ran against it. History stays a tab of
 // its own: it covers environment, agent and scenario versions, so it can't live
 // under the environment's version pin. Settings is a gear at the end of the
@@ -59,7 +59,7 @@ export const WORKSPACE_TAB_GROUPS = [
   { id: "overview", label: "Overview", children: ["overview"] },
   {
     id: "setup",
-    label: "Setup",
+    label: "World",
     children: ["world", "contract", "actors", "composition"],
   },
   {

@@ -37,7 +37,7 @@ import {
 // executions for a completed harness job — envState.runs is empty for those).
 //
 // The rail is the theme's own tabs, with no restyling. It lists the view groups
-// (Overview · Setup · Scenarios · Evaluations · Runs · History); a group with more than one
+// (Overview · World · Scenarios · Evaluations · Runs · History); a group with more than one
 // view lists them in a second row, and Settings is a gear at the end that opens
 // a drawer over whatever tab is open. The tabs
 // carry no hover hints: they fired on every pass of the cursor across the rail.

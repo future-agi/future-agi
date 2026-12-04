@@ -133,7 +133,7 @@ describe("build stage constants", () => {
   it("labels the building rail's groups in order, without Runs (a building env has none)", () => {
     expect(BUILDING_TABS.map((t) => t.label)).toEqual([
       "Overview",
-      "Setup",
+      "World",
       "Scenarios",
       "Evaluations",
     ]);

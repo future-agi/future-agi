@@ -265,7 +265,7 @@ describe("EnvironmentWorkspace route shell", () => {
       await screen.findByText("Refund Copilot", { selector: "p" }),
     ).toBeInTheDocument();
     expect(screen.getByText("Ready")).toBeInTheDocument();
-    ["Overview", "Setup", "Scenarios", "Evaluations"].forEach((label) =>
+    ["Overview", "World", "Scenarios", "Evaluations"].forEach((label) =>
       expect(
         screen.getByRole("tab", { name: new RegExp(label) }),
       ).toBeInTheDocument(),
