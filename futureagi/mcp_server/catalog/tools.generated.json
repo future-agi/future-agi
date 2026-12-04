@@ -3683,6 +3683,10 @@
         "properties": {
           "id": {
             "type": "string"
+          },
+          "include_has_traces": {
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -3703,7 +3707,9 @@
           "path": [
             "id"
           ],
-          "query": [],
+          "query": [
+            "include_has_traces"
+          ],
           "body": []
         }
       },
