@@ -118,9 +118,7 @@ def test_load_jsonl_error_log_renders_message(tmp_path, log_capture):
         DummyLoader().load_jsonl(str(path))
 
     events = [e for e in log_capture.entries if e["log_level"] == "error"]
-    assert [e["event"] for e in events] == [
-        f"Error loading JSONL: {exc_info.value}"
-    ]
+    assert [e["event"] for e in events] == [f"Error loading JSONL: {exc_info.value}"]
     assert "JSONL line 1" in events[0]["event"]
 
 

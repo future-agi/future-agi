@@ -60,7 +60,9 @@ def test_disjoint_answer_scores(metric, hypothesis, reference):
 
 def test_keyword_free_reference_gets_no_keyword_credit(metric):
     _, evaluate, threshold = metric
-    result = evaluate(None, "London Berlin Madrid Oslo", "Paris Rome Tokyo Dublin", None)
+    result = evaluate(
+        None, "London Berlin Madrid Oslo", "Paris Rome Tokyo Dublin", None
+    )
     # Add-one smoothing over orders 1-4: p = 1/5, 1/4, 1/3, 1/2 -> (1/120) ** 0.25.
     assert result["score"] == pytest.approx((1 / 120) ** 0.25)
     assert result["score"] < threshold
