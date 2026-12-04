@@ -1146,7 +1146,10 @@ def run_fake_guest_integration(
         SIMULATE_LIVE_VIEW_ENABLED=True,
         SIMULATE_LIVE_VIEW_ORG_IDS=frozenset(),
         CHANNEL_LAYERS={
-            "default": {"BACKEND": "tfc.channel_layers.ThreadSafeInMemoryChannelLayer"}
+            "default": {
+                "BACKEND": "tfc.channel_layers.ThreadSafeInMemoryChannelLayer",
+                "CONFIG": {"expiry": 600, "capacity": 10000},
+            }
         },
         FRONTEND_BASE_URL="https://app.futureagi.com",
     )
