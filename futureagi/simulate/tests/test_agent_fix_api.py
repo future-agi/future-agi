@@ -1936,6 +1936,7 @@ class TestUserApi:
             read.pop("eval_grading")
             read.pop("flaky_protected_text")
             read.pop("scenario_names")
+            read.pop("recheck_preview")
             for candidate in read["candidates"]:
                 candidate.pop("wording")
             assert listed["results"] == [read]
