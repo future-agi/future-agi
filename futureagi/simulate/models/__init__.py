@@ -26,6 +26,8 @@ from .harness_environment_credentials import (
     HarnessEnvironmentCredentials,
 )
 from .harness_image_world import HarnessImageWorldInspection
+from .harness_named_suites import HarnessNamedSuite, HarnessNamedSuiteMember
+from .harness_quality_review import HarnessScenarioQualityReview, QualityReviewStatus
 from .harness_release import (
     HarnessAgentBinding,
     HarnessDesignDocument,
@@ -34,6 +36,7 @@ from .harness_release import (
     HarnessSuiteRelease,
     HostedAgentSpec,
 )
+from .harness_scenario_batches import HarnessScenarioBatch, ScenarioSource
 from .harness_scenario_tags import HarnessScenarioTags
 from .harness_source_review import HarnessSourceReview, HarnessSourceScenarioGeneration
 from .harness_versioning import (
@@ -125,6 +128,12 @@ __all__ = [
     "HarnessLockedVersion",
     "HarnessLockedVersionMember",
     "HarnessNudge",
+    "HarnessNamedSuite",
+    "HarnessNamedSuiteMember",
+    "HarnessScenarioBatch",
+    "ScenarioSource",
+    "HarnessScenarioQualityReview",
+    "QualityReviewStatus",
     "HarnessScenarioTags",
     "HarnessSuiteMember",
     "HarnessSuiteValidation",
