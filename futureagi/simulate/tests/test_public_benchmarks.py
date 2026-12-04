@@ -58,6 +58,7 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     canonical_digest,
     canonical_json_bytes,
+    create_hosted_job,
     create_selected_harness_run,
     record_cleanup,
 )
@@ -955,6 +956,7 @@ class TestE2BJobFailureAndReconciliation:
             attempt_number=1,
             provider_ref="e2b-crashed-sbx",
             state=HostedHarnessAttempt.State.FAILED,
+            expires_at=timezone.now() + timedelta(minutes=10),
             terminal_stage="failed",
             terminal_failure={
                 "domain": "infrastructure",
@@ -1017,7 +1019,7 @@ class TestE2BJobFailureAndReconciliation:
 
 class TestImmutabilitySpoofingAndTestOnlyRL:
     def test_immutability_reserved_metadata_and_test_only_rl_gate(
-        self, auth_client, dispatch_spy, tmp_path
+        self, auth_client, user, dispatch_spy, tmp_path
     ):
         locked = _import_and_lock_via_e2b(
             auth_client,
@@ -1045,10 +1047,10 @@ class TestImmutabilitySpoofingAndTestOnlyRL:
 
         # Scenario archive/restore refused
         with pytest.raises(HostedHarnessError) as exc_arch:
-            archive_scenario(env_job, scenario.id)
+            archive_scenario(env_job, scenario.scenario_key, reason="test", user=user)
         assert exc_arch.value.code == "benchmark_release_immutable"
         with pytest.raises(HostedHarnessError) as exc_rest:
-            restore_scenario(env_job, scenario.id)
+            restore_scenario(env_job, scenario.scenario_key, user=user)
         assert exc_rest.value.code == "benchmark_release_immutable"
 
         # Test-only RL gate refuses airline
@@ -1128,7 +1130,8 @@ class TestBenchmarkVerdictIngestionAndOfficialScores:
             "call": {
                 "started_at": timezone.now().isoformat(),
                 "ended_at": (timezone.now() + timedelta(seconds=5)).isoformat(),
-                "duration_seconds": 5.0,
+                "duration_ms": 5000,
+                "turns": 3,
             },
             "failure": None,
             "digest": "sha256:" + "0" * 64,
@@ -1175,24 +1178,19 @@ class TestBenchmarkVerdictIngestionAndOfficialScores:
             idempotency_key=f"verdict-run-{uuid.uuid4()}",
         )
         attempt = HostedHarnessAttempt.no_workspace_objects.create(
-            job=run_job, attempt_number=1, state=HostedHarnessAttempt.State.RUNNING
+            job=run_job,
+            attempt_number=1,
+            state=HostedHarnessAttempt.State.RUNNING,
+            expires_at=timezone.now() + timedelta(minutes=10),
         )
-        scenario_row = HostedHarnessScenario.no_workspace_objects.get(
-            job=env_job, scenario_key="retail-1"
+        allocation = (
+            HostedHarnessExecution.no_workspace_objects.filter(job=run_job)
+            .select_related("source_scenario", "call_execution")
+            .first()
         )
-        te = TestExecution.no_workspace_objects.create(
-            organization=env_job.organization,
-            workspace=env_job.workspace,
-            run_test=env_job.run_test,
-        )
-        call = CallExecution.no_workspace_objects.create(
-            organization=env_job.organization,
-            workspace=env_job.workspace,
-            test_execution=te,
-            simulation_call_type=CallExecution.SimulationCallType.TEXT,
-            status=CallExecution.CallStatus.COMPLETED,
-            call_metadata={"harness_scenario_key": "retail-1"},
-        )
+        assert allocation is not None and allocation.call_execution is not None
+        scenario_row = allocation.source_scenario
+        call = allocation.call_execution
 
         valid_verdict = {
             "schema_version": BENCHMARK_VERDICT_SCHEMA,
@@ -1210,22 +1208,16 @@ class TestBenchmarkVerdictIngestionAndOfficialScores:
         body = self._make_receipt_body(
             job=run_job,
             attempt=attempt,
-            scenario_id=scenario_row.id,
-            scenario_key="retail-1",
+            scenario_id=scenario_row.scenario_id,
+            scenario_key=allocation.execution_key,
             status_value="pending_grading",
             benchmark_verdict=valid_verdict,
         )
         receipt_ser = HarnessResultReceiptSerializer(data=body)
         assert receipt_ser.is_valid(), receipt_ser.errors
 
-        _apply_receipt_to_call(
-            run_job,
-            attempt,
-            call,
-            body=body,
-            scenario_key="retail-1",
-            scenario_id=scenario_row.id,
-        )
+        _apply_receipt_to_call(allocation, body)
+        call.refresh_from_db()
         stored = call.call_metadata["benchmark_grader"]
         assert stored["passed"] is False
         assert stored["errored"] is False
@@ -1235,18 +1227,14 @@ class TestBenchmarkVerdictIngestionAndOfficialScores:
         receipt = HostedHarnessReceipt.no_workspace_objects.create(
             job=run_job,
             attempt=attempt,
-            execution=HostedHarnessExecution.no_workspace_objects.create(
-                job=run_job,
-                scenario=scenario_row,
-                execution_key="retail-1#1",
-                call_execution=call,
-            ),
-            scenario_key="retail-1",
+            execution=allocation,
+            scenario=scenario_row,
+            attempt_number=1,
             status="pending_grading",
             digest=canonical_digest(body),
             body=body,
         )
-        _sync_receipt_status_from_benchmark_verdict(receipt, receipt.execution)
+        _sync_receipt_status_from_benchmark_verdict(receipt, allocation)
         receipt.refresh_from_db()
         assert receipt.status == "failed"
 
@@ -1816,12 +1804,14 @@ class TestRound1ReviewRegressions:
 
         # Simulate p1 being superseded by a newer parity job p2 that already passed
         imp = HarnessBenchmarkImport.no_workspace_objects.get(id=import_id)
-        p2_job = HostedHarnessJob.no_workspace_objects.create(
-            organization=imp.organization,
+        p2_job, _ = create_hosted_job(
+            imp.organization,
+            {**p1_job.payload, "run_id": str(uuid.uuid4())},
+            idempotency_key=f"stale-p2-{uuid.uuid4()}",
             workspace=imp.workspace,
-            payload=p1_job.payload,
-            state=HostedHarnessJob.State.COMPLETED,
         )
+        p2_job.state = HostedHarnessJob.State.COMPLETED
+        p2_job.save(update_fields=["state"])
         imp.parity_job = p2_job
         imp.status = BenchmarkImportStatus.PARITY_PASSED
         imp.parity_matched = True
@@ -1894,12 +1884,16 @@ class TestTenancyAndRBAC:
 
         # Different org cannot see or act on import
         other_org = Organization.objects.create(name="Isolated Benchmark Org")
-        other_ws = Workspace.objects.create(name="Other WS", organization=other_org)
         other_user = User.objects.create_user(
             email="bench-other@example.com",
             password="pw",
             organization=other_org,
-            current_workspace=other_ws,
+        )
+        Workspace.objects.create(
+            name="Other WS",
+            organization=other_org,
+            is_default=True,
+            created_by=other_user,
         )
         other_client = APIClient()
         other_client.force_authenticate(user=other_user)
