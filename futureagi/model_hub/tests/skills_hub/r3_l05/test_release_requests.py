@@ -314,14 +314,12 @@ def test_aba_and_noop_recheck_packet_before_pointer_fast_path(
         actor=hub_actor,
         name="production",
         version_number=candidate[1].number,
-        note="Advance production",
     )
     set_label(
         skill=hub_skill,
         actor=hub_actor,
         name="production",
         version_number=candidate[0].number,
-        note="Revert production",
     )
     with pytest.raises(SkillsHubError) as caught:
         execute(reviewer, request, review)
@@ -365,14 +363,12 @@ def test_stale_packet_can_be_declined_but_never_approved(
         actor=hub_actor,
         name="production",
         version_number=candidate[1].number,
-        note="Advance production",
     )
     set_label(
         skill=hub_skill,
         actor=hub_actor,
         name="production",
         version_number=candidate[0].number,
-        note="Revert production",
     )
     with pytest.raises(SkillsHubError) as stale:
         approve(reviewer, request, review)
@@ -402,14 +398,12 @@ def test_fresh_packet_supersedes_the_authors_stale_request_only(
         actor=hub_actor,
         name="production",
         version_number=candidate[1].number,
-        note="Advance production",
     )
     set_label(
         skill=hub_skill,
         actor=hub_actor,
         name="production",
         version_number=candidate[0].number,
-        note="Revert production",
     )
     # Production returned to the reviewed version (ABA): the old packet is stale.
     fresh_review = preview(author, hub_skill, candidate[0])
@@ -437,7 +431,6 @@ def test_a_stale_request_for_another_candidate_is_not_superseded(
         actor=hub_actor,
         name="production",
         version_number=candidate[1].number,
-        note="Advance production",
     )
     # The first request is now stale, but this packet is for a different candidate.
     other = submit(author, reviewer, preview(author, hub_skill, candidate[0]))
@@ -488,7 +481,6 @@ def test_submit_replay_returns_original_after_label_movement(
         actor=hub_actor,
         name="production",
         version_number=candidate[1].number,
-        note="Advance production",
     )
     assert submit(author, reviewer, review, idempotency_key=key) == request
     assert HubSkillReleaseRequest.objects.count() == 1

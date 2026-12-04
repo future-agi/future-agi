@@ -381,7 +381,6 @@ def test_integrated_label_aba_noop_and_removal(
             version_number=target,
             expected_version=expected,
             expected_release_revision=revision,
-            note=f"Move to v{target}",
         )
     with pytest.raises(SkillsHubError) as error:
         set_label(

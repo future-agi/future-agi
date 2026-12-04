@@ -20,7 +20,6 @@ def test_label_cas_and_history(hub_skill, publish_skill, hub_actor, make_skill_f
         name="production",
         version_number=1,
         expected_version=None,
-        note="Initial rollout",
     )
     assert pointer.version.number == 1
     with pytest.raises(SkillsHubError) as exc:
@@ -97,13 +96,7 @@ def test_missing_label_cas(hub_skill, publish_skill, hub_actor):
             skill=hub_skill, actor=hub_actor, name="production", expected_version=None
         )
     assert exc.value.code == "label_not_found"
-    set_label(
-        skill=hub_skill,
-        actor=hub_actor,
-        name="production",
-        version_number=1,
-        note="Initial rollout",
-    )
+    set_label(skill=hub_skill, actor=hub_actor, name="production", version_number=1)
     assert hub_skill.labels.count() == 1
 
 
@@ -125,27 +118,13 @@ def test_label_limit_allows_updates_at_capacity(
     publish_skill(hub_skill, files=make_skill_files(body="Updated"))
     for index in range(20):
         set_label(
-            skill=hub_skill,
-            actor=hub_actor,
-            name=f"label-{index}",
-            version_number=1,
-            note=f"Initial {index}",
+            skill=hub_skill, actor=hub_actor, name=f"label-{index}", version_number=1
         )
     with pytest.raises(SkillsHubError) as exc:
-        set_label(
-            skill=hub_skill,
-            actor=hub_actor,
-            name="overflow",
-            version_number=1,
-            note="Overflow",
-        )
+        set_label(skill=hub_skill, actor=hub_actor, name="overflow", version_number=1)
     assert exc.value.code == "invalid_label"
     updated = set_label(
-        skill=hub_skill,
-        actor=hub_actor,
-        name="label-0",
-        version_number=2,
-        note="Advance label-0",
+        skill=hub_skill, actor=hub_actor, name="label-0", version_number=2
     )
     assert updated.version.number == 2 and hub_skill.labels.count() == 20
 
@@ -162,11 +141,7 @@ def test_history_failure_rolls_back_pointer(
     ):
         with pytest.raises(RuntimeError, match="event unavailable"):
             set_label(
-                skill=hub_skill,
-                actor=hub_actor,
-                name="production",
-                version_number=2,
-                note="Move to v2",
+                skill=hub_skill, actor=hub_actor, name="production", version_number=2
             )
         with pytest.raises(RuntimeError, match="event unavailable"):
             remove_label(skill=hub_skill, actor=hub_actor, name="production")

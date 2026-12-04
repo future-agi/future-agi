@@ -132,7 +132,6 @@ def test_reviewer_renewal_after_race_requires_new_decision(
             actor=hub_actor,
             name="staging",
             version_number=candidate[0].number,
-            note="Advance staging",
         )
     with pytest.raises(SkillsHubError):
         fixtures.execute(reviewer, request, review)
@@ -252,25 +251,13 @@ def test_renewal_actor_currentness_and_cas(actors, hub_skill, candidate, hub_act
         release_renewal_preview(principal=reviewer, request_id=request_id)
     assert current.value.code == "review_current"
     hub_skill.refresh_from_db()
-    set_label(
-        skill=hub_skill,
-        actor=hub_actor,
-        name="staging",
-        version_number=1,
-        note="Advance staging",
-    )
+    set_label(skill=hub_skill, actor=hub_actor, name="staging", version_number=1)
     with pytest.raises(SkillsHubError) as own:
         release_renewal_preview(principal=author, request_id=request_id)
     assert own.value.code == "permission_denied"
     preview = release_renewal_preview(principal=reviewer, request_id=request_id)
     hub_skill.refresh_from_db()
-    set_label(
-        skill=hub_skill,
-        actor=hub_actor,
-        name="canary",
-        version_number=1,
-        note="Advance canary",
-    )
+    set_label(skill=hub_skill, actor=hub_actor, name="canary", version_number=1)
     with pytest.raises(SkillsHubError) as moved:
         renew_release_request(
             principal=reviewer,

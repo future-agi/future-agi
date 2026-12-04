@@ -110947,6 +110947,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           default: "",
           maxLength: 500,
         },
+        require_note_without_evidence: {
+          title: "Require note without evidence",
+          type: "boolean",
+          default: false,
+        },
       },
     },
     SkillsHubTagsRequest: {

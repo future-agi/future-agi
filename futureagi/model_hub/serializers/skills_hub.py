@@ -137,6 +137,7 @@ class RemoveLabelRequest(ArchiveRequest):
 class SetLabelRequest(RemoveLabelRequest, ReleaseRequest):
     version = s.IntegerField(min_value=1)
     note = s.CharField(max_length=500, allow_blank=True, default="")
+    require_note_without_evidence = s.BooleanField(default=False, required=False)
 
 
 class PageQuery(HubSerializer):

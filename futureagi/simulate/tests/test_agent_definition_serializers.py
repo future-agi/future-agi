@@ -604,6 +604,7 @@ class TestAgentVersionResponseSerializer:
             "configuration_snapshot",
             "is_active",
             "is_latest",
+            "library_skills",
             "agent_kind",
             "source",
             "origin",

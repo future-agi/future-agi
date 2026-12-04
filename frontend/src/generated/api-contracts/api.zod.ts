@@ -50709,6 +50709,9 @@ export const modelHubSkillsLabelsHistoryUpdateBodyExpectedDigestRegExp =
 export const modelHubSkillsLabelsHistoryUpdateBodyNoteDefault = ``;
 export const modelHubSkillsLabelsHistoryUpdateBodyNoteMax = 500;
 
+export const modelHubSkillsLabelsHistoryUpdateBodyRequireNoteWithoutEvidenceDefault =
+  false;
+
 export const ModelHubSkillsLabelsHistoryUpdateBody = zod.object({
   expected_release_revision: zod
     .number()
@@ -50726,6 +50729,11 @@ export const ModelHubSkillsLabelsHistoryUpdateBody = zod.object({
     .string()
     .max(modelHubSkillsLabelsHistoryUpdateBodyNoteMax)
     .default(modelHubSkillsLabelsHistoryUpdateBodyNoteDefault),
+  require_note_without_evidence: zod
+    .boolean()
+    .default(
+      modelHubSkillsLabelsHistoryUpdateBodyRequireNoteWithoutEvidenceDefault,
+    ),
 });
 
 export const ModelHubSkillsLabelsHistoryUpdateResponse = zod.object({
@@ -50777,6 +50785,9 @@ export const modelHubSkillsLabelsUpdateBodyExpectedDigestRegExp = new RegExp(
 export const modelHubSkillsLabelsUpdateBodyNoteDefault = ``;
 export const modelHubSkillsLabelsUpdateBodyNoteMax = 500;
 
+export const modelHubSkillsLabelsUpdateBodyRequireNoteWithoutEvidenceDefault =
+  false;
+
 export const ModelHubSkillsLabelsUpdateBody = zod.object({
   expected_release_revision: zod
     .number()
@@ -50794,6 +50805,9 @@ export const ModelHubSkillsLabelsUpdateBody = zod.object({
     .string()
     .max(modelHubSkillsLabelsUpdateBodyNoteMax)
     .default(modelHubSkillsLabelsUpdateBodyNoteDefault),
+  require_note_without_evidence: zod
+    .boolean()
+    .default(modelHubSkillsLabelsUpdateBodyRequireNoteWithoutEvidenceDefault),
 });
 
 export const ModelHubSkillsLabelsUpdateResponse = zod.object({

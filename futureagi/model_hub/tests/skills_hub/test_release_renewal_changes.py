@@ -116,7 +116,6 @@ def test_label_move_is_not_a_rule_change(actors, hub_skill, candidate, hub_actor
         actor=hub_actor,
         name="staging",
         version_number=candidate[0].number,
-        note="Advance staging",
     )
     preview = _preview(reviewer, request)
     assert preview["policy_changes"] == []

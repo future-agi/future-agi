@@ -100,7 +100,6 @@ def test_protected_label_noop_digest_and_aba(
             version_number=number,
             expected_version=current,
             expected_release_revision=revision,
-            note=f"Move to v{number}",
         )
     with pytest.raises(SkillsHubError) as error:
         labels.set_label(

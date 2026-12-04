@@ -176,6 +176,7 @@ function MoveLabelForm({ onClose, skill, label, version }) {
         expectedDigest: targetVersion.data.digest,
         evidenceRunId,
         note: note.trim(),
+        requireNoteWithoutEvidence: true,
       });
       enqueueSnackbar(
         `${name.charAt(0).toUpperCase()}${name.slice(1)} now points to v${target}.`,

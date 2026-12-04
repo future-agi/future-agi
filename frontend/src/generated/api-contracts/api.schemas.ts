@@ -22912,6 +22912,7 @@ export interface SkillsHubSetLabelRequestApi {
   version: number;
   /** @maxLength 500 */
   note?: string;
+  require_note_without_evidence?: boolean;
 }
 
 export interface SkillsLabelOutResponseApi {

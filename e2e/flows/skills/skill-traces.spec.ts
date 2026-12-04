@@ -330,6 +330,7 @@ for (const [flow, goal] of [[3,'Read production adoption and the reason an agent
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('combobox',{name:/^Version/}).click();
     await page.getByRole('option',{name:'v2',exact:true}).click();
+    await dialog.getByLabel(/Why it goes out untested/i).fill('Promoted for runtime verification');
     await dialog.getByRole('button',{name:'Move production from v1 to v2'}).click();
     await expect(dialog).toHaveCount(0);
     const failed = s.emit('python',[main],{requests:flow === 11 ? 32 : 1,failedRequest:flow === 11});

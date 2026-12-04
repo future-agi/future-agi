@@ -64,6 +64,7 @@ def set_label(
     expected_release_revision: object = MISSING,
     expected_digest: str | None = None,
     evidence_run_id=None,
+    require_note_without_evidence: bool = False,
 ) -> HubSkillLabel:
     """Move one pointer with optional compare-and-swap, recording the change."""
     _validate_name(name)
@@ -90,7 +91,7 @@ def set_label(
         note=note,
         expected_digest=expected_digest,
         evidence_run_id=evidence_run_id,
-        require_evidence_or_note=True,
+        require_evidence_or_note=require_note_without_evidence,
     )
 
 

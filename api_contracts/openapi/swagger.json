@@ -160510,129 +160510,6 @@
                 }
             }
         },
-        "SkillsHubSkillAttachedAgentSelector": {
-            "type": "object",
-            "properties": {
-                "label": {
-                    "title": "Label",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "version_id": {
-                    "title": "Version id",
-                    "type": "string",
-                    "format": "uuid"
-                }
-            }
-        },
-        "SkillsHubSkillAttachedAgent": {
-            "required": [
-                "agent_id",
-                "agent_name",
-                "agent_version_id",
-                "agent_version_number",
-                "source",
-                "observe_project",
-                "selector",
-                "selector_kind",
-                "label",
-                "resolved_version_id",
-                "resolved_version_number",
-                "display",
-                "attached_at"
-            ],
-            "type": "object",
-            "properties": {
-                "agent_id": {
-                    "title": "Agent id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "agent_name": {
-                    "title": "Agent name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "agent_version_id": {
-                    "title": "Agent version id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "agent_version_number": {
-                    "title": "Agent version number",
-                    "type": "integer"
-                },
-                "source": {
-                    "title": "Source",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "managed_by_environment": {
-                    "title": "Managed by environment",
-                    "type": "boolean",
-                    "default": false
-                },
-                "observe_project": {
-                    "required": [
-                        "id",
-                        "name"
-                    ],
-                    "type": "object",
-                    "properties": {
-                        "id": {
-                            "title": "Id",
-                            "type": "string",
-                            "format": "uuid"
-                        },
-                        "name": {
-                            "title": "Name",
-                            "type": "string",
-                            "minLength": 1
-                        }
-                    },
-                    "x-nullable": true
-                },
-                "selector": {
-                    "$ref": "#/definitions/SkillsHubSkillAttachedAgentSelector"
-                },
-                "selector_kind": {
-                    "title": "Selector kind",
-                    "type": "string",
-                    "enum": [
-                        "label",
-                        "version"
-                    ]
-                },
-                "label": {
-                    "title": "Label",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "resolved_version_id": {
-                    "title": "Resolved version id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "resolved_version_number": {
-                    "title": "Resolved version number",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "display": {
-                    "title": "Display",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "attached_at": {
-                    "title": "Attached at",
-                    "type": "string",
-                    "format": "date-time"
-                }
-            }
-        },
         "SkillsHubSkillDetail": {
             "required": [
                 "release_revision",
@@ -178456,6 +178333,11 @@
                     "type": "string",
                     "default": "",
                     "maxLength": 500
+                },
+                "require_note_without_evidence": {
+                    "title": "Require note without evidence",
+                    "type": "boolean",
+                    "default": false
                 }
             }
         },
@@ -184343,95 +184225,6 @@
             },
             "x-nullable": true
         },
-        "AgentVersionSkillSelectorResponse": {
-            "type": "object",
-            "properties": {
-                "label": {
-                    "title": "Label",
-                    "type": "string",
-                    "readOnly": true,
-                    "minLength": 1
-                },
-                "version_id": {
-                    "title": "Version id",
-                    "type": "string",
-                    "format": "uuid",
-                    "readOnly": true
-                }
-            }
-        },
-        "AgentVersionLibrarySkill": {
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid",
-                    "readOnly": true
-                },
-                "skill_id": {
-                    "title": "Skill id",
-                    "type": "string",
-                    "format": "uuid",
-                    "readOnly": true
-                },
-                "skill_name": {
-                    "title": "Skill name",
-                    "type": "string",
-                    "readOnly": true,
-                    "minLength": 1
-                },
-                "skill_description": {
-                    "title": "Skill description",
-                    "type": "string",
-                    "readOnly": true
-                },
-                "selector": {
-                    "$ref": "#/definitions/AgentVersionSkillSelectorResponse"
-                },
-                "selector_kind": {
-                    "title": "Selector kind",
-                    "type": "string",
-                    "enum": [
-                        "label",
-                        "version"
-                    ],
-                    "readOnly": true
-                },
-                "label": {
-                    "title": "Label",
-                    "type": "string",
-                    "readOnly": true,
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "resolved_version_id": {
-                    "title": "Resolved version id",
-                    "type": "string",
-                    "format": "uuid",
-                    "readOnly": true,
-                    "x-nullable": true
-                },
-                "resolved_version_number": {
-                    "title": "Resolved version number",
-                    "type": "integer",
-                    "readOnly": true,
-                    "x-nullable": true
-                },
-                "display": {
-                    "title": "Display",
-                    "type": "string",
-                    "readOnly": true,
-                    "minLength": 1
-                },
-                "attached_at": {
-                    "title": "Attached at",
-                    "type": "string",
-                    "format": "date-time",
-                    "readOnly": true
-                }
-            }
-        },
         "AgentVersionListResponse": {
             "type": "object",
             "properties": {
@@ -184607,39 +184400,6 @@
                 "target_speaks_first": {
                     "title": "Target speaks first",
                     "type": "boolean"
-                }
-            }
-        },
-        "AgentVersionSkillSelector": {
-            "type": "object",
-            "properties": {
-                "label": {
-                    "title": "Label",
-                    "type": "string",
-                    "maxLength": 40,
-                    "minLength": 1
-                },
-                "version_id": {
-                    "title": "Version id",
-                    "type": "string",
-                    "format": "uuid"
-                }
-            }
-        },
-        "AgentVersionSkillAttachItem": {
-            "required": [
-                "skill_id",
-                "selector"
-            ],
-            "type": "object",
-            "properties": {
-                "skill_id": {
-                    "title": "Skill id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "selector": {
-                    "$ref": "#/definitions/AgentVersionSkillSelector"
                 }
             }
         },
@@ -263404,6 +263164,251 @@
                         "oss",
                         "enterprise"
                     ]
+                }
+            }
+        },
+        "SkillsHubSkillAttachedAgentSelector": {
+            "type": "object",
+            "properties": {
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version_id": {
+                    "title": "Version id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "SkillsHubSkillAttachedAgent": {
+            "required": [
+                "agent_id",
+                "agent_name",
+                "agent_version_id",
+                "agent_version_number",
+                "source",
+                "observe_project",
+                "selector",
+                "selector_kind",
+                "label",
+                "resolved_version_id",
+                "resolved_version_number",
+                "display",
+                "attached_at"
+            ],
+            "type": "object",
+            "properties": {
+                "agent_id": {
+                    "title": "Agent id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "agent_name": {
+                    "title": "Agent name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_version_id": {
+                    "title": "Agent version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "agent_version_number": {
+                    "title": "Agent version number",
+                    "type": "integer"
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "managed_by_environment": {
+                    "title": "Managed by environment",
+                    "type": "boolean",
+                    "default": false
+                },
+                "observe_project": {
+                    "required": [
+                        "id",
+                        "name"
+                    ],
+                    "type": "object",
+                    "properties": {
+                        "id": {
+                            "title": "Id",
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "name": {
+                            "title": "Name",
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    },
+                    "x-nullable": true
+                },
+                "selector": {
+                    "$ref": "#/definitions/SkillsHubSkillAttachedAgentSelector"
+                },
+                "selector_kind": {
+                    "title": "Selector kind",
+                    "type": "string",
+                    "enum": [
+                        "label",
+                        "version"
+                    ]
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "resolved_version_id": {
+                    "title": "Resolved version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "resolved_version_number": {
+                    "title": "Resolved version number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "display": {
+                    "title": "Display",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "attached_at": {
+                    "title": "Attached at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "AgentVersionSkillSelectorResponse": {
+            "type": "object",
+            "properties": {
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "version_id": {
+                    "title": "Version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                }
+            }
+        },
+        "AgentVersionLibrarySkill": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "skill_id": {
+                    "title": "Skill id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "skill_name": {
+                    "title": "Skill name",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "skill_description": {
+                    "title": "Skill description",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "selector": {
+                    "$ref": "#/definitions/AgentVersionSkillSelectorResponse"
+                },
+                "selector_kind": {
+                    "title": "Selector kind",
+                    "type": "string",
+                    "enum": [
+                        "label",
+                        "version"
+                    ],
+                    "readOnly": true
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "resolved_version_id": {
+                    "title": "Resolved version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "resolved_version_number": {
+                    "title": "Resolved version number",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "display": {
+                    "title": "Display",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "attached_at": {
+                    "title": "Attached at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                }
+            }
+        },
+        "AgentVersionSkillSelector": {
+            "type": "object",
+            "properties": {
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "maxLength": 40,
+                    "minLength": 1
+                },
+                "version_id": {
+                    "title": "Version id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "AgentVersionSkillAttachItem": {
+            "required": [
+                "skill_id",
+                "selector"
+            ],
+            "type": "object",
+            "properties": {
+                "skill_id": {
+                    "title": "Skill id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "selector": {
+                    "$ref": "#/definitions/AgentVersionSkillSelector"
                 }
             }
         }

@@ -508,19 +508,35 @@ def test_label_move_without_test_run_requires_note_and_persists_it(
         source={"type": "api"},
     ).version
 
-    # Blank / whitespace note without test run -> HTTP 400 label_note_required.
+    # Blank / whitespace note without test run when require_note_without_evidence=True -> HTTP 400 label_note_required.
     rejected = auth_client.put(
         f"{SKILLS}{skill.id}/labels/production/",
-        {"version": sv1.number, "note": "   "},
+        {
+            "version": sv1.number,
+            "note": "   ",
+            "require_note_without_evidence": True,
+        },
         format="json",
     )
     assert rejected.status_code == status.HTTP_400_BAD_REQUEST, rejected.content
     assert rejected.json()["code"] == "label_note_required"
 
-    # Non-empty note succeeds and persists on HubSkillLabelEvent.
+    # Legacy callers that omit require_note_without_evidence remain backward-compatible.
+    compat = auth_client.put(
+        f"{SKILLS}{skill.id}/labels/staging/",
+        {"version": sv1.number},
+        format="json",
+    )
+    assert compat.status_code == status.HTTP_200_OK, compat.content
+
+    # Non-empty note succeeds under require_note_without_evidence=True and persists on HubSkillLabelEvent.
     accepted = auth_client.put(
         f"{SKILLS}{skill.id}/labels/production/",
-        {"version": sv1.number, "note": "  Emergency hotfix verified manually  "},
+        {
+            "version": sv1.number,
+            "note": "  Emergency hotfix verified manually  ",
+            "require_note_without_evidence": True,
+        },
         format="json",
     )
     assert accepted.status_code == status.HTTP_200_OK, accepted.content
@@ -529,7 +545,7 @@ def test_label_move_without_test_run_requires_note_and_persists_it(
     )
     assert event.note == "Emergency hotfix verified manually"
 
-    # When a HubSkillTestRun exists for v2's digest, moving without a note succeeds.
+    # When a HubSkillTestRun exists for v2's digest, moving without a note succeeds even with require_note_without_evidence=True.
     job = HubSkillJob.objects.create(
         organization=organization,
         workspace=workspace,
@@ -556,7 +572,11 @@ def test_label_move_without_test_run_requires_note_and_persists_it(
     )
     tested_move = auth_client.put(
         f"{SKILLS}{skill.id}/labels/production/",
-        {"version": sv2.number, "expected_version": sv1.number},
+        {
+            "version": sv2.number,
+            "expected_version": sv1.number,
+            "require_note_without_evidence": True,
+        },
         format="json",
     )
     assert tested_move.status_code == status.HTTP_200_OK, tested_move.content

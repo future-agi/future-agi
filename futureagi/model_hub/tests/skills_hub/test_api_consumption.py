@@ -181,7 +181,7 @@ def test_stale_etag_after_production_move_returns_new_version(
     result(
         client.put(
             BASE + str(hub_skill.pk) + "/labels/production/",
-            {"version": 2, "expected_version": 1, "note": "Reviewed for production"},
+            {"version": 2, "expected_version": 1},
             format="json",
         )
     )

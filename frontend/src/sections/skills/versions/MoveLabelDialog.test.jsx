@@ -118,6 +118,7 @@ describe("MoveLabelDialog", () => {
         expectedDigest: "sha256:target",
         evidenceRunId: null,
         note: "",
+        requireNoteWithoutEvidence: true,
       }),
     );
     expect(onClose).toHaveBeenCalledOnce();
@@ -540,6 +541,7 @@ describe("UXF-09: the release rule at the point of action", () => {
         expectedDigest: "sha256:target",
         evidenceRunId: null,
         note: "",
+        requireNoteWithoutEvidence: true,
       }),
     );
   });
