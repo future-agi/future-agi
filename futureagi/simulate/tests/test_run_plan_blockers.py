@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import copy
 import json
+import threading
 import uuid
 
 import pytest
 from django.core.cache import cache
-from django.db import connection
+from django.db import connection, connections
 from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
 
@@ -965,6 +966,342 @@ class TestSingleFieldBlockerPatch:
         )
         assert run.payload["agent"]["config"]["model"] == "gpt-4o"
         assert run.payload["agent"]["config"]["port"] == 8000
+
+    def test_blocker_ladder_missing_command_to_continuity_failure_to_activation_preserves_both_fixes(
+        self,
+        auth_client,
+        user,
+        workspace,
+        storage,
+        scheduled,
+        django_capture_on_commit_callbacks,
+    ):
+        environment = _with_rich_agent_settings(
+            _ten_certified(user, workspace, storage, "rpb-blocker-ladder")
+        )
+        initial_version_id = environment.agent_version_id
+        missing_command_report = {
+            "error": RunPlanBlockerCode.RUNTIME_NATIVE_COMMAND_MISSING.value,
+            "checks": [
+                {
+                    "id": "start",
+                    "status": "failed",
+                    "code": RunPlanBlockerCode.RUNTIME_NATIVE_COMMAND_MISSING.value,
+                }
+            ],
+        }
+        continuity_failure_report = {
+            "checks": [
+                {"id": "start", "label": "Starts", "status": "passed"},
+                {
+                    "id": "continuity",
+                    "label": "Continuity",
+                    "status": "failed",
+                    "detail": "Turn 2 lost turn 1 session",
+                },
+            ]
+        }
+        _set_preflight(environment, status="failed", report=missing_command_report)
+
+        initial_plan = _run_plan(auth_client, environment.id, trials=2).json()
+        assert initial_plan["conversations"] == 0
+        assert [b["code"] for b in initial_plan["blockers"]] == [
+            RunPlanBlockerCode.RUNTIME_NATIVE_COMMAND_MISSING
+        ]
+        assert (
+            initial_plan["blockers"][0]["field"] == RunPlanEditableField.START_COMMAND
+        )
+
+        # Step 1: Save start_command; creates candidate v2 and queues preflight.
+        with django_capture_on_commit_callbacks(execute=True):
+            cmd_patch = _patch_env(
+                auth_client,
+                environment.id,
+                {
+                    RunPlanEditableField.START_COMMAND.value: "uvicorn app:app --port 8000"
+                },
+            )
+        assert cmd_patch.status_code == 200, cmd_patch.content
+        command_candidate = _latest_created_version(
+            environment, exclude_id=initial_version_id
+        )
+        scheduled.assert_called_once()
+        assert scheduled.call_args.kwargs["args"] == [str(command_candidate.id)]
+
+        # While v2 is pending, the active v1 blocker stays visible.
+        cache.clear()
+        pending_after_cmd = _run_plan(auth_client, environment.id, trials=2).json()
+        assert pending_after_cmd["conversations"] == 0
+        assert [b["code"] for b in pending_after_cmd["blockers"]] == [
+            RunPlanBlockerCode.RUNTIME_NATIVE_COMMAND_MISSING
+        ]
+
+        # Step 2: v2 preflight passes start but fails continuity; v2 does NOT activate,
+        # yet run-plan surfaces the fresh continuity blocker instead of the stale command blocker.
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=command_candidate.id
+        ).update(
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.FAILED,
+            preflight_report=continuity_failure_report,
+        )
+        environment.refresh_from_db()
+        assert environment.agent_version_id == initial_version_id
+
+        cache.clear()
+        continuity_plan = _run_plan(auth_client, environment.id, trials=2).json()
+        assert continuity_plan["conversations"] == 0
+        assert continuity_plan["versions"]["agent"]["id"] == str(initial_version_id)
+        assert [b["code"] for b in continuity_plan["blockers"]] == [
+            RunPlanBlockerCode.CONTINUITY_SESSION_ID_MISSING
+        ]
+        assert (
+            continuity_plan["blockers"][0]["field"] == RunPlanEditableField.SESSION_ID
+        )
+        by_check = {line["check"]: line for line in continuity_plan["readiness_lines"]}
+        assert by_check["continuity"]["status"] == ReadinessLineStatus.BLOCKED
+
+        # Step 3: Save session_id; must build on failed v2 and preserve start_command + untouched settings.
+        with django_capture_on_commit_callbacks(execute=True):
+            session_patch = _patch_env(
+                auth_client,
+                environment.id,
+                {RunPlanEditableField.SESSION_ID.value: "x_session_id"},
+            )
+        assert session_patch.status_code == 200, session_patch.content
+        combined_candidate = _latest_created_version(
+            environment, exclude_id=command_candidate.id
+        )
+        assert scheduled.call_count == 2
+        assert scheduled.call_args.kwargs["args"] == [str(combined_candidate.id)]
+
+        combined_runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=combined_candidate.id
+        )
+        assert combined_runtime.parent.agent_version_id == command_candidate.id
+        combined_config = combined_runtime.agent_payload["config"]
+        assert (
+            combined_config[RunPlanEditableField.START_COMMAND]
+            == "uvicorn app:app --port 8000"
+        )
+        assert combined_config[RunPlanEditableField.SESSION_ID] == "x_session_id"
+        assert combined_config["model"] == "gpt-4o"
+        assert combined_config["port"] == 8000
+        assert combined_config["headers"] == {"X-Env": "staging"}
+        assert combined_config["target_speaks_first"] is True
+
+        # While v3 is pending, continuity blocker remains active and conversations stays 0.
+        cache.clear()
+        pending_after_session = _run_plan(auth_client, environment.id, trials=2).json()
+        assert pending_after_session["conversations"] == 0
+        assert [b["code"] for b in pending_after_session["blockers"]] == [
+            RunPlanBlockerCode.CONTINUITY_SESSION_ID_MISSING
+        ]
+
+        # Step 4: v3 passes preflight and pairing validation -> activates and clears blockers.
+        assert _preflight(combined_candidate).status == "passed"
+        settle_validations(environment)
+        environment.refresh_from_db()
+        assert environment.agent_version_id == combined_candidate.id
+
+        cache.clear()
+        ready_plan = _run_plan(auth_client, environment.id, trials=2).json()
+        assert ready_plan["blockers"] == []
+        assert ready_plan["conversations"] == 20
+        assert ready_plan["versions"]["agent"]["id"] == str(combined_candidate.id)
+
+        run, _ = create_selected_harness_run(
+            environment,
+            scenario_keys=[LOOKUP_KEYS[0]],
+            idempotency_key="rpb-blocker-ladder-run",
+            trials=1,
+        )
+        run_config = run.payload["agent"]["config"]
+        assert (
+            run_config[RunPlanEditableField.START_COMMAND]
+            == "uvicorn app:app --port 8000"
+        )
+        assert run_config[RunPlanEditableField.SESSION_ID] == "x_session_id"
+        assert run_config["model"] == "gpt-4o"
+        assert run_config["port"] == 8000
+        assert run_config["headers"] == {"X-Env": "staging"}
+        assert run_config["target_speaks_first"] is True
+
+    @pytest.mark.django_db(transaction=True)
+    def test_concurrent_patches_serialize_and_preserve_both_fields(
+        self,
+        auth_client,
+        user,
+        workspace,
+        storage,
+        scheduled,
+        monkeypatch,
+    ):
+        from simulate.services import harness_agent_settings, harness_agent_versions
+        from tfc.middleware.workspace_context import clear_workspace_context
+
+        environment = _with_rich_agent_settings(
+            _ten_certified(user, workspace, storage, "rpb-concurrent-patch")
+        )
+        initial_version_id = environment.agent_version_id
+
+        real_lock = harness_agent_versions.advisory_xact_lock
+        real_create = harness_agent_settings._create_config_agent_version
+        expected_lock_name = f"harness-env-settings:{environment.id}"
+
+        first_locked = threading.Event()
+        second_entering_lock = threading.Event()
+        order_guard = threading.Lock()
+        events: list[str] = []
+        lock_calls = 0
+
+        def synchronized_lock(name: str) -> None:
+            nonlocal lock_calls
+            if name != expected_lock_name:
+                real_lock(name)
+                return
+            with order_guard:
+                lock_calls += 1
+                call_index = lock_calls
+            if call_index == 1:
+                real_lock(name)
+                with order_guard:
+                    events.append("t1_locked")
+                first_locked.set()
+                assert second_entering_lock.wait(timeout=10), (
+                    "second concurrent PATCH never reached advisory lock"
+                )
+                return
+            with order_guard:
+                events.append("t2_entering_lock")
+            second_entering_lock.set()
+            real_lock(name)
+            with order_guard:
+                events.append("t2_locked")
+
+        def tracked_create(*args, **kwargs):
+            result = real_create(*args, **kwargs)
+            config_updates = args[2]
+            if RunPlanEditableField.START_COMMAND.value in config_updates:
+                with order_guard:
+                    events.append("t1_created")
+            return result
+
+        monkeypatch.setattr(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow",
+            lambda *args, **kwargs: None,
+        )
+        monkeypatch.setattr(
+            harness_agent_versions, "advisory_xact_lock", synchronized_lock
+        )
+        monkeypatch.setattr(
+            harness_agent_settings, "_create_config_agent_version", tracked_create
+        )
+
+        responses: dict[str, object] = {}
+        errors: list[BaseException] = []
+
+        def run_patch(label: str, body: dict[str, str]) -> None:
+            try:
+                client = APIClient()
+                client.force_authenticate(user=user)
+                client.credentials(
+                    HTTP_X_WORKSPACE_ID=str(workspace.id),
+                    HTTP_X_ORGANIZATION_ID=str(workspace.organization_id),
+                )
+                responses[label] = _patch_env(client, environment.id, body)
+            except BaseException as exc:  # pragma: no cover - surfaced below
+                errors.append(exc)
+            finally:
+                clear_workspace_context()
+                connections.close_all()
+
+        thread_one = threading.Thread(
+            target=run_patch,
+            args=(
+                "command",
+                {
+                    RunPlanEditableField.START_COMMAND.value: (
+                        "uvicorn app:app --port 8000"
+                    )
+                },
+            ),
+        )
+        thread_two = threading.Thread(
+            target=run_patch,
+            args=(
+                "session",
+                {RunPlanEditableField.SESSION_ID.value: "x_session_id"},
+            ),
+        )
+
+        thread_one.start()
+        assert first_locked.wait(timeout=10), (
+            "first concurrent PATCH never acquired advisory lock"
+        )
+        thread_two.start()
+        thread_one.join(timeout=15)
+        thread_two.join(timeout=15)
+        assert not thread_one.is_alive()
+        assert not thread_two.is_alive()
+        assert not errors, errors
+
+        assert responses["command"].status_code == 200, responses["command"].content
+        assert responses["session"].status_code == 200, responses["session"].content
+        assert events.index("t1_locked") < events.index("t2_entering_lock")
+        assert events.index("t2_entering_lock") < events.index("t1_created")
+        assert events.index("t1_created") < events.index("t2_locked")
+        assert scheduled.call_count == 2
+
+        latest = _latest_created_version(environment, exclude_id=initial_version_id)
+        latest_runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=latest.id
+        )
+        candidate_config = latest_runtime.agent_payload["config"]
+        assert (
+            candidate_config[RunPlanEditableField.START_COMMAND]
+            == "uvicorn app:app --port 8000"
+        )
+        assert candidate_config[RunPlanEditableField.SESSION_ID] == "x_session_id"
+        assert candidate_config["model"] == "gpt-4o"
+        assert candidate_config["port"] == 8000
+        assert candidate_config["headers"] == {"X-Env": "staging"}
+        assert candidate_config["target_speaks_first"] is True
+
+        assert _preflight(latest).status == "passed"
+        settle_validations(environment)
+        environment.refresh_from_db()
+        assert environment.agent_version_id == latest.id
+
+        activated_runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=environment.agent_version_id
+        )
+        activated_config = activated_runtime.agent_payload["config"]
+        assert (
+            activated_config[RunPlanEditableField.START_COMMAND]
+            == "uvicorn app:app --port 8000"
+        )
+        assert activated_config[RunPlanEditableField.SESSION_ID] == "x_session_id"
+        assert activated_config["model"] == "gpt-4o"
+        assert activated_config["port"] == 8000
+        assert activated_config["headers"] == {"X-Env": "staging"}
+        assert activated_config["target_speaks_first"] is True
+
+        run, _ = create_selected_harness_run(
+            environment,
+            scenario_keys=[LOOKUP_KEYS[0]],
+            idempotency_key="rpb-concurrent-patch-run",
+            trials=1,
+        )
+        run_config = run.payload["agent"]["config"]
+        assert (
+            run_config[RunPlanEditableField.START_COMMAND]
+            == "uvicorn app:app --port 8000"
+        )
+        assert run_config[RunPlanEditableField.SESSION_ID] == "x_session_id"
+        assert run_config["model"] == "gpt-4o"
+        assert run_config["port"] == 8000
+        assert run_config["headers"] == {"X-Env": "staging"}
+        assert run_config["target_speaks_first"] is True
 
     def test_unversioned_patch_updates_only_requested_field(
         self, auth_client, user, workspace, storage, settings

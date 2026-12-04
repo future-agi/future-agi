@@ -10,6 +10,15 @@ from django.utils import timezone
 
 from simulate.constants.run_plan import RunPlanEditableField
 from simulate.models import AgentVersion, HarnessAgentVersionRuntime, HostedHarnessJob
+from simulate.selectors.harness_run_plan import latest_environment_blocker_candidate
+
+_PATCH_CANDIDATE_STATUSES = frozenset(
+    {
+        HarnessAgentVersionRuntime.PreflightStatus.PENDING.value,
+        HarnessAgentVersionRuntime.PreflightStatus.FAILED.value,
+        HarnessAgentVersionRuntime.PreflightStatus.PASSED.value,
+    }
+)
 
 
 def _merge_agent_config(
@@ -46,14 +55,63 @@ def _create_config_agent_version(
     from simulate.services.harness_versioning.assembly import legacy_runtime
     from simulate.services.harness_versioning.backfill import effective_runtime
 
-    parent = _outstanding_request(environment, default_version) or default_version
-    parent_runtime = (
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version_id=parent.id
-        )
-        .defer("credential_blob")
-        .first()
+    environment_id = str(environment.id)
+    candidate = latest_environment_blocker_candidate(
+        environment,
+        default_version,
+        statuses=_PATCH_CANDIDATE_STATUSES,
     )
+    outstanding = _outstanding_request(environment, default_version)
+    outstanding_runtime: HarnessAgentVersionRuntime | None = None
+    if outstanding is not None:
+        if candidate is not None and candidate.agent_version_id == outstanding.id:
+            outstanding_runtime = candidate
+        else:
+            outstanding_runtime = (
+                HarnessAgentVersionRuntime.no_workspace_objects.select_related(
+                    "agent_version"
+                )
+                .filter(agent_version_id=outstanding.id)
+                .defer("credential_blob")
+                .first()
+            )
+
+    def _request_key(runtime_row: HarnessAgentVersionRuntime) -> tuple[str, int, Any]:
+        return (
+            str(
+                ((runtime_row.agent_payload or {}).get("requested_at") or {}).get(
+                    environment_id
+                )
+                or ""
+            ),
+            runtime_row.agent_version.version_number or 0,
+            runtime_row.created_at,
+        )
+
+    chosen_runtime: HarnessAgentVersionRuntime | None = None
+    if candidate is not None and outstanding_runtime is not None:
+        chosen_runtime = (
+            outstanding_runtime
+            if _request_key(outstanding_runtime) > _request_key(candidate)
+            else candidate
+        )
+    elif candidate is not None:
+        chosen_runtime = candidate
+    elif outstanding_runtime is not None:
+        chosen_runtime = outstanding_runtime
+
+    if chosen_runtime is not None:
+        parent = chosen_runtime.agent_version
+        parent_runtime: HarnessAgentVersionRuntime | None = chosen_runtime
+    else:
+        parent = default_version
+        parent_runtime = (
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version_id=parent.id
+            )
+            .defer("credential_blob")
+            .first()
+        )
     facts = effective_runtime(
         environment,
         parent_runtime,
@@ -95,12 +153,14 @@ def patch_environment_settings(
 ) -> HostedHarnessJob:
     """Update only the requested editable field(s), leaving every other setting untouched.
 
-    For versioned environments, ``start_command`` and ``session_id`` create a new
-    ``AgentVersion`` through ``create_agent_version`` with preflight queued and
-    activation scoped exclusively to ``environment``, leaving any sibling environment
-    pinned to the previous version untouched and keeping blockers active until fresh
-    preflight evidence passes.
+    Serializes reads, parent selection, config merging, and candidate creation per
+    environment under a transaction-scoped advisory lock. For versioned environments,
+    ``start_command`` and ``session_id`` create a new ``AgentVersion`` through
+    ``create_agent_version`` (building on the latest applicable pending or failed
+    blocker-fix candidate) with preflight queued and activation scoped exclusively to
+    ``environment``.
     """
+    from simulate.services.harness_agent_versions import advisory_xact_lock
     from simulate.services.harness_versioning.versions import versioning_enabled
 
     cleaned_name = name.strip() if name is not None else None
@@ -121,56 +181,57 @@ def patch_environment_settings(
     if cleaned_name is not None and not cleaned_name:
         raise ValueError("name must not be blank")
 
-    if cleaned_name is not None:
-        with transaction.atomic():
-            locked: HostedHarnessJob = (
+    with transaction.atomic():
+        advisory_xact_lock(f"harness-env-settings:{environment.id}")
+        fresh: HostedHarnessJob = HostedHarnessJob.no_workspace_objects.get(
+            id=environment.id
+        )
+        if config_updates:
+            default_version: AgentVersion | None = None
+            if versioning_enabled() and fresh.agent_version_id is not None:
+                default_version = (
+                    AgentVersion.no_workspace_objects.select_related("agent_definition")
+                    .filter(
+                        id=fresh.agent_version_id,
+                        organization_id=fresh.organization_id,
+                    )
+                    .first()
+                )
+            if default_version is not None:
+                _create_config_agent_version(
+                    fresh,
+                    default_version,
+                    config_updates,
+                    user=user,
+                )
+            else:
+                unversioned: HostedHarnessJob = (
+                    HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                        id=fresh.id
+                    )
+                )
+                unversioned.payload = _merge_agent_config(
+                    unversioned.payload, config_updates, nested_key="agent"
+                )
+                unversioned.content_updated_at = timezone.now()
+                unversioned.save(
+                    update_fields=["payload", "content_updated_at", "updated_at"]
+                )
+
+        if cleaned_name is not None:
+            locked_name: HostedHarnessJob = (
                 HostedHarnessJob.no_workspace_objects.select_for_update().get(
-                    id=environment.id
+                    id=fresh.id
                 )
             )
-            locked.name = cleaned_name
-            locked.content_updated_at = timezone.now()
-            locked.save(update_fields=["name", "content_updated_at", "updated_at"])
-        environment = locked
+            locked_name.name = cleaned_name
+            locked_name.content_updated_at = timezone.now()
+            locked_name.save(update_fields=["name", "content_updated_at", "updated_at"])
 
-    if not config_updates:
-        return environment
-
-    default_version: AgentVersion | None = None
-    if versioning_enabled() and environment.agent_version_id is not None:
-        default_version = (
-            AgentVersion.no_workspace_objects.select_related("agent_definition")
-            .filter(
-                id=environment.agent_version_id,
-                organization_id=environment.organization_id,
-            )
-            .first()
-        )
-
-    if default_version is not None:
-        _create_config_agent_version(
-            environment,
-            default_version,
-            config_updates,
-            user=user,
-        )
         refreshed: HostedHarnessJob = HostedHarnessJob.no_workspace_objects.get(
             id=environment.id
         )
         return refreshed
-
-    with transaction.atomic():
-        unversioned: HostedHarnessJob = (
-            HostedHarnessJob.no_workspace_objects.select_for_update().get(
-                id=environment.id
-            )
-        )
-        unversioned.payload = _merge_agent_config(
-            unversioned.payload, config_updates, nested_key="agent"
-        )
-        unversioned.content_updated_at = timezone.now()
-        unversioned.save(update_fields=["payload", "content_updated_at", "updated_at"])
-        return unversioned
 
 
 __all__ = ["patch_environment_settings"]

@@ -16,6 +16,7 @@ from simulate.constants.run_plan import (
     RunPlanBlockerCode,
 )
 from simulate.models import (
+    AgentVersion,
     HarnessAgentVersionRuntime,
     HarnessAssembledBundle,
     HarnessSuiteMember,
@@ -506,6 +507,82 @@ def _unversioned_runnable_count(
     )
 
 
+def latest_environment_blocker_candidate(
+    environment: HostedHarnessJob,
+    default_version: AgentVersion,
+    *,
+    statuses: frozenset[str],
+) -> HarnessAgentVersionRuntime | None:
+    """Return the newest applicable environment-specific AGENT_PAYLOAD candidate for ``default_version``."""
+    from simulate.services.harness_agent_versions import _turned_down
+    from simulate.services.harness_versioning.read import _activation_outcome
+
+    environment_id = str(environment.id)
+    default_id = str(default_version.id)
+    default_requested_at_map = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=default_version.id
+        )
+        .values_list("agent_payload__requested_at", flat=True)
+        .first()
+    )
+    default_requested_at = str(
+        (default_requested_at_map or {}).get(environment_id) or ""
+    )
+    candidates = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition_id=default_version.agent_definition_id,
+            trigger=HarnessAgentVersionRuntime.Trigger.AGENT_PAYLOAD,
+            agent_payload__created_for_environment=environment_id,
+            agent_payload__requested_by_environments__contains=[environment_id],
+            preflight_status__in=statuses,
+        )
+        .exclude(agent_version_id=default_version.id)
+        .select_related("agent_version__agent_definition")
+        .defer("credential_blob")
+    )
+    applicable: list[HarnessAgentVersionRuntime] = []
+    for candidate in candidates:
+        payload = candidate.agent_payload or {}
+        recorded_default = (payload.get("requested_defaults") or {}).get(environment_id)
+        if recorded_default != default_id:
+            continue
+        candidate_requested_at = str(
+            (payload.get("requested_at") or {}).get(environment_id) or ""
+        )
+        if (
+            default_requested_at
+            and candidate_requested_at
+            and candidate_requested_at < default_requested_at
+        ):
+            continue
+        if _turned_down(environment, candidate.agent_version, candidate) is not None:
+            continue
+        if (
+            candidate.preflight_status
+            == HarnessAgentVersionRuntime.PreflightStatus.PASSED
+            and _activation_outcome(candidate.preflight_report, environment_id)
+            not in (None, "environment_busy", "failed", "validating")
+        ):
+            continue
+        applicable.append(candidate)
+    if not applicable:
+        return None
+    return max(
+        applicable,
+        key=lambda row: (
+            str(
+                ((row.agent_payload or {}).get("requested_at") or {}).get(
+                    environment_id
+                )
+                or ""
+            ),
+            row.agent_version.version_number or 0,
+            row.created_at,
+        ),
+    )
+
+
 def build_run_plan_additions(
     environment: HostedHarnessJob,
     pins: ResolvedPins | None,
@@ -519,6 +596,43 @@ def build_run_plan_additions(
     effective_trials = max(1, int(trials))
 
     if pins is not None:
+        failed_candidate = (
+            latest_environment_blocker_candidate(
+                environment,
+                pins.agent_version,
+                statuses=frozenset(
+                    {HarnessAgentVersionRuntime.PreflightStatus.FAILED.value}
+                ),
+            )
+            if pins.agent_version_id == environment.agent_version_id
+            else None
+        )
+        if failed_candidate is not None:
+            candidate_pairing = Pairing(
+                environment=environment,
+                agent_version=failed_candidate.agent_version,
+                environment_version=pins.environment_version,
+                suite_version=pins.suite_version,
+                runtime=failed_candidate,
+            )
+            candidate_bundle = pair_bundle(candidate_pairing)
+            candidate_rows = readiness_report(
+                candidate_pairing, bundle=candidate_bundle
+            )["rows"]
+            candidate_blockers = extract_run_plan_blockers(
+                environment=environment,
+                runtime=failed_candidate,
+                bundle=candidate_bundle,
+                readiness_rows=candidate_rows,
+            )
+            return {
+                "conversations": 0,
+                "readiness_lines": build_readiness_lines(
+                    candidate_rows, blockers=candidate_blockers
+                ),
+                "blockers": candidate_blockers,
+            }
+
         pairing = Pairing(
             environment=environment,
             agent_version=pins.agent_version,
@@ -620,4 +734,5 @@ __all__ = [
     "build_readiness_lines",
     "build_run_plan_additions",
     "extract_run_plan_blockers",
+    "latest_environment_blocker_candidate",
 ]
