@@ -65,7 +65,7 @@ interface Summary {
   id: string; status: string; requested: number; pending: number;
   questions: {
     key: string; name: string; labels: string[]; kinds: string[]; counts: Counts;
-    configured_eval: { name: string; eval_config_id: string | null; mapping: Record<string, string> } | null;
+    configured_eval: { name: string; mapping: Record<string, string> } | null;
   }[];
 }
 interface Detail extends Summary {
@@ -99,7 +99,7 @@ test(
         'the check on the one call with the eval named answers 200: requested 1, answers 1, a question named by the eval reading scenario with ready 1 and unmeasured 0, priced by use holds the eval name, credits_estimate null, no refusal; it writes nothing (no simulate_ask row holds the eval id, no simulate_eval_result row exists for the call)',
         'a mapping beside kinds, an unknown key, a missing key and an invalid kind are each refused with 400 and their own code; the serializer\'s 400s are refused; an unknown eval name and a random eval_config_id are 404 not_found; an llm eval and a pass/fail agent eval are 409 eval_not_offered; none leaves an ask or a result row behind',
         'launch without the accepted answers is refused with 400 answers_required; launch with them answers 201 with an id; the same body and launch_key again answers 200 with the same id and one simulate_ask row holds the key; the same key with another mapping is refused with 409 launch_key_reused',
-        'the run\'s list of asks holds count 1 and the ask first, its question carrying the configured eval\'s name, a null eval_config_id and its mapping',
+        'the run\'s list of asks holds count 1 and the ask first, its question carrying the configured eval\'s name and its mapping, and no config id',
         'the ask reaches pending 0 and status finished; its counts add up (requested 1, the six counted states sum to 1, nothing pending or gone) and its one row is the call\'s, question q1, in one of the terminal states',
         'in Postgres the simulate_ask row is finished and holds one simulate_eval_result row for the call, origin ask, in a terminal state, whose question_definition holds the eval\'s id and the mapping',
         'stopping the closed ask is refused with 409 ask_finished and its detail is unchanged',
@@ -275,13 +275,13 @@ test(
     expect([reused.status, reused.body.code]).toEqual([409, 'launch_key_reused']);
 
     // Check 4: the run's list of asks (run_ask.py AskListResponseSerializer, newest first; the question's
-    // configured_eval is AskConfiguredEvalSummarySerializer, its eval_config_id null as the eval was chosen by name).
+    // configured_eval is AskConfiguredEvalSummarySerializer: the eval's name and mapping, never a config id).
     const listed = await send<{ count: number; results: Summary[] }>('get', asks(runId));
     expect(listed.status).toBe(200);
     expect(listed.body.count).toBe(1);
     expect(listed.body.results.map(one => one.id)).toEqual([askId]);
     expect(listed.body.results[0].questions).toEqual([expect.objectContaining({
-      key: 'q1', name: tpl, configured_eval: { name: tpl, eval_config_id: null, mapping: { [inputKey]: 'scenario' } },
+      key: 'q1', name: tpl, configured_eval: { name: tpl, mapping: { [inputKey]: 'scenario' } },
     })]);
 
     // Check 5: wait for pending 0 and the ask no longer running together (a stopped ask keeps landing rows, so the

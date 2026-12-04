@@ -228125,7 +228125,6 @@
         "AskConfiguredEvalSummary": {
             "required": [
                 "name",
-                "eval_config_id",
                 "mapping"
             ],
             "type": "object",
@@ -228134,12 +228133,6 @@
                     "title": "Name",
                     "type": "string",
                     "minLength": 1
-                },
-                "eval_config_id": {
-                    "title": "Eval config id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
                 },
                 "mapping": {
                     "title": "Mapping",

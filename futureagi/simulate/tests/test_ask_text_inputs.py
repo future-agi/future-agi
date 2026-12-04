@@ -388,6 +388,31 @@ def test_the_meter_classifies_as_before_for_a_caller_that_does_not_set_the_mark(
     classified.assert_called()
 
 
+@pytest.mark.django_db
+def test_a_callers_own_config_cannot_set_the_meters_text_mark(
+    organization, workspace, user, agent_model
+):
+    """Only the keyword sets the mark: a caller's eval configuration that
+    carries the key is metered as before."""
+    template = _agent_template(
+        organization, workspace, user, criteria=OWN_CRITERIA + " {{ agent_prompt }}"
+    )
+    with patch(
+        "ee.usage.utils.usage_entries.detect_input_type", return_value={"type": "text"}
+    ) as classified:
+        evals_module.run_eval_func(
+            {"run_config": {"model": template.model}, "inputs_as_text": True},
+            {"agent_prompt": PROMPTS["a value that is only a web address"]},
+            template,
+            organization,
+            model=template.model,
+            workspace=workspace,
+            input_data_types={"agent_prompt": "text"},
+        )
+
+    classified.assert_called()
+
+
 def test_the_mark_is_set_in_one_place_from_the_keyword():
     source = inspect.getsource(evals_module.run_eval_func)
     assert source.count('source_config["inputs_as_text"] = True') == 1

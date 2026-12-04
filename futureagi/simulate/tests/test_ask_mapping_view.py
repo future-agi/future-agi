@@ -9,6 +9,7 @@ is held to what the check showed.
 
 from __future__ import annotations
 
+import json
 import uuid
 from unittest.mock import patch
 
@@ -475,17 +476,42 @@ def test_a_launch_with_a_chosen_mapping_stores_it_and_the_summary_shows_it_by_ki
     listed = auth_client.get(view.ASKS.format(run.id))
     assert listed.status_code == status.HTTP_200_OK, listed.data
     typed_summary, summary = listed.data["results"][0]["questions"]
-    assert summary["configured_eval"] == {
-        "name": template.name,
-        "eval_config_id": str(config.id),
-        "mapping": mapping,
-    }
+    assert summary["configured_eval"] == {"name": template.name, "mapping": mapping}
     assert summary["kinds"] == ["scenario", "agent_instructions"]
     assert typed_summary["configured_eval"] is None
     detail = auth_client.get(view.ASK.format(run.id, ask.id))
     assert detail.data["questions"][1]["configured_eval"]["mapping"] == mapping
     assert typed_stored["configured"] is False
     queued.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_no_stored_question_or_summary_carries_a_runs_config_id(
+    auth_client, run, calls, template, gate_passes, by_use, queued
+):
+    """A config id sent with the eval picks the exact eval and nothing more: the
+    ask grades with the eval's own settings, not the ones this run applied, so
+    neither the stored question nor what the ask serves names the config."""
+    config = SimulateEvalConfig.objects.create(
+        eval_template=template, run_test=run.run_test, name=template.name
+    )
+    response = _launch(
+        auth_client,
+        run,
+        requested=3,
+        questions=[_eval(template, eval_config_id=str(config.id))],
+        answers=3,
+    )
+    assert response.status_code == status.HTTP_201_CREATED, response.data
+    ask = SimulateAsk.objects.get(id=response.data["id"])
+    listed = auth_client.get(view.ASKS.format(run.id))
+    detail = auth_client.get(view.ASK.format(run.id, ask.id))
+    for served in (ask.questions, listed.data, detail.data):
+        text = json.dumps(served, default=str)
+        assert str(config.id) not in text
+        assert "eval_config_id" not in text
+    (summary,) = listed.data["results"][0]["questions"]
+    assert summary["configured_eval"]["name"] == template.name
 
 
 @pytest.mark.django_db
@@ -503,8 +529,10 @@ def test_an_eval_chosen_by_name_alone_shows_no_config_id(
     assert response.status_code == status.HTTP_201_CREATED, response.data
     listed = auth_client.get(view.ASKS.format(run.id))
     (summary,) = listed.data["results"][0]["questions"]
-    assert summary["configured_eval"]["eval_config_id"] is None
-    assert summary["configured_eval"]["mapping"] == DEFAULT_MAPPING
+    assert summary["configured_eval"] == {
+        "name": template.name,
+        "mapping": DEFAULT_MAPPING,
+    }
 
 
 @pytest.mark.django_db
@@ -546,6 +574,94 @@ def test_the_same_launch_key_with_another_mapping_starts_no_second_ask_and_no_ch
     assert again.data["id"] == first.data["id"]
     assert SimulateAsk.objects.count() == 1
     queued.assert_called_once()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("change", ["edited", "deleted"])
+def test_a_repeated_launch_returns_its_ask_after_the_eval_changed(
+    auth_client, run, calls, template, gate_passes, by_use, queued, change
+):
+    """The repeat is looked up before the eval is read again: an eval edited or
+    deleted since the first launch doesn't turn the repeat into a 404 or 409."""
+    key = uuid.uuid4()
+    first = _launch(
+        auth_client,
+        run,
+        requested=3,
+        launch_key=key,
+        questions=[_eval(template)],
+        answers=3,
+    )
+    assert first.status_code == status.HTTP_201_CREATED, first.data
+    edits = {"edited": {"model": "turing_small"}, "deleted": {"deleted": True}}
+    EvalTemplate.no_workspace_objects.filter(id=template.id).update(**edits[change])
+
+    again = _launch(
+        auth_client,
+        run,
+        requested=3,
+        launch_key=key,
+        questions=[_eval(template)],
+        answers=3,
+    )
+
+    assert again.status_code == status.HTTP_200_OK, again.data
+    assert again.data["id"] == first.data["id"]
+    assert SimulateAsk.objects.count() == 1
+    queued.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_a_repeat_of_an_ask_stored_without_the_new_keys_returns_it(
+    auth_client, run, calls, template, gate_passes, by_use, queued
+):
+    """An ask stored before the stored question gained configured is still the
+    same launch: the missing key reads as it did."""
+    key = uuid.uuid4()
+    first = _launch(
+        auth_client,
+        run,
+        requested=3,
+        launch_key=key,
+        questions=[_eval(template)],
+        answers=3,
+    )
+    assert first.status_code == status.HTTP_201_CREATED, first.data
+    ask = SimulateAsk.objects.get(id=first.data["id"])
+    for question in ask.questions:
+        question.pop("configured")
+    SimulateAsk.objects.filter(id=ask.id).update(questions=ask.questions)
+
+    again = _launch(
+        auth_client,
+        run,
+        requested=3,
+        launch_key=key,
+        questions=[_eval(template)],
+        answers=3,
+    )
+
+    assert again.status_code == status.HTTP_200_OK, again.data
+    assert again.data["id"] == first.data["id"]
+
+
+def test_a_typed_question_stored_without_the_new_keys_is_the_same_question():
+    from simulate.services import ask_engine
+    from simulate.services.run_asks import same_question, sent_questions
+
+    sent = {
+        "question": "Did the agent confirm the refund?",
+        "kinds": ["transcript"],
+        "answer_type": "yes_no",
+        "labels": [],
+    }
+    (wanted,) = sent_questions([sent])
+    stored = ask_engine.typed_question(
+        "q1", sent["question"], kinds=sent["kinds"], answer_type="yes_no"
+    ).as_json()
+    stored.pop("configured")
+    assert same_question(stored, wanted)
+    assert not same_question({**stored, "configured": True}, wanted)
 
 
 # --- which sources a run offers --------------------------------------------------------

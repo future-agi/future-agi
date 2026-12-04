@@ -189,8 +189,6 @@ class Definition:
     # The run's modality a configured eval's keys were read for, so the launch can
     # offer it again on what the library holds then.
     modality: str | None = None
-    # The run's own eval config the person chose it through, when they sent one.
-    eval_config_id: str | None = None
 
     @property
     def kinds(self) -> tuple[Kind, ...]:
@@ -231,7 +229,6 @@ class Definition:
                 self.criteria if self.own_criteria is None else self.own_criteria
             ),
             "modality": self.modality,
-            "eval_config_id": self.eval_config_id,
             "configured": self.configured,
         }
 
@@ -394,7 +391,6 @@ def configured_eval(
     *,
     modality: str,
     mapping: Mapping[str, Any] | None = None,
-    eval_config_id: str | None = None,
 ) -> Definition:
     """A configured eval as a definition: its own keys, each read as the one kind the
     ``mapping`` gives it; its own criteria, with one block after them naming any input
@@ -460,7 +456,6 @@ def configured_eval(
         eval_template_id=str(template.id),
         own_criteria=own,
         modality=modality,
-        eval_config_id=eval_config_id,
     )
 
 
@@ -845,7 +840,6 @@ def _configured_template(definition: Definition, organization, workspace_id):
             template,
             modality=definition.modality or "",
             mapping=dict(definition.inputs),
-            eval_config_id=definition.eval_config_id,
         )
     except LaunchRefused:
         raise changed from None

@@ -44077,7 +44077,6 @@ export type AskConfiguredEvalSummaryApiMapping = { [key: string]: string };
 export interface AskConfiguredEvalSummaryApi {
   /** @minLength 1 */
   name: string;
-  eval_config_id: string;
   mapping: AskConfiguredEvalSummaryApiMapping;
 }
 
