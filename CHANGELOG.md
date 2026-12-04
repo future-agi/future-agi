@@ -4,6 +4,8 @@
 
 ### Bug Fixes
 
+- **mcp:** An API key that is not tied to a workspace now creates and reads data in the workspace named by the request's workspace header, and requests naming a workspace the caller cannot use are refused instead of acting in the default workspace.
+
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
 
 - **annotations:** Open returned disagreed items from the Agreement tab in the appropriate workspace mode, show when the returned list is capped, and offer persistent recovery for unavailable items.
