@@ -1816,6 +1816,25 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             row="tracer.EndUser",
         ),
     },
+    "tracer.services.clickhouse.v2.query_builders.why_compare": {
+        "_eval_traces": filed(
+            PROJECT_SET,
+            why=(
+                "change comparison of an eval metric: reads the spans of the one "
+                "project the view took from project_queryset_for_request, which uses "
+                "Project.no_workspace_objects; the eval config was checked to belong "
+                "to that project and only picks the eval rows"
+            ),
+        ),
+        "_span_traces": filed(
+            PROJECT_SET,
+            why=(
+                "change comparison of the error rate: reads the spans of the one "
+                "project the view took from project_queryset_for_request, which uses "
+                "Project.no_workspace_objects"
+            ),
+        ),
+    },
     "tracer.services.clickhouse.v2.query_builders.observe_usage": {
         "ObserveUsageFilterBuilderV2._build_system_metric_condition": filed(
             BY_ID_ALONE,

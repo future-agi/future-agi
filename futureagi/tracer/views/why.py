@@ -4,6 +4,7 @@ Why did this change? Read-only APIs that explain a change in a project's metric.
 GET    /tracer/why/events/                      prompt and model changes per lane
 POST   /tracer/why/series/                      a metric as hourly or daily points
 POST   /tracer/why/change-points/               when a series changed, and its band
+POST   /tracer/why/compare/                     a metric with and without a change
 
 Every view needs the Insights entitlement (InsightsLicenseRequired) and reads
 only projects in the caller's organization and workspace.
@@ -28,11 +29,12 @@ from tracer.services.clickhouse.query_builders.eval_metrics import (
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_api_read_unavailable_error,
 )
+from tracer.services.clickhouse.v2.query_builders import why_compare
 from tracer.services.clickhouse.v2.query_builders.why_series import (
     BUCKETS,
     SYSTEM_METRICS,
 )
-from tracer.services.why import change_points, events, series
+from tracer.services.why import change_points, compare, events, series
 from tracer.services.why.lanes import LANES, STATES
 from tracer.utils.helper import eval_output_type_for_config
 from tracer.utils.workspace_scope import project_queryset_for_request
@@ -52,12 +54,26 @@ EARLIEST_START = datetime(2000, 1, 1, tzinfo=UTC)
 LATEST_END_AHEAD = timedelta(days=1)
 # Two weeks after a change plus the four weeks its normal band reads.
 MAX_SERIES_WINDOW = timedelta(days=42)
+MAX_COMPARE_WINDOW = timedelta(days=31)
 MAX_POINTS = 2000
 MAX_VALUE = 1e12
 
 
 def _project(request, project_id):
     return project_queryset_for_request(request).filter(id=project_id).first()
+
+
+def _eval_output(project, config_id):
+    """The output type of an eval config of ``project``, None when there is
+    no such config."""
+    config = (
+        CustomEvalConfig.objects.filter(id=config_id, project=project, deleted=False)
+        .select_related("eval_template")
+        .first()
+    )
+    if config is None:
+        return None
+    return normalize_eval_output_type(eval_output_type_for_config(config))
 
 
 def _read(gm, read):
@@ -275,16 +291,9 @@ class WhySeriesView(InsightsLicenseRequired, APIView):
             return self._gm.not_found("Project not found")
         metric = data["metric"]
         if metric["type"] == series.EVAL_METRIC:
-            config = (
-                CustomEvalConfig.objects.filter(
-                    id=metric["id"], project=project, deleted=False
-                )
-                .select_related("eval_template")
-                .first()
-            )
-            if config is None:
+            output = _eval_output(project, metric["id"])
+            if output is None:
                 return self._gm.not_found("Eval not found")
-            output = normalize_eval_output_type(eval_output_type_for_config(config))
             if output == CHOICES:
                 return self._gm.bad_request(
                     "This eval returns choices, so it has no single series."
@@ -314,3 +323,166 @@ class WhyChangePointsView(InsightsLicenseRequired, APIView):
             data["points"], data["min_effect"], data["max_breaks"]
         )
         return self._gm.success_response(result)
+
+
+class WhyCandidateSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(choices=why_compare.KINDS)
+    # A prompt version id, or a model as the model lane names it
+    # ("provider/model").
+    value = serializers.CharField(max_length=200)
+
+    def validate(self, data):
+        if data["kind"] == why_compare.PROMPT:
+            version = serializers.UUIDField().to_internal_value(data["value"])
+            data["value"] = str(version)
+        return data
+
+
+class WhyCompareRequestSerializer(serializers.Serializer):
+    project_id = serializers.UUIDField()
+    metric = WhyMetricSerializer()
+    unit = serializers.ChoiceField(choices=["trace"], default="trace")
+    start = serializers.DateTimeField()
+    end = serializers.DateTimeField()
+    candidate = WhyCandidateSerializer()
+    # Defaults to the day, which is reweighted but not judged, and the other
+    # lane.
+    balance_on = serializers.ListField(
+        child=serializers.ChoiceField(choices=why_compare.DIMENSIONS),
+        required=False,
+        max_length=len(why_compare.DIMENSIONS),
+    )
+
+    def validate(self, data):
+        data = _check_window(data, MAX_COMPARE_WINDOW)
+        metric = data["metric"]
+        if (
+            metric["type"] == series.SYSTEM_METRIC
+            and metric["id"] not in why_compare.SYSTEM_METRICS
+        ):
+            raise serializers.ValidationError(
+                {"metric": "This metric is not a mean, so it cannot be compared."}
+            )
+        kind = data["candidate"]["kind"]
+        dims = data.get("balance_on")
+        dims = compare.default_balance(kind) if dims is None else dims
+        if kind in dims:
+            raise serializers.ValidationError(
+                {"balance_on": "The candidate's own lane cannot be balanced on."}
+            )
+        data["balance_on"] = list(dict.fromkeys(dims))
+        return data
+
+
+class WhyCompareSideSerializer(serializers.Serializer):
+    value = serializers.FloatField(allow_null=True)
+    # Traces; ``items`` are the eval rows or spans the value is the mean of.
+    n = serializers.IntegerField(min_value=0)
+    items = serializers.IntegerField(min_value=0)
+    # This side's 95% part of the half-width of the gap that ``p`` tests.
+    ci = serializers.FloatField(allow_null=True)
+
+
+class WhyBalanceDimensionSerializer(serializers.Serializer):
+    name = serializers.ChoiceField(choices=why_compare.DIMENSIONS)
+    with_dist = serializers.DictField(child=serializers.FloatField())
+    without_dist = serializers.DictField(child=serializers.FloatField())
+    smd = serializers.FloatField()
+
+
+class WhyBalanceSerializer(serializers.Serializer):
+    dimension = WhyBalanceDimensionSerializer(many=True)
+    balanced = serializers.BooleanField(allow_null=True)
+
+
+class WhyAlsoMovedSerializer(serializers.Serializer):
+    metric = serializers.CharField()
+    label = serializers.CharField()
+    without = serializers.FloatField(allow_null=True)
+    unit = serializers.CharField()
+
+    def get_fields(self):
+        fields = super().get_fields()
+        # "with" is a Python keyword, so it cannot be declared above.
+        fields["with"] = serializers.FloatField(allow_null=True)
+        return fields
+
+
+class WhyCompareResultSerializer(serializers.Serializer):
+    without = WhyCompareSideSerializer()
+    # The gap inside each day, weighted by the with group's items.
+    effect = serializers.FloatField(allow_null=True)
+    # Tests reweighted_effect when balance.balanced is False, else effect.
+    p = serializers.FloatField(allow_null=True)
+    share = serializers.FloatField(allow_null=True)
+    balance = WhyBalanceSerializer()
+    reweighted_effect = serializers.FloatField(allow_null=True)
+    also_moved = WhyAlsoMovedSerializer(many=True)
+    days = serializers.IntegerField(min_value=0)
+    unit = serializers.CharField()
+    # An eval's rows in the window that score a session: they have no trace,
+    # so they are in neither group and not in share's whole. 0 for a span
+    # metric.
+    skipped_session_rows = serializers.IntegerField(min_value=0)
+
+    def get_fields(self):
+        fields = super().get_fields()
+        # "with" is a Python keyword, so it cannot be declared above.
+        fields["with"] = WhyCompareSideSerializer()
+        return fields
+
+
+class WhyCompareResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = WhyCompareResultSerializer()
+
+
+@workspace_read_only
+class WhyCompareView(InsightsLicenseRequired, APIView):
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
+    @validated_request(
+        request_serializer=WhyCompareRequestSerializer,
+        responses={200: WhyCompareResponseSerializer, **ERROR_RESPONSES},
+    )
+    def post(self, request):
+        """A metric for traces that ran a prompt version or model against
+        traces on the same days that did not."""
+        data = request.validated_data
+        project = _project(request, data["project_id"])
+        if project is None:
+            return self._gm.not_found("Project not found")
+        metric = data["metric"]
+        if metric["type"] == series.EVAL_METRIC:
+            output = _eval_output(project, metric["id"])
+            if output is None:
+                return self._gm.not_found("Eval not found")
+            if output == CHOICES:
+                return self._gm.bad_request(
+                    "This eval returns choices, so it has no single value to compare."
+                )
+            metric = {**metric, "output": output}
+        candidate = data["candidate"]
+        if candidate["kind"] == why_compare.PROMPT:
+            peers = compare.prompt_peers(project, candidate["value"])
+            if peers is None:
+                return self._gm.not_found("Prompt version not found")
+            candidate = {**candidate, "peers": peers}
+        try:
+            return _read(
+                self._gm,
+                lambda: compare.compare(
+                    project,
+                    metric,
+                    data["start"],
+                    data["end"],
+                    candidate,
+                    data["balance_on"],
+                ),
+            )
+        except compare.SessionsOnly:
+            return self._gm.bad_request(
+                "In this window the eval scored only sessions, which have no "
+                "trace to compare by."
+            )
