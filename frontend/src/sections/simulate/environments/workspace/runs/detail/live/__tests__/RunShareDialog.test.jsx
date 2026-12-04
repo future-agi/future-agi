@@ -1,0 +1,349 @@
+import React from "react";
+import PropTypes from "prop-types";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { http, HttpResponse } from "msw";
+import { setupServer } from "msw/node";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { enqueueSnackbar } from "notistack";
+import {
+  render,
+  screen,
+  userEvent,
+  waitFor as rtlWaitFor,
+} from "src/utils/test-utils";
+
+const waitFor = (cb, opts) => rtlWaitFor(cb, { timeout: 10000, ...opts });
+import { LIVE_RUN_STATUS } from "src/api/simulate-environments/liveRun.constants";
+import {
+  LIVE_VIEW_FIXTURES,
+  LIVE_VIEW_IDS,
+} from "src/api/simulate-environments/__mocks__/liveView";
+import RunShareDialog, { RunShareButton } from "../RunShareDialog";
+import { RUN_SHARE_COPY } from "../runShare.constants";
+
+vi.mock("notistack", () => ({
+  enqueueSnackbar: vi.fn(),
+}));
+
+const server = setupServer();
+
+function renderWithQuery(ui) {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+
+  function Wrapper({ children }) {
+    return (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+  }
+  Wrapper.propTypes = { children: PropTypes.node };
+
+  const utils = render(<Wrapper>{ui}</Wrapper>);
+  return {
+    ...utils,
+    rerender: (nextUi) => utils.rerender(<Wrapper>{nextUi}</Wrapper>),
+  };
+}
+
+describe("RunShareDialog & RunShareButton (T18)", () => {
+  let activeShare;
+  let createPayloads;
+  let revokeCount;
+
+  beforeAll(() => {
+    server.listen({ onUnhandledRequest: "error" });
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    activeShare = null;
+    createPayloads = [];
+    revokeCount = 0;
+
+    server.use(
+      http.get("*/simulate/v3/test-executions/:testExecutionId/share/", () => {
+        if (!activeShare) {
+          return HttpResponse.json(
+            { status: false, code: "not_found", detail: "No active share." },
+            { status: 404 },
+          );
+        }
+        return HttpResponse.json(activeShare);
+      }),
+      http.post(
+        "*/simulate/v3/test-executions/:testExecutionId/share/",
+        async ({ request }) => {
+          const body = await request.json();
+          createPayloads.push(body);
+          const seq = createPayloads.length;
+          activeShare = {
+            ...LIVE_VIEW_FIXTURES.shareResponse,
+            token: seq === 1 ? LIVE_VIEW_IDS.shareToken : `shr_rotated_${seq}`,
+            url:
+              seq === 1
+                ? LIVE_VIEW_FIXTURES.shareResponse.url
+                : `https://app.futureagi.com/shared/runs/shr_rotated_${seq}`,
+            expires_at:
+              body.expires_in_days === null
+                ? null
+                : LIVE_VIEW_FIXTURES.shareResponse.expires_at,
+          };
+          return HttpResponse.json(activeShare, { status: 201 });
+        },
+      ),
+      http.delete(
+        "*/simulate/v3/test-executions/:testExecutionId/share/",
+        () => {
+          revokeCount += 1;
+          activeShare = null;
+          return new HttpResponse(null, { status: 204 });
+        },
+      ),
+    );
+  });
+
+  afterEach(() => {
+    server.resetHandlers();
+  });
+
+  afterAll(() => {
+    server.close();
+  });
+
+  it("hides RunShareButton while the run is still active and disables it when hideWhileActive is false", () => {
+    const { rerender } = renderWithQuery(
+      <RunShareButton
+        executionId={LIVE_VIEW_IDS.testExecutionId}
+        runStatus={LIVE_RUN_STATUS.RUNNING}
+      />,
+    );
+    expect(
+      screen.queryByRole("button", { name: RUN_SHARE_COPY.button.label }),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <RunShareButton
+        executionId={LIVE_VIEW_IDS.testExecutionId}
+        runStatus={LIVE_RUN_STATUS.QUEUED}
+        hideWhileActive={false}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: RUN_SHARE_COPY.button.label }),
+    ).toBeDisabled();
+
+    rerender(
+      <RunShareButton
+        executionId={LIVE_VIEW_IDS.testExecutionId}
+        runStatus={LIVE_RUN_STATUS.COMPLETED}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: RUN_SHARE_COPY.button.label }),
+    ).toBeEnabled();
+  });
+
+  it("blocks share creation and link requests if dialog is opened while a run is active", () => {
+    let fetched = false;
+    server.use(
+      http.get("*/simulate/v3/test-executions/:testExecutionId/share/", () => {
+        fetched = true;
+        return HttpResponse.json(LIVE_VIEW_FIXTURES.shareResponse);
+      }),
+    );
+
+    renderWithQuery(
+      <RunShareDialog
+        open
+        onClose={vi.fn()}
+        executionId={LIVE_VIEW_IDS.testExecutionId}
+        runStatus={LIVE_RUN_STATUS.RUNNING}
+        runLabel="Run 3 · Customer Support Line"
+      />,
+    );
+
+    expect(fetched).toBe(false);
+    expect(
+      screen.getAllByText(RUN_SHARE_COPY.dialog.activeRunNotice).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Copy" })).toBeDisabled();
+    expect(
+      screen.queryByRole("button", {
+        name: RUN_SHARE_COPY.dialog.createButton,
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("creates, copies, replaces, and revokes a read-only run share link on a finished run", async () => {
+    const onShareChanged = vi.fn();
+
+    renderWithQuery(
+      <RunShareDialog
+        open
+        onClose={vi.fn()}
+        executionId={LIVE_VIEW_IDS.testExecutionId}
+        runStatus={LIVE_RUN_STATUS.STOPPED}
+        runLabel="Run 3 · Customer Support Line"
+        onShareChanged={onShareChanged}
+      />,
+    );
+
+    // Initially empty (404 from GET .../share/)
+    await waitFor(() =>
+      expect(
+        screen.getByText(RUN_SHARE_COPY.dialog.emptyLinkLabel),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: "Copy" })).toBeDisabled();
+
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole("button", { name: RUN_SHARE_COPY.dialog.createButton }),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(LIVE_VIEW_FIXTURES.shareResponse.url),
+      ).toBeInTheDocument(),
+    );
+    expect(createPayloads).toEqual([{ expires_in_days: 30 }]);
+    expect(onShareChanged).toHaveBeenLastCalledWith(
+      expect.objectContaining({ token: LIVE_VIEW_IDS.shareToken }),
+    );
+    expect(
+      screen.getByText(RUN_SHARE_COPY.dialog.activeStatusLabel),
+    ).toBeInTheDocument();
+
+    // Copy link through reused ShareDialog clipboard controller
+    const writeText = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockResolvedValue(undefined);
+    await user.click(screen.getByRole("button", { name: "Copy" }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(
+        LIVE_VIEW_FIXTURES.shareResponse.url,
+      );
+      expect(
+        screen.getByRole("button", { name: "Copied" }),
+      ).toBeInTheDocument();
+    });
+
+    // Replace link rotates token
+    await user.click(
+      screen.getByRole("button", { name: RUN_SHARE_COPY.dialog.rotateButton }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText("https://app.futureagi.com/shared/runs/shr_rotated_2"),
+      ).toBeInTheDocument(),
+    );
+
+    // Revoke link clears state back to empty
+    await user.click(
+      screen.getByRole("button", { name: RUN_SHARE_COPY.dialog.revokeButton }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText(RUN_SHARE_COPY.dialog.emptyLinkLabel),
+      ).toBeInTheDocument(),
+    );
+    expect(revokeCount).toBe(1);
+    expect(onShareChanged).toHaveBeenLastCalledWith(null);
+    expect(screen.getByRole("button", { name: "Copy" })).toBeDisabled();
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      RUN_SHARE_COPY.dialog.revokedToast,
+      expect.objectContaining({ variant: "info" }),
+    );
+  });
+
+  it("shows fixed safe copy on 409 conflict without leaking raw backend messages", async () => {
+    server.use(
+      http.post("*/simulate/v3/test-executions/:testExecutionId/share/", () =>
+        HttpResponse.json(
+          {
+            status: false,
+            code: "conflict",
+            detail: "INTERNAL STACK TRACE <script>alert(1)</script>",
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+
+    renderWithQuery(
+      <RunShareDialog
+        open
+        onClose={vi.fn()}
+        executionId={LIVE_VIEW_IDS.testExecutionId}
+        runStatus={LIVE_RUN_STATUS.COMPLETED}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", {
+          name: RUN_SHARE_COPY.dialog.createButton,
+        }),
+      ).toBeEnabled(),
+    );
+
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole("button", { name: RUN_SHARE_COPY.dialog.createButton }),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(RUN_SHARE_COPY.dialog.activeRunNotice),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.queryByText(/INTERNAL STACK TRACE/i)).not.toBeInTheDocument();
+  });
+
+  it("allows viewers to copy an existing share link but hides create and revoke actions", async () => {
+    activeShare = LIVE_VIEW_FIXTURES.shareResponse;
+
+    renderWithQuery(
+      <RunShareDialog
+        open
+        onClose={vi.fn()}
+        executionId={LIVE_VIEW_IDS.testExecutionId}
+        runStatus={LIVE_RUN_STATUS.COMPLETED}
+        canManage={false}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(LIVE_VIEW_FIXTURES.shareResponse.url),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: "Copy" })).toBeEnabled();
+    expect(
+      screen.getByText(RUN_SHARE_COPY.dialog.viewerHint),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", {
+        name: RUN_SHARE_COPY.dialog.revokeButton,
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", {
+        name: RUN_SHARE_COPY.dialog.rotateButton,
+      }),
+    ).not.toBeInTheDocument();
+  });
+});
