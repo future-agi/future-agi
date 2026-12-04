@@ -50,28 +50,22 @@ func shutdownCurated() *curatedwriter.Batch {
 	return b
 }
 
-// deadLetterLines counts the lines of a dead-letter file; 0 when it is absent.
-func deadLetterLines(t *testing.T, path string) uint64 {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return 0
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	return uint64(bytes.Count(b, []byte("\n")))
-}
-
-// deadLetterIDs is the sorted ids of the rows in a dead-letter file.
+// deadLetterIDs is the sorted ids of the rows in a dead-letter file, one per
+// line; nil when the file is absent.
 func deadLetterIDs(t *testing.T, path string) []string {
 	t.Helper()
 	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	var ids []string
-	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+	for _, line := range strings.Split(string(b), "\n") {
+		if line == "" {
+			continue
+		}
 		var row map[string]any
 		if err := json.Unmarshal([]byte(line), &row); err != nil {
 			t.Fatalf("dead-letter line %q: %v", line, err)
@@ -148,16 +142,11 @@ func TestShutdownDrainDeadline(t *testing.T) {
 				t.Errorf("stats %+v, want %d inserted, %d dead-lettered, %d lost, %d curated dead-lettered", st, tc.inserted, tc.dead, tc.lost, tc.curatedDead)
 			}
 			if !tc.deadLetterDir {
-				if n := deadLetterLines(t, dlPath); n != tc.dead {
-					t.Errorf("%d span dead-letter lines, want %d", n, tc.dead)
-				}
-				if tc.dead > 0 {
-					if ids := deadLetterIDs(t, dlPath); !slices.Equal(ids, tc.deadIDs) {
-						t.Errorf("span dead-letter ids %v, want %v", ids, tc.deadIDs)
-					}
+				if ids := deadLetterIDs(t, dlPath); !slices.Equal(ids, tc.deadIDs) {
+					t.Errorf("span dead-letter ids %v, want %v", ids, tc.deadIDs)
 				}
 			}
-			if n := deadLetterLines(t, curatedPath); n != tc.curatedDead {
+			if n := uint64(len(deadLetterIDs(t, curatedPath))); n != tc.curatedDead {
 				t.Errorf("%d curated dead-letter lines, want %d", n, tc.curatedDead)
 			}
 			if s.work.inUse.Load() != 0 || s.draining.Load() != 0 {
