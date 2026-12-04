@@ -50,6 +50,7 @@ from tfc.utils.api_errors import build_error_envelope
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from accounts.models import Workspace
     from simulate.models import HarnessSuiteVersion
     from simulate.services.harness_actor_rules import ActorRecord
     from simulate.services.harness_scenario_lifecycle import LifecycleView
@@ -249,16 +250,14 @@ def _validate_github_installation(
 
 
 def _connected_build_runtime(
-    organization_id: Any, workspace: Any, payload: dict[str, Any]
+    organization_id: Any, workspace: Workspace | None, payload: dict[str, Any]
 ) -> Any:
     """The version a creation from an agent connected on the Agents page builds:
     the named one, else production. None for any other creation, which keeps the
     source it sent."""
     from simulate.models import HarnessAgentVersionRuntime
-    from simulate.services.harness_agent_versions import (
-        connected_agent,
-        selected_agent_scope,
-    )
+    from simulate.services.harness_agent_versions import connected_agent
+    from simulate.services.voice_binding import workspace_scope_q
 
     metadata = payload.get("metadata") or {}
     try:
@@ -266,7 +265,7 @@ def _connected_build_runtime(
     except ValueError:
         return None
     definition = AgentDefinition.no_workspace_objects.filter(
-        selected_agent_scope(workspace),
+        workspace_scope_q(workspace, organization_id),
         id=definition_id,
         organization_id=organization_id,
         deleted=False,
@@ -332,13 +331,11 @@ def _with_reused_agent_names(
 
 
 def _environment_build_runtime(
-    organization_id: Any, workspace: Any, payload: dict[str, Any]
+    organization_id: Any, workspace: Workspace | None, payload: dict[str, Any]
 ) -> Any:
     from simulate.models import HarnessAgentVersionRuntime
-    from simulate.services.harness_agent_versions import (
-        environment_owned,
-        selected_agent_scope,
-    )
+    from simulate.services.harness_agent_versions import environment_owned
+    from simulate.services.voice_binding import workspace_scope_q
 
     metadata = payload.get("metadata") or {}
     try:
@@ -351,8 +348,10 @@ def _environment_build_runtime(
     return _when_buildable(
         definition_id,
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            selected_agent_scope(workspace, prefix="agent_definition__"),
             agent_definition_id=definition_id,
+            agent_definition__in=AgentDefinition.no_workspace_objects.filter(
+                workspace_scope_q(workspace, organization_id)
+            ),
             agent_version_id=version_id,
             agent_version__deleted=False,
             agent_definition__organization_id=organization_id,
@@ -1718,8 +1717,8 @@ def _builds_connected_agent(organization, workspace, payload) -> bool:
     from simulate.services.harness_agent_versions import (
         _connector_agent_type,
         environment_owned,
-        selected_agent_scope,
     )
+    from simulate.services.voice_binding import workspace_scope_q
 
     raw = ((payload.get("metadata") or {}).get("agent_definition_id")) or ""
     try:
@@ -1728,7 +1727,7 @@ def _builds_connected_agent(organization, workspace, payload) -> bool:
         return False
     definition = (
         AgentDefinition.no_workspace_objects.filter(
-            selected_agent_scope(workspace),
+            workspace_scope_q(workspace, organization.id),
             id=definition_id,
             organization=organization,
             deleted=False,
@@ -2500,7 +2499,7 @@ class HostedHarnessProvider:
                 details={
                     "reason": named_version_refusal(
                         organization.id,
-                        getattr(workspace, "id", None),
+                        workspace,
                         payload.get("metadata") or {},
                     )
                 },

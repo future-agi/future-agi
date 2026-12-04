@@ -24,13 +24,24 @@ from simulate.services.agent_versions import (
     manual_version,
     set_production,
 )
+from simulate.services.alk_simulate_ingestion import (
+    ALKSimulateIngestionError,
+    _provision_agent_definition,
+)
 from simulate.services.harness_agent_versions import (
     POLICY_KEY,
     _requested_definition,
+    bound_environments,
     check_creation_credentials,
     create_agent_version,
+    provider_agent,
+    provider_agent_key,
 )
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import HostedHarnessError, _bound_definition
+from simulate.services.hosted_harness_gateway import (
+    _bound_agent_definition,
+    _ExportRefused,
+)
 from simulate.tests.test_harness_agent_creation import (
     _body,
     _job,
@@ -183,6 +194,50 @@ def test_an_environment_follows_production_only_when_asked(
     assert job.payload["metadata"][POLICY_KEY] == "follow"
 
 
+def _without_workspace(definition):
+    AgentDefinition.no_workspace_objects.filter(id=definition.id).update(workspace=None)
+    AgentVersion.no_workspace_objects.filter(agent_definition=definition).update(
+        workspace=None
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_definition=definition
+    ).update(workspace=None)
+    definition.refresh_from_db()
+
+
+def _agent_count(organization):
+    return AgentDefinition.no_workspace_objects.filter(
+        organization=organization
+    ).count()
+
+
+@pytest.fixture
+def other_workspace(user):
+    return Workspace.objects.create(
+        name="Other",
+        organization=user.organization,
+        is_active=True,
+        created_by=user,
+    )
+
+
+SCOPES = pytest.mark.parametrize(
+    ("agent_in", "job_in", "found"),
+    [
+        ("workspace", "workspace", True),
+        ("workspace", "other", False),
+        ("none", "workspace", True),
+        ("none", "other", False),
+    ],
+)
+
+
+def _scoped(definition, agent_in, job_in, workspace, other_workspace):
+    if agent_in == "none":
+        _without_workspace(definition)
+    return workspace if job_in == "workspace" else other_workspace
+
+
 def test_a_saved_agent_with_no_workspace_is_built_from_not_copied(
     client,
     user,
@@ -191,10 +246,7 @@ def test_a_saved_agent_with_no_workspace_is_built_from_not_copied(
     agent,
     production,  # noqa: F811
 ):
-    AgentDefinition.no_workspace_objects.filter(id=agent.id).update(workspace=None)
-    AgentVersion.no_workspace_objects.filter(agent_definition=agent).update(
-        workspace=None
-    )
+    _without_workspace(agent)
 
     with (
         patch(PUBLIC_ONLY, return_value=None) as public_only,
@@ -219,33 +271,115 @@ def test_a_saved_agent_with_no_workspace_is_built_from_not_copied(
     assert metadata["agent_definition_owner"] == "connected"
     assert metadata["agent_definition_id"] == str(agent.id)
     assert "requested_agent_definition_id" not in metadata
-    assert (
-        AgentDefinition.no_workspace_objects.filter(
-            organization=user.organization
-        ).count()
-        == 1
-    )
+    assert _agent_count(user.organization) == 1
 
 
-@pytest.mark.parametrize(("where", "found"), [("default", True), ("other", False)])
-def test_a_saved_agent_with_no_workspace_is_found_only_from_the_default_workspace(
-    user, workspace, agent, where, found
+@SCOPES
+def test_a_creation_finds_its_agent_only_in_the_jobs_scope(
+    user, workspace, other_workspace, agent, agent_in, job_in, found
 ):
-    AgentDefinition.no_workspace_objects.filter(id=agent.id).update(workspace=None)
-    job_workspace = workspace
-    if where == "other":
-        job_workspace = Workspace.objects.create(
-            name="Other",
-            organization=user.organization,
-            is_active=True,
-            created_by=user,
-        )
+    job_workspace = _scoped(agent, agent_in, job_in, workspace, other_workspace)
     job = HostedHarnessJob(organization=user.organization, workspace=job_workspace)
 
     definition, reason = _requested_definition(job, agent.id, "auto")
 
     assert (definition is not None) is found
     assert reason == (None if found else "not_found")
+
+
+@SCOPES
+def test_the_run_binds_the_pinned_versions_agent_only_in_the_jobs_scope(
+    user, workspace, other_workspace, agent, production, agent_in, job_in, found
+):
+    job_workspace = _scoped(agent, agent_in, job_in, workspace, other_workspace)
+    job = HostedHarnessJob(
+        organization=user.organization,
+        workspace=job_workspace,
+        agent_version_id=production.id,
+    )
+
+    definition = _bound_definition(job)
+
+    assert (definition is not None and definition.id == agent.id) is found
+
+
+@SCOPES
+def test_the_run_test_takes_the_named_agent_only_in_the_jobs_scope(
+    user, workspace, other_workspace, agent, agent_in, job_in, found
+):
+    job_workspace = _scoped(agent, agent_in, job_in, workspace, other_workspace)
+
+    if found:
+        definition = _provision_agent_definition(
+            user.organization, str(agent.id), None, "", workspace=job_workspace
+        )
+        assert definition.id == agent.id
+    else:
+        with pytest.raises(ALKSimulateIngestionError):
+            _provision_agent_definition(
+                user.organization, str(agent.id), None, "", workspace=job_workspace
+            )
+    assert _agent_count(user.organization) == 1
+
+
+@SCOPES
+def test_the_export_reads_the_bound_agent_only_in_the_jobs_scope(
+    user, workspace, other_workspace, agent, agent_in, job_in, found
+):
+    job_workspace = _scoped(agent, agent_in, job_in, workspace, other_workspace)
+    job = HostedHarnessJob(organization=user.organization, workspace=job_workspace)
+    payload = {"metadata": {"agent_definition_id": str(agent.id)}}
+
+    if found:
+        assert _bound_agent_definition(job, payload).id == agent.id
+    else:
+        with pytest.raises(_ExportRefused) as refused:
+            _bound_agent_definition(job, payload)
+        assert refused.value.reason == "not_bound"
+
+
+@SCOPES
+def test_an_environment_reaches_its_agent_only_in_the_agents_scope(
+    client,
+    user,
+    workspace,
+    other_workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+    agent_in,
+    job_in,
+    found,
+):
+    environment = _job(_post(client, workspace, _creation(agent)))
+    job_workspace = _scoped(agent, agent_in, job_in, workspace, other_workspace)
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        workspace=job_workspace
+    )
+
+    reached = [one.id for one in bound_environments(agent.id)]
+
+    assert reached == ([environment.id] if found else [])
+
+
+def test_the_run_of_a_saved_agent_with_no_workspace_binds_that_agent(
+    client,
+    user,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    _without_workspace(agent)
+    environment = _job(_post(client, workspace, _creation(agent)))
+    assert environment.payload["metadata"]["agent_definition_owner"] == "connected"
+
+    _provision(environment, modality="text")
+
+    environment.refresh_from_db()
+    run_test = RunTest.no_workspace_objects.get(id=environment.run_test_id)
+    assert run_test.agent_definition_id == agent.id
+    assert _agent_count(user.organization) == 1
 
 
 def test_a_creation_can_pin_a_specific_ready_version(
@@ -615,6 +749,25 @@ def test_a_hosted_agent_builds_from_its_connect_version(
     assert AgentVersion.objects.filter(agent_definition=definition).count() == 1
 
 
+@SCOPES
+def test_a_provider_agent_is_found_by_its_assistant_only_in_the_jobs_scope(
+    user,
+    workspace,
+    other_workspace,
+    hosted,  # noqa: F811
+    agent_in,
+    job_in,
+    found,
+):
+    definition = hosted.agent_definition
+    job_workspace = _scoped(definition, agent_in, job_in, workspace, other_workspace)
+    key = provider_agent_key("vapi", "asst-1", definition.agent_type, "")
+
+    shared = provider_agent(user.organization_id, job_workspace.id, key, lock=False)
+
+    assert (shared is not None and shared.id == definition.id) is found
+
+
 def test_an_older_livekit_agent_builds_once_a_version_is_added(
     auth_client, user, workspace, settings
 ):
@@ -678,6 +831,7 @@ def _owned_by(version, owner):
     )
 
 
+@pytest.mark.parametrize("agent_in", ["workspace", "none"])
 @pytest.mark.parametrize(
     ("owner", "buildable"),
     [("connected", True), ("environment", True), (None, False)],
@@ -685,15 +839,19 @@ def _owned_by(version, owner):
 def test_build_preflight_and_the_build_agree_on_a_provider_version(
     auth_client,
     client,
+    user,
     workspace,
     gates,
     hosted,  # noqa: F811
     owner,
     buildable,
+    agent_in,
 ):
     _owned_by(hosted, owner)
     definition = hosted.agent_definition
     _link_project(definition, prefix="hosted-prod")
+    if agent_in == "none":
+        _without_workspace(definition)
 
     preflight = auth_client.get(
         f"/simulate/agent-definitions/{definition.id}/build-preflight/",
@@ -713,6 +871,7 @@ def test_build_preflight_and_the_build_agree_on_a_provider_version(
 
     assert preflight["ok"] is buildable, preflight
     assert (built.status_code == status.HTTP_202_ACCEPTED) is buildable, built.content
+    assert _agent_count(user.organization) == 1
     if not buildable:
         assert preflight["checks"][0] == {
             "name": "version",
@@ -725,3 +884,57 @@ def test_build_preflight_and_the_build_agree_on_a_provider_version(
         assert built.status_code == status.HTTP_409_CONFLICT, built.content
         assert built.json()["error"] == "version_not_buildable"
         assert built.json()["reason"] == "unowned"
+
+
+def test_a_livekit_agent_with_no_workspace_builds_from_the_dialogs_request(
+    auth_client, client, user, workspace, gates, settings
+):
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    definition = AgentDefinition.objects.create(
+        agent_name="front desk",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        provider="livekit_bridge",
+        inbound=True,
+        organization=user.organization,
+        workspace=workspace,
+    )
+    _link_project(definition)
+    first = definition.create_version(
+        description="Greet callers.", commit_message="v1", status="active"
+    )
+    ProviderCredentials.objects.create(
+        agent_version=first,
+        provider_type="livekit",
+        api_key="lk-key-123456",
+        api_secret="lk-secret-123456",
+        server_url="wss://lk.example.com",
+        agent_name="old",
+    )
+    version = manual_version(definition, settings={"target_speaks_first": True})
+    with patch(NUDGE):
+        _preflight(version)
+    _without_workspace(definition)
+    preflight = auth_client.get(
+        f"/simulate/agent-definitions/{definition.id}/build-preflight/",
+        {"version_id": str(version.id)},
+    ).json()
+    dialog_request = {
+        "schema_version": "futureagi.harness-job.v1",
+        "scenario_count": 10,
+        "artifacts": {"level": "full"},
+        "source": {"kind": "provider", "visibility": "public"},
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        "metadata": {
+            "name": "front desk environment",
+            "authoring_key": "front desk environment",
+            "agent_definition_id": str(definition.id),
+            "agent_version_id": str(version.id),
+        },
+    }
+
+    job = _job(_post(client, workspace, dialog_request))
+
+    assert preflight["ok"] is True, preflight
+    assert job.agent_version_id == version.id
+    assert job.payload["metadata"]["agent_definition_id"] == str(definition.id)
+    assert _agent_count(user.organization) == 1
