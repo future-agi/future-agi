@@ -36,7 +36,11 @@ import RunBlockedLine from "./RunBlockedLine";
 import RunPlanDrawer from "./RunPlanDrawer";
 import RunPlanNote from "./RunPlanNote";
 import RunSeedLine from "./RunSeedLine";
-import { runsProblem, useMaxRuns } from "../scenarios/trialsLimits";
+import {
+  TRIALS_COPY,
+  runsProblem,
+  useMaxRuns,
+} from "../scenarios/trialsLimits";
 import { named } from "../agents/agentVersionStatus";
 import HeldBackBox from "./HeldBackBox";
 import ChangedSinceProvedBox from "./ChangedSinceProvedBox";
@@ -182,10 +186,13 @@ export default function RunDialog({
     ? undefined
     : scenarioIds.filter((key) => !missing.includes(key));
 
+  // No keys reads as the whole suite on the server, so an empty selection asks for no plan.
+  const planWanted = runAll || runIds.length > 0;
   const plan = useRunPlan(env?.id, picks, {
-    enabled: open && versionsReady,
+    enabled: open && versionsReady && planWanted,
     scenarioKeys: runIds ?? null,
     split: runSplit,
+    trials,
   });
   const allWarnings = plan.data?.warnings || [];
   const changed = allWarnings.filter(
@@ -253,7 +260,7 @@ export default function RunDialog({
       setSplit(null);
       setAgentFellBack(false);
       setRerun("fellBack");
-    } else if (plan.data || plan.isError) {
+    } else if (plan.data || plan.isError || !planWanted) {
       // A plan that failed on the server keeps the re-run's versions.
       setRerun(agentFellBack ? "fellBack" : "done");
     }
@@ -267,6 +274,7 @@ export default function RunDialog({
     refusedPlan,
     plan.data,
     plan.isError,
+    planWanted,
   ]);
 
   let blocked = null;
@@ -278,6 +286,14 @@ export default function RunDialog({
     blocked = COPY.noneInSuite(named(suite));
   }
   if (!blocked && runIds) blocked = runsProblem(runIds.length, trials, maxRuns);
+  // The server counts the calls (scenarios × trials) and names the cap.
+  const {
+    calls,
+    max_executions: maxCalls,
+    trials: planTrials,
+  } = plan.data ?? {};
+  if (!blocked && calls != null && maxCalls != null && calls > maxCalls)
+    blocked = TRIALS_COPY.tooManyRuns(calls / planTrials, planTrials, maxCalls);
   // Tools that reach production are blocked in this controlled test.
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
   if (!blocked && plan.data && !plan.data.runnable)

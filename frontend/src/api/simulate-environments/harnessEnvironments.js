@@ -64,7 +64,9 @@ export const getHarnessEnvironment = async (id) =>
 
 // `picks` ({agent, environment, suite} → version id) carries only the pieces
 // the user changed; the rest run the environment's defaults. A `split` of the
-// locked version with no scenarioIds runs every scenario of that split.
+// locked version with no scenarioIds runs every scenario of that split. A
+// `rerun` ({ sourceRunId, only }) marks a re-run of that run's failed or flaky
+// scenarios; named scenarios still win over the server's pick.
 export const runHarnessEnvironment = async (
   id,
   scenarioIds,
@@ -73,18 +75,23 @@ export const runHarnessEnvironment = async (
   picks,
   seed,
   split,
+  rerun,
 ) =>
   (
     await axios.post(
       environmentRunPath(id),
       {
         // None for a run of them all: the server runs the whole suite, or the split.
-        ...(scenarioIds ? { scenario_ids: scenarioIds } : {}),
+        // A failed/flaky re-run names the run and lets the server pick, since ids sent would win over its pick.
+        ...(scenarioIds && !rerun ? { scenario_ids: scenarioIds } : {}),
         trials,
         ...(split ? { split } : {}),
         ...versionPickFields(picks),
         // Omitted so the run keeps the environment's seed.
         ...(seed != null ? { seed } : {}),
+        ...(rerun
+          ? { source_run_id: rerun.sourceRunId, only: rerun.only }
+          : {}),
       },
       { headers: { "Idempotency-Key": idempotencyKey } },
     )

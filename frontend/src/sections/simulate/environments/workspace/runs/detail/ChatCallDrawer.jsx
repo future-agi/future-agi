@@ -3,7 +3,6 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Box,
   Chip,
-  CircularProgress,
   Stack,
   Typography,
   IconButton,
@@ -25,6 +24,7 @@ import { SCORING_STATUS } from "../runs.constants";
 import { REQUIRED_EVAL_COPY, runOutcome } from "./trace/traceTable.constants";
 import ChatTranscriptPane from "./ChatTranscriptPane";
 import TrialPicker from "./TrialPicker";
+import CallHeadline from "./CallHeadline";
 import CallTracesPanel from "./CallTracesPanel";
 import AttemptSelect from "./AttemptSelect";
 import { ATTEMPT_COPY } from "./attempts.constants";
@@ -34,13 +34,16 @@ import {
   CALL_WORKERS_COPY,
   ownsArrowKeys,
 } from "./callTraces.constants";
-import TrialChangesPanel from "./TrialChangesPanel";
+import TrialChangesPanel, { TrialChangesSkeleton } from "./TrialChangesPanel";
+import { SideNote } from "./SimulatorNote";
+import { sideNoteOf } from "./sideNotes";
 import {
   TRIAL_CHANGES_COPY,
   TRIAL_UNDER_WAY,
   hasSharedRecords,
 } from "./trialChanges.constants";
 import { Meta, Cell, Attr, OutcomeReason } from "./chatDrawerCells";
+import { TranscriptSkeleton } from "../compare/CompareColumnSkeleton";
 import { openingTab } from "./participants/stepLink";
 
 const num = (n) => (n == null ? "-" : Number(n).toLocaleString());
@@ -62,7 +65,7 @@ function RemovedChip() {
 // failed-eval banner and the Analytics / Evals / Messages / Attributes tabs.
 // Checklist and Graph are left out until they have a real feed.
 // Prev/next call, the same controls and ↑/↓ keys as the voice drawer header.
-function NavArrow({ icon, label, onClick, disabled }) {
+export function NavArrow({ icon, label, onClick, disabled }) {
   return (
     <Tooltip arrow title={label}>
       <span>
@@ -99,6 +102,7 @@ export default function ChatCallDrawer({
   trials = null,
   onPickTrial,
   onOpenTrial,
+  openingId = null,
   wide = false,
 }) {
   const [shareOpen, setShareOpen] = useState(false);
@@ -134,6 +138,8 @@ export default function ChatCallDrawer({
     setFocusTurn(null);
   }
   const { callDetail, isLoading, error: detailError } = useCallDetail(task.id);
+  // A trial opened by id shows as loading until it replaces this call.
+  const switching = Boolean(openingId) && openingId !== task.id;
   // Only an attempt of the call shown: a choice made on the previous call is never read against this one's detail.
   const chosen =
     traceCallId === task.id
@@ -224,8 +230,16 @@ export default function ChatCallDrawer({
           flexShrink: 0,
         }}
       >
-        <TrialPicker trials={trials} currentId={task.id} onPick={onPickTrial} />
-        <Typography noWrap sx={{ typography: "s2", color: "text.secondary" }}>
+        <TrialPicker
+          trials={trials}
+          currentId={switching ? openingId : task.id}
+          onPick={onPickTrial}
+        />
+        <CallHeadline task={task} />
+        <Typography
+          noWrap
+          sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
+        >
           Conversation ID :{" "}
           <Box component="span" sx={{ color: "text.primary" }}>
             {task.id}
@@ -317,7 +331,10 @@ export default function ChatCallDrawer({
             {showWorkers ? (
               <Tab value="workers" label={CALL_WORKERS_COPY.tab} />
             ) : null}
-            {(actorsOn || hasSharedRecords(trialState)) && (
+            {(actorsOn ||
+              hasSharedRecords(trialState) ||
+              // Kept while the next call loads, as the panel under it is.
+              (showChanges && (isLoading || switching))) && (
               <Tab value="world_changes" label={TRIAL_CHANGES_COPY.tab} />
             )}
           </CustomTabs>
@@ -356,11 +373,10 @@ export default function ChatCallDrawer({
                 {ATTEMPT_COPY.latestOnly}
               </Typography>
             ) : null}
-            {artifact === "workers" ? null : showChanges && isLoading ? (
+            {artifact === "workers" ? null : showChanges &&
+              (isLoading || switching) ? (
               // Loading, not "not recorded".
-              <Stack alignItems="center" sx={{ py: 6 }}>
-                <CircularProgress size={20} />
-              </Stack>
+              <TrialChangesSkeleton />
             ) : showChanges && detailError && !callDetail ? (
               // The call's detail could not be read: said so, never "not recorded", which is a claim about the trial.
               <Typography
@@ -398,10 +414,9 @@ export default function ChatCallDrawer({
             ) : null}
             {artifact === "workers" ||
             showChanges ||
-            showTraces ? null : isLoading && turns.length === 0 ? (
-              <Stack alignItems="center" sx={{ py: 6 }}>
-                <CircularProgress size={20} />
-              </Stack>
+            showTraces ? null : (isLoading && turns.length === 0) ||
+              switching ? (
+              <TranscriptSkeleton />
             ) : (
               <ChatTranscriptPane
                 turns={turns}
@@ -436,7 +451,11 @@ export default function ChatCallDrawer({
             </Stack>
           </Box>
 
-          {task.status === "error" && task.outcomeReason ? (
+          {sideNoteOf(task) ? (
+            <Box sx={{ mx: 2, mb: 1.5 }}>
+              <SideNote note={sideNoteOf(task)} reason={task.outcomeReason} />
+            </Box>
+          ) : task.status === "error" && task.outcomeReason ? (
             <Stack
               role="alert"
               direction="row"
@@ -548,16 +567,41 @@ export default function ChatCallDrawer({
                   gridTemplateColumns: "repeat(auto-fill, minmax(120px, 1fr))",
                 }}
               >
-                <Cell label="Duration" value={secs(durationMs)} />
-                <Cell label="Turns" value={turnCount ?? "-"} />
-                <Cell label="Words" value={num(stats.words)} />
+                <Cell
+                  label="Duration"
+                  value={secs(durationMs)}
+                  loading={isLoading || switching}
+                />
+                <Cell
+                  label="Turns"
+                  value={turnCount ?? "-"}
+                  loading={isLoading || switching}
+                />
+                <Cell
+                  label="Words"
+                  value={num(stats.words)}
+                  loading={isLoading || switching}
+                />
                 <Cell
                   label="Latency"
                   value={stats.latencyMs != null ? `${stats.latencyMs}ms` : "-"}
+                  loading={isLoading || switching}
                 />
-                <Cell label="Talk ratio" value={talkRatio} />
-                <Cell label="Tool calls" value={num(stats.toolCalls)} />
-                <Cell label="Tokens" value={num(tokens)} />
+                <Cell
+                  label="Talk ratio"
+                  value={talkRatio}
+                  loading={isLoading || switching}
+                />
+                <Cell
+                  label="Tool calls"
+                  value={num(stats.toolCalls)}
+                  loading={isLoading || switching}
+                />
+                <Cell
+                  label="Tokens"
+                  value={num(tokens)}
+                  loading={isLoading || switching}
+                />
               </Box>
             )}
 
@@ -617,6 +661,7 @@ ChatCallDrawer.propTypes = {
   // Trials of this call's scenario, for the picker in the header.
   trials: PropTypes.arrayOf(PropTypes.object),
   onPickTrial: PropTypes.func,
+  openingId: PropTypes.string,
   onOpenTrial: PropTypes.func,
   // A multi-agent call: more of the drawer goes to the artifact.
   wide: PropTypes.bool,

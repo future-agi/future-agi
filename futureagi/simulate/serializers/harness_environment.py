@@ -22,7 +22,7 @@ from simulate.constants.harness_environment import (
     STATUS_RUNNING,
     WORKER_REASON_CODES,
 )
-from simulate.constants.run_outcome import OUTCOME_STATUSES
+from simulate.constants.run_outcome import OUTCOME_STATUSES, SCENARIO_RESULTS
 from simulate.constants.scenario_faults import FAULT_MODES
 from simulate.models import HarnessNudge, HostedHarnessJob
 from simulate.models.harness_versioning import TaskSplit
@@ -47,7 +47,11 @@ from simulate.serializers.requests.run_test_evals import (
     EvalConfigUpdateRequestSerializer,
 )
 from simulate.serializers.response.run_test import RunVersionLabelSerializer
-from simulate.serializers.trial_pass import TrialPassFieldsSerializer
+from simulate.serializers.trial_pass import (
+    ScenarioSummaryFieldsSerializer,
+    TrialPassFieldsSerializer,
+    TrialSerializer,
+)
 from simulate.types import (
     LifecycleState,
     UnprovedNext,
@@ -189,7 +193,9 @@ class RunEnvironmentRefSerializer(serializers.Serializer):
 
 
 class HarnessRunSummarySerializer(
-    GradedPassFieldsSerializer, TrialPassFieldsSerializer
+    GradedPassFieldsSerializer,
+    TrialPassFieldsSerializer,
+    ScenarioSummaryFieldsSerializer,
 ):
     kind = serializers.ChoiceField(choices=(RUN_KIND_ENVIRONMENT, RUN_KIND_SIMULATE))
     test_execution_id = serializers.UUIDField()
@@ -238,6 +244,38 @@ class HarnessRunSummarySerializer(
     )
     started_at = serializers.DateTimeField(allow_null=True)
     completed_at = serializers.DateTimeField(allow_null=True)
+
+
+class ScenarioRunSerializer(serializers.Serializer):
+    """One run of a scenario: its result over the run's trials of it."""
+
+    run_id = serializers.UUIDField(help_text="The run's test execution id.")
+    name = serializers.CharField()
+    agent_version = AgentVersionRefSerializer(allow_null=True)
+    completed_at = serializers.DateTimeField(allow_null=True)
+    result = serializers.ChoiceField(choices=SCENARIO_RESULTS)
+    trials_passed = serializers.IntegerField()
+    trials_scored = serializers.IntegerField()
+    trials = TrialSerializer(many=True)
+
+
+class ScenarioRecentSerializer(serializers.Serializer):
+    runs = serializers.IntegerField()
+    passed = serializers.IntegerField()
+    flaky = serializers.IntegerField()
+    failed = serializers.IntegerField()
+    running = serializers.IntegerField()
+    not_scored = serializers.IntegerField()
+
+
+class ScenarioHistorySerializer(serializers.Serializer):
+    scenario_key = serializers.CharField()
+    runs = ScenarioRunSerializer(many=True, help_text="Newest first.")
+    recent = ScenarioRecentSerializer(help_text="The listed runs by result.")
+
+
+class ScenarioHistoryQuerySerializer(serializers.Serializer):
+    limit = serializers.IntegerField(min_value=1, max_value=50, default=10)
 
 
 class HarnessEnvironmentAgentRefSerializer(serializers.Serializer):
@@ -3279,6 +3317,9 @@ class HarnessRunPlanQuerySerializer(serializers.Serializer):
         help_text="The split of the locked version the run would run; absent previews the scenarios "
         "selected.",
     )
+    trials = serializers.IntegerField(
+        min_value=1, max_value=20, default=1, help_text="Trials per scenario."
+    )
 
     def validate_scenario_keys(self, value: str) -> list[str] | None:
         keys = [key.strip() for key in value.split(",") if key.strip()]
@@ -3340,6 +3381,13 @@ class HarnessRunPlanSerializer(serializers.Serializer):
         child=serializers.CharField(),
         required=False,
         help_text="The scenarios a run of the split would run, in suite order; absent without a split.",
+    )
+    trials = serializers.IntegerField(help_text="Trials per scenario, as asked.")
+    calls = serializers.IntegerField(
+        help_text="The calls the run would make: selected scenarios × trials."
+    )
+    max_executions = serializers.IntegerField(
+        help_text="The most calls one run may make; a larger run is refused."
     )
 
 

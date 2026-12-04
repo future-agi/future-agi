@@ -8,6 +8,7 @@ import { SCENARIO_SHAPE } from "./scenarios.shapes";
 import { ACTORS_COPY } from "../actors/actors.constants";
 import { LifecycleHeaderLine, LifecycleSection } from "./ScenarioLifecycle";
 import ArchiveScenarioButton from "./ArchiveScenarioButton";
+import ScenarioTrialsByRun from "./ScenarioTrialsByRun";
 import {
   TEST_CONDITIONS_COPY,
   testConditionRoute,
@@ -33,6 +34,7 @@ const SECTION_HEAD = {
 
 export default function ScenarioDrawer({
   envId,
+  runTestId,
   row,
   onClose,
   onEdit,
@@ -101,6 +103,7 @@ export default function ScenarioDrawer({
           <Box sx={{ flex: 1, overflow: "auto" }}>
             <ScenarioSheet
               envId={envId}
+              runTestId={runTestId}
               row={row}
               testConditions={testConditions}
               locked={locked}
@@ -114,6 +117,8 @@ export default function ScenarioDrawer({
 
 ScenarioDrawer.propTypes = {
   envId: PropTypes.string,
+  // The environment's runs sit under it; Trials by run opens their calls.
+  runTestId: PropTypes.string,
   row: SCENARIO_SHAPE,
   onClose: PropTypes.func.isRequired,
   onEdit: PropTypes.func,
@@ -124,7 +129,13 @@ ScenarioDrawer.propTypes = {
   onLifecycleChange: PropTypes.func,
 };
 
-function ScenarioSheet({ envId, row, testConditions = false, locked = false }) {
+function ScenarioSheet({
+  envId,
+  runTestId,
+  row,
+  testConditions = false,
+  locked = false,
+}) {
   const persona = row.persona?.name ? row.persona : null;
   const goals = normaliseSubTasks(row.subTasks);
   const problem = row.doorProblem;
@@ -308,6 +319,12 @@ function ScenarioSheet({ envId, row, testConditions = false, locked = false }) {
         sectionSx={SECTION_HEAD}
         locked={locked}
       />
+      <ScenarioTrialsByRun
+        envId={envId}
+        runTestId={runTestId}
+        scenarioKey={row.scenarioKey}
+        headSx={SECTION_HEAD}
+      />
       {rows.length > 0 && (
         <Box>
           <Typography sx={SECTION_HEAD}>Scenario</Typography>
@@ -332,6 +349,7 @@ function ScenarioSheet({ envId, row, testConditions = false, locked = false }) {
 
 ScenarioSheet.propTypes = {
   envId: PropTypes.string,
+  runTestId: PropTypes.string,
   row: SCENARIO_SHAPE,
   testConditions: PropTypes.bool,
   locked: PropTypes.bool,

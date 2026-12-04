@@ -234,12 +234,12 @@ export default function EnvironmentWorkspace() {
   const changesReviewOpen = searchParams.has("reviewChanges");
   const runMutation = useMutation({
     meta: { errorHandled: true },
-    mutationFn: async ({ ids, trials, picks, seed, split }) => {
+    mutationFn: async ({ ids, trials, picks, seed, split, rerun }) => {
       // Run-all names no scenarios, so a suite past 1,000 can start; a composition
       // with unscorable cases names the rest instead. Run-all of a split sends no
       // keys: the server runs the split's.
       const scenarioIds =
-        ids === undefined && !split && unscorable.size
+        ids === undefined && !split && !rerun && unscorable.size
           ? (
               await resolveScenarioSelection(env.id, {
                 mode: "all",
@@ -256,6 +256,7 @@ export default function EnvironmentWorkspace() {
         picks?.suite ?? null,
         seed ?? null,
         split ?? null,
+        rerun ?? null,
       ]);
       if (pendingSubmission.current?.selection !== selection) {
         pendingSubmission.current = {
@@ -271,6 +272,7 @@ export default function EnvironmentWorkspace() {
         picks,
         seed,
         split,
+        rerun,
       );
     },
     onSuccess: (run) => {
@@ -307,7 +309,7 @@ export default function EnvironmentWorkspace() {
   });
   // With versioning on, a run first asks which versions to use; a re-run
   // pre-selects the versions it ran with.
-  const startRun = (ids, trials, { initialPicks, seed } = {}) => {
+  const startRun = (ids, trials, { initialPicks, seed, rerun } = {}) => {
     if (source !== "harness") {
       navigate(runSimulationTarget(env));
       return;
@@ -320,11 +322,12 @@ export default function EnvironmentWorkspace() {
         trials,
         initialPicks,
         seed,
+        rerun,
         request: runRequests.current,
       });
       return;
     }
-    runMutation.mutate({ ids, trials, seed });
+    runMutation.mutate({ ids, trials, seed, rerun });
   };
   // Opens the run plan, or expands it when collapsed; never starts a run.
   const openRunPlan = () => {
@@ -391,6 +394,7 @@ export default function EnvironmentWorkspace() {
           picks: resolved,
           seed,
           split,
+          rerun: runDialog.rerun,
         })
       }
       submitting={runMutation.isPending}

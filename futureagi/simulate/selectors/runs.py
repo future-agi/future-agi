@@ -67,3 +67,13 @@ def validation_jobs(path: str = "") -> Q:
     """A pairing's validation jobs: their payload marks them certify-only. Every query that keeps or leaves out
     validation jobs uses this one form; ``validation.certify_only`` is its in-memory twin."""
     return Q(**{f"{path}payload__contains": {"metadata": {"certify_only": True}}})
+
+
+def run_agent_version(execution: TestExecution):
+    """The agent version a run names: the one it recorded, else its run test's,
+    else its agent's latest. The runs list, the run page and compare all read it."""
+    version = execution.agent_version or execution.run_test.agent_version
+    if version is not None:
+        return version
+    agent = execution.agent_definition
+    return agent.latest_version if agent is not None else None

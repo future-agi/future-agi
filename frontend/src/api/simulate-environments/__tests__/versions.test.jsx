@@ -532,6 +532,7 @@ describe("useRunPlan", () => {
       null,
       null,
       null,
+      null,
     ]);
     expect(
       client.getQueryData(runPlanKey("env-1", { environment: "e1" })),
@@ -548,6 +549,19 @@ describe("useRunPlan", () => {
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/run-plan/",
       { params: { scenario_keys: "k1,k2" } },
+    );
+  });
+
+  it("asks with the trials, so the plan counts the run's calls", async () => {
+    axios.get.mockResolvedValue({ data: PLAN });
+    const { result } = renderHook(
+      () => useRunPlan("env-1", {}, { scenarioKeys: ["k1"], trials: 3 }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(axios.get).toHaveBeenCalledWith(
+      "/simulate/api/harness-environments/env-1/run-plan/",
+      { params: { scenario_keys: "k1", trials: 3 } },
     );
   });
 

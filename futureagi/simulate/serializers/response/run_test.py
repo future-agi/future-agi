@@ -23,7 +23,10 @@ from simulate.serializers.harness_job import (
     RunStopSerializer,
     RunVersionLabelSerializer,
 )
-from simulate.serializers.trial_pass import TrialPassFieldsSerializer
+from simulate.serializers.trial_pass import (
+    ScenarioSummaryFieldsSerializer,
+    TrialPassFieldsSerializer,
+)
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tracer.serializers.filters import json_object_field, skill_filter_list_field
 
@@ -142,7 +145,9 @@ class AddEvalConfigResponseSerializer(serializers.Serializer):
 
 
 class TestExecutionItemResponseSerializer(
-    GradedPassFieldsSerializer, TrialPassFieldsSerializer
+    GradedPassFieldsSerializer,
+    TrialPassFieldsSerializer,
+    ScenarioSummaryFieldsSerializer,
 ):
     """
     Response shape for a single item in GET /run-tests/{run_test_id}/executions/.
