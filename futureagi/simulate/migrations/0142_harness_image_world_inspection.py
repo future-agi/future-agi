@@ -8,7 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0028_merge_authtoken_scope_and_simulation_agent_key"),
-        ("simulate", "0140_simulate_ask_and_eval_result"),
+        ("simulate", "0141_backfill_hosted_production_projects"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
@@ -43,7 +43,10 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("probe_source", models.CharField(default="", max_length=32)),
-                ("resolved_image_digest", models.CharField(default="", max_length=128)),
+                (
+                    "resolved_image_digest",
+                    models.CharField(default="", max_length=1100),
+                ),
                 (
                     "status",
                     models.CharField(

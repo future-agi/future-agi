@@ -345,8 +345,10 @@ class TestImageRefRuntimeAndSlugValidation:
         [
             PINNED_IMAGE,
             "postgres@sha256:" + "0" * 64,
-            "localhost:5000/org/app:v1.2@sha256:" + "f" * 64,
+            "123456789012.dkr.ecr.us-east-1.amazonaws.com/acme/returns-desk:v1.2@sha256:"
+            + "f" * 64,
             "us-central1-docker.pkg.dev/proj/repo/img@sha256:" + "9" * 64,
+            "registry.acme.example:5000/org/app:v1.2@sha256:" + "e" * 64,
         ],
     )
     def test_valid_pinned_refs_pass(self, ref):
@@ -358,7 +360,7 @@ class TestImageRefRuntimeAndSlugValidation:
             "ghcr.io/acme/app:latest",
             "postgres:16",
             "postgres",
-            "localhost:5000/org/app:v1",
+            "registry.acme.example:5000/org/app:v1",
         ],
     )
     def test_unpinned_refs_raise_400(self, ref):
@@ -382,6 +384,15 @@ class TestImageRefRuntimeAndSlugValidation:
             f"{PINNED_IMAGE} && id",
             "ghcr.io/acme/../evil@sha256:" + "a" * 64,
             "ghcr.io/acme/app@sha256:" + "a" * 64 + "@sha256:" + "b" * 64,
+            # SSRF / internal registry host protections
+            "localhost:5000/org/app@sha256:" + "f" * 64,
+            "127.0.0.1:5000/org/app@sha256:" + "f" * 64,
+            "10.0.0.5:5000/x@sha256:" + "f" * 64,
+            "169.254.169.254:80/a/b@sha256:" + "f" * 64,
+            "100.64.0.1:5000/x@sha256:" + "f" * 64,
+            "metadata.google.internal/x@sha256:" + "f" * 64,
+            "internal-registry:5000/x@sha256:" + "f" * 64,
+            "0177.0.0.1:5000/x@sha256:" + "f" * 64,
         ],
     )
     def test_bad_or_unsafe_refs_raise_400(self, ref):
@@ -389,6 +400,46 @@ class TestImageRefRuntimeAndSlugValidation:
             validate_pinned_image_ref(ref)
         assert exc.value.status_code == 400
         assert exc.value.code == "image_ref_invalid"
+
+    def test_dns_resolving_to_private_or_metadata_ip_is_blocked(self, monkeypatch):
+        from tfc.utils import ssrf_guard
+
+        def fake_getaddrinfo(_host, _port):
+            return [(2, 1, 6, "", ("169.254.169.254", 0))]
+
+        monkeypatch.setattr(ssrf_guard.socket, "getaddrinfo", fake_getaddrinfo)
+        with pytest.raises(HostedHarnessError) as exc:
+            harness_image_worlds._assert_registry_host_public(PINNED_IMAGE)
+        assert exc.value.status_code == 400
+        assert exc.value.code == "image_ref_invalid"
+        assert exc.value.details["failed_stage"] == "verify_access"
+
+    @pytest.mark.django_db
+    def test_long_ecr_resolved_image_digest_persists(
+        self, organization, workspace, user, monkeypatch
+    ):
+        ecr_ref = (
+            "123456789012.dkr.ecr.us-east-1.amazonaws.com/acme/returns-desk@sha256:"
+            + "b" * 64
+        )
+        assert len(ecr_ref) > 128
+
+        monkeypatch.setattr(
+            harness_image_worlds,
+            "_alk_inspect",
+            lambda *_args, **_kwargs: _sample_alk_inspection(
+                image_ref=ecr_ref, resolved_image_digest=ecr_ref
+            ),
+        )
+        row = inspect_image_world(
+            organization,
+            workspace,
+            user,
+            image_ref=ecr_ref,
+            runtime="sqlite_mcp",
+        )
+        row.refresh_from_db()
+        assert row.resolved_image_digest == ecr_ref
 
     @pytest.mark.parametrize("runtime", ["postgres_rest", "mysql_rest", "sqlite_mcp"])
     def test_all_three_runtimes_are_supported(self, runtime):

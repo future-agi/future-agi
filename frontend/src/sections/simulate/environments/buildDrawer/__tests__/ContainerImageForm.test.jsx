@@ -213,7 +213,7 @@ describe("ContainerImageForm (World from your image)", () => {
     expect(within(header).queryByText("UI only")).toBeNull();
     expect(
       screen.getByText(
-        "Inspected in an isolated sandbox: no network, no secrets, a read-only copy.",
+        "Read-only metadata inspection: only table schemas and tool definitions are stored — no row values or secrets.",
       ),
     ).toBeInTheDocument();
 
@@ -537,8 +537,12 @@ describe("ContainerImageForm (World from your image)", () => {
     expect(sessionStorage.getItem(ACTIVE_IMAGE_WORLD_STORAGE_KEY)).toBeNull();
     expect(screen.getByText("6 starter scenarios")).toBeInTheDocument();
     expect(screen.getByText("Dec 3, 2026")).toBeInTheDocument();
-    expect(screen.getByText(`${RELEASE_DIGEST.slice(0, 19)}…`)).toBeInTheDocument();
-    expect(screen.getByText(`${IMAGE_DIGEST.slice(0, 19)}…`)).toBeInTheDocument();
+    expect(
+      screen.getByText(`${RELEASE_DIGEST.slice(0, 19)}…`),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(`${IMAGE_DIGEST.slice(0, 19)}…`),
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Published" })).toBeDisabled();
 
     // Re-inspect a new digest keeps world name & runtime, resets image & review state
@@ -609,7 +613,8 @@ describe("ContainerImageForm (World from your image)", () => {
       response: {
         data: {
           error: "image_not_found",
-          message: "Manifest sha256:0123... was not found in ghcr.io/acme/returns-desk.",
+          message:
+            "Manifest sha256:0123... was not found in ghcr.io/acme/returns-desk.",
           failed_stage: "resolve_digest",
         },
       },
@@ -628,9 +633,7 @@ describe("ContainerImageForm (World from your image)", () => {
     expect(
       screen.getByText(/Check the registry path and @sha256: digest/i),
     ).toBeInTheDocument();
-    const resolveItem = screen
-      .getByText("Resolve pinned digest")
-      .closest("li");
+    const resolveItem = screen.getByText("Resolve pinned digest").closest("li");
     expect(resolveItem).toHaveAttribute("data-stage-status", "failed");
   });
 
@@ -639,7 +642,8 @@ describe("ContainerImageForm (World from your image)", () => {
       response: {
         data: {
           error: "runtime_unsupported",
-          message: "Detected Go gRPC server without a supported database adapter.",
+          message:
+            "Detected Go gRPC server without a supported database adapter.",
           failed_stage: "detect_runtime",
           supported_runtimes: ["postgres_rest", "mysql_rest", "sqlite_mcp"],
         },
@@ -664,12 +668,13 @@ describe("ContainerImageForm (World from your image)", () => {
     expect(detectItem).toHaveTextContent(/— failed/);
   });
 
-  it("Refusal 3 (network): stops stepper at inspect_schema and explains sealed --network=none sandbox", async () => {
+  it("Refusal 3 (network): stops stepper at inspect_schema and explains outbound network refusal", async () => {
     inspectImageWorld.mockRejectedValueOnce({
       response: {
         data: {
           error: "network_refused",
-          message: "Image attempted outbound TCP connection to api.stripe.com:443.",
+          message:
+            "Image attempted outbound TCP connection to api.stripe.com:443.",
           failed_stage: "inspect_schema",
         },
       },
@@ -683,10 +688,12 @@ describe("ContainerImageForm (World from your image)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Inspect image" }));
 
     expect(
-      await screen.findByText("Network access refused in sealed sandbox"),
+      await screen.findByText("Network access refused during inspection"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/--network=none sandbox and cannot reach external services/i),
+      screen.getByText(
+        /outbound network access disabled and cannot reach external services/i,
+      ),
     ).toBeInTheDocument();
     const schemaItem = screen
       .getByText("Read schema, tools & personal data")
@@ -746,9 +753,7 @@ describe("ContainerImageForm (World from your image)", () => {
     expect(
       await screen.findByText("Private registry — read-only access required"),
     ).toBeInTheDocument();
-    const verifyItem = screen
-      .getByText("Verify registry access")
-      .closest("li");
+    const verifyItem = screen.getByText("Verify registry access").closest("li");
     expect(verifyItem).toHaveAttribute("data-stage-status", "failed");
 
     const usernameInput = screen.getByLabelText("Registry username");
@@ -1006,7 +1011,8 @@ describe("ContainerImageForm (World from your image)", () => {
         {
           id: "custom_audit",
           label: "External billing webhooks",
-          detail: "Outbound webhook handlers are not executed during inspection.",
+          detail:
+            "Outbound webhook handlers are not executed during inspection.",
         },
       ],
     });

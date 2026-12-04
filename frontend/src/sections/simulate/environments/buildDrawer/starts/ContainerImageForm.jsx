@@ -451,7 +451,7 @@ export default function ContainerImageForm({
         {/* Step 1: The image */}
         <StartCard
           title="1. The image"
-          subtitle="Inspected in an isolated sandbox: no network, no secrets, a read-only copy."
+          subtitle="Read-only metadata inspection: only table schemas and tool definitions are stored — no row values or secrets."
         >
           <Stack spacing={1.75} sx={{ p: 2 }}>
             <Field

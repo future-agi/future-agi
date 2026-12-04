@@ -64,7 +64,7 @@ class HarnessImageWorldInspection(BaseModel):
     image_ref = models.CharField(max_length=1024)
     runtime = models.CharField(max_length=32, choices=Runtime.choices)
     probe_source = models.CharField(max_length=32, default="")
-    resolved_image_digest = models.CharField(max_length=128, default="")
+    resolved_image_digest = models.CharField(max_length=1100, default="")
     status = models.CharField(
         max_length=24, choices=Status.choices, default=Status.INSPECTED
     )

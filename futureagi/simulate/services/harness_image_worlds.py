@@ -9,9 +9,11 @@ ALK-proved companion starter `HarnessSuiteRelease`).
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import tempfile
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +38,13 @@ from simulate.services.harness_releases import (
     register_release,
 )
 from simulate.services.hosted_harness import HostedHarnessError
+from tfc.utils.ssrf_guard import (
+    METADATA_HOSTNAMES,
+    IPClass,
+    SsrfBlocked,
+    assert_url_host_public,
+    classify_ip,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -72,16 +81,16 @@ DEFAULT_NOT_READ: tuple[dict[str, str], ...] = (
         "id": "secrets",
         "label": "Runtime secrets & environment variables",
         "detail": (
-            "Inspection runs in a sealed cloud sandbox with no secrets injected "
-            "and no host environment forwarded."
+            "Workspace secrets and host environment variables are never stored; "
+            "optional registry credentials are used once during inspection and discarded."
         ),
     },
     {
         "id": "network",
         "label": "Live external services & network traffic",
         "detail": (
-            "Inspection runs in a sealed --network=none sandbox; outbound calls "
-            "are refused."
+            "Live external services are not queried or modeled; only schemas "
+            "declared inside the inspected image are captured."
         ),
     },
     {
@@ -444,6 +453,110 @@ def _stage_refusal(
     )
 
 
+_FORBIDDEN_REGISTRY_HOSTS = (
+    frozenset(
+        {
+            "localhost",
+            "host.docker.internal",
+            "gateway.docker.internal",
+        }
+    )
+    | METADATA_HOSTNAMES
+)
+_FORBIDDEN_REGISTRY_SUFFIXES: tuple[str, ...] = (
+    ".localhost",
+    ".local",
+    ".localdomain",
+    ".internal",
+    ".arpa",
+)
+_ALPHA_TLD_RE = re.compile(r"^[a-z]{2,63}$")
+_REGISTRY_DNS_TIMEOUT_SECONDS = 5.0
+
+
+def _extract_registry_host(name_part: str) -> str | None:
+    """Return the normalized registry hostname from an OCI repository string, or None for implicit Docker Hub."""
+    first, sep, _rest = name_part.partition("/")
+    if not sep:
+        return None
+    if "." not in first and ":" not in first and first.lower() != "localhost":
+        return None
+    host = first.rsplit(":", 1)[0] if ":" in first else first
+    return host.strip().lower().rstrip(".")
+
+
+def _validate_registry_host(name_part: str) -> None:
+    """Reject loopback, link-local, metadata, and private/internal registry hosts."""
+    host = _extract_registry_host(name_part)
+    if host is None:
+        return
+    if (
+        not host
+        or host in _FORBIDDEN_REGISTRY_HOSTS
+        or host.endswith(_FORBIDDEN_REGISTRY_SUFFIXES)
+    ):
+        raise _stage_refusal(
+            "image_ref_invalid",
+            "Container image registry host must be a public registry hostname.",
+            status_code=400,
+            failed_stage="resolve_digest",
+        )
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None:
+        if classify_ip(ip) is not IPClass.PUBLIC:
+            raise _stage_refusal(
+                "image_ref_invalid",
+                "Container image registry host cannot target loopback, link-local, or private network addresses.",
+                status_code=400,
+                failed_stage="resolve_digest",
+            )
+        return
+    if "." not in host:
+        raise _stage_refusal(
+            "image_ref_invalid",
+            "Container image registry host must be a public registry hostname.",
+            status_code=400,
+            failed_stage="resolve_digest",
+        )
+    tld = host.rsplit(".", 1)[-1]
+    if not _ALPHA_TLD_RE.fullmatch(tld):
+        raise _stage_refusal(
+            "image_ref_invalid",
+            "Container image registry host must be a public registry hostname.",
+            status_code=400,
+            failed_stage="resolve_digest",
+        )
+
+
+def _assert_registry_host_public(image_ref: str) -> None:
+    """Resolve the image's registry host at pull time and reject private/loopback/metadata IPs."""
+    name_part = image_ref.split("@", 1)[0]
+    host = _extract_registry_host(name_part) or "registry-1.docker.io"
+    try:
+        assert_url_host_public(
+            f"https://{host}",
+            deadline=time.monotonic() + _REGISTRY_DNS_TIMEOUT_SECONDS,
+        )
+    except SsrfBlocked as exc:
+        raise _stage_refusal(
+            "image_ref_invalid",
+            "Container image registry host resolves to a private, loopback, or disallowed address.",
+            status_code=400,
+            failed_stage="verify_access",
+        ) from exc
+    except TimeoutError as exc:
+        raise _stage_refusal(
+            "inspection_timeout",
+            "Timed out resolving the container image registry host.",
+            status_code=504,
+            retryable=True,
+            failed_stage="verify_access",
+        ) from exc
+
+
 def validate_pinned_image_ref(image_ref: str) -> str:
     """Require a shell-safe OCI image reference pinned by lowercase `@sha256:<64-hex>`."""
     if not isinstance(image_ref, str) or not image_ref or len(image_ref) > 1024:
@@ -501,6 +614,7 @@ def validate_pinned_image_ref(image_ref: str) -> str:
             status_code=400,
             failed_stage="resolve_digest",
         )
+    _validate_registry_host(name_part)
     return image_ref
 
 
@@ -795,6 +909,8 @@ def _alk_inspect(
             "Container image inspection runtime (fi.alk.harness.container_image) is not available.",
             status_code=503,
         ) from exc
+
+    _assert_registry_host_public(image_ref)
 
     kwargs: dict[str, Any] = {"image_ref": image_ref, "runtime": runtime}
     if registry_auth is not None:

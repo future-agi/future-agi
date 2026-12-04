@@ -52,14 +52,14 @@ const REFUSAL_COPY = Object.freeze({
     guidance: null,
   },
   network_refused: {
-    title: "Network access refused in sealed sandbox",
+    title: "Network access refused during inspection",
     guidance:
-      "Inspection runs in a sealed --network=none sandbox and cannot reach external services.",
+      "Image inspection runs with outbound network access disabled and cannot reach external services.",
   },
   inspection_timeout: {
     title: "Inspection timed out",
     guidance:
-      "The sandbox did not finish inspecting the image in time. Try again when the registry or image startup is responsive.",
+      "Inspection did not finish in time. Try again when the registry or image startup is responsive.",
   },
   image_ref_unpinned: {
     title: "Pin it by digest",
@@ -77,9 +77,9 @@ const REFUSAL_COPY = Object.freeze({
       "The digest returned by the registry did not match the pinned @sha256: digest you requested.",
   },
   image_probe_failed: {
-    title: "Inspection failed in sandbox",
+    title: "Image inspection failed",
     guidance:
-      "The image could not start or complete inspection cleanly in the isolated sandbox.",
+      "The image could not start or complete metadata inspection cleanly.",
   },
   image_schema_invalid: {
     title: "Unsupported or invalid schema",
