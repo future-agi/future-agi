@@ -12,6 +12,7 @@ import structlog
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.db import models, transaction
+from django.utils.dateparse import parse_datetime
 
 from simulate.constants.live_view import LiveViewEventType, LiveWsFrameType
 
@@ -102,6 +103,49 @@ def sanitize_live_run_event_payload(
             redacted_payload["redacted"] = True
             sanitized["payload"] = redacted_payload
     return sanitized, stripped_sensitive
+
+
+_MAX_SCENARIO_KEY_LENGTH = 255
+
+
+def _format_event_timestamp(value: datetime | str) -> Any:
+    candidate: Any = value
+    if isinstance(candidate, str):
+        parsed = parse_datetime(candidate)
+        if parsed is not None:
+            candidate = parsed
+    if isinstance(candidate, datetime):
+        utc_value = (
+            candidate.replace(tzinfo=UTC)
+            if candidate.tzinfo is None
+            else candidate.astimezone(UTC)
+        )
+        return utc_value.isoformat().replace("+00:00", "Z")
+    return candidate
+
+
+def build_live_run_event_item(
+    *,
+    seq: int,
+    event_type: str,
+    emitted_at: datetime | str,
+    payload: Any,
+) -> dict[str, Any]:
+    """Build the canonical live-view event item matching REST /live/events/ items."""
+    payload_dict: dict[str, Any] = dict(payload) if isinstance(payload, Mapping) else {}
+    raw_scenario_key = payload_dict.get("scenario_key")
+    scenario_key = (
+        raw_scenario_key[:_MAX_SCENARIO_KEY_LENGTH]
+        if isinstance(raw_scenario_key, str) and raw_scenario_key
+        else None
+    )
+    return {
+        "seq": seq,
+        "type": event_type,
+        "at": _format_event_timestamp(emitted_at),
+        "scenario_key": scenario_key,
+        "payload": payload_dict,
+    }
 
 
 def build_live_run_event_frame(seq: int, event_payload: Any) -> dict[str, Any] | None:
@@ -238,6 +282,7 @@ __all__ = [
     "CALL_MONITOR_ALLOWED_PAYLOAD_KEYS",
     "LiveRunChannelMessageType",
     "build_live_run_event_frame",
+    "build_live_run_event_item",
     "build_live_run_resync_frame",
     "live_run_group_name",
     "publish_live_run_event",

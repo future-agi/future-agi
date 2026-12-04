@@ -43,6 +43,19 @@ class LiveRunCloseCode(IntEnum):
     INTERNAL_ERROR = 1011
 
 
+# Close codes that browsers must observe in onclose (no-retry auth/policy set);
+# browsers only surface these after websocket.accept, whereas transient 1011
+# stays unaccepted so clients fall back and retry.
+_BROWSER_VISIBLE_CLOSE_CODES: frozenset[int] = frozenset(
+    {
+        4001,
+        LiveRunCloseCode.UNAUTHORIZED,
+        LiveRunCloseCode.FORBIDDEN,
+        LiveRunCloseCode.POLICY_VIOLATION,
+    }
+)
+
+
 class LiveRunClientFrameType(models.TextChoices):
     PING = "ping", "Ping"
     PONG = "pong", "Pong"
@@ -273,6 +286,7 @@ class LiveRunConsumer(AsyncJsonWebsocketConsumer):
         self.requested_workspace_id: UUID | None = None
         self.user_group_name: str | None = None
         self.run_group_name: str | None = None
+        self._accepted = False
         self._closed = False
         self._last_access_validated_at: float | None = None
         self._access_generation = 0
@@ -281,10 +295,27 @@ class LiveRunConsumer(AsyncJsonWebsocketConsumer):
             self, close_code=LiveRunCloseCode.FORBIDDEN
         )
 
+    async def accept(self, subprotocol: str | None = None, headers: Any = None) -> None:
+        self._accepted = True
+        await super().accept(subprotocol=subprotocol, headers=headers)
+
+    async def close(self, code: int | None = None, reason: str | None = None) -> None:
+        if not self._accepted and code in _BROWSER_VISIBLE_CLOSE_CODES:
+            await self.accept()
+        await super().close(code=code, reason=reason)
+
+    async def _refuse_connect(self, code: LiveRunCloseCode) -> None:
+        """Close a rejected handshake without joining groups or sending data."""
+        self._closed = True
+        self._membership.stop()
+        if not self._accepted and code in _BROWSER_VISIBLE_CLOSE_CODES:
+            await self.accept()
+        await self.close(code=code)
+
     async def connect(self) -> None:
         user = self.scope.get("user")
         if not user or not user.is_authenticated:
-            await self.close(code=LiveRunCloseCode.UNAUTHORIZED)
+            await self._refuse_connect(LiveRunCloseCode.UNAUTHORIZED)
             return
         if not await self._guard.ensure_live(inbound=True):
             return
@@ -293,24 +324,24 @@ class LiveRunConsumer(AsyncJsonWebsocketConsumer):
         resolved_at = time.monotonic()
         organization_id = await self._get_organization_id()
         if organization_id is None:
-            await self.close(code=LiveRunCloseCode.FORBIDDEN)
+            await self._refuse_connect(LiveRunCloseCode.FORBIDDEN)
             return
         self.organization_id = str(organization_id)
 
         if not live_view_enabled(org=self.organization_id):
-            await self.close(code=LiveRunCloseCode.POLICY_VIOLATION)
+            await self._refuse_connect(LiveRunCloseCode.POLICY_VIOLATION)
             return
 
         raw_execution_id = (
             self.scope.get("url_route", {}).get("kwargs", {}).get("test_execution_id")
         )
         if not raw_execution_id:
-            await self.close(code=LiveRunCloseCode.POLICY_VIOLATION)
+            await self._refuse_connect(LiveRunCloseCode.POLICY_VIOLATION)
             return
         try:
             self.execution_uuid = UUID(str(raw_execution_id))
         except ValueError:
-            await self.close(code=LiveRunCloseCode.POLICY_VIOLATION)
+            await self._refuse_connect(LiveRunCloseCode.POLICY_VIOLATION)
             return
         self.test_execution_id = str(self.execution_uuid)
 
@@ -318,7 +349,7 @@ class LiveRunConsumer(AsyncJsonWebsocketConsumer):
             self.scope.get("query_string", b"")
         )
         if not workspace_valid:
-            await self.close(code=LiveRunCloseCode.POLICY_VIOLATION)
+            await self._refuse_connect(LiveRunCloseCode.POLICY_VIOLATION)
             return
         self.requested_workspace_id = requested_workspace_id
 
@@ -330,10 +361,10 @@ class LiveRunConsumer(AsyncJsonWebsocketConsumer):
                 test_execution_id=self.test_execution_id,
                 error_type=type(exc).__name__,
             )
-            await self.close(code=LiveRunCloseCode.INTERNAL_ERROR)
+            await self._refuse_connect(LiveRunCloseCode.INTERNAL_ERROR)
             return
         if not allowed:
-            await self.close(code=LiveRunCloseCode.FORBIDDEN)
+            await self._refuse_connect(LiveRunCloseCode.FORBIDDEN)
             return
 
         self._membership.mark_validated(resolved_at)
@@ -354,7 +385,7 @@ class LiveRunConsumer(AsyncJsonWebsocketConsumer):
                     error_type=type(exc).__name__,
                 )
                 await self._leave_all_groups()
-                await self.close(code=LiveRunCloseCode.INTERNAL_ERROR)
+                await self._refuse_connect(LiveRunCloseCode.INTERNAL_ERROR)
                 return
 
         await self.accept()
