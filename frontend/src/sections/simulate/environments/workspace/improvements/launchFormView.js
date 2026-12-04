@@ -3,6 +3,16 @@
 // hold a fix, and it stops at the limit with the best it found.
 import { formatCredits, formatMinutes } from "./fixRunView";
 
+// A bordered key-value sheet: the plan's rows read as one block.
+export const sheetSx = {
+  border: 1,
+  borderColor: "divider",
+  borderRadius: 1,
+  px: 1.5,
+  py: 0.5,
+  "& > *:first-of-type": { pt: 1 },
+};
+
 // Fewer failing cases than a fix needs: it first writes variations of each.
 export const needsVariations = (picked, limits) =>
   picked > 0 && picked < (limits?.cases_min ?? 0);
@@ -29,7 +39,19 @@ export function countsLine(picked, protectedCount, limits, heldBack) {
   } else if (needsVariations(picked, limits)) {
     failing = `${picked} failing, and up to ${picked * limits.variations_per_case} variations of them`;
   }
-  return `${failing} · ${protectedCount} protected`;
+  return `${failing} · ${protectedCount} must-pass`;
+}
+
+// X4: One must-pass number with its breakdown ("Must-pass 9 · 5 re-run with each candidate").
+export function mustPassSummaryLine(summary, protectedCount) {
+  if (!summary || summary.total == null) return null;
+  const rerun =
+    typeof protectedCount === "number"
+      ? protectedCount
+      : summary.rerun_with_candidate;
+  const total = Math.max(summary.total, rerun);
+  if (total <= 0) return null;
+  return `Must-pass ${total} · ${rerun} re-run with each candidate`;
 }
 
 // With so few, too few cases can be held back to verify the fix, however well it
@@ -73,8 +95,8 @@ export function reviewSentence({
     .map((s) => s.label.toLowerCase());
   return `Fix ${plural(targets, "failing case", "failing cases")} without breaking ${plural(
     protectedCount,
-    "protected case",
-    "protected cases",
+    "must-pass case",
+    "must-pass cases",
   )}, changing ${listOf(labels)} only, up to ${formatCredits(budget)} or ${formatMinutes(minutes)}.`;
 }
 
@@ -174,7 +196,7 @@ export function launchError({
     return `Pick at most ${limits.scenarios_max} cases to fix.`;
   }
   if (protectedKeys.some((k) => targets.includes(k))) {
-    return "A case can't be both fixed and protected.";
+    return "A case can't be both a target and must-pass.";
   }
   if (!surfaces.length) return "Pick at least one part it may change.";
   return guardsError({ models, seenModels, costLimit });

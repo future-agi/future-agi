@@ -16,7 +16,10 @@ import {
   patchFileName,
 } from "src/api/simulate-environments/fixRuns";
 
-import { useCodingAgentAttemptsEnabled } from "src/api/simulate-environments/codingAgent";
+import {
+  isOutsideAttempt,
+  useCodingAgentAttemptsEnabled,
+} from "src/api/simulate-environments/codingAgent";
 
 import { downloadText } from "./downloadText";
 import { fixName, winnerOf } from "./fixRunView";
@@ -31,7 +34,7 @@ export default function EpochMoreMenu({ fix }: { fix: AgentFixRunDetailApi }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const winner = fix.state === "ready" ? winnerOf(fix) : null;
   const close = () => setAnchor(null);
-  const codingAgent = useCodingAgentAttemptsEnabled();
+  const codingAgent = useCodingAgentAttemptsEnabled() && isOutsideAttempt(fix);
   const brief = useCopyForCodingAgent(fix.source_run_id);
 
   const copyId = async () => {

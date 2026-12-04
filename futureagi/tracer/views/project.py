@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from datetime import timedelta
 from functools import wraps
 
@@ -29,12 +30,16 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.project import Project
 from tracer.models.trace_scan import TraceScanConfig
-from tracer.queries.projects import apply_project_list_filters
+from tracer.queries.projects import (
+    annotate_linked_agent,
+    apply_project_list_filters,
+)
 from tracer.serializers.filters import (
     ObserveGraphDataQuerySerializer,
     ObserveGraphDataResponseSerializer,
 )
 from tracer.serializers.project import (
+    ProjectDetailQuerySerializer,
     ProjectDetailResponseSerializer,
     ProjectGraphDataQuerySerializer,
     ProjectGraphDataResponseSerializer,
@@ -111,6 +116,7 @@ from tracer.utils.helper import (
     get_sort_query,
 )
 from tracer.utils.parsers import NestingSafeJSONParser
+from tracer.utils.pii_settings import invalidate_pii_cache_on_commit
 from tracer.utils.project_tags import TAGS_TOO_DEEP_TO_STORE, tag_validation_error
 from tracer.utils.property_registry import validate_property_graph_namespace
 
@@ -186,6 +192,59 @@ _PROJECT_USER_GRAPH_READ_SETTINGS = {
 # ClickHouse, so a PostgreSQL count misses them; that count is kept only as a
 # fallback when the rollup cannot be read.
 _PROJECT_TRACE_COUNT_WINDOW_DAYS = 30
+
+_PROJECT_HAS_TRACES_TIMEOUT_MS = 2_000
+_PROJECT_HAS_TRACES_READ_SETTINGS = {
+    "max_threads": 1,
+    "max_memory_usage": 256 * 1024 * 1024,
+    "max_bytes_to_read": 256 * 1024 * 1024,
+    "max_result_rows": 1,
+    "read_overflow_mode": "throw",
+    "result_overflow_mode": "throw",
+    "timeout_overflow_mode": "throw",
+}
+
+
+def _project_has_traces(project_id: str) -> bool | None:
+    """Bounded ClickHouse presence check for a single Observe project's traces.
+
+    Reads the lightweight ``trace_count_rollup`` first and falls back to
+    ``spans`` for projects predating the rollup. Fails open to ``None`` on
+    ClickHouse errors or budget exhaustion so callers render a neutral state.
+    """
+    try:
+        service = V2AnalyticsQueryService()
+        if not service.supports_per_query_read_settings:
+            raise RuntimeError("has_traces check requires enforced per-query limits")
+        deadline = ReadDeadline.start(_PROJECT_HAS_TRACES_TIMEOUT_MS)
+        remaining = deadline.remaining_ms()
+        rollup = service.execute_ch_query(
+            "SELECT 1 AS present FROM trace_count_rollup "
+            "PREWHERE project_id = %(pid)s LIMIT 1",
+            {"pid": project_id},
+            timeout_ms=remaining,
+            server_execution_cap_ms=remaining,
+            settings=_PROJECT_HAS_TRACES_READ_SETTINGS,
+        )
+        if rollup.data:
+            return True
+        remaining = deadline.remaining_ms()
+        fallback = service.execute_ch_query(
+            "SELECT 1 AS present FROM spans "
+            "PREWHERE project_id = %(pid)s WHERE is_deleted = 0 LIMIT 1",
+            {"pid": project_id},
+            timeout_ms=remaining,
+            server_execution_cap_ms=remaining,
+            settings=_PROJECT_HAS_TRACES_READ_SETTINGS,
+        )
+        return bool(fallback.data)
+    except Exception:
+        logger.warning(
+            "project_has_traces_unavailable",
+            project_id=project_id,
+            exc_info=True,
+        )
+        return None
 
 
 def _project_trace_counts(project_ids):
@@ -306,6 +365,15 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def _soft_delete_projects(self, projects, project_type):
         soft_delete_projects(projects, project_type)
 
+    def _invalidate_pii_cache(self, project: Project, names: Iterable[str]) -> None:
+        """Clear the PII setting cached for each name of *project* on commit."""
+        try:
+            org_id = str(project.organization_id)
+            identities = [(org_id, name, project.workspace_id) for name in names]
+            invalidate_pii_cache_on_commit(identities)
+        except Exception:  # noqa: BLE001 - the saved project stands either way
+            logger.warning("pii_cache_invalidation_failed", exc_info=True)
+
     def get_object(self):
         try:
             return super().get_object()
@@ -327,7 +395,10 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         if project_id:
             # Validate before ORM filtering, which raises a non-DRF ValidationError.
             project_id = serializers.UUIDField().run_validation(project_id)
-            return queryset.filter(id=project_id)
+            qs = queryset.filter(id=project_id)
+            if getattr(self, "action", None) == "retrieve":
+                qs = annotate_linked_agent(qs)
+            return qs
 
         # Apply filters
         search_name = self.request.query_params.get("name")
@@ -356,7 +427,9 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         try:
             from tracer.utils.pii_settings import invalidate_pii_cache
 
-            invalidate_pii_cache(str(instance.organization_id), instance.name)
+            invalidate_pii_cache(
+                str(instance.organization_id), instance.name, instance.workspace_id
+            )
         except Exception:
             logger.warning("pii_cache_invalidation_failed", exc_info=True)
 
@@ -443,12 +516,13 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     is not None
                 ):
                     return self._gm.bad_request(RESERVED_PROJECT_NAME_MESSAGE)
-                serializer.save(
+                project = serializer.save(
                     organization=getattr(self.request, "organization", None)
                     or self.request.user.organization,
                     workspace=getattr(self.request, "workspace", None),
                     config=get_default_project_version_config(),
                 )
+                self._invalidate_pii_cache(project, [project.name])
 
                 return self._gm.success_response(
                     {
@@ -463,12 +537,13 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return self._gm.bad_request(get_error_message("FAILED_TO_CREATE_PROJECT"))
 
     @validated_request(
+        query_serializer=ProjectDetailQuerySerializer,
         responses={
             200: ProjectDetailResponseSerializer,
             400: ApiErrorResponseSerializer,
             404: ApiErrorResponseSerializer,
             503: ApiErrorResponseSerializer,
-        }
+        },
     )
     def retrieve(self, request, *args, **kwargs):
         """
@@ -485,6 +560,13 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             data["sampling_rate"] = scan_config.sampling_rate
         except TraceScanConfig.DoesNotExist:
             data["sampling_rate"] = 0
+
+        data["linked_agent"] = getattr(instance, "linked_agent_payload", None)
+        if (
+            instance.trace_type == "observe"
+            and request.validated_query_data["include_has_traces"]
+        ):
+            data["has_traces"] = _project_has_traces(str(instance.id))
 
         return self._gm.success_response(data)
 
@@ -576,6 +658,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
 
                 # Update project name
+                old_name = project.name
                 project.name = new_name
                 update_fields = ["name"]
                 if "sampling_contact_attribute" in validated_data:
@@ -584,6 +667,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     ]
                     update_fields.append("sampling_contact_attribute")
                 project.save(update_fields=update_fields)
+                self._invalidate_pii_cache(project, [old_name, new_name])
 
                 response_message = "Project name updated successfully"
                 response_data = {
@@ -733,13 +817,18 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             start = page_number * page_size
             end = start + page_size
 
-            paginated_queryset = queryset[start:end]
-
-            projects_data = list(
-                paginated_queryset.values(
-                    "id", "name", "created_at", "updated_at", "tags"
-                )
+            include_linked_agent = (
+                self.request.query_params.get("project_type") == "observe"
             )
+            page_source = (
+                annotate_linked_agent(queryset) if include_linked_agent else queryset
+            )
+            paginated_queryset = page_source[start:end]
+
+            value_fields = ["id", "name", "created_at", "updated_at", "tags"]
+            if include_linked_agent:
+                value_fields.append("linked_agent_payload")
+            projects_data = list(paginated_queryset.values(*value_fields))
 
             # Get 30-day volume from ClickHouse for just this page of projects
             volume_map = {}
@@ -963,6 +1052,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "run_count": run_count_map.get(str(project["id"]), 0),
                     "issues": alert_count_map.get(str(project["id"]), 0),
                     "tags": project.get("tags") or [],
+                    "linked_agent": project.get("linked_agent_payload"),
                     "id": project["id"],
                 }
                 for project in projects_data

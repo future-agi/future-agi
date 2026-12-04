@@ -16,6 +16,7 @@ import {
   seenModelsOf,
   tracesUnreadable,
   marginSteps,
+  mustPassSummaryLine,
 } from "../launchFormView";
 import { heldBackOf } from "../epochBlockers";
 
@@ -40,19 +41,19 @@ const SURFACES = [
 ];
 
 describe("held back", () => {
-  it("counts what is fixed, held back and protected, as the server holds back", () => {
+  it("counts what is fixed, held back and must-pass, as the server holds back", () => {
     expect(countsLine(12, 9, LIMITS, { keys: ["a", "b", "c", "d"] })).toBe(
-      "12 failing: 8 to fix, 4 held back to prove it · 9 protected",
+      "12 failing: 8 to fix, 4 held back to prove it · 9 must-pass",
     );
     // The server held back fewer than a third: its count, not a guess.
     expect(countsLine(12, 9, LIMITS, { keys: ["a", "b", "c"] })).toBe(
-      "12 failing: 9 to fix, 3 held back to prove it · 9 protected",
+      "12 failing: 9 to fix, 3 held back to prove it · 9 must-pass",
     );
     expect(countsLine(3, 1, LIMITS, { keys: [] })).toBe(
-      "3 failing to fix · 1 protected",
+      "3 failing to fix · 1 must-pass",
     );
     expect(countsLine(12, 1, LIMITS, { pending: "edited" })).toBe(
-      "12 failing to fix · 1 protected",
+      "12 failing to fix · 1 must-pass",
     );
   });
 });
@@ -78,7 +79,7 @@ describe("held back on a locked version", () => {
     expect(testSplitKeys(LOCKED)).toEqual(["a", "b"]);
     expect(heldBackOf(LOCKED, ["a", "b", "c"])).toEqual({ keys: ["a", "b"] });
     expect(countsLine(2, 0, LIMITS, heldBackOf(LOCKED, ["a", "c"]))).toBe(
-      "2 failing: 1 to fix, 1 held back to prove it · 0 protected",
+      "2 failing: 1 to fix, 1 held back to prove it · 0 must-pass",
     );
   });
 
@@ -131,7 +132,7 @@ describe("held back on a locked version", () => {
 describe("variations", () => {
   it("writes variations first below the floor, instead of refusing", () => {
     expect(countsLine(5, 1, FLOOR)).toBe(
-      "5 failing, and up to 15 variations of them · 1 protected",
+      "5 failing, and up to 15 variations of them · 1 must-pass",
     );
     expect(variationsNote(7, FLOOR)).toBe(
       "An epoch needs 12 failing cases. It first writes 3 variations of each, then fixes the ones the current version also fails.",
@@ -200,7 +201,9 @@ describe("held back on the form", () => {
   });
 
   it("says they come with the variations below the floor, however the targets were set", () => {
-    expect(heldBackOf(options(null, twelve.slice(0, 5)), twelve.slice(0, 5))).toEqual({
+    expect(
+      heldBackOf(options(null, twelve.slice(0, 5)), twelve.slice(0, 5)),
+    ).toEqual({
       pending: "variations",
     });
     // Unticked down below the floor: variations first, not a promise of held-back cases.
@@ -222,7 +225,7 @@ describe("review sentence", () => {
         minutes: 150,
       }),
     ).toBe(
-      "Fix 1 failing case without breaking 9 protected cases, changing instructions only, up to 1,500 credits or 2 h 30 min.",
+      "Fix 1 failing case without breaking 9 must-pass cases, changing instructions only, up to 1,500 credits or 2 h 30 min.",
     );
     expect(
       reviewSentence({
@@ -234,7 +237,7 @@ describe("review sentence", () => {
         minutes: 60,
       }),
     ).toBe(
-      "Fix 8 failing cases without breaking 1 protected case, changing instructions, tools and settings only, up to 25,000 credits or 1 h.",
+      "Fix 8 failing cases without breaking 1 must-pass case, changing instructions, tools and settings only, up to 25,000 credits or 1 h.",
     );
   });
 });
@@ -273,7 +276,7 @@ describe("launch checks", () => {
     ],
     [
       { ...ok, protectedKeys: ["a"] },
-      "A case can't be both fixed and protected.",
+      "A case can't be both a target and must-pass.",
     ],
     [{ ...ok, surfaces: [] }, "Pick at least one part it may change."],
     [{ ...ok, seenModels: ["m1"], models: ["m1"] }, null],
@@ -354,6 +357,19 @@ describe("constraints", () => {
     };
     expect(launchError(input)).toBe("Needs at least 12 failing cases.");
     expect(variationsNote(1, older)).toBeNull();
-    expect(countsLine(1, 9, older)).toBe("1 failing to fix · 9 protected");
+    expect(countsLine(1, 9, older)).toBe("1 failing to fix · 9 must-pass");
+  });
+
+  it("formats mustPassSummaryLine with total and re-run counts (X4)", () => {
+    expect(mustPassSummaryLine({ total: 9, rerun_with_candidate: 5 }, 5)).toBe(
+      "Must-pass 9 · 5 re-run with each candidate",
+    );
+    expect(mustPassSummaryLine({ total: 4, rerun_with_candidate: 4 }, 6)).toBe(
+      "Must-pass 6 · 6 re-run with each candidate",
+    );
+    expect(mustPassSummaryLine(null, 3)).toBeNull();
+    expect(
+      mustPassSummaryLine({ total: 0, rerun_with_candidate: 0 }, 0),
+    ).toBeNull();
   });
 });

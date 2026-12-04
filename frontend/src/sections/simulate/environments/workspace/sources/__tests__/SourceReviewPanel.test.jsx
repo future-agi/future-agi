@@ -101,6 +101,17 @@ describe("Prebuild source review", () => {
     expect(screen.queryByText("orders.csv")).toBeNull();
   });
 
+  it("offers Retry when the review can't be loaded, and shows it once Retry loads it", async () => {
+    api.get.mockRejectedValueOnce(new Error("The review could not load."));
+    mount();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The review could not load.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("orders.csv")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
   it("keeps inferred-schema edits out of a review pinned to a template table", async () => {
     serverReview = {
       ...repair,
@@ -298,6 +309,73 @@ describe("Prebuild source review", () => {
       [`${policyId}:4:rule`, "reference_only"],
       [`${policyId}:5:rule`, "reference_only"],
     ]);
+  });
+
+  it("hands its accept to another page's button when asked, without its own Cancel or Approve", async () => {
+    serverReview = { ...repair, state: "ready", preview: policyPreview };
+    const onAcceptable = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <SourceReviewPanel
+          compact
+          reviewId="review-1"
+          ownerId="job-1"
+          canEdit
+          acceptLabel="Approve and build"
+          onAcceptable={onAcceptable}
+        />
+      </QueryClientProvider>,
+    );
+    const drop = await screen.findByRole("checkbox", { name: refundRule });
+    expect(
+      screen.queryByRole("button", { name: "Approve and build" }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel review" })).toBeNull();
+    const ready = onAcceptable.mock.calls.at(-1)[0];
+    expect(ready).toMatchObject({
+      state: "ready",
+      ready: true,
+      body: {
+        review_id: "review-1",
+        expected_revision: 2,
+        expected_draft_digest: preview.draft_digest,
+        expected_schema_digest: "sha256:schema",
+      },
+    });
+    fireEvent.click(drop);
+    const changed = onAcceptable.mock.calls.at(-1)[0];
+    expect(changed.body.idempotency_key).not.toBe(ready.body.idempotency_key);
+    expect(changed.body.decisions.policy_reviews[0].rules.at(-1).decision).toBe(
+      "reference_only",
+    );
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("takes back its ready report when it goes away, so a removed source can't enable Approve", async () => {
+    serverReview = { ...repair, state: "ready", preview: policyPreview };
+    const onAcceptable = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { unmount } = render(
+      <QueryClientProvider client={client}>
+        <SourceReviewPanel
+          compact
+          reviewId="review-1"
+          ownerId="job-1"
+          canEdit
+          acceptLabel="Approve and build"
+          onAcceptable={onAcceptable}
+        />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("checkbox", { name: refundRule });
+    expect(onAcceptable.mock.calls.at(-1)[0]).toMatchObject({ ready: true });
+    unmount();
+    expect(onAcceptable).toHaveBeenLastCalledWith(null);
   });
 
   it("waits on an accept the server finishes in the background, then reports it once", async () => {

@@ -25,6 +25,7 @@ from tracer.selectors.observe_evidence import (
     TOOL_FIELD_CHARS,
     TURN_CHARS,
     observe_evidence,
+    traces_in_sessions,
 )
 from tracer.utils.pii_scrubber import STRADDLE_CHARS
 
@@ -521,6 +522,20 @@ def test_an_unparseable_transcript_reads_as_unreadable(project):
     assert found[call].transcript_unreadable is True
 
 
+def _lc(cls: str, kind: str | None, content: str) -> dict:
+    """A LangChain message serialised as a constructor object, as ``dumpd``
+    writes it, with its ``type`` in ``kwargs``; None leaves the type out."""
+    kwargs = {"content": content}
+    if kind is not None:
+        kwargs["type"] = kind
+    return {
+        "lc": 1,
+        "type": "constructor",
+        "id": ["langchain", "schema", "messages", cls],
+        "kwargs": kwargs,
+    }
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     ("output", "reply"),
@@ -544,6 +559,119 @@ def test_an_unparseable_transcript_reads_as_unreadable(project):
             None,
         ),
         ({"content": "plain reply"}, "plain reply"),
+        (
+            {
+                "messages": [
+                    {"type": "human", "content": "What is our refund policy?"},
+                    {"type": "ai", "content": "Refunds take 7 days."},
+                    {"type": "human", "content": "And for gift cards?"},
+                    {"type": "ai", "content": "14 days."},
+                ]
+            },
+            "14 days.",
+        ),
+        ([{"type": "human", "content": "What is our refund policy?"}], None),
+        (
+            [
+                {"type": "human", "content": "hi"},
+                {"type": "AIMessageChunk", "content": "hey"},
+            ],
+            "hey",
+        ),
+        (
+            {
+                "messages": [
+                    _lc("HumanMessage", "human", "hi"),
+                    _lc("AIMessageChunk", "AIMessageChunk", "hey"),
+                ]
+            },
+            "hey",
+        ),
+        (
+            [_lc("HumanMessage", "human", "hi"), _lc("AIMessage", "ai", "hello")],
+            "hello",
+        ),
+        (
+            [
+                _lc("SystemMessage", "system", "be brief"),
+                _lc("HumanMessage", "human", "hi"),
+            ],
+            None,
+        ),
+        ([_lc("HumanMessage", None, "hi"), _lc("AIMessageChunk", None, "hey")], "hey"),
+        (
+            [
+                _lc("HumanMessage", "human", "hi"),
+                {
+                    "lc": 1,
+                    "type": "constructor",
+                    "id": ["langchain", "schema", "messages", "ChatMessage"],
+                    "kwargs": {"content": "hello", "type": "chat", "role": "assistant"},
+                },
+            ],
+            "hello",
+        ),
+        (
+            [
+                {"role": "user", "content": "hi"},
+                {
+                    "role": "assistant",
+                    "parts": [{"type": "text", "content": "Summary"}],
+                    "finish_reason": "stop",
+                },
+            ],
+            "Summary",
+        ),
+        ([{"role": "model", "parts": [{"text": "Hi"}, {"text": "there"}]}], "Hi there"),
+        (
+            [
+                {
+                    "role": "assistant",
+                    "parts": [{"type": "text", "content": {"refund_days": 14}}],
+                }
+            ],
+            '{"refund_days": 14}',
+        ),
+        ([{"role": "model", "parts": [{"text": 42}]}], "42"),
+        (
+            [
+                {"role": "user", "content": "hi"},
+                {
+                    "role": "assistant",
+                    "parts": [{"type": "tool_call", "name": "lookup"}],
+                },
+            ],
+            None,
+        ),
+        (
+            {
+                "messages": [{"role": "user", "content": "Refund policy?"}],
+                "output": "14 days.",
+            },
+            "14 days.",
+        ),
+        (
+            {
+                "messages": [{"role": "user", "content": "Refund policy?"}],
+                "answer": "14 days.",
+            },
+            "14 days.",
+        ),
+        ({"messages": [{"role": "user", "content": "Refund policy?"}]}, None),
+        ({"role": "user", "content": "What is our refund policy?"}, None),
+        ({"role": "assistant", "content": "14 days."}, "14 days."),
+        ({"type": "human", "content": "What is our refund policy?"}, None),
+        (_lc("HumanMessage", "human", "What is our refund policy?"), None),
+        (_lc("AIMessage", "ai", "hello"), "hello"),
+        ({"output": {"role": "user", "content": "What is our refund policy?"}}, None),
+        ({"role": "assistant", "text": "A"}, "A"),
+        ({"role": "assistant", "output": "A"}, "A"),
+        ({"role": "user", "text": "Q"}, None),
+        ({"input": "Q"}, None),
+        ({"input": "Q", "output": None}, None),
+        ({"role": "Assistant", "content": "14 days."}, "14 days."),
+        ({"role": "Researcher", "output": "A"}, "A"),
+        ({"role": "system", "content": "be brief"}, None),
     ],
     ids=[
         "messages-object",
@@ -551,6 +679,36 @@ def test_an_unparseable_transcript_reads_as_unreadable(project):
         "no-agent-message",
         "null-content",
         "content-key",
+        "langchain-typed",
+        "langchain-typed-no-agent-message",
+        "langchain-typed-chunk",
+        "langgraph-constructor-messages",
+        "langchain-constructor-array",
+        "langchain-constructor-no-agent-message",
+        "langchain-constructor-id-fallback",
+        "langchain-chat-message-role",
+        "otel-parts",
+        "gemini-parts",
+        "otel-parts-object-content",
+        "gemini-parts-number",
+        "tool-call-parts-only",
+        "messages-object-falls-through-to-output",
+        "messages-object-falls-through-to-answer",
+        "messages-object-no-agent-no-field",
+        "single-user-message",
+        "single-agent-message",
+        "single-langchain-human",
+        "single-constructor-human",
+        "single-constructor-ai",
+        "nested-user-message",
+        "agent-message-text-field",
+        "agent-message-output-field",
+        "user-message-text-field",
+        "question-only",
+        "question-and-null-output",
+        "capitalised-agent-role",
+        "unknown-role-agent-field",
+        "single-system-message",
     ],
 )
 def test_the_agent_turn_never_holds_the_users_words(project, output, reply):
@@ -561,6 +719,125 @@ def test_the_agent_turn_never_holds_the_users_words(project, output, reply):
 
     agent = [t.text for t in found[session].turns if t.role == "agent"]
     assert agent == ([reply] if reply else [])
+
+
+@pytest.mark.django_db
+def test_a_deeply_nested_output_reads_as_its_raw_text(project):
+    session = _id()
+    deep = "[" * 5000 + "]" * 5000
+    roots = [_root(_id(), session=session, input="hi", output=deep)]
+
+    found, _ = _read(project, "session", [session], roots)
+
+    agent = [t.text for t in found[session].turns if t.role == "agent"]
+    assert len(agent) == 1 and agent[0].startswith("[[[")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("output", "reply"),
+    [
+        ({"input": "What is our refund policy?", "answer": "14 days."}, "14 days."),
+        ({"query": "What is our refund policy?", "result": "14 days."}, "14 days."),
+        ({"input": "Q", "response": "S"}, "S"),
+        ({"output": "done"}, "done"),
+        (
+            {
+                "messages": [
+                    {"role": "user", "content": "hi"},
+                    {"role": "assistant", "content": "hello"},
+                ],
+                "output": "not the reply",
+            },
+            "hello",
+        ),
+        ({"input": "Q", "query": "q", "score": 1}, '{"score": 1}'),
+        (["doc one", "doc two"], None),
+        ([{"type": "text", "text": "Refund issued"}], None),
+        ({"messages": ["doc one", "doc two"]}, None),
+        ([{"type": "function", "name": "lookup"}], None),
+        ({"input": "Q", "output": {"answer": "A"}}, "A"),
+        ({"input": "Q", "foo": 1}, '{"foo": 1}'),
+        ({"input": "Q", "output": [{"input": "Q", "output": "A"}]}, "A"),
+        ([{"input": "Q", "output": "A"}], "A"),
+        (
+            {"input": "Q", "result": {"score": 1, "request": {"query": "Q"}}},
+            '{"score": 1, "request": {}}',
+        ),
+        (
+            {
+                "text": {"format": {"type": "text"}},
+                "output": [{"role": "assistant", "content": "Hi"}],
+            },
+            "Hi",
+        ),
+        ({"id": 7, "name": "Ada", "role": "admin"}, None),
+        (
+            {
+                "text": {"format": {"type": "text"}},
+                "output": [{"type": "function_call", "name": "f", "arguments": "{}"}],
+            },
+            None,
+        ),
+    ],
+    ids=[
+        "input-answer",
+        "query-result",
+        "input-response",
+        "output-key",
+        "messages-before-fields",
+        "no-agent-field",
+        "role-less-array",
+        "content-parts",
+        "role-less-messages",
+        "typed-items-without-content",
+        "nested-agent-field",
+        "question-dropped-from-raw",
+        "nested-array-item-reply",
+        "top-level-array-item-reply",
+        "query-dropped-at-every-depth",
+        "responses-api-shape",
+        "unknown-role-raw",
+        "responses-no-assistant-item-raw",
+    ],
+)
+def test_an_output_gives_an_agent_field_or_its_raw_text(project, output, reply):
+    """An object that is not a chat gives its first agent field (content, text,
+    message, output, answer, result, response), never ``input`` or ``query``;
+    a field ingest parsed into an object or array is read as an output is. An
+    array is a chat only when an item is a message. None: the raw output; an
+    object's raw output leaves out its ``input`` and ``query``."""
+    session, raw = _id(), json.dumps(output)
+    roots = [_root(_id(), session=session, input="Q", output=raw)]
+
+    found, _ = _read(project, "session", [session], roots)
+
+    agent = [t.text for t in found[session].turns if t.role == "agent"]
+    assert agent == [raw if reply is None else reply]
+    assert all("Q" not in text for text in agent)
+
+
+@pytest.mark.django_db
+def test_a_parts_only_question_and_no_output_never_read_null(project):
+    """A user message with no content reads the text of its parts, and
+    nothing when no part holds text; no output reads as no agent turn."""
+    session = _id()
+    asked = [{"role": "user", "parts": [{"type": "text", "content": "Refund?"}]}]
+    unread = [{"role": "user", "parts": [{"type": "tool_call", "name": "lookup"}]}]
+    roots = [
+        _root(_id(), session=session, input=json.dumps(asked), output=None),
+        _root(
+            _id(),
+            session=session,
+            at=T0 + timedelta(minutes=1),
+            input=json.dumps(unread),
+            output=None,
+        ),
+    ]
+
+    found, _ = _read(project, "session", [session], roots)
+
+    assert [(t.role, t.text) for t in found[session].turns] == [("user", "Refund?")]
 
 
 @pytest.mark.django_db
@@ -663,3 +940,64 @@ def test_a_late_failed_tool_call_survives_the_cap(project):
     assert (calls[-1].name, calls[-1].failed) == ("refund", True)
     assert [c.at for c in calls] == sorted(c.at for c in calls)
     assert found[session].tool_calls_truncated is True
+
+
+def _unit(session):
+    """A trace's root as ``trace_units`` reads it, in ``session`` or in none."""
+    return SimpleNamespace(observation_type="chain", session_id=session, start_time=T0)
+
+
+class TestTracesInSessions:
+    """Which of an environment's imported traces are in which of its imported
+    sessions: read from each trace's root and the sessions' consolidation, and
+    matched by id however each id is written."""
+
+    def _ask(self, units, survivors, trace_ids, session_ids):
+        reader = MagicMock()
+        reader.__enter__ = MagicMock(return_value=reader)
+        reader.__exit__ = MagicMock(return_value=False)
+        reader.trace_units.return_value = units
+        reader.remap_groups.return_value = survivors
+        with patch("tracer.services.clickhouse.v2.get_reader", return_value=reader):
+            return traces_in_sessions("p", trace_ids, session_ids), reader
+
+    def test_a_trace_is_paired_only_with_its_own_session(self):
+        session, other = _id(), _id()
+        inside, elsewhere, alone = _id(), _id(), _id()
+        units = {inside: _unit(session), elsewhere: _unit(other), alone: _unit(None)}
+
+        pairs, reader = self._ask(units, {}, [inside, elsewhere, alone], [session])
+
+        assert pairs == {(inside, session)}
+        reader.trace_units.assert_called_once_with(
+            [inside, elsewhere, alone], project_id="p"
+        )
+
+    def test_ids_match_however_they_are_written(self):
+        session, trace = _id(), _id()
+
+        pairs, _ = self._ask(
+            {trace: _unit(session)}, {}, [trace.upper()], [session.upper()]
+        )
+
+        assert pairs == {(trace.upper(), session.upper())}
+
+    def test_a_session_stored_under_its_old_id_matches_its_survivor(self):
+        old, survivor, trace = _id(), _id(), _id()
+
+        pairs, reader = self._ask(
+            {trace: _unit(survivor)}, {old: survivor}, [trace], [old]
+        )
+
+        assert pairs == {(trace, old)}
+        reader.remap_groups.assert_called_once_with("trace_session_id_remap", [old])
+
+    @pytest.mark.parametrize("empty", ["traces", "sessions"])
+    def test_nothing_is_read_without_both(self, empty):
+        trace_ids = [] if empty == "traces" else [_id()]
+        session_ids = [] if empty == "sessions" else [_id()]
+
+        pairs, reader = self._ask({}, {}, trace_ids, session_ids)
+
+        assert pairs == set()
+        reader.trace_units.assert_not_called()

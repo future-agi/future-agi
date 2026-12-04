@@ -1,5 +1,6 @@
 """Exercise the committed file policy against inert blobs in temporary repos."""
 
+import hashlib
 import subprocess
 import sys
 import tempfile
@@ -9,7 +10,10 @@ from pathlib import Path
 CHECKER = Path(__file__).with_name("check_committed_files.py").resolve()
 LIMIT = 5 * 1024 * 1024
 ALLOWLIST = ".github/large-file-allowlist.txt"
+CHECKER_PATH = ".github/scripts/check_committed_files.py"
 ELF = b"\x7fELF inert fixture"
+REVIEWED = b"# Reviewed exceptions only.\nartifact\treviewed fixture\n"
+REVIEWED_SHA256 = hashlib.sha256(REVIEWED).hexdigest()
 
 
 class CommittedFilesTest(unittest.TestCase):
@@ -46,7 +50,7 @@ class CommittedFilesTest(unittest.TestCase):
         )
         return self.git("rev-parse", "HEAD")
 
-    def check(self, *, base=None, head="HEAD"):
+    def check(self, *, base=None, head="HEAD", extra=()):
         return subprocess.run(
             [
                 sys.executable,
@@ -56,6 +60,7 @@ class CommittedFilesTest(unittest.TestCase):
                 base or self.base,
                 "--head",
                 head,
+                *extra,
             ],
             cwd=self.repo,
             capture_output=True,
@@ -189,6 +194,58 @@ class CommittedFilesTest(unittest.TestCase):
         result = self.check(base=target, head=candidate)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("1 added or changed files", result.stdout)
+
+    # A target that predates the policy (no checker, no allowlist), as main
+    # does before its first promotion that carries both.
+    def bootstrap(self, *, allowlist=REVIEWED, sha256=REVIEWED_SHA256):
+        self.write(ALLOWLIST, allowlist)
+        self.write("artifact", ELF)
+        self.save()
+        return self.check(extra=("--bootstrap-allowlist-sha256", sha256))
+
+    def test_bootstrap_takes_the_reviewed_candidate_allowlist(self):
+        result = self.bootstrap()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("succeeded", result.stdout)
+
+    def test_bootstrap_fails_on_any_other_allowlist_bytes(self):
+        result = self.bootstrap(allowlist=REVIEWED + b"other\tunreviewed\n")
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("not the reviewed bootstrap allowlist", result.stderr)
+
+    def test_bootstrap_without_a_candidate_allowlist_exempts_nothing(self):
+        self.write("artifact", ELF)
+        self.save()
+        result = self.check(extra=("--bootstrap-allowlist-sha256", REVIEWED_SHA256))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("'artifact'", result.stdout)
+
+    def test_without_the_bootstrap_option_the_candidate_cannot_allowlist(self):
+        self.write(ALLOWLIST, REVIEWED)
+        self.write("artifact", ELF)
+        self.save()
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("'artifact'", result.stdout)
+
+    def test_target_allowlist_wins_once_present(self):
+        self.write(ALLOWLIST, b"something else\treviewed fixture\n")
+        self.base = self.save()
+        result = self.bootstrap()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("'artifact'", result.stdout)
+
+    def test_target_with_the_checker_uses_its_own_allowlist(self):
+        self.write(CHECKER_PATH, b"# the target's copy of the checker\n")
+        self.base = self.save()
+        result = self.bootstrap()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("'artifact'", result.stdout)
+
+    def test_rejects_a_malformed_bootstrap_digest(self):
+        result = self.bootstrap(sha256=REVIEWED_SHA256.upper())
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("lowercase hex SHA-256", result.stderr)
 
 
 if __name__ == "__main__":
