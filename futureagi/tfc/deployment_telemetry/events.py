@@ -311,9 +311,12 @@ def _write_cooldown(
     if directory is None:
         _cooldown_cache = None
         return
+    # One clock read: until must be exactly written_at + seconds, or a pause as
+    # long as its window would read as over-window and expire at once.
+    now = _now()
     state = {
-        "written_at": _now().isoformat(),
-        "until": (_now() + timedelta(seconds=seconds)).isoformat(),
+        "written_at": now.isoformat(),
+        "until": (now + timedelta(seconds=seconds)).isoformat(),
         "failures": failures,
         "drops": drops,
         "last_status": status,

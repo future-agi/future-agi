@@ -886,3 +886,83 @@ def test_heartbeat_post_ignores_events_cooldown(backoff_env):
 
     assert result.ok is True
     assert backoff_env.calls == ["https://example.test/telemetry/heartbeat/"]
+
+
+class _TickingClock(_Clock):
+    """A clock that moves on every read, like the real one."""
+
+    def __call__(self):
+        self.now += timedelta(microseconds=1)
+        return self.now
+
+
+def _ticking_clock(env, monkeypatch):
+    clock = _TickingClock()
+    clock.now = env.clock.now
+    monkeypatch.setattr("tfc.deployment_telemetry.events._now", clock)
+    monkeypatch.setattr(
+        "tfc.deployment_telemetry.events.time",
+        SimpleNamespace(monotonic=lambda: clock.now.timestamp()),
+    )
+    return clock
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("status", "headers"),
+    [(404, {}), (410, {}), (429, {"Retry-After": str(6 * 3600)})],
+)
+def test_full_window_pause_holds_when_the_clock_moves_between_reads(
+    backoff_env, monkeypatch, status, headers
+):
+    clock = _ticking_clock(backoff_env, monkeypatch)
+    backoff_env.responses.append((status, headers))
+
+    assert flush_events() == 0
+    assert len(backoff_env.calls) == 1
+
+    clock.now += timedelta(seconds=31)  # past the in-process cache
+    assert flush_events() == 0
+    assert len(backoff_env.calls) == 1
+    assert len(pending_events()) == 1
+
+
+@pytest.mark.django_db
+def test_drop_limit_pause_holds_when_the_clock_moves_between_reads(
+    backoff_env, monkeypatch
+):
+    clock = _ticking_clock(backoff_env, monkeypatch)
+    monkeypatch.setattr(events_module, "EVENT_BATCH_SIZE", 1)
+    _queue_events(backoff_env, 4)  # five events in all
+    backoff_env.responses.append((400, {}))
+
+    for _ in range(events_module.MAX_CONSECUTIVE_DROPS + 1):
+        flush_events()
+    assert len(backoff_env.calls) == events_module.MAX_CONSECUTIVE_DROPS + 1
+    assert len(pending_events()) == 2
+
+    clock.now += timedelta(seconds=31)
+    assert flush_events() == 0
+    assert len(backoff_env.calls) == events_module.MAX_CONSECUTIVE_DROPS + 1
+    assert len(pending_events()) == 2
+
+
+@pytest.mark.django_db
+def test_capped_5xx_pause_holds_when_the_clock_moves_between_reads(
+    backoff_env, monkeypatch
+):
+    clock = _ticking_clock(backoff_env, monkeypatch)
+    # Eight earlier failures, so the next 5xx backoff reaches its one-hour cap.
+    events_module._write_cooldown(
+        backoff_env.instance_id, seconds=0, failures=8, drops=0, status=503
+    )
+    backoff_env.responses.append((503, {}))
+
+    assert flush_events() == 0
+    posts = len(backoff_env.calls)
+    assert posts >= 1
+
+    clock.now += timedelta(seconds=31)
+    assert flush_events() == 0
+    assert len(backoff_env.calls) == posts
+    assert len(pending_events()) == 1
