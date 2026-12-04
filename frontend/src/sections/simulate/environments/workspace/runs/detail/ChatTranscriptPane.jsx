@@ -1,47 +1,98 @@
 import PropTypes from "prop-types";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Box,
+  ButtonBase,
+  Collapse,
+  InputAdornment,
   Stack,
-  Typography,
   Tab,
   TextField,
-  InputAdornment,
+  Tooltip,
+  Typography,
+  keyframes,
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import { SegmentedTabs } from "src/components/tabs/tabs";
+import {
+  ToolCallCard,
+  ToolResultCard,
+} from "src/components/tool-call/ToolCallCard";
 import CallParticipants from "src/components/VoiceDetailDrawerV2/CallParticipants";
 import OtherPartyName from "src/components/VoiceDetailDrawerV2/OtherPartyName";
 import WorldActorAction from "src/components/VoiceDetailDrawerV2/WorldActorAction";
 import { DEFAULT_ROLE_LABELS } from "src/components/VoiceDetailDrawerV2/constants";
 import { isOtherRole } from "src/components/VoiceDetailDrawerV2/transcriptUtils";
+import usePrefersReducedMotion from "src/sections/simulate/environments/components/usePrefersReducedMotion";
 import { seriesColor } from "src/theme/data-colors";
 import { OutcomeReason } from "./chatDrawerCells";
+import {
+  CHAT_TRANSCRIPT_VARIANT,
+  LIVE_TOOL_CALL_STATUS,
+  LIVE_TURN_ROLE,
+  THREAD_VIEW_COPY,
+  TOOL_CALL_STATUS_DOT_COLOR,
+} from "./live/stages/threadView.constants";
+import {
+  formatToolArgsSummary,
+  parsePreviewValue,
+} from "./live/stages/threadView.utils";
 
 // `task`: a scenario's start message no person or actor sent.
 const ROLE_LABEL = {
   agent: "Assistant",
   customer: "Customer",
+  caller: "Caller",
+  worker: "Worker",
+  system: "System",
   task: "Task",
   tool: "Tool call",
 };
 const TOOL_SERIES = 1;
+
+const pulseDot = keyframes`
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+`;
+
+const typingBounce = keyframes`
+  0%, 100% { transform: scaleY(0.4); opacity: 0.45; }
+  50% { transform: scaleY(1); opacity: 1; }
+`;
 
 // Voice turns carry a real `at` (seconds into the recording); chat turns don't,
 // so a made-up mm:ss there would misrepresent the transcript. Fall back to the
 // turn ordinal instead of inventing a timestamp.
 function turnStamp(turn, index) {
   if (turn.at == null) return `#${index + 1}`;
-  const m = Math.floor(turn.at / 60);
-  const s = Math.floor(turn.at % 60);
-  return `${m}:${String(s).padStart(2, "0")}`;
+  const minutes = Math.floor(turn.at / 60);
+  const seconds = Math.floor(turn.at % 60);
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+function resolveSpeakerLabel(turn, roleLabels, isMultiAgent) {
+  const labelFor = (role) => roleLabels?.[role] || ROLE_LABEL[role] || role;
+  if (turn.role === LIVE_TURN_ROLE.AGENT) {
+    return isMultiAgent && turn.speakerName?.trim()
+      ? turn.speakerName.trim()
+      : labelFor(LIVE_TURN_ROLE.AGENT);
+  }
+  if (turn.role === LIVE_TURN_ROLE.WORKER) {
+    return turn.speakerName?.trim()
+      ? `${turn.speakerName.trim()} · ${labelFor(LIVE_TURN_ROLE.WORKER)}`
+      : labelFor(LIVE_TURN_ROLE.WORKER);
+  }
+  if (turn.role === LIVE_TURN_ROLE.SYSTEM) {
+    return turn.speakerName?.trim() || labelFor(LIVE_TURN_ROLE.SYSTEM);
+  }
+  return labelFor(turn.role);
 }
 
 // A single tool call rendered inline under the turn that made it. Chat messages
 // carry `tool_calls`; a voice/transcript row folds tool rows into the same
 // field. Absence is the common case, so this renders nothing unless present.
-function ToolCall({ call }) {
+function CompactToolCall({ call }) {
   const fn = call?.function || call?.name || call;
   const name = typeof fn === "object" ? fn?.name : fn;
   const args = typeof fn === "object" ? fn?.arguments : call?.arguments;
@@ -54,19 +105,18 @@ function ToolCall({ call }) {
         mt: 0.5,
         px: 1,
         py: 0.5,
-        borderRadius: "4px",
+        borderRadius: 0.75,
         bgcolor: "background.neutral",
       }}
     >
       <Iconify
         icon="solar:code-linear"
         width={13}
-        sx={{ color: "text.subtitle", mt: "2px", flexShrink: 0 }}
+        sx={{ color: "text.subtitle", mt: 0.25, flexShrink: 0 }}
       />
       <Typography
         sx={{
-          typography: "s3",
-          fontFamily: "ui-monospace, Menlo, monospace",
+          typography: "code_sm",
           color: "text.secondary",
           wordBreak: "break-word",
         }}
@@ -79,7 +129,478 @@ function ToolCall({ call }) {
     </Stack>
   );
 }
-ToolCall.propTypes = { call: PropTypes.any };
+CompactToolCall.propTypes = { call: PropTypes.any };
+
+function ExpandableToolCall({ call, prefersReducedMotion }) {
+  const [expanded, setExpanded] = useState(false);
+  const detailsId = useId();
+
+  const toolName =
+    call?.name || call?.function?.name || THREAD_VIEW_COPY.toolResultLabel;
+  const status = call?.status || LIVE_TOOL_CALL_STATUS.OK;
+  const isError = status === LIVE_TOOL_CALL_STATUS.ERROR;
+  const isPending = status === LIVE_TOOL_CALL_STATUS.PENDING;
+  const dotColor =
+    TOOL_CALL_STATUS_DOT_COLOR[status] ||
+    TOOL_CALL_STATUS_DOT_COLOR[LIVE_TOOL_CALL_STATUS.OK];
+  const statusLabel = THREAD_VIEW_COPY.toolStatusLabel[status] || status;
+
+  const rawArgs =
+    call?.args_preview ?? call?.arguments ?? call?.function?.arguments ?? "";
+  const rawResult = call?.result_preview ?? "";
+  const argsText =
+    typeof rawArgs === "string" ? rawArgs : JSON.stringify(rawArgs);
+
+  const argsSummary = useMemo(
+    () => formatToolArgsSummary(argsText),
+    [argsText],
+  );
+  const parsedArgs = useMemo(() => parsePreviewValue(rawArgs), [rawArgs]);
+  const parsedResult = useMemo(() => parsePreviewValue(rawResult), [rawResult]);
+
+  const hasLatency =
+    typeof call?.latency_ms === "number" && Number.isFinite(call.latency_ms);
+  const hasResult =
+    typeof rawResult === "string"
+      ? rawResult.trim().length > 0
+      : Boolean(rawResult);
+
+  return (
+    <Box
+      data-testid={call?.id ? `thread-tool-call-${call.id}` : undefined}
+      data-tool-status={status}
+      sx={{ maxWidth: "78%", minWidth: 0 }}
+    >
+      <ButtonBase
+        onClick={() => setExpanded((previous) => !previous)}
+        aria-expanded={expanded}
+        aria-controls={detailsId}
+        aria-label={THREAD_VIEW_COPY.toolCallAriaLabel(toolName, statusLabel)}
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          gap: 0.75,
+          maxWidth: "100%",
+          px: 1,
+          py: 0.375,
+          borderRadius: 1,
+          border: "1px solid",
+          borderColor: isError ? "status.danger.border" : "divider",
+          bgcolor: isError ? "status.danger.bg" : "background.paper",
+          typography: "s3",
+          color: "text.secondary",
+          textAlign: "left",
+          "&:hover": {
+            bgcolor: isError ? "status.danger.bg" : "action.hover",
+          },
+          "&:focus-visible": {
+            outline: (theme) => `2px solid ${theme.palette.border.focus}`,
+            outlineOffset: -2,
+          },
+        }}
+      >
+        <Tooltip arrow title={statusLabel}>
+          <Box
+            component="span"
+            aria-hidden="true"
+            sx={{
+              width: (theme) => theme.spacing(0.75),
+              height: (theme) => theme.spacing(0.75),
+              borderRadius: "50%",
+              bgcolor: dotColor,
+              flexShrink: 0,
+              animation:
+                isPending && !prefersReducedMotion
+                  ? `${pulseDot} 1.4s ease-in-out infinite`
+                  : "none",
+            }}
+          />
+        </Tooltip>
+        <Box
+          component="span"
+          sx={{
+            typography: "code_sm",
+            fontWeight: 600,
+            color: "text.primary",
+            flexShrink: 0,
+          }}
+        >
+          {toolName}
+        </Box>
+        {argsSummary && (
+          <Box
+            component="span"
+            sx={{
+              typography: "code_sm",
+              color: "text.tertiary",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              minWidth: 0,
+            }}
+          >
+            {argsSummary}
+          </Box>
+        )}
+        {hasLatency && (
+          <Box
+            component="span"
+            sx={{
+              color: "text.tertiary",
+              fontVariantNumeric: "tabular-nums",
+              flexShrink: 0,
+            }}
+          >
+            {THREAD_VIEW_COPY.latencyMs(call.latency_ms)}
+          </Box>
+        )}
+        {(isPending || isError) && (
+          <Box
+            component="span"
+            sx={{
+              fontWeight: 600,
+              color: isError ? "status.danger.fg" : "status.info.fg",
+              flexShrink: 0,
+            }}
+          >
+            {statusLabel}
+          </Box>
+        )}
+        <Iconify
+          icon={
+            expanded
+              ? "solar:alt-arrow-down-linear"
+              : "solar:alt-arrow-right-linear"
+          }
+          width={12}
+          sx={{ color: "text.tertiary", flexShrink: 0 }}
+        />
+      </ButtonBase>
+
+      <Collapse in={expanded} timeout={prefersReducedMotion ? 0 : "auto"}>
+        <Box
+          id={detailsId}
+          sx={{ mt: 0.5, minWidth: (theme) => theme.spacing(32) }}
+        >
+          <ToolCallCard
+            toolCall={{
+              name: toolName,
+              arguments: parsedArgs || THREAD_VIEW_COPY.toolNoArgsPlaceholder,
+            }}
+            label={THREAD_VIEW_COPY.toolArgsLabel}
+            monoLabel={false}
+            defaultOpen
+          />
+          {hasResult ? (
+            <ToolResultCard
+              content={parsedResult}
+              label={THREAD_VIEW_COPY.toolResultLabel}
+              defaultOpen
+            />
+          ) : (
+            <Typography
+              sx={{
+                mt: 0.5,
+                px: 1,
+                py: 0.5,
+                typography: "s3",
+                color: isError ? "status.danger.fg" : "text.tertiary",
+                bgcolor: "background.paper",
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: 0.75,
+              }}
+            >
+              {isPending
+                ? THREAD_VIEW_COPY.toolPendingResultPlaceholder
+                : THREAD_VIEW_COPY.toolEmptyResultPlaceholder}
+            </Typography>
+          )}
+        </Box>
+      </Collapse>
+    </Box>
+  );
+}
+ExpandableToolCall.propTypes = {
+  call: PropTypes.object.isRequired,
+  prefersReducedMotion: PropTypes.bool,
+};
+
+function HandoffDivider({ handoff }) {
+  if (!handoff?.from || !handoff?.to) return null;
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={1}
+      data-testid="turn-handoff-divider"
+      sx={{ py: 0.5, width: "100%" }}
+    >
+      <Box sx={{ flex: 1, borderTop: "1px dashed", borderColor: "divider" }} />
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={0.5}
+        sx={{ color: "text.tertiary", flexShrink: 0 }}
+      >
+        <Iconify icon="solar:transfer-horizontal-linear" width={13} />
+        <Typography sx={{ typography: "s3", color: "inherit" }}>
+          {THREAD_VIEW_COPY.handoffLabel(handoff.from, handoff.to)}
+        </Typography>
+      </Stack>
+      <Box sx={{ flex: 1, borderTop: "1px dashed", borderColor: "divider" }} />
+    </Stack>
+  );
+}
+HandoffDivider.propTypes = {
+  handoff: PropTypes.shape({
+    from: PropTypes.string,
+    to: PropTypes.string,
+  }),
+};
+
+function FailedHereMarker() {
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={0.375}
+      data-testid="turn-failed-here"
+      sx={{ color: "status.danger.fg" }}
+    >
+      <Iconify icon="solar:flag-linear" width={12} />
+      <Typography sx={{ typography: "s3", fontWeight: 600, color: "inherit" }}>
+        {THREAD_VIEW_COPY.failedHereLabel}
+      </Typography>
+    </Stack>
+  );
+}
+
+function TruncatedNotice() {
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={0.5}
+      data-testid="turn-truncated-indicator"
+      sx={{
+        mt: 0.75,
+        pt: 0.5,
+        borderTop: "1px dashed",
+        borderColor: "divider",
+        color: "status.warning.fg",
+      }}
+    >
+      <Iconify
+        icon="solar:info-circle-linear"
+        width={12}
+        sx={{ flexShrink: 0 }}
+      />
+      <Typography sx={{ typography: "s3", color: "inherit" }}>
+        {THREAD_VIEW_COPY.truncatedNotice}
+      </Typography>
+    </Stack>
+  );
+}
+
+function StreamingIndicator({ prefersReducedMotion }) {
+  return (
+    <Stack direction="row" sx={{ justifyContent: "flex-end" }}>
+      <Stack
+        direction="row"
+        spacing={0.5}
+        alignItems="center"
+        data-testid="thread-streaming-indicator"
+        sx={{
+          px: 1.5,
+          py: 1,
+          borderRadius: 1,
+          border: "1px solid",
+          borderColor: "divider",
+          bgcolor: "background.paper",
+        }}
+      >
+        {[0, 1, 2].map((dotIndex) => (
+          <Box
+            key={dotIndex}
+            sx={{
+              width: (theme) => theme.spacing(0.625),
+              height: (theme) => theme.spacing(0.625),
+              borderRadius: "50%",
+              bgcolor: "primary.main",
+              animation: prefersReducedMotion
+                ? "none"
+                : `${typingBounce} 1s ease-in-out infinite`,
+              animationDelay: `${dotIndex * 0.16}s`,
+            }}
+          />
+        ))}
+      </Stack>
+    </Stack>
+  );
+}
+StreamingIndicator.propTypes = { prefersReducedMotion: PropTypes.bool };
+
+function ThreadTurnRow({
+  turn,
+  rowRef,
+  flagged,
+  focusedFlag,
+  isMultiAgent,
+  roleLabels,
+  prefersReducedMotion,
+}) {
+  const isAgent = turn.role === LIVE_TURN_ROLE.AGENT;
+  const isWorker = turn.role === LIVE_TURN_ROLE.WORKER;
+  const isSystem = turn.role === LIVE_TURN_ROLE.SYSTEM;
+  const alignRight = isAgent || isWorker;
+  const toolCalls = Array.isArray(turn.toolCalls) ? turn.toolCalls : [];
+  const hasText = typeof turn.text === "string" && turn.text.trim().length > 0;
+
+  const speakerLabel = resolveSpeakerLabel(turn, roleLabels, isMultiAgent);
+  const speakerColor = isAgent
+    ? "primary.main"
+    : isWorker
+      ? "status.info.fg"
+      : "text.tertiary";
+
+  const borderColor = flagged
+    ? "status.danger.border"
+    : isAgent
+      ? "status.discovery.border"
+      : isWorker
+        ? "status.info.border"
+        : "divider";
+
+  const backgroundColor = flagged
+    ? "status.danger.bg"
+    : isAgent
+      ? "status.discovery.bg"
+      : isWorker
+        ? "status.info.bg"
+        : "background.paper";
+
+  return (
+    <Stack
+      ref={rowRef}
+      data-focused={String(focusedFlag)}
+      data-flag={flagged ? "true" : undefined}
+      data-flag-focused={!hasText && focusedFlag ? "true" : undefined}
+      spacing={0.5}
+      alignItems={alignRight ? "flex-end" : "flex-start"}
+      sx={{
+        ...(!hasText &&
+          focusedFlag && {
+            p: 0.5,
+            borderRadius: 1,
+            outline: "2px solid",
+            outlineColor: "status.danger.solid",
+          }),
+      }}
+    >
+      {turn.handoff && <HandoffDivider handoff={turn.handoff} />}
+      {!hasText && flagged && <FailedHereMarker />}
+      {toolCalls.map((toolCall, toolCallIndex) => (
+        <ExpandableToolCall
+          key={`${toolCall.id || toolCall.name || "tool"}-${toolCallIndex}`}
+          call={toolCall}
+          prefersReducedMotion={prefersReducedMotion}
+        />
+      ))}
+      {hasText && (
+        <Stack
+          direction="row"
+          sx={{
+            width: "100%",
+            justifyContent: alignRight ? "flex-end" : "flex-start",
+          }}
+        >
+          <Box
+            data-testid={
+              turn.turnNumber != null
+                ? `thread-turn-${turn.turnNumber}`
+                : undefined
+            }
+            data-turn-role={turn.originalRole || turn.role}
+            data-flag-focused={focusedFlag ? "true" : undefined}
+            sx={{
+              maxWidth: isSystem ? "88%" : "78%",
+              px: 1.5,
+              py: 1,
+              borderRadius: 1,
+              border: isSystem ? "1px dashed" : "1px solid",
+              borderColor,
+              bgcolor: backgroundColor,
+              ...(focusedFlag && {
+                outline: "2px solid",
+                outlineColor: "status.danger.solid",
+                outlineOffset: (theme) => theme.spacing(0.25),
+              }),
+            }}
+          >
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={0.75}
+              flexWrap="wrap"
+            >
+              {isWorker && (
+                <Iconify
+                  icon="solar:users-group-rounded-linear"
+                  width={12}
+                  sx={{ color: speakerColor, flexShrink: 0 }}
+                />
+              )}
+              <Typography
+                sx={{
+                  typography: "s3",
+                  fontWeight: 600,
+                  color: speakerColor,
+                }}
+              >
+                {speakerLabel}
+              </Typography>
+              {turn.interrupted && (
+                <Typography
+                  sx={{
+                    typography: "s3",
+                    fontWeight: 500,
+                    color: "status.warning.fg",
+                  }}
+                >
+                  {THREAD_VIEW_COPY.interruptedLabel}
+                </Typography>
+              )}
+              {flagged && <FailedHereMarker />}
+            </Stack>
+            <Typography
+              sx={{
+                typography: "s1",
+                mt: 0.25,
+                color: isSystem ? "text.secondary" : "text.primary",
+                fontStyle: isSystem ? "italic" : "normal",
+                whiteSpace: "pre-wrap",
+                wordBreak: "break-word",
+              }}
+            >
+              {turn.text}
+            </Typography>
+            {turn.truncated && <TruncatedNotice />}
+          </Box>
+        </Stack>
+      )}
+    </Stack>
+  );
+}
+ThreadTurnRow.propTypes = {
+  turn: PropTypes.object.isRequired,
+  rowRef: PropTypes.func.isRequired,
+  flagged: PropTypes.bool,
+  focusedFlag: PropTypes.bool,
+  isMultiAgent: PropTypes.bool,
+  roleLabels: PropTypes.object,
+  prefersReducedMotion: PropTypes.bool,
+};
 
 // The left pane: the conversation, in order, filterable by speaker and text.
 // Tool calls hang under the turn that issued them so a "said, not done" gap is
@@ -87,53 +608,84 @@ ToolCall.propTypes = { call: PropTypes.any };
 export default function ChatTranscriptPane({
   turns,
   customerName,
-  participants,
-  hasCustomer,
+  participants = [],
+  hasCustomer = true,
   focusTurn = null,
+  focusRow = null,
   notice = null,
+  variant = CHAT_TRANSCRIPT_VARIANT.LIST,
+  showFilterBar = true,
+  expandableToolCalls = false,
+  flaggedIndices = null,
+  roleLabels = null,
+  isMultiAgent = false,
+  streaming = false,
+  footer = null,
+  emptyTitle = null,
+  emptyBody = null,
 }) {
+  const prefersReducedMotion = usePrefersReducedMotion();
   const [roleFilter, setRoleFilter] = useState("all");
   const [query, setQuery] = useState("");
   const rowRefs = useRef({});
+
   // Turn n starts at the caller's nth message; turn 0, before the caller spoke, is the top.
-  const focusIndex = !focusTurn
+  const turnFocusIndex = !focusTurn
     ? -1
     : focusTurn.turn < 1
       ? turns.length
         ? 0
         : -1
       : turns.reduce(
-          (found, s, i) =>
-            found.index >= 0 || s.role !== "customer"
+          (found, turn, turnIndex) =>
+            found.index >= 0 || turn.role !== "customer"
               ? found
               : found.seen + 1 === focusTurn.turn
-                ? { seen: found.seen + 1, index: i }
+                ? { seen: found.seen + 1, index: turnIndex }
                 : { seen: found.seen + 1, index: -1 },
           { seen: 0, index: -1 },
         ).index;
+
+  const hasRowFocus =
+    focusRow && typeof focusRow.index === "number" && focusRow.index >= 0;
+  const focusIndex = hasRowFocus ? focusRow.index : turnFocusIndex;
+  const shouldHighlightFocus = hasRowFocus
+    ? Boolean(focusRow.highlight)
+    : focusIndex >= 0;
+  const scrollBehavior = prefersReducedMotion ? "auto" : "smooth";
+
   useEffect(() => {
     if (focusIndex < 0) return;
-    setRoleFilter("all");
-    setQuery("");
-    rowRefs.current[focusIndex]?.scrollIntoView?.({ block: "center" });
-  }, [focusIndex, focusTurn]);
+    if (showFilterBar) {
+      setRoleFilter("all");
+      setQuery("");
+    }
+    rowRefs.current[focusIndex]?.scrollIntoView?.({
+      block: "center",
+      behavior: scrollBehavior,
+    });
+  }, [focusIndex, focusTurn, focusRow, showFilterBar, scrollBehavior]);
+
   // The pane stays mounted across calls; the next call may have no others.
   const activeFilter =
     roleFilter === "others" && !participants.length ? "all" : roleFilter;
 
   const shown = turns
-    .map((s, index) => ({ ...s, index }))
-    .filter((s) => {
+    .map((turn, index) => ({ ...turn, index }))
+    .filter((turn) => {
+      if (!showFilterBar) return true;
       if (
         activeFilter === "others"
-          ? !isOtherRole(s.role)
-          : activeFilter !== "all" && s.role !== activeFilter
+          ? !isOtherRole(turn.role)
+          : activeFilter !== "all" && turn.role !== activeFilter
       )
         return false;
-      if (query && !s.text?.toLowerCase().includes(query.toLowerCase()))
+      if (query && !turn.text?.toLowerCase().includes(query.toLowerCase()))
         return false;
       return true;
     });
+
+  const isThreadVariant = variant === CHAT_TRANSCRIPT_VARIANT.THREAD;
 
   return (
     <>
@@ -151,124 +703,216 @@ export default function ChatTranscriptPane({
           />
         </Box>
       )}
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={1}
-        sx={{ px: 2, py: 1.25 }}
-      >
-        <TextField
-          size="small"
-          fullWidth
-          placeholder="Search transcript"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          InputProps={{
-            startAdornment: (
-              <InputAdornment position="start">
-                <Iconify
-                  icon="solar:magnifer-linear"
-                  width={14}
-                  sx={{ color: "text.subtitle" }}
-                />
-              </InputAdornment>
-            ),
-          }}
-        />
-        <SegmentedTabs
-          value={activeFilter}
-          onChange={(_, v) => setRoleFilter(v)}
-          sx={{ flexShrink: 0 }}
+      {showFilterBar && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          sx={{ px: 2, py: 1.25 }}
         >
-          <Tab value="all" label="All" />
-          <Tab value="agent" label="Assistant" />
-          {(hasCustomer || !turns.some((s) => s.role === "task")) && (
-            <Tab value="customer" label="Customer" />
-          )}
-          {participants.length > 0 && (
-            <Tab value="others" label={DEFAULT_ROLE_LABELS.others} />
-          )}
-        </SegmentedTabs>
-      </Stack>
+          <TextField
+            size="small"
+            fullWidth
+            placeholder="Search transcript"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            InputProps={{
+              startAdornment: (
+                <InputAdornment position="start">
+                  <Iconify
+                    icon="solar:magnifer-linear"
+                    width={14}
+                    sx={{ color: "text.subtitle" }}
+                  />
+                </InputAdornment>
+              ),
+            }}
+          />
+          <SegmentedTabs
+            value={activeFilter}
+            onChange={(_, nextFilter) => setRoleFilter(nextFilter)}
+            sx={{ flexShrink: 0 }}
+          >
+            <Tab value="all" label="All" />
+            <Tab value="agent" label="Assistant" />
+            {(hasCustomer || !turns.some((turn) => turn.role === "task")) && (
+              <Tab value="customer" label="Customer" />
+            )}
+            {participants.length > 0 && (
+              <Tab value="others" label={DEFAULT_ROLE_LABELS.others} />
+            )}
+          </SegmentedTabs>
+        </Stack>
+      )}
 
-      <Stack sx={{ px: 2, pb: 2 }}>
-        {shown.map((s, i) => (
-          <Box
-            key={s.index}
-            ref={(el) => {
-              rowRefs.current[s.index] = el;
-            }}
-            data-focused={String(s.index === focusIndex)}
-            sx={{
-              ...(s.index === focusIndex && {
-                outline: "2px solid",
-                outlineColor: "primary.main",
-                outlineOffset: -2,
-              }),
-              borderLeft: "2px solid",
-              // Each speaker keeps its own mark, so a tool call never reads as the customer.
-              borderColor: (t) =>
-                s.role === "agent"
-                  ? t.palette.text.secondary
-                  : s.role === "tool"
-                    ? seriesColor(t, TOOL_SERIES)
-                    : t.palette.text.disabled,
-              bgcolor:
-                s.role === "agent"
-                  ? "action.hover"
-                  : s.role === "tool"
-                    ? "transparent"
-                    : "background.neutral",
-              px: 1.75,
-              py: 1.25,
-            }}
+      {shown.length === 0 ? (
+        isThreadVariant ? (
+          <Stack
+            alignItems="center"
+            justifyContent="center"
+            spacing={0.5}
+            data-testid="thread-empty-state"
+            sx={{ py: 6, px: 2, textAlign: "center" }}
           >
             <Typography
               sx={{
-                typography: "s3",
-                color: "text.subtitle",
-                fontVariantNumeric: "tabular-nums",
-                display: "flex",
-                alignItems: "center",
-                gap: 0.5,
-                whiteSpace: "nowrap",
+                typography: "s1",
+                fontWeight: 600,
+                color: "text.secondary",
               }}
             >
-              {turnStamp(s, i)} ·{" "}
-              {/* A row of tool calls is named by the server, by what its calls recorded. */}
-              {s.role === "tool" && s.toolLabel ? (
-                s.toolLabel
-              ) : isOtherRole(s.role) ? (
-                <OtherPartyName party={s} color="text.subtitle" />
-              ) : (
-                ROLE_LABEL[s.role] || s.role
-              )}
+              {emptyTitle || THREAD_VIEW_COPY.emptySettledTitle}
             </Typography>
-            {s.role === "world_actor" && s.text ? (
-              <Box sx={{ mt: 0.25 }}>
-                <WorldActorAction text={s.text} query={query} />
-              </Box>
-            ) : (
-              s.text && (
-                <Typography sx={{ typography: "s1", mt: 0.25 }}>
-                  {s.text}
-                </Typography>
-              )
+            {emptyBody && (
+              <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                {emptyBody}
+              </Typography>
             )}
-            {Array.isArray(s.toolCalls) &&
-              s.toolCalls.map((c, ci) => <ToolCall key={ci} call={c} />)}
-          </Box>
-        ))}
-        {shown.length === 0 && (
-          <Typography
-            sx={{ px: 1.75, py: 2, typography: "s2", color: "text.subtitle" }}
-          >
-            {turns.length === 0
-              ? "No messages captured for this conversation."
-              : "No turns match that filter."}
-          </Typography>
-        )}
-      </Stack>
+            {footer && <Box sx={{ width: "100%", pt: 2 }}>{footer}</Box>}
+          </Stack>
+        ) : (
+          <Stack sx={{ px: 2, pb: 2 }}>
+            <Typography
+              sx={{
+                px: 1.75,
+                py: 2,
+                typography: "s2",
+                color: "text.subtitle",
+              }}
+            >
+              {turns.length === 0
+                ? emptyTitle || "No messages captured for this conversation."
+                : "No turns match that filter."}
+            </Typography>
+          </Stack>
+        )
+      ) : isThreadVariant ? (
+        <Stack spacing={1} sx={{ px: 2, py: 1.5 }}>
+          {shown.map((turn) => {
+            const flagged = Boolean(flaggedIndices?.has(turn.index));
+            const focusedFlag =
+              shouldHighlightFocus && turn.index === focusIndex;
+            return (
+              <ThreadTurnRow
+                key={`${turn.scenarioKey || "turn"}-${turn.turnNumber ?? turn.index}-${turn.index}`}
+                turn={turn}
+                rowRef={(element) => {
+                  rowRefs.current[turn.index] = element;
+                }}
+                flagged={flagged}
+                focusedFlag={focusedFlag}
+                isMultiAgent={isMultiAgent}
+                roleLabels={roleLabels}
+                prefersReducedMotion={prefersReducedMotion}
+              />
+            );
+          })}
+          {streaming && (
+            <StreamingIndicator prefersReducedMotion={prefersReducedMotion} />
+          )}
+          {footer}
+        </Stack>
+      ) : (
+        <Stack sx={{ px: 2, pb: 2 }}>
+          {shown.map((turn, shownIndex) => {
+            const flagged = Boolean(flaggedIndices?.has(turn.index));
+            const isFocused = shouldHighlightFocus && turn.index === focusIndex;
+            return (
+              <Box
+                key={turn.index}
+                ref={(element) => {
+                  rowRefs.current[turn.index] = element;
+                }}
+                data-focused={String(isFocused)}
+                data-flag={flagged ? "true" : undefined}
+                sx={{
+                  ...(isFocused && {
+                    outline: "2px solid",
+                    outlineColor: flagged
+                      ? "status.danger.solid"
+                      : "primary.main",
+                    outlineOffset: -2,
+                  }),
+                  borderLeft: "2px solid",
+                  // Each speaker keeps its own mark, so a tool call never reads as the customer.
+                  borderColor: (theme) =>
+                    flagged
+                      ? theme.palette.status.danger.solid
+                      : turn.role === "agent"
+                        ? theme.palette.text.secondary
+                        : turn.role === "tool"
+                          ? seriesColor(theme, TOOL_SERIES)
+                          : theme.palette.text.disabled,
+                  bgcolor: flagged
+                    ? "status.danger.bg"
+                    : turn.role === "agent"
+                      ? "action.hover"
+                      : turn.role === "tool"
+                        ? "transparent"
+                        : "background.neutral",
+                  px: 1.75,
+                  py: 1.25,
+                }}
+              >
+                {turn.handoff && <HandoffDivider handoff={turn.handoff} />}
+                <Typography
+                  sx={{
+                    typography: "s3",
+                    color: "text.subtitle",
+                    fontVariantNumeric: "tabular-nums",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 0.5,
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {turnStamp(turn, shownIndex)} ·{" "}
+                  {/* A row of tool calls is named by the server, by what its calls recorded. */}
+                  {turn.role === "tool" && turn.toolLabel ? (
+                    turn.toolLabel
+                  ) : isOtherRole(turn.role) ? (
+                    <OtherPartyName party={turn} color="text.subtitle" />
+                  ) : (
+                    resolveSpeakerLabel(turn, roleLabels, isMultiAgent)
+                  )}
+                  {flagged && <FailedHereMarker />}
+                </Typography>
+                {turn.role === "world_actor" && turn.text ? (
+                  <Box sx={{ mt: 0.25 }}>
+                    <WorldActorAction text={turn.text} query={query} />
+                  </Box>
+                ) : (
+                  turn.text && (
+                    <Typography sx={{ typography: "s1", mt: 0.25 }}>
+                      {turn.text}
+                    </Typography>
+                  )
+                )}
+                {turn.truncated && <TruncatedNotice />}
+                {Array.isArray(turn.toolCalls) &&
+                  turn.toolCalls.map((call, callIndex) =>
+                    expandableToolCalls || call?.status ? (
+                      <Box key={call?.id || callIndex} sx={{ mt: 0.5 }}>
+                        <ExpandableToolCall
+                          call={call}
+                          prefersReducedMotion={prefersReducedMotion}
+                        />
+                      </Box>
+                    ) : (
+                      <CompactToolCall key={callIndex} call={call} />
+                    ),
+                  )}
+              </Box>
+            );
+          })}
+          {streaming && (
+            <Box sx={{ pt: 1 }}>
+              <StreamingIndicator prefersReducedMotion={prefersReducedMotion} />
+            </Box>
+          )}
+          {footer}
+        </Stack>
+      )}
     </>
   );
 }
@@ -278,6 +922,12 @@ ChatTranscriptPane.propTypes = {
   customerName: PropTypes.string,
   // A turn to bring into view and mark: `{ turn }`, a new object each time it is asked for.
   focusTurn: PropTypes.shape({ turn: PropTypes.number }),
+  // A direct row index to bring into view (e.g. Next flag in live ThreadView).
+  focusRow: PropTypes.shape({
+    index: PropTypes.number.isRequired,
+    highlight: PropTypes.bool,
+    nonce: PropTypes.number,
+  }),
   // Who took part, as the server says: one with no channel only acted in the world.
   participants: PropTypes.arrayOf(
     PropTypes.shape({
@@ -286,17 +936,36 @@ ChatTranscriptPane.propTypes = {
       role: PropTypes.string,
       channel: PropTypes.string,
     }),
-  ).isRequired,
+  ),
   // False for a run started by someone's message.
   hasCustomer: PropTypes.bool,
+  variant: PropTypes.oneOf(Object.values(CHAT_TRANSCRIPT_VARIANT)),
+  showFilterBar: PropTypes.bool,
+  expandableToolCalls: PropTypes.bool,
+  flaggedIndices: PropTypes.instanceOf(Set),
+  roleLabels: PropTypes.object,
+  isMultiAgent: PropTypes.bool,
+  streaming: PropTypes.bool,
+  footer: PropTypes.node,
+  emptyTitle: PropTypes.string,
+  emptyBody: PropTypes.string,
   turns: PropTypes.arrayOf(
     PropTypes.shape({
       role: PropTypes.string,
+      originalRole: PropTypes.string,
+      turnNumber: PropTypes.number,
+      scenarioKey: PropTypes.string,
       speakerName: PropTypes.string,
       actorId: PropTypes.string,
       actorRole: PropTypes.string,
       channel: PropTypes.string,
       text: PropTypes.string,
+      truncated: PropTypes.bool,
+      interrupted: PropTypes.bool,
+      handoff: PropTypes.shape({
+        from: PropTypes.string,
+        to: PropTypes.string,
+      }),
       toolCalls: PropTypes.any,
       toolLabel: PropTypes.string,
     }),
