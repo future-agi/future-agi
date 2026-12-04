@@ -70,6 +70,7 @@ from .hosted_harness import (
 from .persona import Persona
 from .prompt_trial import PromptTrial
 from .readiness_fix import ReadinessFixRun
+from .run_share_link import SimulationRunShareLink
 from .run_test import RunTest
 from .scenario_graph import NodeType, ScenarioGraph
 from .scenarios import Scenarios
@@ -132,6 +133,7 @@ __all__ = [
     "PromptTrial",
     "SimulatorAgent",
     "RunTest",
+    "SimulationRunShareLink",
     "SimulateEvalConfig",
     "SimulateEvalConfigRemovedKeys",
     "TestExecution",

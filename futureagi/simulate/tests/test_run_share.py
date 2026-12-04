@@ -1,0 +1,1118 @@
+"""Tests for run-level share links and public read-only shared run reports (LV-B13, T17, T18)."""
+
+from __future__ import annotations
+
+import ast
+import json
+import uuid
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from django.test import override_settings
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.test import APIClient
+
+from accounts.models.organization import Organization
+from accounts.models.user import User
+from accounts.models.workspace import Workspace
+from accounts.tests.test_rbac_regressions import _viewer_client
+from simulate.constants.live_view import (
+    LiveRunStatus,
+    LiveTrialState,
+    LiveTrialVerdict,
+)
+from simulate.models import (
+    CallExecution,
+    HostedHarnessEvent,
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessReceipt,
+    RunTest,
+    Scenarios,
+    SimulationRunShareLink,
+    TestExecution,
+)
+from simulate.serializers.live_view import (
+    RunShareResponseSerializer,
+    SharedRunReportResponseSerializer,
+)
+from simulate.services.hosted_harness import (
+    create_hosted_job,
+    create_selected_harness_run,
+    provision_scenarios,
+    record_cleanup,
+    register_attempt,
+)
+from simulate.tests.test_harness_provider import _v1_payload
+from tfc.constants.roles import OrganizationRoles
+
+BASE_URL = "https://harness.example.test"
+
+
+def _persona(
+    key: str, *, name: str | None = None, persona_name: str = "Caller"
+) -> dict:
+    return {
+        "scenario_key": key,
+        "name": name or key,
+        "role": "customer",
+        "situation": f"{key} situation",
+        "outcome": f"{key} outcome",
+        "persona": {"name": persona_name},
+    }
+
+
+def _create_hosted_run(
+    *,
+    user,
+    workspace,
+    scenario_keys: tuple[str, ...] = ("billing-refund", "cancel-sub"),
+    env_name: str = "Customer Support Line",
+    job_state: str = HostedHarnessJob.State.COMPLETED,
+    exec_status: str = TestExecution.ExecutionStatus.COMPLETED,
+    connector: str = "vapi",
+    source_kind: str | None = None,
+) -> HostedHarnessJob:
+    payload = _v1_payload(scenario_count=len(scenario_keys))
+    payload["agent"] = {**(payload.get("agent") or {}), "connector": connector}
+    if source_kind == "remote":
+        payload["source"] = {
+            "kind": "remote",
+            "url": "https://agent.example/chat",
+        }
+    environment, _ = create_hosted_job(
+        user.organization,
+        payload,
+        idempotency_key=f"env-{uuid.uuid4().hex}",
+        workspace=workspace,
+    )
+    environment.name = env_name
+    environment.save(update_fields=["name", "updated_at"])
+
+    authoring = register_attempt(environment.id, endpoint_base_url=BASE_URL).attempt
+    provision_scenarios(
+        authoring,
+        {
+            "operation": "provision",
+            "name": f"Suite-{uuid.uuid4().hex[:6]}",
+            "modality": "voice",
+            "personas": [
+                _persona(key, name=f"Scenario {key}", persona_name=f"Persona {key}")
+                for key in scenario_keys
+            ],
+        },
+    )
+    environment.refresh_from_db()
+    env_payload = dict(environment.payload)
+    env_payload["metadata"] = {
+        **(env_payload.get("metadata") or {}),
+        "authoring_object_key": "harness/environments/authored.tar.gz",
+    }
+    environment.payload = env_payload
+    environment.state = HostedHarnessJob.State.COMPLETED
+    environment.current_stage = "completed"
+    environment.save(update_fields=["payload", "state", "current_stage", "updated_at"])
+
+    run, _ = create_selected_harness_run(
+        environment,
+        scenario_keys=list(scenario_keys),
+        trials=1,
+        idempotency_key=f"run-{uuid.uuid4().hex}",
+    )
+    attempt = register_attempt(run.id, endpoint_base_url=BASE_URL).attempt
+    if job_state in {
+        HostedHarnessJob.State.COMPLETED,
+        HostedHarnessJob.State.FAILED,
+        HostedHarnessJob.State.CANCELED,
+    }:
+        attempt.provider_ref = f"sandbox-{uuid.uuid4().hex[:8]}"
+        attempt.terminal_stage = (
+            "canceled"
+            if job_state == HostedHarnessJob.State.CANCELED
+            else (
+                "failed" if job_state == HostedHarnessJob.State.FAILED else "completed"
+            )
+        )
+        attempt.terminal_event_received = True
+        attempt.save(
+            update_fields=[
+                "provider_ref",
+                "terminal_stage",
+                "terminal_event_received",
+                "updated_at",
+            ]
+        )
+        record_cleanup(
+            attempt.id, provider_ref=attempt.provider_ref, verified_absent=True
+        )
+
+    now = timezone.now()
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+        state=job_state,
+        current_stage=job_state,
+        terminal_at=now
+        if job_state
+        in {
+            HostedHarnessJob.State.COMPLETED,
+            HostedHarnessJob.State.FAILED,
+            HostedHarnessJob.State.CANCELED,
+        }
+        else None,
+    )
+    TestExecution.no_workspace_objects.filter(id=run.test_execution_id).update(
+        status=exec_status,
+        completed_at=now
+        if exec_status
+        in {
+            TestExecution.ExecutionStatus.COMPLETED,
+            TestExecution.ExecutionStatus.FAILED,
+            TestExecution.ExecutionStatus.CANCELLED,
+        }
+        else None,
+    )
+    run.refresh_from_db()
+    return run
+
+
+def _attach_receipt(
+    run: HostedHarnessJob,
+    call: CallExecution,
+    *,
+    receipt_status: str = "passed",
+    turns: int = 4,
+    failure: dict | None = None,
+) -> HostedHarnessReceipt:
+    harness_exec = HostedHarnessExecution.no_workspace_objects.select_related(
+        "source_scenario"
+    ).get(job=run, call_execution=call)
+    now = timezone.now()
+    call_started = now - timedelta(seconds=30)
+    body = {
+        "status": receipt_status,
+        "scenario_key": harness_exec.execution_key,
+        "call": {
+            "started_at": call_started.isoformat(),
+            "ended_at": now.isoformat(),
+            "duration_ms": 30000,
+            "turns": turns,
+            "transcript_artifact": None,
+            "recording_artifacts": [],
+        },
+        "failure": failure,
+    }
+    receipt = HostedHarnessReceipt.no_workspace_objects.create(
+        job=run,
+        attempt=run.attempts.order_by("attempt_number").first(),
+        scenario=harness_exec.source_scenario,
+        execution=harness_exec,
+        attempt_number=1,
+        digest="sha256:" + uuid.uuid4().hex.ljust(64, "0")[:64],
+        status=receipt_status,
+        body=body,
+    )
+    call.started_at = call_started
+    call.completed_at = now
+    call.ended_at = now
+    call.conversation_metrics_data = {
+        **(call.conversation_metrics_data or {}),
+        "turn_count": turns,
+    }
+    call.call_metadata = {
+        **(call.call_metadata or {}),
+        "harness_outcome_status": receipt_status,
+        "hosted_harness_receipt": body,
+    }
+    call.save(
+        update_fields=[
+            "started_at",
+            "completed_at",
+            "ended_at",
+            "conversation_metrics_data",
+            "call_metadata",
+            "updated_at",
+        ]
+    )
+    return receipt
+
+
+def _create_classic_execution(
+    *,
+    organization: Organization,
+    workspace: Workspace,
+    exec_status: str = TestExecution.ExecutionStatus.COMPLETED,
+    name: str = "Classic Voice Run",
+) -> TestExecution:
+    run_test = RunTest.no_workspace_objects.create(
+        name=name,
+        organization=organization,
+        workspace=workspace,
+    )
+    now = timezone.now()
+    execution = TestExecution.no_workspace_objects.create(
+        run_test=run_test,
+        status=exec_status,
+        started_at=now - timedelta(minutes=2),
+        completed_at=now
+        if exec_status
+        in {
+            TestExecution.ExecutionStatus.COMPLETED,
+            TestExecution.ExecutionStatus.FAILED,
+            TestExecution.ExecutionStatus.CANCELLED,
+        }
+        else None,
+    )
+    scenario = Scenarios.no_workspace_objects.create(
+        name="Refund scenario",
+        organization=organization,
+        workspace=workspace,
+        metadata={"must_pass": True, "persona": {"name": "Returning customer"}},
+    )
+    CallExecution.no_workspace_objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.COMPLETED,
+        started_at=now - timedelta(minutes=1),
+        completed_at=now,
+        ended_at=now,
+        conversation_metrics_data={"turn_count": 5},
+        call_metadata={"harness_outcome_status": "passed"},
+    )
+    return execution
+
+
+def _auth_client_for(
+    *, organization: Organization, workspace: Workspace, email: str
+) -> APIClient:
+    member = User.objects.create_user(
+        email=email,
+        password="testpassword123",
+        organization=organization,
+        role=OrganizationRoles.ADMIN.value,
+    )
+    client = APIClient()
+    client.force_authenticate(user=member)
+    client.credentials(HTTP_X_WORKSPACE_ID=str(workspace.id))
+    return client
+
+
+@pytest.mark.django_db
+@override_settings(
+    SIMULATE_LIVE_VIEW_ENABLED=True,
+    FRONTEND_BASE_URL="https://app.futureagi.com",
+)
+def test_t18_share_lifecycle_create_public_read_and_revoke(
+    auth_client, api_client, user, workspace
+):
+    run = _create_hosted_run(
+        user=user,
+        workspace=workspace,
+        scenario_keys=("billing-refund", "cancel-sub", "escalate-bug", "never-ran"),
+        job_state=HostedHarnessJob.State.CANCELED,
+        exec_status=TestExecution.ExecutionStatus.CANCELLED,
+    )
+    now = timezone.now()
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+        cancel_requested_at=now - timedelta(seconds=20),
+        cancel_confirmed_at=now - timedelta(seconds=5),
+        cancel_confirmed_by=HostedHarnessJob.CancelConfirmation.PROVIDER_CALL_ENDED,
+    )
+
+    calls = list(
+        CallExecution.no_workspace_objects.filter(
+            test_execution_id=run.test_execution_id
+        ).order_by("created_at", "id")
+    )
+    passed_call, failed_call, interrupted_call, not_started_call = calls
+
+    passed_call.status = CallExecution.CallStatus.COMPLETED
+    passed_call.call_metadata = {**(passed_call.call_metadata or {}), "must_pass": True}
+    passed_call.save(update_fields=["status", "call_metadata"])
+    _attach_receipt(run, passed_call, receipt_status="passed", turns=6)
+
+    failed_call.status = CallExecution.CallStatus.COMPLETED
+    failed_call.call_metadata = {**(failed_call.call_metadata or {}), "must_pass": True}
+    failed_call.save(update_fields=["status", "call_metadata"])
+    _attach_receipt(run, failed_call, receipt_status="failed", turns=3)
+
+    interrupted_call.status = CallExecution.CallStatus.CANCELLED
+    interrupted_call.started_at = now - timedelta(seconds=18)
+    interrupted_call.completed_at = now - timedelta(seconds=5)
+    interrupted_call.save(update_fields=["status", "started_at", "completed_at"])
+
+    not_started_call.status = CallExecution.CallStatus.CANCELLED
+    not_started_call.started_at = None
+    not_started_call.completed_at = now - timedelta(seconds=5)
+    not_started_call.save(update_fields=["status", "started_at", "completed_at"])
+
+    share_url = f"/simulate/v3/test-executions/{run.test_execution_id}/share/"
+
+    # Before creation, GET returns 404.
+    assert auth_client.get(share_url).status_code == status.HTTP_404_NOT_FOUND
+
+    # Create with 30-day expiry.
+    create_resp = auth_client.post(share_url, {"expires_in_days": 30}, format="json")
+    assert create_resp.status_code == status.HTTP_201_CREATED, create_resp.content
+    share_body = create_resp.json()
+    assert RunShareResponseSerializer(data=share_body).is_valid(), share_body
+    token = share_body["token"]
+    assert len(token) >= 32
+    assert share_body["url"] == f"https://app.futureagi.com/shared/runs/{token}"
+    assert share_body["expires_at"] is not None
+    assert share_body["created_at"] is not None
+
+    # GET returns the active share link.
+    get_resp = auth_client.get(share_url)
+    assert get_resp.status_code == status.HTTP_200_OK
+    assert get_resp.json() == share_body
+
+    # Public read works unauthenticated.
+    public_url = f"/simulate/v3/shared-runs/{token}/"
+    public_resp = api_client.get(public_url)
+    assert public_resp.status_code == status.HTTP_200_OK, public_resp.content
+    assert public_resp["Cache-Control"] == "no-store"
+    report = public_resp.json()
+
+    validator = SharedRunReportResponseSerializer(data=report)
+    assert validator.is_valid(), validator.errors
+    assert report["test_execution_id"] == str(run.test_execution_id)
+    assert report["environment_name"] == "Customer Support Line"
+    assert report["ordinal"] >= 1
+    assert report["status"] == LiveRunStatus.STOPPED.value
+    assert report["shared_at"] == share_body["created_at"]
+    assert report["expires_at"] == share_body["expires_at"]
+    assert len(report["stops"]) == 1
+    assert report["stops"][0]["status"] == "confirmed"
+    assert report["stops"][0]["confirmed_by"] == "provider_call_ended"
+
+    counts = report["counts"]
+    assert counts == {
+        "total": 4,
+        "queued": 0,
+        "running": 0,
+        "grading": 0,
+        "done": 2,
+        "passed": 1,
+        "failed": 1,
+        "not_scored": 0,
+        "interrupted": 1,
+        "not_started": 1,
+    }
+    assert counts["done"] == counts["passed"] + counts["failed"] + counts["not_scored"]
+    assert report["critical"] == {"total": 2, "passed": 1, "failed": 1}
+
+    trials_by_id = {row["call_execution_id"]: row for row in report["trials"]}
+    assert trials_by_id[str(passed_call.id)]["state"] == LiveTrialState.DONE.value
+    assert trials_by_id[str(passed_call.id)]["verdict"] == LiveTrialVerdict.PASSED.value
+    assert trials_by_id[str(passed_call.id)]["turn_count"] == 6
+    assert trials_by_id[str(failed_call.id)]["state"] == LiveTrialState.DONE.value
+    assert trials_by_id[str(failed_call.id)]["verdict"] == LiveTrialVerdict.FAILED.value
+    assert (
+        trials_by_id[str(interrupted_call.id)]["state"]
+        == LiveTrialState.INTERRUPTED.value
+    )
+    assert trials_by_id[str(interrupted_call.id)]["verdict"] is None
+    assert (
+        trials_by_id[str(not_started_call.id)]["state"]
+        == LiveTrialState.NOT_STARTED.value
+    )
+    assert trials_by_id[str(not_started_call.id)]["verdict"] is None
+
+    # Public route is strictly read-only.
+    assert api_client.post(public_url, {}, format="json").status_code == (
+        status.HTTP_405_METHOD_NOT_ALLOWED
+    )
+    assert api_client.delete(public_url).status_code == (
+        status.HTTP_405_METHOD_NOT_ALLOWED
+    )
+
+    # Revoke immediately invalidates the public link.
+    delete_resp = auth_client.delete(share_url)
+    assert delete_resp.status_code == status.HTTP_204_NO_CONTENT
+    assert api_client.get(public_url).status_code == status.HTTP_404_NOT_FOUND
+    assert auth_client.get(share_url).status_code == status.HTTP_404_NOT_FOUND
+
+    # Repeated revoke is idempotent.
+    assert auth_client.delete(share_url).status_code == status.HTTP_204_NO_CONTENT
+
+
+@pytest.mark.django_db
+@override_settings(
+    SIMULATE_LIVE_VIEW_ENABLED=True,
+    FRONTEND_BASE_URL="https://app.futureagi.com",
+)
+def test_t17_share_payload_never_exposes_listen_url_or_secrets(
+    auth_client, api_client, user, workspace
+):
+    run = _create_hosted_run(
+        user=user,
+        workspace=workspace,
+        scenario_keys=("sensitive-call", "unscorable-call"),
+        job_state=HostedHarnessJob.State.COMPLETED,
+        exec_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    # Plant secrets and listen URLs in internal DB columns and events.
+    payload_with_secrets = dict(run.payload)
+    payload_with_secrets["secrets"] = {"vapi_api_key": "sk-job-payload-secret"}
+    run.payload = payload_with_secrets
+    run.save(update_fields=["payload"])
+
+    call, unscorable_call = list(
+        CallExecution.no_workspace_objects.filter(
+            test_execution_id=run.test_execution_id
+        ).order_by("created_at", "id")
+    )
+    call.status = CallExecution.CallStatus.COMPLETED
+    call.monitor_call_data = {"listenUrl": "wss://vapi.secret/monitor-1234"}
+    call.provider_call_data = {
+        "vapi": {
+            "monitor": {"listenUrl": "wss://vapi.secret/provider-9999"},
+            "apiKey": "sk-live-secret-key",
+        }
+    }
+    call.error_message = "secret_cred=abc123 wss://vapi.secret/error-msg"
+    call.call_metadata = {
+        **(call.call_metadata or {}),
+        "listen_url": "wss://vapi.secret/meta-7777",
+        "api_key": "super-secret-token",
+    }
+    call.save(
+        update_fields=[
+            "status",
+            "monitor_call_data",
+            "provider_call_data",
+            "error_message",
+            "call_metadata",
+        ]
+    )
+    _attach_receipt(
+        run,
+        call,
+        receipt_status="errored",
+        turns=2,
+        failure={
+            "domain": "connectivity",
+            "code": "provider_rate_limited",
+            "message": "429 on wss://vapi.secret/leak-msg Bearer tok_secret_xyz",
+        },
+    )
+
+    unscorable_call.status = CallExecution.CallStatus.COMPLETED
+    unscorable_call.save(update_fields=["status"])
+    _attach_receipt(
+        run,
+        unscorable_call,
+        receipt_status="errored",
+        turns=5,
+        failure={
+            "domain": "grading",
+            "code": "judge_timeout",
+            "message": "judge timeout with Bearer tok_secret_xyz",
+        },
+    )
+
+    attempt = run.attempts.order_by("attempt_number").first()
+    HostedHarnessEvent.no_workspace_objects.create(
+        attempt=attempt,
+        sequence=1,
+        stage="running",
+        event_type="call_monitor",
+        payload={
+            "scenario_key": "sensitive-call",
+            "provider": "vapi",
+            "listen_url": "wss://vapi.secret/event-8888",
+        },
+        digest="sha256:" + "1" * 64,
+        emitted_at=timezone.now(),
+        accepted=True,
+    )
+
+    create_resp = auth_client.post(
+        f"/simulate/v3/test-executions/{run.test_execution_id}/share/",
+        {},
+        format="json",
+    )
+    assert create_resp.status_code == status.HTTP_201_CREATED
+    token = create_resp.json()["token"]
+
+    public_resp = api_client.get(f"/simulate/v3/shared-runs/{token}/")
+    assert public_resp.status_code == status.HTTP_200_OK
+    report = public_resp.json()
+
+    # Exact allow-listed top-level schema only.
+    assert set(report.keys()) == set(SharedRunReportResponseSerializer().fields.keys())
+    forbidden_keys = {
+        "listen",
+        "listen_live",
+        "listen_url",
+        "stop",
+        "resume",
+        "secrets",
+        "credentials",
+        "payload",
+        "epoch",
+    }
+    assert set(report.keys()).isdisjoint(forbidden_keys)
+
+    # Gate G1 #2: connectivity/provider_rate_limited maps to interrupted (verdict=None);
+    # completed-but-unscorable grading failure maps to done/unmeasured (not_scored).
+    assert report["counts"]["interrupted"] == 1
+    assert report["counts"]["not_scored"] == 1
+    assert report["counts"]["done"] == 1
+    assert report["counts"]["failed"] == 0
+
+    trials_by_id = {row["call_execution_id"]: row for row in report["trials"]}
+    assert trials_by_id[str(call.id)]["state"] == LiveTrialState.INTERRUPTED.value
+    assert trials_by_id[str(call.id)]["verdict"] is None
+    assert trials_by_id[str(call.id)]["ended_reason"] == {
+        "code": "provider_rate_limited",
+        "domain": "connectivity",
+        "text": "Provider rate-limited calls and interrupted this trial.",
+    }
+    assert trials_by_id[str(unscorable_call.id)]["state"] == LiveTrialState.DONE.value
+    assert (
+        trials_by_id[str(unscorable_call.id)]["verdict"]
+        == LiveTrialVerdict.UNMEASURED.value
+    )
+    assert trials_by_id[str(unscorable_call.id)]["ended_reason"] == {
+        "code": "judge_timeout",
+        "domain": "grading",
+        "text": "Trial finished but could not be graded.",
+    }
+
+    serialized = json.dumps(report)
+    for forbidden in (
+        "listen_url",
+        "listenUrl",
+        "listen_live",
+        "vapi.secret",
+        "sk-job-payload-secret",
+        "sk-live-secret-key",
+        "super-secret-token",
+        "tok_secret_xyz",
+        "secret_cred",
+    ):
+        assert forbidden not in serialized
+
+
+@pytest.mark.django_db
+@override_settings(
+    SIMULATE_LIVE_VIEW_ENABLED=True,
+    FRONTEND_BASE_URL="https://app.futureagi.com",
+)
+def test_share_refresh_rotates_token_and_revokes_previous(
+    auth_client, api_client, user, workspace
+):
+    execution = _create_classic_execution(
+        organization=user.organization, workspace=workspace
+    )
+    share_url = f"/simulate/v3/test-executions/{execution.id}/share/"
+
+    first_resp = auth_client.post(share_url, {"expires_in_days": 30}, format="json")
+    assert first_resp.status_code == status.HTTP_201_CREATED
+    first_token = first_resp.json()["token"]
+
+    second_resp = auth_client.post(share_url, {"expires_in_days": 7}, format="json")
+    assert second_resp.status_code == status.HTTP_201_CREATED
+    second_token = second_resp.json()["token"]
+    assert second_token != first_token
+
+    assert (
+        api_client.get(f"/simulate/v3/shared-runs/{first_token}/").status_code
+        == status.HTTP_404_NOT_FOUND
+    )
+    assert (
+        api_client.get(f"/simulate/v3/shared-runs/{second_token}/").status_code
+        == status.HTTP_200_OK
+    )
+    assert auth_client.get(share_url).json()["token"] == second_token
+    assert (
+        SimulationRunShareLink.no_workspace_objects.filter(
+            test_execution=execution, is_active=True
+        ).count()
+        == 1
+    )
+
+
+@pytest.mark.django_db
+@override_settings(
+    SIMULATE_LIVE_VIEW_ENABLED=True,
+    FRONTEND_BASE_URL="https://app.futureagi.com",
+)
+def test_expired_and_unknown_tokens_return_404_without_mutating_on_read(
+    auth_client, api_client, user, workspace
+):
+    execution = _create_classic_execution(
+        organization=user.organization, workspace=workspace
+    )
+    share_url = f"/simulate/v3/test-executions/{execution.id}/share/"
+
+    create_resp = auth_client.post(share_url, {"expires_in_days": 1}, format="json")
+    assert create_resp.status_code == status.HTTP_201_CREATED
+    token = create_resp.json()["token"]
+
+    # Expire the link in the database.
+    expired_at = timezone.now() - timedelta(seconds=1)
+    SimulationRunShareLink.no_workspace_objects.filter(token=token).update(
+        expires_at=expired_at
+    )
+
+    assert (
+        api_client.get(f"/simulate/v3/shared-runs/{token}/").status_code
+        == status.HTTP_404_NOT_FOUND
+    )
+    assert auth_client.get(share_url).status_code == status.HTTP_404_NOT_FOUND
+
+    # Reads must not mutate the database row.
+    link = SimulationRunShareLink.no_workspace_objects.get(token=token)
+    assert link.is_active is True
+
+    # Unknown and oversized tokens return 404.
+    assert (
+        api_client.get("/simulate/v3/shared-runs/nonexistent-token/").status_code
+        == status.HTTP_404_NOT_FOUND
+    )
+    assert (
+        api_client.get(f"/simulate/v3/shared-runs/{'x' * 80}/").status_code
+        == status.HTTP_404_NOT_FOUND
+    )
+
+
+@pytest.mark.django_db
+@override_settings(
+    SIMULATE_LIVE_VIEW_ENABLED=True,
+    FRONTEND_BASE_URL="https://app.futureagi.com",
+)
+@pytest.mark.parametrize(
+    ("job_state", "exec_status", "cancel_requested"),
+    [
+        (HostedHarnessJob.State.QUEUED, TestExecution.ExecutionStatus.PENDING, False),
+        (HostedHarnessJob.State.RUNNING, TestExecution.ExecutionStatus.RUNNING, False),
+        (
+            HostedHarnessJob.State.CLEANING_UP,
+            TestExecution.ExecutionStatus.CANCELLING,
+            True,
+        ),
+        (
+            HostedHarnessJob.State.COMPLETED,
+            TestExecution.ExecutionStatus.EVALUATING,
+            False,
+        ),
+        (
+            HostedHarnessJob.State.CANCELED,
+            TestExecution.ExecutionStatus.CANCELLED,
+            True,
+        ),
+    ],
+)
+def test_active_or_unsettled_hosted_run_refuses_share_with_409(
+    auth_client, user, workspace, job_state, exec_status, cancel_requested
+):
+    run = _create_hosted_run(
+        user=user,
+        workspace=workspace,
+        scenario_keys=("active-case",),
+        job_state=job_state,
+        exec_status=exec_status,
+        connector="vapi",
+    )
+    if cancel_requested:
+        HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+            cancel_requested_at=timezone.now(),
+            cancel_confirmed_by="",
+        )
+
+    resp = auth_client.post(
+        f"/simulate/v3/test-executions/{run.test_execution_id}/share/",
+        {"expires_in_days": 7},
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_409_CONFLICT, resp.content
+    assert resp.json()["code"] == "run_not_finished"
+    assert not SimulationRunShareLink.no_workspace_objects.filter(
+        test_execution_id=run.test_execution_id
+    ).exists()
+
+
+@pytest.mark.django_db
+@override_settings(
+    SIMULATE_LIVE_VIEW_ENABLED=True,
+    FRONTEND_BASE_URL="https://app.futureagi.com",
+)
+def test_resumed_run_hides_existing_public_share_while_active(
+    auth_client, api_client, user, workspace
+):
+    execution = _create_classic_execution(
+        organization=user.organization,
+        workspace=workspace,
+        exec_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    create_resp = auth_client.post(
+        f"/simulate/v3/test-executions/{execution.id}/share/",
+        {},
+        format="json",
+    )
+    assert create_resp.status_code == status.HTTP_201_CREATED
+    token = create_resp.json()["token"]
+    assert (
+        api_client.get(f"/simulate/v3/shared-runs/{token}/").status_code
+        == status.HTTP_200_OK
+    )
+
+    # Simulate the run being resumed back into RUNNING.
+    TestExecution.no_workspace_objects.filter(id=execution.id).update(
+        status=TestExecution.ExecutionStatus.RUNNING
+    )
+    assert (
+        api_client.get(f"/simulate/v3/shared-runs/{token}/").status_code
+        == status.HTTP_404_NOT_FOUND
+    )
+
+
+@pytest.mark.django_db
+@override_settings(
+    SIMULATE_LIVE_VIEW_ENABLED=True,
+    FRONTEND_BASE_URL="https://app.futureagi.com",
+)
+def test_platform_failure_maps_to_interrupted_and_endpoint_cancel_to_stop_unconfirmed(
+    auth_client, api_client, user, workspace
+):
+    interrupted_run = _create_hosted_run(
+        user=user,
+        workspace=workspace,
+        scenario_keys=("infra-lost",),
+        job_state=HostedHarnessJob.State.FAILED,
+        exec_status=TestExecution.ExecutionStatus.FAILED,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=interrupted_run.id).update(
+        failure={
+            "domain": "infrastructure",
+            "code": "sandbox_disappeared",
+            "message": "sandbox gone",
+        }
+    )
+    share_1 = auth_client.post(
+        f"/simulate/v3/test-executions/{interrupted_run.test_execution_id}/share/",
+        {},
+        format="json",
+    )
+    assert share_1.status_code == status.HTTP_201_CREATED
+    report_1 = api_client.get(
+        f"/simulate/v3/shared-runs/{share_1.json()['token']}/"
+    ).json()
+    assert report_1["status"] == LiveRunStatus.INTERRUPTED.value
+
+    endpoint_run = _create_hosted_run(
+        user=user,
+        workspace=workspace,
+        scenario_keys=("endpoint-stop",),
+        job_state=HostedHarnessJob.State.CANCELED,
+        exec_status=TestExecution.ExecutionStatus.CANCELLED,
+        connector="hosted_agent",
+        source_kind="remote",
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=endpoint_run.id).update(
+        cancel_requested_at=timezone.now(),
+        cancel_confirmed_by="",
+    )
+    share_2 = auth_client.post(
+        f"/simulate/v3/test-executions/{endpoint_run.test_execution_id}/share/",
+        {},
+        format="json",
+    )
+    assert share_2.status_code == status.HTTP_201_CREATED
+    report_2 = api_client.get(
+        f"/simulate/v3/shared-runs/{share_2.json()['token']}/"
+    ).json()
+    assert report_2["status"] == LiveRunStatus.STOP_UNCONFIRMED.value
+
+
+@pytest.mark.django_db
+@override_settings(
+    SIMULATE_LIVE_VIEW_ENABLED=True,
+    FRONTEND_BASE_URL="https://app.futureagi.com",
+)
+def test_rbac_viewer_can_read_share_but_cannot_create_or_revoke(
+    auth_client, organization, workspace
+):
+    execution = _create_classic_execution(
+        organization=organization, workspace=workspace
+    )
+    share_url = f"/simulate/v3/test-executions/{execution.id}/share/"
+
+    create_resp = auth_client.post(share_url, {"expires_in_days": 14}, format="json")
+    assert create_resp.status_code == status.HTTP_201_CREATED
+    token = create_resp.json()["token"]
+
+    viewer = _viewer_client(organization, workspace)
+    viewer_get = viewer.get(share_url)
+    assert viewer_get.status_code == status.HTTP_200_OK
+    assert viewer_get.json()["token"] == token
+
+    assert (
+        viewer.post(share_url, {"expires_in_days": 7}, format="json").status_code
+        == status.HTTP_403_FORBIDDEN
+    )
+    assert viewer.delete(share_url).status_code == status.HTTP_403_FORBIDDEN
+
+    anon = APIClient()
+    assert anon.get(share_url).status_code == status.HTTP_401_UNAUTHORIZED
+    assert (
+        anon.post(share_url, {}, format="json").status_code
+        == status.HTTP_401_UNAUTHORIZED
+    )
+    assert anon.delete(share_url).status_code == status.HTTP_401_UNAUTHORIZED
+
+
+@pytest.mark.django_db
+@override_settings(
+    SIMULATE_LIVE_VIEW_ENABLED=True,
+    FRONTEND_BASE_URL="https://app.futureagi.com",
+)
+def test_cross_org_and_cross_workspace_isolation_and_public_access_with_other_session(
+    auth_client, user, organization, workspace
+):
+    execution = _create_classic_execution(
+        organization=organization, workspace=workspace
+    )
+    share_url = f"/simulate/v3/test-executions/{execution.id}/share/"
+    create_resp = auth_client.post(share_url, {}, format="json")
+    assert create_resp.status_code == status.HTTP_201_CREATED
+    token = create_resp.json()["token"]
+
+    # Different organization cannot read, create, or revoke.
+    other_org = Organization.objects.create(name="Other Org")
+    other_org_owner = User.objects.create_user(
+        email=f"other-org-{uuid.uuid4().hex[:8]}@example.com",
+        password="testpassword123",
+        organization=other_org,
+        role=OrganizationRoles.ADMIN.value,
+    )
+    other_org_workspace = Workspace.objects.create(
+        name="Other Default",
+        organization=other_org,
+        created_by=other_org_owner,
+        is_default=True,
+    )
+    other_org_client = APIClient()
+    other_org_client.force_authenticate(user=other_org_owner)
+    other_org_client.credentials(HTTP_X_WORKSPACE_ID=str(other_org_workspace.id))
+    assert other_org_client.get(share_url).status_code == status.HTTP_404_NOT_FOUND
+    assert (
+        other_org_client.post(share_url, {}, format="json").status_code
+        == status.HTTP_404_NOT_FOUND
+    )
+    assert other_org_client.delete(share_url).status_code == status.HTTP_404_NOT_FOUND
+
+    # Non-default workspace in the SAME org cannot touch another workspace's run.
+    second_workspace = Workspace.objects.create(
+        name="Isolated Workspace",
+        organization=organization,
+        created_by=user,
+        is_default=False,
+    )
+    other_ws_client = _auth_client_for(
+        organization=organization,
+        workspace=second_workspace,
+        email=f"other-ws-{uuid.uuid4().hex[:8]}@example.com",
+    )
+    assert other_ws_client.get(share_url).status_code == status.HTTP_404_NOT_FOUND
+    assert (
+        other_ws_client.post(share_url, {}, format="json").status_code
+        == status.HTTP_404_NOT_FOUND
+    )
+    assert other_ws_client.delete(share_url).status_code == status.HTTP_404_NOT_FOUND
+
+    # Public report still resolves cleanly even when caller sends another org's auth
+    # or an invalid/expired bearer token.
+    public_url = f"/simulate/v3/shared-runs/{token}/"
+    assert other_org_client.get(public_url).status_code == status.HTTP_200_OK
+
+    stale_client = APIClient()
+    stale_client.credentials(HTTP_AUTHORIZATION="Bearer invalid.stale.token")
+    assert stale_client.get(public_url).status_code == status.HTTP_200_OK
+
+
+@pytest.mark.django_db
+@override_settings(FRONTEND_BASE_URL="https://app.futureagi.com")
+def test_feature_flag_global_off_and_phased_org_allowlist(
+    auth_client, api_client, organization, workspace
+):
+    execution = _create_classic_execution(
+        organization=organization, workspace=workspace
+    )
+    share_url = f"/simulate/v3/test-executions/{execution.id}/share/"
+
+    # Flag completely off -> 404 live_view_disabled on every share route.
+    with override_settings(
+        SIMULATE_LIVE_VIEW_ENABLED=False,
+        SIMULATE_LIVE_VIEW_ORG_IDS=frozenset(),
+    ):
+        for resp in (
+            auth_client.get(share_url),
+            auth_client.post(share_url, {}, format="json"),
+            auth_client.delete(share_url),
+            api_client.get("/simulate/v3/shared-runs/any-token/"),
+        ):
+            assert resp.status_code == status.HTTP_404_NOT_FOUND
+            assert resp.json()["code"] == "live_view_disabled"
+
+    # Phased org allowlist: allowed org can share and public report works unauthenticated.
+    with override_settings(
+        SIMULATE_LIVE_VIEW_ENABLED=False,
+        SIMULATE_LIVE_VIEW_ORG_IDS=frozenset({str(organization.id)}),
+    ):
+        created = auth_client.post(share_url, {}, format="json")
+        assert created.status_code == status.HTTP_201_CREATED
+        token = created.json()["token"]
+        assert (
+            api_client.get(f"/simulate/v3/shared-runs/{token}/").status_code
+            == status.HTTP_200_OK
+        )
+
+    # Removing the org from allowlist immediately disables the public link.
+    other_org_id = str(uuid.uuid4())
+    with override_settings(
+        SIMULATE_LIVE_VIEW_ENABLED=False,
+        SIMULATE_LIVE_VIEW_ORG_IDS=frozenset({other_org_id}),
+    ):
+        assert (
+            api_client.get(f"/simulate/v3/shared-runs/{token}/").status_code
+            == status.HTTP_404_NOT_FOUND
+        )
+
+
+@pytest.mark.django_db
+@override_settings(
+    SIMULATE_LIVE_VIEW_ENABLED=True,
+    FRONTEND_BASE_URL="",
+    APP_BASE_URL="",
+)
+def test_share_request_validation_and_url_fallback(
+    auth_client, organization, workspace
+):
+    execution = _create_classic_execution(
+        organization=organization, workspace=workspace
+    )
+    share_url = f"/simulate/v3/test-executions/{execution.id}/share/"
+
+    assert (
+        auth_client.post(share_url, {"expires_in_days": 0}, format="json").status_code
+        == status.HTTP_400_BAD_REQUEST
+    )
+    assert (
+        auth_client.post(share_url, {"expires_in_days": 366}, format="json").status_code
+        == status.HTTP_400_BAD_REQUEST
+    )
+    assert (
+        auth_client.post(share_url, {"extra_field": True}, format="json").status_code
+        == status.HTTP_400_BAD_REQUEST
+    )
+
+    resp = auth_client.post(share_url, {"expires_in_days": None}, format="json")
+    assert resp.status_code == status.HTTP_201_CREATED
+    body = resp.json()
+    assert body["expires_at"] is None
+    assert RunShareResponseSerializer(data=body).is_valid(), body
+    assert body["url"].endswith(f"/shared/runs/{body['token']}")
+
+
+def test_run_share_modules_have_no_ee_imports():
+    simulate_dir = Path(__file__).resolve().parents[1]
+    modules = (
+        "models/run_share_link.py",
+        "selectors/run_share.py",
+        "services/run_share.py",
+        "migrations/0142_simulation_run_share_link.py",
+    )
+    for rel_path in modules:
+        tree = ast.parse((simulate_dir / rel_path).read_text())
+        ee_imports = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                ee_imports.extend(
+                    alias.name
+                    for alias in node.names
+                    if alias.name.split(".")[0] == "ee"
+                )
+            elif isinstance(node, ast.ImportFrom) and node.level == 0:
+                if (node.module or "").split(".")[0] == "ee":
+                    ee_imports.append(node.module)
+        assert ee_imports == [], f"{rel_path} imported ee: {ee_imports}"
+
+
+@pytest.mark.django_db
+@override_settings(
+    SIMULATE_LIVE_VIEW_ENABLED=True,
+    FRONTEND_BASE_URL="https://app.futureagi.com",
+)
+def test_soft_deleted_execution_or_unknown_execution_returns_404(
+    auth_client, api_client, organization, workspace
+):
+    unknown_url = f"/simulate/v3/test-executions/{uuid.uuid4()}/share/"
+    assert auth_client.get(unknown_url).status_code == status.HTTP_404_NOT_FOUND
+    assert (
+        auth_client.post(unknown_url, {}, format="json").status_code
+        == status.HTTP_404_NOT_FOUND
+    )
+    assert auth_client.delete(unknown_url).status_code == status.HTTP_404_NOT_FOUND
+
+    execution = _create_classic_execution(
+        organization=organization, workspace=workspace
+    )
+    create_resp = auth_client.post(
+        f"/simulate/v3/test-executions/{execution.id}/share/", {}, format="json"
+    )
+    assert create_resp.status_code == status.HTTP_201_CREATED
+    token = create_resp.json()["token"]
+    assert (
+        api_client.get(f"/simulate/v3/shared-runs/{token}/").status_code
+        == status.HTTP_200_OK
+    )
+
+    TestExecution.no_workspace_objects.filter(id=execution.id).update(deleted=True)
+    assert (
+        api_client.get(f"/simulate/v3/shared-runs/{token}/").status_code
+        == status.HTTP_404_NOT_FOUND
+    )
+
+
+@pytest.mark.django_db
+@override_settings(
+    SIMULATE_LIVE_VIEW_ENABLED=True,
+    FRONTEND_BASE_URL="https://app.futureagi.com",
+)
+def test_shared_report_query_count_is_bounded_without_n_plus_one(
+    auth_client, api_client, user, workspace, django_assert_max_num_queries
+):
+    scenario_keys = tuple(f"scale-scenario-{idx}" for idx in range(10))
+    run = _create_hosted_run(
+        user=user,
+        workspace=workspace,
+        scenario_keys=scenario_keys,
+        job_state=HostedHarnessJob.State.COMPLETED,
+        exec_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    for call in CallExecution.no_workspace_objects.filter(
+        test_execution_id=run.test_execution_id
+    ):
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.save(update_fields=["status"])
+        _attach_receipt(run, call, receipt_status="passed", turns=3)
+
+    create_resp = auth_client.post(
+        f"/simulate/v3/test-executions/{run.test_execution_id}/share/",
+        {},
+        format="json",
+    )
+    assert create_resp.status_code == status.HTTP_201_CREATED
+    token = create_resp.json()["token"]
+
+    with django_assert_max_num_queries(15):
+        resp = api_client.get(f"/simulate/v3/shared-runs/{token}/")
+    assert resp.status_code == status.HTTP_200_OK
+    report = resp.json()
+    assert report["counts"]["total"] == 10
+    assert report["counts"]["passed"] == 10
+    assert len(report["trials"]) == 10
