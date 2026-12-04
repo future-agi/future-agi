@@ -1282,6 +1282,27 @@ class TestBuildFromEnvironmentVersion:
         }
         _no_values(json.dumps(job.payload))
 
+    def test_a_build_of_a_version_keeps_its_connector_whatever_the_scan_finds(
+        self, client, user, workspace, gates
+    ):
+        # Made on ``auto``: its own admission's scan found no voice provider.
+        first = _job(_post(client, workspace, _body(values={"VAPI_API_KEY": "v-1"})))
+        definition = first.agent_version.agent_definition
+        assert definition.agent_type == "text"
+        side = _side(first.agent_version_id)
+        assert "VAPI_API_KEY" in service.version_credential_names(side)
+        agents = _definitions(user.organization).count()
+        gates.scan.return_value = (["vapi"], [], 3)
+
+        job = _job(_post(client, workspace, _from_version(first)))
+
+        # The build is not settled apart from the version it builds, so the agent
+        # it names is bound and no other is made.
+        assert job.agent_version_id == first.agent_version_id
+        assert job.payload["agent"]["connector"] == side.agent_payload["connector"]
+        assert job.payload["agent"]["connector"] == "auto"
+        assert _definitions(user.organization).count() == agents
+
     def test_a_version_of_another_agent_is_refused(
         self, client, user, workspace, gates
     ):

@@ -37,7 +37,11 @@ from simulate.selectors.agent_environments import (
     in_scope,
     owned_by,
 )
-from simulate.serializers.harness_job import CONNECTOR_ALIASES, present_provider_aliases
+from simulate.serializers.harness_job import (
+    CONNECTOR_ALIASES,
+    SETTLED_PROVIDER_CONNECTORS,
+    present_provider_aliases,
+)
 from simulate.services.harness_credentials import (  # noqa: F401 - re-exported
     ANY_WORKSPACE,
     agent_version_secret_ref,
@@ -4029,6 +4033,14 @@ def _bind_connected_agent(
             },
         }
     names = version_credential_names(runtime) if runtime is not None else []
+    stored = (runtime.agent_payload or {}) if runtime is not None else {}
+    stored_connector = str(stored.get("connector") or "")
+    if (
+        str(agent.get("connector") or "auto").strip().lower() == "auto"
+        and stored_connector in SETTLED_PROVIDER_CONNECTORS
+    ):
+        # Settled when the version was checked; the build runs what its version is.
+        agent["connector"] = stored_connector
     metadata.update(
         agent_definition_owner=CONNECTED_OWNER,
         agent_definition_id=str(definition.id),

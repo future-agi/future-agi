@@ -247,6 +247,7 @@ from simulate.services.harness_verify import (
 from simulate.services.harness_versioning import read as version_reads
 from simulate.services.hosted_harness import HostedHarnessError, VersionPicks
 from simulate.views.harness_starting_records import HarnessStartingRecordsMixin
+from tfc.ee_gating import EEFeature, check_ee_feature
 from tfc.utils.api_contracts import ManagementAPIAutoSchema, validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import (
@@ -2254,6 +2255,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         from that run once it finishes."""
 
         version_reads.require_versioning()
+        # Run Epoch is the Epoch feature, gated by plan as its own routes gate it.
+        check_ee_feature(
+            EEFeature.FIX_MY_AGENT, org_id=str(request_organization(request).id)
+        )
         job = self._job(request, pk)
         identifier = _uuid_or_none(import_id)
         if job is None or identifier is None:
