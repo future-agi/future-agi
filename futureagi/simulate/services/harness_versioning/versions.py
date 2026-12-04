@@ -2135,7 +2135,7 @@ def move_default(
     from simulate.services.harness_readiness import fix_runs
     from simulate.services.harness_releases import composition_of
     from simulate.services.harness_versioning.drafts import require_no_rebuild
-    from simulate.services.hosted_harness import not_pickable
+    from simulate.services.hosted_harness import PICK_OUT_OF_LINEAGE, not_pickable
 
     if piece == "agent":
         return move_agent_default(
@@ -2167,7 +2167,7 @@ def move_default(
             versions = versions.filter(fix_run__isnull=True)  # type: ignore[misc]
         version = versions.first()
         if version is None:
-            raise not_pickable(piece)
+            raise not_pickable(piece, job_id=locked.id, reason=PICK_OUT_OF_LINEAGE)
         current = getattr(locked, f"{piece}_version")
         # A repeated click after the move succeeded is the same no-op.
         if current is not None and current.id == version.id:
@@ -2192,7 +2192,8 @@ def move_default(
                 details={"piece": piece},
             )
         if environment_version is None:
-            raise not_pickable(piece)
+            # No environment version to pair the suite version with.
+            raise not_pickable(piece, job_id=locked.id, reason=PICK_OUT_OF_LINEAGE)
         payload = dict(locked.payload or {})
         metadata = dict(payload.get("metadata") or {})
         pair = pair_archive(locked, metadata, environment_version, suite_version, piece)
