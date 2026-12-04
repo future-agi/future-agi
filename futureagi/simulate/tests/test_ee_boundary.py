@@ -8,6 +8,7 @@ its import raise ImportError exactly as on a build without ``ee/``.
 from __future__ import annotations
 
 import ast
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -133,3 +134,45 @@ def test_the_give_up_for_a_claimed_row_outlasts_the_longest_deadline_and_a_margi
     assert ask_engine.GRADING_GIVE_UP > (
         timedelta(seconds=longest) + ask_engine.SETTLE_MARGIN
     )
+
+
+RUN_COST_MODULES = (
+    "selectors/run_cost.py",
+    "views/run_live.py",
+)
+
+
+@pytest.mark.parametrize("module", RUN_COST_MODULES)
+def test_run_cost_code_imports_no_ee_module_but_through_the_boundary(module):
+    assert _ee_imports(SIMULATE / module) == []
+
+
+def test_without_billing_run_cost_ledger_and_rates_degrade_cleanly():
+    with _absent("ee.usage.models.usage", "ee.usage.services.config"):
+        assert (
+            ee_boundary.usage_ledger_entries_for_run(
+                "org-1",
+                test_execution_id="exec-1",
+                harness_job_id="job-1",
+                call_execution_ids=("call-1",),
+            )
+            == []
+        )
+        assert ee_boundary.billing_dimension_credit_rates(
+            "org-1", ("voice_sim_minutes", "text_sim_tokens", "ai_credits")
+        ) == {
+            "voice_sim_minutes": Decimal("0"),
+            "text_sim_tokens": Decimal("0"),
+            "ai_credits": Decimal("1"),
+        }
+        assert (
+            ee_boundary.price_authoring_stage_credits(
+                {
+                    "stage": "build-environment",
+                    "models": ["gemini-3.7-flash"],
+                    "tokens_in": 1000,
+                    "tokens_out": 200,
+                }
+            )
+            is None
+        )

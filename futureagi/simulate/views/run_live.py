@@ -8,6 +8,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
+from simulate.selectors.run_cost import (
+    get_run_cost,
+    get_scoped_execution_for_cost,
+)
 from simulate.serializers.harness_job import HARNESS_OPERATION_KEY
 from simulate.serializers.live_view import (
     LiveRunEventsQuerySerializer,
@@ -159,7 +163,9 @@ class RunCostView(APIView):
         gate = _check_live_view_gate(request)
         if gate is not None:
             return gate
-        return _not_implemented_response()
+        execution = get_scoped_execution_for_cost(request, test_execution_id)
+        serializer = RunCostResponseSerializer(get_run_cost(execution))
+        return Response(serializer.data, status=status.HTTP_200_OK)
 
 
 class RunShareView(APIView):
