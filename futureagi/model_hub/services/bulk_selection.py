@@ -1708,10 +1708,10 @@ def resolve_filtered_call_execution_ids(
     )
     if workspace is not None:
         from model_hub.utils.annotation_queue_helpers import (
-            _filter_call_executions_to_workspace,
+            filter_call_executions_to_workspace,
         )
 
-        qs = _filter_call_executions_to_workspace(qs, workspace)
+        qs = filter_call_executions_to_workspace(qs, workspace)
 
     if filters:
         qs, remaining = apply_created_at_filters(qs, filters)

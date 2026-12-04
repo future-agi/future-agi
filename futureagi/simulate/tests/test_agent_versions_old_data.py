@@ -226,6 +226,53 @@ class TestOldConfiguredAgentPromptEdit:
         }
 
 
+def _sources(client, **params):
+    response = client.get(AGENTS, {"limit": 50, **params})
+    assert response.status_code == status.HTTP_200_OK, response.content
+    return {row["agent_name"]: row["source"] for row in response.json()["results"]}
+
+
+class TestOldConfiguredAgentSource:
+    def test_old_phone_and_livekit_bridge_agents_list_by_what_they_connect_as(
+        self, auth_client, organization, workspace
+    ):
+        phone = _definition(
+            organization,
+            workspace,
+            agent_name="clinic line",
+            provider="others",
+            contact_number="+14155550100",
+        )
+        phone.create_version(
+            description="Answer the clinic line.", commit_message="v1", status="active"
+        )
+        bridge = _old_livekit(organization, workspace, "livekit_bridge")
+        socket = _definition(
+            organization,
+            workspace,
+            agent_name="socket agent",
+            provider="others",
+            contact_number="+14155550101",
+            websocket_url="wss://agent.example.com/socket",
+        )
+        socket.create_version(
+            description="Answer the line.", commit_message="v1", status="active"
+        )
+
+        listed = _sources(auth_client)
+        detail = auth_client.get(f"{AGENTS}{phone.id}/")
+
+        assert (listed["clinic line"], listed[bridge.agent_name]) == (
+            "phone",
+            "livekit",
+        )
+        assert listed["socket agent"] == "others"
+        assert detail.status_code == status.HTTP_200_OK, detail.content
+        assert detail.json()["source"] == "phone"
+        assert set(_sources(auth_client, source="phone")) == {"clinic line"}
+        assert set(_sources(auth_client, source="livekit")) == {bridge.agent_name}
+
+
 class TestBuildCheckForAVersionMadeBeforeChecks:
     PREFIX = (
         "v1 can't be built from here: it was made before agent versions were checked"
@@ -566,17 +613,52 @@ class TestGitHubRateLimit:
         assert 590 <= refused.details["retry_after"] <= 600
         assert "10 minutes" in refused.message
 
-    def test_a_refused_installation_token_reads_as_revoked(self):
-        refused = self._head_of(
-            GitHubAppError(
-                "github_installation_token_failed",
-                "GitHub rejected installation 42",
-                retryable=False,
-            )
-        )
+    def _token_refused(self, answer):
+        with (
+            patch(CONNECTED, return_value=True),
+            patch("integrations.services.github_app._app_jwt", return_value="jwt"),
+            patch("integrations.services.github_app._send", return_value=answer),
+            pytest.raises(HostedHarnessError) as raised,
+        ):
+            branch_head_of("org", "workspace", PRIVATE)
+        return raised.value
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            _answer(404, text='{"message": "Not Found"}'),
+            _answer(403, text='{"message": "This installation has been suspended"}'),
+        ],
+        ids=["removed", "suspended"],
+    )
+    def test_a_removed_or_suspended_installation_reads_as_revoked(self, answer):
+        refused = self._token_refused(answer)
 
         assert refused.code == "github_installation_revoked"
         assert refused.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+
+    def test_a_rejected_app_token_stays_an_error(self):
+        refused = self._token_refused(
+            _answer(401, text='{"message": "A JSON web token could not be decoded"}')
+        )
+
+        assert refused.code == "source_unreachable"
+        assert refused.retryable is False
+        assert refused.details == {"status": "github_installation_token_failed"}
+
+    def test_a_rate_limited_token_request_stays_retryable(self):
+        refused = self._token_refused(
+            _answer(
+                403,
+                {
+                    "X-RateLimit-Remaining": "0",
+                    "X-RateLimit-Reset": str(int(time.time()) + 600),
+                },
+            )
+        )
+
+        assert refused.code == "source_unreachable"
+        assert refused.retryable is True
 
     def test_a_token_outage_stays_retryable(self):
         refused = self._head_of(

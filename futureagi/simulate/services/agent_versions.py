@@ -12,7 +12,7 @@ from uuid import UUID
 
 import structlog
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import Case, CharField, F, Q, QuerySet, Value, When
 from django.utils import timezone
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
@@ -161,6 +161,29 @@ def _configured_connector(definition: AgentDefinition) -> str:
     return connector
 
 
+def configured_connector_expression() -> Case:
+    """``_configured_connector`` in SQL, for an agent row: what its stored provider is
+    connected as."""
+    return Case(
+        *(
+            When(provider=alias, then=Value(connector))
+            for alias, connector in _CONNECTOR_ALIASES.items()
+        ),
+        When(
+            Q(
+                provider="others",
+                agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+                contact_number__regex=r"\S",
+            )
+            & ~Q(assistant_id__regex=r"\S")
+            & ~Q(websocket_url__regex=r"\S"),
+            then=Value("phone"),
+        ),
+        default=F("provider"),
+        output_field=CharField(),
+    )
+
+
 def _syncs_from_provider(definition: AgentDefinition) -> bool:
     from simulate.services.provider_profile import PROVIDERS
 
@@ -237,6 +260,7 @@ def branch_head_of(organization_id: Any, workspace_id: Any, source: dict[str, An
     installation_id = source.get("installation_id")
     if source.get("visibility") == "private":
         from integrations.services.github_app import (
+            INSTALLATION_GONE_STATUSES,
             GitHubAppError,
             GitHubRateLimited,
             branch_head,
@@ -266,7 +290,11 @@ def branch_head_of(organization_id: Any, workspace_id: Any, source: dict[str, An
                 exc.code
             ) from exc
         except GitHubAppError as exc:
-            if exc.code == "github_installation_token_failed" and not exc.retryable:
+            if (
+                exc.code == "github_installation_token_failed"
+                and not exc.retryable
+                and exc.github_status in INSTALLATION_GONE_STATUSES
+            ):
                 raise read_refused("revoked") or _source_unreachable(
                     exc.code, retryable=False
                 ) from exc
@@ -1063,7 +1091,9 @@ def set_environment_policy(
 ) -> HostedHarnessJob:
     """Make the environment follow the agent's production version, or pin it to one;
     a pin names the version, a follow moves to production now."""
-    from simulate.services.harness_versioning.read import _agent_definition_id
+    from simulate.services.harness_versioning.read import (
+        environment_agent_definition_id,
+    )
     from simulate.services.harness_versioning.versions import move_default
     from simulate.services.hosted_harness import agent_version_pickable
 
@@ -1077,7 +1107,7 @@ def set_environment_policy(
             raise HostedHarnessError(
                 "environment_not_found", "environment not found", status_code=404
             )
-        definition_id = _agent_definition_id(locked)
+        definition_id = environment_agent_definition_id(locked)
         target = None
         if policy == POLICY_PINNED and version_id is not None:
             target = AgentVersion.no_workspace_objects.filter(

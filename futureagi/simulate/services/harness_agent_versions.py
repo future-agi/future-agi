@@ -45,7 +45,7 @@ from simulate.services.harness_credentials import (  # noqa: F401 - re-exported
     is_names_only_ref,
 )
 from simulate.services.harness_versioning import diffs, hashing
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import HostedHarnessError, current_agent_versions
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import (
     MARKER,
@@ -2953,10 +2953,20 @@ def discard_agent_version(version: AgentVersion, *, by_environment: Any = None) 
                 status_code=422,
                 details={"piece": "agent"},
             )
+        held = Q(agent_version_id=version.id) | Q(
+            agent_version__isnull=True, run_test__agent_version_id=version.id
+        )
+        followed = current_agent_versions([version.agent_definition_id]).get(
+            version.agent_definition_id
+        )
+        if followed is not None and followed.id == version.id:
+            held |= Q(
+                agent_version__isnull=True,
+                run_test__agent_version__isnull=True,
+                run_test__agent_definition_id=version.agent_definition_id,
+            )
         if HostedHarnessJob.no_workspace_objects.filter(
-            Q(agent_version_id=version.id)
-            | Q(agent_version__isnull=True, run_test__agent_version_id=version.id),
-            environment__isnull=True,
+            held, environment__isnull=True
         ).exists():
             raise HostedHarnessError(
                 "agent_version_in_use",

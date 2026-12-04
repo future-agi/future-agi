@@ -44,7 +44,6 @@ from simulate.services.alk_simulate_ingestion import (
     create_alk_sim_test_execution,
     precreate_alk_sim_call_executions,
     provision_alk_sim_run_test,
-    resolved_agent_version,
 )
 from simulate.services.canonical_json import (  # noqa: F401 - re-exported
     _json_value,
@@ -857,7 +856,7 @@ def create_selected_harness_run(
             agent_version=(
                 pins.agent_version
                 if pins is not None and pins.agent_version is not None
-                else _unpinned_agent_version(environment)
+                else unpinned_agent_version(environment)
             ),
             execution_metadata={
                 "environment_job_id": str(environment.id),
@@ -1615,35 +1614,87 @@ def replays_default_pair(
     )
 
 
-def _unpinned_agent_version(environment: HostedHarnessJob) -> Any:
+def unpinned_agent_version(environment: HostedHarnessJob) -> Any:
     """The run test's agent version, else the environment's own for an agent made
-    with environments, else its agent's active version, else its latest; with
-    versioning on, never one with a credential set of its own: those are made for
-    one environment."""
-    from simulate.models import HarnessAgentVersionRuntime
+    with environments, else its agent's current version (``current_agent_versions``)."""
     from simulate.services.harness_agent_versions import environment_owned
-    from simulate.services.harness_versioning.versions import versioning_enabled
 
     run_test = environment.run_test
-    if run_test.agent_version is not None or run_test.agent_definition is None:
+    if run_test.agent_version is not None or run_test.agent_definition_id is None:
         return run_test.agent_version
     if environment_owned(run_test.agent_definition_id):
         # Its versions belong to the environments sharing it: run this one's default.
         return environment.agent_version
-    if not versioning_enabled():
-        return resolved_agent_version(run_test)
-    held = HarnessAgentVersionRuntime.no_workspace_objects.exclude(
-        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.LEGACY
-    ).values("agent_version_id")
-    # TODO: when another environment holds the active version, this falls to the
-    # latest unheld one instead of the active.
-    unheld = run_test.agent_definition.versions.exclude(id__in=held)
-    return (
-        unheld.filter(status=AgentVersion.StatusChoices.ACTIVE)
-        .order_by("-version_number")
-        .first()
-        or unheld.order_by("-version_number").first()
+    return current_agent_versions([run_test.agent_definition_id]).get(
+        run_test.agent_definition_id
     )
+
+
+def current_agent_versions(definition_ids: Iterable[Any]) -> dict[Any, AgentVersion]:
+    """The version an environment with no pin runs when its run test names none, per
+    agent not made with environments: its active version, else its latest; with
+    versioning on, never one with a credential set of its own: those are made for
+    one environment. One query for any number of agents."""
+    from django.db.models import Case, IntegerField, Value, When
+
+    from simulate.models import HarnessAgentVersionRuntime
+    from simulate.services.harness_versioning.versions import versioning_enabled
+
+    ids = {definition_id for definition_id in definition_ids if definition_id}
+    if not ids:
+        return {}
+    environment_made = HarnessAgentVersionRuntime._base_manager.filter(
+        agent_definition_id__in=ids, agent_payload__definition_owner="environment"
+    ).values("agent_definition_id")
+    versions = AgentVersion.no_workspace_objects.filter(
+        agent_definition_id__in=ids
+    ).exclude(agent_definition_id__in=environment_made)
+    if versioning_enabled():
+        # TODO: when another environment holds the active version, this falls to the
+        # latest unheld one instead of the active.
+        versions = versions.exclude(
+            id__in=HarnessAgentVersionRuntime.no_workspace_objects.exclude(
+                preflight_status=HarnessAgentVersionRuntime.PreflightStatus.LEGACY
+            ).values("agent_version_id")
+        )
+    current = (
+        versions.alias(
+            _active=Case(
+                When(status=AgentVersion.StatusChoices.ACTIVE, then=Value(1)),
+                default=Value(0),
+                output_field=IntegerField(),
+            )
+        )
+        .order_by("agent_definition_id", "-_active", "-version_number")
+        .distinct("agent_definition_id")
+    )
+    return {version.agent_definition_id: version for version in current}
+
+
+def environment_agent_versions(
+    environments: Iterable[HostedHarnessJob],
+) -> dict[Any, Any]:
+    """The agent version each environment runs: its pin, else the one
+    ``unpinned_agent_version`` picks, read for all of them at once."""
+    environments = list(environments)
+    following = current_agent_versions(
+        environment.run_test.agent_definition_id
+        for environment in environments
+        if environment.agent_version_id is None
+        and environment.run_test_id is not None
+        and environment.run_test.agent_version_id is None
+    )
+    versions: dict[Any, Any] = {}
+    for environment in environments:
+        if environment.agent_version_id is not None or environment.run_test_id is None:
+            versions[environment.id] = environment.agent_version
+        elif environment.run_test.agent_version_id is not None:
+            versions[environment.id] = environment.run_test.agent_version
+        else:
+            versions[environment.id] = following.get(
+                environment.run_test.agent_definition_id
+            )
+    return versions
 
 
 def not_pickable(piece: str) -> HostedHarnessError:
@@ -3810,7 +3861,12 @@ def _environment_definition_for(
                 from_modality=modality,
                 to_modality=runs,
             )
-    if connector not in PROVIDER_TARGET_CONNECTORS or not definition.provider:
+    if connector not in PROVIDER_TARGET_CONNECTORS or not (
+        definition.provider
+        or CallExecution.all_objects.filter(
+            test_execution__agent_definition_id=definition.id
+        ).exists()
+    ):
         wanted = Types.VOICE if runs == "voice" else Types.TEXT
         if definition.agent_type != wanted:
             AgentDefinition.no_workspace_objects.filter(id=definition.id).update(
@@ -4259,7 +4315,7 @@ def begin_scenarios(
         agent_version=(
             job.agent_version
             if agent_definition_owner(job) == "environment"
-            else job.agent_version or _unpinned_agent_version(job)
+            else job.agent_version or unpinned_agent_version(job)
         ),
     )
     try:

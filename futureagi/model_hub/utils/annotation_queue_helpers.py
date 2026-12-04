@@ -3365,7 +3365,7 @@ _CALL_EXECUTION_WORKSPACE_PATHS = (
 )
 
 
-def _filter_call_executions_to_workspace(qs, workspace):
+def filter_call_executions_to_workspace(qs, workspace):
     """Keep the call executions the per-item add would accept for ``workspace``.
 
     A call's workspace is the first one set along
@@ -3432,7 +3432,7 @@ def _evaluate_rule_inner(rule, dry_run, user, cap):
                 test_execution__agent_definition_id=queue.agent_definition_id
             )
     if queue.workspace_id and rule.source_type == "call_execution":
-        qs = _filter_call_executions_to_workspace(qs, queue.workspace)
+        qs = filter_call_executions_to_workspace(qs, queue.workspace)
 
     # High-water mark for scheduled rules: each tick rescans only rows newer
     # than the last run, with one interval of overlap to absorb clock skew +

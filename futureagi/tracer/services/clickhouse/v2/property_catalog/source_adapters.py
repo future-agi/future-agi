@@ -1014,12 +1014,14 @@ class CurrentDefinitionSource:
     def _families(self, scope, query):
         from django.db.models import Exists, OuterRef, Q
 
+        from accounts.models.workspace import Workspace
         from model_hub.models.develop_annotations import AnnotationsLabels
         from model_hub.models.develop_dataset import Column
         from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
         from model_hub.models.run_prompt import PromptEvalConfig
         from model_hub.models.score import Score
-        from simulate.models import SimulateEvalConfig
+        from simulate.models import AgentDefinition, SimulateEvalConfig
+        from simulate.services.voice_binding import workspace_scope_q
         from tracer.models.custom_eval_config import CustomEvalConfig
 
         org, workspace = scope["organization_id"], scope["workspace_id"]
@@ -1149,13 +1151,14 @@ class CurrentDefinitionSource:
             )
         agent_id = scope.get("agent_definition_id")
         if agent_id:
+            agents = AgentDefinition.no_workspace_objects.filter(
+                workspace_scope_q(
+                    Workspace.objects.filter(id=workspace).first(), UUID(str(org))
+                )
+            )
             simulations = SimulateEvalConfig.no_workspace_objects.filter(
                 template_tenant,
-                Q(run_test__agent_definition__workspace_id=workspace)
-                | Q(
-                    run_test__agent_definition__workspace__isnull=True,
-                    run_test__workspace__is_default=True,
-                ),
+                run_test__agent_definition_id__in=agents.values("id"),
                 run_test__organization_id=org,
                 run_test__workspace_id=workspace,
                 run_test__deleted=False,

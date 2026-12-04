@@ -44,6 +44,7 @@ STATE_CACHE_PREFIX = "github-install-state"
 LIST_CACHE_SECONDS = 300
 PAGE_SIZE = 50
 SUSPENDED_MESSAGE = "The GitHub App installation is suspended on GitHub."
+INSTALLATION_GONE_STATUSES = (403, 404)
 _GITHUB_PER_PAGE = 100
 _GITHUB_MAX_PAGES = 10
 _READ_TOKEN_SECONDS = 55 * 60
@@ -55,7 +56,17 @@ InstallOutcome = Literal["connected", "requested", "already_connected"]
 
 
 class GitHubAppError(SourceHostError):
-    pass
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        status_code: int = 502,
+        retryable: bool = False,
+        github_status: int | None = None,
+    ) -> None:
+        super().__init__(code, message, status_code=status_code, retryable=retryable)
+        self.github_status = github_status
 
 
 class GitHubRateLimited(GitHubAppError):
@@ -157,7 +168,9 @@ def installation_token(installation_id: str) -> str:
         raise GitHubAppError(
             "github_installation_token_failed",
             f"GitHub rejected installation {installation_id}",
-            retryable=response.status_code >= 500,
+            retryable=response.status_code >= 500
+            or _rate_limit_reset(response) is not None,
+            github_status=response.status_code,
         )
     try:
         token = response.json().get("token")

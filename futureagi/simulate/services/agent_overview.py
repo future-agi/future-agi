@@ -14,6 +14,7 @@ from django.db.models import (
     Q,
     QuerySet,
     Subquery,
+    UUIDField,
     Value,
     When,
     Window,
@@ -81,6 +82,8 @@ def annotate_agent_rows(
     queryset: QuerySet[AgentDefinition], *, workspace: Any
 ) -> QuerySet[AgentDefinition]:
     """The agent rows, each counting the environments the viewer in ``workspace`` lists."""
+    from simulate.services.agent_versions import configured_connector_expression
+
     environments = _environments(workspace)
     first_environment = environments.order_by("created_at")
     stored_setups = AgentVersionSetup.no_workspace_objects.filter(
@@ -153,7 +156,7 @@ def annotate_agent_rows(
                 Q(provider__isnull=True) | Q(provider=""),
                 then=F("_build_source_kind"),
             ),
-            default=F("provider"),
+            default=configured_connector_expression(),
             output_field=CharField(),
         ),
         _observed=Case(
@@ -261,6 +264,7 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
     """What the versions list needs beside each row: its side row and how many
     environments have it as their default."""
     from simulate.models import HarnessAgentVersionRuntime
+    from simulate.services.hosted_harness import current_agent_versions
 
     ids = [version.id for version in versions]
     runtimes = {
@@ -269,15 +273,42 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
             agent_version_id__in=ids
         ).defer("credential_blob", "diff")
     }
+    following = {
+        definition_id: version.id
+        for definition_id, version in current_agent_versions(
+            version.agent_definition_id for version in versions
+        ).items()
+        if version.id in ids
+    }
+    held = Q(agent_version_id__in=ids) | Q(
+        agent_version__isnull=True, run_test__agent_version_id__in=ids
+    )
+    runs = Coalesce("agent_version_id", "run_test__agent_version_id")
+    if following:
+        held |= Q(
+            agent_version__isnull=True,
+            run_test__agent_version__isnull=True,
+            run_test__agent_definition_id__in=following,
+        )
+        runs = Coalesce(
+            "agent_version_id",
+            "run_test__agent_version_id",
+            Case(
+                *(
+                    When(run_test__agent_definition_id=agent_id, then=Value(version_id))
+                    for agent_id, version_id in following.items()
+                ),
+                output_field=UUIDField(),
+            ),
+        )
     counts = (
         HostedHarnessJob.no_workspace_objects.filter(
-            Q(agent_version_id__in=ids)
-            | Q(agent_version__isnull=True, run_test__agent_version_id__in=ids),
+            held,
             Q(run_test__isnull=True) | Q(run_test__deleted=False),
             environment__isnull=True,
             deleted=False,
         )
-        .annotate(_version=Coalesce("agent_version_id", "run_test__agent_version_id"))
+        .annotate(_version=runs)
         .values("_version")
         .annotate(total=Count("id"))
     )

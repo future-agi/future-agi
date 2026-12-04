@@ -9,9 +9,12 @@ from temporalio.exceptions import ApplicationError
 
 from simulate.models import (
     AgentDefinition,
+    CallExecution,
     HarnessAgentVersionRuntime,
     HostedHarnessScenario,
     RunTest,
+    Scenarios,
+    TestExecution,
 )
 from simulate.services.agent_overview import version_list_context
 from simulate.services.harness_agent_versions import (
@@ -23,12 +26,18 @@ from simulate.services.harness_environment import _agent as overview_agent
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     _environment_definition_for,
+    unpinned_agent_version,
 )
 from simulate.services.hosted_harness_gateway import prepare_dispatch_payload
 from simulate.services.hosted_sandbox.base import SandboxProviderConfigurationError
 from simulate.temporal.activities.agent_version import _run_db
 from simulate.temporal.types.agent_version import AgentVersionFailure
-from simulate.tests.test_agent_overview_api import START, _agent, _environment
+from simulate.tests.test_agent_overview_api import (
+    START,
+    _agent,
+    _environment,
+    _run_test,
+)
 from simulate.tests.test_agent_version_workflow import FakeActivities
 from simulate.tests.test_agent_version_workflow import _run as _run_workflow
 from simulate.tests.test_harness_amend_archive import NAMES, _key
@@ -168,6 +177,90 @@ def test_an_unpinned_composition_reports_its_test_s_version(
 
 
 @pytest.mark.django_db
+def test_an_environment_whose_test_names_no_version_reports_the_one_it_runs(
+    auth_client, organization, workspace, settings
+):
+    """Old shape: agent_version NULL and run_test.agent_version NULL, active v5: the
+    list said null, v5 counted 0 and could be discarded, while the overview said v5."""
+    settings.HARNESS_VERSIONING_ENABLED = False
+    agent = _agent(organization, workspace, "Northwind")
+    versions = _versions(agent)
+    v5 = versions[-1]
+    runtime = _runtime(v5)
+    environment = _environment(agent, 1)
+
+    rows = {row["id"]: row for row in _get(auth_client, workspace)["results"]}
+    counts = version_list_context(versions)["environments_count"]
+    with pytest.raises(HostedHarnessError) as refused:
+        discard_agent_version(v5)
+
+    assert environment.agent_version_id is None
+    assert environment.run_test.agent_version_id is None
+    assert unpinned_agent_version(environment) == v5
+    assert rows[str(environment.id)]["agent_version"] == {
+        "id": str(v5.id),
+        "version_number": 5,
+    }
+    assert overview_agent(environment)["active_version"] == "v5"
+    assert counts.get(v5.id) == 1
+    assert refused.value.code == "agent_version_in_use"
+    runtime.refresh_from_db()
+    assert runtime.preflight_status == "pending"
+
+
+@pytest.mark.django_db
+def test_with_versioning_the_list_overview_and_count_name_the_same_unheld_version(
+    auth_client, organization, workspace, settings
+):
+    """Versioning on, v5 has a credential set of its own: the run takes v4, the latest
+    unheld one, and the list, overview and count say v4 too."""
+    settings.HARNESS_VERSIONING_ENABLED = True
+    agent = _agent(organization, workspace, "Northwind")
+    versions = _versions(agent)
+    v4, v5 = versions[3], versions[4]
+    _runtime(v5)
+    environment = _environment(agent, 1)
+
+    rows = {row["id"]: row for row in _get(auth_client, workspace)["results"]}
+    counts = version_list_context(versions)["environments_count"]
+
+    assert unpinned_agent_version(environment) == v4
+    assert rows[str(environment.id)]["agent_version"] == {
+        "id": str(v4.id),
+        "version_number": 4,
+    }
+    assert overview_agent(environment)["active_version"] == "v4"
+    assert counts.get(v4.id) == 1
+    assert counts.get(v5.id) is None
+
+
+@pytest.mark.django_db
+def test_list_query_count_does_not_grow_with_environments_following_their_agent(
+    auth_client, organization, workspace, django_assert_num_queries
+):
+    expected = {}
+    for minute in range(6):
+        agent = _agent(organization, workspace, f"Agent {minute}")
+        _, v2 = _versions(agent, 2)
+        expected[str(_environment(agent, minute).id)] = v2
+
+    _get(auth_client, workspace, limit=2)
+    _get(auth_client, workspace, limit=len(expected))
+    with CaptureQueriesContext(connection) as small:
+        first = _get(auth_client, workspace, limit=2)
+    with django_assert_num_queries(len(small)):
+        page = _get(auth_client, workspace, limit=len(expected))
+
+    assert len(first["results"]) == 2
+    assert len(page["results"]) == len(expected)
+    for row in page["results"]:
+        assert row["agent_version"] == {
+            "id": str(expected[row["id"]].id),
+            "version_number": 2,
+        }
+
+
+@pytest.mark.django_db
 def test_a_pinned_environment_still_reports_its_own_pin(
     auth_client, organization, workspace
 ):
@@ -288,6 +381,34 @@ def test_a_providerless_agent_on_a_livekit_connector_becomes_voice(
     agent.refresh_from_db()
     assert result == (str(agent.id), "voice")
     assert agent.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+
+
+@pytest.mark.django_db
+def test_a_providerless_agent_that_has_run_calls_keeps_its_type(
+    organization, workspace
+):
+    """An agent that has run calls keeps its type, as the repository agent's
+    alignment at scenario setup does."""
+    agent, job = _made_with_environment(organization, workspace, "livekit")
+    execution = TestExecution.no_workspace_objects.create(
+        run_test=_run_test(agent), status="completed", agent_definition=agent
+    )
+    CallExecution.no_workspace_objects.create(
+        test_execution=execution,
+        scenario=Scenarios.no_workspace_objects.create(
+            name="Earlier",
+            source="test",
+            organization=organization,
+            workspace=workspace,
+        ),
+        status="completed",
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+    )
+
+    _environment_definition_for(job, "text")
+
+    agent.refresh_from_db()
+    assert agent.agent_type == AgentDefinition.AgentTypeChoices.TEXT
 
 
 @pytest.mark.django_db

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
@@ -420,10 +420,12 @@ def environment_row(
     registered_scenarios: int | None = None,
     runs_count: int | None = None,
     sources_reading: bool | None = None,
+    agent_versions: Mapping[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """One list row. Safe to call on a job that has never finished building. ``contract``: the one the default
     version runs with, when the caller has it; a listed row reads the one its version records."""
     from simulate.services.harness_agent_versions import environment_policy
+    from simulate.services.hosted_harness import environment_agent_versions
 
     if contract is None:
         contract = _listed_contract(job)
@@ -432,6 +434,8 @@ def environment_row(
         runs_count = getattr(job, "simulation_run_count", None)
     if runs_count is None:
         runs_count = user_environment_runs(job).count()
+    if agent_versions is None:
+        agent_versions = environment_agent_versions([job])
     return {
         "id": str(job.id),
         "name": environment_name(job),
@@ -445,11 +449,7 @@ def environment_row(
         "sub_goals_count": _sub_goals_count(row_stage_output(job, "sub_goals")),
         "tools_count": _tools_count(contract),
         "runs_count": runs_count,
-        "agent_version": version_ref(
-            job.run_test.agent_version
-            if job.agent_version_id is None and job.run_test is not None
-            else job.agent_version
-        ),
+        "agent_version": version_ref(agent_versions[job.id]),
         "environment_version": version_ref(job.environment_version),
         "agent_policy": environment_policy(job),
         "last_updated": _isoformat(job.content_updated_at or job.created_at),
@@ -461,6 +461,8 @@ def environment_rows(
     jobs: Sequence[WithAnnotations[HostedHarnessJob, EpochPickable]],
 ) -> list[dict[str, Any]]:
     """The list's rows, from jobs ``with_epoch_pickable`` annotated."""
+    from simulate.services.hosted_harness import environment_agent_versions
+
     executions = TestExecution.no_workspace_objects.filter(
         id__in=[job.last_execution_id for job in jobs if job.last_execution_id]
     ).select_related("agent_version", "run_test")
@@ -474,6 +476,7 @@ def environment_rows(
             queryset=AgentVersion._base_manager.defer("configuration_snapshot"),
         ),
     )
+    agent_versions = environment_agent_versions(jobs)
     # Count each relation on its own, after pagination: joining both would
     # visit every pairing of a scenario and a run for each environment.
     ids = [job.id for job in jobs if not hasattr(job, "registered_scenarios")]
@@ -515,6 +518,7 @@ def environment_rows(
                     job, "simulation_run_count", run_counts.get(job.id, 0)
                 ),
                 sources_reading=getattr(job, "sources_reading", job.id in reading),
+                agent_versions=agent_versions,
             ),
             "agent": (
                 agents.get(job.run_test_id)
@@ -1942,7 +1946,7 @@ def _world_tables(
 def _agent(job: HostedHarnessJob) -> dict[str, Any] | None:
     """The agent under test, as the platform recorded it for this environment's run."""
     from simulate.models import RunTest
-    from simulate.services.hosted_harness import _unpinned_agent_version
+    from simulate.services.hosted_harness import unpinned_agent_version
 
     run_test = (
         RunTest.objects.filter(id=job.run_test_id, deleted=False)
@@ -1959,7 +1963,7 @@ def _agent(job: HostedHarnessJob) -> dict[str, Any] | None:
     # The environment's own pin, else the version its runs use.
     version = (
         job.agent_version
-        or (_unpinned_agent_version(job) if run_test is not None else None)
+        or (unpinned_agent_version(job) if run_test is not None else None)
         or definition.active_version
     )
     if version is not None and version.agent_definition_id != definition.id:
