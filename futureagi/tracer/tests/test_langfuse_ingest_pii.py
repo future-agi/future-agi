@@ -19,6 +19,7 @@ from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.utils import langfuse_upsert, pii_scrubber, pii_settings
+from tracer.views import langfuse_ingestion
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
@@ -270,12 +271,20 @@ def test_failed_trace_store_hides_the_value_and_keeps_the_others(
     _engines(monkeypatch)
     project = _project(organization, workspace, redact=True)
     client = _client(api_client, organization, workspace)
-    # A text score value cannot be stored as a number, so trace-2 fails to store.
     failing = _trace_events("trace-2", "obs-2")
-    failing[-1]["body"].update(value=SCORE_LABEL, dataType="CATEGORICAL")
+    store = langfuse_ingestion.upsert_langfuse_trace
+
+    def store_or_fail(*, assembled_trace, **kwargs):
+        # trace-2 fails to store, with an error whose text quotes a raw value.
+        if assembled_trace["id"] == "trace-2":
+            raise ValueError(f"cannot store escalated by {EMAIL}")
+        return store(assembled_trace=assembled_trace, **kwargs)
+
+    monkeypatch.setattr(langfuse_ingestion, "upsert_langfuse_trace", store_or_fail)
 
     with capture_logs() as logs:
-        response = _post(client, _trace_events("trace-1", "obs-1") + failing)
+        # The failing trace comes first: the trace after it is still stored.
+        response = _post(client, failing + _trace_events("trace-1", "obs-1"))
 
     _assert_redacted(organization, project, response)
     assert not EvalLogger.no_workspace_objects.filter(eval_id="trace-2-score").exists()
@@ -293,10 +302,9 @@ def test_failed_trace_store_hides_the_value_and_keeps_the_others(
     failed = [e for e in logs if e["event"] == "langfuse_ingestion_trace_failed"]
     assert len(failed) == 1
     assert failed[0]["trace_id"] == "trace-2"
-    # The eval log's full_clean rejects text in its numeric field.
     # capture_logs keeps event fields but never renders a traceback, so these
     # two checks are what keep the exception text out of the logs.
-    assert failed[0]["error_type"] == "ValidationError"
+    assert failed[0]["error_type"] == "ValueError"
     assert "exc_info" not in failed[0]
     logged = json.dumps(logs, default=str)
     assert EMAIL not in logged
