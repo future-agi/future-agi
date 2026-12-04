@@ -63,7 +63,8 @@ KIND_SYNC = "sync"
 KIND_UPLOAD = "upload"
 KIND_CREDENTIALS = "credentials"
 KIND_MANUAL = "manual"
-KINDS = (KIND_SYNC, KIND_UPLOAD, KIND_CREDENTIALS, KIND_MANUAL)
+KIND_SKILLS = "skills"
+KINDS = (KIND_SYNC, KIND_UPLOAD, KIND_CREDENTIALS, KIND_MANUAL, KIND_SKILLS)
 
 
 @dataclass(frozen=True)
@@ -849,6 +850,51 @@ def manual_version(
     )
 
 
+def skills_version(
+    definition: AgentDefinition,
+    *,
+    attach: Iterable[Mapping[str, Any]] = (),
+    detach: Iterable[UUID] = (),
+    user: Any = None,
+    workspace: Any = None,
+) -> AgentVersion:
+    """Attach or detach workspace library skills as a new commit-less agent version."""
+    from simulate.services.agent_skills import (
+        plan_skills_change,
+        supports_library_skills,
+    )
+
+    parent = _parent(definition)
+    parent_runtime = _runtime(parent)
+    if not supports_library_skills(definition, parent_runtime):
+        raise HostedHarnessError(
+            "skills_unsupported",
+            "Skills can only be attached to code or upload agents",
+            status_code=400,
+        )
+    workspace_id = getattr(workspace, "pk", None) or getattr(workspace, "id", None)
+    next_bindings, changed, summary = plan_skills_change(
+        definition,
+        parent,
+        attach=attach,
+        detach=detach,
+        workspace_id=workspace_id,
+    )
+    if not changed:
+        return parent
+    return create_agent_version(
+        definition,
+        parent=parent,
+        env=None,
+        trigger=Trigger.SKILLS,
+        user=user,
+        library_skills=next_bindings,
+        commit_message_override=f"Skills: {summary}",
+        force_new=True,
+        copy_parent_preflight=True,
+    )
+
+
 def change_version(
     definition: AgentDefinition,
     *,
@@ -859,6 +905,9 @@ def change_version(
     remove_names: Iterable[str] = (),
     prompt: str | None = None,
     settings: Mapping[str, Any] | None = None,
+    attach: Iterable[Mapping[str, Any]] = (),
+    detach: Iterable[UUID] = (),
+    workspace: Any = None,
 ) -> VersionChange:
     """One change of ``kind`` to the agent, through the version engine. ``created``
     is whether the call made a version: the same content again, a draft included,
@@ -884,6 +933,14 @@ def change_version(
     elif kind == KIND_MANUAL:
         version = manual_version(
             definition, prompt=prompt, settings=settings, user=user
+        )
+    elif kind == KIND_SKILLS:
+        version = skills_version(
+            definition,
+            attach=attach,
+            detach=detach,
+            user=user,
+            workspace=workspace,
         )
     else:
         raise HostedHarnessError(

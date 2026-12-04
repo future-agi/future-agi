@@ -123,9 +123,14 @@ def test_refresh_detects_label_aba_but_retained_links_ignore_upstream(
         actor=hub_actor,
         name="production",
         version_number=second.number,
+        note="Advance production",
     )
     set_label(
-        skill=hub_skill, actor=hub_actor, name="production", version_number=first.number
+        skill=hub_skill,
+        actor=hub_actor,
+        name="production",
+        version_number=first.number,
+        note="Revert production",
     )
     with pytest.raises(SkillsHubError) as error:
         apply_dependencies(

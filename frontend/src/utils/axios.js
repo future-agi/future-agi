@@ -1684,6 +1684,11 @@ export const endpoints = {
         "/simulate/agent-definitions/{agent_id}/versions/{version_id}/discard/",
         { agent_id: id, version_id: version },
       ),
+    restoreVersion: (id, version) =>
+      apiPath(
+        "/simulate/agent-definitions/{agent_id}/versions/{version_id}/restore/",
+        { agent_id: id, version_id: version },
+      ),
     buildPreflight: (id) =>
       apiPath("/simulate/agent-definitions/{agent_id}/build-preflight/", {
         agent_id: id,

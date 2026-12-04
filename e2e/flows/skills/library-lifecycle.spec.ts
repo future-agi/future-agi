@@ -284,7 +284,7 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
       const dialog = page.getByRole('dialog');
       await dialog.getByRole('combobox', { name: /^Version(?:\s|$)/ }).click();
       await page.getByRole('option', { name: 'v3', exact: true }).click();
-      await dialog.getByRole('textbox', { name: 'Note (optional)' }).fill(`${prefix}: restore reviewed policy`);
+      await dialog.getByRole('textbox', { name: /Note \(optional\)|Why it goes out untested/i }).fill(`${prefix}: restore reviewed policy`);
       const responsePromise = page.waitForResponse(response => response.url().endsWith(`${SKILLS}${id}/labels/production/`) && response.request().method() === 'PUT', { timeout: UI_READY });
       await dialog.getByRole('button', { name: 'Move production from v1 to v3', exact: true }).click();
       const response = await responsePromise;

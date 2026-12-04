@@ -350,4 +350,47 @@ class AgentVersion(BaseModel):
         agent.save()
         self.configuration_snapshot = snapshot
         self.agent_definition = agent
+        from simulate.models.agent_skill import AgentVersionSkill
+        from simulate.models.harness_versioning import HarnessAgentVersionRuntime
+        from simulate.services.agent_skills import (
+            copy_version_skills,
+            supports_library_skills,
+            version_bindings_map,
+        )
+
+        version_runtime = (
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version_id=version.id
+            )
+            .defer("credential_blob", "diff")
+            .first()
+        )
+        has_skills_history = AgentVersionSkill.objects.filter(
+            agent_version__agent_definition_id=agent.id
+        ).exists()
+        if supports_library_skills(agent, version_runtime):
+            from simulate.services.harness_agent_versions import create_agent_version
+
+            restored_version = create_agent_version(
+                agent,
+                parent=version,
+                env=None,
+                trigger=HarnessAgentVersionRuntime.Trigger.SKILLS,
+                activate=True,
+                library_skills=version_bindings_map(version),
+                commit_message_override=f"Rolled back to v{version.version_number}",
+                force_new=True,
+                copy_parent_preflight=True,
+            )
+            self._restored_version = restored_version
+        elif has_skills_history:
+            restored_version = agent.create_version(
+                description=version.description,
+                commit_message=f"Rolled back to v{version.version_number}",
+                status=AgentVersion.StatusChoices.DRAFT,
+                organization_id=organization_id,
+                workspace=requested_workspace,
+            )
+            copy_version_skills(version, restored_version)
+            self._restored_version = restored_version
         return agent

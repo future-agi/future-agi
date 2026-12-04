@@ -431,7 +431,7 @@ scopeTest('SKILLS-E2E-115: F15 inspect the changed skill on both release cards',
     await moveProduction({api,author,reviewer,contextId:s.context.id,version:s.context.version});
     await s.publishV2();
     const skill = await s.call('GET',`${s.refund.id}/`);
-    await s.call('PUT',`${s.refund.id}/labels/production/`,{version:2,expected_version:1,expected_release_revision:skill.release_revision});
+    await s.call('PUT',`${s.refund.id}/labels/production/`,{version:2,expected_version:1,expected_release_revision:skill.release_revision,note:'Promote v2 for trace test'});
     const path = `contexts/${s.context.id}/`;
     const draft = await api(author,'POST',`${path}draft/start/`,{revision:0,from_version:1});
     const input = {revision:draft.revision, links:[s.refund,s.tone,s.unread].map(r => ({skill_id:r.id,selector:{label:'production'}})),refresh_skill_ids:[s.refund.id]};

@@ -560,6 +560,7 @@ class SkillSummary(HubSerializer):
     created_at = s.DateTimeField()
     fetches_7d = s.SerializerMethodField()
     file_count = s.SerializerMethodField()
+    used_by = s.SerializerMethodField()
 
     @swagger_serializer_method(serializer_or_field=s.IntegerField(allow_null=True))
     def get_latest_version(self, obj):
@@ -577,6 +578,20 @@ class SkillSummary(HubSerializer):
             counts.get(obj.pk, 0)
             if counts is not None
             else fetches_7d_map([obj.pk]).get(obj.pk, 0)
+        )
+
+    def get_used_by(self, obj) -> int:
+        counts = self.context.get("used_by_counts")
+        if counts is not None:
+            return int(counts.get(obj.pk, 0))
+        from simulate.services.agent_skills import skills_used_by_counts
+
+        return int(
+            skills_used_by_counts(
+                [obj.pk],
+                organization_id=obj.organization_id,
+                workspace_id=obj.workspace_id,
+            ).get(obj.pk, 0)
         )
 
     def _latest_version(self, obj):
@@ -613,6 +628,35 @@ class SkillPermissions(HubSerializer):
     can_run_tests = s.BooleanField()
 
 
+class SkillAttachedAgentSelector(HubSerializer):
+    label = s.CharField(required=False)  # type: ignore[assignment]
+    version_id = s.UUIDField(required=False)
+
+
+class SkillAttachedAgentProject(HubSerializer):
+    class Meta:
+        ref_name = None
+
+    id = s.UUIDField()
+    name = s.CharField()
+
+
+class SkillAttachedAgent(HubSerializer):
+    agent_id = s.UUIDField()
+    agent_name = s.CharField()
+    agent_version_id = s.UUIDField()
+    agent_version_number = s.IntegerField()
+    source = s.CharField(allow_null=True)  # type: ignore[assignment]
+    observe_project = SkillAttachedAgentProject(allow_null=True)
+    selector = SkillAttachedAgentSelector()
+    selector_kind = s.ChoiceField(choices=["label", "version"])
+    label = s.CharField(allow_null=True)  # type: ignore[assignment]
+    resolved_version_id = s.UUIDField(allow_null=True)
+    resolved_version_number = s.IntegerField(allow_null=True)
+    display = s.CharField()
+    attached_at = s.DateTimeField()
+
+
 class SkillDetail(SkillSummary):
     source = s.JSONField()  # type: ignore[assignment]
     created_by = Person(allow_null=True)
@@ -620,6 +664,7 @@ class SkillDetail(SkillSummary):
     latest = s.SerializerMethodField()
     drafts = s.SerializerMethodField()
     permissions = s.SerializerMethodField()
+    agents = s.SerializerMethodField()
 
     @swagger_serializer_method(serializer_or_field=DraftSummary(many=True))
     def get_drafts(self, obj):
@@ -635,6 +680,12 @@ class SkillDetail(SkillSummary):
     def get_latest(self, obj):
         latest = self._latest_version(obj)
         return VersionSummary(latest).data if latest else None
+
+    @swagger_serializer_method(serializer_or_field=SkillAttachedAgent(many=True))
+    def get_agents(self, obj):
+        from simulate.services.agent_skills import agents_using_skill
+
+        return SkillAttachedAgent(agents_using_skill(obj), many=True).data
 
 
 class Stats(HubSerializer):

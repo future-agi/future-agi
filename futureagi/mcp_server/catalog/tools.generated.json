@@ -9108,7 +9108,8 @@
               "sync",
               "upload",
               "credentials",
-              "manual"
+              "manual",
+              "skills"
             ]
           },
           "archive_artifact_id": {
@@ -9143,6 +9144,20 @@
               "minLength": 1
             },
             "maxItems": 200
+          },
+          "attach": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/AgentVersionSkillAttachItem"
+            }
+          },
+          "detach": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 200
           }
         },
         "additionalProperties": false,
@@ -9151,6 +9166,39 @@
           "kind"
         ],
         "definitions": {
+          "AgentVersionSkillAttachItem": {
+            "required": [
+              "skill_id",
+              "selector"
+            ],
+            "type": "object",
+            "properties": {
+              "skill_id": {
+                "title": "Skill id",
+                "type": "string",
+                "format": "uuid"
+              },
+              "selector": {
+                "$ref": "#/definitions/AgentVersionSkillSelector"
+              }
+            }
+          },
+          "AgentVersionSkillSelector": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "title": "Label",
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              "version_id": {
+                "title": "Version id",
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
           "HarnessAgentConfigChange": {
             "type": "object",
             "properties": {
@@ -9194,7 +9242,9 @@
             "prompt",
             "settings",
             "secret_values",
-            "remove_names"
+            "remove_names",
+            "attach",
+            "detach"
           ]
         }
       },

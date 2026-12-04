@@ -305,7 +305,7 @@ test('SKILLS-E2E-002: review a policy repair and deliberately release its exact 
       await select(admin, /^Version(?:\s|$)/, `v${target}`);
       const dialog = admin.getByRole('dialog');
       if (attach) await dialog.getByRole('button', { name: 'Attach this evidence', exact: true }).click();
-      await dialog.getByRole('textbox', { name: 'Note (optional)', exact: true }).fill(`${name}: reviewed ${target === 2 ? 'promotion' : 'rollback'}`);
+      await dialog.getByRole('textbox', { name: /Note \(optional\)|Why it goes out untested/i }).fill(`${name}: reviewed ${target === 2 ? 'promotion' : 'rollback'}`);
       await dialog.getByRole('button', { name: `Move production from v${target === 2 ? 1 : 2} to v${target}`, exact: true }).click();
       await expect(dialog).not.toBeVisible({ timeout: UI_READY });
     };
@@ -324,8 +324,8 @@ test('SKILLS-E2E-002: review a policy repair and deliberately release its exact 
     }, { timeout: UI_READY });
     // LabelPutRequest: deliberate negative API race; user-facing promotion/rollback stay UI-driven.
     const staleRevision = await release();
-    await owner.api.put(`${SKILLS}${id}/labels/production/`, { version: 1, expected_version: 2, expected_release_revision: staleRevision });
-    await owner.api.put(`${SKILLS}${id}/labels/production/`, { version: 2, expected_version: 1, expected_release_revision: await release() });
+    await owner.api.put(`${SKILLS}${id}/labels/production/`, { version: 1, expected_version: 2, expected_release_revision: staleRevision, note: 'ABA rollback' });
+    await owner.api.put(`${SKILLS}${id}/labels/production/`, { version: 2, expected_version: 1, expected_release_revision: await release(), note: 'ABA restore' });
     const beforeAba = await events();
     const stale = await scopeActors.send<{ code: string }>(owner, 'PUT', `${SKILLS}${id}/labels/production/`, {
       version: 1, expected_version: 2, expected_release_revision: staleRevision,

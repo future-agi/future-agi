@@ -8,6 +8,7 @@ import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import ErrorState from "src/components/error-state";
 import {
   useDiscardVersion,
+  useRestoreVersion,
   useRetryVersion,
   useSetProduction,
 } from "src/api/agents/agentDetail";
@@ -90,11 +91,13 @@ export default function AgentVersionsTab() {
   const { search } = useLocation();
   const { enqueueSnackbar } = useSnackbar();
   const activate = useSetProduction(agentId);
+  const restore = useRestoreVersion(agentId);
   const retry = useRetryVersion(agentId);
   const discard = useDiscardVersion(agentId);
   const { role } = useAuthContext();
   const canEdit = !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
   const [toActivate, setToActivate] = useState(null);
+  const [toRestore, setToRestore] = useState(null);
   const [toDiscard, setToDiscard] = useState(null);
   const {
     versions,
@@ -208,6 +211,33 @@ export default function AgentVersionsTab() {
         onSuccess: () => {
           setToDiscard(null);
           enqueueSnackbar(`${v.label} discarded`, { variant: "success" });
+        },
+        onError: (e) =>
+          enqueueSnackbar(errorMessage(e), {
+            variant: "error",
+          }),
+      },
+    );
+  };
+
+  const restoreVersion = () => {
+    const v = toRestore;
+    restore.mutate(
+      { versionId: v.id },
+      {
+        onSuccess: (data) => {
+          setToRestore(null);
+          const created = data?.version;
+          const nextLabel = created?.version_number
+            ? `v${created.version_number}`
+            : "a new version";
+          enqueueSnackbar(
+            `Rolled back to ${v.label} — saved as ${nextLabel}.`,
+            {
+              variant: "success",
+            },
+          );
+          if (created?.id) selectVersion(created.id);
         },
         onError: (e) =>
           enqueueSnackbar(errorMessage(e), {
@@ -426,6 +456,15 @@ export default function AgentVersionsTab() {
                           Set as production
                         </Button>
                       )}
+                    {canEdit &&
+                      isCode &&
+                      agent &&
+                      !agent.managedByEnvironment &&
+                      canPromote(v) && (
+                        <Button {...actionProps(() => setToRestore(v))}>
+                          Roll back
+                        </Button>
+                      )}
                     {canEdit && canRetry(v) && (
                       <Button {...actionProps(() => retryCheck(v))}>
                         Retry
@@ -490,6 +529,29 @@ export default function AgentVersionsTab() {
             onClick={makeActive}
           >
             Set as production
+          </Button>
+        }
+      />
+      <ConfirmDialog
+        open={!!toRestore}
+        onClose={() => (restore.isPending ? null : setToRestore(null))}
+        closeDisabled={restore.isPending}
+        title={toRestore ? `Roll back to ${toRestore.label}?` : ""}
+        content={
+          <Typography sx={{ typography: "s2_1", color: "text.secondary" }}>
+            Saves a new version restoring {toRestore?.label} and its attached
+            library skills. Earlier versions stay intact in history.
+          </Typography>
+        }
+        action={
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            disabled={restore.isPending}
+            onClick={restoreVersion}
+          >
+            {restore.isPending ? "Rolling back…" : "Roll back"}
           </Button>
         }
       />

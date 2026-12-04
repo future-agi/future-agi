@@ -238,6 +238,9 @@ class CreateAgentVersionView(APIView):
                     organization_id=agent.organization_id,
                     workspace=workspace,
                 )
+                from simulate.services.agent_skills import copy_version_skills
+
+                copy_version_skills(getattr(source, "version", None), version)
                 plan.apply(version)
                 version.activate(
                     organization_id=agent.organization_id, workspace=workspace
@@ -419,11 +422,15 @@ class RestoreAgentVersionView(APIView):
                 restored_agent = version.restore_from_snapshot(
                     organization_id=agent.organization_id, workspace=workspace
                 )
+                restored_version = getattr(version, "_restored_version", version)
 
             response_data = {
                 "message": "Agent definition restored successfully from version",
                 "agent": AgentDefinitionResponseSerializer(restored_agent).data,
-                "version": AgentVersionResponseSerializer(version).data,
+                "version": AgentVersionResponseSerializer(
+                    restored_version,
+                    context=version_list_context([restored_version]),
+                ).data,
             }
             return Response(response_data, status=status.HTTP_200_OK)
 

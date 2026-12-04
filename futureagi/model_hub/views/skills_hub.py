@@ -272,12 +272,19 @@ class SkillListView(SkillsView):
             request.workspace,
             None if request.skill_principal.kind == "system_key" else request.user,
         )
+        from simulate.services.agent_skills import skills_used_by_counts
+
         return self.output(
             request,
             s.SkillPage,
             result,
             fetch_counts=usage.fetches_7d_map(ids),
             latest_versions={v.skill_id: v for v in latest},
+            used_by_counts=skills_used_by_counts(
+                ids,
+                organization_id=request.organization.pk,
+                workspace_id=request.workspace.pk,
+            ),
         )
 
     @contract(s.SkillDetail, body=s.CreateSkillRequest, status=201)
