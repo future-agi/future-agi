@@ -2310,7 +2310,7 @@ class TestPR5700ReviewAndCIRegressions:
         refused_body = refused.json()
         assert refused_body["status"] is False
         assert refused_body["type"] == "permission_error"
-        assert refused_body["code"] == "sandbox_logs_forbidden"
+        assert refused_body["code"] == "coding_agent_route_refused"
         assert "Coding agents" in refused_body["message"]
 
     def test_queued_and_pending_not_started_stays_live_across_all_scopes(
