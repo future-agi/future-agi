@@ -12435,7 +12435,6 @@ export interface EvalTemplateUpdateV2RequestApi {
    */
   name?: string;
   eval_type?: EvalTemplateUpdateV2RequestApiEvalType;
-  /** @minLength 1 */
   instructions?: string;
   /** @minLength 1 */
   model?: string;

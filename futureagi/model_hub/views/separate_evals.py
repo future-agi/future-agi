@@ -3650,6 +3650,35 @@ class EvalTemplateUpdateView(APIView):
                 )
 
                 if req.instructions is not None:
+                    if req.eval_type is not None:
+                        effective_is_code = req.eval_type == "code"
+                    elif req.code is not None:
+                        effective_is_code = True
+                    else:
+                        effective_is_code = (
+                            template.eval_type == "code"
+                            or (template.config or {}).get("eval_type_id")
+                            == "CustomCodeEval"
+                        )
+                    _msgs = (
+                        req.messages
+                        if req.messages is not None
+                        else (template.config or {}).get("messages") or []
+                    )
+                    if (
+                        not effective_is_code
+                        and not req.instructions.strip()
+                        and not any(
+                            isinstance(msg, dict)
+                            and isinstance(msg.get("content"), str)
+                            and msg["content"].strip()
+                            for msg in _msgs
+                        )
+                    ):
+                        return self._gm.bad_request(
+                            "Instructions or at least one non-empty message prompt is required."
+                        )
+
                     # For code evals, `criteria` stores the Python/JS code — don't
                     # overwrite it with LLM prompt instructions.
                     if (template.config or {}).get("eval_type_id") != "CustomCodeEval":
@@ -3669,16 +3698,12 @@ class EvalTemplateUpdateView(APIView):
                     }
                     # Collect text from instructions + all messages
                     _all_text = [req.instructions or ""]
-                    _msgs = (
-                        req.messages
-                        if req.messages
-                        else (template.config or {}).get("messages", [])
-                    )
                     if _msgs:
                         for msg in _msgs:
-                            _all_text.append(
-                                msg.get("content", "") if isinstance(msg, dict) else ""
-                            )
+                            if isinstance(msg, dict) and isinstance(
+                                msg.get("content"), str
+                            ):
+                                _all_text.append(msg["content"])
                     _combined_text = "\n".join(t for t in _all_text if t)
 
                     if template_format == "jinja":

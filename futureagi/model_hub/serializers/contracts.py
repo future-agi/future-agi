@@ -2601,6 +2601,7 @@ class EvalTemplateUpdateV2RequestSerializer(serializers.Serializer):
     instructions = serializers.CharField(
         required=False,
         allow_null=True,
+        allow_blank=True,
         trim_whitespace=False,
     )
     model = serializers.CharField(required=False, allow_null=True)
