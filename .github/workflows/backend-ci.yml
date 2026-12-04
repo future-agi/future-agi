@@ -65,6 +65,9 @@ env:
   # keep the job count and bring the slowest leg near that floor.
   SPLITS: "20"
   METRICS_SPLITS: "20"
+  # Agentic eval runs as its own suite; two measured legs keep collection and
+  # execution below the 30-minute cap.
+  AGENTIC_EVAL_SPLITS: "2"
   # pytest.ini's addopts -m, which a command-line -m replaces. Each shard
   # adds its suite's term (futureagi/.ci/test_backend_ci_output.py pins this).
   PYTEST_MARKERS: "not live_llm and not e2e and not vapi and not phone and not benchmark and not stress and not multiworker"
@@ -102,6 +105,7 @@ jobs:
       update_safety: ${{ steps.filter.outputs.update_safety }}
       executor_base: ${{ steps.filter.outputs.executor_base }}
       metrics: ${{ steps.filter.outputs.metrics }}
+      agentic_eval: ${{ steps.filter.outputs.backend }}
       scope: ${{ steps.filter.outputs.scope }}
       shards: ${{ steps.shards.outputs.matrix }}
       internal: ${{ steps.overlay.outputs.internal }}
@@ -201,6 +205,7 @@ jobs:
         env:
           BACKEND: ${{ steps.filter.outputs.backend }}
           METRICS: ${{ steps.filter.outputs.metrics }}
+          AGENTIC_EVAL: ${{ steps.filter.outputs.backend }}
         run: |
           set -euo pipefail
           legs() { # suite, check name, marker term, timeout minutes, shard count
@@ -211,13 +216,15 @@ jobs:
           }
           [[ "$METRICS" == true || "$METRICS" == false ]]
           [[ "$BACKEND" == "$METRICS" ]]
-          [[ $SPLITS =~ ^[1-9][0-9]*$ && $METRICS_SPLITS =~ ^[1-9][0-9]*$ ]]
-          main='[]' metrics='[]'
+          [[ "$AGENTIC_EVAL" == true || "$AGENTIC_EVAL" == false ]]
+          [[ $SPLITS =~ ^[1-9][0-9]*$ && $METRICS_SPLITS =~ ^[1-9][0-9]*$ && $AGENTIC_EVAL_SPLITS =~ ^[1-9][0-9]*$ ]]
+          main='[]' metrics='[]' agentic_eval='[]'
           if [[ $BACKEND == true ]]; then
-            main=$(legs main pytest "not metrics" 45 "$SPLITS")
+            main=$(legs main pytest "not metrics and not agentic_eval" 45 "$SPLITS")
             metrics=$(legs metrics metrics metrics 50 "$METRICS_SPLITS")
+            agentic_eval=$(legs agentic_eval "agentic eval" agentic_eval 30 "$AGENTIC_EVAL_SPLITS")
           fi
-          echo "matrix=$(jq -nc --argjson a "$main" --argjson b "$metrics" '{include: ($a + $b)}')" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(jq -nc --argjson a "$main" --argjson b "$metrics" --argjson c "$agentic_eval" '{include: ($a + $b + $c)}')" >> "$GITHUB_OUTPUT"
 
   update-safety:
     name: OSS migrations and unattended update safety

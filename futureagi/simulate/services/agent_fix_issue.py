@@ -133,6 +133,7 @@ def create_issue_job(
     member_ids: list[str],
     user: Any,
     endpoint_base_url: str,
+    diagnosis_override: str | None = None,
 ) -> AgentFixIssueJob:
     """Start an epoch from ``issue`` on ``environment``: import ``member_ids`` (the
     plan's picks, after any swap) as evidence and ask the builder to draft them.
@@ -267,12 +268,14 @@ def create_issue_job(
                 "None of the picked traces could be read. Swap them for others.",
                 status_code=422,
             )
+        clean_override = (diagnosis_override or "").strip() or None
         job = AgentFixIssueJob.no_workspace_objects.create(
             organization_id=environment.organization_id,
             workspace_id=environment.workspace_id,
             environment=environment,
             evidence_import=evidence_import,
             sample=sample,
+            launch={"diagnosis_override": clean_override} if clean_override else None,
             created_by=user,
         )
         if pending:
@@ -582,6 +585,16 @@ def _run(
             launch = launch.model_copy(
                 update={"max_minutes": default_max_minutes(suite + variations)}
             )
+        if launch.diagnosis_override is None:
+            override = (
+                str(locked.launch.get("diagnosis_override") or "").strip() or None
+                if isinstance(locked.launch, dict)
+                else None
+            )
+        else:
+            # An explicit blank string clears a Step-1 diagnosis override.
+            override = launch.diagnosis_override.strip() or None
+        launch = launch.model_copy(update={"diagnosis_override": override})
         locked.launch = launch.model_dump(mode="json")
         locked.baseline_run = run
         locked.save(update_fields=["launch", "baseline_run", "updated_at"])
@@ -688,6 +701,7 @@ def advance_issue_job(job_id: str) -> bool:
                 reply_latency_margin_pct=launch.reply_latency_margin_pct,
                 cost_margin_pct=launch.cost_margin_pct,
                 cost_limit_usd=launch.cost_limit_usd,
+                diagnosis_override=launch.diagnosis_override,
             )
         except Exception as exc:
             # A plan limit is a refusal like any other, not an outage to retry.

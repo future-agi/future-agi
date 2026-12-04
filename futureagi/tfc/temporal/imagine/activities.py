@@ -20,21 +20,44 @@ logger = structlog.get_logger(__name__)
 
 @activity.defn
 async def fetch_trace_data(input: FetchTraceInput) -> str:
-    """Fetch trace + spans from DB and format as context string for LLM."""
+    """Fetch trace + spans from DB and format as context string for LLM.
+
+    The trace is read only inside the saved view's project. A trace outside
+    it, or a run with no project, is refused before anything is read.
+    """
     from channels.db import database_sync_to_async
+    from django.core.exceptions import ValidationError
+    from temporalio.exceptions import ApplicationError
 
     from tracer.models.trace import Trace
     from tracer.services.clickhouse.v2 import get_reader
 
-    try:
-        trace = await database_sync_to_async(
-            lambda: Trace.objects.select_related("project").get(
+    def _load_trace() -> Trace | None:
+        if not input.project_id:
+            return None
+        try:
+            found: Trace = Trace.objects.select_related("project").get(
                 id=input.trace_id,
+                project_id=input.project_id,
                 project__organization_id=input.org_id,
+                project__deleted=False,
             )
-        )()
-    except Trace.DoesNotExist:
-        return f"Trace {input.trace_id} not found."
+        except (Trace.DoesNotExist, ValueError, ValidationError):
+            return None
+        return found
+
+    trace = await database_sync_to_async(_load_trace)()
+    if trace is None:
+        logger.warning(
+            "imagine_trace_not_in_project",
+            trace_id=input.trace_id,
+            project_id=input.project_id,
+        )
+        raise ApplicationError(
+            "Trace not found in the saved view's project.",
+            type="TraceNotFound",
+            non_retryable=True,
+        )
 
     # Spans now come from ClickHouse via CHSpanReader. The legacy ORM
     # call returned `.values("id", "name", ..., "input", "output", ...)`
@@ -43,13 +66,14 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
     # JSON-string columns on CH — keep them as strings for the truncated
     # display string below (matches the prior `str(...)[:300]`).
     reader = await database_sync_to_async(get_reader)()
+    trace_project_id = str(trace.project_id)
 
     def _fetch_spans():
         try:
             # Scoped to the verified trace's project: the same trace id can
             # exist in another project or organization.
             return reader.list_by_trace(
-                str(input.trace_id), project_id=str(trace.project_id)
+                str(input.trace_id), project_id=trace_project_id
             )[:20]
         finally:
             reader.close()

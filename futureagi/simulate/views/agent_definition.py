@@ -39,6 +39,7 @@ from simulate.serializers.response.agent_definition import (
     AgentDefinitionResponseSerializer,
     AgentRunsResponseSerializer,
     FetchAssistantResponseSerializer,
+    ProductionProjectConflictResponseSerializer,
 )
 from simulate.serializers.response.agent_version import (
     AgentVersionListResponseSerializer,
@@ -59,7 +60,7 @@ from simulate.services.agent_overview import (
     environment_refs,
     filter_agent_rows,
     observability_on,
-    observe_project,
+    observe_project_detail,
     recent_agent_runs,
     version_list_context,
 )
@@ -81,8 +82,12 @@ from simulate.services.harness_agent_versions import (
 from simulate.services.harness_provider import request_workspace
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.production_project import (
+    ProductionProjectConflict,
     ProductionProjectError,
-    link_production_project,
+    apply_production_project_selection,
+    conflict_body,
+    extract_project_selection,
+    lock_project_row,
 )
 from simulate.services.provider_profile import (
     CONNECTOR_PROVIDERS,
@@ -116,6 +121,7 @@ from tracer.services.observability_providers import (
 )
 from tracer.services.observability_switch import (
     ObservabilityRefused,
+    lock_org_project_links,
     observability_is_on,
     refusal_body,
     set_agent_observability,
@@ -448,6 +454,7 @@ class CreateAgentDefinitionView(APIView):
             201: AgentDefinitionCreateResponseSerializer,
             400: ApiErrorWithDetailsResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
+            409: ProductionProjectConflictResponseSerializer,
             422: ApiErrorWithDetailsResponseSerializer,
             500: ApiErrorWithDetailsResponseSerializer,
             503: ApiErrorWithDetailsResponseSerializer,
@@ -470,6 +477,7 @@ class CreateAgentDefinitionView(APIView):
                 request.user, "workspace", None
             )
             user_id = str(request.user.id)
+            project_selection = extract_project_selection(validated, request.data)
             enable_observability = validated.get("observability_enabled", False)
             assistant_id = validated.get("assistant_id")
             api_key = validated.get("api_key")
@@ -496,6 +504,7 @@ class CreateAgentDefinitionView(APIView):
                     workspace=workspace,
                     user_id=user_id,
                     turn_on_observability=turn_on_observability,
+                    project_selection=project_selection,
                     document=document,
                 )
 
@@ -507,6 +516,15 @@ class CreateAgentDefinitionView(APIView):
                 else None
             )
             if found is not None:
+                if project_selection.has_any:
+                    with transaction.atomic():
+                        apply_production_project_selection(
+                            agent_definition=found,
+                            selection=project_selection,
+                            workspace=workspace,
+                            user_id=user_id,
+                            existing_agent=True,
+                        )
                 if replay_session_id:
                     link_agent_to_replay_session(
                         replay_session_id=replay_session_id,
@@ -538,6 +556,14 @@ class CreateAgentDefinitionView(APIView):
                 )
                 if found is None:
                     agent, version = create(document)
+                elif project_selection.has_any:
+                    apply_production_project_selection(
+                        agent_definition=found,
+                        selection=project_selection,
+                        workspace=workspace,
+                        user_id=user_id,
+                        existing_agent=True,
+                    )
             if found is not None:
                 if replay_session_id:
                     link_agent_to_replay_session(
@@ -586,6 +612,10 @@ class CreateAgentDefinitionView(APIView):
             return self._gm.bad_request("PROJECT CREATION LIMIT REACHED")
         except ObservabilityRefused as error:
             return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
+        except ProductionProjectConflict as error:
+            return Response(conflict_body(error), status=status.HTTP_409_CONFLICT)
+        except ProductionProjectError as error:
+            return self._gm.bad_request(str(error))
         except Exception as e:
             return self._gm.internal_server_error_response(
                 f"Failed to create agent definition: {str(e)}"
@@ -600,6 +630,7 @@ class CreateAgentDefinitionView(APIView):
         workspace,
         user_id,
         turn_on_observability,
+        project_selection=None,
         document=None,
     ):
         description = validated.get("description", "")
@@ -650,6 +681,15 @@ class CreateAgentDefinitionView(APIView):
             # Route livekit/provider credentials to ProviderCredentials table,
             # now linked to the version instead of the agent definition.
             sync_provider_credentials(version, creds_input)
+
+        if project_selection is not None and project_selection.has_any:
+            apply_production_project_selection(
+                agent_definition=agent,
+                selection=project_selection,
+                workspace=workspace,
+                user_id=user_id,
+                existing_agent=False,
+            )
 
         if turn_on_observability:
             set_agent_observability(
@@ -743,7 +783,7 @@ class AgentDefinitionDetailView(APIView):
                         agent, "_tested_by_environment", False
                     ),
                     "observability_enabled": observability_on(agent),
-                    "observe_project": observe_project(agent, agent_kind),
+                    "observe_project": observe_project_detail(agent),
                     "connected": connected_agent(agent.id),
                     "managed_by": (
                         next(
@@ -1045,6 +1085,7 @@ class EditAgentDefinitionView(APIView):
             200: AgentDefinitionEditResponseSerializer,
             400: ApiErrorWithDetailsResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
+            409: ProductionProjectConflictResponseSerializer,
             500: ApiErrorWithDetailsResponseSerializer,
         },
         reject_unknown_fields=True,
@@ -1056,7 +1097,18 @@ class EditAgentDefinitionView(APIView):
         """
         try:
             validated = dict(request.validated_data)
+            project_selection = extract_project_selection(validated, request.data)
+            request_org = (
+                getattr(request, "organization", None) or request.user.organization
+            )
             with transaction.atomic():
+                if (
+                    project_selection.has_any
+                    or validated.get("observability_enabled") is True
+                ):
+                    lock_org_project_links(request_org.pk)
+                    if project_selection.project_id is not None:
+                        lock_project_row(request_org.pk, project_selection.project_id)
                 agent, workspace = lock_request_agent(request, agent_id, editing=True)
                 validated.update(
                     merge_websocket_secrets(
@@ -1098,20 +1150,31 @@ class EditAgentDefinitionView(APIView):
                         changed_fields.add("knowledge_base")
                     if changed_fields:
                         agent.save(update_fields=[*changed_fields, "updated_at"])
-                if "production_project_id" in validated:
-                    link_production_project(
-                        agent_definition=agent,
-                        project_id=validated["production_project_id"],
-                        workspace=getattr(request, "workspace", None),
-                    )
-                if "observability_enabled" in validated:
+                if validated.get("observability_enabled") is False:
                     set_agent_observability(
                         agent_definition=agent,
-                        enabled=validated["observability_enabled"],
+                        enabled=False,
                         user_id=str(request.user.id),
                         organization=agent.organization,
                         workspace=agent.workspace,
                     )
+                if project_selection.has_any:
+                    apply_production_project_selection(
+                        agent_definition=agent,
+                        selection=project_selection,
+                        workspace=workspace,
+                        user_id=str(request.user.id),
+                        existing_agent=False,
+                    )
+                if validated.get("observability_enabled") is True:
+                    set_agent_observability(
+                        agent_definition=agent,
+                        enabled=True,
+                        user_id=str(request.user.id),
+                        organization=agent.organization,
+                        workspace=agent.workspace,
+                    )
+                if "observability_enabled" in validated:
                     # The form saves from the latest copy; the active one may be older.
                     state = observability_is_on(agent)
                     pks = {
@@ -1144,6 +1207,8 @@ class EditAgentDefinitionView(APIView):
             return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
         except CredentialsNeedReentry as error:
             return self._gm.bad_request(error)
+        except ProductionProjectConflict as error:
+            return Response(conflict_body(error), status=status.HTTP_409_CONFLICT)
         except ProductionProjectError as error:
             return self._gm.bad_request(str(error))
         except Exception as e:
