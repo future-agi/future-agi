@@ -71,9 +71,19 @@ class LiveTrialVerdict(models.TextChoices):
     UNMEASURED = "unmeasured", "Unmeasured"
 
 
+class LiveListenMode(models.TextChoices):
+    VAPI_WS = "vapi_ws", "Vapi WebSocket"
+    LIVEKIT = "livekit", "LiveKit room"
+
+
 class LiveListenUnavailableReason(models.TextChoices):
     PROVIDER_UNSUPPORTED = "provider_unsupported", "Provider unsupported"
+    NOT_SUPPORTED_FOR_PROVIDER = (
+        "not_supported_for_provider",
+        "Not supported for provider",
+    )
     NOT_CONNECTED = "not_connected", "Not connected"
+    NOT_READY = "not_ready", "Not ready"
     CALL_ENDED = "call_ended", "Call ended"
     EXPIRED = "expired", "Expired"
     UNAVAILABLE = "unavailable", "Unavailable"
@@ -147,6 +157,7 @@ class LiveWsFrameType(models.TextChoices):
 
 class CallMonitorProvider(models.TextChoices):
     VAPI = "vapi", "Vapi"
+    LIVEKIT = "livekit", "LiveKit"
 
 
 class RunSubmitOutcomeCode(models.TextChoices):
@@ -406,7 +417,7 @@ ALK_V14_EVENT_SCHEMAS: dict[str, dict] = {
         "title": "AlkCallMonitorEventPayload",
         "type": "object",
         "additionalProperties": True,
-        "required": ["scenario_key", "provider", "listen_url", "expires_at"],
+        "required": ["scenario_key", "provider", "expires_at"],
         "properties": {
             "scenario_key": {
                 "type": "string",
@@ -417,21 +428,64 @@ ALK_V14_EVENT_SCHEMAS: dict[str, dict] = {
             "provider": {
                 "type": "string",
                 "enum": list(CallMonitorProvider.values),
-                "description": "Monitor provider (only vapi is supported in v1).",
+                "description": "Monitor provider (vapi for capability WebSocket passthrough, livekit for universal room subscribe).",
             },
             "listen_url": {
-                "type": "string",
+                "type": ["string", "null"],
                 "format": "uri",
                 "pattern": "^wss?://",
                 "minLength": 1,
                 "maxLength": 2048,
-                "description": "Ephemeral capability WebSocket URL for live audio monitoring.",
+                "description": "Ephemeral capability WebSocket URL for Vapi live audio monitoring.",
+            },
+            "room_name": {
+                "type": ["string", "null"],
+                "minLength": 1,
+                "maxLength": 255,
+                "description": "LiveKit room name for universal subscribe-only live audio monitoring.",
+            },
+            "livekit_url": {
+                "type": ["string", "null"],
+                "format": "uri",
+                "pattern": "^wss?://",
+                "minLength": 1,
+                "maxLength": 2048,
+                "description": "LiveKit WebSocket server origin (ws:// or wss://) for universal live audio monitoring.",
             },
             "expires_at": {
                 "type": ["string", "null"],
                 "format": "date-time",
-                "description": "RFC 3339 UTC timestamp when the listen URL expires, or null if tied to call lifetime.",
+                "description": "RFC 3339 UTC timestamp when the listen monitor expires, or null if tied to call lifetime.",
             },
         },
+        "oneOf": [
+            {
+                "required": ["listen_url"],
+                "properties": {
+                    "provider": {"const": CallMonitorProvider.VAPI.value},
+                    "listen_url": {"type": "string"},
+                    "room_name": {"type": "null"},
+                    "livekit_url": {"type": "null"},
+                },
+            },
+            {
+                "required": ["room_name", "livekit_url"],
+                "properties": {
+                    "provider": {"const": CallMonitorProvider.LIVEKIT.value},
+                    "room_name": {"type": "string"},
+                    "livekit_url": {"type": "string"},
+                    "listen_url": {"type": "null"},
+                },
+            },
+        ],
     },
 }
+
+SENSITIVE_LISTEN_FIELD_KEYS: frozenset[str] = frozenset(
+    {
+        "listenurl",
+        "livekittoken",
+        "livekitapikey",
+        "livekitapisecret",
+    }
+)

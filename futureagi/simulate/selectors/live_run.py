@@ -892,11 +892,18 @@ def _project_attempt_events(
             trial_state.started = True
             trial_state.grading = True
         elif event_type == LiveViewEventType.CALL_MONITOR.value:
-            if payload.get("provider") == CallMonitorProvider.VAPI.value:
-                trial_state.has_monitor = True
-                trial_state.monitor_expires_at = _parse_timestamp(
-                    payload.get("expires_at")
-                )
+            if payload.get("provider") in _CALL_MONITOR_PROVIDERS:
+                incoming_expiry = _parse_timestamp(payload.get("expires_at"))
+                if not trial_state.has_monitor:
+                    trial_state.has_monitor = True
+                    trial_state.monitor_expires_at = incoming_expiry
+                elif incoming_expiry is None:
+                    trial_state.monitor_expires_at = None
+                elif (
+                    trial_state.monitor_expires_at is not None
+                    and incoming_expiry > trial_state.monitor_expires_at
+                ):
+                    trial_state.monitor_expires_at = incoming_expiry
 
     cursor = _resolve_live_cursor(
         job=job,
@@ -2134,6 +2141,17 @@ def _resolve_group(job: HostedHarnessJob | None) -> LiveRunGroupRef | None:
     }
 
 
+_CALL_MONITOR_PROVIDERS: frozenset[str] = frozenset(CallMonitorProvider.values)
+_LISTEN_SUPPORTED_VOICE_CONNECTORS: frozenset[str] = frozenset(
+    {
+        LiveAgentConnector.VAPI.value,
+        LiveAgentConnector.RETELL.value,
+        LiveAgentConnector.LIVEKIT.value,
+        LiveAgentConnector.PHONE.value,
+    }
+)
+
+
 def _resolve_listen_live(
     *,
     agent: LiveRunAgent,
@@ -2142,11 +2160,11 @@ def _resolve_listen_live(
     events_by_key: Mapping[str, _TrialEventState],
     server_now: datetime,
 ) -> tuple[LiveRunListenCapability, datetime | None]:
-    is_vapi = (
-        agent["connector"] == LiveAgentConnector.VAPI.value
-        or agent["provider"] == CallMonitorProvider.VAPI.value
+    is_voice_listen_supported = (
+        agent["type_stage"] == LiveStageType.CALL.value
+        or agent["connector"] in _LISTEN_SUPPORTED_VOICE_CONNECTORS
     )
-    if not is_vapi:
+    if not is_voice_listen_supported:
         return (
             {
                 "available": False,

@@ -1040,6 +1040,136 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
         assert job.cancel_requested_at is not None
         assert RunStopRecord.no_workspace_objects.filter(job=job).count() == 1
 
+    def test_test_execution_cancel_post_handles_hosted_job_when_temporal_flag_is_false(
+        self, user, workspace, auth_client
+    ):
+        from django.test import override_settings
+
+        from simulate.services.test_executor import TestExecutor
+
+        run = RunTest.objects.create(
+            name="Hosted stop without temporal flag",
+            organization=user.organization,
+            workspace=workspace,
+        )
+        execution = TestExecution.objects.create(
+            run_test=run,
+            status=TestExecution.ExecutionStatus.RUNNING,
+        )
+        job, _ = create_hosted_job(
+            user.organization,
+            hosted_job_payload(),
+            idempotency_key="hosted-cancel-no-temporal-flag",
+            workspace=workspace,
+        )
+        job.test_execution = execution
+        job.state = HostedHarnessJob.State.RUNNING
+        job.save(update_fields=["test_execution", "state"])
+
+        with (
+            override_settings(TEMPORAL_TEST_EXECUTION_ENABLED=False),
+            patch(
+                "simulate.temporal.client.cancel_hosted_harness_gateway_workflow"
+            ) as cancel_gateway,
+            patch.object(TestExecutor, "cancel_test") as legacy_cancel,
+        ):
+            response = auth_client.post(
+                f"/simulate/test-executions/{execution.id}/cancel/"
+            )
+
+        assert response.status_code == 200
+        assert response.json()["success"] is True
+        assert (
+            response.json()["message"]
+            == "Cancellation signal sent to hosted simulation"
+        )
+        cancel_gateway.assert_called_once_with(str(job.id))
+        legacy_cancel.assert_not_called()
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.CLEANING_UP
+        assert job.cancel_requested_at is not None
+        assert job.cancel_reason == "user_canceled"
+        assert RunStopRecord.no_workspace_objects.filter(job=job).count() == 1
+
+        # Signal failure with TEMPORAL_TEST_EXECUTION_ENABLED=False still defers cleanup.
+        run_fail = RunTest.objects.create(
+            name="Hosted stop defer without temporal flag",
+            organization=user.organization,
+            workspace=workspace,
+        )
+        execution_fail = TestExecution.objects.create(
+            run_test=run_fail,
+            status=TestExecution.ExecutionStatus.RUNNING,
+        )
+        job_fail, _ = create_hosted_job(
+            user.organization,
+            hosted_job_payload(),
+            idempotency_key="hosted-cancel-defer-no-temporal-flag",
+            workspace=workspace,
+        )
+        job_fail.test_execution = execution_fail
+        job_fail.state = HostedHarnessJob.State.RUNNING
+        job_fail.save(update_fields=["test_execution", "state"])
+
+        with (
+            override_settings(TEMPORAL_TEST_EXECUTION_ENABLED=False),
+            patch(
+                "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
+                side_effect=RuntimeError("temporal unavailable"),
+            ),
+            patch(
+                "simulate.tasks.hosted_harness_cancel.schedule_deferred_harness_cancel",
+                return_value=True,
+            ) as defer_cancel,
+            patch.object(TestExecutor, "cancel_test") as legacy_cancel_fail,
+        ):
+            response_fail = auth_client.post(
+                f"/simulate/test-executions/{execution_fail.id}/cancel/"
+            )
+
+        assert response_fail.status_code == 200
+        assert response_fail.json()["success"] is True
+        assert (
+            response_fail.json()["message"] == "Cancellation recorded; cleanup deferred"
+        )
+        defer_cancel.assert_called_once_with(str(job_fail.id), reason="user_canceled")
+        legacy_cancel_fail.assert_not_called()
+        job_fail.refresh_from_db()
+        assert job_fail.state == HostedHarnessJob.State.CLEANING_UP
+        assert RunStopRecord.no_workspace_objects.filter(job=job_fail).count() == 1
+
+        # Non-hosted executions still route to legacy TestExecutor when Temporal is off.
+        classic_run = RunTest.objects.create(
+            name="Classic run without temporal flag",
+            organization=user.organization,
+            workspace=workspace,
+        )
+        classic_execution = TestExecution.objects.create(
+            run_test=classic_run,
+            status=TestExecution.ExecutionStatus.RUNNING,
+        )
+        with (
+            override_settings(TEMPORAL_TEST_EXECUTION_ENABLED=False),
+            patch.object(
+                TestExecutor,
+                "cancel_test",
+                return_value={
+                    "success": True,
+                    "message": "Legacy cancelled",
+                    "test_execution_id": str(classic_execution.id),
+                },
+            ) as classic_cancel,
+        ):
+            classic_response = auth_client.post(
+                f"/simulate/test-executions/{classic_execution.id}/cancel/"
+            )
+
+        assert classic_response.status_code == 200
+        assert classic_response.json()["message"] == "Legacy cancelled"
+        classic_cancel.assert_called_once_with(
+            run_test_id=str(classic_run.id), test_execution_id=classic_execution.id
+        )
+
     def test_harness_provider_cancel_signal_failure_defers_without_inline_delete(
         self, user, workspace, auth_client, monkeypatch
     ):

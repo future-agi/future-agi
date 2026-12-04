@@ -292,7 +292,9 @@ class RunLiveTrialView(APIView):
             if call_execution is None:
                 return _trial_not_found_response()
             evidence = get_live_trial_evidence(execution, call_execution)
-        return Response(evidence, status=status.HTTP_200_OK)
+        response = Response(evidence, status=status.HTTP_200_OK)
+        response["Cache-Control"] = "no-store"
+        return response
 
 
 class RunResumePlanView(APIView):
