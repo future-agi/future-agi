@@ -51,6 +51,11 @@ const REFUSAL_COPY = Object.freeze({
     title: "Unsupported runtime",
     guidance: null,
   },
+  image_python_required: {
+    title: "python3 required in image",
+    guidance:
+      "Isolated inspection requires python3 inside the image, so Node, Go, or distroless images without python3 cannot be inspected directly.",
+  },
   network_refused: {
     title: "Network access refused during inspection",
     guidance:

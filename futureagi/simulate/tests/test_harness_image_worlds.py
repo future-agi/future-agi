@@ -57,68 +57,130 @@ def _sample_alk_inspection(
     probe_source: str = "docker",
     resolved_image_digest: str = RESOLVED_DIGEST,
 ) -> dict:
-    """Return an ALK `ContainerImageInspection`-shaped payload plus disallowed extra keys
-    to verify strict allowlist extraction strips raw data and JSON schema examples."""
+    """Return an ALK `ContainerImageInspection`-shaped payload using canonical `SourceModel`,
+    `table_row_counts`, and `tool_definitions`, plus disallowed extra keys to verify strict
+    allowlist extraction strips raw data and JSON schema examples."""
+    pinned_digest = (
+        image_ref.split("@", 1)[1] if "@" in image_ref else "sha256:" + "a" * 64
+    )
+    engine = {
+        "postgres_rest": "postgres",
+        "mysql_rest": "mysql",
+        "sqlite_mcp": "sqlite",
+    }.get(runtime, "sqlite")
+    action_kind = "openapi" if runtime.endswith("_rest") else "mcp"
     return {
         "image_ref": image_ref,
         "runtime": runtime,
         "probe_source": probe_source,
         "resolved_image_digest": resolved_image_digest,
-        "tables": [
-            {
-                "name": "customers",
-                "row_count": 42,
-                "columns": [
-                    {
-                        "name": "id",
-                        "type": "INTEGER",
-                        "nullable": False,
-                        "primary_key": True,
-                        "default": None,
-                        "raw_sample": "should-be-stripped",
+        "source_model": {
+            "schema_version": "futureagi.source-model.v2",
+            "source_digest": pinned_digest,
+            "engine": engine,
+            "fingerprint": "sha256:" + "0" * 64,
+            "tables": [
+                {
+                    "name": "customers",
+                    "primary_key": ("id",),
+                    "unique_keys": (),
+                    "foreign_keys": (),
+                    "check_constraints": (),
+                    "columns": [
+                        {
+                            "name": "id",
+                            "logical_type": "integer",
+                            "native_type": "INTEGER",
+                            "nullable": False,
+                            "has_default": False,
+                            "default_expression": None,
+                            "raw_sample": "should-be-stripped",
+                        },
+                        {
+                            "name": "email",
+                            "logical_type": "string",
+                            "native_type": "TEXT",
+                            "nullable": False,
+                            "has_default": False,
+                            "default_expression": None,
+                        },
+                    ],
+                    "sample_rows": [{"id": 1, "email": "alice@secret.example"}],
+                },
+                {
+                    "name": "invoices",
+                    "primary_key": ("id",),
+                    "unique_keys": (),
+                    "foreign_keys": [
+                        {
+                            "columns": ("customer_id",),
+                            "referenced_table": "customers",
+                            "referenced_columns": ("id",),
+                        }
+                    ],
+                    "check_constraints": (),
+                    "columns": [
+                        {
+                            "name": "id",
+                            "logical_type": "integer",
+                            "native_type": "INTEGER",
+                            "nullable": False,
+                            "has_default": False,
+                            "default_expression": None,
+                        },
+                        {
+                            "name": "customer_id",
+                            "logical_type": "integer",
+                            "native_type": "INTEGER",
+                            "nullable": False,
+                            "has_default": False,
+                            "default_expression": None,
+                        },
+                        {
+                            "name": "amount_cents",
+                            "logical_type": "integer",
+                            "native_type": "INTEGER",
+                            "nullable": False,
+                            "has_default": False,
+                            "default_expression": None,
+                        },
+                    ],
+                },
+            ],
+            "actions": [
+                {
+                    "name": "get_invoice",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {"id": {"type": "integer"}},
+                        "required": ["id"],
+                        "additionalProperties": False,
                     },
-                    {
-                        "name": "email",
-                        "type": "TEXT",
-                        "nullable": False,
-                        "primary_key": False,
-                        "default": None,
+                    "implementation_kind": action_kind,
+                    "implementation_ref": "get_invoice",
+                    "effect": "read_only",
+                },
+                {
+                    "name": "update_invoice",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "integer"},
+                            "amount_cents": {"type": "integer"},
+                        },
+                        "required": ["id"],
+                        "additionalProperties": False,
                     },
-                ],
-                "sample_rows": [{"id": 1, "email": "alice@secret.example"}],
-            },
-            {
-                "name": "invoices",
-                "row_count": 120,
-                "columns": [
-                    {
-                        "name": "id",
-                        "type": "INTEGER",
-                        "nullable": False,
-                        "primary_key": True,
-                        "default": None,
-                    },
-                    {
-                        "name": "customer_id",
-                        "type": "INTEGER",
-                        "nullable": False,
-                        "primary_key": False,
-                        "default": None,
-                    },
-                    {
-                        "name": "amount_cents",
-                        "type": "INTEGER",
-                        "nullable": False,
-                        "primary_key": False,
-                        "default": None,
-                    },
-                ],
-            },
-        ],
-        "tools": [
+                    "implementation_kind": action_kind,
+                    "implementation_ref": "update_invoice",
+                    "effect": "mutating",
+                },
+            ],
+        },
+        "table_row_counts": {"customers": 42, "invoices": 120},
+        "tool_definitions": [
             {
                 "name": "get_invoice",
-                "label": "Get Invoice",
                 "description": "Fetch an invoice by id",
                 "parameters": {
                     "type": "object",
@@ -133,12 +195,10 @@ def _sample_alk_inspection(
                     "additionalProperties": False,
                 },
                 "mutates_state": False,
-                "source": "mcp",
                 "extra_secret": "drop-me",
             },
             {
                 "name": "update_invoice",
-                "label": "Update Invoice",
                 "description": "Update an invoice amount",
                 "parameters": {
                     "type": "object",
@@ -150,7 +210,6 @@ def _sample_alk_inspection(
                     "additionalProperties": False,
                 },
                 "mutates_state": True,
-                "source": "mcp",
             },
         ],
         "personal_data": [
@@ -161,14 +220,6 @@ def _sample_alk_inspection(
                 "action": "replace_with_generated_data",
                 "sample_values": ["alice@secret.example"],
                 "value": "bob@secret.example",
-            }
-        ],
-        "relationships": [
-            {
-                "from_table": "invoices",
-                "from_column": "customer_id",
-                "to_table": "customers",
-                "to_column": "id",
             }
         ],
         "schema_sql": (
@@ -675,11 +726,11 @@ class TestHarnessImageWorldAPI:
             ),
         )
 
-        def fake_prove(snapshot):
+        def fake_prove(snapshot, *_args, **_kwargs):
             proved_snapshots.append(snapshot)
             return _passing_proof_report(probe_source=snapshot.probe_source)
 
-        def fake_seal(snapshot, destination: Path, *, name: str):
+        def fake_seal(snapshot, _world_dir, destination: Path, *, name: str, **_kwargs):
             sealed_calls.append((snapshot, name))
             digest = _write_sealed_environment_dir(
                 destination, name=name, tools=snapshot.tools, snapshot=snapshot
@@ -863,7 +914,7 @@ class TestHarnessImageWorldAPI:
         monkeypatch.setattr(
             harness_image_worlds,
             "_alk_seal",
-            lambda snapshot, dest, *, name: {
+            lambda snapshot, _world_dir, dest, *, name, **_kw: {
                 "digest": _write_sealed_environment_dir(
                     dest, name=name, tools=snapshot.tools, snapshot=snapshot
                 )
@@ -923,7 +974,7 @@ class TestHarnessImageWorldAPI:
         monkeypatch.setattr(
             harness_image_worlds,
             "_alk_prove",
-            lambda _snapshot: {
+            lambda _snapshot, *_a, **_kw: {
                 "checks": [
                     {
                         "name": "starts_from_pinned_image",
@@ -965,7 +1016,7 @@ class TestHarnessImageWorldAPI:
         monkeypatch.setattr(
             harness_image_worlds,
             "_alk_prove",
-            lambda _snapshot: _passing_proof_report(),
+            lambda _snapshot, *_a, **_kw: _passing_proof_report(),
         )
         passed_proof = auth_client.post(
             f"{BASE}/{inspection_id}/prove/", {}, format="json"
@@ -1013,7 +1064,7 @@ class TestHarnessImageWorldAPI:
             inspection = review_image_world(inspection, section=section, approved=True)
 
         # Simulate another request unticking "tools" while `_alk_prove` is running.
-        def prove_with_concurrent_untick(_snapshot):
+        def prove_with_concurrent_untick(_snapshot, *_args, **_kwargs):
             HarnessImageWorldInspection.no_workspace_objects.filter(
                 pk=inspection.pk
             ).update(
@@ -1039,7 +1090,9 @@ class TestHarnessImageWorldAPI:
         # Now re-tick and prove cleanly.
         inspection = review_image_world(inspection, section="tools", approved=True)
         monkeypatch.setattr(
-            harness_image_worlds, "_alk_prove", lambda _s: _passing_proof_report()
+            harness_image_worlds,
+            "_alk_prove",
+            lambda _s, *_a, **_kw: _passing_proof_report(),
         )
         inspection = prove_image_world(inspection)
         assert inspection.status == HarnessImageWorldInspection.Status.PROVED
@@ -1047,7 +1100,9 @@ class TestHarnessImageWorldAPI:
         # Simulate another request finishing publish while `_alk_seal` runs.
         already_digest = "sha256:" + "d" * 64
 
-        def seal_with_concurrent_publish(snapshot, dest: Path, *, name: str):
+        def seal_with_concurrent_publish(
+            snapshot, _world_dir, dest: Path, *, name: str, **_kwargs
+        ):
             HarnessImageWorldInspection.no_workspace_objects.filter(
                 pk=inspection.pk
             ).update(
@@ -1370,11 +1425,11 @@ class TestHarnessImageWorldAPI:
             ),
         )
 
-        def fake_prove(snapshot):
+        def fake_prove(snapshot, *_args, **_kwargs):
             proved_snapshots.append(snapshot)
             return _passing_proof_report()
 
-        def fake_seal(snapshot, dest: Path, *, name: str):
+        def fake_seal(snapshot, _world_dir, dest: Path, *, name: str, **_kwargs):
             sealed_snapshots.append(snapshot)
             return {
                 "digest": _write_sealed_environment_dir(
@@ -1548,12 +1603,12 @@ class TestHarnessImageWorldAPI:
         monkeypatch.setattr(
             harness_image_worlds,
             "_alk_prove",
-            lambda _snapshot: _passing_proof_report(),
+            lambda _snapshot, *_a, **_kw: _passing_proof_report(),
         )
         monkeypatch.setattr(
             harness_image_worlds,
             "_alk_seal",
-            lambda snapshot, dest, *, name: {
+            lambda snapshot, _world_dir, dest, *, name, **_kw: {
                 "digest": _write_sealed_environment_dir(
                     dest, name=name, tools=snapshot.tools, snapshot=snapshot
                 )
@@ -1629,12 +1684,12 @@ class TestHarnessImageWorldAPI:
         monkeypatch.setattr(
             harness_image_worlds,
             "_alk_prove",
-            lambda _snapshot: _passing_proof_report(),
+            lambda _snapshot, *_a, **_kw: _passing_proof_report(),
         )
         monkeypatch.setattr(
             harness_image_worlds,
             "_alk_seal",
-            lambda snapshot, dest, *, name: {
+            lambda snapshot, _world_dir, dest, *, name, **_kw: {
                 "digest": _write_sealed_environment_dir(
                     dest, name=name, tools=snapshot.tools, snapshot=snapshot
                 )
@@ -1742,17 +1797,23 @@ class TestHarnessImageWorldAPI:
         monkeypatch.setattr(
             harness_image_worlds,
             "_alk_prove",
-            lambda _snapshot: _passing_proof_report(),
+            lambda _snapshot, *_a, **_kw: _passing_proof_report(),
         )
 
-        def fake_seal(snapshot, dest: Path, *, name: str):
+        def fake_seal(snapshot, _world_dir, dest: Path, *, name: str, **_kwargs):
             digest = _write_sealed_environment_dir(
                 dest, name=name, tools=snapshot.tools, snapshot=snapshot
             )
             return {"digest": digest}
 
         def fake_seal_suite(
-            snapshot, env_dest: Path, suite_dest: Path, *, name: str, postgres_dsn: str
+            snapshot,
+            env_dest: Path,
+            _suite_source_dir: Path | None,
+            suite_dest: Path,
+            *,
+            name: str,
+            postgres_dsn: str,
         ):
             suite_calls.append({"name": name, "postgres_dsn": postgres_dsn})
             env_manifest = json.loads((env_dest / "release.json").read_text("utf-8"))
@@ -1899,13 +1960,20 @@ class TestHarnessImageWorldAPI:
     def test_release_error_and_validation_error_translated_to_hosted_harness_error(
         self, monkeypatch, tmp_path
     ):
+        import enum
         import sys
         import types
 
         from pydantic import BaseModel, Field
 
         class FakeContainerImageError(RuntimeError):
-            pass
+            def __init__(
+                self, code: str, detail: str, *, failed_stage: str | None = None
+            ):
+                super().__init__(detail)
+                self.code = code
+                self.detail = detail
+                self.failed_stage = failed_stage
 
         class FakeReleaseError(RuntimeError):
             def __init__(self, code: str, detail: str):
@@ -1913,21 +1981,69 @@ class TestHarnessImageWorldAPI:
                 self.code = code
                 self.detail = detail
 
+        class FakeLogicalType(enum.StrEnum):
+            BOOLEAN = "boolean"
+            INTEGER = "integer"
+            NUMBER = "number"
+            STRING = "string"
+            UUID = "uuid"
+            TIMESTAMP = "timestamp"
+            DATE = "date"
+            ENUM = "enum"
+            ARRAY = "array"
+            JSON = "json"
+            BINARY = "binary"
+
+        class FakeForeignKey:
+            def __init__(self, **kwargs):
+                self.__dict__.update(kwargs)
+
+        class FakeSourceColumn:
+            def __init__(self, **kwargs):
+                self.__dict__.update(kwargs)
+
+        class FakeSourceTable:
+            def __init__(self, **kwargs):
+                self.__dict__.update(kwargs)
+
+        class FakeSourceAction:
+            def __init__(self, **kwargs):
+                self.__dict__.update(kwargs)
+
+        class FakeSourceModel:
+            def __init__(self, **kwargs):
+                self.__dict__.update(kwargs)
+
+            @classmethod
+            def create(cls, **kwargs):
+                return cls(fingerprint="sha256:" + "0" * 64, **kwargs)
+
         class StrictInspection(BaseModel):
             required_field: int = Field(...)
+
+        fake_sm = types.ModuleType("fi.alk.harness.source_model")
+        fake_sm.LogicalType = FakeLogicalType
+        fake_sm.ForeignKey = FakeForeignKey
+        fake_sm.SourceColumn = FakeSourceColumn
+        fake_sm.SourceTable = FakeSourceTable
+        fake_sm.SourceAction = FakeSourceAction
+        fake_sm.SourceModel = FakeSourceModel
 
         fake_ci = types.ModuleType("fi.alk.harness.container_image")
         fake_ci.ContainerImageError = FakeContainerImageError
         fake_ci.ContainerImageInspection = StrictInspection
-        fake_ci.prove_container_world = lambda _insp: None
-        fake_ci.seal_container_world = lambda _insp, _dest, *, name: None
+        fake_ci.prove_container_world = lambda _insp, _world_dir, **_kw: None
+        fake_ci.seal_container_world = lambda _insp, _world_dir, _dest, *, name, **_kw: (
+            None
+        )
         fake_ci.seal_container_suite = (
-            lambda _insp, _env, _suite, *, name, postgres_dsn: None
+            lambda _insp, _env, _suite_src, _suite_dest, *, name, postgres_dsn: None
         )
 
         fake_rel = types.ModuleType("fi.alk.harness.releases")
         fake_rel.ReleaseError = FakeReleaseError
 
+        monkeypatch.setitem(sys.modules, "fi.alk.harness.source_model", fake_sm)
         monkeypatch.setitem(sys.modules, "fi.alk.harness.container_image", fake_ci)
         monkeypatch.setitem(sys.modules, "fi.alk.harness.releases", fake_rel)
 
@@ -1936,21 +2052,76 @@ class TestHarnessImageWorldAPI:
             runtime="sqlite_mcp",
             probe_source="docker",
             resolved_image_digest=RESOLVED_DIGEST,
-            tables=[],
-            tools=[],
+            tables=[
+                {
+                    "name": "customers",
+                    "row_count": 42,
+                    "columns": [
+                        {
+                            "name": "id",
+                            "type": "INTEGER",
+                            "nullable": False,
+                            "primary_key": True,
+                            "default": None,
+                        }
+                    ],
+                }
+            ],
+            tools=[
+                {
+                    "name": "get_customer",
+                    "label": "Get Customer",
+                    "description": "Fetch a customer by id.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"id": {"type": "integer"}},
+                    },
+                    "mutates_state": False,
+                    "source": "mcp",
+                }
+            ],
             personal_data=[],
             relationships=[],
             not_read=[],
             schema_sql="",
         )
 
+        # Missing authored world_dir / suite_source_dir -> 422 authored_*_missing
+        with pytest.raises(HostedHarnessError) as missing_prove:
+            harness_image_worlds._alk_prove(snapshot)
+        assert missing_prove.value.status_code == 422
+        assert missing_prove.value.code == "authored_world_missing"
+
+        with pytest.raises(HostedHarnessError) as missing_seal:
+            harness_image_worlds._alk_seal(snapshot, None, tmp_path / "e", name="w")
+        assert missing_seal.value.status_code == 422
+        assert missing_seal.value.code == "authored_world_missing"
+
+        with pytest.raises(HostedHarnessError) as missing_suite:
+            harness_image_worlds._alk_seal_suite(
+                snapshot,
+                tmp_path / "e",
+                None,
+                tmp_path / "s",
+                name="w",
+                postgres_dsn="postgresql://u:pw@host/db",
+            )
+        assert missing_suite.value.status_code == 422
+        assert missing_suite.value.code == "authored_suite_missing"
+
+        authored_world = tmp_path / "authored_world"
+        authored_suite = tmp_path / "authored_suite"
+
         # ValidationError in _alk_prove, _alk_seal, and _alk_seal_suite -> 422 HostedHarnessError
         for fn in (
-            lambda: harness_image_worlds._alk_prove(snapshot),
-            lambda: harness_image_worlds._alk_seal(snapshot, tmp_path / "e", name="w"),
+            lambda: harness_image_worlds._alk_prove(snapshot, authored_world),
+            lambda: harness_image_worlds._alk_seal(
+                snapshot, authored_world, tmp_path / "e", name="w"
+            ),
             lambda: harness_image_worlds._alk_seal_suite(
                 snapshot,
                 tmp_path / "e",
+                authored_suite,
                 tmp_path / "s",
                 name="w",
                 postgres_dsn="postgresql://u:pw@host/db",
@@ -1961,16 +2132,80 @@ class TestHarnessImageWorldAPI:
             assert exc.value.status_code == 422
             assert exc.value.code == "container_image_inspection_invalid"
 
-        # ReleaseError in _alk_seal_suite -> 422 HostedHarnessError and DSN is scrubbed
+        # Verify canonical SourceModel payload, probe_source preservation (no default to "docker"),
+        # and world_dir / verify_digest forwarding!
+        captured_payloads: list[dict] = []
+        captured_calls: list[tuple] = []
+
         class PassThroughInspection:
             @classmethod
             def model_validate(cls, data):
+                captured_payloads.append(dict(data))
                 return data
 
         fake_ci.ContainerImageInspection = PassThroughInspection
+        verify_cb = lambda ref: ref  # noqa: E731
+
+        def capture_prove(
+            insp,
+            world_dir,
+            *,
+            reference_steps=None,
+            refusal_step=None,
+            verify_digest=None,
+        ):
+            captured_calls.append(("prove", world_dir, verify_digest))
+            return _passing_proof_report(probe_source=insp["probe_source"])
+
+        fake_ci.prove_container_world = capture_prove
+
+        fixture_snapshot = harness_image_worlds._InspectionSnapshot(
+            image_ref=PINNED_IMAGE,
+            runtime="sqlite_mcp",
+            probe_source="fixture",
+            resolved_image_digest="",
+            tables=snapshot.tables,
+            tools=snapshot.tools,
+            personal_data=[],
+            relationships=[],
+            not_read=[],
+            schema_sql="",
+        )
+        harness_image_worlds._alk_prove(
+            fixture_snapshot, authored_world, verify_digest=verify_cb
+        )
+        assert captured_calls[-1] == ("prove", authored_world, verify_cb)
+        built = captured_payloads[-1]
+        assert built["probe_source"] == "fixture"
+        assert "tables" not in built
+        assert "tools" not in built
+        assert "relationships" not in built
+        assert built["table_row_counts"] == {"customers": 42}
+        assert len(built["tool_definitions"]) == 1
+        assert built["source_model"].engine == "sqlite"
+
+        # fixture_seal_refused from seal_container_world -> 422 client-visible HostedHarnessError
+        def raise_fixture_seal(_insp, _world_dir, _dest, *, name, **_kw):
+            raise FakeContainerImageError(
+                "fixture_seal_refused",
+                "Cannot seal container world from a fixture probe; inspect via Docker.",
+            )
+
+        fake_ci.seal_container_world = raise_fixture_seal
+        with pytest.raises(HostedHarnessError) as fix_exc:
+            harness_image_worlds._alk_seal(
+                fixture_snapshot, authored_world, tmp_path / "e", name="w"
+            )
+        assert fix_exc.value.status_code == 422
+        assert fix_exc.value.code == "fixture_seal_refused"
+        assert "fixture probe" in fix_exc.value.message
+
+        # ReleaseError in _alk_seal_suite -> 422 HostedHarnessError and DSN is scrubbed
         secret_dsn = "postgresql://user:topsecretpw@db.internal/app"
 
-        def raise_release_err(_insp, _env, _suite, *, name, postgres_dsn):
+        def raise_release_err(
+            _insp, _env, _suite_src, _suite_dest, *, name, postgres_dsn
+        ):
             raise FakeReleaseError(
                 "suite_scenario_unproved", f"failed on {postgres_dsn}"
             )
@@ -1980,6 +2215,7 @@ class TestHarnessImageWorldAPI:
             harness_image_worlds._alk_seal_suite(
                 snapshot,
                 tmp_path / "e",
+                authored_suite,
                 tmp_path / "s",
                 name="w",
                 postgres_dsn=secret_dsn,
@@ -1989,7 +2225,9 @@ class TestHarnessImageWorldAPI:
         assert "topsecretpw" not in exc.value.message
 
         # Unreachable Postgres / OSError in _alk_seal_suite -> 503 suite_proof_unavailable, DSN scrubbed
-        def raise_pg_conn_err(_insp, _env, _suite, *, name, postgres_dsn):
+        def raise_pg_conn_err(
+            _insp, _env, _suite_src, _suite_dest, *, name, postgres_dsn
+        ):
             raise OSError(f"connection refused for {postgres_dsn}")
 
         fake_ci.seal_container_suite = raise_pg_conn_err
@@ -1997,6 +2235,7 @@ class TestHarnessImageWorldAPI:
             harness_image_worlds._alk_seal_suite(
                 snapshot,
                 tmp_path / "e",
+                authored_suite,
                 tmp_path / "s",
                 name="w",
                 postgres_dsn=secret_dsn,
@@ -2005,6 +2244,46 @@ class TestHarnessImageWorldAPI:
         assert pg_exc.value.code == "suite_proof_unavailable"
         assert pg_exc.value.retryable is True
         assert "topsecretpw" not in pg_exc.value.message
+
+    @pytest.mark.parametrize(
+        ("code", "expected_stage", "client_visible"),
+        [
+            ("image_python_required", "detect_runtime", True),
+            ("db_path_not_found", "inspect_schema", False),
+            ("ddl_path_not_found", "inspect_schema", False),
+            ("openapi_path_not_found", "inspect_schema", False),
+            ("mcp_tools_path_not_found", "inspect_schema", False),
+            ("sqlite_introspect_failed", "inspect_schema", False),
+            ("ddl_introspect_failed", "inspect_schema", False),
+            ("openapi_parse_failed", "inspect_schema", False),
+            ("mcp_tools_parse_failed", "inspect_schema", False),
+            ("runtime_marker_invalid", "inspect_schema", False),
+            ("probe_config_invalid", "inspect_schema", False),
+            ("authored_world_missing", "inspect_schema", False),
+            ("authored_world_invalid", "inspect_schema", False),
+            ("authored_suite_missing", "inspect_schema", False),
+            ("authored_suite_empty", "inspect_schema", False),
+            ("authored_suite_invalid", "inspect_schema", False),
+            ("container_authoring_incomplete", "inspect_schema", False),
+            ("fixture_seal_refused", "inspect_schema", True),
+        ],
+    )
+    def test_alk_structured_error_codes_map_to_422_and_expected_stage(
+        self, code, expected_stage, client_visible
+    ):
+        raw_detail = f"internal detail for {code} with python3 context"
+        fake_exc = SimpleNamespace(code=code, detail=raw_detail, retryable=False)
+        mapped = harness_image_worlds._map_container_image_error(
+            fake_exc, image_ref=PINNED_IMAGE, runtime="sqlite_mcp"
+        )
+        assert mapped.status_code == 422
+        assert mapped.code == code
+        assert mapped.details["failed_stage"] == expected_stage
+        if client_visible:
+            assert mapped.message == raw_detail
+        else:
+            assert raw_detail not in mapped.message
+            assert mapped.message != harness_image_worlds._DEFAULT_SAFE_ALK_MESSAGE
 
     def test_concurrent_pii_action_change_raises_409_inspection_changed(
         self, organization, workspace, user, monkeypatch
@@ -2027,7 +2306,7 @@ class TestHarnessImageWorldAPI:
             inspection = review_image_world(inspection, section=sec, approved=True)
 
         # 1. Race during prove_image_world: another request changes PII action while _alk_prove runs.
-        def prove_with_concurrent_pii_edit(_snapshot):
+        def prove_with_concurrent_pii_edit(_snapshot, *_args, **_kwargs):
             HarnessImageWorldInspection.no_workspace_objects.filter(
                 pk=inspection.pk
             ).update(
@@ -2053,12 +2332,16 @@ class TestHarnessImageWorldAPI:
         # 2. Prove cleanly, then race during publish_image_world.
         inspection.refresh_from_db()
         monkeypatch.setattr(
-            harness_image_worlds, "_alk_prove", lambda _s: _passing_proof_report()
+            harness_image_worlds,
+            "_alk_prove",
+            lambda _s, *_a, **_kw: _passing_proof_report(),
         )
         proved = prove_image_world(inspection)
         assert proved.status == HarnessImageWorldInspection.Status.PROVED
 
-        def seal_with_concurrent_pii_edit(snapshot, dest: Path, *, name: str):
+        def seal_with_concurrent_pii_edit(
+            snapshot, _world_dir, dest: Path, *, name: str, **_kwargs
+        ):
             HarnessImageWorldInspection.no_workspace_objects.filter(
                 pk=proved.pk
             ).update(
@@ -2114,13 +2397,18 @@ class TestHarnessImageWorldAPI:
 @pytest.mark.django_db
 class TestRealALKContainerImageIntegration:
     """End-to-end Platform -> ALK contract test using the real `fi.alk.harness.container_image`
-    package (ContainerImageInspection + prove_container_world + seal_container_world +
-    Platform register_environment_release)."""
+    package (canonical `SourceModel` + `ContainerImageInspection` + harness-authored `world_dir`
+    + `prove_container_world` + `seal_container_world` + Platform `register_environment_release`)."""
 
     def test_real_alk_prove_seal_and_register_environment_release(
-        self, organization, workspace, user, monkeypatch
+        self, organization, workspace, user, monkeypatch, tmp_path
     ):
         alk_ci = pytest.importorskip("fi.alk.harness.container_image")
+        alk_rel = pytest.importorskip("fi.alk.harness.releases")
+        alk_sm = pytest.importorskip("fi.alk.harness.source_model")
+        alk_wb = pytest.importorskip("fi.alk.harness.container_image.world_builder")
+        alk_world = pytest.importorskip("fi.alk.harness.world.runtime")
+        alk_snap = pytest.importorskip("fi.alk.harness.world.snapshot")
 
         uploaded: dict[str, bytes] = {}
         monkeypatch.setattr(
@@ -2129,79 +2417,122 @@ class TestRealALKContainerImageIntegration:
             lambda object_key, body: uploaded.__setitem__(object_key, body),
         )
 
+        pinned_digest = PINNED_IMAGE.split("@", 1)[1]
+        source_model = alk_sm.SourceModel.create(
+            source_digest=pinned_digest,
+            engine="sqlite",
+            tables=(
+                alk_sm.SourceTable(
+                    name="customers",
+                    primary_key=("id",),
+                    columns=(
+                        alk_sm.SourceColumn(
+                            name="id",
+                            logical_type=alk_sm.LogicalType.INTEGER,
+                            native_type="INTEGER",
+                            nullable=False,
+                            has_default=False,
+                        ),
+                        alk_sm.SourceColumn(
+                            name="full_name",
+                            logical_type=alk_sm.LogicalType.STRING,
+                            native_type="TEXT",
+                            nullable=False,
+                            has_default=False,
+                        ),
+                        alk_sm.SourceColumn(
+                            name="email",
+                            logical_type=alk_sm.LogicalType.STRING,
+                            native_type="TEXT",
+                            nullable=False,
+                            has_default=False,
+                        ),
+                    ),
+                ),
+                alk_sm.SourceTable(
+                    name="orders",
+                    primary_key=("id",),
+                    foreign_keys=(
+                        alk_sm.ForeignKey(
+                            columns=("customer_id",),
+                            referenced_table="customers",
+                            referenced_columns=("id",),
+                        ),
+                    ),
+                    columns=(
+                        alk_sm.SourceColumn(
+                            name="id",
+                            logical_type=alk_sm.LogicalType.INTEGER,
+                            native_type="INTEGER",
+                            nullable=False,
+                            has_default=False,
+                        ),
+                        alk_sm.SourceColumn(
+                            name="customer_id",
+                            logical_type=alk_sm.LogicalType.INTEGER,
+                            native_type="INTEGER",
+                            nullable=False,
+                            has_default=False,
+                        ),
+                        alk_sm.SourceColumn(
+                            name="status",
+                            logical_type=alk_sm.LogicalType.STRING,
+                            native_type="TEXT",
+                            nullable=False,
+                            has_default=False,
+                        ),
+                        alk_sm.SourceColumn(
+                            name="total_cents",
+                            logical_type=alk_sm.LogicalType.INTEGER,
+                            native_type="INTEGER",
+                            nullable=False,
+                            has_default=False,
+                        ),
+                    ),
+                ),
+            ),
+            actions=(
+                alk_sm.SourceAction(
+                    name="get_order",
+                    input_schema={
+                        "type": "object",
+                        "properties": {"id": {"type": "integer"}},
+                        "required": ["id"],
+                        "additionalProperties": False,
+                    },
+                    implementation_kind="mcp",
+                    implementation_ref="get_order",
+                    effect="read_only",
+                ),
+                alk_sm.SourceAction(
+                    name="update_order",
+                    input_schema={
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "integer"},
+                            "status": {"type": "string"},
+                        },
+                        "required": ["id"],
+                        "additionalProperties": False,
+                    },
+                    implementation_kind="mcp",
+                    implementation_ref="update_order",
+                    effect="mutating",
+                ),
+            ),
+        )
+
         alk_inspection = alk_ci.ContainerImageInspection.model_validate(
             {
                 "image_ref": PINNED_IMAGE,
                 "runtime": "sqlite_mcp",
                 "probe_source": "docker",
                 "resolved_image_digest": PINNED_IMAGE,
-                "tables": [
-                    {
-                        "name": "customers",
-                        "row_count": 3,
-                        "columns": [
-                            {
-                                "name": "id",
-                                "type": "INTEGER",
-                                "nullable": False,
-                                "primary_key": True,
-                                "default": None,
-                            },
-                            {
-                                "name": "full_name",
-                                "type": "TEXT",
-                                "nullable": False,
-                                "primary_key": False,
-                                "default": None,
-                            },
-                            {
-                                "name": "email",
-                                "type": "TEXT",
-                                "nullable": False,
-                                "primary_key": False,
-                                "default": None,
-                            },
-                        ],
-                    },
-                    {
-                        "name": "orders",
-                        "row_count": 3,
-                        "columns": [
-                            {
-                                "name": "id",
-                                "type": "INTEGER",
-                                "nullable": False,
-                                "primary_key": True,
-                                "default": None,
-                            },
-                            {
-                                "name": "customer_id",
-                                "type": "INTEGER",
-                                "nullable": False,
-                                "primary_key": False,
-                                "default": None,
-                            },
-                            {
-                                "name": "status",
-                                "type": "TEXT",
-                                "nullable": False,
-                                "primary_key": False,
-                                "default": None,
-                            },
-                            {
-                                "name": "total_cents",
-                                "type": "INTEGER",
-                                "nullable": False,
-                                "primary_key": False,
-                                "default": None,
-                            },
-                        ],
-                    },
-                ],
-                "tools": [
+                "source_model": source_model,
+                "table_row_counts": {"customers": 2, "orders": 2},
+                "tool_definitions": [
                     {
                         "name": "get_order",
-                        "label": "Get Order",
                         "description": "Fetch an order by id.",
                         "parameters": {
                             "type": "object",
@@ -2210,11 +2541,9 @@ class TestRealALKContainerImageIntegration:
                             "additionalProperties": False,
                         },
                         "mutates_state": False,
-                        "source": "mcp",
                     },
                     {
                         "name": "update_order",
-                        "label": "Update Order",
                         "description": "Update an order status.",
                         "parameters": {
                             "type": "object",
@@ -2226,23 +2555,6 @@ class TestRealALKContainerImageIntegration:
                             "additionalProperties": False,
                         },
                         "mutates_state": True,
-                        "source": "mcp",
-                    },
-                    {
-                        "name": "create_order",
-                        "label": "Create Order",
-                        "description": "Create a new order.",
-                        "parameters": {
-                            "type": "object",
-                            "properties": {
-                                "customer_id": {"type": "integer"},
-                                "status": {"type": "string"},
-                                "total_cents": {"type": "integer"},
-                            },
-                            "additionalProperties": False,
-                        },
-                        "mutates_state": True,
-                        "source": "mcp",
                     },
                 ],
                 "personal_data": [
@@ -2251,14 +2563,6 @@ class TestRealALKContainerImageIntegration:
                         "column": "email",
                         "kind": "email",
                         "action": "replace_with_generated_data",
-                    }
-                ],
-                "relationships": [
-                    {
-                        "from_table": "orders",
-                        "from_column": "customer_id",
-                        "to_table": "customers",
-                        "to_column": "id",
                     }
                 ],
                 "schema_sql": (
@@ -2289,21 +2593,90 @@ class TestRealALKContainerImageIntegration:
         for section in REVIEW_SECTIONS:
             inspection = review_image_world(inspection, section=section, approved=True)
 
-        # Call real ALK `prove_container_world` (verifies Docker RepoDigest provenance too)!
-        proved = prove_image_world(inspection)
+        # Save a minimal harness-authored world snapshot matching the inspected schema & tools.
+        world_dir = tmp_path / "authored_world"
+        world = alk_world.GeneratedWorld(":memory:", kind="sqlite")
+        world.name = "real_alk_billing_world"
+        try:
+            _effective_model, effective_sql = alk_wb.effective_source_model_and_schema(
+                alk_inspection
+            )
+            world.store.apply(
+                effective_sql
+                + f'\n\nCREATE TABLE IF NOT EXISTS "{alk_rel.POLICY_TABLE}" '
+                "(name TEXT PRIMARY KEY, value TEXT NOT NULL);"
+            )
+            world.store.execute(
+                "INSERT INTO customers (id, full_name, email) VALUES (1, 'Nadia Kim', 'nadia@example.test')"
+            )
+            world.store.execute(
+                "INSERT INTO orders (id, customer_id, status, total_cents) VALUES (101, 1, 'open', 4500)"
+            )
+            world.tools = [
+                t.model_dump(mode="json", exclude_none=True)
+                for t in alk_inspection.tool_definitions
+            ]
+            world.handlers = {
+                "get_order": (
+                    "def handle(args, db):\n"
+                    "    row = db.one('SELECT * FROM orders WHERE id = ?', (args['id'],))\n"
+                    "    if not row:\n"
+                    "        raise ToolError('Order not found', category='not_found')\n"
+                    "    return dict(row)\n"
+                ),
+                "update_order": (
+                    "def handle(args, db):\n"
+                    "    row = db.one('SELECT * FROM orders WHERE id = ?', (args['id'],))\n"
+                    "    if not row:\n"
+                    "        raise ToolError('Order not found', category='not_found')\n"
+                    "    db.execute('UPDATE orders SET status = ? WHERE id = ?', (args.get('status', row['status']), args['id']))\n"
+                    "    return dict(db.one('SELECT * FROM orders WHERE id = ?', (args['id'],)))\n"
+                ),
+            }
+            alk_snap.save(
+                world,
+                world_dir,
+                notes="Authored billing world for real ALK contract test",
+                implementation=alk_rel.WORLD_IMPLEMENTATION,
+            )
+        finally:
+            world.close()
+
+        verify_digest = lambda _ref: PINNED_IMAGE  # noqa: E731
+
+        # Call real ALK `prove_container_world(inspection, world_dir, verify_digest=...)`!
+        proved = prove_image_world(
+            inspection,
+            world_dir=world_dir,
+            reference_steps=[
+                {"tool": "get_order", "arguments": {"id": 101}},
+                {
+                    "tool": "update_order",
+                    "arguments": {"id": 101, "status": "refunded"},
+                },
+            ],
+            verify_digest=verify_digest,
+        )
         assert proved.status == HarnessImageWorldInspection.Status.PROVED, (
             proved.checks,
             proved.check_details,
         )
         assert proved.checks == dict.fromkeys(CHECK_NAMES, "passed")
-        assert (
-            "verified Docker RepoDigest"
-            in proved.check_details["starts_from_pinned_image"]
-        )
 
-        # Call real ALK `seal_container_world(alk_inspection, dest, name=...)` +
-        # real Platform `register_environment_release` (honest env-only without Postgres DSN)!
-        published = publish_image_world(proved)
+        # Call real ALK `seal_container_world(inspection, world_dir, dest, name=..., verify_digest=...)`
+        # + real Platform `register_environment_release`!
+        published = publish_image_world(
+            proved,
+            world_dir=world_dir,
+            reference_steps=[
+                {"tool": "get_order", "arguments": {"id": 101}},
+                {
+                    "tool": "update_order",
+                    "arguments": {"id": 101, "status": "refunded"},
+                },
+            ],
+            verify_digest=verify_digest,
+        )
         assert published.status == HarnessImageWorldInspection.Status.PUBLISHED
         assert published.release is not None
         assert published.release.organization_id == organization.id

@@ -14,7 +14,7 @@ import json
 import re
 import tempfile
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -153,12 +153,23 @@ _FAILED_STAGE_BY_CODE: dict[str, str] = {
     "image_digest_mismatch": "resolve_digest",
     "private_registry_auth_required": "verify_access",
     "runtime_unsupported": "detect_runtime",
+    "image_python_required": "detect_runtime",
     "network_refused": "inspect_schema",
     "inspection_timeout": "inspect_schema",
     "image_probe_failed": "inspect_schema",
     "image_schema_invalid": "inspect_schema",
     "container_world_empty": "inspect_schema",
     "container_world_unmaterializable": "inspect_schema",
+    "db_path_not_found": "inspect_schema",
+    "ddl_path_not_found": "inspect_schema",
+    "openapi_path_not_found": "inspect_schema",
+    "mcp_tools_path_not_found": "inspect_schema",
+    "sqlite_introspect_failed": "inspect_schema",
+    "ddl_introspect_failed": "inspect_schema",
+    "openapi_parse_failed": "inspect_schema",
+    "mcp_tools_parse_failed": "inspect_schema",
+    "runtime_marker_invalid": "inspect_schema",
+    "probe_config_invalid": "inspect_schema",
 }
 
 _SAFE_PROBE_FAILURE_MESSAGE = (
@@ -172,6 +183,7 @@ _CLIENT_VISIBLE_ALK_CODES = frozenset(
         "image_ref_unpinned",
         "image_digest_mismatch",
         "runtime_unsupported",
+        "image_python_required",
         "container_world_empty",
         "container_world_unproved",
         "container_name_invalid",
@@ -188,6 +200,10 @@ _SAFE_ALK_FAILURE_MESSAGES: dict[str, str] = {
         "This container image is in a private registry and requires read-only credentials "
         "to inspect."
     ),
+    "image_python_required": (
+        "Isolated container image inspection requires python3 inside the image, so Node, Go, "
+        "or distroless images without python3 cannot be inspected directly."
+    ),
     "network_refused": (
         "Container image attempted outbound network access during isolated inspection "
         "and was refused."
@@ -201,6 +217,57 @@ _SAFE_ALK_FAILURE_MESSAGES: dict[str, str] = {
     ),
     "container_world_unmaterializable": (
         "Container image schema could not be materialized into an isolated world."
+    ),
+    "db_path_not_found": (
+        "Could not locate the SQLite database file declared by the container image."
+    ),
+    "ddl_path_not_found": (
+        "Could not locate the SQL schema/DDL path declared by the container image."
+    ),
+    "openapi_path_not_found": (
+        "Could not locate the OpenAPI specification file declared by the container image."
+    ),
+    "mcp_tools_path_not_found": (
+        "Could not locate the MCP tools specification file declared by the container image."
+    ),
+    "sqlite_introspect_failed": (
+        "Failed to inspect the SQLite database schema inside the container image."
+    ),
+    "ddl_introspect_failed": (
+        "Failed to parse the SQL schema/DDL definitions inside the container image."
+    ),
+    "openapi_parse_failed": (
+        "Failed to parse the OpenAPI specification inside the container image."
+    ),
+    "mcp_tools_parse_failed": (
+        "Failed to parse the MCP tools specification inside the container image."
+    ),
+    "runtime_marker_invalid": (
+        "The container image runtime metadata marker does not match the selected runtime."
+    ),
+    "probe_config_invalid": (
+        "The container image probe configuration is invalid or unsupported."
+    ),
+    "authored_world_missing": (
+        "Container image world has not been authored yet. Run hosted workspace authoring before proving or sealing."
+    ),
+    "authored_world_invalid": (
+        "The authored container image world failed validation and cannot be proved or sealed."
+    ),
+    "authored_suite_missing": (
+        "Container image starter suite has not been authored yet. Run hosted workspace authoring before sealing a suite."
+    ),
+    "authored_suite_empty": (
+        "The authored starter suite contains no scenarios and cannot be sealed."
+    ),
+    "authored_suite_invalid": (
+        "The authored starter suite failed validation and cannot be sealed."
+    ),
+    "container_authoring_incomplete": (
+        "Container image world authoring did not finish cleanly before sealing."
+    ),
+    "fixture_seal_refused": (
+        "Fixture inspections cannot be sealed as releases; inspect the pinned image via Docker."
     ),
 }
 _DEFAULT_SAFE_ALK_MESSAGE = "Container image operation failed."
@@ -675,36 +742,123 @@ def _strip_examples(value: Any) -> Any:
     return value
 
 
-def _extract_tables(raw_tables: Any) -> list[dict[str, Any]]:
-    """Strict allowlist extraction matching ALK's `TableInfo` and `ColumnInfo` models."""
+_RUNTIME_TO_SOURCE_ENGINE: dict[str, str] = {
+    HarnessImageWorldInspection.Runtime.POSTGRES_REST: "postgres",
+    HarnessImageWorldInspection.Runtime.MYSQL_REST: "mysql",
+    HarnessImageWorldInspection.Runtime.SQLITE_MCP: "sqlite",
+}
+
+
+def _infer_logical_type(native_type: str, logical_type_cls: Any) -> Any:
+    """Map a SQL native type string to ALK's canonical ``LogicalType`` enum."""
+    base = native_type.strip().upper().split("(", 1)[0].strip()
+    if base in {"BOOL", "BOOLEAN"}:
+        return logical_type_cls.BOOLEAN
+    if base in {
+        "INT",
+        "INTEGER",
+        "BIGINT",
+        "SMALLINT",
+        "TINYINT",
+        "MEDIUMINT",
+        "SERIAL",
+        "BIGSERIAL",
+        "SMALLSERIAL",
+        "INT2",
+        "INT4",
+        "INT8",
+    }:
+        return logical_type_cls.INTEGER
+    if base in {
+        "FLOAT",
+        "DOUBLE",
+        "DOUBLE PRECISION",
+        "REAL",
+        "NUMERIC",
+        "DECIMAL",
+        "MONEY",
+    }:
+        return logical_type_cls.NUMBER
+    if base == "UUID":
+        return logical_type_cls.UUID
+    if base.startswith("TIMESTAMP") or base == "DATETIME":
+        return logical_type_cls.TIMESTAMP
+    if base == "DATE":
+        return logical_type_cls.DATE
+    if base in {"JSON", "JSONB"}:
+        return logical_type_cls.JSON
+    if base in {"BYTEA", "BLOB", "BINARY", "VARBINARY"}:
+        return logical_type_cls.BINARY
+    return logical_type_cls.STRING
+
+
+def _normalize_tool_source(raw_kind: Any, *, runtime: str) -> str:
+    kind = str(raw_kind or "").strip().lower()
+    if "openapi" in kind or kind in {"rest", "http"}:
+        return "openapi"
+    if "mcp" in kind:
+        return "mcp"
+    return "openapi" if runtime.endswith("_rest") else "mcp"
+
+
+def _extract_tables(
+    source_model: Any, table_row_counts: Any = None
+) -> list[dict[str, Any]]:
+    """Strict allowlist extraction from ALK's canonical ``SourceModel.tables`` + ``table_row_counts``."""
+    raw_tables = _get(source_model, "tables") or []
+    counts = table_row_counts if isinstance(table_row_counts, Mapping) else {}
     tables: list[dict[str, Any]] = []
-    for table in raw_tables or []:
+    for table in raw_tables:
+        table_name = str(_get(table, "name", ""))
+        pk_cols = {str(col) for col in (_get(table, "primary_key") or ())}
         columns: list[dict[str, Any]] = []
-        for col in _get(table, "columns") or []:
-            col_default = _get(col, "default", None)
+        for col in _get(table, "columns") or ():
+            col_name = str(_get(col, "name", ""))
+            native_type = str(_get(col, "native_type") or "")
+            logical_type = _get(col, "logical_type")
+            logical_str = (
+                str(logical_type.value)
+                if hasattr(logical_type, "value")
+                else str(logical_type or "")
+            )
+            col_type = native_type or logical_str or "TEXT"
+            default_expr = _get(col, "default_expression", None)
             columns.append(
                 {
-                    "name": str(_get(col, "name", "")),
-                    "type": str(_get(col, "type", "TEXT")),
+                    "name": col_name,
+                    "type": col_type,
                     "nullable": bool(_get(col, "nullable", True)),
-                    "primary_key": bool(_get(col, "primary_key", False)),
-                    "default": None if col_default is None else str(col_default),
+                    "primary_key": col_name in pk_cols,
+                    "default": None if default_expr is None else str(default_expr),
                 }
             )
         tables.append(
             {
-                "name": str(_get(table, "name", "")),
+                "name": table_name,
                 "columns": columns,
-                "row_count": int(_get(table, "row_count", 0) or 0),
+                "row_count": int(counts.get(table_name, 0) or 0),
             }
         )
     return tables
 
 
-def _extract_tools(raw_tools: Any) -> list[dict[str, Any]]:
-    """Strict allowlist extraction matching ALK's `DiscoveredTool` model."""
+def _extract_tools(
+    tool_definitions: Any,
+    source_model: Any = None,
+    *,
+    runtime: str = "",
+) -> list[dict[str, Any]]:
+    """Strict allowlist extraction from ALK's ``tool_definitions`` (``ToolDefinition``) + ``SourceModel.actions``."""
+    action_sources: dict[str, str] = {}
+    for action in _get(source_model, "actions") or ():
+        action_name = str(_get(action, "name", ""))
+        if action_name:
+            action_sources[action_name] = _normalize_tool_source(
+                _get(action, "implementation_kind"), runtime=runtime
+            )
+
     tools: list[dict[str, Any]] = []
-    for tool in raw_tools or []:
+    for tool in tool_definitions or ():
         tool_name = str(_get(tool, "name", ""))
         raw_params = _get(tool, "parameters")
         params = (
@@ -712,14 +866,17 @@ def _extract_tools(raw_tools: Any) -> list[dict[str, Any]]:
             if isinstance(raw_params, Mapping)
             else {"type": "object", "properties": {}}
         )
+        label = tool_name.replace("_", " ").strip().title() or tool_name
         tools.append(
             {
                 "name": tool_name,
-                "label": str(_get(tool, "label") or tool_name),
+                "label": label,
                 "description": str(_get(tool, "description") or ""),
                 "parameters": params,
                 "mutates_state": bool(_get(tool, "mutates_state", False)),
-                "source": str(_get(tool, "source") or "mcp"),
+                "source": action_sources.get(
+                    tool_name, _normalize_tool_source("", runtime=runtime)
+                ),
             }
         )
     return tools
@@ -743,18 +900,24 @@ def _extract_personal_data(raw_items: Any) -> list[dict[str, Any]]:
     return items
 
 
-def _extract_relationships(raw_items: Any) -> list[dict[str, Any]]:
-    """Strict allowlist extraction matching ALK's `RelationshipInfo` model."""
+def _extract_relationships(source_model: Any) -> list[dict[str, Any]]:
+    """Strict allowlist extraction from ALK's canonical ``SourceModel.tables[*].foreign_keys``."""
     items: list[dict[str, Any]] = []
-    for rel in raw_items or []:
-        items.append(
-            {
-                "from_table": str(_get(rel, "from_table", "")),
-                "from_column": str(_get(rel, "from_column", "")),
-                "to_table": str(_get(rel, "to_table", "")),
-                "to_column": str(_get(rel, "to_column", "")),
-            }
-        )
+    for table in _get(source_model, "tables") or ():
+        from_table = str(_get(table, "name", ""))
+        for fk in _get(table, "foreign_keys") or ():
+            from_cols = _get(fk, "columns") or ()
+            to_table = str(_get(fk, "referenced_table", ""))
+            to_cols = _get(fk, "referenced_columns") or ()
+            for from_col, to_col in zip(from_cols, to_cols, strict=False):
+                items.append(
+                    {
+                        "from_table": from_table,
+                        "from_column": str(from_col),
+                        "to_table": to_table,
+                        "to_column": str(to_col),
+                    }
+                )
     return items
 
 
@@ -795,7 +958,9 @@ def _map_container_image_error(
         extra_details["supported_runtimes"] = list(SUPPORTED_RUNTIMES)
 
     if code in _CLIENT_VISIBLE_ALK_CODES:
-        message = scrubbed_detail or _DEFAULT_SAFE_ALK_MESSAGE
+        message = scrubbed_detail or _SAFE_ALK_FAILURE_MESSAGES.get(
+            code, _DEFAULT_SAFE_ALK_MESSAGE
+        )
     else:
         logger.warning(
             "container_image_alk_error",
@@ -870,15 +1035,140 @@ def _map_validation_error(
 def _build_alk_inspection(
     alk_inspection_cls: Any, snapshot: _InspectionSnapshot
 ) -> Any:
+    """Reconstruct ALK's canonical ``ContainerImageInspection`` from a DB snapshot.
+
+    Preserves the exact stored ``probe_source`` without defaulting to ``"docker"`` so
+    ALK's deserialized trust boundary (live digest re-verification and fixture seal refusal)
+    cannot be bypassed.
+    """
+    from fi.alk.harness.source_model import (
+        ForeignKey,
+        LogicalType,
+        SourceAction,
+        SourceColumn,
+        SourceModel,
+        SourceTable,
+    )
+
+    fks_by_table: dict[str, list[dict[str, str]]] = {}
+    for rel in snapshot.relationships or []:
+        from_table = str(rel.get("from_table") or "")
+        from_col = str(rel.get("from_column") or "")
+        to_table = str(rel.get("to_table") or "")
+        to_col = str(rel.get("to_column") or "")
+        if from_table and from_col and to_table and to_col:
+            fks_by_table.setdefault(from_table, []).append(
+                {
+                    "from_column": from_col,
+                    "to_table": to_table,
+                    "to_column": to_col,
+                }
+            )
+
+    source_tables: list[Any] = []
+    table_row_counts: dict[str, int] = {}
+    for table in snapshot.tables or []:
+        table_name = str(table.get("name") or "")
+        if not table_name:
+            continue
+        raw_cols = table.get("columns") or []
+        col_names: set[str] = set()
+        source_cols: list[Any] = []
+        pk_cols: list[str] = []
+        for col in raw_cols:
+            col_name = str(col.get("name") or "")
+            if not col_name:
+                continue
+            col_names.add(col_name)
+            native_type = str(col.get("type") or "")
+            default_val = col.get("default", None)
+            has_default = default_val is not None
+            source_cols.append(
+                SourceColumn(
+                    name=col_name,
+                    logical_type=_infer_logical_type(native_type, LogicalType),
+                    native_type=native_type,
+                    nullable=bool(col.get("nullable", True)),
+                    has_default=has_default,
+                    default_expression=str(default_val) if has_default else None,
+                )
+            )
+            if col.get("primary_key"):
+                pk_cols.append(col_name)
+
+        table_fks = [
+            ForeignKey(
+                columns=(fk["from_column"],),
+                referenced_table=fk["to_table"],
+                referenced_columns=(fk["to_column"],),
+            )
+            for fk in fks_by_table.get(table_name, [])
+            if fk["from_column"] in col_names
+        ]
+        source_tables.append(
+            SourceTable(
+                name=table_name,
+                columns=tuple(source_cols),
+                primary_key=tuple(pk_cols),
+                foreign_keys=tuple(table_fks),
+            )
+        )
+        table_row_counts[table_name] = int(table.get("row_count", 0) or 0)
+
+    source_actions: list[Any] = []
+    tool_definitions: list[dict[str, Any]] = []
+    for tool in snapshot.tools or []:
+        tool_name = str(tool.get("name") or "")
+        if not tool_name:
+            continue
+        raw_params = tool.get("parameters")
+        params = (
+            dict(raw_params)
+            if isinstance(raw_params, Mapping)
+            else {"type": "object", "properties": {}}
+        )
+        mutates_state = bool(tool.get("mutates_state", False))
+        description = str(tool.get("description") or "").strip() or tool_name
+        tool_definitions.append(
+            {
+                "name": tool_name,
+                "description": description,
+                "parameters": params,
+                "mutates_state": mutates_state,
+            }
+        )
+        source_actions.append(
+            SourceAction(
+                name=tool_name,
+                input_schema=params,
+                implementation_kind=_normalize_tool_source(
+                    tool.get("source"), runtime=snapshot.runtime
+                ),
+                implementation_ref=tool_name,
+                effect="mutating" if mutates_state else "read_only",
+            )
+        )
+
+    pinned_digest = (
+        snapshot.image_ref.split("@", 1)[1] if "@" in snapshot.image_ref else ""
+    )
+    engine = _RUNTIME_TO_SOURCE_ENGINE.get(snapshot.runtime, "sqlite")
+    source_model = SourceModel.create(
+        source_digest=pinned_digest,
+        engine=engine,
+        tables=tuple(source_tables),
+        actions=tuple(source_actions),
+    )
+
     payload: dict[str, Any] = {
         "image_ref": snapshot.image_ref,
         "runtime": snapshot.runtime,
-        "probe_source": snapshot.probe_source or "docker",
+        "probe_source": snapshot.probe_source,
         "resolved_image_digest": snapshot.resolved_image_digest or None,
-        "tables": snapshot.tables,
-        "tools": snapshot.tools,
+        "source_model": source_model,
+        "table_row_counts": table_row_counts,
+        "tool_definitions": tool_definitions,
         "personal_data": snapshot.personal_data,
-        "relationships": snapshot.relationships,
         "schema_sql": snapshot.schema_sql,
     }
     if snapshot.inspected_at:
@@ -939,7 +1229,14 @@ def _alk_inspect(
         raise _map_validation_error(exc, image_ref=image_ref, runtime=runtime) from exc
 
 
-def _alk_prove(snapshot: _InspectionSnapshot) -> Any:
+def _alk_prove(
+    snapshot: _InspectionSnapshot,
+    world_dir: Path | None = None,
+    *,
+    reference_steps: Sequence[Any] | None = None,
+    refusal_step: Any | None = None,
+    verify_digest: Callable[[str], str] | None = None,
+) -> Any:
     try:
         from fi.alk.harness.container_image import (
             ContainerImageError,
@@ -955,9 +1252,22 @@ def _alk_prove(snapshot: _InspectionSnapshot) -> Any:
             status_code=503,
         ) from exc
 
+    if world_dir is None:
+        raise HostedHarnessError(
+            "authored_world_missing",
+            _SAFE_ALK_FAILURE_MESSAGES["authored_world_missing"],
+            status_code=422,
+        )
+
     try:
         alk_inspection = _build_alk_inspection(ContainerImageInspection, snapshot)
-        return prove_container_world(alk_inspection)
+        return prove_container_world(
+            alk_inspection,
+            Path(world_dir),
+            reference_steps=reference_steps,
+            refusal_step=refusal_step,
+            verify_digest=verify_digest,
+        )
     except ContainerImageError as exc:
         raise _map_container_image_error(
             exc, image_ref=snapshot.image_ref, runtime=snapshot.runtime
@@ -973,7 +1283,14 @@ def _alk_prove(snapshot: _InspectionSnapshot) -> Any:
 
 
 def _alk_seal(
-    snapshot: _InspectionSnapshot, destination: Path, *, name: str
+    snapshot: _InspectionSnapshot,
+    world_dir: Path | None,
+    destination: Path,
+    *,
+    name: str,
+    reference_steps: Sequence[Any] | None = None,
+    refusal_step: Any | None = None,
+    verify_digest: Callable[[str], str] | None = None,
 ) -> dict[str, Any]:
     try:
         from fi.alk.harness.container_image import (
@@ -990,10 +1307,26 @@ def _alk_seal(
             status_code=503,
         ) from exc
 
+    if world_dir is None:
+        raise HostedHarnessError(
+            "authored_world_missing",
+            _SAFE_ALK_FAILURE_MESSAGES["authored_world_missing"],
+            status_code=422,
+        )
+
     try:
         alk_inspection = _build_alk_inspection(ContainerImageInspection, snapshot)
         return cast(
-            dict[str, Any], seal_container_world(alk_inspection, destination, name=name)
+            dict[str, Any],
+            seal_container_world(
+                alk_inspection,
+                Path(world_dir),
+                destination,
+                name=name,
+                reference_steps=reference_steps,
+                refusal_step=refusal_step,
+                verify_digest=verify_digest,
+            ),
         )
     except ContainerImageError as exc:
         raise _map_container_image_error(
@@ -1012,12 +1345,13 @@ def _alk_seal(
 def _alk_seal_suite(
     snapshot: _InspectionSnapshot,
     env_dest: Path,
+    suite_source_dir: Path | None,
     suite_dest: Path,
     *,
     name: str,
     postgres_dsn: str,
 ) -> dict[str, Any]:
-    """Seal and PostgreSQL-prove a companion starter suite strictly via ALK."""
+    """Seal and PostgreSQL-prove a harness-authored companion starter suite strictly via ALK."""
     try:
         from fi.alk.harness.container_image import (
             ContainerImageError,
@@ -1032,6 +1366,13 @@ def _alk_seal_suite(
             "Container image suite sealing runtime (fi.alk.harness.container_image) is not available.",
             status_code=503,
         ) from exc
+
+    if suite_source_dir is None:
+        raise HostedHarnessError(
+            "authored_suite_missing",
+            _SAFE_ALK_FAILURE_MESSAGES["authored_suite_missing"],
+            status_code=422,
+        )
 
     dsn_secrets: list[str] = []
     if postgres_dsn:
@@ -1065,6 +1406,7 @@ def _alk_seal_suite(
             seal_container_suite(
                 alk_inspection,
                 env_dest,
+                Path(suite_source_dir),
                 suite_dest,
                 name=name,
                 postgres_dsn=postgres_dsn,
@@ -1190,6 +1532,9 @@ def inspect_image_world(
 
     probe_source = str(_get(result, "probe_source") or "")
     resolved_image_digest = str(_get(result, "resolved_image_digest") or "")
+    source_model = _get(result, "source_model")
+    table_row_counts = _get(result, "table_row_counts")
+    tool_definitions = _get(result, "tool_definitions")
 
     return HarnessImageWorldInspection.no_workspace_objects.create(
         organization=organization,
@@ -1201,10 +1546,10 @@ def inspect_image_world(
         probe_source=probe_source,
         resolved_image_digest=resolved_image_digest,
         status=HarnessImageWorldInspection.Status.INSPECTED,
-        tables=_extract_tables(_get(result, "tables")),
-        tools=_extract_tools(_get(result, "tools")),
+        tables=_extract_tables(source_model, table_row_counts),
+        tools=_extract_tools(tool_definitions, source_model, runtime=validated_runtime),
         personal_data=_extract_personal_data(_get(result, "personal_data")),
-        relationships=_extract_relationships(_get(result, "relationships")),
+        relationships=_extract_relationships(source_model),
         stages=_extract_stages(_get(result, "stages")),
         not_read=_extract_not_read(_get(result, "not_read")),
         reviews=dict(DEFAULT_REVIEWS),
@@ -1341,6 +1686,11 @@ def _extract_proof_verdicts(report: Any) -> tuple[dict[str, str], dict[str, str]
 
 def prove_image_world(
     inspection: HarnessImageWorldInspection,
+    *,
+    world_dir: Path | None = None,
+    reference_steps: Sequence[Any] | None = None,
+    refusal_step: Any | None = None,
+    verify_digest: Callable[[str], str] | None = None,
 ) -> HarnessImageWorldInspection:
     """Run the four container-world proof checks after all four review sections are ticked."""
     with transaction.atomic():
@@ -1364,7 +1714,13 @@ def prove_image_world(
         snapshot = _snapshot_of(locked)
         fingerprint = _inspection_fingerprint(locked)
 
-    report = _alk_prove(snapshot)
+    report = _alk_prove(
+        snapshot,
+        world_dir=world_dir,
+        reference_steps=reference_steps,
+        refusal_step=refusal_step,
+        verify_digest=verify_digest,
+    )
     normalized_checks, check_details = _extract_proof_verdicts(report)
 
     with transaction.atomic():
@@ -1407,14 +1763,19 @@ def publish_image_world(
     inspection: HarnessImageWorldInspection,
     *,
     name: str | None = None,
+    world_dir: Path | None = None,
+    suite_source_dir: Path | None = None,
+    reference_steps: Sequence[Any] | None = None,
+    refusal_step: Any | None = None,
+    verify_digest: Callable[[str], str] | None = None,
 ) -> HarnessImageWorldInspection:
     """Seal and publish a proved container-image world as an org-private release.
 
     When `settings.HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN` is configured, also seals
-    and PostgreSQL-proves a companion starter suite via ALK's `seal_container_suite` and
-    registers both atomically via `register_release`. Otherwise registers the sealed
-    environment release honestly via `register_environment_release` without fabricating
-    PostgreSQL suite proofs.
+    and PostgreSQL-proves a harness-authored companion starter suite via ALK's
+    `seal_container_suite` and registers both atomically via `register_release`. Otherwise
+    registers the sealed environment release honestly via `register_environment_release`
+    without fabricating PostgreSQL suite proofs.
 
     Idempotent when already published, and concurrency-safe via `select_for_update()`.
     """
@@ -1446,11 +1807,20 @@ def publish_image_world(
     with tempfile.TemporaryDirectory(prefix="platform-image-world-seal-") as tmp:
         env_dest = Path(tmp) / "environment"
         suite_dest = Path(tmp) / "suite"
-        _alk_seal(snapshot, env_dest, name=release_name)
+        _alk_seal(
+            snapshot,
+            world_dir,
+            env_dest,
+            name=release_name,
+            reference_steps=reference_steps,
+            refusal_step=refusal_step,
+            verify_digest=verify_digest,
+        )
         if postgres_dsn:
             _alk_seal_suite(
                 snapshot,
                 env_dest,
+                suite_source_dir,
                 suite_dest,
                 name=release_name,
                 postgres_dsn=postgres_dsn,
