@@ -1501,3 +1501,346 @@ def test_only_a_persons_request_starts_an_ask_or_a_diagnosis():
     found = _users_of(set(OTHER_PAID_WORK))
     for name, allowed in OTHER_PAID_WORK.items():
         assert found[name] == allowed, name
+
+
+# --- a job starts only while its own press stands ------------------------------
+#
+# A press is a claim stamped with its time. The job it queued starts only while
+# that claim stands, and only so early that it ends inside the give-up: a job
+# whose press was undone (its hand-off answered 503 but went through), given up
+# or taken over by a later press, or that arrives twice, pays for nothing.
+
+SUMMARY_MADE = {"eval-1": [{"kind": "failure", "theme": "made by the job"}]}
+
+
+def _latest_start(name, give_up):
+    """How long after its press a job may still start: the give-up less its
+    own time limit, so it ends before it would be read as lost."""
+    from importlib import import_module
+
+    from tfc.temporal.drop_in.decorator import get_activity_by_name
+
+    # Importing a job's module registers it.
+    import_module("simulate.tasks.agent_optimiser_tasks")
+    import_module("simulate.tasks.eval_summary_tasks")
+    return give_up - timedelta(seconds=get_activity_by_name(name)["time_limit"])
+
+
+def _summary_latest_start():
+    return _latest_start("run_eval_summary_task", SUMMARY_JOB_GIVE_UP)
+
+
+def _press_summary(auth_client, run, *, at=None, lost_answer=False):
+    """Press the summary's Refresh through its view, at ``at`` if given.
+    Returns the answer and the arguments the view handed the job, also when
+    the hand-off then answered with an error (it went through all the same)."""
+    handed = []
+
+    def _hand_off(*args, **kwargs):
+        handed.append(tuple(kwargs.get("args", ())))
+        if lost_answer:
+            raise TimeoutError("the answer was lost after the start was accepted")
+
+    clock = patch("django.utils.timezone.now", return_value=at) if at else None
+    if clock:
+        clock.start()
+    try:
+        with patch(
+            "simulate.tasks.eval_summary_tasks.run_eval_summary_task.apply_async",
+            side_effect=_hand_off,
+        ):
+            answer = auth_client.post(
+                SUMMARY_REFRESH_URL.format(run.id), {}, format="json"
+            )
+    finally:
+        if clock:
+            clock.stop()
+    return answer, (handed[0] if handed else None)
+
+
+def _summary_jobs(first, second=None):
+    """Run the job ``first`` was handed; ``second``'s starts while the first
+    one's model calls run, or after it when the first made none. Returns how
+    many times the summary's model calls ran."""
+    from simulate.tasks.eval_summary_tasks import run_eval_summary_task
+
+    made = []
+    second_started = []
+
+    def _model(*args, **kwargs):
+        made.append(True)
+        if second is not None and not second_started:
+            second_started.append(True)
+            run_eval_summary_task(*second)
+        return SUMMARY_MADE
+
+    with (
+        patch("tfc.temporal.drop_in.decorator.close_old_connections"),
+        patch(
+            "simulate.tasks.eval_summary_tasks._get_cluster_dict_by_eval",
+            side_effect=_model,
+        ),
+    ):
+        run_eval_summary_task(*first)
+        if second is not None and not second_started:
+            second_started.append(True)
+            run_eval_summary_task(*second)
+    return len(made)
+
+
+@pytest.mark.django_db
+def test_a_summary_job_whose_hand_off_answered_503_pays_nothing_after_a_new_press(
+    auth_client, finished_run, finished_call
+):
+    """The first press answered 503 and put the summary back, but its job was
+    handed over all the same. The person presses again. Only the second
+    press's job makes the summary."""
+    first, handed_first = _press_summary(auth_client, finished_run, lost_answer=True)
+    second, handed_second = _press_summary(auth_client, finished_run)
+
+    assert first.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert second.status_code == status.HTTP_200_OK
+    assert _summary_jobs(handed_first, handed_second) == 1
+    finished_run.refresh_from_db()
+    assert finished_run.eval_explanation_summary_status == Summary.COMPLETED
+
+
+@pytest.mark.django_db
+def test_a_summary_job_given_up_on_pays_nothing_after_a_new_press(
+    auth_client, finished_run, finished_call
+):
+    """The first press's job waited in the queue past the give-up, so the page
+    read it as lost and the person pressed again. Only the second press's job
+    makes the summary."""
+    asked = timezone.now() - SUMMARY_JOB_GIVE_UP - timedelta(seconds=1)
+    _, handed_first = _press_summary(auth_client, finished_run, at=asked)
+    second, handed_second = _press_summary(auth_client, finished_run)
+
+    assert second.status_code == status.HTTP_200_OK
+    assert handed_second is not None
+    assert _summary_jobs(handed_first, handed_second) == 1
+
+
+@pytest.mark.django_db
+def test_a_summary_job_that_would_end_past_the_give_up_starts_nothing(
+    auth_client, finished_run, finished_call
+):
+    """A job that starts so late it could still be running when the page reads
+    it as lost makes nothing. Its press still stands, so it marks the summary
+    failed and the page stops waiting."""
+    asked = timezone.now() - _summary_latest_start() - timedelta(seconds=1)
+    _, handed = _press_summary(auth_client, finished_run, at=asked)
+
+    assert _summary_jobs(handed) == 0
+    finished_run.refresh_from_db()
+    assert finished_run.eval_explanation_summary_status == Summary.FAILED
+    assert finished_run.eval_explanation_summary is None
+
+
+@pytest.mark.django_db
+def test_a_summary_job_that_starts_just_in_time_makes_the_summary(
+    auth_client, finished_run, finished_call
+):
+    asked = timezone.now() - _summary_latest_start() + timedelta(minutes=1)
+    _, handed = _press_summary(auth_client, finished_run, at=asked)
+
+    assert _summary_jobs(handed) == 1
+    finished_run.refresh_from_db()
+    assert finished_run.eval_explanation_summary == SUMMARY_MADE
+    assert finished_run.eval_explanation_summary_status == Summary.COMPLETED
+
+
+@pytest.mark.django_db
+def test_a_summary_job_handed_over_twice_pays_once(
+    auth_client, finished_run, finished_call
+):
+    """The same press's job arrives twice: the second one makes nothing."""
+    _, handed = _press_summary(auth_client, finished_run)
+
+    assert _summary_jobs(handed, handed) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("stored", [Summary.RUNNING, Summary.PENDING])
+def test_a_summary_job_queued_without_a_press_starts_nothing(
+    finished_run, finished_call, stored
+):
+    """A job that names no press (queued by an older version, when a run
+    finished) is nobody's request: it makes nothing and leaves the run alone."""
+    stamp = timezone.now()
+    _summary(finished_run, stored, stamp)
+
+    assert _summary_jobs((str(finished_run.id),)) == 0
+    finished_run.refresh_from_db()
+    assert finished_run.eval_explanation_summary_status == stored
+    assert finished_run.eval_explanation_summary_last_updated == stamp
+
+
+def _fix_my_agent_latest_start():
+    return _latest_start("execute_optimiser_run", _OPTIMISER_RUN_GIVE_UP)
+
+
+def _press_fix_my_agent(auth_client, run, *, lost_answer=False):
+    """Press Fix My Agent's refresh through its view. Returns the answer and
+    the optimiser run it created."""
+    before = set(AgentOptimiserRun.objects.values_list("id", flat=True))
+
+    def _hand_off(*args, **kwargs):
+        if lost_answer:
+            raise TimeoutError("the answer was lost after the start was accepted")
+
+    with (
+        _scenarios(),
+        patch(
+            "simulate.tasks.agent_optimiser_tasks.execute_optimiser_run.delay",
+            side_effect=_hand_off,
+        ),
+    ):
+        answer = auth_client.post(
+            OPTIMISER_REFRESH_URL.format(run.id), {}, format="json"
+        )
+    created = AgentOptimiserRun.objects.exclude(id__in=before).first()
+    return answer, created
+
+
+def _analyses(*runs, again_during_the_first=False):
+    """Run each optimiser run's job in turn; with ``again_during_the_first``
+    the first run's job is delivered a second time while its analysis runs.
+    Returns how many analyses ran."""
+    from simulate.tasks.agent_optimiser_tasks import execute_optimiser_run
+
+    analysed = []
+
+    def _analysis(input_data):
+        analysed.append(True)
+        if again_during_the_first and len(analysed) == 1:
+            execute_optimiser_run(str(runs[0].id))
+        return {"agent_level": {}}
+
+    with (
+        patch("tfc.temporal.drop_in.decorator.close_old_connections"),
+        patch(
+            "simulate.tasks.eval_summary_tasks._get_cluster_dict_by_eval",
+            return_value=SUMMARY_MADE,
+        ),
+        patch(
+            "simulate.tasks.agent_optimiser_tasks.execute_simulation_analysis",
+            side_effect=_analysis,
+        ),
+    ):
+        for run in runs:
+            execute_optimiser_run(str(run.id))
+    return len(analysed)
+
+
+@pytest.mark.django_db
+def test_a_fix_my_agent_job_whose_hand_off_answered_503_pays_nothing(
+    auth_client, finished_run, finished_call, debuggable
+):
+    """The first press's hand-off answered with an error and its run was marked
+    failed, but the job was handed over all the same. The person presses
+    again. Only the second run is analysed."""
+    _, first = _press_fix_my_agent(auth_client, finished_run, lost_answer=True)
+    _, second = _press_fix_my_agent(auth_client, finished_run)
+
+    assert first.status == AgentOptimiserRun.OptimiserStatus.FAILED
+    assert _analyses(first, second) == 1
+    first.refresh_from_db()
+    second.refresh_from_db()
+    assert first.status == AgentOptimiserRun.OptimiserStatus.FAILED
+    assert second.status == AgentOptimiserRun.OptimiserStatus.COMPLETED
+
+
+@pytest.mark.django_db
+def test_a_fix_my_agent_job_given_up_on_pays_nothing_after_a_new_press(
+    auth_client, finished_run, finished_call, debuggable
+):
+    """The first run's job waited past the give-up, so the page read it as
+    lost and the person pressed again. Only the second run is analysed, and
+    the first is marked failed."""
+    first = _optimiser_run(finished_run, cluster_dict_by_eval=None)
+    AgentOptimiserRun.objects.filter(id=first.id).update(
+        created_at=timezone.now() - _OPTIMISER_RUN_GIVE_UP - timedelta(minutes=1)
+    )
+    answer, second = _press_fix_my_agent(auth_client, finished_run)
+
+    assert answer.status_code == status.HTTP_200_OK
+    assert _analyses(first, second) == 1
+    first.refresh_from_db()
+    assert first.status == AgentOptimiserRun.OptimiserStatus.FAILED
+
+
+@pytest.mark.django_db
+def test_a_fix_my_agent_job_that_would_end_past_the_give_up_starts_nothing(
+    finished_run, finished_call
+):
+    run = _optimiser_run(finished_run, cluster_dict_by_eval=None)
+    AgentOptimiserRun.objects.filter(id=run.id).update(
+        created_at=timezone.now() - _fix_my_agent_latest_start() - timedelta(seconds=1)
+    )
+
+    assert _analyses(run) == 0
+    run.refresh_from_db()
+    assert run.status == AgentOptimiserRun.OptimiserStatus.FAILED
+
+
+@pytest.mark.django_db
+def test_a_fix_my_agent_job_that_starts_just_in_time_analyses(
+    finished_run, finished_call
+):
+    run = _optimiser_run(finished_run, cluster_dict_by_eval=None)
+    AgentOptimiserRun.objects.filter(id=run.id).update(
+        created_at=timezone.now() - _fix_my_agent_latest_start() + timedelta(minutes=1)
+    )
+
+    assert _analyses(run) == 1
+    run.refresh_from_db()
+    assert run.status == AgentOptimiserRun.OptimiserStatus.COMPLETED
+
+
+@pytest.mark.django_db
+def test_a_fix_my_agent_job_handed_over_twice_pays_once(finished_run, finished_call):
+    """The same run's job arrives a second time while the first is analysing:
+    the second one starts nothing."""
+    run = _optimiser_run(finished_run, cluster_dict_by_eval=None)
+
+    assert _analyses(run, again_during_the_first=True) == 1
+    run.refresh_from_db()
+    assert run.status == AgentOptimiserRun.OptimiserStatus.COMPLETED
+
+
+# The Fix My Agent run's own starters, and the summary's model step, with the
+# only functions that may use them.
+FIX_MY_AGENT_STARTERS = {
+    "create_optimiser_run_for_test_execution": {
+        # Fix My Agent's refresh button.
+        (
+            "simulate/views/run_test.py",
+            "TestExecutionOptimiserAnalysisRefreshView.post",
+        ),
+    },
+    "dispatch_optimiser_run": {
+        (
+            "simulate/views/run_test.py",
+            "TestExecutionOptimiserAnalysisRefreshView.post",
+        ),
+    },
+    "execute_optimiser_run": {
+        ("simulate/utils/agent_optimiser.py", "dispatch_optimiser_run"),
+    },
+    "execute_simulation_analysis": {
+        ("simulate/tasks/agent_optimiser_tasks.py", "execute_optimiser_run"),
+    },
+    "_generate_cluster_dict_by_eval": {
+        ("simulate/utils/eval_explaination_summary.py", "_get_cluster_dict_by_eval"),
+    },
+}
+
+
+def test_only_a_persons_request_starts_fix_my_agent():
+    """A Fix My Agent run is created and handed over only by its refresh
+    button, its job only by that hand-over, and the analysis and the summary's
+    model step only inside their own jobs."""
+    found = _users_of(set(FIX_MY_AGENT_STARTERS))
+    for name, allowed in FIX_MY_AGENT_STARTERS.items():
+        assert found[name] == allowed, name
