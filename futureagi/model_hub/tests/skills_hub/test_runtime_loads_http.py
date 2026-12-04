@@ -202,6 +202,38 @@ def test_load_enrichment_and_project_scope(
     assert 0 < statements[0][2]["server_execution_cap_ms"] <= 3000
 
 
+def test_latest_load_ignores_denied_via(
+    user, organization, workspace, hub_skill, publish_skill, monkeypatch, settings
+):
+    publish_skill(hub_skill)
+    hub_skill.kind = "skill"
+    hub_skill.save(update_fields=["kind"])
+    project = Project.objects.create(
+        organization=organization,
+        workspace=workspace,
+        name="Visible",
+        trace_type="observe",
+        model_type="GenerativeLLM",
+    )
+    settings.SKILLS_LOAD_VIA_DENYLIST = {str(workspace.pk): ["host.claude-code"]}
+    statements = []
+
+    class Service:
+        def execute_ch_query(self, sql, params, **kwargs):
+            statements.append(sql)
+            return SimpleNamespace(row_count=0, data=[])
+
+    monkeypatch.setattr(runtime_loads, "V2AnalyticsQueryService", Service)
+    response = get(user, organization, workspace, hub_skill)
+    assert response.status_code == 200, response.data
+    assert response.data["result"]["load"] is None
+    sql = " ".join(statements[0].split())
+    assert (
+        f"AND NOT (toString(project_id) IN ('{project.pk}') "
+        "AND load_via IN ('host.claude-code'))"
+    ) in sql
+
+
 def test_project_limit_never_returns_a_partial_latest_load(
     user, organization, workspace, hub_skill, monkeypatch
 ):

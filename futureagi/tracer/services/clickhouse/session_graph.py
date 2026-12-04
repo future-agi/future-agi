@@ -144,7 +144,7 @@ def _has_only_positive_window_filters(filters: list[dict[str, Any]]) -> bool:
     """Return whether the session rollup can answer the whole filter shape."""
 
     return all(
-        (item.get("column_id") or item.get("columnId")) in {"created_at", "start_time"}
+        BaseQueryBuilder.is_datetime_filter(item)
         and not BaseQueryBuilder.is_datetime_complement_filter(item)
         for item in filters
     )

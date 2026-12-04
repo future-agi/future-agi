@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
+	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
 )
 
 // metricsContentType is the Prometheus text exposition format, version 0.0.4.
@@ -28,9 +29,10 @@ func writeMetric(w io.Writer, name, kind, help, value string) {
 	_, _ = io.WriteString(w, "# HELP "+name+" "+helpEscaper.Replace(help)+"\n# TYPE "+name+" "+kind+"\n"+name+" "+value+"\n")
 }
 
-// writeMetrics renders the admin /metrics body. usage is nil when usage events
-// are disabled: the enabled gauge is then 0 and no usage series is written.
-func writeMetrics(w io.Writer, usage usageReporter, start time.Time) {
+// writeMetrics renders the admin /metrics body. stats are the span writer's
+// counters, always written. usage is nil when usage events are disabled: the
+// enabled gauge is then 0 and no usage series is written.
+func writeMetrics(w io.Writer, stats chwriter.Stats, usage usageReporter, start time.Time) {
 	enabled := "0"
 	if usage != nil {
 		enabled = "1"
@@ -40,6 +42,27 @@ func writeMetrics(w io.Writer, usage usageReporter, start time.Time) {
 	writeMetric(w, "fi_collector_start_time_seconds", "gauge",
 		"Start time of the collector process since the Unix epoch, in seconds.",
 		strconv.FormatInt(start.Unix(), 10))
+	writeMetric(w, "fi_collector_writer_dead_letter_write_failures_total", "counter",
+		"Span dead-letter file writes that failed since the process started.",
+		strconv.FormatUint(stats.DeadLetterWriteFailures, 10))
+	writeMetric(w, "fi_collector_writer_rows_lost_total", "counter",
+		"Span rows neither confirmed inserted nor durably dead-lettered since the process started.",
+		strconv.FormatUint(stats.RowsLost, 10))
+	writeMetric(w, "fi_collector_writer_rows_accepted_total", "counter",
+		"Span rows acknowledged to clients and parked for the writer since the process started.",
+		strconv.FormatUint(stats.RowsAccepted, 10))
+	writeMetric(w, "fi_collector_writer_rows_inserted_total", "counter",
+		"Span rows whose insert ClickHouse answered with success since the process started.",
+		strconv.FormatUint(stats.RowsInserted, 10))
+	writeMetric(w, "fi_collector_writer_rows_dead_lettered_total", "counter",
+		"Span rows written to the dead-letter file since the process started.",
+		strconv.FormatUint(stats.RowsDeadLettered, 10))
+	writeMetric(w, "fi_collector_writer_curated_rows_dead_lettered_total", "counter",
+		"Curated rows written to the curated dead-letter file since the process started.",
+		strconv.FormatUint(stats.CuratedRowsDeadLettered, 10))
+	writeMetric(w, "fi_collector_writer_curated_rows_lost_total", "counter",
+		"Curated rows whose insert and dead-letter write both failed since the process started.",
+		strconv.FormatUint(stats.CuratedRowsLost, 10))
 	if usage == nil {
 		return
 	}
@@ -55,11 +78,16 @@ func writeMetrics(w io.Writer, usage usageReporter, start time.Time) {
 }
 
 // metricsHandler serves writeMetrics. It always answers 200: a scrape reports
-// the usage counters even while /healthz reports the writer unhealthy.
-func metricsHandler(usage usageReporter) http.HandlerFunc {
+// the writer and usage counters even while /healthz reports the writer
+// unhealthy. A nil writer reports its counters as 0.
+func metricsHandler(writer *chwriter.Writer, usage usageReporter) http.HandlerFunc {
 	return func(rw http.ResponseWriter, _ *http.Request) {
+		var stats chwriter.Stats
+		if writer != nil {
+			stats = writer.Snapshot()
+		}
 		var body bytes.Buffer
-		writeMetrics(&body, usage, processStart)
+		writeMetrics(&body, stats, usage, processStart)
 		rw.Header().Set("Content-Type", metricsContentType)
 		rw.WriteHeader(http.StatusOK)
 		_, _ = rw.Write(body.Bytes())

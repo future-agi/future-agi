@@ -167,6 +167,17 @@ class RegistryRetry(unittest.TestCase):
         for text in (e2e, profile):
             prefetch = text.split("      - name: Prefetch vendor images\n", 1)[1]
             self.assertIn("registry-retry.sh", prefetch.split("\n      - ", 1)[0])
+        # Every stack boot, in every job, comes after a retried pull in that job.
+        for text in (e2e, profile):
+            ups = [m.start() for m in re.finditer(r"^\s+(?:run: )?bin/e2e up\s*$", text, re.M)]
+            self.assertTrue(ups)
+            for at in ups:
+                job = max(m.start() for m in re.finditer(r"^  [A-Za-z0-9_-]+:\n", text[:at], re.M))
+                self.assertIn("registry-retry.sh", text[job:at], text[job:at][-300:])
+        self.assertEqual(
+            len(re.findall(r"^\s+(?:run: )?bin/e2e up\s*$", e2e, re.M)),
+            e2e.count("      - name: Prefetch vendor images\n"),
+        )
 
     def test_the_candidate_script_starts_after_the_ee_checkout(self):
         # The EE checkout writes a token that its own last step drops. A step

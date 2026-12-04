@@ -311,6 +311,27 @@ class TestStuckScans:
         assert scan.status == AgentScan.Status.FAILED
         assert scan.failure["code"] == SCAN_UNAVAILABLE
 
+    def test_the_last_attempt_keeps_the_reason_the_source_could_not_be_read(
+        self, scan, keep_connection
+    ):
+        limited = HostedHarnessError(
+            "github_rate_limited",
+            "GitHub's request limit is reached; try again in 1 minute",
+            status_code=429,
+            retryable=True,
+        )
+        with patch.object(agent_reading_sandbox, "scan_source", side_effect=limited):
+            with pytest.raises(HostedHarnessError):
+                run_scan(str(scan.id))
+
+        scan.refresh_from_db()
+        assert scan.status == AgentScan.Status.FAILED
+        assert scan.failure["code"] == "github_rate_limited"
+        assert scan.failure["message"] == (
+            "GitHub's request limit is reached; try again in 1 minute"
+        )
+        assert scan.failure["retryable"] is True
+
     def test_an_attempt_with_retries_left_leaves_the_scan_running(
         self, scan, keep_connection
     ):
