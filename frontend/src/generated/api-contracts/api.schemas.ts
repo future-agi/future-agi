@@ -54456,6 +54456,12 @@ export interface ProjectListMetadataApi {
   total_pages: number;
 }
 
+export interface LinkedAgentRefApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
 export interface ProjectListItemApi {
   id: string;
   /** @minLength 1 */
@@ -54477,6 +54483,7 @@ export interface ProjectListItemApi {
   /** @minimum 0 */
   issues: number;
   tags: string[];
+  linked_agent?: LinkedAgentRefApi;
 }
 
 export interface ProjectListResultApi {
@@ -54579,6 +54586,8 @@ export interface ProjectDetailResultApi {
   /** Any valid JSON value. */
   tags?: ProjectDetailResultApiTags;
   sampling_rate: number;
+  linked_agent?: LinkedAgentRefApi;
+  has_traces?: boolean;
 }
 
 export interface ProjectDetailResponseApi {
@@ -57342,7 +57351,19 @@ export interface UserAlertMonitorEntitlementResponseApi {
   upgrade_cta?: UserAlertMonitorEntitlementResponseApiUpgradeCta;
 }
 
+export type UserAlertMonitorBulkMuteRequestApiStatusItem =
+  (typeof UserAlertMonitorBulkMuteRequestApiStatusItem)[keyof typeof UserAlertMonitorBulkMuteRequestApiStatusItem];
+
+export const UserAlertMonitorBulkMuteRequestApiStatusItem = {
+  triggered: "triggered",
+  healthy: "healthy",
+} as const;
+
 export interface UserAlertMonitorBulkMuteRequestApi {
+  search_text?: string;
+  project_id?: string[];
+  status?: UserAlertMonitorBulkMuteRequestApiStatusItem[];
+  metric_type?: string[];
   ids?: string[];
   is_mute?: boolean;
   select_all?: boolean;
@@ -65321,6 +65342,10 @@ export type TracerProjectProjectSdkCode200 = {
   next?: string;
   previous?: string;
   results: ProjectApi[];
+};
+
+export type TracerProjectReadParams = {
+  include_has_traces?: boolean;
 };
 
 export type TracerSavedSqlQueryListParams = {

@@ -138258,6 +138258,12 @@ export const TracerProjectListProjectsResponse = zod.object({
           .number()
           .min(tracerProjectListProjectsResponseResultTableItemIssuesMin),
         tags: zod.array(zod.string().min(1)),
+        linked_agent: zod
+          .object({
+            id: zod.string().uuid(),
+            name: zod.string().min(1),
+          })
+          .optional(),
       }),
     ),
   }),
@@ -138455,6 +138461,14 @@ export const TracerProjectReadParams = zod.object({
   id: zod.string(),
 });
 
+export const tracerProjectReadQueryIncludeHasTracesDefault = false;
+
+export const TracerProjectReadQueryParams = zod.object({
+  include_has_traces: zod
+    .boolean()
+    .default(tracerProjectReadQueryIncludeHasTracesDefault),
+});
+
 export const tracerProjectReadResponseStatusDefault = true;
 export const tracerProjectReadResponseResultNameMax = 255;
 
@@ -138507,6 +138521,13 @@ export const TracerProjectReadResponse = zod.object({
       .optional()
       .describe("Any valid JSON value."),
     sampling_rate: zod.number(),
+    linked_agent: zod
+      .object({
+        id: zod.string().uuid(),
+        name: zod.string().min(1),
+      })
+      .optional(),
+    has_traces: zod.boolean().optional(),
   }),
 });
 
@@ -145633,12 +145654,25 @@ export const TracerUserAlertsCreateResponse = zod.object({
   result: zod.string().min(1),
 });
 
+export const tracerUserAlertsBulkMuteBodyProjectIdDefault = [];
+export const tracerUserAlertsBulkMuteBodyStatusDefault = [];
+export const tracerUserAlertsBulkMuteBodyMetricTypeDefault = [];
 export const tracerUserAlertsBulkMuteBodyIdsDefault = [];
 export const tracerUserAlertsBulkMuteBodyIsMuteDefault = true;
 export const tracerUserAlertsBulkMuteBodySelectAllDefault = false;
 export const tracerUserAlertsBulkMuteBodyExcludeIdsDefault = [];
 
 export const TracerUserAlertsBulkMuteBody = zod.object({
+  search_text: zod.string().optional(),
+  project_id: zod
+    .array(zod.string().uuid())
+    .default(tracerUserAlertsBulkMuteBodyProjectIdDefault),
+  status: zod
+    .array(zod.enum(["triggered", "healthy"]))
+    .default(tracerUserAlertsBulkMuteBodyStatusDefault),
+  metric_type: zod
+    .array(zod.string().min(1))
+    .default(tracerUserAlertsBulkMuteBodyMetricTypeDefault),
   ids: zod
     .array(zod.string().uuid())
     .default(tracerUserAlertsBulkMuteBodyIdsDefault),
