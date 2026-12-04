@@ -390,6 +390,7 @@ def test_unsupported_agent_types_return_skills_unsupported(
     )
     version = agent.create_version(
         description="Initial",
+        commit_message="Initial",
         status=AgentVersion.StatusChoices.ACTIVE,
         organization_id=organization.id,
         workspace=workspace,

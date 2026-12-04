@@ -1233,6 +1233,7 @@ def main():
     )
     hosted_version = hosted_agent.create_version(
         description="Hosted voice agent",
+        commit_message="Hosted voice agent",
         status=AgentVersion.StatusChoices.ACTIVE,
         organization_id=organization.id,
         workspace=workspace,
