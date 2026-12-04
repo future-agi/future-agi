@@ -1928,6 +1928,14 @@ export const endpoints = {
     detail: (id) => apiPath("/simulate/api/agent-fix-runs/{id}/", { id }),
     stop: (id) => apiPath("/simulate/api/agent-fix-runs/{id}/stop/", { id }),
     retry: (id) => apiPath("/simulate/api/agent-fix-runs/{id}/retry/", { id }),
+    notify: (id) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/notify/", { id }),
+    continueRun: (id) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/continue/", { id }),
+    recheck: (id) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/recheck/", { id }),
+    disposition: (id) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/disposition/", { id }),
     makeDefault: (id, candidateId) =>
       apiPath(
         "/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/make-default/",
@@ -1986,6 +1994,26 @@ export const endpoints = {
       apiPath("/simulate/v3/test-executions/{test_execution_id}/export/", {
         test_execution_id: id,
       }),
+    // Questions asked about a run's calls: list and launch, check, one ask,
+    // and stop.
+    asks: (id) =>
+      apiPath("/simulate/v3/test-executions/{test_execution_id}/asks/", {
+        test_execution_id: id,
+      }),
+    askCheck: (id) =>
+      apiPath("/simulate/v3/test-executions/{test_execution_id}/asks/check/", {
+        test_execution_id: id,
+      }),
+    askDetail: (id, askId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/",
+        { test_execution_id: id, ask_id: askId },
+      ),
+    askStop: (id, askId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/stop/",
+        { test_execution_id: id, ask_id: askId },
+      ),
   },
   optimizeSimulate: {
     createOptimization: apiPath("/simulate/api/agent-prompt-optimiser/"),
