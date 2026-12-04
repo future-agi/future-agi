@@ -166,22 +166,41 @@ const (
 	keyAltOutput
 )
 
+// The converter's content keys, split into the one copied verbatim to a column
+// of its own (hot) and the alternates.
+const (
+	scanHotInputKey  = "input.value"
+	scanHotOutputKey = "output.value"
+)
+
+var (
+	scanAltInputKeys  = [...]string{"span.input", "gen_ai.prompt", "gen_ai.input.messages"}
+	scanAltOutputKeys = [...]string{"span.output", "gen_ai.completion", "gen_ai.output.messages"}
+)
+
 // classifyKey mirrors the converter's inputContentKeys and outputContentKeys
 // (converter.go): the column takes the first non-empty of input.value,
 // span.input, gen_ai.prompt and gen_ai.input.messages, and of output.value,
 // span.output, gen_ai.completion and gen_ai.output.messages. The alternates
 // are bounded by the largest one (spanAccum.altInput, altOutput), since the
-// converter picks only one.
+// converter picks only one. A test holds the hot key plus the alternates equal
+// to clickhouse25exporter.InputContentKeys and OutputContentKeys.
 func classifyKey(k []byte) keyClass {
+	for _, alt := range scanAltInputKeys {
+		if string(k) == alt {
+			return keyAltInput
+		}
+	}
+	for _, alt := range scanAltOutputKeys {
+		if string(k) == alt {
+			return keyAltOutput
+		}
+	}
 	switch string(k) {
-	case "input.value":
+	case scanHotInputKey:
 		return keyHotInput
-	case "output.value":
+	case scanHotOutputKey:
 		return keyHotOutput
-	case "span.input", "gen_ai.prompt", "gen_ai.input.messages":
-		return keyAltInput
-	case "span.output", "gen_ai.completion", "gen_ai.output.messages":
-		return keyAltOutput
 	case "user.id", "user.id.type", "user.id.hash", "user.metadata", "session.id":
 		return keyCurated
 	case "metadata":

@@ -622,6 +622,37 @@ func TestClassifyKeyCoversConverterContentKeys(t *testing.T) {
 	}
 }
 
+// TestScanContentKeysMatchConverter holds the scan's content keys equal to the
+// keys the converter can write into the input and output columns, both ways:
+// a key added to the converter but not the scan would be written unbudgeted.
+func TestScanContentKeysMatchConverter(t *testing.T) {
+	for _, dir := range []struct {
+		name      string
+		scan      []string
+		converter []string
+	}{
+		{"input", append([]string{scanHotInputKey}, scanAltInputKeys[:]...), chexp.InputContentKeys()},
+		{"output", append([]string{scanHotOutputKey}, scanAltOutputKeys[:]...), chexp.OutputContentKeys()},
+	} {
+		scan := make(map[string]bool, len(dir.scan))
+		for _, k := range dir.scan {
+			scan[k] = true
+		}
+		converter := make(map[string]bool, len(dir.converter))
+		for _, k := range dir.converter {
+			converter[k] = true
+			if !scan[k] {
+				t.Errorf("%s: converter key %q is not budgeted by the scan", dir.name, k)
+			}
+		}
+		for _, k := range dir.scan {
+			if !converter[k] {
+				t.Errorf("%s: scan budgets %q, which the converter never writes", dir.name, k)
+			}
+		}
+	}
+}
+
 // TestRowJSONOverheadCoversAnEmptySpan pins rowFixedJSON: the JSON of a row
 // whose span sets nothing the scan measures.
 func TestRowJSONOverheadCoversAnEmptySpan(t *testing.T) {

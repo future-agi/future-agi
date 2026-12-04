@@ -1039,6 +1039,14 @@ var (
 	}
 )
 
+// InputContentKeys returns a copy of the keys whose value can be written to
+// the input column, so the request size scan can stay in step with them.
+func InputContentKeys() []string { return append([]string(nil), inputContentKeys...) }
+
+// OutputContentKeys returns a copy of the keys whose value can be written to
+// the output column, so the request size scan can stay in step with them.
+func OutputContentKeys() []string { return append([]string(nil), outputContentKeys...) }
+
 // contentValueWithSource returns the first non-empty value among keys along
 // with the winning key name and whether a non-string overflow object/slice was
 // JSON-encoded to produce it.
