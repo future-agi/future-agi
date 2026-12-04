@@ -36,11 +36,12 @@ from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.authentication import workspace_write_denied
 from accounts.models import User
 from accounts.models.organization import Organization
 from model_hub.serializers.prompt_requests import (
@@ -774,6 +775,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             elif base_qs.exists():
                 execution = base_qs.order_by("-is_default", "-created_at").first()
             else:
+                # Opening a versionless template creates its first draft, so
+                # only roles that may write to the workspace can do that.
+                draft_workspace = (
+                    getattr(request, "workspace", None) or instance.workspace
+                )
+                if not request.user.can_write_to_workspace(draft_workspace):
+                    raise workspace_write_denied(request)
                 dummy_data = {
                     "name": "",
                     "prompt_config": [
@@ -849,6 +857,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             response.data["error_message"] = error_message
             return response
 
+        except PermissionDenied:
+            raise
         except Exception as e:
             logger.exception(f"Error retrieving prompt template: {str(e)}")
             return self._gm.bad_request(f"Failed to retrieve template: {str(e)}")

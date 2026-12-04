@@ -216,6 +216,9 @@ class DjangoAPIExecutor:
             if (
                 method in {"GET", "HEAD", "OPTIONS"}
                 and not tool.annotations["readOnlyHint"]
+                # This view checks write access itself, only where it would
+                # create the first draft, so viewers can open saved templates.
+                and tool.name != "get_prompt_template"
                 and request.workspace
                 and not authentication._can_write_to_workspace(
                     context.user, request.workspace

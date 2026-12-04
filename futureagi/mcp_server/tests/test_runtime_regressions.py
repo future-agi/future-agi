@@ -372,7 +372,7 @@ def test_workbench_get_requires_write_access_before_creating_a_draft(user, works
         workspace=workspace,
     )
     with patch(
-        "mcp_server.api_executor.APIKeyAuthentication._can_write_to_workspace",
+        "accounts.models.user.User.can_write_to_workspace",
         return_value=False,
     ):
         with pytest.raises(APIExecutionError) as error:
@@ -383,6 +383,86 @@ def test_workbench_get_requires_write_access_before_creating_a_draft(user, works
             )
     assert error.value.status_code == 403
     assert not PromptVersion.objects.filter(original_template=template).exists()
+
+
+def _workspace_role_user(organization, name, level, role):
+    member, workspace, _, ws_membership = _org_member_with_own_workspace(
+        organization, name
+    )
+    ws_membership.level = level
+    ws_membership.role = role
+    ws_membership.save(update_fields=["level", "role"])
+    return member, workspace
+
+
+@pytest.mark.django_db
+def test_viewer_can_open_a_saved_prompt_template_without_a_new_version(user):
+    from model_hub.models.run_prompt import PromptVersion
+    from tfc.constants.levels import Level
+
+    viewer, workspace = _workspace_role_user(
+        user.organization, "tpl-viewer", Level.WORKSPACE_VIEWER, "Workspace Viewer"
+    )
+    template = PromptTemplate.objects.create(
+        name="Saved template",
+        organization=user.organization,
+        workspace=workspace,
+    )
+    PromptVersion.objects.create(
+        original_template=template,
+        template_version="v1",
+        prompt_config_snapshot={"messages": []},
+        is_draft=False,
+        is_default=True,
+    )
+
+    result = executor.execute_sync(
+        registry.get("get_prompt_template"),
+        {"id": str(template.id)},
+        MCPRequestContext(viewer, user.organization, workspace),
+    )
+
+    assert result["prompt_config"] == [{"messages": []}]
+    assert PromptVersion.objects.filter(original_template=template).count() == 1
+
+
+@pytest.mark.django_db
+def test_viewer_cannot_create_a_first_draft_but_member_can(user):
+    from model_hub.models.run_prompt import PromptVersion
+    from tfc.constants.levels import Level
+
+    viewer, workspace = _workspace_role_user(
+        user.organization, "tpl-viewer2", Level.WORKSPACE_VIEWER, "Workspace Viewer"
+    )
+    template = PromptTemplate.objects.create(
+        name="Versionless template",
+        organization=user.organization,
+        workspace=workspace,
+    )
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(
+            registry.get("get_prompt_template"),
+            {"id": str(template.id)},
+            MCPRequestContext(viewer, user.organization, workspace),
+        )
+    assert error.value.status_code == 403
+    assert not PromptVersion.objects.filter(original_template=template).exists()
+
+    member, member_workspace = _workspace_role_user(
+        user.organization, "tpl-member", Level.WORKSPACE_MEMBER, "Workspace Member"
+    )
+    member_template = PromptTemplate.objects.create(
+        name="Member template",
+        organization=user.organization,
+        workspace=member_workspace,
+    )
+    result = executor.execute_sync(
+        registry.get("get_prompt_template"),
+        {"id": str(member_template.id)},
+        MCPRequestContext(member, user.organization, member_workspace),
+    )
+    assert result["is_draft"] is True
+    assert PromptVersion.objects.filter(original_template=member_template).count() == 1
 
 
 @pytest.mark.django_db
