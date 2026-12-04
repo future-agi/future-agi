@@ -1084,6 +1084,125 @@ class TestNoEditLeavesRowUnchanged:
         assert "model" not in fresh_row.config
         assert differing_graded_fields(fresh_row, v1) == []
 
+    def test_resent_instructions_without_rule_prompt_adds_it_once_then_is_noop(
+        self, auth_client, organization, workspace, user
+    ):
+        original_config = {
+            "output": "Pass/Fail",
+            "template_format": "mustache",
+            "required_keys": ["response"],
+        }
+        template = EvalTemplate.no_workspace_objects.create(
+            name="missing-rule-prompt-eval",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config=dict(original_config),
+            eval_tags=["llm"],
+            criteria="Check {{response}}",
+            model="turing_large",
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(original_config),
+            criteria=template.criteria,
+            model=template.model,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        first = auth_client.put(
+            _update_url(template.id),
+            {"instructions": "Check {{response}}"},
+            format="json",
+        )
+        assert first.status_code == 200, first.data
+
+        fresh_after_first = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_after_first.config["rule_prompt"] == "Check {{response}}"
+        versions_after_first = _live_versions(template.id)
+        assert len(versions_after_first) == 2
+        v2 = versions_after_first[1]
+        assert versions_after_first[0].id == v1.id
+        assert v2.is_default is True
+        assert v2.config_snapshot["rule_prompt"] == "Check {{response}}"
+        assert differing_graded_fields(fresh_after_first, v2) == []
+
+        second = auth_client.put(
+            _update_url(template.id),
+            {"instructions": "Check {{response}}"},
+            format="json",
+        )
+        assert second.status_code == 200, second.data
+
+        fresh_after_second = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_after_second.config == fresh_after_first.config
+        assert [v.id for v in _live_versions(template.id)] == [v1.id, v2.id]
+
+    @pytest.mark.parametrize(
+        "case_name,initial_model,extra_config",
+        [
+            ("jev-model", "decision/openrouter/typesafe/jev-1.14", {}),
+            ("jev-mapping", "", {"jev_mapping": {"revision": "jev-map-v1"}}),
+        ],
+    )
+    def test_name_only_update_on_dirty_code_eval_repairs_row_and_saves_no_version(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        user,
+        case_name,
+        initial_model,
+        extra_config,
+    ):
+        initial_config = {
+            "eval_type_id": "CustomCodeEval",
+            "code": "def evaluate(x): return 1",
+            "output": "Pass/Fail",
+            **extra_config,
+        }
+        template = EvalTemplate.no_workspace_objects.create(
+            name=f"dirty-code-name-only-{case_name}",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            eval_type="code",
+            config=dict(initial_config),
+            eval_tags=["code"],
+            criteria="def evaluate(x): return 1",
+            model=initial_model,
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(initial_config),
+            criteria=template.criteria,
+            model=template.model,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        new_name = f"repaired-code-name-only-{case_name}"
+        response = auth_client.put(
+            _update_url(template.id),
+            {"name": new_name},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_row.name == new_name
+        assert fresh_row.model in (None, "")
+        assert "model" not in (fresh_row.config or {})
+        assert "jev_mapping" not in (fresh_row.config or {})
+        assert [v.id for v in _live_versions(template.id)] == [v1.id]
+
 
 class TestBlankInstructionsWithMessages:
     """Failing-first tests for blank instructions paired with prompt messages."""
@@ -1269,6 +1388,180 @@ class TestBlankInstructionsWithMessages:
         assert len(versions) == 2
         assert versions[1].is_default is True
         assert differing_graded_fields(fresh_row, versions[1]) == []
+
+    @pytest.mark.parametrize(
+        "eval_type_id",
+        ["CustomPromptEvaluator", "DeterministicEvaluator"],
+    )
+    def test_name_only_update_on_blank_stored_prompt_returns_200(
+        self, auth_client, organization, workspace, user, eval_type_id
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name=f"blank-stored-name-only-{eval_type_id.lower()}",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            eval_type="llm",
+            config={
+                "output": "Pass/Fail",
+                "eval_type_id": eval_type_id,
+                "rule_prompt": "",
+                "messages": [],
+            },
+            eval_tags=["llm"],
+            criteria="",
+            model="turing_large",
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(template.config),
+            criteria=template.criteria,
+            model=template.model,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        new_name = f"renamed-blank-stored-{eval_type_id.lower()}"
+        response = auth_client.put(
+            _update_url(template.id),
+            {"name": new_name},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_row.name == new_name
+        assert fresh_row.criteria == ""
+        assert fresh_row.config["rule_prompt"] == ""
+        assert fresh_row.config["messages"] == []
+        assert [v.id for v in _live_versions(template.id)] == [v1.id]
+
+    @pytest.mark.parametrize(
+        "case_name,instructions_value,is_draft",
+        [
+            ("empty-draft", "", True),
+            ("whitespace-non-draft", "   ", False),
+        ],
+    )
+    def test_update_deterministic_evaluator_rejects_blank_instructions_even_with_messages(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        user,
+        case_name,
+        instructions_value,
+        is_draft,
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name=f"det-blank-prompt-{case_name}",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            eval_type="llm",
+            config={
+                "output": "Pass/Fail",
+                "eval_type_id": "DeterministicEvaluator",
+                "rule_prompt": "Original {{response}}",
+                "messages": [],
+                "required_keys": ["response"],
+            },
+            eval_tags=["llm"],
+            criteria="Original {{response}}",
+            model="turing_large",
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(template.config),
+            criteria=template.criteria,
+            model=template.model,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        payload = {
+            "instructions": instructions_value,
+            "messages": [
+                {"role": "system", "content": ""},
+                {"role": "user", "content": "Grade {{answer}}"},
+            ],
+            "template_format": "mustache",
+        }
+        if is_draft:
+            payload["is_draft"] = True
+
+        response = auth_client.put(
+            _update_url(template.id),
+            payload,
+            format="json",
+        )
+        assert response.status_code == 400
+        assert (
+            "Evaluation criteria (rule_prompt) are required. Add grading instructions."
+            in str(response.data)
+        )
+
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_row.criteria == "Original {{response}}"
+        assert fresh_row.config["rule_prompt"] == "Original {{response}}"
+        assert [v.id for v in _live_versions(template.id)] == [v1.id]
+
+    def test_update_deterministic_evaluator_switching_to_llm_allows_blank_instructions_with_messages(
+        self, auth_client, organization, workspace, user
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name="det-switch-to-llm-blank",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            eval_type="llm",
+            config={
+                "output": "Pass/Fail",
+                "eval_type_id": "DeterministicEvaluator",
+                "rule_prompt": "Original {{response}}",
+                "messages": [],
+                "required_keys": ["response"],
+            },
+            eval_tags=["llm"],
+            criteria="Original {{response}}",
+            model="turing_large",
+            visible_ui=True,
+        )
+        EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(template.config),
+            criteria=template.criteria,
+            model=template.model,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        response = auth_client.put(
+            _update_url(template.id),
+            {
+                "eval_type": "llm",
+                "instructions": "",
+                "messages": [
+                    {"role": "system", "content": ""},
+                    {"role": "user", "content": "Grade {{answer}}"},
+                ],
+                "is_draft": True,
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_row.config["eval_type_id"] == "CustomPromptEvaluator"
+        assert fresh_row.config["required_keys"] == ["answer"]
 
 
 class TestSaveAlignsRow:
@@ -2113,7 +2406,7 @@ class TestUpdateSavesVersionPins:
             make_default=True,
         )
 
-        # Stored non-list is normalized to a list.
+        # Stored non-list is normalized to a list and saves a version immediately.
         resp1 = auth_client.put(
             _update_url(template.id),
             {"instructions": "Check {{alpha}}"},
@@ -2122,6 +2415,11 @@ class TestUpdateSavesVersionPins:
         assert resp1.status_code == 200, resp1.data
         fresh = EvalTemplate.all_objects.get(id=template.id)
         assert fresh.config["required_keys"] == ["alpha"]
+        versions_after_first = _live_versions(template.id)
+        assert len(versions_after_first) == 2
+        assert versions_after_first[1].is_default is True
+        assert versions_after_first[1].config_snapshot["required_keys"] == ["alpha"]
+        assert differing_graded_fields(fresh, versions_after_first[1]) == []
 
         # Adding a variable updates the set and saves a new version.
         resp2 = auth_client.put(
