@@ -204,6 +204,59 @@ describe("agent reading availability", () => {
     ).toBeDisabled();
   });
 
+  it("never mounts the catalog folder input while resuming an upload link", async () => {
+    const mountedInputs = [];
+    const collect = (records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node.nodeType !== Node.ELEMENT_NODE) continue;
+          if (node.matches?.('input[type="file"][webkitdirectory]')) {
+            mountedInputs.push(node);
+          }
+          for (const input of node.querySelectorAll?.(
+            'input[type="file"][webkitdirectory]',
+          ) || []) {
+            mountedInputs.push(input);
+          }
+        }
+      }
+    };
+    const observer = new MutationObserver(collect);
+    observer.observe(document.body, { childList: true, subtree: true });
+    try {
+      const drawer = render({ way: "upload" }, null);
+      collect(observer.takeRecords());
+      expect(mountedInputs).toHaveLength(0);
+      drawer.enableReading();
+      await screen.findByTestId("connect-upload-dropzone");
+      collect(observer.takeRecords());
+      expect(mountedInputs).toHaveLength(1);
+      expect(mountedInputs[0].isConnected).toBe(true);
+      drawer.unmount();
+      observer.takeRecords();
+      mountedInputs.length = 0;
+      const cached = render({ way: "upload" }, true);
+      await screen.findByTestId("connect-upload-dropzone");
+      collect(observer.takeRecords());
+      expect(mountedInputs).toHaveLength(1);
+      expect(mountedInputs[0].isConnected).toBe(true);
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Back to build environment" }),
+      );
+      await waitFor(() =>
+        expect(
+          screen
+            .getByTestId("connect-upload-folder")
+            .parentElement.querySelector('input[type="file"][webkitdirectory]'),
+        ).not.toBeNull(),
+      );
+      cached.unmount();
+    } finally {
+      observer.disconnect();
+    }
+  });
+
   it("opens the persisted connection sidebar inside the ready world", async () => {
     window.history.replaceState({}, "", "/");
     render({}, false);

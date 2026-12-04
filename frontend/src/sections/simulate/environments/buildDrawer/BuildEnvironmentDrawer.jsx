@@ -236,10 +236,32 @@ export default function BuildEnvironmentDrawer({
   };
   const closeAll = requestClose;
 
+  const resumeWorld = open && way ? worldWayOf(way) : null;
+  const resumeItem =
+    open && way
+      ? [SCRATCH_ITEM, ...CATALOG_ITEMS].find((it) => it.id === way)
+      : null;
+  // While resuming a deep link into a setup layer, keep the catalog drop zone
+  // disabled so it never briefly mounts a folder input that unmounts when the
+  // layer pushes.
+  const resumingSetup = Boolean(
+    open &&
+      resumeFrom === null &&
+      count === 0 &&
+      !agentWay &&
+      ((resumeWorld &&
+        worldsLoaded &&
+        worlds.some((w) => w.id === resumeWorld.worldId)) ||
+        (resumeItem &&
+          (resumeItem === SCRATCH_ITEM ||
+            availableItems.includes(resumeItem)))),
+  );
+
   const resumed = useRef(false);
   useEffect(() => {
     if (!open) {
       resumed.current = false;
+      setResumeFrom(null);
       return;
     }
     if (resumed.current) return;
@@ -251,7 +273,7 @@ export default function BuildEnvironmentDrawer({
       way && [SCRATCH_ITEM, ...CATALOG_ITEMS].find((it) => it.id === way);
     if (requiresReading(item) && availabilityPending && !picked) return;
     resumed.current = true;
-    setResumeFrom(way);
+    setResumeFrom(way ?? "");
     if (worldWay) {
       const world = worlds.find((w) => w.id === worldWay.worldId);
       if (world && !picked)
@@ -413,7 +435,7 @@ export default function BuildEnvironmentDrawer({
       <DrawerCatalog
         items={availableItems}
         availabilityNote={availabilityNote}
-        covered={!!top}
+        covered={!!top || resumingSetup}
         onPick={pick}
         onBrowseWorlds={() => setView("worlds")}
         resumeAgentId={
