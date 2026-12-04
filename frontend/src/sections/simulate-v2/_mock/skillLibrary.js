@@ -132,8 +132,12 @@ export const latestV = (skill) =>
   skill.versions[skill.versions.length - 1]?.v || 1;
 export const resolveRef = (skill, ref) =>
   typeof ref === "number" ? ref : skill.tags?.[ref] ?? latestV(skill);
+/* How an agent takes a library skill, in the Skills library's words: it
+   follows a label (production, staging) or is pinned to one version. */
 export const refLabel = (skill, ref) =>
-  typeof ref === "number" ? `v${ref}` : `${ref} (v${resolveRef(skill, ref)})`;
+  typeof ref === "number"
+    ? `Pinned · v${ref}`
+    : `Follows ${ref} · v${resolveRef(skill, ref)}`;
 
 /** Agents a library skill is attached to: [{ agentKey, ref }]. */
 export const usedByOf = (skillId, settings) =>
@@ -224,12 +228,38 @@ const refAt = (skill, ref, at) => {
   return before.length ? before[before.length - 1].v : resolveRef(skill, ref);
 };
 
+/*
+  The library skills one agent version had: attaching or detaching saves a
+  version that carries its list (`libraryAttachments`); a version without
+  one has its predecessor's. A roll back copies the target's list. Agents
+  saved before versions carried a list read the agent's list as it stood
+  when that version was made.
+*/
+export const attachmentsAt = (settings, agent, label) => {
+  const versions = agent?.versions || [];
+  const at = versions.findIndex((v) => v.label === label);
+  const upTo = at < 0 ? versions : versions.slice(0, at + 1);
+  const own = [...upTo].reverse().find((v) => v.libraryAttachments);
+  if (own) return own.libraryAttachments;
+  const made = at < 0 ? null : upTo[upTo.length - 1]?.createdAt;
+  return (attachmentsOf(settings)[agentKeyOf(agent)] || []).filter(
+    (a) => !a.at || !made || new Date(a.at) <= new Date(made),
+  );
+};
+
 export const runSkillsLineOf = (settings, agent, run = null) => {
   const startedAt = run?.startedAt || run?.finishedAt || null;
-  /* Only skills attached before the run started were loaded by it. */
-  const list = (attachmentsOf(settings)[agentKeyOf(agent)] || []).filter(
-    (a) => !a.at || !startedAt || new Date(a.at) <= new Date(startedAt),
-  );
+  const runVersion =
+    run?.agentVersion && (agent?.versions || []).length
+      ? run.agentVersion
+      : null;
+  /* The version the run tested decides its skills; without one, only skills
+     attached before the run started were loaded by it. */
+  const list = runVersion
+    ? attachmentsAt(settings, agent, runVersion)
+    : (attachmentsOf(settings)[agentKeyOf(agent)] || []).filter(
+        (a) => !a.at || !startedAt || new Date(a.at) <= new Date(startedAt),
+      );
   const library = libraryOf(settings);
   const named = list
     .map((a) => {
@@ -652,7 +682,6 @@ export const verdictOf = (t) => {
     return { word: "Tradeoff", tone: "warn", improved, regressed };
   if (regressed)
     return { word: "Regression", tone: "bad", improved, regressed };
-  if (improved)
-    return { word: "Epoch", tone: "good", improved, regressed };
+  if (improved) return { word: "Epoch", tone: "good", improved, regressed };
   return { word: "No change", tone: "neutral", improved, regressed };
 };

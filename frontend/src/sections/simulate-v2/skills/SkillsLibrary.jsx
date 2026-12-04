@@ -5,17 +5,21 @@ import { paths } from "src/routes/paths";
 import {
   Box,
   Button,
+  DialogContent,
+  DialogTitle,
   IconButton,
+  Menu,
+  MenuItem,
   Stack,
   Tab,
   Tabs,
   TextField,
-  Tooltip,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import PageHeader from "src/components/page-header";
 import { ConfirmDialog } from "src/components/custom-dialog";
+import ClosableDialog from "../components/ClosableDialog";
 import SideDrawer from "../components/SideDrawer";
 import { useConnectedAgents, useSimStore } from "../store";
 import { skillSetOf } from "../_mock/skills";
@@ -27,8 +31,8 @@ import {
   latestV,
   libraryOf,
   usedByOf,
-  verdictOf,
 } from "../_mock/skillLibrary";
+import { loadedLine, loadsOf, tagsOf } from "./skillMeta";
 
 const head = {
   typography: "s3",
@@ -49,15 +53,6 @@ const ago = (iso) => {
   const d = Math.round((Date.now() - new Date(iso)) / 864e5);
   return d < 1 ? "today" : d < 45 ? `${d}d ago` : `${Math.round(d / 30)}mo ago`;
 };
-const LOADED = { observed: "Observed", unknown: "Unknown" };
-const VERDICT_TONE = {
-  good: "success.main",
-  bad: "error.main",
-  warn: "warning.main",
-  neutral: "text.primary",
-};
-const LOADED_HINT =
-  "Loaded: Observed means the test run's trace shows the agent reading the skill. Unknown means nothing in the run says either way.";
 const tableBox = {
   border: "1px solid",
   borderColor: "divider",
@@ -75,6 +70,8 @@ const TAB_SX = {
   color: "text.secondary",
   "&.Mui-selected": { color: "text.primary" },
 };
+const TABS = ["skills", "contexts", "reviews"];
+const LABELS = ["production", "staging"];
 const descriptionOf = (skill) => {
   const v = skill.versions?.[skill.versions.length - 1];
   const text = v?.files?.[0]?.text || "";
@@ -85,11 +82,73 @@ const whereOf = (c) =>
     ? `In the agent's repo${c.agentVersion ? ` · with agent ${c.agentVersion}` : ""} · read-only here`
     : `In the library · v${c.v} · tagged ${c.tag}`;
 
+/* A small outlined badge, like the label chips on a skill's page. */
+function Badge({ children, tone = "neutral" }) {
+  return (
+    <Box
+      component="span"
+      sx={{
+        ...mono,
+        typography: "s3",
+        px: 0.75,
+        py: 0.125,
+        borderRadius: "4px",
+        border: "1px solid",
+        borderColor: tone === "primary" ? "primary.main" : "divider",
+        color: tone === "primary" ? "primary.main" : "text.secondary",
+        whiteSpace: "nowrap",
+      }}
+    >
+      {children}
+    </Box>
+  );
+}
+Badge.propTypes = { children: PropTypes.node, tone: PropTypes.string };
+
+function RowMenu({ onOpen, onTest, onAgents }) {
+  const [anchor, setAnchor] = useState(null);
+  const pick = (fn) => () => {
+    setAnchor(null);
+    fn();
+  };
+  return (
+    <>
+      <IconButton
+        size="small"
+        aria-label="Skill actions"
+        onClick={(e) => {
+          e.stopPropagation();
+          setAnchor(e.currentTarget);
+        }}
+      >
+        <Iconify icon="solar:menu-dots-bold" width={16} />
+      </IconButton>
+      <Menu
+        anchorEl={anchor}
+        open={!!anchor}
+        onClose={() => setAnchor(null)}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <MenuItem onClick={pick(onOpen)}>Open</MenuItem>
+        <MenuItem onClick={pick(onTest)}>Test</MenuItem>
+        <MenuItem onClick={pick(onAgents)}>Agents</MenuItem>
+      </Menu>
+    </>
+  );
+}
+RowMenu.propTypes = {
+  onOpen: PropTypes.func,
+  onTest: PropTypes.func,
+  onAgents: PropTypes.func,
+};
+
 /**
  * Build → Skills (clarified plan, skills.md): reusable skills in one
  * versioned place. Create or import one, test a version against an agent's
- * environment (did it load: Observed or Unknown), promote a version to
- * production — with a reason when it's untested — and attach it to agents.
+ * environment (did it load: Observed or Unknown), move a label to it — with
+ * a reason when it's untested — and attach it to agents.
+ * Prototype additions beside the base library: the "Used by" column (agents
+ * a skill is attached to) and skills found in agents' code, ready to import.
  */
 export default function SkillsLibrary() {
   const { state, dispatch } = useSimStore();
@@ -97,18 +156,24 @@ export default function SkillsLibrary() {
   const settings = state.workspaceSettings;
   const library = useMemo(() => libraryOf(settings), [settings]);
   const navigate = useNavigate();
-  /* A skill opens on its own page (files, versions, tests, results). */
-  const setOpenId = (id) => navigate(paths.dashboard.simulate.skill(id));
+  /* A skill opens on its own page (files, tests, versions, agents). */
+  const setOpenId = (id, tab) =>
+    navigate(
+      `${paths.dashboard.simulate.skill(id)}${tab ? `?tab=${tab}` : ""}`,
+    );
   const [openContext, setOpenContext] = useState(null);
   const [creating, setCreating] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [query, setQuery] = useState("");
+  const [tag, setTag] = useState("");
+  const [label, setLabel] = useState("");
   /* The tab lives in the URL so Back from an agent returns to it. */
   const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") === "contexts" ? "contexts" : "skills";
+  const tab = TABS.includes(params.get("tab")) ? params.get("tab") : "skills";
   const setTab = (v) => {
     const next = new URLSearchParams(params);
-    if (v === "contexts") next.set("tab", "contexts");
-    else next.delete("tab");
+    if (v === "skills") next.delete("tab");
+    else next.set("tab", v);
     setParams(next, { replace: true });
     setQuery("");
   };
@@ -117,11 +182,15 @@ export default function SkillsLibrary() {
       if (key === "skill") return;
       dispatch({ type: "setWorkspaceSetting", key, value });
     });
-  const nameOf = (key) => agents.find((a) => a.key === key)?.name || "An agent";
   const q = query.trim().toLowerCase();
-  const shown = library.filter((s) =>
-    `${s.name} ${s.description} ${s.owner}`.toLowerCase().includes(q),
-  );
+  const allTags = [...new Set(library.flatMap((s) => tagsOf(s)))].sort();
+  const filtering = !!(q || tag || label);
+  const shown = library
+    .filter((s) =>
+      `${s.name} ${s.description} ${s.owner}`.toLowerCase().includes(q),
+    )
+    .filter((s) => !tag || tagsOf(s).includes(tag))
+    .filter((s) => !label || s.tags?.[label] != null);
   /* skills.md: an agent context is an agent's always-on instructions
      (AGENTS.md or similar) and the skills it links. */
   const contexts = useMemo(
@@ -148,18 +217,19 @@ export default function SkillsLibrary() {
     });
     return byName;
   }, [agents, settings]);
-  const found = Object.values(inCode)
-    .filter((r) => !library.some((s) => s.name === r.skill.id))
-    .filter((r) => r.skill.id.toLowerCase().includes(q));
+  const foundAll = Object.values(inCode).filter(
+    (r) => !library.some((s) => s.name === r.skill.id),
+  );
+  const found =
+    tag || label
+      ? []
+      : foundAll.filter((r) => r.skill.id.toLowerCase().includes(q));
   const importSkill = (row) => {
     const out = addFromRepo(settings, row.skill, row.agents[0].name);
     save(out);
+    setImporting(false);
     setOpenId(out.skill.id);
   };
-  const skillCount =
-    library.length +
-    Object.keys(inCode).filter((n) => !library.some((s) => s.name === n))
-      .length;
 
   return (
     <Box
@@ -174,20 +244,27 @@ export default function SkillsLibrary() {
         <PageHeader
           sx={{ mb: 1 }}
           title="Skills"
-          description="Reusable skills and each agent's always-on instructions, versioned in one place. Test a version on your agents, then promote it."
+          description="Versioned instructions and files your agents load on demand."
           actions={
             tab === "skills" && (
-              <Button
-                size="small"
-                variant="contained"
-                color="primary"
-                startIcon={
-                  <Iconify icon="solar:add-circle-linear" width={16} />
-                }
-                onClick={() => setCreating(true)}
-              >
-                New skill
-              </Button>
+              <Stack direction="row" spacing={1}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => setImporting(true)}
+                  sx={{ color: "text.primary", borderColor: "divider" }}
+                >
+                  Import
+                </Button>
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="primary"
+                  onClick={() => setCreating(true)}
+                >
+                  New skill
+                </Button>
+              </Stack>
             )
           }
         />
@@ -205,18 +282,14 @@ export default function SkillsLibrary() {
           value={tab}
           onChange={(_, v) => setTab(v)}
         >
-          <Tab
-            value="skills"
-            disableRipple
-            label={<TabLabel text="Skills" count={skillCount} />}
-            sx={TAB_SX}
-          />
+          <Tab value="skills" disableRipple label="Skills" sx={TAB_SX} />
           <Tab
             value="contexts"
             disableRipple
-            label={<TabLabel text="Agent contexts" count={contexts.length} />}
+            label="Agent contexts"
             sx={TAB_SX}
           />
+          <Tab value="reviews" disableRipple label="Reviews" sx={TAB_SX} />
         </Tabs>
       </Box>
 
@@ -231,20 +304,56 @@ export default function SkillsLibrary() {
           gap: 1.5,
         }}
       >
-        <Stack direction="row" alignItems="center" spacing={1.5}>
-          <TextField
-            size="small"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={tab === "skills" ? "Search skills" : "Search agents"}
-            sx={{ width: 300 }}
-          />
-          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-            {tab === "skills"
-              ? "A skill is a SKILL.md any agent can attach, at a version or a tag."
-              : "An agent's own instructions file and the skills it links. Change it where it lives."}
-          </Typography>
-        </Stack>
+        {tab !== "reviews" && (
+          <Stack direction="row" alignItems="center" spacing={1.5}>
+            <TextField
+              size="small"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={tab === "skills" ? "Search skills" : "Search agents"}
+              inputProps={{
+                "aria-label": tab === "skills" ? "Search skills" : "Search",
+              }}
+              sx={{ width: 280 }}
+            />
+            {tab === "skills" && (
+              <>
+                <TextField
+                  select
+                  size="small"
+                  value={tag}
+                  onChange={(e) => setTag(e.target.value)}
+                  SelectProps={{ displayEmpty: true }}
+                  inputProps={{ "aria-label": "Tag" }}
+                  sx={{ width: 160 }}
+                >
+                  <MenuItem value="">Any tag</MenuItem>
+                  {allTags.map((t) => (
+                    <MenuItem key={t} value={t}>
+                      {t}
+                    </MenuItem>
+                  ))}
+                </TextField>
+                <TextField
+                  select
+                  size="small"
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                  SelectProps={{ displayEmpty: true }}
+                  inputProps={{ "aria-label": "Label" }}
+                  sx={{ width: 160 }}
+                >
+                  <MenuItem value="">All labels</MenuItem>
+                  {LABELS.map((t) => (
+                    <MenuItem key={t} value={t}>
+                      {t}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </>
+            )}
+          </Stack>
+        )}
 
         {tab === "skills" && (
           <Box sx={tableBox}>
@@ -255,21 +364,17 @@ export default function SkillsLibrary() {
               <Box component="thead">
                 <Box component="tr">
                   {[
-                    "Skill",
-                    "Latest",
+                    "Name",
                     "Production",
-                    "Last test",
+                    "Latest",
+                    "Tags",
                     "Used by",
+                    "Loaded (7 days)",
                     "Updated",
+                    "",
                   ].map((h) => (
-                    <Box component="th" key={h} sx={head}>
-                      {h === "Last test" ? (
-                        <Tooltip arrow title={LOADED_HINT}>
-                          <span>{h}</span>
-                        </Tooltip>
-                      ) : (
-                        h
-                      )}
+                    <Box component="th" key={h || "menu"} sx={head}>
+                      {h}
                     </Box>
                   ))}
                 </Box>
@@ -277,9 +382,10 @@ export default function SkillsLibrary() {
               <Box component="tbody">
                 {shown.map((s) => {
                   const v = latestV(s);
-                  const test = s.tests?.[v];
                   const used = usedByOf(s.id, settings);
                   const codeCopies = inCode[s.name]?.agents.length || 0;
+                  const loaded = loadedLine(loadsOf(s, settings, agents));
+                  const last = s.versions[s.versions.length - 1];
                   return (
                     <Box
                       component="tr"
@@ -287,10 +393,15 @@ export default function SkillsLibrary() {
                       onClick={() => setOpenId(s.id)}
                       sx={rowSx}
                     >
-                      <Box component="td" sx={{ ...cell, maxWidth: 420 }}>
-                        <Typography sx={{ typography: "s2", fontWeight: 500 }}>
-                          {s.name}
-                        </Typography>
+                      <Box component="td" sx={{ ...cell, maxWidth: 380 }}>
+                        <Stack direction="row" spacing={1} alignItems="center">
+                          <Typography
+                            sx={{ typography: "s2", fontWeight: 500 }}
+                          >
+                            {s.name}
+                          </Typography>
+                          {s.hasDraft && <Badge>Draft</Badge>}
+                        </Stack>
                         <Typography
                           noWrap
                           sx={{ typography: "s3", color: "text.secondary" }}
@@ -298,46 +409,21 @@ export default function SkillsLibrary() {
                           {s.description}
                         </Typography>
                       </Box>
+                      <Box component="td" sx={cell}>
+                        {s.tags?.production != null ? (
+                          <Badge tone="primary">{`v${s.tags.production}`}</Badge>
+                        ) : (
+                          <Box component="span" sx={{ color: "text.tertiary" }}>
+                            Not in production
+                          </Box>
+                        )}
+                      </Box>
                       <Box component="td" sx={cell}>{`v${v}`}</Box>
                       <Box
                         component="td"
-                        sx={{
-                          ...cell,
-                          color: s.tags?.production
-                            ? "text.primary"
-                            : "text.tertiary",
-                        }}
+                        sx={{ ...cell, color: "text.secondary" }}
                       >
-                        {s.tags?.production
-                          ? `v${s.tags.production}`
-                          : "None yet"}
-                      </Box>
-                      <Box
-                        component="td"
-                        sx={{
-                          ...cell,
-                          color: test ? "text.primary" : "text.tertiary",
-                        }}
-                      >
-                        {test ? (
-                          <>
-                            {`v${v} · `}
-                            <Box
-                              component="span"
-                              sx={{ color: VERDICT_TONE[verdictOf(test).tone] }}
-                            >
-                              {verdictOf(test).word}
-                            </Box>
-                            <Box
-                              component="span"
-                              sx={{ color: "text.tertiary" }}
-                            >
-                              {` · ${LOADED[test.loaded]}`}
-                            </Box>
-                          </>
-                        ) : (
-                          `v${v} not tested`
-                        )}
+                        {tagsOf(s).join(", ") || "—"}
                       </Box>
                       <Box component="td" sx={cell}>
                         <Typography
@@ -362,16 +448,39 @@ export default function SkillsLibrary() {
                       </Box>
                       <Box
                         component="td"
-                        sx={{ ...cell, color: "text.secondary" }}
+                        sx={{
+                          ...cell,
+                          fontVariantNumeric: "tabular-nums",
+                          color: loaded.muted
+                            ? "text.tertiary"
+                            : "text.primary",
+                        }}
                       >
-                        {ago(s.versions[s.versions.length - 1].at)}
+                        {loaded.text}
+                      </Box>
+                      <Box component="td" sx={cell}>
+                        <Typography sx={{ typography: "s3" }}>
+                          {ago(last.at)}
+                        </Typography>
+                        <Typography
+                          sx={{ typography: "s3", color: "text.secondary" }}
+                        >
+                          {last.by}
+                        </Typography>
+                      </Box>
+                      <Box component="td" sx={{ ...cell, width: 48 }}>
+                        <RowMenu
+                          onOpen={() => setOpenId(s.id)}
+                          onTest={() => setOpenId(s.id, "tests")}
+                          onAgents={() => setOpenId(s.id, "agents")}
+                        />
                       </Box>
                     </Box>
                   );
                 })}
                 {found.map((r) => (
                   <Box component="tr" key={`code-${r.skill.id}`}>
-                    <Box component="td" sx={{ ...cell, maxWidth: 420 }}>
+                    <Box component="td" sx={{ ...cell, maxWidth: 380 }}>
                       <Typography sx={{ typography: "s2", fontWeight: 500 }}>
                         {r.skill.id}
                       </Typography>
@@ -387,8 +496,7 @@ export default function SkillsLibrary() {
                       colSpan={3}
                       sx={{ ...cell, color: "text.tertiary" }}
                     >
-                      Found in code · import it to version, test and promote it
-                      here
+                      Found in code · import it to version and test it here
                     </Box>
                     <Box
                       component="td"
@@ -396,7 +504,11 @@ export default function SkillsLibrary() {
                     >
                       {`In ${r.agents.length} agent${r.agents.length === 1 ? "'s" : "s'"} code`}
                     </Box>
-                    <Box component="td" sx={cell}>
+                    <Box
+                      component="td"
+                      colSpan={3}
+                      sx={{ ...cell, textAlign: "right" }}
+                    >
                       <Button
                         size="small"
                         variant="outlined"
@@ -412,10 +524,12 @@ export default function SkillsLibrary() {
                   <Box component="tr">
                     <Box
                       component="td"
-                      colSpan={6}
+                      colSpan={8}
                       sx={{ ...cell, color: "text.tertiary" }}
                     >
-                      No skills match.
+                      {filtering
+                        ? "No skills match these filters."
+                        : "Give your agents a shared library. Create a skill or import one."}
                     </Box>
                   </Box>
                 )}
@@ -502,6 +616,37 @@ export default function SkillsLibrary() {
             </Box>
           </Box>
         )}
+
+        {tab === "reviews" && (
+          <Box sx={tableBox}>
+            <Box
+              component="table"
+              sx={{ width: 1, borderCollapse: "collapse" }}
+            >
+              <Box component="thead">
+                <Box component="tr">
+                  {["Release request", "Status", "Updated"].map((h) => (
+                    <Box component="th" key={h} sx={head}>
+                      {h}
+                    </Box>
+                  ))}
+                </Box>
+              </Box>
+              <Box component="tbody">
+                {/* Nothing is waiting for review in the prototype's workspace. */}
+                <Box component="tr">
+                  <Box
+                    component="td"
+                    colSpan={3}
+                    sx={{ ...cell, color: "text.tertiary" }}
+                  >
+                    No release requests assigned to you.
+                  </Box>
+                </Box>
+              </Box>
+            </Box>
+          </Box>
+        )}
       </Box>
 
       <SideDrawer
@@ -519,6 +664,19 @@ export default function SkillsLibrary() {
         )}
       </SideDrawer>
 
+      {importing && (
+        <ImportDialog
+          found={foundAll}
+          onClose={() => setImporting(false)}
+          onImportFound={importSkill}
+          onUpload={(fields) => {
+            const out = createSkill(settings, fields);
+            save(out);
+            setImporting(false);
+            setOpenId(out.skill.id);
+          }}
+        />
+      )}
       {creating && (
         <CreateSkillDialog
           onClose={() => setCreating(false)}
@@ -534,20 +692,111 @@ export default function SkillsLibrary() {
   );
 }
 
-function TabLabel({ text, count }) {
+/* Import: skills found in agents' code, or a SKILL.md from disk. */
+function ImportDialog({ found, onClose, onImportFound, onUpload }) {
   return (
-    <Stack direction="row" alignItems="center" spacing={0.75} component="span">
-      <span>{text}</span>
-      <Box
-        component="span"
-        sx={{ typography: "s2", fontVariantNumeric: "tabular-nums" }}
-      >
-        {count}
-      </Box>
-    </Stack>
+    <ClosableDialog
+      open
+      onClose={onClose}
+      PaperProps={{ sx: { maxWidth: 520, width: "100%" } }}
+    >
+      <DialogTitle sx={{ typography: "m2" }}>Import skills</DialogTitle>
+      <DialogContent>
+        <Stack spacing={1.5}>
+          <Typography sx={{ typography: "s2", fontWeight: 600 }}>
+            Found in your agents&apos; code
+          </Typography>
+          {found.length ? (
+            <Box sx={tableBox}>
+              <Box
+                component="table"
+                sx={{ width: 1, borderCollapse: "collapse" }}
+              >
+                <Box component="tbody">
+                  {found.map((r, i) => (
+                    <Box component="tr" key={r.skill.id}>
+                      <Box
+                        component="td"
+                        sx={{ ...cell, ...(i === 0 && { borderTop: 0 }) }}
+                      >
+                        {r.skill.id}
+                        <Typography
+                          sx={{ typography: "s3", color: "text.tertiary" }}
+                        >
+                          {`In ${r.agents.map((a) => a.name).join(", ")}`}
+                        </Typography>
+                      </Box>
+                      <Box
+                        component="td"
+                        sx={{
+                          ...cell,
+                          ...(i === 0 && { borderTop: 0 }),
+                          textAlign: "right",
+                        }}
+                      >
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          onClick={() => onImportFound(r)}
+                          sx={{ color: "text.primary", borderColor: "divider" }}
+                        >
+                          Import
+                        </Button>
+                      </Box>
+                    </Box>
+                  ))}
+                </Box>
+              </Box>
+            </Box>
+          ) : (
+            <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
+              No skills found in connected agents&apos; code.
+            </Typography>
+          )}
+          <Typography sx={{ typography: "s2", fontWeight: 600 }}>
+            From a file
+          </Typography>
+          <Box>
+            <Button
+              size="small"
+              variant="outlined"
+              component="label"
+              sx={{ color: "text.primary", borderColor: "divider" }}
+            >
+              Upload SKILL.md
+              <input
+                hidden
+                type="file"
+                accept=".md,text/markdown,text/plain"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!f) return;
+                  f.text().then((text) => {
+                    const m = (k) =>
+                      (new RegExp(`^${k}:\\s*(.*)$`, "m").exec(text) ||
+                        [])[1] || "";
+                    onUpload({
+                      name: m("name") || f.name.replace(/\.md$/i, ""),
+                      description: m("description"),
+                      text,
+                    });
+                  });
+                }}
+              />
+            </Button>
+          </Box>
+        </Stack>
+      </DialogContent>
+    </ClosableDialog>
   );
 }
-TabLabel.propTypes = { text: PropTypes.string, count: PropTypes.number };
+ImportDialog.propTypes = {
+  found: PropTypes.array.isRequired,
+  onClose: PropTypes.func.isRequired,
+  onImportFound: PropTypes.func.isRequired,
+  onUpload: PropTypes.func.isRequired,
+};
 
 /* One agent's context: its instructions file, where it lives and the skills
    it links. Opens in place; leaving for the agent is a button, not a row click. */

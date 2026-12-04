@@ -28,6 +28,7 @@ import { improvementPath } from "./improvementNav";
 import { versionNameOf } from "../_mock/codeRefs";
 import { needsRecheck } from "./behindProduction";
 import { epochSpendOf } from "./improvementRunsData";
+import { heldCountOf, MIN_HELD_VERIFIED } from "./epochCandidates";
 
 /**
  * "agent v3 × env v7" for an improvement — the agent version it improved and
@@ -73,14 +74,16 @@ const SHIPPED_STATUS = {
 /*
   The word for each way an epoch can end early — the same on the Epochs
   list, the page's status and its ending. One that stopped on our side
-  reads "Stopped", never a red "Failed": the agent didn't fail anything (C11).
+  reads as the plan's "Infrastructure/grading error", never a red "Failed":
+  the agent didn't fail anything (C11). The rest use the plan's outcome
+  names (improve.md §5): No improvement, Inconclusive, Stopped.
 */
 export const ENDING_WORD = {
-  failed: "Stopped",
+  failed: "Infrastructure/grading error",
   stopped: "Stopped",
-  "no-fix": "No safe change",
-  "not-reproduced": "Not reproduced",
-  "too-few": "Too few failing",
+  "no-fix": "No improvement",
+  "not-reproduced": "Inconclusive",
+  "too-few": "Inconclusive",
   nothing: "Nothing to improve",
   "over-budget": "Over budget",
 };
@@ -205,6 +208,27 @@ export const heldShortOf = (outcome) => {
       ? `Fixed ${h.fixed} of ${h.failingBefore} held back`
       : "Held back already passing",
     broke: h.broke,
+  };
+};
+
+/*
+  A shipped epoch's status says where it went, so its Result says how well
+  it was proven when that fell short of Verified (plan IM-2: Limited
+  validation is never shown as Verified).
+*/
+const withProofNote = (held, outcome, lifecycle, result) => {
+  /* Older epochs carry no proof label: fewer than 4 held back is Limited validation. */
+  const label =
+    outcome?.strength?.label ||
+    (result && !result.split?.thin && heldCountOf(result) < MIN_HELD_VERIFIED
+      ? "Limited validation"
+      : null);
+  if (!held || !lifecycle || !label || label === "Verified candidate")
+    return held;
+  /* Keeps "broke N" after it: the proof word joins what it fixed. */
+  return {
+    ...held,
+    text: `${held.text.replace(/ held back$/, "")} · ${label}`,
   };
 };
 
@@ -360,7 +384,12 @@ const improvementRowsRaw = ({
               }
             : running
               ? null
-              : heldShortOf(outcome),
+              : withProofNote(
+                  heldShortOf(outcome),
+                  outcome,
+                  lifecycle || behindNow,
+                  r,
+                ),
           /* Who wrote the change — a coding agent's improvement says so. */
           improver: coder?.improver || null,
           output: lifecycle,

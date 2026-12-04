@@ -19,6 +19,7 @@ import SettingsSection from "./SettingsSection";
 import { foundValuesOf } from "./foundFacts";
 import { definitionOf } from "../_mock/agentRegistry";
 import { codeRefOf, isGitAgent } from "../_mock/codeRefs";
+import { withStagedFailures } from "../_mock/connectionFailures";
 import TestedVersionsMatrix from "../compat/TestedVersionsMatrix";
 import {
   checkSavedPatch,
@@ -219,7 +220,11 @@ export default function ConnectionCheckSection({ agent, onSaveValues }) {
       setTimeout(
         () => {
           const out = {
-            ...runConnectionCheck(agent, spec, found.tools),
+            ...withStagedFailures(
+              runConnectionCheck(agent, spec, found.tools),
+              agent,
+              found.tools,
+            ),
             ...(headRef && { commit: headRef.sha, branch: headRef.branch }),
           };
           setTesting(-1);
@@ -267,6 +272,14 @@ export default function ConnectionCheckSection({ agent, onSaveValues }) {
       );
     }
     if (REPAIR_FIELD[r.repair.id]) return edit(REPAIR_FIELD[r.repair.id]);
+    /* Missing tool events: the tracing project below is where it's fixed. */
+    if (r.repair.id === "tracing") {
+      const heading = [...document.querySelectorAll("h6, p, span")].find(
+        (e) => e.textContent.trim() === "Tracing project",
+      );
+      heading?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return undefined;
+    }
     /* The URL is in the agent's own code (Karthik's review #17): the fix is
        a new agent version, same as the run plan says — not a setting here. */
     if (r.repair.id === "tools") {

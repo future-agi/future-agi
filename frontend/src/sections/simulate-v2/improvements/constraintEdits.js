@@ -2,11 +2,12 @@
   An epoch's own constraints: the agent's (Agents → Constraints), with what
   this one epoch may spend set inline (its budget and time, the skill it
   focuses on). A spend past the agent's limit applies to this epoch only
-  unless the person saves it to the agent too. What it may change is never
-  set per epoch — only on the agent.
+  unless the person saves it to the agent too. What it may change is set on
+  the agent; one epoch can only narrow it (plan improve.md: "Narrow them if
+  needed"), never widen it.
 */
 import { BUDGETS } from "../_mock/improvementStart";
-import { areaStatesOf, configAreasFor } from "../agents/configAreas";
+import { areaPatch, areaStatesOf, configAreasFor } from "../agents/configAreas";
 import { surfaceAvailability } from "../agents/agentLimits";
 
 export const BUDGET_STEPS = BUDGETS;
@@ -110,3 +111,34 @@ export const stepsWith = (steps, ...values) =>
   [...new Set([...steps, ...values.filter((v) => v != null)])].sort(
     (a, b) => a - b,
   );
+
+/*
+  The areas one epoch may switch off for itself: what the agent's rules have
+  on, Code last. [{ id, label }]
+*/
+export const narrowableOf = (limits, agent = null) => {
+  const can = agent ? surfaceAvailability(agent) : {};
+  const states = areaStatesOf(limits, can);
+  const areas = configAreasFor(agent)
+    .filter((a) => states[a.id])
+    .map((a) => ({ id: a.id, label: a.label }));
+  const code =
+    (limits?.allowed || []).includes("code") && (!agent || can.code?.ok);
+  return code ? [...areas, { id: "code", label: "Code" }] : areas;
+};
+
+/*
+  The agent's limits with `off` (area ids, or "code") switched off for one
+  epoch. Only ever removes: an id the agent has off stays off.
+*/
+export const narrowedLimits = (limits, off = [], agent = null) => {
+  if (!off?.length) return limits;
+  const can = agent ? surfaceAvailability(agent) : {};
+  return off.reduce(
+    (next, id) =>
+      id === "code"
+        ? { ...next, allowed: (next.allowed || []).filter((x) => x !== "code") }
+        : { ...next, ...areaPatch(next, id, false, can) },
+    limits,
+  );
+};

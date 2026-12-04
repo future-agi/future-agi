@@ -558,7 +558,7 @@ export default function ImprovementSourcesList({ agent, run, env: inEnv }) {
     {
       id: "result",
       header: "Result",
-      size: 240,
+      size: 300,
       enableSorting: false,
       cell: ({ row: { original: r } }) =>
         r.held ? (

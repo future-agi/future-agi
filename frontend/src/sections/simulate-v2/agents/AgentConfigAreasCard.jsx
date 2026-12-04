@@ -281,36 +281,42 @@ export default function AgentConfigAreasCard({
         );
       })}
 
-      {(blocked.size > 0 || never.length > 0) && (
-        <Box
-          sx={{
-            borderTop: "1px solid",
-            borderColor: "divider",
-            bgcolor: "background.neutral",
-            px: 2,
-            py: 1,
-          }}
-        >
-          <Stack spacing={0.625}>
-            {[...blocked.entries()].map(([why, labels]) => (
-              <OutLine
-                key={why}
-                icon="solar:link-broken-linear"
-                labels={labels}
-                why={why}
-              />
-            ))}
-            {never.length > 0 && (
-              <OutLine
-                icon="solar:lock-keyhole-minimalistic-linear"
-                labels={never.map((a) => a.label)}
-                why="Never changed"
-                hint="Analysis is a judge the improver can't edit. Account holds credentials and compliance settings."
-              />
-            )}
-          </Stack>
-        </Box>
-      )}
+      {/* Always shown: the environment's side is never an Epoch's to edit
+          (plan improve.md: evaluators, hidden cases and frozen world inputs). */}
+      <Box
+        sx={{
+          borderTop: "1px solid",
+          borderColor: "divider",
+          bgcolor: "background.neutral",
+          px: 2,
+          py: 1,
+        }}
+      >
+        <Stack spacing={0.625}>
+          {[...blocked.entries()].map(([why, labels]) => (
+            <OutLine
+              key={why}
+              icon="solar:link-broken-linear"
+              labels={labels}
+              why={why}
+            />
+          ))}
+          {never.length > 0 && (
+            <OutLine
+              icon="solar:lock-keyhole-minimalistic-linear"
+              labels={never.map((a) => a.label)}
+              why="Never changed"
+              hint="Analysis is a judge the improver can't edit. Account holds credentials and compliance settings."
+            />
+          )}
+          <OutLine
+            icon="solar:lock-keyhole-minimalistic-linear"
+            labels={["Evaluators", "Hidden scenarios", "Frozen world inputs"]}
+            why="Never changed"
+            hint="They belong to the environment that tests the agent, so no Epoch can edit them."
+          />
+        </Stack>
+      </Box>
       {children}
     </Box>
   );

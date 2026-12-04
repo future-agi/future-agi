@@ -81,7 +81,7 @@ export const endingCopyOf = (ending, { record, outcome, name, credits }) => {
       sentence: `${String(
         outcome?.headline || "No change it tried was safe to ship.",
       )
-        .replace(/^No fix for /, "No safe change for ")
+        .replace(/^No fix for /, "No improvement for ")
         .replace(/\bbest trial\b/g, "best candidate")
         .replace(/\btrials\b/g, "candidates")} Your agent did not change.`,
       spent: `Spent ${spentWord}.`,

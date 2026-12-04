@@ -49,9 +49,8 @@ import SkillImportDrawer from "./SkillImportDrawer";
 import SkillTestDrawer from "./SkillTestDrawer";
 import {
   addFromRepo,
-  attach,
+  attachmentsAt,
   attachmentsOf,
-  detach,
   latestV,
   libraryOf,
   refLabel,
@@ -133,7 +132,13 @@ export default function AgentSkillsTab({ agent, agentTools, onRecordVersion }) {
   /* The workspace library: what's attached to this agent, and adding a
      repo skill to it (the repo copy still changes through a pull request). */
   const library = libraryOf(state.workspaceSettings);
-  const attachedHere = (attachmentsOf(state.workspaceSettings)[agent.key] || [])
+  /* The newest version's list — a roll back brings back the one it had. */
+  const attachedList = attachmentsAt(
+    state.workspaceSettings,
+    agent,
+    agent.latest,
+  );
+  const attachedHere = attachedList
     .map((a) => ({ ...a, skill: library.find((x) => x.id === a.skillId) }))
     .filter((a) => a.skill);
   const saveLib = (patch) =>
@@ -141,8 +146,33 @@ export default function AgentSkillsTab({ agent, agentTools, onRecordVersion }) {
       if (key !== "skill")
         dispatch({ type: "setWorkspaceSetting", key, value });
     });
+  /* Attaching or detaching a library skill saves the agent as a new version
+     (skills.md: attach "to an agent version"), so each run records exactly
+     which skill versions the agent had. */
+  const recordLibraryChange = (title, list) => {
+    /* The agent's list follows its newest version. */
+    saveLib({
+      skillAttachments: {
+        ...attachmentsOf(state.workspaceSettings),
+        [agent.key]: list,
+      },
+    });
+    const label = nextMajorLabel(agent.versions.map((v) => v.label));
+    const now = new Date().toISOString();
+    onRecordVersion({
+      id: `agent-${label}`,
+      label,
+      note: `Skills: ${title}.`,
+      createdAt: now,
+      connectedAt: now,
+      origin: "manual",
+      basedOnVersion: agent.latest,
+      changes: [{ kind: "skills", title, detail: "" }],
+      libraryAttachments: list,
+    });
+  };
   /* Attach (skills.md, Agent version → Skills): a library skill at a
-     version or tag. Production when the skill has it, else its latest. */
+     version or label. Production when the skill has it, else its latest. */
   const [attachId, setAttachId] = useState("");
   const [attachRef, setAttachRef] = useState("");
   const attachable = library.filter(
@@ -331,7 +361,7 @@ export default function AgentSkillsTab({ agent, agentTools, onRecordVersion }) {
     return (
       <EmptyState
         icon="solar:book-bookmark-linear"
-        title="No skills on this agent"
+        title="Skills are unsupported for this agent"
         body={runtime.why}
       />
     );
@@ -388,8 +418,8 @@ export default function AgentSkillsTab({ agent, agentTools, onRecordVersion }) {
           <Typography
             sx={{ typography: "s3", color: "text.tertiary", px: 1.5, pb: 1.25 }}
           >
-            None attached. Attach a library skill below; this agent then loads
-            that version or tag.
+            None attached. Attaching a library skill saves this agent as a new
+            version that loads it, at a version or a label.
           </Typography>
         ) : (
           attachedHere.map((a) => (
@@ -414,9 +444,12 @@ export default function AgentSkillsTab({ agent, agentTools, onRecordVersion }) {
               <Button
                 variant="outlined"
                 size="small"
-                onClick={() =>
-                  saveLib(detach(state.workspaceSettings, agent.key, a.skillId))
-                }
+                onClick={() => {
+                  recordLibraryChange(
+                    `detached ${a.skill.name}`,
+                    attachedList.filter((x) => x.skillId !== a.skillId),
+                  );
+                }}
               >
                 Detach
               </Button>
@@ -463,16 +496,19 @@ export default function AgentSkillsTab({ agent, agentTools, onRecordVersion }) {
             SelectProps={{ displayEmpty: true }}
           >
             <MenuItem value="" disabled>
-              Version or tag
+              Version or label
             </MenuItem>
             {Object.keys(attachSkill?.tags || {}).map((k) => (
               <MenuItem
                 key={k}
                 value={k}
-              >{`${k} (v${attachSkill.tags[k]})`}</MenuItem>
+              >{`Follows ${k} · v${attachSkill.tags[k]}`}</MenuItem>
             ))}
             {(attachSkill?.versions || []).map((ver) => (
-              <MenuItem key={ver.v} value={ver.v}>{`v${ver.v}`}</MenuItem>
+              <MenuItem
+                key={ver.v}
+                value={ver.v}
+              >{`Pinned · v${ver.v}`}</MenuItem>
             ))}
           </TextField>
           <Button
@@ -480,12 +516,16 @@ export default function AgentSkillsTab({ agent, agentTools, onRecordVersion }) {
             variant="outlined"
             disabled={!attachSkill}
             onClick={() => {
-              saveLib(
-                attach(state.workspaceSettings, agent.key, attachId, attachRef),
-              );
-              enqueueSnackbar(
-                `Attached ${attachSkill.name} · ${refLabel(attachSkill, attachRef)}`,
-                { variant: "success" },
+              recordLibraryChange(
+                `attached ${attachSkill.name} · ${refLabel(attachSkill, attachRef)}`,
+                [
+                  ...attachedList.filter((x) => x.skillId !== attachId),
+                  {
+                    skillId: attachId,
+                    ref: attachRef,
+                    at: new Date().toISOString(),
+                  },
+                ],
               );
               setAttachId("");
             }}

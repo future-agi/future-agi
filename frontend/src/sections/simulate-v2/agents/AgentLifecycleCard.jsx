@@ -1,4 +1,6 @@
 import PropTypes from "prop-types";
+import { STAGED_CHECKS } from "../_mock/connectionFailures";
+import { checksConnection } from "../_mock/connectionCheck";
 import {
   Box,
   Button,
@@ -210,8 +212,34 @@ export function PrototypeControlsCard({ agent, onSaveValues }) {
     sourceKindOf(agent) === "platform" ||
     (agent.values?.provider && agent.values?.agentId);
   const pending = !!agent.values?.pendingOutsideChange?.at;
+  const staged = agent.values?.stagedCheck?.kind || null;
   return (
     <PanelCard bare>
+      {checksConnection(agent) &&
+        Object.entries(STAGED_CHECKS).map(([id, s]) => (
+          <ActionRow
+            key={id}
+            title={s.title}
+            body={staged === id ? "Staged for the next test" : s.body}
+          >
+            <Button
+              size="small"
+              variant="outlined"
+              sx={btnSx}
+              onClick={() =>
+                onSaveValues(
+                  {
+                    stagedCheck: staged === id ? null : { kind: id },
+                    connectionTest: null,
+                  },
+                  staged === id ? "Cleared." : s.toast,
+                )
+              }
+            >
+              {staged === id ? "Clear" : "Stage"}
+            </Button>
+          </ActionRow>
+        ))}
       <ActionRow
         title="Revoked key"
         body="Shows the agent as Disconnected"

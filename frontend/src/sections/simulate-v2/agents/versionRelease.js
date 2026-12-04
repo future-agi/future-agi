@@ -119,7 +119,7 @@ export const RELEASE_WHEN = {
   (commit, bundle, Future AGI prompts, tools) is the older version's; the
   definition reads through `rollbackOf` (agentRegistry's agentDefinitionOf).
 */
-const POINTERS = ["commit", "bundle", "fagiPrompts", "tools"];
+const POINTERS = ["commit", "bundle", "fagiPrompts", "tools", "libraryAttachments"];
 
 /** The version record "Roll back to {target}" mints. `toolsOf(label)` gives a version's tools, when known. */
 export const rollbackVersionRecord = (agent, targetLabel, { toolsOf, at = new Date().toISOString() } = {}) => {
@@ -131,6 +131,8 @@ export const rollbackVersionRecord = (agent, targetLabel, { toolsOf, at = new Da
     .map((k) => [k, upTo.find((v) => v[k] != null)?.[k]])
     .filter(([, val]) => val != null));
   const tools = toolsOf?.(targetLabel);
+  /* Library skills come back with the version: none, if it had none. */
+  if (!pointers.libraryAttachments && versions.some((v) => v.libraryAttachments)) pointers.libraryAttachments = [];
   return {
     ...pointers,
     ...(tools?.length && { tools }),

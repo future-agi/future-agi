@@ -24,8 +24,8 @@ export const skillRuntimeOf = (agent) => {
   if (!CODE_KINDS.has(kind))
     return {
       canAdd: false,
-      short: "Needs the agent's code",
-      why: "Adding a skill needs the agent's code. Connect its repository or upload it to add one.",
+      short: "Unsupported",
+      why: "This agent runs outside Future AGI, so it can't load a skill from here. Connect its repository or upload its code to use skills.",
     };
   const fw = agent?.values?.framework;
   if (kind === "framework" && !OBSERVED_FRAMEWORKS.has(fw))

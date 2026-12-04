@@ -40,6 +40,14 @@ export const menuItem = (theme) => ({
     "&:hover": {
       backgroundColor: theme.palette.action.hover,
     },
+    /* An open menu focuses its selected item; MUI tints that pair with the
+       primary colour. Keep it grey like every other selected item. */
+    [`&.${menuItemClasses.focusVisible}`]: {
+      backgroundColor: theme.palette.action.selected,
+    },
+  },
+  [`&.${menuItemClasses.focusVisible}`]: {
+    backgroundColor: theme.palette.action.hover,
   },
   [`& .${checkboxClasses.root}`]: {
     padding: theme.spacing(0.5),
@@ -50,6 +58,10 @@ export const menuItem = (theme) => ({
     backgroundColor: theme.palette.action.selected,
     "&:hover": {
       backgroundColor: theme.palette.action.hover,
+    },
+    /* Selected and focused stays grey too, never the primary tint. */
+    [`&.${autocompleteClasses.focused}`]: {
+      backgroundColor: theme.palette.action.selected,
     },
   },
   [`&+.${dividerClasses.root}`]: {

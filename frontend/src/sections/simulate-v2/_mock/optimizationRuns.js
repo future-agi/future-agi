@@ -1598,7 +1598,7 @@ const outcomeOf = (rec, { model } = {}) => {
     return {
       ...base,
       ending: { key: "no-fix", label: "No safe improvement" },
-      headline: `No safe change for ${issue.id} — the best candidate didn't fix it on any of the ${plural(issue.targets, "scenario")} where it failed.`,
+      headline: `No improvement for ${issue.id} — the best candidate didn't fix it on any of the ${plural(issue.targets, "scenario")} where it failed.`,
     };
   }
   /* Fixed only where the search could see it: fitted, not fixed. */
@@ -1606,7 +1606,7 @@ const outcomeOf = (rec, { model } = {}) => {
     return {
       ...base,
       ending: { key: "no-fix", label: "No safe improvement" },
-      headline: `No safe change for ${issue.id} — the best candidate fixed it on scenarios the search saw, but not on the ${issue.held === 1 ? "one" : issue.held} it never saw.`,
+      headline: `No improvement for ${issue.id} — the best candidate fixed it on scenarios the search saw, but not on the ${issue.held === 1 ? "one" : issue.held} it never saw.`,
     };
   }
   /*
@@ -1709,7 +1709,8 @@ export const proofStrength = (r, issue, held) => {
   if (r.split?.thin)
     return {
       key: "targets",
-      label: "Proven on the targets only",
+      /* Nothing held back is below the minimum: Limited validation (plan). */
+      label: "Limited validation",
       note: "nothing could be held back, so this rests on scenarios the search saw",
     };
   /* What it had to fix where it never looked: the issue's held-back scenarios
@@ -1750,7 +1751,7 @@ export const proofStrength = (r, issue, held) => {
   }
   /* Verified: at least TELL_MIN untouched held-back cases, and it does
      better on them (plan D04, improve §4 "Verified rule"). */
-  if (fixed > 0) return { key: "proven", label: "Verified", note: of };
+  if (fixed > 0) return { key: "proven", label: "Verified candidate", note: of };
   return { key: "none", label: "Inconclusive", note: of };
 };
 

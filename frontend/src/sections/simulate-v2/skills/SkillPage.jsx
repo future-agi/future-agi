@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
-import { useEffect, useMemo, useState } from "react";
+import { CustomTabs } from "src/components/tabs/tabs";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import {
   Box,
@@ -9,19 +10,21 @@ import {
   DialogContent,
   DialogTitle,
   IconButton,
+  Menu,
   MenuItem,
   Stack,
   Tab,
-  Tabs,
   TextField,
   Typography,
 } from "@mui/material";
+import { CopyField } from "../components/primitives";
 import Iconify from "src/components/iconify";
 import ClosableDialog from "../components/ClosableDialog";
 import SideDrawer from "../components/SideDrawer";
 import { useConnectedAgents, useSimStore } from "../store";
 import { skillRuntimeOf } from "../_mock/skills";
 import {
+  agentContextOf,
   attach,
   detach,
   filesOf,
@@ -30,8 +33,9 @@ import {
   newVersion,
   parseSkillMd,
   promote,
-  relevantScenariosOf,
+  refLabel,
   resolveRef,
+  relevantScenariosOf,
   runSkillTest,
   saveTestPlan,
   testPlanOf,
@@ -39,6 +43,12 @@ import {
   verdictOf,
 } from "../_mock/skillLibrary";
 import { filesDiff, lineDiff } from "./skillDiff";
+import {
+  activityOf,
+  installLinesOf,
+  linkedContextsOf,
+  loadsOf,
+} from "./skillMeta";
 
 /*
   A skill's own page (13 Nov, Nikhil: the Skills UI was basic and confusing;
@@ -46,7 +56,7 @@ import { filesDiff, lineDiff } from "./skillDiff";
   and proposed flow"). The clarified plan's four steps live here — the
   files of every version, what changed between two, how a version is
   tested, what the test showed against production and without the skill,
-  which agents load it, and Promote with the evidence on screen.
+  which agents load it, and Move label with the evidence on screen.
 */
 
 const mono = { fontFamily: "ui-monospace, SFMono-Regular, monospace" };
@@ -82,18 +92,33 @@ const TONE = {
   warn: "warning.main",
   neutral: "text.secondary",
 };
-const TABS = ["files", "versions", "tests", "results", "used"];
-const TAB_SX = {
-  minHeight: 36,
-  "& .MuiTab-root": {
-    minHeight: 36,
-    px: 0,
-    mr: 3,
-    typography: "s2",
-    textTransform: "none",
-  },
+const TABS = [
+  "files",
+  "tests",
+  "contexts",
+  "runtime",
+  "versions",
+  "activity",
+  "install",
+  "agents",
+];
+const TAB_NAMES = {
+  files: "Files",
+  tests: "Tests",
+  contexts: "Linked contexts",
+  runtime: "Runtime",
+  versions: "Versions",
+  activity: "Activity",
+  install: "Install",
+  agents: "Agents",
 };
-
+/* Links from before the tabs were renamed. */
+const LEGACY_TAB = { results: "tests", used: "agents" };
+const SUB_TABS = [
+  ["results", "Results"],
+  ["run", "Run a test"],
+  ["cases", "Cases"],
+];
 function TagChips({ skill, v }) {
   const tags = Object.entries(skill.tags || {}).filter(([, tv]) => tv === v);
   return tags.map(([t]) => (
@@ -163,13 +188,21 @@ function DiffLines({ lines }) {
 DiffLines.propTypes = { lines: PropTypes.array.isRequired };
 
 /* ── Files: versions · tree · the file, Preview / Edit ─────────────────── */
-function FilesTab({ skill, onSaveVersion }) {
-  const versions = [...skill.versions].reverse();
-  const [v, setV] = useState(latestV(skill));
-  const version = skill.versions.find((x) => x.v === v) || versions[0];
+function FilesTab({ skill, v, editNonce, onSaveVersion }) {
+  const version = skill.versions.find((x) => x.v === v) || skill.versions[0];
   const files = filesOf(version);
   const [path, setPath] = useState("SKILL.md");
   const [draft, setDraft] = useState(null);
+  /* "Edit latest vN" in the header starts a draft from the latest version. */
+  const seen = useRef(editNonce);
+  useEffect(() => {
+    if (editNonce === seen.current) return;
+    seen.current = editNonce;
+    const latest = skill.versions.find((x) => x.v === latestV(skill));
+    setDraft(filesOf(latest).map((f) => ({ ...f })));
+    setPath("SKILL.md");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editNonce]);
   const shownFiles = draft || files;
   const file = shownFiles.find((f) => f.path === path) || shownFiles[0];
   const parsed = parseSkillMd(shownFiles[0]?.text);
@@ -191,47 +224,13 @@ function FilesTab({ skill, onSaveVersion }) {
       sx={{
         ...tableBox,
         display: "grid",
-        gridTemplateColumns: "180px 200px minmax(0,1fr)",
+        gridTemplateColumns: "220px minmax(0,1fr)",
         minHeight: 420,
       }}
     >
       <Box sx={{ borderRight: "1px solid", borderColor: "divider" }}>
-        <Typography sx={{ ...head, display: "block" }}>Versions</Typography>
-        {versions.map((x) => (
-          <Box
-            key={x.v}
-            role="button"
-            tabIndex={0}
-            onClick={() => {
-              if (editing) return;
-              setV(x.v);
-              setPath("SKILL.md");
-            }}
-            sx={{
-              px: 1.5,
-              py: 0.75,
-              cursor: editing ? "default" : "pointer",
-              borderTop: "1px solid",
-              borderColor: "divider",
-              bgcolor: x.v === v ? "action.selected" : "transparent",
-            }}
-          >
-            <Typography sx={{ typography: "s2" }}>
-              {`v${x.v}`}
-              <TagChips skill={skill} v={x.v} />
-            </Typography>
-            <Typography
-              noWrap
-              sx={{ typography: "s3", color: "text.tertiary" }}
-            >
-              {`${x.note} · ${ago(x.at)}`}
-            </Typography>
-          </Box>
-        ))}
-      </Box>
-      <Box sx={{ borderRight: "1px solid", borderColor: "divider" }}>
         <Typography sx={{ ...head, display: "block" }}>
-          {editing ? `Draft from v${v}` : `Files in v${v}`}
+          {editing ? `Draft from v${latestV(skill)}` : `Files in v${v}`}
         </Typography>
         {shownFiles.map((f) => (
           <Box
@@ -265,6 +264,7 @@ function FilesTab({ skill, onSaveVersion }) {
             py: 0.75,
             borderBottom: "1px solid",
             borderColor: "divider",
+            minHeight: 41,
           }}
         >
           <Typography
@@ -273,32 +273,23 @@ function FilesTab({ skill, onSaveVersion }) {
           >
             {file?.path}
           </Typography>
-          {editing ? (
+          {editing && (
             <>
               <Button
                 size="small"
                 color="inherit"
                 onClick={() => setDraft(null)}
               >
-                Discard
+                Discard draft
               </Button>
               <Button
                 size="small"
                 variant="outlined"
-                onClick={() => onSaveVersion(draft, v)}
+                onClick={() => onSaveVersion(draft, latestV(skill))}
               >
                 Save version…
               </Button>
             </>
-          ) : (
-            <Button
-              size="small"
-              variant="outlined"
-              startIcon={<Iconify icon="solar:pen-linear" width={14} />}
-              onClick={() => setDraft(files.map((f) => ({ ...f })))}
-            >
-              Edit
-            </Button>
           )}
         </Stack>
         {editing ? (
@@ -394,6 +385,8 @@ function FilesTab({ skill, onSaveVersion }) {
 }
 FilesTab.propTypes = {
   skill: PropTypes.object.isRequired,
+  v: PropTypes.number.isRequired,
+  editNonce: PropTypes.number.isRequired,
   onSaveVersion: PropTypes.func.isRequired,
 };
 
@@ -469,7 +462,7 @@ CompareView.propTypes = {
   to: PropTypes.number,
 };
 
-function VersionsTab({ skill }) {
+function VersionsTab({ skill, onMoveLabel }) {
   const versions = [...skill.versions].reverse();
   const prod = skill.tags?.production;
   const [from, setFrom] = useState(
@@ -487,13 +480,16 @@ function VersionsTab({ skill }) {
             <tr>
               {[
                 "Version",
-                "Change",
+                "Note",
+                "Author",
+                "Published",
                 "Labels",
+                "Files",
                 "Tested",
-                "Against production",
-                "Promoted",
+                "Label moves",
+                "",
               ].map((h) => (
-                <Box component="th" key={h} sx={head}>
+                <Box component="th" key={h || "action"} sx={head}>
                   {h}
                 </Box>
               ))}
@@ -503,9 +499,9 @@ function VersionsTab({ skill }) {
             {versions.map((x) => {
               const t = skill.tests?.[x.v];
               const vd = verdictOf(t);
-              const promo = [...(skill.promotions || [])]
-                .reverse()
-                .find((p) => p.v === x.v);
+              const moves = (skill.promotions || [])
+                .filter((p) => p.v === x.v)
+                .reverse();
               return (
                 <tr key={x.v}>
                   <Box
@@ -514,27 +510,72 @@ function VersionsTab({ skill }) {
                   >{`v${x.v}`}</Box>
                   <Box component="td" sx={cell}>
                     {x.note}
-                    <Typography
-                      sx={{ typography: "s3", color: "text.tertiary" }}
-                    >
-                      {`${x.by} · ${ago(x.at)}`}
-                    </Typography>
                   </Box>
                   <Box component="td" sx={cell}>
-                    <TagChips skill={skill} v={x.v} />
+                    {x.by}
                   </Box>
                   <Box component="td" sx={{ ...cell, color: "text.secondary" }}>
-                    {t
-                      ? [t.envName, ago(t.at)].filter(Boolean).join(" · ")
-                      : "Not tested"}
+                    {ago(x.at)}
                   </Box>
-                  <Box component="td" sx={{ ...cell, color: TONE[vd.tone] }}>
-                    {t ? vd.word : "—"}
+                  <Box component="td" sx={cell}>
+                    {Object.keys(skill.tags || {}).some(
+                      (k) => skill.tags[k] === x.v,
+                    ) ? (
+                      <TagChips skill={skill} v={x.v} />
+                    ) : (
+                      "—"
+                    )}
+                  </Box>
+                  <Box
+                    component="td"
+                    sx={{ ...cell, fontVariantNumeric: "tabular-nums" }}
+                  >
+                    {filesOf(x).length}
+                  </Box>
+                  <Box component="td" sx={cell}>
+                    {t ? (
+                      <>
+                        <Box component="span" sx={{ color: TONE[vd.tone] }}>
+                          {vd.word}
+                        </Box>
+                        <Typography
+                          sx={{ typography: "s3", color: "text.tertiary" }}
+                        >
+                          {[t.envName, ago(t.at)].filter(Boolean).join(" · ")}
+                        </Typography>
+                      </>
+                    ) : (
+                      <Box component="span" sx={{ color: "text.tertiary" }}>
+                        Not tested
+                      </Box>
+                    )}
                   </Box>
                   <Box component="td" sx={{ ...cell, color: "text.secondary" }}>
-                    {promo
-                      ? `${promo.tag || "production"} · ${promo.by}${promo.reason ? " · untested, reason kept" : ""}`
+                    {moves.length
+                      ? moves.map((p, i) => (
+                          // eslint-disable-next-line react/no-array-index-key
+                          <Box key={i}>
+                            {`${p.tag || "production"} · ${p.by}`}
+                            {p.reason && (
+                              <Typography
+                                sx={{
+                                  typography: "s3",
+                                  color: "text.tertiary",
+                                }}
+                              >{`Untested: ${p.reason}`}</Typography>
+                            )}
+                          </Box>
+                        ))
                       : "—"}
+                  </Box>
+                  <Box component="td" sx={{ ...cell, textAlign: "right" }}>
+                    <Button
+                      size="small"
+                      color="inherit"
+                      onClick={() => onMoveLabel(x.v)}
+                    >
+                      Move label
+                    </Button>
                   </Box>
                 </tr>
               );
@@ -594,10 +635,13 @@ function VersionsTab({ skill }) {
     </Stack>
   );
 }
-VersionsTab.propTypes = { skill: PropTypes.object.isRequired };
+VersionsTab.propTypes = {
+  skill: PropTypes.object.isRequired,
+  onMoveLabel: PropTypes.func.isRequired,
+};
 
 /* ── Tests: what a test of a version checks ────────────────────────────── */
-function TestsTab({ skill, library, testers, onSavePlan }) {
+function CasesPanel({ skill, library, testers, onSavePlan }) {
   const plan = testPlanOf(skill);
   const [rows, setRows] = useState(plan.trigger);
   const [text, setText] = useState("");
@@ -834,7 +878,7 @@ function TestsTab({ skill, library, testers, onSavePlan }) {
     </Stack>
   );
 }
-TestsTab.propTypes = {
+CasesPanel.propTypes = {
   skill: PropTypes.object.isRequired,
   library: PropTypes.array.isRequired,
   testers: PropTypes.array.isRequired,
@@ -1119,6 +1163,9 @@ function UsedByTab({ skill, settings, agents, onSave }) {
   const free = agents.filter(
     (a) => skillRuntimeOf(a).canAdd && !used.some((u) => u.agentKey === a.key),
   );
+  /* Agents whose runtime can't load a skill stay listed, marked Unsupported
+     (skills.md step 2), instead of silently missing from the list. */
+  const unsupported = agents.filter((a) => !skillRuntimeOf(a).canAdd);
   const [key, setKey] = useState("");
   const [ref, setRef] = useState(
     skill.tags?.production ? "production" : latestV(skill),
@@ -1157,12 +1204,7 @@ function UsedByTab({ skill, settings, agents, onSave }) {
                     {nameOf(u.agentKey)}
                   </Box>
                   <Box component="td" sx={cell}>
-                    {`v${resolveRef(skill, u.ref)}`}
-                    <Box component="span" sx={{ color: "text.tertiary" }}>
-                      {typeof u.ref === "number"
-                        ? " · pinned"
-                        : ` · follows ${u.ref}`}
-                    </Box>
+                    {refLabel(skill, u.ref)}
                   </Box>
                   <Box component="td" sx={{ ...cell, color: "text.secondary" }}>
                     {skillRuntimeOf(agent).observed ? "Observed" : "Unknown"}
@@ -1205,6 +1247,11 @@ function UsedByTab({ skill, settings, agents, onSave }) {
                       {a.name}
                     </MenuItem>
                   ))}
+                  {unsupported.map((a) => (
+                    <MenuItem key={a.key} value={a.key} disabled>
+                      {`${a.name} · Unsupported`}
+                    </MenuItem>
+                  ))}
                 </TextField>
               </Box>
               <Box component="td" sx={cell}>
@@ -1245,8 +1292,8 @@ function UsedByTab({ skill, settings, agents, onSave }) {
         </Box>
       </Box>
       <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-        Agents following a label get the version it points to on their next run;
-        pinned agents stay put. Runs record the exact version they loaded.
+        Agents on a label get its version on their next run; pinned agents stay
+        put.
       </Typography>
     </Stack>
   );
@@ -1458,10 +1505,10 @@ TestDrawer.propTypes = {
   onStart: PropTypes.func.isRequired,
 };
 
-/* ── Promote: the evidence, who it reaches, and the reason if untested ── */
-function PromoteDialog({ skill, settings, agents, onClose, onPromote }) {
+/* ── Move label: the evidence, who it reaches, and the reason if untested ─ */
+function MoveLabelDialog({ skill, settings, agents, v: v0, onClose, onMove }) {
   const [tag, setTag] = useState("production");
-  const [v, setV] = useState(skill.tags?.staging || latestV(skill));
+  const [v, setV] = useState(v0 ?? skill.tags?.staging ?? latestV(skill));
   const [reason, setReason] = useState("");
   const t = skill.tests?.[v];
   const vd = verdictOf(t);
@@ -1469,52 +1516,56 @@ function PromoteDialog({ skill, settings, agents, onClose, onPromote }) {
   const nameOf = (key) => agents.find((a) => a.key === key)?.name || "An agent";
   const following = used.filter((u) => u.ref === tag);
   const pinned = used.filter((u) => typeof u.ref === "number");
-  const same = skill.tags?.[tag] === v;
+  const current = skill.tags?.[tag] ?? null;
+  const same = current === v;
   return (
     <ClosableDialog
       open
       onClose={onClose}
       PaperProps={{ sx: { maxWidth: 520, width: "100%" } }}
     >
-      <DialogTitle
-        sx={{ typography: "m2" }}
-      >{`Promote ${skill.name}`}</DialogTitle>
+      <DialogTitle sx={{ typography: "m2", pb: 0.5 }}>Move label</DialogTitle>
       <DialogContent>
         <Stack spacing={1.75}>
+          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+            A label controls which version agents fetch. Existing versions stay
+            unchanged.
+          </Typography>
           <Stack direction="row" spacing={1} alignItems="center">
             <TextField
               select
               size="small"
+              label="Label"
+              value={tag}
+              onChange={(e) => setTag(e.target.value)}
+              sx={{ minWidth: 150 }}
+            >
+              <MenuItem value="production">production</MenuItem>
+              <MenuItem value="staging">staging</MenuItem>
+            </TextField>
+            <TextField
+              select
+              size="small"
+              label="Version"
               value={v}
               onChange={(e) => setV(Number(e.target.value))}
-              inputProps={{ "aria-label": "Version" }}
+              sx={{ minWidth: 120 }}
             >
               {[...skill.versions].reverse().map((x) => (
                 <MenuItem key={x.v} value={x.v}>{`v${x.v}`}</MenuItem>
               ))}
             </TextField>
-            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-              to
-            </Typography>
-            <TextField
-              select
-              size="small"
-              value={tag}
-              onChange={(e) => setTag(e.target.value)}
-              inputProps={{ "aria-label": "Label" }}
-            >
-              <MenuItem value="production">production</MenuItem>
-              <MenuItem value="staging">staging</MenuItem>
-            </TextField>
-            {skill.tags?.[tag] && (
-              <Typography
-                sx={{ typography: "s3", color: "text.tertiary" }}
-              >{`now v${skill.tags[tag]}`}</Typography>
-            )}
           </Stack>
+          <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+            {current == null
+              ? "This label does not point to a version yet."
+              : same
+                ? `${tag} already points to v${current}.`
+                : `Currently points to v${current}.`}
+          </Typography>
           <Box sx={{ ...tableBox, px: 1.5, py: 1 }}>
             <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-              Evidence
+              Test evidence
             </Typography>
             {t ? (
               <Typography sx={{ typography: "s2" }}>
@@ -1530,23 +1581,10 @@ function PromoteDialog({ skill, settings, agents, onClose, onPromote }) {
                 {vd.regressed ? ` · ${vd.regressed} regressed` : ""}
               </Typography>
             ) : (
-              <Typography
-                sx={{ typography: "s2", color: "warning.main" }}
-              >{`v${v} hasn't been tested`}</Typography>
+              <Typography sx={{ typography: "s2", color: "warning.main" }}>
+                No tests run for these files. Not tested is not a pass.
+              </Typography>
             )}
-          </Box>
-          <Box>
-            <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-              Who it reaches
-            </Typography>
-            <Typography sx={{ typography: "s2" }}>
-              {following.length
-                ? `${following.map((u) => nameOf(u.agentKey)).join(", ")} ${following.length === 1 ? "follows" : "follow"} ${tag} and ${following.length === 1 ? "gets" : "get"} v${v} on the next run.`
-                : `No agent follows ${tag} yet.`}
-              {pinned.length
-                ? ` ${pinned.length} pinned ${pinned.length === 1 ? "agent stays" : "agents stay"} where ${pinned.length === 1 ? "it is" : "they are"}.`
-                : ""}
-            </Typography>
           </Box>
           {!t && (
             <TextField
@@ -1556,9 +1594,15 @@ function PromoteDialog({ skill, settings, agents, onClose, onPromote }) {
               onChange={(e) => setReason(e.target.value)}
               multiline
               minRows={2}
-              helperText="Kept with the promotion, on the version's row"
+              helperText="Kept on the version's row"
             />
           )}
+          <Typography sx={{ typography: "s2" }}>
+            {following.length
+              ? `${following.map((u) => nameOf(u.agentKey)).join(", ")} ${following.length === 1 ? "follows" : "follow"} ${tag} and ${following.length === 1 ? "picks" : "pick"} up v${v} on the next run.`
+              : `No agent follows ${tag} yet.`}
+            {pinned.length ? " Pinned agents don't change." : ""}
+          </Typography>
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
@@ -1575,20 +1619,25 @@ function PromoteDialog({ skill, settings, agents, onClose, onPromote }) {
           variant="contained"
           color="primary"
           disabled={same || (!t && !reason.trim())}
-          onClick={() => onPromote(v, tag, t ? null : reason.trim())}
+          onClick={() => onMove(v, tag, t ? null : reason.trim())}
         >
-          {same ? `Already ${tag}` : t ? `Promote to ${tag}` : "Promote anyway"}
+          {same
+            ? `Move ${tag}`
+            : current == null
+              ? `Move ${tag} to v${v}`
+              : `Move ${tag} from v${current} to v${v}`}
         </Button>
       </DialogActions>
     </ClosableDialog>
   );
 }
-PromoteDialog.propTypes = {
+MoveLabelDialog.propTypes = {
   skill: PropTypes.object.isRequired,
   settings: PropTypes.object,
   agents: PropTypes.array.isRequired,
+  v: PropTypes.number,
   onClose: PropTypes.func.isRequired,
-  onPromote: PropTypes.func.isRequired,
+  onMove: PropTypes.func.isRequired,
 };
 
 /* ── Save a version: the diff and a message ────────────────────────────── */
@@ -1671,6 +1720,372 @@ SaveVersionDialog.propTypes = {
   onSave: PropTypes.func.isRequired,
 };
 
+/* ── Tests: Results · Run a test · Cases ───────────────────────────────── */
+function RunPanel({ skill, testers, onRun }) {
+  const [v, setV] = useState(latestV(skill));
+  const prod = skill.tags?.production;
+  const pairs = testers.flatMap((t) => t.envs).filter((e) => e.relevant);
+  const arms = [
+    `This version · v${v}`,
+    "Without the skill",
+    ...(prod && prod !== v ? [`Production · v${prod}`] : []),
+  ];
+  return (
+    <Box sx={tableBox}>
+      <Box component="table" sx={{ width: "100%", borderCollapse: "collapse" }}>
+        <tbody>
+          {[
+            [
+              "Version",
+              <TextField
+                key="v"
+                select
+                size="small"
+                value={v}
+                onChange={(e) => setV(Number(e.target.value))}
+                inputProps={{ "aria-label": "Version to test" }}
+                sx={{
+                  minWidth: 96,
+                  "& .MuiSelect-select": { typography: "s2", py: 0.5 },
+                }}
+              >
+                {[...skill.versions].reverse().map((x) => (
+                  <MenuItem key={x.v} value={x.v}>{`v${x.v}`}</MenuItem>
+                ))}
+              </TextField>,
+            ],
+            ["Compare with", arms.slice(1).join(" · ")],
+            [
+              "Scenarios",
+              pairs.length
+                ? `${pairs.reduce((n, e) => n + e.relevant, 0)} about this skill in ${pairs.length} ${pairs.length === 1 ? "environment" : "environments"}`
+                : "None about this skill yet. Add some under Cases.",
+            ],
+          ].map(([k, val], i) => (
+            <tr key={k}>
+              <Box
+                component="td"
+                sx={{
+                  ...cell,
+                  ...(i === 0 && { borderTop: 0 }),
+                  width: 160,
+                  color: "text.secondary",
+                }}
+              >
+                {k}
+              </Box>
+              <Box
+                component="td"
+                sx={{ ...cell, ...(i === 0 && { borderTop: 0 }) }}
+              >
+                {val}
+              </Box>
+            </tr>
+          ))}
+          <tr>
+            <Box
+              component="td"
+              colSpan={2}
+              sx={{ ...cell, textAlign: "right" }}
+            >
+              <Button
+                size="small"
+                variant="contained"
+                color="primary"
+                startIcon={<Iconify icon="solar:play-bold" width={14} />}
+                disabled={!testers.length}
+                onClick={() => onRun(v)}
+              >
+                Run a test
+              </Button>
+            </Box>
+          </tr>
+        </tbody>
+      </Box>
+    </Box>
+  );
+}
+RunPanel.propTypes = {
+  skill: PropTypes.object.isRequired,
+  testers: PropTypes.array.isRequired,
+  onRun: PropTypes.func.isRequired,
+};
+
+function SubTabs({ value, onChange, children }) {
+  return (
+    <Stack spacing={2}>
+      <CustomTabs
+        sx={{ boxShadow: "none" }}
+        value={value}
+        onChange={(_, v) => onChange(v)}
+        aria-label="Tests views"
+      >
+        {SUB_TABS.map(([k, label]) => (
+          <Tab key={k} value={k} disableRipple label={label} />
+        ))}
+      </CustomTabs>
+      {children}
+    </Stack>
+  );
+}
+SubTabs.propTypes = {
+  value: PropTypes.string.isRequired,
+  onChange: PropTypes.func.isRequired,
+  children: PropTypes.node,
+};
+
+/* ── Linked contexts: agent contexts that link this skill ──────────────── */
+function LinkedContextsTab({ skill, rows }) {
+  return (
+    <Box sx={tableBox}>
+      <Box component="table" sx={{ width: "100%", borderCollapse: "collapse" }}>
+        <thead>
+          <tr>
+            {["Agent context", "Update rule", "Version in this context"].map(
+              (h) => (
+                <Box component="th" key={h} sx={head}>
+                  {h}
+                </Box>
+              ),
+            )}
+            <Box component="th" sx={head}>
+              Status
+            </Box>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ context: c, ref }) => {
+            const pinned = typeof ref === "number";
+            return (
+              <tr key={c.agentKey}>
+                <Box component="td" sx={cell}>
+                  {c.agentName}
+                  <Typography
+                    sx={{ ...mono, typography: "s3", color: "text.tertiary" }}
+                  >
+                    {c.file}
+                  </Typography>
+                </Box>
+                <Box component="td" sx={cell}>
+                  {ref == null
+                    ? "In the agent's code"
+                    : pinned
+                      ? `Pinned to v${ref}`
+                      : `Follows ${ref}`}
+                </Box>
+                <Box component="td" sx={cell}>
+                  {ref == null ? "—" : `v${resolveRef(skill, ref)}`}
+                </Box>
+                <Box component="td" sx={{ ...cell, color: "text.secondary" }}>
+                  {ref == null
+                    ? "Separate copy"
+                    : pinned
+                      ? "Pinned on purpose"
+                      : "Up to date"}
+                </Box>
+              </tr>
+            );
+          })}
+          {!rows.length && (
+            <tr>
+              <Box
+                component="td"
+                colSpan={4}
+                sx={{ ...cell, color: "text.tertiary" }}
+              >
+                No agent context links this skill.
+              </Box>
+            </tr>
+          )}
+        </tbody>
+      </Box>
+    </Box>
+  );
+}
+LinkedContextsTab.propTypes = {
+  skill: PropTypes.object.isRequired,
+  rows: PropTypes.array.isRequired,
+};
+
+/* ── Runtime: which agents loaded which version in the last 7 days ─────── */
+function RuntimeTab({ skill, loads }) {
+  const seen = loads.filter((r) => r.observed);
+  return (
+    <Stack spacing={1.25}>
+      <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+        {loads.length
+          ? `${skill.name} is loaded by ${loads.length} ${loads.length === 1 ? "agent" : "agents"}${seen.length < loads.length ? `, ${loads.length - seen.length} without load reports` : ""}.`
+          : `No agent has loaded ${skill.name} in the last 7 days.`}
+      </Typography>
+      {loads.length > 0 && (
+        <Box sx={tableBox}>
+          <Box
+            component="table"
+            sx={{ width: "100%", borderCollapse: "collapse" }}
+          >
+            <thead>
+              <tr>
+                {[
+                  "Agent",
+                  "Version",
+                  "Loads (7 days)",
+                  "Last loaded",
+                  "Loaded",
+                ].map((h) => (
+                  <Box component="th" key={h} sx={head}>
+                    {h}
+                  </Box>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {loads.map((r) => (
+                <tr key={r.agentKey}>
+                  <Box component="td" sx={cell}>
+                    {r.name}
+                  </Box>
+                  <Box component="td" sx={cell}>
+                    {`v${r.v}`}
+                    <Box component="span" sx={{ color: "text.tertiary" }}>
+                      {typeof r.ref === "number"
+                        ? " · pinned"
+                        : ` · follows ${r.ref}`}
+                    </Box>
+                  </Box>
+                  <Box
+                    component="td"
+                    sx={{ ...cell, fontVariantNumeric: "tabular-nums" }}
+                  >
+                    {r.loads ?? "—"}
+                  </Box>
+                  <Box component="td" sx={{ ...cell, color: "text.secondary" }}>
+                    {r.lastDays == null
+                      ? "—"
+                      : r.lastDays === 0
+                        ? "today"
+                        : `${r.lastDays}d ago`}
+                  </Box>
+                  <Box component="td" sx={{ ...cell, color: "text.secondary" }}>
+                    {r.observed ? "Observed" : "Unknown"}
+                  </Box>
+                </tr>
+              ))}
+            </tbody>
+          </Box>
+        </Box>
+      )}
+    </Stack>
+  );
+}
+RuntimeTab.propTypes = {
+  skill: PropTypes.object.isRequired,
+  loads: PropTypes.array.isRequired,
+};
+
+/* ── Activity: label moves and new versions, newest first ──────────────── */
+function ActivityTab({ skill }) {
+  const rows = activityOf(skill);
+  return (
+    <Box sx={tableBox}>
+      <Box component="table" sx={{ width: "100%", borderCollapse: "collapse" }}>
+        <thead>
+          <tr>
+            {["When", "Event", "By", "Note"].map((h) => (
+              <Box component="th" key={h} sx={head}>
+                {h}
+              </Box>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key}>
+              <Box component="td" sx={{ ...cell, color: "text.secondary" }}>
+                {ago(r.at)}
+              </Box>
+              <Box component="td" sx={cell}>
+                {r.text}
+              </Box>
+              <Box component="td" sx={cell}>
+                {r.by}
+              </Box>
+              <Box component="td" sx={{ ...cell, color: "text.secondary" }}>
+                {r.note || "—"}
+              </Box>
+            </tr>
+          ))}
+        </tbody>
+      </Box>
+    </Box>
+  );
+}
+ActivityTab.propTypes = { skill: PropTypes.object.isRequired };
+
+/* ── Install: how an agent pulls it, by label or version ───────────────── */
+function InstallTab({ skill, agents }) {
+  const can = agents.filter((a) => skillRuntimeOf(a).canAdd);
+  const [picked, setAgentKey] = useState("");
+  /* Agents arrive after the first render: default to the first that can load it. */
+  const agentKey = picked || can[0]?.key || "";
+  const [ref, setRef] = useState(
+    skill.tags?.production ? "production" : latestV(skill),
+  );
+  const agent = agents.find((a) => a.key === agentKey);
+  const lines = installLinesOf(skill, ref, agent?.name);
+  const refs = [
+    ...Object.keys(skill.tags || {}).map((t) => ({
+      value: t,
+      label: `Follows ${t} (now v${skill.tags[t]})`,
+    })),
+    ...[...skill.versions]
+      .reverse()
+      .map((x) => ({ value: x.v, label: `Pinned to v${x.v}` })),
+  ];
+  return (
+    <Stack spacing={1.5} sx={{ maxWidth: 720 }}>
+      <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+        An agent pulls it by label or at one version.
+      </Typography>
+      <Stack direction="row" spacing={1}>
+        <TextField
+          select
+          size="small"
+          label="Agent"
+          value={agentKey}
+          onChange={(e) => setAgentKey(e.target.value)}
+          sx={{ minWidth: 240 }}
+        >
+          {can.map((a) => (
+            <MenuItem key={a.key} value={a.key}>
+              {a.name}
+            </MenuItem>
+          ))}
+        </TextField>
+        <TextField
+          select
+          size="small"
+          label="Gets"
+          value={ref}
+          onChange={(e) => setRef(e.target.value)}
+          sx={{ minWidth: 220 }}
+        >
+          {refs.map((r) => (
+            <MenuItem key={String(r.value)} value={r.value}>
+              {r.label}
+            </MenuItem>
+          ))}
+        </TextField>
+      </Stack>
+      <CopyField label="CLI" value={lines.cli} />
+      <CopyField label="SDK" value={lines.sdk} />
+    </Stack>
+  );
+}
+InstallTab.propTypes = {
+  skill: PropTypes.object.isRequired,
+  agents: PropTypes.array.isRequired,
+};
+
 export default function SkillPage() {
   const { skillId } = useParams();
   const { state, dispatch } = useSimStore();
@@ -1679,21 +2094,34 @@ export default function SkillPage() {
   const library = useMemo(() => libraryOf(settings), [settings]);
   const skill = library.find((s) => s.id === skillId);
   const [params, setParams] = useSearchParams();
-  const tab = TABS.includes(params.get("tab")) ? params.get("tab") : "files";
-  const setTab = (v) => {
+  const rawTab = LEGACY_TAB[params.get("tab")] || params.get("tab");
+  const tab = TABS.includes(rawTab) ? rawTab : "files";
+  const sub = SUB_TABS.some(([k]) => k === params.get("sub"))
+    ? params.get("sub")
+    : "results";
+  const setTab = (v, nextSub) => {
     const next = new URLSearchParams(params);
     if (v === "files") next.delete("tab");
     else next.set("tab", v);
+    if (nextSub && nextSub !== "results") next.set("sub", nextSub);
+    else next.delete("sub");
     setParams(next, { replace: true });
   };
   const [testing, setTesting] = useState(null);
-  const [promoting, setPromoting] = useState(false);
+  const [moving, setMoving] = useState(null);
   const [saving, setSaving] = useState(null);
+  const [viewV, setViewV] = useState(null);
+  const [editNonce, setEditNonce] = useState(0);
+  const [menuAnchor, setMenuAnchor] = useState(null);
   const save = (patch) =>
     Object.entries(patch).forEach(([key, value]) => {
       if (key === "skill") return;
       dispatch({ type: "setWorkspaceSetting", key, value });
     });
+  const contexts = useMemo(
+    () => agents.map((a) => agentContextOf(a, settings)).filter(Boolean),
+    [agents, settings],
+  );
 
   /* Agents that can load skills, each with the environments it runs in and
      how many of their scenarios are about this skill. */
@@ -1732,11 +2160,23 @@ export default function SkillPage() {
       </Box>
     );
 
-  const prodV = skill.tags?.production;
+  const latest = latestV(skill);
+  const viewing = skill.versions.some((x) => x.v === viewV) ? viewV : latest;
   const last = [...skill.versions].reverse().find((x) => skill.tests?.[x.v]);
   const lastTest = last ? skill.tests[last.v] : null;
   const lastVerdict = verdictOf(lastTest);
   const used = usedByOf(skill.id, settings);
+  const loads = loadsOf(skill, settings, agents);
+  const linked = linkedContextsOf(skill, contexts, settings);
+  const versionLabel = (x) =>
+    `v${x.v}${Object.keys(skill.tags || {})
+      .filter((t) => skill.tags[t] === x.v)
+      .map((t) => ` · ${t}`)
+      .join("")}${x.v === latest ? " · latest" : ""}`;
+  const editLatest = () => {
+    setTab("files");
+    setEditNonce((n) => n + 1);
+  };
 
   return (
     <Box sx={{ px: 3, py: 2.5, height: "100%", overflow: "auto" }}>
@@ -1770,73 +2210,152 @@ export default function SkillPage() {
           >
             {skill.description}
           </Typography>
-          <Typography
-            sx={{ typography: "s3", color: "text.tertiary", mt: 0.5 }}
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1.5}
+            sx={{ mt: 1 }}
           >
-            {[
-              `${skill.owner}`,
-              `${skill.versions.length} version${skill.versions.length === 1 ? "" : "s"}`,
-              `${used.length} agent${used.length === 1 ? "" : "s"}`,
-              lastTest
-                ? `last test v${last.v}: ${lastVerdict.word}${lastTest.rates ? ` (${lastTest.rates.cand}% vs ${lastTest.against ? lastTest.rates.prod : lastTest.rates.without}%)` : ""} · ${lastTest.loaded === "observed" ? "Observed" : "Unknown"}`
-                : "not tested",
-            ].join(" · ")}
-          </Typography>
+            <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+              Viewing
+            </Typography>
+            <TextField
+              select
+              size="small"
+              value={viewing}
+              inputProps={{ "aria-label": "Viewing" }}
+              onChange={(e) => {
+                setViewV(Number(e.target.value));
+                if (tab !== "files") setTab("files");
+              }}
+              sx={{
+                minWidth: 190,
+                "& .MuiSelect-select": { typography: "s2", py: 0.5 },
+              }}
+            >
+              {[...skill.versions].reverse().map((x) => (
+                <MenuItem key={x.v} value={x.v}>
+                  {versionLabel(x)}
+                </MenuItem>
+              ))}
+            </TextField>
+            <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+              {[
+                `${skill.owner}`,
+                `${used.length} agent${used.length === 1 ? "" : "s"}`,
+                lastTest
+                  ? `last test v${last.v}: ${lastVerdict.word}${lastTest.rates ? ` (${lastTest.rates.cand}% vs ${lastTest.against ? lastTest.rates.prod : lastTest.rates.without}%)` : ""} · ${lastTest.loaded === "observed" ? "Observed" : "Unknown"}`
+                  : "not tested",
+              ].join(" · ")}
+            </Typography>
+          </Stack>
         </Box>
         <Button
           size="small"
           variant="outlined"
           startIcon={<Iconify icon="solar:play-linear" width={14} />}
-          onClick={() => setTesting(latestV(skill))}
+          onClick={() => setTesting(latest)}
         >
           Test
         </Button>
-        <Button
-          size="small"
-          variant="contained"
-          color="primary"
-          onClick={() => setPromoting(true)}
-        >
-          Promote
+        <Button size="small" variant="outlined" onClick={editLatest}>
+          {`Edit latest v${latest}`}
         </Button>
+        <IconButton
+          size="small"
+          aria-label="Skill actions"
+          onClick={(e) => setMenuAnchor(e.currentTarget)}
+        >
+          <Iconify icon="solar:menu-dots-bold" width={18} />
+        </IconButton>
+        <Menu
+          anchorEl={menuAnchor}
+          open={!!menuAnchor}
+          onClose={() => setMenuAnchor(null)}
+        >
+          {[
+            ["Move label", () => setMoving(skill.tags?.staging ?? latest)],
+            ["Compare versions", () => setTab("versions")],
+            ["Install", () => setTab("install")],
+          ].map(([label, fn]) => (
+            <MenuItem
+              key={label}
+              onClick={() => {
+                setMenuAnchor(null);
+                fn();
+              }}
+            >
+              {label}
+            </MenuItem>
+          ))}
+        </Menu>
       </Stack>
+      {viewing !== latest && (
+        <Typography sx={{ typography: "s3", color: "text.tertiary", mt: 0.75 }}>
+          {`Editing starts from latest v${latest}, not the v${viewing} you're viewing.`}
+        </Typography>
+      )}
 
       <Box
         sx={{ borderBottom: "1px solid", borderColor: "divider", mt: 2, mb: 2 }}
       >
-        <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={TAB_SX}>
-          <Tab value="files" label="Files" />
-          <Tab value="versions" label={`Versions · ${skill.versions.length}`} />
-          <Tab value="tests" label="Tests" />
-          <Tab value="results" label="Results" />
-          <Tab value="used" label={`Used by · ${used.length}`} />
-        </Tabs>
+        {/* The same tab row as the agent page (CustomTabs), not a tighter one. */}
+        <CustomTabs
+          sx={{ boxShadow: "none" }}
+          value={tab}
+          onChange={(_, v) => setTab(v)}
+        >
+          {TABS.map((k) => (
+            <Tab key={k} value={k} disableRipple label={TAB_NAMES[k]} />
+          ))}
+        </CustomTabs>
       </Box>
 
       {tab === "files" && (
         <FilesTab
           key={skill.versions.length}
           skill={skill}
+          v={viewing}
+          editNonce={editNonce}
           onSaveVersion={(draft, fromV) => setSaving({ draft, fromV })}
         />
       )}
-      {tab === "versions" && <VersionsTab skill={skill} />}
       {tab === "tests" && (
-        <TestsTab
-          skill={skill}
-          library={library}
-          testers={testers}
-          onSavePlan={(plan) => save(saveTestPlan(settings, skill.id, plan))}
-        />
+        <SubTabs value={sub} onChange={(k) => setTab("tests", k)}>
+          {sub === "results" && (
+            <ResultsTab
+              key={JSON.stringify(Object.keys(skill.tests || {}))}
+              skill={skill}
+              onTest={(v) => setTesting(v)}
+            />
+          )}
+          {sub === "run" && (
+            <RunPanel
+              skill={skill}
+              testers={testers}
+              onRun={(v) => setTesting(v)}
+            />
+          )}
+          {sub === "cases" && (
+            <CasesPanel
+              skill={skill}
+              library={library}
+              testers={testers}
+              onSavePlan={(plan) =>
+                save(saveTestPlan(settings, skill.id, plan))
+              }
+            />
+          )}
+        </SubTabs>
       )}
-      {tab === "results" && (
-        <ResultsTab
-          key={JSON.stringify(Object.keys(skill.tests || {}))}
-          skill={skill}
-          onTest={(v) => setTesting(v)}
-        />
+      {tab === "contexts" && <LinkedContextsTab skill={skill} rows={linked} />}
+      {tab === "runtime" && <RuntimeTab skill={skill} loads={loads} />}
+      {tab === "versions" && (
+        <VersionsTab skill={skill} onMoveLabel={(v) => setMoving(v)} />
       )}
-      {tab === "used" && (
+      {tab === "activity" && <ActivityTab skill={skill} />}
+      {tab === "install" && <InstallTab skill={skill} agents={agents} />}
+      {tab === "agents" && (
         <UsedByTab
           skill={skill}
           settings={settings}
@@ -1844,10 +2363,10 @@ export default function SkillPage() {
           onSave={save}
         />
       )}
-      {prodV == null && tab === "files" && (
+      {skill.tags?.production == null && tab === "files" && (
         <Typography sx={{ typography: "s3", color: "text.tertiary", mt: 1 }}>
-          No version is in production yet. Agents attached to a label get
-          nothing until a version is promoted.
+          No version is in production yet. Agents on a label get nothing until a
+          label moves to a version.
         </Typography>
       )}
 
@@ -1879,20 +2398,21 @@ export default function SkillPage() {
                 }),
               );
               setTesting(null);
-              setTab("results");
+              setTab("tests", "results");
             }}
           />
         )}
       </SideDrawer>
-      {promoting && (
-        <PromoteDialog
+      {moving != null && (
+        <MoveLabelDialog
           skill={skill}
           settings={settings}
           agents={agents}
-          onClose={() => setPromoting(false)}
-          onPromote={(v, tag, reason) => {
+          v={moving}
+          onClose={() => setMoving(null)}
+          onMove={(v, tag, reason) => {
             save(promote(settings, skill.id, v, tag, reason));
-            setPromoting(false);
+            setMoving(null);
           }}
         />
       )}
@@ -1908,6 +2428,7 @@ export default function SkillPage() {
               newVersion(settings, skill.id, { text: md.text, note, files }),
             );
             setSaving(null);
+            setViewV(latestV(skill) + 1);
             if (testAfter) setTesting(latestV(skill) + 1);
           }}
         />
