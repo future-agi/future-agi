@@ -76,7 +76,10 @@ def upsert_langfuse_trace(
     via ``parent_span_id``.
 
     Returns:
-        Tuple of ``(was_created, spans_count, scores_count)``.
+        Tuple of ``(was_created, spans_count, scores_count)``.  ``was_created``
+        is ``None`` when nothing was written: every span id of the trace is
+        already stored under another project and this project has no trace
+        with its id yet.
     """
     trace_data = transformer.transform_trace(assembled_trace, project_id)
 
@@ -141,7 +144,7 @@ def upsert_langfuse_trace(
             # Nothing of this trace can be stored in this project.  Do not
             # create a trace without spans: the connector backfill would
             # fetch it again on every sync.
-            return False, 0, 0
+            return None, 0, 0
         if trace:
             created = False
             for key, val in defaults.items():
