@@ -469,8 +469,8 @@
     },
     {
       "pattern": "e2e/lib/harness_environment_seed.py",
-      "reason": "Inspected E2E seed: the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database. Re-pinned for the environment_needs seed option (TH-10513), which adds a contract key and no statement.",
-      "sha256": "198c01c91d71b96604fadf9e30ef0faf0aa808ef3c25090000fb97859ca82f97"
+      "reason": "Inspected E2E seed (re-pinned after pending_check, which starts a validation through the product service with its workflow dispatch patched out and adds no statement; and for the environment_needs seed option (TH-10513), which adds a contract key and no statement): the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
+      "sha256": "2ae669b88aaeb6640d20be97efb51ee7ca66d03997e08722a935cdc3cd825e03"
     },
     {
       "pattern": "e2e/fixtures/skills-r3/support-application/src/ctxhub_support/business.py",
