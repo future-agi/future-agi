@@ -74,6 +74,7 @@ class ProviderProbe:
     # Statuses that mean "the key is wrong" rather than "the request is wrong".
     rejected_statuses: frozenset[int] = frozenset({401, 403})
     base_aliases: tuple[str, ...] = ()
+    rejected_reasons: frozenset[str] = frozenset()
 
     def applies(self, values: Mapping[str, str]) -> bool:
         return all(str(values.get(alias) or "").strip() for alias in self.aliases)
@@ -341,8 +342,8 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
             "GEMINI_API_KEY",
             "x-goog-api-key",
         ),
-        # Google answers an invalid key with 400 INVALID_ARGUMENT, not 401.
-        rejected_statuses=frozenset({400, 401, 403}),
+        # Google answers an invalid key with 400 and the reason API_KEY_INVALID, not 401.
+        rejected_reasons=frozenset({"API_KEY_INVALID"}),
     ),
     "deepgram": ProviderProbe(
         "Deepgram",
@@ -400,6 +401,20 @@ def _request(
     except ValueError as exc:
         # The connection itself failed (``safe_fetch`` reports it so).
         raise requests.ConnectionError(str(exc)) from None
+
+
+def _error_reasons(response: Any) -> set[str]:
+    try:
+        body = response.json()
+    except ValueError:
+        return set()
+    error = body.get("error") if isinstance(body, dict) else None
+    details = error.get("details") if isinstance(error, dict) else None
+    return {
+        str(item["reason"])
+        for item in (details if isinstance(details, list) else [])
+        if isinstance(item, dict) and item.get("reason")
+    }
 
 
 def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
@@ -479,7 +494,10 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             f"{spec.label}{at} redirected the check (HTTP {response.status_code});"
             f" check {base_name or named}",
         )
-    if response.status_code in spec.rejected_statuses:
+    if response.status_code in spec.rejected_statuses or (
+        response.status_code >= 400
+        and spec.rejected_reasons.intersection(_error_reasons(response))
+    ):
         logger.warning(
             "credential_probe_rejected",
             provider=provider,

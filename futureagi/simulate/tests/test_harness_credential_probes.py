@@ -1412,10 +1412,44 @@ def test_livekit_refusing_the_keys_is_a_rejection(status):
         ]
 
 
+def _google_error(reason):
+    return Mock(
+        status_code=400,
+        json=Mock(
+            return_value={
+                "error": {
+                    "code": 400,
+                    "status": "INVALID_ARGUMENT",
+                    "details": [
+                        {
+                            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                            "reason": reason,
+                        }
+                    ],
+                }
+            }
+        ),
+    )
+
+
 def test_gemini_documented_invalid_key_answer_is_a_rejection(provider_request):
-    provider_request.return_value = Mock(status_code=400)
+    provider_request.return_value = _google_error("API_KEY_INVALID")
 
     assert _rejected_by_real_probe({"GEMINI_API_KEY": "k"}) == ["GEMINI_API_KEY"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _google_error("BAD_REQUEST"),
+        Mock(status_code=400, json=Mock(side_effect=ValueError("not json"))),
+    ],
+    ids=["other-reason", "no-json"],
+)
+def test_gemini_other_bad_requests_are_not_a_rejection(provider_request, answer):
+    provider_request.return_value = answer
+
+    assert _rejected_by_real_probe({"GEMINI_API_KEY": "k"}) == []
 
 
 def test_a_report_names_only_refused_keys_as_rejected(provider_request):
