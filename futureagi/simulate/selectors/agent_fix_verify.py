@@ -96,7 +96,12 @@ def verify_chain(fix_run: AgentFixRun) -> list[AgentFixRun]:
                 environment_id=fix_run.environment_id,
             )
         )
-        .select_related("base_agent_version", "environment")
+        .select_related(
+            "base_agent_version",
+            "environment__agent_version__agent_definition",
+            "environment__agent_version__harness_runtime",
+            "closed_by",
+        )
         .prefetch_related(
             "candidates__agent_version__harness_runtime",
             "candidates__override_by",
@@ -499,6 +504,7 @@ def _verify_check_runs_queryset() -> QuerySet[HostedHarnessJob]:
             "fix_cost_usd",
             "fix_eval_cost_usd",
             "created_at",
+            "terminal_at",
         ).order_by("created_at")
     )
 
@@ -523,7 +529,12 @@ def preload_epoch_context(fix_runs: Sequence[AgentFixRun]) -> dict[str, Any]:
                     environment_id__in=env_ids,
                 )
             )
-            .select_related("base_agent_version", "environment")
+            .select_related(
+                "base_agent_version",
+                "environment__agent_version__agent_definition",
+                "environment__agent_version__harness_runtime",
+                "closed_by",
+            )
             .prefetch_related(
                 "candidates__agent_version__harness_runtime",
                 "candidates__override_by",
@@ -579,8 +590,66 @@ def preload_epoch_context(fix_runs: Sequence[AgentFixRun]) -> dict[str, Any]:
         ).values_list("id", "fix_cost_usd", "fix_eval_cost_usd"):
             check_run_costs[run_id] = (fix_cost, eval_cost)
 
+    lineage_spent_by_run: dict[UUID, Decimal] = {}
+    spend_by_id: dict[UUID, Decimal] = {}
+    parent_by_id: dict[UUID, UUID | None] = {}
+    frontier: set[UUID] = set()
+    for run in fix_runs:
+        own = getattr(run, "fix_spent_usd", None)
+        own_val = Decimal(own) if own is not None else Decimal(run.spent_usd or 0)
+        spend_by_id[run.id] = own_val
+        parent = run.retried_from_id or run.attempt_of_id
+        parent_by_id[run.id] = parent
+        if parent is None:
+            lineage_spent_by_run[run.id] = own_val
+        else:
+            frontier.add(parent)
+
+    missing_ancestors: set[UUID] = set()
+    visited: set[UUID] = {run.id for run in fix_runs}
+    while frontier:
+        to_fetch = frontier - visited
+        if not to_fetch:
+            break
+        visited |= to_fetch
+        missing_ancestors |= to_fetch
+        next_frontier: set[UUID] = set()
+        for (
+            anc_id,
+            retried_from_id,
+            attempt_of_id,
+        ) in AgentFixRun.no_workspace_objects.filter(id__in=to_fetch).values_list(
+            "id", "retried_from_id", "attempt_of_id"
+        ):
+            parent = retried_from_id or attempt_of_id
+            parent_by_id[anc_id] = parent
+            if parent is not None and parent not in visited:
+                next_frontier.add(parent)
+        frontier = next_frontier
+
+    if missing_ancestors:
+        for anc in with_spend(
+            AgentFixRun.no_workspace_objects.filter(id__in=missing_ancestors).only(
+                "id", "spent_usd"
+            )
+        ):
+            spend_by_id[anc.id] = Decimal(getattr(anc, "fix_spent_usd", None) or 0)
+
+    for run in fix_runs:
+        if run.id in lineage_spent_by_run:
+            continue
+        total = Decimal(0)
+        cursor: UUID | None = run.id
+        seen_chain: set[UUID] = set()
+        while cursor is not None and cursor not in seen_chain:
+            seen_chain.add(cursor)
+            total += spend_by_id.get(cursor, Decimal(0))
+            cursor = parent_by_id.get(cursor)
+        lineage_spent_by_run[run.id] = total
+
     return {
         "verify_chains": verify_chains,
         "check_run_costs": check_run_costs,
         "source_run_links": source_run_links,
+        "lineage_spent_by_run": lineage_spent_by_run,
     }
