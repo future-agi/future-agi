@@ -60,11 +60,14 @@ def is_usage_limit(denied: Exception) -> bool:
 
 
 def agent_evaluator_present() -> bool:
-    """Whether the agent evaluator's code is in this build. It asks about the module
-    the evaluators' package (``agentic_eval.core_evals.fi_evals``) imports before it
-    falls back to a stub, so this answer and the stub cannot disagree. A build
-    without it grades a configured eval's every row on that stub."""
-    return _ee("ee.evals.llm.agent_evaluator.evaluator") is not None
+    """Whether a configured eval can be graded in this build. Grading takes
+    ``AgentEvaluator`` from the evaluators' package
+    (``agentic_eval.core_evals.fi_evals``), which falls back to a stub on any
+    import error of that module or of the one beside it: this reads the same name,
+    so the two cannot disagree, and it never raises."""
+    from agentic_eval.core_evals import fi_evals
+
+    return isinstance(fi_evals.AgentEvaluator, type)
 
 
 def agent_message_too_large(

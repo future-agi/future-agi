@@ -58,6 +58,7 @@ from simulate.services.run_asks import (
     launch_run_ask,
     list_run_evaluations,
     question_definitions,
+    sent_questions,
 )
 from simulate.views.run_results_v3 import _execution_for_request
 from tfc.utils.api_contracts import validated_request
@@ -259,17 +260,18 @@ class RunAsksView(APIView):
         data = request.validated_data
         launch_key = data["launch_key"]
         try:
-            definitions = _definitions(request, execution, data["questions"])
-            # A repeat of a launch that went through returns its ask, before
-            # anything is read again or a gate could refuse what it already spent.
+            # A repeat of a launch that went through returns its ask, before any
+            # eval is read again or a gate could refuse what it already spent.
+            sent = sent_questions(data["questions"])
             earlier = earlier_launch(
                 _asks_of(request, execution),
                 launch_key,
-                definitions,
+                sent,
                 data["selection"],
             )
             if earlier is not None:
                 return self._launched(earlier, status.HTTP_200_OK)
+            definitions = _definitions(request, execution, data["questions"])
             selection = _freeze(request, execution, data["selection"])
             try:
                 ask = launch_run_ask(
@@ -285,7 +287,7 @@ class RunAsksView(APIView):
                 earlier = earlier_launch(
                     _asks_of(request, execution),
                     launch_key,
-                    definitions,
+                    sent,
                     data["selection"],
                 )
                 if earlier is None:

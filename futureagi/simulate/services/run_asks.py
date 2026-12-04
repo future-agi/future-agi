@@ -117,13 +117,13 @@ def _one_definition(
         organization=organization,
         workspace_id=workspace_id,
     )
-    config_id = reference.get("eval_config_id")
+    # A config id sent with it only picked the template: the ask grades with the
+    # eval's own settings, not the ones this run applied, so it is not kept.
     return ask_engine.configured_eval(
         key,
         template,
         modality=run_modality(execution),
         mapping=one["mapping"],
-        eval_config_id=None if config_id is None else str(config_id),
     )
 
 
@@ -352,13 +352,15 @@ class LaunchKeyTaken(Exception):
 def earlier_launch(
     asks: QuerySet[SimulateAsk],
     launch_key: uuid.UUID,
-    definitions: Sequence[ask_engine.Definition],
+    sent: Sequence[Mapping[str, Any]],
     selection: dict,
 ) -> SimulateAsk | None:
     """The ask this run already launched under ``launch_key``, or None.
 
-    ``asks`` is this run's asks as the person may read them. A key that launched
-    other calls or other questions is refused: it was not this launch."""
+    ``asks`` is this run's asks as the person may read them; ``sent`` is the
+    request's questions as ``sent_questions`` reads them, without reading any
+    eval again. A key that launched other calls or other questions is refused:
+    it was not this launch."""
     ask = asks.filter(launch_key=launch_key).first()
     if ask is None:
         return None
@@ -368,17 +370,77 @@ def earlier_launch(
         or sorted(launched.get("call_ids") or ())
         == sorted(str(one) for one in selection.get("call_ids") or ())
     )
-    # Each stored question is its definition plus what the launch filled in: a
-    # typed question's saved template, its version. The rest must be the same.
     stored = ask.questions or []
-    wanted = [_as_sent(definition) for definition in definitions]
-    same_questions = len(stored) == len(wanted) and all(
-        {key: question.get(key) for key in one} == one
-        for question, one in zip(stored, wanted, strict=True)
+    same_questions = len(stored) == len(sent) and all(
+        same_question(question, one) for question, one in zip(stored, sent, strict=True)
     )
     if not (same_calls and same_questions):
         raise launch_key_reused()
     return ask
+
+
+def _stored_value(stored: Mapping[str, Any], key: str) -> Any:
+    """``stored[key]``, or what a question stored before the key existed holds
+    for it. Such a question is a configured eval exactly when it was read for a
+    run's modality, which a typed question never is."""
+    if key in stored:
+        return stored[key]
+    if key == "configured":
+        return stored.get("modality") is not None
+    return None
+
+
+def same_question(stored: Mapping[str, Any], sent: Mapping[str, Any]) -> bool:
+    """Whether a stored question is the one sent: every field the request
+    carries is the same (inputs in any order); a key the stored question lacks
+    reads as it did before the key was stored."""
+    for key, value in sent.items():
+        have = _stored_value(stored, key)
+        if key == "inputs":
+            have = sorted(list(pair) for pair in have or ())
+            value = sorted(list(pair) for pair in value)
+        if have != value:
+            return False
+    return True
+
+
+def sent_questions(questions: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The request's questions as a repeat is matched to its launch, reading no
+    eval: a typed question as its definition (made from the request alone), a
+    configured eval as its name and its mapping. So an eval edited or deleted
+    since the launch doesn't stop a repeat finding its ask."""
+    sent: list[dict[str, Any]] = []
+    for index, one in enumerate(questions, start=1):
+        key = f"q{index}"
+        reference = one.get("configured_eval")
+        if reference is None:
+            try:
+                typed = ask_engine.typed_question(
+                    key,
+                    one["question"],
+                    kinds=one["kinds"],
+                    answer_type=one["answer_type"],
+                    labels=one.get("labels") or (),
+                    descriptions=one.get("descriptions") or None,
+                )
+            except SelectionRefused as refused:
+                # Named as question_definitions names it.
+                refused.details.setdefault("question", key)
+                raise
+            sent.append(_as_sent(typed))
+            continue
+        sent.append(
+            {
+                "key": key,
+                "name": str(reference["name"]),
+                "configured": True,
+                "inputs": [
+                    [str(name), str(kind)]
+                    for name, kind in (one.get("mapping") or {}).items()
+                ],
+            }
+        )
+    return sent
 
 
 def _as_sent(definition: ask_engine.Definition) -> dict[str, Any]:

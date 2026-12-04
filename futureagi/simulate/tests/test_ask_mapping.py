@@ -507,6 +507,112 @@ def test_a_kind_read_from_the_runs_own_records_is_sent_as_text_to_the_evaluator(
     assert MARKER in _sent_text(agent_model)
 
 
+def _the_runs_own_record(kind, calls):
+    """Each call's own record of ``kind``, read by the real evidence reader: only
+    the stores it reads from (the environment's seed files, the trace store) are
+    stood in for, as the reader's own tests do."""
+    import json
+    import uuid
+    from contextlib import ExitStack
+    from dataclasses import replace
+
+    from simulate.services import call_evidence as reader
+    from simulate.services.run_traces_v3 import RunTrace
+    from simulate.tests.test_call_evidence import HOSTED
+
+    stack = ExitStack()
+    if kind == Kind.CHECK_RESULTS:
+        for call in calls:
+            call.eval_outputs = {
+                "refund_limit": {
+                    "status": "completed",
+                    "output": "Failed",
+                    "why": MARKER,
+                }
+            }
+            call.save(update_fields=["eval_outputs"])
+    elif kind == Kind.WORLD_STATE_START:
+        trial = {
+            "recorded": True,
+            "start": {
+                "state": "seeded",
+                "against": "sealed_seed",
+                "tables": ["orders"],
+            },
+        }
+        for call in calls:
+            call.call_metadata = {
+                **(call.call_metadata or {}),
+                "harness_trial_state": trial,
+            }
+            call.save(update_fields=["call_metadata"])
+        seed = {
+            "store.json": json.dumps(
+                {"rows": {"orders": [{"id": 1, "note": MARKER}]}}
+            ).encode()
+        }
+        stack.enter_context(
+            patch.object(
+                reader,
+                "hosted_trial",
+                return_value=replace(HOSTED, environment_version_id=uuid.uuid4()),
+            )
+        )
+        stack.enter_context(
+            patch.object(reader, "_environment_files", return_value=seed)
+        )
+    elif kind == Kind.AGENT_TRACES:
+
+        def traces(source, *, call_execution_id):
+            return [
+                RunTrace(
+                    trace_id=f"t-{call_execution_id}",
+                    name=f"lookup_order {MARKER}",
+                    start_time=None,
+                    status="OK",
+                    latency_ms=12,
+                    call_execution_id=call_execution_id,
+                )
+            ]
+
+        stack.enter_context(
+            patch.object(reader, "run_traces_source", return_value=object())
+        )
+        stack.enter_context(patch.object(reader, "read_run_traces", side_effect=traces))
+    return stack
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("kind", list(READ_FROM_THE_RUN), ids=lambda kind: kind.value)
+def test_a_kind_read_by_the_real_reader_from_the_runs_own_records_reaches_the_evaluator(
+    organization,
+    workspace,
+    user,
+    calls,
+    selection,
+    gate_passes,
+    queued,
+    agent_model,
+    kind,
+):
+    template = _agent_template(organization, workspace, user)
+    with _the_runs_own_record(kind, calls):
+        ask = _launch(
+            selection,
+            organization,
+            workspace,
+            user,
+            configured_eval(
+                "c1", template, modality="voice", mapping={"agent_prompt": kind}
+            ),
+        )
+        ask_engine.grade_row(str(typed._rows(ask)[0].id))
+
+    row = typed._rows(ask)[0]
+    assert row.state == SimulateEvalResult.State.ANSWERED, row.reason
+    assert MARKER in _sent_text(agent_model)
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize("kind", list(READ_FROM_THE_RUN), ids=lambda kind: kind.value)
 def test_a_kind_read_from_the_runs_own_records_is_size_checked_before_it_is_sent(
