@@ -15,7 +15,9 @@ class HarnessSourceScopeSerializer(StrictInputSerializer):
     kind = serializers.ChoiceField(choices=HarnessSourceReview.Owner.choices)
     id = serializers.UUIDField()
     revision = serializers.IntegerField(required=False, min_value=1)
-    schema_digest = serializers.RegexField(r"\Asha256:[0-9a-f]{64}\Z", required=False)
+    schema_digest = serializers.RegexField(
+        r"^sha256:[0-9a-f]{64}$", max_length=71, trim_whitespace=False, required=False
+    )
     environment_version_id = serializers.UUIDField(required=False)
     expected_draft = HarnessSourceDraftRefSerializer(required=False)
     target_table = serializers.CharField(required=False, max_length=255)
@@ -61,7 +63,7 @@ class HarnessSourceReviewCreateSerializer(HarnessDesignSourceSelectionSerializer
 class HarnessSourceReviewCancelSerializer(StrictInputSerializer):
     expected_revision = serializers.IntegerField(min_value=1)
     expected_draft_digest = serializers.RegexField(
-        r"\Asha256:[0-9a-f]{64}\Z", allow_null=True
+        r"^sha256:[0-9a-f]{64}$", max_length=71, trim_whitespace=False, allow_null=True
     )
 
 
@@ -118,8 +120,12 @@ class HarnessSourceReviewReprepareSerializer(StrictInputSerializer):
 
 
 class HarnessSourceReviewAcceptSerializer(HarnessSourceReviewCancelSerializer):
-    expected_draft_digest = serializers.RegexField(r"\Asha256:[0-9a-f]{64}\Z")
-    expected_schema_digest = serializers.RegexField(r"\Asha256:[0-9a-f]{64}\Z")
+    expected_draft_digest = serializers.RegexField(
+        r"^sha256:[0-9a-f]{64}$", max_length=71, trim_whitespace=False
+    )
+    expected_schema_digest = serializers.RegexField(
+        r"^sha256:[0-9a-f]{64}$", max_length=71, trim_whitespace=False
+    )
     decisions = JsonObjectRequestField()
     idempotency_key = serializers.CharField(max_length=128)
 
@@ -146,6 +152,8 @@ class HarnessSourceScenarioGenerationSerializer(serializers.Serializer):
     generated_scenarios = HarnessSourceGeneratedScenarioSerializer(many=True)
     suite_draft = serializers.JSONField(allow_null=True)
     error = serializers.CharField(allow_null=True)
+    # Failed before any paid call on unsaved scenario edits; it does not hold Save.
+    failed_before_generation = serializers.BooleanField(required=False)
 
 
 class HarnessSourceReviewReadSerializer(serializers.Serializer):

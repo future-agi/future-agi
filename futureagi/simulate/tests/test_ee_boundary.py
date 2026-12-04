@@ -1,0 +1,135 @@
+"""The ask code reaches ``ee`` only through ``simulate.ee_boundary``, and each
+boundary function gives the open build's answer when its ``ee`` code is absent.
+
+Absence is simulated by setting the module to None in ``sys.modules``, which makes
+its import raise ImportError exactly as on a build without ``ee/``.
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+from simulate import ee_boundary
+
+SIMULATE = Path(ee_boundary.__file__).resolve().parent
+ASK_MODULES = (
+    "services/ask_engine.py",
+    "services/ask_selection.py",
+    "services/call_evidence.py",
+    "services/run_asks.py",
+    "selectors/run_asks.py",
+    "serializers/run_ask.py",
+    "views/run_asks.py",
+    "models/ask.py",
+    "models/eval_result_store.py",
+    "migrations/0140_simulate_ask_and_eval_result.py",
+)
+
+
+def _ee_imports(path: Path) -> list[str]:
+    found = []
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.Import):
+            found += [a.name for a in node.names if a.name.split(".")[0] == "ee"]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            if (node.module or "").split(".")[0] == "ee":
+                found.append(node.module)
+    return found
+
+
+@pytest.mark.parametrize("module", ASK_MODULES)
+def test_the_ask_code_imports_no_ee_module_but_through_the_boundary(module):
+    assert _ee_imports(SIMULATE / module) == []
+
+
+def _absent(*modules):
+    return patch.dict("sys.modules", dict.fromkeys(modules))
+
+
+def test_without_billing_nothing_is_metered():
+    with _absent("ee.usage.services.metering", "ee.usage.exceptions"):
+        assert ee_boundary.eval_usage_check("org", "call") is None
+        assert ee_boundary.is_usage_limit(RuntimeError("no")) is False
+
+
+def test_without_the_agent_evaluator_nothing_is_cut_and_nothing_is_offered():
+    with _absent(
+        "ee.evals.llm.agent_evaluator.evaluator",
+        "ee.evals.llm.agent_evaluator.context.budget",
+    ):
+        assert ee_boundary.agent_message_too_large("x", {"a": "b"}, "mustache") is False
+        assert ee_boundary.agent_criteria_read_context("x", None) is True
+
+
+def test_without_the_decision_models_code_nothing_is_too_large():
+    template = SimpleNamespace(config={"rule_prompt": "x"}, choice_scores={})
+    with _absent("ee.evals.llm.custom_prompt_evaluator.rendering", "ee.jev.mapping"):
+        assert ee_boundary.decision_input_too_large("jev-latest", template, {}) is False
+
+
+def test_a_failure_is_described_by_the_one_shared_describer_not_a_copy():
+    from simulate.services import ask_engine
+    from tfc import ee_gates
+
+    assert not hasattr(ee_boundary, "describe_evaluator_failure")
+    assert ask_engine.describe_jev_error is ee_gates.describe_jev_error
+    with _absent("ee.decisions.errors", "ee.jev.errors"):
+        assert ee_gates.describe_jev_error(RuntimeError("x")) is None
+
+
+def test_a_module_that_is_present_but_cannot_find_its_own_dependency_is_raised(
+    tmp_path, monkeypatch
+):
+    package = tmp_path / "boundary_probe_pkg"
+    package.mkdir()
+    (package / "__init__.py").write_text("")
+    (package / "inner.py").write_text("import a_dependency_this_build_lacks\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    with pytest.raises(ModuleNotFoundError) as raised:
+        ee_boundary._ee("boundary_probe_pkg.inner")
+
+    assert raised.value.name == "a_dependency_this_build_lacks"
+
+
+def test_a_module_or_a_parent_package_that_is_not_there_is_absent():
+    assert ee_boundary._ee("no_such_package_here.inner") is None
+    assert ee_boundary._ee("no_such_package_here") is None
+
+
+def test_the_agent_evaluators_deadline_is_read_from_it():
+    evaluator = pytest.importorskip("ee.evals.llm.agent_evaluator.evaluator")
+
+    assert ee_boundary.agent_run_deadline_seconds() == float(
+        evaluator.AGENT_RUN_TIMEOUT_SECONDS
+    )
+    with _absent("ee.evals.llm.agent_evaluator.evaluator"):
+        assert ee_boundary.agent_run_deadline_seconds() is None
+
+
+def test_with_billing_a_usage_limit_is_recognised():
+    exceptions = pytest.importorskip("ee.usage.exceptions")
+    refusal = exceptions.UsageLimitExceeded.__new__(exceptions.UsageLimitExceeded)
+
+    assert ee_boundary.is_usage_limit(refusal) is True
+    assert ee_boundary.is_usage_limit(RuntimeError("no")) is False
+
+
+def test_the_give_up_for_a_claimed_row_outlasts_the_longest_deadline_and_a_margin():
+    from datetime import timedelta
+
+    from simulate.services import ask_engine, ask_selection
+
+    longest = max(
+        ask_selection.TYPED_GRADING_DEADLINE_SECONDS,
+        ee_boundary.agent_run_deadline_seconds() or 0,
+    )
+
+    assert ask_engine.GRADING_GIVE_UP > (
+        timedelta(seconds=longest) + ask_engine.SETTLE_MARGIN
+    )

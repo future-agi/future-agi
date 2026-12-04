@@ -34,6 +34,7 @@ const percent = (value, digits = 1) =>
 
 const categoryLabel = (attribute, row) => {
   if (!row.present) return "(missing)";
+  if (row.value === null) return "(no text value)";
   if (attribute === "slice" && row.value === "default")
     return "All other units";
   return row.value;
@@ -271,7 +272,7 @@ export default function SamplingAuditPanel({ taskId }) {
               </TableHead>
               <TableBody>
                 {item.categories.map((row) => (
-                  <TableRow key={`${row.present}:${row.value}`}>
+                  <TableRow key={JSON.stringify([row.present, row.value])}>
                     <TableCell>{categoryLabel(item.attribute, row)}</TableCell>
                     <TableCell>{percent(row.population_share)}</TableCell>
                     <TableCell>{percent(row.sample_share)}</TableCell>

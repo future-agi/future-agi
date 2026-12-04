@@ -179,12 +179,12 @@ describe("a launched epoch", () => {
     );
   });
 
-  it("makes Open pull request the main action on a ready GitHub epoch", () => {
+  it("makes Ship Candidate N the main action on a ready GitHub epoch", () => {
     const status = launched({ state: "ready", candidates: [winner()] });
     expect(epochLabel(status)).toBe("Ready for review");
     expect(primaryAction(status)).toEqual({
       kind: "ship",
-      label: "Open pull request",
+      label: "Ship Candidate 1",
     });
     expect(secondaryActions(status)).toEqual([
       { kind: "view", label: "View Epoch 3" },
@@ -194,7 +194,7 @@ describe("a launched epoch", () => {
     );
   });
 
-  it("makes Make default the main action on a ready uploaded agent", () => {
+  it("makes Ship Candidate N the main action on a ready uploaded agent", () => {
     const fix = epoch({
       state: "ready",
       agent: { kind: "archive" },
@@ -202,7 +202,7 @@ describe("a launched epoch", () => {
     });
     expect(primaryAction({ epoch: fix })).toEqual({
       kind: "ship",
-      label: "Make default",
+      label: "Ship Candidate 1",
     });
   });
 

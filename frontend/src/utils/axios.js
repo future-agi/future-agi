@@ -100,13 +100,17 @@ const avoidRedirect = [
 ];
 
 const usesContextCredential = (config) =>
-  /^Context(?:\s|$)/i.test(String(AxiosHeaders.from(config?.headers).get("Authorization") ?? ""));
+  /^Context(?:\s|$)/i.test(
+    String(AxiosHeaders.from(config?.headers).get("Authorization") ?? ""),
+  );
 
 axiosInstance.interceptors.request.use((config) => {
   if (usesContextCredential(config)) {
     const headers = AxiosHeaders.from(config.headers);
     if (headers.has("X-Api-Key") || headers.has("X-Secret-Key")) {
-      throw new Error("Context credentials cannot be combined with API/secret headers.");
+      throw new Error(
+        "Context credentials cannot be combined with API/secret headers.",
+      );
     }
   }
   return checkRequestContract(config);
@@ -1660,6 +1664,11 @@ export const endpoints = {
       apiPath("/simulate/agent-definitions/{agent_id}/versions/change/", {
         agent_id: id,
       }),
+    versionValues: (id, version) =>
+      apiPath(
+        "/simulate/agent-definitions/{agent_id}/versions/{version_id}/values/",
+        { agent_id: id, version_id: version },
+      ),
     productionVersion: (id, version) =>
       apiPath(
         "/simulate/agent-definitions/{agent_id}/versions/{version_id}/production/",
@@ -1687,6 +1696,7 @@ export const endpoints = {
     scanDetail: (id) =>
       apiPath("/simulate/agents/scan/{scan_id}/", { scan_id: id }),
     connect: apiPath("/simulate/agents/connect/"),
+    connected: apiPath("/simulate/agents/connected/"),
     connectAvailability: apiPath("/simulate/agents/connect/availability/"),
     codeTree: (id, version) =>
       apiPath(
@@ -1918,6 +1928,14 @@ export const endpoints = {
     detail: (id) => apiPath("/simulate/api/agent-fix-runs/{id}/", { id }),
     stop: (id) => apiPath("/simulate/api/agent-fix-runs/{id}/stop/", { id }),
     retry: (id) => apiPath("/simulate/api/agent-fix-runs/{id}/retry/", { id }),
+    notify: (id) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/notify/", { id }),
+    continueRun: (id) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/continue/", { id }),
+    recheck: (id) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/recheck/", { id }),
+    disposition: (id) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/disposition/", { id }),
     makeDefault: (id, candidateId) =>
       apiPath(
         "/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/make-default/",
@@ -1939,6 +1957,9 @@ export const endpoints = {
       apiPath("/simulate/api/agent-fix-runs/coding-agent-brief/"),
     verdict: (id) =>
       apiPath("/simulate/api/agent-fix-runs/{id}/verdict/", { id }),
+    verifyOptions: () =>
+      apiPath("/simulate/api/agent-fix-runs/verify-options/"),
+    verifyChange: () => apiPath("/simulate/api/agent-fix-runs/verify-change/"),
   },
   // An epoch run from an Error Feed issue, before and after it launches.
   agentFixIssues: {
@@ -1973,6 +1994,26 @@ export const endpoints = {
       apiPath("/simulate/v3/test-executions/{test_execution_id}/export/", {
         test_execution_id: id,
       }),
+    // Questions asked about a run's calls: list and launch, check, one ask,
+    // and stop.
+    asks: (id) =>
+      apiPath("/simulate/v3/test-executions/{test_execution_id}/asks/", {
+        test_execution_id: id,
+      }),
+    askCheck: (id) =>
+      apiPath("/simulate/v3/test-executions/{test_execution_id}/asks/check/", {
+        test_execution_id: id,
+      }),
+    askDetail: (id, askId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/",
+        { test_execution_id: id, ask_id: askId },
+      ),
+    askStop: (id, askId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/stop/",
+        { test_execution_id: id, ask_id: askId },
+      ),
   },
   optimizeSimulate: {
     createOptimization: apiPath("/simulate/api/agent-prompt-optimiser/"),

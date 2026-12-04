@@ -23,6 +23,8 @@ export function useRunsSummary(env, envState, paging, graphRuns = RUNS_PAGE_SIZE
     count,
     coveredScenarioCount,
     isLoading: runsLoading,
+    error,
+    refetch,
   } = useEnvironmentRuns(env, envState, paging);
   // The graph's runs are the newest few: the head of the table's first page.
   // Same page and size as the table's, so on page 1 it is the same query and
@@ -79,9 +81,11 @@ export function useRunsSummary(env, envState, paging, graphRuns = RUNS_PAGE_SIZE
       count,
       coveredScenarioCount,
       isLoading: runsLoading,
+      error,
+      refetch,
     };
     // scoreKey stands in for scoresById (fresh object each render); runs is stable
     // across renders while the query data is unchanged.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runs, graphRunList, scoreKey, runsLoading, count, coveredScenarioCount]);
+  }, [runs, graphRunList, scoreKey, runsLoading, count, coveredScenarioCount, error, refetch]);
 }

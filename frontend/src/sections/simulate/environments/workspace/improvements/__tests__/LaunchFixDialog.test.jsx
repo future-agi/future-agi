@@ -136,7 +136,7 @@ describe("LaunchFixDialog", () => {
     );
     expect(
       screen.getByText(
-        "11 failing, and up to 33 variations of them · 6 protected",
+        "11 failing, and up to 33 variations of them · 6 must-pass",
       ),
     ).toBeInTheDocument();
     expect(protectCases().getByText("6 of 6")).toBeInTheDocument();
@@ -319,7 +319,7 @@ describe("LaunchFixDialog", () => {
     await pickOption(user, "Time limit", "1 h");
     expect(
       screen.getByText(
-        "Fix 11 failing cases without breaking 6 protected cases, changing instructions and tools only, up to 5,000 credits or 1 h.",
+        "Fix 11 failing cases without breaking 6 must-pass cases, changing instructions and tools only, up to 5,000 credits or 1 h.",
       ),
     ).toBeInTheDocument();
   });
@@ -1022,7 +1022,7 @@ describe("LaunchFixDialog", () => {
       expect(await screen.findByText(/lock 2026\.11\.1/)).toBeInTheDocument();
       expect(
         screen.getByText(
-          "12 failing: 10 to fix, 2 held back to prove it · 5 protected",
+          "12 failing: 10 to fix, 2 held back to prove it · 5 must-pass",
         ),
       ).toBeInTheDocument();
 

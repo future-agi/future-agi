@@ -7,8 +7,8 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 // - The train split, a run of chosen scenarios of a split, a split refused on unlocked versions, a coding
 //   agent's split refused, and a re-run keeping its split: simulate/tests/test_harness_versioning_picks.py
 //   and run/__tests__/RunDialog.test.jsx.
-// - Compare withholding its verdicts across splits or locked versions: simulate/tests/test_harness_run_compare.py
-//   and runs/summary/__tests__/RunCompare.test.jsx.
+// - Compare withholding its verdicts across splits or locked versions: simulate/tests/test_harness_run_compare.py,
+//   simulate/tests/test_harness_compare_runs.py and runs/compare/__tests__/WorkspaceRunCompare.test.jsx.
 // - What the run does once it starts: the E2E stack has no simulation runner (see
 //   epoch-limits-rerun.spec.ts), so the flow asserts up to the persisted run job and its reads, never
 //   its calls or scores.
@@ -201,7 +201,9 @@ test(
       // what the run was pinned to: scenarios version, lock and split (RunDetail.jsx, runDetails).
       const title = page.getByText(/^Run \d+$/);
       await expect(title).toBeVisible({ timeout: UI_READY });
-      const subLine = page.getByText(new RegExp(`^agent ${escape(agentLabel)} · env ${environmentLabel}(?: · |$)`));
+      const subLine = page.getByText(
+        new RegExp(`^agent ${escape(agentLabel)}(?: · [^·]+)? · env ${environmentLabel}(?: · |$)`),
+      );
       await subLine.hover();
       await expect(page.getByRole('tooltip')).toContainText(
         `scenarios ${suiteLabel} · lock ${lockedVersion.label} · test`,

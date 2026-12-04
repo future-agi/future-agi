@@ -10,6 +10,7 @@ import {
 } from "@mui/material";
 
 import { RUN_DIALOG_COPY as COPY } from "../workspace.constants";
+import { asLine } from "./readiness/readinessView";
 
 const boxSx = {
   border: "1px solid",
@@ -54,9 +55,13 @@ export default function HeldBackBox({ shownRows = [], selection }) {
   const [showAll, setShowAll] = useState(false);
   const held = selection?.held_back;
   if (!held?.count) return null;
-  // Ours first: a lifecycle row's words from the server are every scenario's own reason joined.
+  // Ours first: a lifecycle row's words from the server are every scenario's own reason joined. A failed check's are
+  // the reason a run is refused with.
   const reasonText = (row) =>
-    COPY.heldCodes[row] || selection.reasons?.[row] || row;
+    (row === "pair_failed" && asLine(selection.reasons?.[row])) ||
+    COPY.heldCodes[row] ||
+    selection.reasons?.[row] ||
+    row;
   const byKey = held.by_key ?? {};
   const ownReason = held.reason_by_key ?? {};
   const items = held.keys.map((key) => ({

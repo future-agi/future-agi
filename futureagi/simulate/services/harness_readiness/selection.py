@@ -297,7 +297,7 @@ def selection_report(
     placed = placement.placed
     requested = len(placed)
     held_back, held_counts, held_reasons = _held_back(
-        placement, report["rows"], report["workers"]
+        placement, report["rows"], report["workers"], report["validation"]
     )
     by_bucket: dict[Bucket, list[str]] = {bucket: [] for bucket in BUCKETS}
     for one in placed:
@@ -581,7 +581,10 @@ _CASE_ROWS = (
 
 
 def _held_back(
-    placement: Any, rows: list[Any], workers: list[WorkerBoundaryView]
+    placement: Any,
+    rows: list[Any],
+    workers: list[WorkerBoundaryView],
+    checked: validation.ValidationView | None = None,
 ) -> tuple[list[str], Counter[str], dict[str, str]]:
     """The cases a run of the placed selection holds back, per holding row or worker, with each one's reason."""
     dropped = [
@@ -598,6 +601,10 @@ def _held_back(
     reasons = {
         row["id"]: row["reason"] or row["label"] for row in rows if row["id"] in by
     }
+    error = checked["error"] if checked is not None else None
+    if "pair_failed" in by and error is not None:
+        # The reason a run of these versions is refused with.
+        reasons["pair_failed"] = error["reason"]
     if NO_DOOR_ROW in by:
         reasons[NO_DOOR_ROW] = NO_DOOR_REASON
     # A worker is not a row: a case it holds back reads ALK's sealed cause, or its bypass.
@@ -663,7 +670,9 @@ def select_for_run(
         workers=report["workers"],
         lifecycle_gate=lifecycle_gate,
     )
-    held, by, reasons = _held_back(placement, report["rows"], report["workers"])
+    held, by, reasons = _held_back(
+        placement, report["rows"], report["workers"], report["validation"]
+    )
     return RunPlan(
         view={
             **_scope(pairing, placement, keys),
