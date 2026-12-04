@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import {
   Box,
   Button,
@@ -580,6 +580,23 @@ export default function LiveParticipantsStrip({
     ],
   );
 
+  const handleShowInTranscript = useCallback(
+    (location) => {
+      if (!onJumpToTurn) return;
+      const selectedStepObj = liveSequence?.steps?.find(
+        (step) => step.n === selectedStep,
+      );
+      const sourceTurnIndex =
+        typeof selectedStepObj?.sourceTurnIndex === "number"
+          ? selectedStepObj.sourceTurnIndex
+          : undefined;
+      onJumpToTurn(
+        sourceTurnIndex != null ? { ...location, sourceTurnIndex } : location,
+      );
+    },
+    [onJumpToTurn, liveSequence, selectedStep],
+  );
+
   if (!model.shouldShow) {
     return null;
   }
@@ -769,7 +786,9 @@ export default function LiveParticipantsStrip({
               seq={liveSequence}
               selected={selectedStep}
               onSelect={setSelectedStep}
-              onShowInTranscript={onJumpToTurn || undefined}
+              onShowInTranscript={
+                onJumpToTurn ? handleShowInTranscript : undefined
+              }
             />
           ) : (
             <Typography sx={{ typography: "s3", color: "text.tertiary" }}>

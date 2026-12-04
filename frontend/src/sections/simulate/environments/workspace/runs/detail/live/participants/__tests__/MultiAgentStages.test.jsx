@@ -499,6 +499,117 @@ describe("Multi-agent CallPlayer worker lanes and hand-off Moments", () => {
     expect(openBilling.start).toBe(4);
     expect(openBilling.end).toBe(31);
   });
+
+  it("jumps to the sender delegation turn and seeks to its start timestamp from SequenceDiagram Show in transcript on sender-side hand-offs", () => {
+    const senderHandoffTurns = [
+      {
+        scenario_key: "sender-call-jump__t1",
+        turn: 0,
+        role: LIVE_TURN_ROLE.CALLER,
+        participant: "Margaret Whitaker",
+        start_ms: 0,
+        end_ms: 2000,
+        text: "Refund my damaged order and rush a replacement.",
+        tool_calls: [],
+        handoff: null,
+      },
+      {
+        scenario_key: "sender-call-jump__t1",
+        turn: 1,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Front desk",
+        start_ms: 2200,
+        end_ms: 4000,
+        text: "Bringing in Billing first.",
+        tool_calls: [],
+        handoff: { from: "Front desk", to: "Billing" },
+      },
+      {
+        scenario_key: "sender-call-jump__t1",
+        turn: 2,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Billing",
+        start_ms: 4200,
+        end_ms: 7000,
+        text: "Refund approved; handing off to Shipping for replacement.",
+        tool_calls: [],
+        handoff: { from: "Billing", to: "Shipping" },
+      },
+      {
+        scenario_key: "sender-call-jump__t1",
+        turn: 3,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Shipping",
+        start_ms: 7200,
+        end_ms: 10000,
+        text: "Overnight replacement booked.",
+        tool_calls: [],
+        handoff: null,
+      },
+      {
+        scenario_key: "sender-call-jump__t1",
+        turn: 4,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Front desk",
+        start_ms: 10500,
+        end_ms: 12500,
+        text: "Both refund and replacement are confirmed.",
+        tool_calls: [],
+        handoff: { from: "Shipping", to: "Front desk" },
+      },
+    ];
+
+    render(
+      <CallPlayer
+        run={{
+          agent: {
+            type_stage: LIVE_STAGE_TYPE.CALL,
+            connector: LIVE_AGENT_CONNECTOR.VAPI,
+            provider: LIVE_AGENT_CONNECTOR.VAPI,
+            multi_agent: true,
+          },
+        }}
+        trial={{
+          call_execution_id: "call-sender-jump",
+          persona_label: "Margaret Whitaker",
+          state: LIVE_TRIAL_STATE.DONE,
+          verdict: LIVE_TRIAL_VERDICT.PASSED,
+        }}
+        evidence={{
+          turns: senderHandoffTurns,
+          recording: {
+            combined_url: "https://cdn.example.com/sender-jump.mp3",
+            customer_url: null,
+            assistant_url: null,
+            duration_ms: 15000,
+          },
+          listen: { available: false, url: null, reason: "call_ended" },
+          final: true,
+        }}
+        isLive={false}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("mock-init-multitrack"));
+    fireEvent.click(screen.getByTestId("participants-toggle-sequence"));
+
+    const sequencePanel = screen.getByTestId(
+      "live-participants-sequence-panel",
+    );
+    const shippingDelegationRow = sequencePanel.querySelector('[data-row="3"]');
+    expect(shippingDelegationRow).toBeTruthy();
+    fireEvent.click(shippingDelegationRow);
+
+    const showBtn = within(sequencePanel).getByRole("button", {
+      name: /Show in transcript/,
+    });
+    fireEvent.click(showBtn);
+
+    expect(mockSetTime).toHaveBeenLastCalledWith(4.2);
+    expect(screen.getByTestId("call-active-utterance")).toHaveTextContent(
+      "Refund approved; handing off to Shipping for replacement.",
+    );
+  });
 });
 
 describe("Multi-agent and multi-channel ThreadView", () => {

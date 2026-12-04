@@ -615,4 +615,249 @@ describe("participants.utils", () => {
     expect(receiverHandoffs[1].parent).toBe(receiverHandoffs[0].n);
     expect(receiverSeq.problems).toEqual([]);
   });
+
+  it("keeps distinct Unicode and punctuation-differentiated worker names in separate lanes, hand-offs, and filters", () => {
+    const turns = [
+      {
+        scenario_key: "unicode-punct__t1",
+        turn: 0,
+        role: LIVE_TURN_ROLE.CALLER,
+        participant: "Customer",
+        start_ms: 0,
+        end_ms: 1500,
+        text: "Please check shipping and invoicing across EU regions.",
+        tool_calls: [],
+        handoff: null,
+      },
+      {
+        scenario_key: "unicode-punct__t1",
+        turn: 1,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Front desk",
+        start_ms: 1600,
+        end_ms: 2800,
+        text: "Delegating to 配送 first.",
+        tool_calls: [],
+        handoff: { from: "Front desk", to: "配送" },
+      },
+      {
+        scenario_key: "unicode-punct__t1",
+        turn: 2,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "配送",
+        start_ms: 3000,
+        end_ms: 4800,
+        text: "配送 status verified.",
+        tool_calls: [],
+        handoff: { from: "配送", to: "請求" },
+      },
+      {
+        scenario_key: "unicode-punct__t1",
+        turn: 3,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "請求",
+        start_ms: 5000,
+        end_ms: 6800,
+        text: "請求 invoice confirmed.",
+        tool_calls: [],
+        handoff: { from: "請求", to: "Front desk" },
+      },
+      {
+        scenario_key: "unicode-punct__t1",
+        turn: 4,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Front desk",
+        start_ms: 7000,
+        end_ms: 8200,
+        text: "Checking Billing EU and Billing-EU.",
+        tool_calls: [],
+        handoff: { from: "Front desk", to: "Billing EU" },
+      },
+      {
+        scenario_key: "unicode-punct__t1",
+        turn: 5,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Billing EU",
+        start_ms: 8400,
+        end_ms: 10000,
+        text: "Billing EU ledger checked.",
+        tool_calls: [],
+        handoff: { from: "Billing EU", to: "Billing-EU" },
+      },
+      {
+        scenario_key: "unicode-punct__t1",
+        turn: 6,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Billing-EU",
+        start_ms: 10200,
+        end_ms: 12000,
+        text: "Billing-EU tax code verified.",
+        tool_calls: [],
+        handoff: { from: "Billing-EU", to: "Front desk" },
+      },
+      {
+        scenario_key: "unicode-punct__t1",
+        turn: 7,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Front desk",
+        start_ms: 12200,
+        end_ms: 14000,
+        text: "All four teams confirmed your request.",
+        tool_calls: [],
+        handoff: null,
+      },
+    ];
+
+    const model = deriveLiveParticipantsModel({
+      run: { agent: { type_stage: "chat", multi_agent: true } },
+      trial: {
+        persona_label: "Customer",
+        state: LIVE_TRIAL_STATE.DONE,
+        verdict: LIVE_TRIAL_VERDICT.PASSED,
+      },
+      evidence: { turns, final: true },
+      isLive: false,
+    });
+
+    expect(model.workers.map((worker) => worker.name)).toEqual([
+      "配送",
+      "請求",
+      "Billing EU",
+      "Billing-EU",
+    ]);
+    const workerIds = model.workers.map((worker) => worker.id);
+    expect(new Set(workerIds).size).toBe(4);
+
+    const [shippingJp, billingJp, billingEuSpace, billingEuDash] =
+      model.workers;
+    expect(turnMatchesParticipant(turns[2], shippingJp.id, model)).toBe(true);
+    expect(turnMatchesParticipant(turns[3], shippingJp.id, model)).toBe(false);
+    expect(turnMatchesParticipant(turns[3], billingJp.id, model)).toBe(true);
+    expect(turnMatchesParticipant(turns[1], billingJp.id, model)).toBe(false);
+    expect(turnMatchesParticipant(turns[5], billingEuSpace.id, model)).toBe(
+      true,
+    );
+    expect(turnMatchesParticipant(turns[6], billingEuSpace.id, model)).toBe(
+      false,
+    );
+    expect(turnMatchesParticipant(turns[6], billingEuDash.id, model)).toBe(
+      true,
+    );
+    expect(turnMatchesParticipant(turns[4], billingEuDash.id, model)).toBe(
+      false,
+    );
+
+    const seq = buildLiveSequenceModel({
+      run: { agent: { type_stage: "chat", multi_agent: true } },
+      trial: {
+        persona_label: "Customer",
+        state: LIVE_TRIAL_STATE.DONE,
+        verdict: LIVE_TRIAL_VERDICT.PASSED,
+      },
+      evidence: { turns, final: true },
+      isLive: false,
+    });
+
+    expect(seq).not.toBeNull();
+    const workerLanes = seq.lanes.filter((lane) => workerIds.includes(lane.id));
+    expect(workerLanes).toHaveLength(4);
+    const handoffTargets = seq.steps
+      .filter((step) => step.kind === "handoff")
+      .map((step) => step.to);
+    expect(new Set(handoffTargets).size).toBe(4);
+    expect(seq.problems).toEqual([]);
+  });
+
+  it("maps sender-side worker delegations back to the sender turn instead of the receiver answer turn", () => {
+    const turns = [
+      {
+        scenario_key: "sender-jump__t1",
+        turn: 0,
+        role: LIVE_TURN_ROLE.CALLER,
+        participant: "Margaret Whitaker",
+        start_ms: 0,
+        end_ms: 2000,
+        text: "Refund my damaged order and rush a replacement.",
+        tool_calls: [],
+        handoff: null,
+      },
+      {
+        scenario_key: "sender-jump__t1",
+        turn: 1,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Front desk",
+        start_ms: 2200,
+        end_ms: 4000,
+        text: "Bringing in Billing first.",
+        tool_calls: [],
+        handoff: { from: "Front desk", to: "Billing" },
+      },
+      {
+        scenario_key: "sender-jump__t1",
+        turn: 2,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Billing",
+        start_ms: 4200,
+        end_ms: 7000,
+        text: "Refund approved; handing off to Shipping for replacement.",
+        tool_calls: [],
+        handoff: { from: "Billing", to: "Shipping" },
+      },
+      {
+        scenario_key: "sender-jump__t1",
+        turn: 3,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Shipping",
+        start_ms: 7200,
+        end_ms: 10000,
+        text: "Overnight replacement booked.",
+        tool_calls: [],
+        handoff: null,
+      },
+      {
+        scenario_key: "sender-jump__t1",
+        turn: 4,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Front desk",
+        start_ms: 10500,
+        end_ms: 12500,
+        text: "Both refund and replacement are confirmed.",
+        tool_calls: [],
+        handoff: { from: "Shipping", to: "Front desk" },
+      },
+    ];
+
+    const seq = buildLiveSequenceModel({
+      run: { agent: { type_stage: "call", multi_agent: true } },
+      trial: {
+        persona_label: "Margaret Whitaker",
+        state: LIVE_TRIAL_STATE.DONE,
+        verdict: LIVE_TRIAL_VERDICT.PASSED,
+      },
+      evidence: { turns, final: true },
+      isLive: false,
+    });
+
+    const shippingHandoff = seq.steps.find(
+      (step) => step.kind === "handoff" && step.to === "worker:shipping",
+    );
+    expect(shippingHandoff).toBeDefined();
+    expect(shippingHandoff.at).toBe(4.2);
+    expect(shippingHandoff.sourceTurnIndex).toBe(2);
+
+    // Works both via timestamp-only lookup and explicit sourceTurnIndex.
+    expect(
+      findTurnIndexForSequenceStep(turns, {
+        turn: shippingHandoff.turn,
+        at: shippingHandoff.at,
+      }),
+    ).toBe(2);
+    expect(
+      findTurnIndexForSequenceStep(turns, {
+        turn: shippingHandoff.turn,
+        at: shippingHandoff.at,
+        sourceTurnIndex: shippingHandoff.sourceTurnIndex,
+      }),
+    ).toBe(2);
+  });
 });

@@ -21,12 +21,12 @@ const normalizeLabel = (value) =>
 export const normalizeParticipantKey = (value) =>
   normalizeLabel(value).toLowerCase();
 
-const slugifyWorkerKey = (value) =>
-  normalizeParticipantKey(value)
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "") || "worker";
-
-const workerNodeIdFor = (name) => `worker:${slugifyWorkerKey(name)}`;
+const workerNodeIdFor = (name) => {
+  const normalized = normalizeParticipantKey(name);
+  return normalized
+    ? `worker:${encodeURIComponent(normalized)}`
+    : "worker::default";
+};
 
 const toSafeSeconds = (milliseconds) => {
   if (typeof milliseconds !== "number" || !Number.isFinite(milliseconds)) {
@@ -644,9 +644,10 @@ export function buildLiveSequenceModel({
   const openWorkerBlocks = new Map();
   const blocksByKey = new Map();
   const lastBlockByWorkerKey = new Map();
+  const sourceTurnIndexByKey = new Map();
   let handoffCounter = 0;
 
-  const ensureRound = (startSeconds) => {
+  const ensureRound = (startSeconds, sourceTurnIndex = null) => {
     if (!currentRound) {
       currentRound = {
         n: rounds.length + 1,
@@ -659,6 +660,9 @@ export function buildLiveSequenceModel({
         untied: [],
       };
       rounds.push(currentRound);
+      if (sourceTurnIndex != null) {
+        sourceTurnIndexByKey.set(`turn-${currentRound.n}`, sourceTurnIndex);
+      }
     }
     return currentRound;
   };
@@ -678,7 +682,13 @@ export function buildLiveSequenceModel({
   const createWorkerBlock = (
     round,
     workerName,
-    { parentId = null, parentKey = null, delegatedAt = null, task = null } = {},
+    {
+      parentId = null,
+      parentKey = null,
+      delegatedAt = null,
+      task = null,
+      sourceTurnIndex = null,
+    } = {},
   ) => {
     const key = normalizeParticipantKey(workerName);
     handoffCounter += 1;
@@ -712,13 +722,22 @@ export function buildLiveSequenceModel({
     openWorkerBlocks.set(key, block);
     blocksByKey.set(blockKey, block);
     lastBlockByWorkerKey.set(key, block);
+    if (sourceTurnIndex != null) {
+      sourceTurnIndexByKey.set(blockKey, sourceTurnIndex);
+    }
     return block;
   };
 
   const openWorkerBlockForDelegation = (
     round,
     workerName,
-    { parentId = null, parentKey = null, delegatedAt = null, task = null } = {},
+    {
+      parentId = null,
+      parentKey = null,
+      delegatedAt = null,
+      task = null,
+      sourceTurnIndex = null,
+    } = {},
   ) => {
     const key = normalizeParticipantKey(workerName);
     const existing = openWorkerBlocks.get(key);
@@ -741,13 +760,14 @@ export function buildLiveSequenceModel({
       parentKey,
       delegatedAt,
       task,
+      sourceTurnIndex,
     });
   };
 
   const getOrCreateBlockForSpeakingWorker = (
     round,
     workerName,
-    { delegatedAt = null, task = null } = {},
+    { delegatedAt = null, task = null, sourceTurnIndex = null } = {},
   ) => {
     const key = normalizeParticipantKey(workerName);
     const existing = openWorkerBlocks.get(key);
@@ -758,6 +778,7 @@ export function buildLiveSequenceModel({
     return createWorkerBlock(round, workerName, {
       delegatedAt,
       task,
+      sourceTurnIndex,
     });
   };
 
@@ -782,7 +803,12 @@ export function buildLiveSequenceModel({
   const applyHandoff = (
     round,
     handoff,
-    { delegationAt = null, returnAt = null, fallbackTask = null } = {},
+    {
+      delegationAt = null,
+      returnAt = null,
+      fallbackTask = null,
+      sourceTurnIndex = null,
+    } = {},
   ) => {
     if (!handoff) return;
     const fromKey = normalizeParticipantKey(handoff.from);
@@ -802,6 +828,7 @@ export function buildLiveSequenceModel({
         parentKey: null,
         delegatedAt: delegationAt ?? round.at,
         task: resolvedTask,
+        sourceTurnIndex,
       });
       return;
     }
@@ -840,6 +867,7 @@ export function buildLiveSequenceModel({
         parentKey: parentBlock?.key ?? null,
         delegatedAt: delegationAt ?? round.at,
         task: resolvedTask,
+        sourceTurnIndex,
       });
     }
   };
@@ -848,11 +876,12 @@ export function buildLiveSequenceModel({
     round,
     turn,
     workerName,
-    { startSeconds, endSeconds, text, turnKey },
+    { startSeconds, endSeconds, text, turnKey, sourceTurnIndex },
   ) => {
     const block = getOrCreateBlockForSpeakingWorker(round, workerName, {
       delegatedAt: startSeconds ?? round.at,
       task: round.request || LIVE_PARTICIPANTS_COPY.defaultWorkerName,
+      sourceTurnIndex,
     });
 
     const workerCalls = mapToolCallsForSequence(
@@ -861,6 +890,9 @@ export function buildLiveSequenceModel({
       startSeconds ?? block.delegatedAt ?? round.at,
       turnKey,
     );
+    workerCalls.forEach((call) => {
+      sourceTurnIndexByKey.set(call.id, sourceTurnIndex);
+    });
     block.calls.push(...workerCalls);
     block._hasWorkerActivity = true;
 
@@ -902,10 +934,11 @@ export function buildLiveSequenceModel({
         untied: [],
       };
       rounds.push(currentRound);
+      sourceTurnIndexByKey.set(`turn-${currentRound.n}`, arrayIndex);
       return;
     }
 
-    const round = ensureRound(startSeconds);
+    const round = ensureRound(startSeconds, arrayIndex);
 
     if (turn?.role === LIVE_TURN_ROLE.AGENT) {
       const ownCalls = mapToolCallsForSequence(
@@ -914,6 +947,9 @@ export function buildLiveSequenceModel({
         startSeconds ?? round.at,
         turnKey,
       );
+      ownCalls.forEach((call) => {
+        sourceTurnIndexByKey.set(call.id, arrayIndex);
+      });
       round.own.push(...ownCalls);
 
       if (handoff) {
@@ -921,6 +957,7 @@ export function buildLiveSequenceModel({
           delegationAt: startSeconds ?? round.at,
           returnAt: startSeconds ?? endSeconds,
           fallbackTask: text,
+          sourceTurnIndex: arrayIndex,
         });
       }
 
@@ -944,12 +981,14 @@ export function buildLiveSequenceModel({
         applyHandoff(round, handoff, {
           delegationAt: startSeconds ?? round.at,
           returnAt: startSeconds ?? endSeconds,
+          sourceTurnIndex: arrayIndex,
         });
         recordWorkerTurnActivity(round, turn, workerName, {
           startSeconds,
           endSeconds,
           text,
           turnKey,
+          sourceTurnIndex: arrayIndex,
         });
         return;
       }
@@ -959,13 +998,15 @@ export function buildLiveSequenceModel({
         endSeconds,
         text,
         turnKey,
+        sourceTurnIndex: arrayIndex,
       });
 
       if (handoff) {
         applyHandoff(round, handoff, {
-          delegationAt: endSeconds ?? startSeconds ?? round.at,
+          delegationAt: startSeconds ?? round.at,
           returnAt: endSeconds ?? startSeconds,
           fallbackTask: text,
+          sourceTurnIndex: arrayIndex,
         });
       }
       return;
@@ -976,6 +1017,7 @@ export function buildLiveSequenceModel({
         delegationAt: startSeconds ?? round.at,
         returnAt: startSeconds ?? endSeconds,
         fallbackTask: text,
+        sourceTurnIndex: arrayIndex,
       });
     }
   });
@@ -1011,7 +1053,7 @@ export function buildLiveSequenceModel({
     });
   });
 
-  const seq = sequenceOf(
+  const rawSeq = sequenceOf(
     {
       coordinator: {
         id: COORDINATOR_ID,
@@ -1022,14 +1064,22 @@ export function buildLiveSequenceModel({
     { callerName: model.caller.name },
   );
 
-  if (!seq || seq.steps.length === 0) return null;
+  if (!rawSeq || rawSeq.steps.length === 0) return null;
+
+  const annotatedSeq = {
+    ...rawSeq,
+    steps: rawSeq.steps.map((step) => {
+      const sourceTurnIndex = sourceTurnIndexByKey.get(step.key);
+      return sourceTurnIndex != null ? { ...step, sourceTurnIndex } : step;
+    }),
+  };
 
   const lastRound = rounds[rounds.length - 1];
   if (model.isLive && lastRound?.request && !lastRound.reply) {
-    return stripInFlightLiveNoReply(seq, lastRound.n);
+    return stripInFlightLiveNoReply(annotatedSeq, lastRound.n);
   }
 
-  return seq;
+  return annotatedSeq;
 }
 
 export function findTurnIndexForSequenceStep(orderedTurns, stepLocation) {
@@ -1039,6 +1089,15 @@ export function findTurnIndexForSequenceStep(orderedTurns, stepLocation) {
     !stepLocation
   ) {
     return -1;
+  }
+
+  if (
+    typeof stepLocation.sourceTurnIndex === "number" &&
+    Number.isInteger(stepLocation.sourceTurnIndex) &&
+    stepLocation.sourceTurnIndex >= 0 &&
+    stepLocation.sourceTurnIndex < orderedTurns.length
+  ) {
+    return stepLocation.sourceTurnIndex;
   }
 
   const targetAt =
