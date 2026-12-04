@@ -66,6 +66,8 @@ from simulate.services.harness_versioning.read import (
     version_refs,
 )
 from simulate.services.hosted_harness import (
+    PICK_DISCARDED,
+    PICK_OUT_OF_LINEAGE,
     HostedHarnessError,
     agent_version_pickable,
     load_ids,
@@ -161,7 +163,13 @@ def require_environments_agent(environment: HostedHarnessJob, agent_id: Any) -> 
         preflight_status=HarnessAgentVersionRuntime.PreflightStatus.DISCARDED,
     ).exists()
     if discarded or not agent_in_lineage(environment, agent_id):
-        raise not_pickable("agent")
+        # Discarded only for a version of this environment's own; read on refusal.
+        own = discarded and agent_in_lineage(environment, agent_id)
+        raise not_pickable(
+            "agent",
+            job_id=environment.id,
+            reason=PICK_DISCARDED if own else PICK_OUT_OF_LINEAGE,
+        )
 
 
 def _validation(

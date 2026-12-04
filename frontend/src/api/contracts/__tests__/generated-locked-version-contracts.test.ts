@@ -71,6 +71,8 @@ const lockedVersion = {
 const READY_RELEASE = {
   id: "3b5d0b1f-8d43-4c55-9d3e-7d4c1a526a10",
   name: "Retail returns",
+  train: 14,
+  test: 6,
 };
 
 const previews = {
@@ -126,8 +128,8 @@ const previews = {
     can_lock: true,
     refusal: null,
     train: 25,
-    test: 9,
-    test_target: 9,
+    test: 6,
+    test_target: 6,
     ready_release: READY_RELEASE,
     comparable_with_ready: false,
   },

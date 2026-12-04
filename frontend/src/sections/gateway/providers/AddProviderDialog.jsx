@@ -268,9 +268,12 @@ const API_FORMATS = [
   SYSTEMONE_API_FORMAT,
 ];
 
+// Reads project and location back from the endpoint the backend built: the
+// global or a regional host, or the eu/us multi-region host
+// aiplatform.{eu|us}.rep.googleapis.com.
 const vertexSettingsFromUrl = (url) => {
   const match = String(url || "").match(
-    /^https:\/\/(?:[a-z0-9-]+-)?aiplatform\.googleapis\.com\/v1beta1\/projects\/([^/]+)\/locations\/([^/]+)\/?$/,
+    /^https:\/\/(?:(?:[a-z0-9-]+-)?aiplatform\.googleapis\.com|aiplatform\.[a-z0-9-]+\.rep\.googleapis\.com)\/v1beta1\/projects\/([^/]+)\/locations\/([^/]+)\/?$/,
   );
   return { project: match?.[1] || "", location: match?.[2] || "us-central1" };
 };
@@ -1073,7 +1076,10 @@ const AddProviderDialog = ({
                   setErrors((prev) => ({ ...prev, gcpLocation: undefined }));
                 }}
                 error={!!errors.gcpLocation}
-                helperText={errors.gcpLocation || "For example, us-central1"}
+                helperText={
+                  errors.gcpLocation ||
+                  "A region such as us-central1, global, or the eu or us multi-region"
+                }
               />
               <TextField
                 label="Service-account JSON"
