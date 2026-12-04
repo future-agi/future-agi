@@ -529,10 +529,11 @@ def stop_runs() -> dict[str, int]:
         )
         if value
     }
-    # A key that no longer exists (hard-deleted) is revoked too.
+    # A key that no longer exists (hard-deleted) is revoked too. Never scoped to a workspace
+    # context: one left over from a request must not read a valid key as missing.
     usable_keys = {
         str(key_id)
-        for key_id in OrgApiKey.all_objects.filter(
+        for key_id in OrgApiKey.no_workspace_objects.filter(
             id__in=key_ids, enabled=True, deleted=False
         ).values_list("id", flat=True)
     }

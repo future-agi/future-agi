@@ -170,6 +170,33 @@ class TestStoppingRuns:
         assert run.cancel_reason == "rl_key_revoked"
         assert cancelled_workflows == [str(run.id)]
 
+    def test_a_leftover_workspace_context_never_stops_a_valid_run(
+        self, trainer, chat_agent, started, cancelled_workflows, user
+    ):
+        from accounts.models.workspace import Workspace
+        from tfc.middleware.workspace_context import (
+            clear_workspace_context,
+            set_workspace_context,
+        )
+
+        run = _run(trainer, chat_agent)
+        elsewhere = Workspace.objects.create(
+            name="Elsewhere",
+            organization=chat_agent.environment.organization,
+            is_default=False,
+            created_by=user,
+        )
+        set_workspace_context(workspace=elsewhere)
+        try:
+            stopped = rl_runs.stop_runs()
+        finally:
+            clear_workspace_context()
+
+        run.refresh_from_db()
+        assert stopped == {"rl_unlocked": 0, "rl_key_revoked": 0}
+        assert run.cancel_reason in (None, "")
+        assert cancelled_workflows == []
+
     @pytest.mark.parametrize("unlock", [False, True])
     def test_a_stopped_runs_receipted_episode_reads_cancelled_with_why(
         self, trainer, chat_agent, started, cancelled_workflows, user, unlock
