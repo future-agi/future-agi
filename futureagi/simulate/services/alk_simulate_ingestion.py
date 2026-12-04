@@ -42,6 +42,10 @@ from simulate.semantics import SupportedProviders
 from simulate.services.call_provider import HOSTED_TARGET_PROVIDER
 from simulate.services.call_transcripts import SpokenTurn, store_transcript
 from simulate.services.harness_run_evals import stamp_eval_queued
+from simulate.services.regrade_snapshot import (
+    GRADING_SNAPSHOT_KEY,
+    build_grading_snapshot,
+)
 from simulate.services.scoring_status import (
     CSAT_STAMP_KEY,
     TRANSPORT_RUN_STATUSES,
@@ -296,11 +300,13 @@ def _provision_agent_definition(
         else AgentDefinition.AgentTypeChoices.TEXT
     )
     if agent_definition_id:
+        from simulate.services.voice_binding import workspace_scope_q
+
         try:
             agent_definition = AgentDefinition.no_workspace_objects.get(
+                workspace_scope_q(workspace, organization.id),
                 id=agent_definition_id,
                 organization=organization,
-                workspace=workspace,
                 deleted=False,
             )
         except AgentDefinition.DoesNotExist as exc:
@@ -349,7 +355,9 @@ def provision_alk_sim_run_test(
       every conversation case is one datapoint.
 
     ``agent_definition`` is one the caller has already authorised and checked the
-    modality of; ``agent_definition_id`` is resolved in exactly this workspace.
+    modality of; ``agent_definition_id`` is resolved in this workspace's
+    ``workspace_scope_q``, so the default workspace also finds the organization's
+    agents saved with no workspace.
 
     ``enable_tool_evaluation`` starts the run test with the tool-call judge on.
     Defaults to off, since it costs an extra judge per call. A v3 environment
@@ -769,9 +777,10 @@ def create_alk_sim_test_execution(
         simulator_agent=simulator_agent or run_test.simulator_agent,
         agent_definition=run_test.agent_definition,
         agent_version=agent_version or resolved_agent_version(run_test),
-        execution_metadata=(
-            {"harness_job_id": str(harness_job_id)} if harness_job_id else {}
-        ),
+        execution_metadata={
+            **({"harness_job_id": str(harness_job_id)} if harness_job_id else {}),
+            GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
+        },
     )
     # A repository rerun creates a new execution while the user may still be
     # viewing the previous one. Publish its identity immediately rather than

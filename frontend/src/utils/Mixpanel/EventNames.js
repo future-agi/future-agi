@@ -501,6 +501,11 @@ export const Events = {
   agixSpanClicked: "agix_span_clicked",
   agixMetricChipClicked: "agix_metric_chip_clicked",
 
+  // Insights hub (sections/insights-hub). Properties: project_id (null on the
+  // "pick a project" page), tab; a tab change sends from_tab and to_tab.
+  insightsHubViewed: "insights_hub_viewed",
+  insightsHubTabChanged: "insights_hub_tab_changed",
+
   // Sessions
   observeSessionidClicked: "Observe_sessionid_clicked",
 

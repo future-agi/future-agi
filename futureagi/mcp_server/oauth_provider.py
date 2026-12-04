@@ -4,6 +4,8 @@ Implements the OAuthAuthorizationServerProvider protocol using Django cache
 (Redis-backed) for storage of clients, codes, and tokens.
 """
 
+import base64
+import hashlib
 import secrets
 import time
 from contextvars import ContextVar
@@ -16,12 +18,16 @@ from mcp.server.auth.provider import (
     AccessToken,
     AuthorizationCode,
     AuthorizationParams,
+    AuthorizeError,
     RefreshToken,
+    RegistrationError,
     TokenError,
     construct_redirect_uri,
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import AnyUrl
+
+from mcp_server.oauth_utils import is_allowed_redirect_uri
 
 logger = structlog.get_logger(__name__)
 
@@ -35,6 +41,13 @@ REFRESH_PREFIX = "mcp_oauth_refresh:"
 CLIENT_META_PREFIX = "mcp_oauth_client_meta:"
 # Separate key claimed with cache.add, whose backend operation is atomic.
 CLIENT_OWNER_PREFIX = "mcp_oauth_client_owner:"
+# Marks a revoked access token until it would have expired. Access tokens are
+# encrypted and self-contained, so deleting the cached copy alone does not stop
+# them from authenticating.
+REVOKED_ACCESS_PREFIX = "mcp_oauth_revoked_access:"
+# Marks a refresh token revoked together with the access token issued with it.
+# The access record holds only a hash of the refresh token, not the token.
+REVOKED_REFRESH_PREFIX = "mcp_oauth_revoked_refresh:"
 
 # TTLs (seconds)
 CLIENT_TTL = 30 * 24 * 3600  # 30 days
@@ -85,6 +98,57 @@ def _principal_is_active_on_fresh_connection(user_id, organization_id) -> bool:
         return _principal_is_active(user_id, organization_id)
     finally:
         close_old_connections()
+
+
+def _access_token_hash(token: str) -> str:
+    # Hash the decoded bytes, decoded the way Fernet decodes them: base64
+    # decoding skips stray characters, so one token has many spellings that
+    # all decrypt. Strings that are not base64 fall back to their own bytes.
+    try:
+        raw = base64.urlsafe_b64decode(token.encode())
+    except ValueError:
+        raw = token.encode()
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _revoked_access_key(token: str) -> str:
+    return f"{REVOKED_ACCESS_PREFIX}{_access_token_hash(token)}"
+
+
+def access_token_is_revoked(token: str) -> bool:
+    """Whether the access token was revoked. A cache error propagates, so a
+    request fails rather than authenticating unchecked."""
+    return cache.get(_revoked_access_key(token)) is not None
+
+
+def _mark_access_hash_revoked(token_hash: str, expires_at: int | None) -> None:
+    # Keep the marker for the rest of the token's life, at least one second.
+    # The stored expiry is rounded down to whole seconds and the subtraction
+    # below rounds down again, so add two seconds to outlast the real expiry.
+    if expires_at:
+        ttl = max(int(expires_at - time.time()) + 2, 1)
+    else:
+        ttl = ACCESS_TTL
+    cache.set(f"{REVOKED_ACCESS_PREFIX}{token_hash}", True, ttl)
+
+
+def _mark_access_token_revoked(token: str, expires_at: int | None) -> None:
+    _mark_access_hash_revoked(_access_token_hash(token), expires_at)
+
+
+def _refresh_token_hash(token: str) -> str:
+    # Refresh tokens are looked up by their exact string, so hash that string.
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _refresh_token_is_revoked(token: str) -> bool:
+    key = f"{REVOKED_REFRESH_PREFIX}{_refresh_token_hash(token)}"
+    return cache.get(key) is not None
+
+
+def _mark_refresh_hash_revoked(token_hash: str) -> None:
+    # A refresh entry lives at most REFRESH_TTL from now, so the marker does too.
+    cache.set(f"{REVOKED_REFRESH_PREFIX}{token_hash}", True, REFRESH_TTL)
 
 
 def _record_client_owner(client_id: str, user_id: str, organization_id: str) -> None:
@@ -146,6 +210,9 @@ class FutureAGIAccessToken(AccessToken):
     user_id: str
     organization_id: str
     workspace_id: str | None = None
+    # Hash of the refresh token issued with this one. None for tokens issued
+    # before pairs were recorded and for tokens loaded from their own contents.
+    refresh_token_hash: str | None = None
 
 
 class FutureAGIRefreshToken(RefreshToken):
@@ -154,6 +221,32 @@ class FutureAGIRefreshToken(RefreshToken):
     user_id: str
     organization_id: str
     workspace_id: str | None = None
+    # Hash and expiry of the access token issued with this one. None for
+    # tokens issued before pairs were recorded.
+    access_token_hash: str | None = None
+    access_expires_at: int | None = None
+
+
+def _without_disallowed_redirect_uris(
+    client: OAuthClientInformationFull,
+) -> OAuthClientInformationFull:
+    """The client with redirect URIs of a form no longer allowed left out.
+
+    Clients registered before registration checked the form may hold such a
+    URI. Leaving it out of the loaded client makes the SDK's /authorize refuse
+    it as unregistered, with a JSON error rather than a redirect to it."""
+    registered = client.redirect_uris
+    if not registered:
+        return client
+    kept = [uri for uri in registered if is_allowed_redirect_uri(str(uri))]
+    if len(kept) == len(registered):
+        return client
+    logger.warning(
+        "oauth_client_redirect_uris_dropped",
+        client_id=client.client_id,
+        dropped=len(registered) - len(kept),
+    )
+    return client.model_copy(update={"redirect_uris": kept})
 
 
 def _frontend_base_url() -> str:
@@ -184,15 +277,29 @@ class FutureAGIOAuthProvider:
         if data is None:
             return None
         try:
-            return OAuthClientInformationFull.model_validate(data)
+            client = OAuthClientInformationFull.model_validate(data)
         except Exception:
             logger.exception("oauth_get_client_failed", client_id=client_id)
             return None
+        return _without_disallowed_redirect_uris(client)
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         client_id = client_info.client_id
         if not client_id:
             raise ValueError("client_id is required")
+        # RFC 7591 section 3.2.2: one unacceptable redirect URI refuses the
+        # whole registration.
+        if not all(
+            is_allowed_redirect_uri(str(uri)) for uri in client_info.redirect_uris or []
+        ):
+            raise RegistrationError(
+                error="invalid_redirect_uri",
+                error_description=(
+                    "Redirect URIs must use https, http on a loopback host "
+                    "(localhost, 127.0.0.1 or [::1]), or a supported app scheme, "
+                    "and must not contain a fragment or user information."
+                ),
+            )
         await sync_to_async(cache.set)(
             f"{CLIENT_PREFIX}{client_id}",
             client_info.model_dump(mode="json"),
@@ -213,6 +320,14 @@ class FutureAGIOAuthProvider:
         client: OAuthClientInformationFull,
         params: AuthorizationParams,
     ) -> str:
+        # get_client already drops such URIs, so the SDK refuses them before
+        # this point; checked again in case a client reaches here another way.
+        if not is_allowed_redirect_uri(str(params.redirect_uri)):
+            logger.warning("oauth_redirect_uri_not_allowed", client_id=client.client_id)
+            raise AuthorizeError(
+                error="invalid_request",
+                error_description="redirect_uri is not allowed",
+            )
         return await self._redirect_to_consent(client, params)
 
     async def _auto_approve(
@@ -388,7 +503,8 @@ class FutureAGIOAuthProvider:
             client_id=authorization_code.client_id,
         )
 
-        # Store access token metadata in cache
+        # Store access token metadata in cache. Each record names the other
+        # token of the pair by hash, so revoking either one revokes both.
         access_data = FutureAGIAccessToken(
             token=access_token_str,
             client_id=authorization_code.client_id,
@@ -398,6 +514,7 @@ class FutureAGIOAuthProvider:
             user_id=authorization_code.user_id,
             organization_id=authorization_code.organization_id,
             workspace_id=authorization_code.workspace_id,
+            refresh_token_hash=_refresh_token_hash(refresh_token_str),
         )
         await sync_to_async(cache.set)(
             f"{ACCESS_PREFIX}{access_token_str}",
@@ -413,6 +530,8 @@ class FutureAGIOAuthProvider:
             user_id=authorization_code.user_id,
             organization_id=authorization_code.organization_id,
             workspace_id=authorization_code.workspace_id,
+            access_token_hash=_access_token_hash(access_token_str),
+            access_expires_at=access_data.expires_at,
         )
         await sync_to_async(cache.set)(
             f"{REFRESH_PREFIX}{refresh_token_str}",
@@ -443,7 +562,10 @@ class FutureAGIOAuthProvider:
     async def load_access_token(self, token: str) -> FutureAGIAccessToken | None:
         # No account check here: /revoke loads tokens through this method, and a
         # token that loads is a token it can delete. Requests to /mcp check the
-        # account in mcp_app._authenticate_via_oauth.
+        # account and revocation in mcp_app._authenticate_via_oauth.
+        # A revoked token stays revoked even though it would still decrypt.
+        if await sync_to_async(access_token_is_revoked)(token):
+            return None
         # Try cache first
         data = await sync_to_async(cache.get)(f"{ACCESS_PREFIX}{token}")
         if data is not None:
@@ -490,6 +612,9 @@ class FutureAGIOAuthProvider:
     ) -> FutureAGIRefreshToken | None:
         data = await sync_to_async(cache.get)(f"{REFRESH_PREFIX}{refresh_token}")
         if data is None:
+            return None
+        # Revoked together with the access token issued with it.
+        if await sync_to_async(_refresh_token_is_revoked)(refresh_token):
             return None
         try:
             rt = FutureAGIRefreshToken.model_validate(data)
@@ -553,7 +678,7 @@ class FutureAGIOAuthProvider:
             client_id=refresh_token.client_id,
         )
 
-        # Store new access token
+        # Store new access token, paired with the new refresh token
         access_data = FutureAGIAccessToken(
             token=access_token_str,
             client_id=refresh_token.client_id,
@@ -562,6 +687,7 @@ class FutureAGIOAuthProvider:
             user_id=refresh_token.user_id,
             organization_id=refresh_token.organization_id,
             workspace_id=refresh_token.workspace_id,
+            refresh_token_hash=_refresh_token_hash(new_refresh_str),
         )
         await sync_to_async(cache.set)(
             f"{ACCESS_PREFIX}{access_token_str}",
@@ -577,6 +703,8 @@ class FutureAGIOAuthProvider:
             user_id=refresh_token.user_id,
             organization_id=refresh_token.organization_id,
             workspace_id=refresh_token.workspace_id,
+            access_token_hash=_access_token_hash(access_token_str),
+            access_expires_at=access_data.expires_at,
         )
         await sync_to_async(cache.set)(
             f"{REFRESH_PREFIX}{new_refresh_str}",
@@ -605,7 +733,29 @@ class FutureAGIOAuthProvider:
         token: FutureAGIAccessToken | FutureAGIRefreshToken,
     ) -> None:
         if isinstance(token, FutureAGIAccessToken):
+            # The refresh token issued with it is revoked too. Tokens issued
+            # before pairs were recorded, or loaded from their own contents
+            # after the cached record is gone, name no refresh token. This
+            # marker goes first: once the access marker is set the access
+            # token no longer loads, so a retry could not reach this step.
+            if token.refresh_token_hash:
+                await sync_to_async(_mark_refresh_hash_revoked)(
+                    token.refresh_token_hash
+                )
+            # Mark before deleting: the token decrypts on its own, so without
+            # the marker it would keep authenticating after its cached copy
+            # is deleted.
+            await sync_to_async(_mark_access_token_revoked)(
+                token.token, token.expires_at
+            )
             await sync_to_async(cache.delete)(f"{ACCESS_PREFIX}{token.token}")
         elif isinstance(token, FutureAGIRefreshToken):
+            # Mark the access token issued with it before deleting the entry
+            # that names it. Refresh tokens issued before pairs were recorded
+            # name no access token; that one lasts until it expires.
+            if token.access_token_hash:
+                await sync_to_async(_mark_access_hash_revoked)(
+                    token.access_token_hash, token.access_expires_at
+                )
             await sync_to_async(cache.delete)(f"{REFRESH_PREFIX}{token.token}")
         logger.info("oauth_token_revoked", client_id=token.client_id)
