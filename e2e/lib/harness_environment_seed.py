@@ -794,8 +794,8 @@ def _store(environment, data, *, kind, content_type, scenario_key):
 
 def _browser_trial(environment, definition, document, suffix):
     """A finished trial of a browser environment with no world door, as the kit leaves it: its screenshot stored, and
-    its world_state file (``futureagi.browser-world-state.v1``) holding the page the browser loaded and the page it was
-    refused, named by digest in the sealed record. The page and the refused host are minted for this seed."""
+    its own world_state file (``futureagi.browser-world-state.v1``) holding the page the browser loaded and the page it
+    was refused, named by digest in the sealed record as ``browser_state_artifact``. The page and the refused host are minted for this seed."""
     page = f"https://{BROWSER_SITE}/e2e-{suffix}/cart"
     refused_host = f"ads-{suffix}.example.net"
     key = document["scenario_key"]
@@ -838,12 +838,11 @@ def _browser_trial(environment, definition, document, suffix):
                 "host": refused_host,
                 "via": "browser",
                 "what": "navigation",
-                "url": f"https://{refused_host}/deals",
                 "at": 101.0,
             }
         ],
     }
-    end_state = _store(
+    browser_file = _store(
         environment,
         json.dumps(world_state).encode(),
         kind="world_state",
@@ -854,7 +853,8 @@ def _browser_trial(environment, definition, document, suffix):
         "state_changes": [],
         "recorded": False,
         "why": "no_world_door",
-        "end_state_artifact": end_state,
+        "browser_state_artifact": browser_file,
+        "browser": {"state": "used", "complete": True, "rows": 1},
     }
     ids = _finished_trial(
         environment,

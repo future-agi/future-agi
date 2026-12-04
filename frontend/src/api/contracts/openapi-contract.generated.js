@@ -70076,7 +70076,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         state: {
           title: "State",
           description:
-            "`listed`: the file was read. `not_kept`: the trial names no file, or it is not stored. `unreadable`: the file could not be read. `no_browser`: no browser was started in this trial.",
+            "`listed`: the browser's file was read. `not_kept`: the trial names no browser file, or it is not stored. `unreadable`: the file could not be read. `no_browser`: no browser was started in this trial.",
           type: "string",
           enum: ["listed", "not_kept", "unreadable", "no_browser"],
         },
@@ -70123,6 +70123,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         blocked_truncated: {
           title: "Blocked truncated",
           type: "boolean",
+        },
+        file_url: {
+          title: "File url",
+          description:
+            "Where the browser's own file can be downloaded, when it is stored; given even when it could not be read here.",
+          type: "string",
+          format: "uri",
+          minLength: 1,
         },
       },
     },

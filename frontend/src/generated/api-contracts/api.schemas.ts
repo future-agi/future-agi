@@ -42977,7 +42977,7 @@ export interface CallExecutionV3DetailResponseApi {
 }
 
 /**
- * `listed`: the file was read. `not_kept`: the trial names no file, or it is not stored. `unreadable`: the file could not be read. `no_browser`: no browser was started in this trial.
+ * `listed`: the browser's file was read. `not_kept`: the trial names no browser file, or it is not stored. `unreadable`: the file could not be read. `no_browser`: no browser was started in this trial.
  */
 export type CallBrowserEvidenceApiState =
   (typeof CallBrowserEvidenceApiState)[keyof typeof CallBrowserEvidenceApiState];
@@ -43017,7 +43017,7 @@ export interface BrowserScreenshotApi {
 }
 
 export interface CallBrowserEvidenceApi {
-  /** `listed`: the file was read. `not_kept`: the trial names no file, or it is not stored. `unreadable`: the file could not be read. `no_browser`: no browser was started in this trial. */
+  /** `listed`: the browser's file was read. `not_kept`: the trial names no browser file, or it is not stored. `unreadable`: the file could not be read. `no_browser`: no browser was started in this trial. */
   state: CallBrowserEvidenceApiState;
   /** False when the browser's record was not finished. */
   complete?: boolean;
@@ -43032,6 +43032,11 @@ export interface CallBrowserEvidenceApi {
   blocked_source: CallBrowserEvidenceApiBlockedSource;
   blocked?: BlockedCallApi[];
   blocked_truncated?: boolean;
+  /**
+   * Where the browser's own file can be downloaded, when it is stored; given even when it could not be read here.
+   * @minLength 1
+   */
+  file_url?: string;
 }
 
 export type CallWorkersResponseApiCollection =

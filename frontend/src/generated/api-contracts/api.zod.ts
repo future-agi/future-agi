@@ -101834,7 +101834,7 @@ export const SimulateV3CallExecutionBrowserResponse = zod.object({
   state: zod
     .enum(["listed", "not_kept", "unreadable", "no_browser"])
     .describe(
-      "`listed`: the file was read. `not_kept`: the trial names no file, or it is not stored. `unreadable`: the file could not be read. `no_browser`: no browser was started in this trial.",
+      "`listed`: the browser's file was read. `not_kept`: the trial names no browser file, or it is not stored. `unreadable`: the file could not be read. `no_browser`: no browser was started in this trial.",
     ),
   complete: zod
     .boolean()
@@ -101912,6 +101912,14 @@ export const SimulateV3CallExecutionBrowserResponse = zod.object({
     )
     .optional(),
   blocked_truncated: zod.boolean().optional(),
+  file_url: zod
+    .string()
+    .url()
+    .min(1)
+    .optional()
+    .describe(
+      "Where the browser's own file can be downloaded, when it is stored; given even when it could not be read here.",
+    ),
 });
 
 /**

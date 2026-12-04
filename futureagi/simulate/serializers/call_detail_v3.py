@@ -574,7 +574,8 @@ class CallBrowserEvidenceSerializer(serializers.Serializer):
 
     state = serializers.ChoiceField(
         choices=["listed", "not_kept", "unreadable", "no_browser"],
-        help_text="`listed`: the file was read. `not_kept`: the trial names no file, or it is not stored. "
+        help_text="`listed`: the browser's file was read. `not_kept`: the trial names no browser file, or it is not "
+        "stored. "
         "`unreadable`: the file could not be read. `no_browser`: no browser was started in this trial.",
     )
     complete = serializers.BooleanField(
@@ -595,3 +596,8 @@ class CallBrowserEvidenceSerializer(serializers.Serializer):
     )
     blocked = BlockedCallSerializer(many=True, required=False)
     blocked_truncated = serializers.BooleanField(required=False)
+    file_url = serializers.URLField(
+        required=False,
+        help_text="Where the browser's own file can be downloaded, when it is stored; given even when it could not be "
+        "read here.",
+    )

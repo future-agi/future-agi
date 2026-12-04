@@ -7,7 +7,7 @@ export const TRIAL_BROWSER_COPY = {
     "This trial's browser could not be loaded. Try again in a moment.",
   latestOnly: "The browser is kept for the latest attempt only.",
   states: {
-    not_kept: "The list of screenshots was not kept.",
+    not_kept: "The browser's record was not kept.",
     unreadable: "The list of screenshots could not be read.",
     no_browser: "No browser was started in this trial.",
   },
@@ -24,6 +24,9 @@ export const TRIAL_BROWSER_COPY = {
   blockedHeading: "Refused in the browser",
   blockedUnreadable: "What the browser was refused could not be read.",
   blockedTruncated: "Only the first refusals were kept.",
+  download: "Download the browser's record",
+  downloadHint:
+    "The pages, clicks, typing and refusals this trial's browser kept",
 };
 
 /* An address is a link only when the server allows it and it is http or

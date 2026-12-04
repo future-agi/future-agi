@@ -1,7 +1,8 @@
 """What a trial's browser did, as run detail shows it when its entry is opened.
 
-The list is the trial's own world_state file: the one its sealed record names by digest, read whatever the record
-says of the world's records. Never found by scenario key. Each picture is a stored screenshot of the same job whose
+The list is the browser's own world_state file: the one the trial's sealed record names by digest as
+``browser_state_artifact``, read whatever the record says of the world's records. Never the world's end state, and never
+found by scenario key. Each picture is a stored screenshot of the same job whose
 digest a row names. The file came from a sandbox that ran the customer's code, so its size is decided from the stored
 row before any read, its rows are capped, its schema is checked, and nothing of a row is passed through whole.
 """
@@ -28,13 +29,13 @@ from tfc.utils.storage_client import get_object_url, get_storage_client
 
 logger = structlog.get_logger(__name__)
 
-# A file larger than this is not read. A door world's file also holds its tables and action log.
-FILE_BYTES = 16 * 1024 * 1024
+# A file larger than this is not read: the kit writes the browser's file within the same bound.
+FILE_BYTES = 4 * 1024 * 1024
 # The kit keeps at most 20 screenshots and 500 rows for a trial; the page shows this many and says how many more.
 SCREENSHOT_ROWS = 50
 BLOCKED_ROWS = 200
 TEXT = 2048
-SCHEMAS = frozenset({"futureagi.world-state.v1", "futureagi.browser-world-state.v1"})
+SCHEMAS = frozenset({"futureagi.browser-world-state.v1"})
 SCREENSHOT = "screenshot"
 _DIGEST = re.compile(r"sha256:([0-9a-f]{64})")
 _IMAGE_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
@@ -64,6 +65,7 @@ class BrowserEvidence(TypedDict, total=False):
     blocked_source: BlockedSource
     blocked: list[dict[str, Any]]
     blocked_truncated: bool
+    file_url: str
 
 
 class _Unreadable(Exception):
@@ -93,13 +95,13 @@ def browser_evidence(call: CallExecution) -> BrowserEvidence:
         "more": 0,
         "blocked_source": "record" if from_record and not unread else "unreadable",
     }
-    # The kit names a file holding only the browser's record as the browser's own, and one with the world's tables as
-    # the end state; the Browser tab reads whichever the trial has. Older kits named both as the end state.
-    stored = end_state_artifact(
-        call, metadata, state, key="browser_state_artifact"
-    ) or end_state_artifact(call, metadata, state)
+    # The browser's record is in its own file, never in the world's end state. A trial whose browser ran but whose file
+    # is not named or not stored reads as not kept, never as no browser.
+    stored = end_state_artifact(call, metadata, state, key="browser_state_artifact")
     if stored is None:
         return shown
+    # Offered for download as stored, read here or not: the one place the rows of what the agent did can be reached.
+    shown["file_url"] = get_object_url(UPLOAD_BUCKET_NAME, stored.object_key)
     try:
         body = _read(stored)
     except _Unreadable as why:

@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
 import { Box, CircularProgress, Link, Stack, Typography } from "@mui/material";
+import Iconify from "src/components/iconify";
 import { useCallBrowser } from "src/api/simulate-environments/runDetail";
 import { ActionLine } from "./ParticipantActions";
 import {
@@ -147,6 +148,26 @@ export default function TrialBrowserPanel({
   const shots = data.state === "listed" ? data.screenshots || [] : [];
   return (
     <Stack spacing={1.5} sx={{ p: 2 }} data-testid="trial-browser">
+      {data.file_url ? (
+        <Link
+          href={data.file_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          download
+          title={C.downloadHint}
+          sx={{
+            typography: "s3",
+            fontWeight: "fontWeightMedium",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 0.5,
+            alignSelf: "flex-end",
+          }}
+        >
+          <Iconify icon="solar:download-minimalistic-linear" width={14} />
+          {C.download}
+        </Link>
+      ) : null}
       {browserNotes(data).map((note) => (
         <Typography key={note} sx={quiet}>
           {note}
