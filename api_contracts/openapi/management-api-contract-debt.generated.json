@@ -1,5 +1,5 @@
 {
-  "generated_from": "api_contracts/openapi/swagger.json",
+  "generated_from": "api_contracts\\openapi\\swagger.json",
   "summary": {
     "mutation_endpoints_without_body_schema": 0,
     "operations_without_response_schema": 0,
