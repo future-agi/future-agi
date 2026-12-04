@@ -7,7 +7,8 @@ import math
 import re
 import tempfile
 from datetime import datetime, timedelta
-from typing import Any, BinaryIO, cast
+from typing import Any, BinaryIO, TypeGuard, cast
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from django.db import IntegrityError, transaction
@@ -19,6 +20,13 @@ from simulate.constants.hosted_harness import (
     SCENARIO_FAILURE_CODES,
     SCENARIO_KEY,
     TRIAL_STATE_KEY,
+)
+from simulate.constants.live_view import (
+    AlkV14EventType,
+    CallMonitorProvider,
+    LiveToolCallStatus,
+    LiveTurnRole,
+    LiveViewEventType,
 )
 from simulate.models import (
     AgentDefinition,
@@ -49,6 +57,11 @@ from simulate.services.hosted_harness_validation import (
     receipt_call_times,
     storable_jsonb_strings,
     validate_jsonb_strings,
+)
+from simulate.services.live_listen_cache import (
+    clear_job_listen_urls,
+    clear_listen_url,
+    store_listen_url,
 )
 from simulate.tasks.alk_sim import dispatch_worker_read
 from simulate.types import CallCallActors, is_worker_subject
@@ -84,18 +97,72 @@ def _actor_limits(limits: dict) -> dict:
     return {key: value for key, value in kept.items() if key in limits}
 
 
-_EVENT_TYPES = {
-    "stage_changed",
-    "parallelism_degraded",
-    "baseline_frozen",
-    "baseline_inputs_changed",
-    "world_unhealthy",
-    "scenario_started",
-    "scenario_retried",
-    "call_connected",
-    "log",
-    "terminal",
-}
+_EVENT_TYPES = frozenset(
+    {
+        "stage_changed",
+        "parallelism_degraded",
+        "baseline_frozen",
+        "baseline_inputs_changed",
+        "world_unhealthy",
+        "scenario_started",
+        "scenario_retried",
+        "call_connected",
+        "log",
+        "terminal",
+        *AlkV14EventType.values,
+    }
+)
+_SCENARIO_SCOPED_EVENT_TYPES = frozenset(
+    {
+        "scenario_started",
+        "call_connected",
+        AlkV14EventType.SCENARIO_TURN,
+        AlkV14EventType.SCENARIO_GRADING,
+        AlkV14EventType.CALL_MONITOR,
+    }
+)
+_STRICT_STORABLE_EVENT_TYPES = frozenset(
+    {
+        "scenario_started",
+        "call_connected",
+        AlkV14EventType.HEARTBEAT,
+        AlkV14EventType.SCENARIO_GRADING,
+        AlkV14EventType.PROVIDER_PAUSED,
+        AlkV14EventType.PROVIDER_RESUMED,
+        AlkV14EventType.CALL_MONITOR,
+    }
+)
+_LIVE_VIEW_EVENT_TYPES = frozenset(LiveViewEventType.values)
+_LIVE_TURN_ROLES = frozenset(LiveTurnRole.values)
+_LIVE_TOOL_CALL_STATUSES = frozenset(LiveToolCallStatus.values)
+_CALL_MONITOR_PROVIDERS = frozenset(CallMonitorProvider.values)
+_PROVIDER_PAUSE_STATUS_CODES = frozenset({429, 503})
+_HEARTBEAT_KEYS = frozenset({"active", "queued"})
+_SCENARIO_TURN_KEYS = frozenset(
+    {
+        "scenario_key",
+        "turn",
+        "role",
+        "participant",
+        "start_ms",
+        "end_ms",
+        "text",
+        "truncated",
+        "interrupted",
+        "tool_calls",
+        "handoff",
+    }
+)
+_SCENARIO_TURN_TOOL_CALL_KEYS = frozenset(
+    {"id", "name", "status", "latency_ms", "args_preview", "result_preview"}
+)
+_SCENARIO_TURN_HANDOFF_KEYS = frozenset({"from", "to"})
+_SCENARIO_GRADING_KEYS = frozenset({"scenario_key"})
+_PROVIDER_PAUSED_KEYS = frozenset(
+    {"provider", "status_code", "retry_after_s", "queued"}
+)
+_PROVIDER_RESUMED_KEYS = frozenset({"provider"})
+_CALL_MONITOR_KEYS = frozenset({"scenario_key", "provider", "listen_url", "expires_at"})
 # Closed parallelism-degrade enum, exactly C4 §2's FIVE members (v1.3, FROZEN).
 # ``port_not_consumable`` is deliberately NOT here — it is a TERMINAL JOB FAILURE
 # (decision D28 / C1 v1.3 §4), surfaced via failure.code, never a degrade event.
@@ -172,7 +239,10 @@ def _normalized_artifact_content_type(
 
 
 def ingest_event_batch(
-    attempt: HostedHarnessAttempt, events: list[dict[str, Any]]
+    attempt: HostedHarnessAttempt,
+    events: list[dict[str, Any]],
+    *,
+    live_delivery: bool = True,
 ) -> dict[str, Any]:
     # Validate the entire raw batch before digest encoding or any event, watermark
     # or heartbeat write, matching the conversation event channel. Payload text is
@@ -186,6 +256,7 @@ def ingest_event_batch(
         field="events",
     )
     rejected: list[dict[str, Any]] = []
+    pending_listen_ops: list[tuple[str, str | None, dict[str, Any] | None]] = []
     with transaction.atomic():
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
@@ -193,31 +264,54 @@ def ingest_event_batch(
             .get(id=attempt.id)
         )
         _assert_current_attempt(attempt)
+        if any(event.get("type") in _LIVE_VIEW_EVENT_TYPES for event in events):
+            # Lock the job after the attempt (same order as artifact/manifest ingestion)
+            # so platform-assigned live_seq stays strictly contiguous across attempts.
+            attempt.job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=attempt.job_id
+            )
+        initial_live_event_seq = attempt.job.live_event_seq
+        known_scenario_keys = _load_known_scenario_keys(attempt.job_id, events)
+        any_accepted = False
         for event in events:
-            rejection = _validate_event(attempt, event)
+            rejection = _validate_event(
+                attempt, event, known_scenario_keys=known_scenario_keys
+            )
             if rejection:
                 rejected.append(rejection)
-            _store_event(attempt, event, rejection)
+            else:
+                any_accepted = True
+            listen_op = _store_event(attempt, event, rejection)
+            if listen_op is not None:
+                pending_listen_ops.append(listen_op)
         _advance_event_watermark(attempt)
-        attempt.heartbeat_at = timezone.now()
-        attempt.save(
-            update_fields=[
-                "event_watermark",
-                "gap_started_at",
-                "released_event_gaps",
-                "heartbeat_at",
-                "terminal_stage",
-                "terminal_reason",
-                "terminal_failure",
-                "terminal_event_received",
-                "state",
-                "updated_at",
-            ]
-        )
-        return {
+        now = timezone.now()
+        attempt.heartbeat_at = now
+        update_fields = [
+            "event_watermark",
+            "gap_started_at",
+            "released_event_gaps",
+            "heartbeat_at",
+            "terminal_stage",
+            "terminal_reason",
+            "terminal_failure",
+            "terminal_event_received",
+            "state",
+            "updated_at",
+        ]
+        if live_delivery and any_accepted:
+            attempt.last_guest_event_at = now
+            update_fields.append("last_guest_event_at")
+        attempt.save(update_fields=update_fields)
+        if attempt.job.live_event_seq != initial_live_event_seq:
+            attempt.job.save(update_fields=["live_event_seq", "updated_at"])
+        result = {
             "acked_through_sequence": attempt.event_watermark,
             "rejected": rejected,
         }
+        job = attempt.job
+    _apply_pending_listen_ops(job, pending_listen_ops, allow_store=live_delivery)
+    return result
 
 
 def ingest_result_receipt(
@@ -298,6 +392,8 @@ def ingest_result_receipt(
             .filter(**receipt_filter)
             .first()
         )
+        execution_id = attempt.job.test_execution_id
+        duplicate_receipt = False
         if existing:
             if existing.digest == supplied_digest:
                 # Receipt delivery is idempotent, but the platform projection may
@@ -305,59 +401,55 @@ def ingest_result_receipt(
                 # contract modality) was synchronized.  Re-applying the same
                 # sealed receipt is safe and repairs that derived state without
                 # requiring another customer call.
-                _apply_receipt_to_call(
-                    allocation, body, recovered_artifact_ids=recovered_artifact_ids
+                receipt = existing
+                duplicate_receipt = True
+            else:
+                if existing.attempt_number >= attempt.attempt_number:
+                    raise HostedHarnessError(
+                        "receipt_conflict",
+                        "a different receipt is already accepted for this scenario",
+                        status_code=409,
+                    )
+                # Keep the prior attempt's sealed receipt facts on that attempt before the
+                # latest projection is reassigned.  Usage reports are immutable per attempt,
+                # so dropping this snapshot would make an already-measured call disappear
+                # from billing after a retry.
+                previous_attempt = (
+                    HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+                        id=existing.attempt_id
+                    )
                 )
-                update_execution_counts(attempt.job)
-                if replay_usage:
-                    transaction.on_commit(lambda: replay_harness_usage(attempt))
-                return existing, False
-            if existing.attempt_number >= attempt.attempt_number:
-                raise HostedHarnessError(
-                    "receipt_conflict",
-                    "a different receipt is already accepted for this scenario",
-                    status_code=409,
+                receipt_history = dict(previous_attempt.receipt_history or {})
+                receipt_history.setdefault(
+                    body["scenario_key"],
+                    {
+                        "status": existing.status,
+                        "body": existing.body,
+                        "attempt_number": existing.attempt_number,
+                        "digest": existing.digest,
+                    },
                 )
-            # Keep the prior attempt's sealed receipt facts on that attempt before the
-            # latest projection is reassigned.  Usage reports are immutable per attempt,
-            # so dropping this snapshot would make an already-measured call disappear
-            # from billing after a retry.
-            previous_attempt = (
-                HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
-                    id=existing.attempt_id
+                previous_attempt.receipt_history = receipt_history
+                previous_attempt.save(update_fields=["receipt_history", "updated_at"])
+                # BaseModel.delete() is a soft delete, so delete-then-create still violates the
+                # one-latest-receipt-per-job/scenario database constraint. Replace the older attempt
+                # atomically in place instead.
+                existing.attempt = attempt
+                existing.attempt_number = attempt.attempt_number
+                existing.digest = supplied_digest
+                existing.status = body["status"]
+                existing.body = _json_ready(body)
+                existing.save(
+                    update_fields=[
+                        "attempt",
+                        "attempt_number",
+                        "digest",
+                        "status",
+                        "body",
+                        "updated_at",
+                    ]
                 )
-            )
-            receipt_history = dict(previous_attempt.receipt_history or {})
-            receipt_history.setdefault(
-                body["scenario_key"],
-                {
-                    "status": existing.status,
-                    "body": existing.body,
-                    "attempt_number": existing.attempt_number,
-                    "digest": existing.digest,
-                },
-            )
-            previous_attempt.receipt_history = receipt_history
-            previous_attempt.save(update_fields=["receipt_history", "updated_at"])
-            # BaseModel.delete() is a soft delete, so delete-then-create still violates the
-            # one-latest-receipt-per-job/scenario database constraint. Replace the older attempt
-            # atomically in place instead.
-            existing.attempt = attempt
-            existing.attempt_number = attempt.attempt_number
-            existing.digest = supplied_digest
-            existing.status = body["status"]
-            existing.body = _json_ready(body)
-            existing.save(
-                update_fields=[
-                    "attempt",
-                    "attempt_number",
-                    "digest",
-                    "status",
-                    "body",
-                    "updated_at",
-                ]
-            )
-            receipt = existing
+                receipt = existing
         else:
             receipt = HostedHarnessReceipt.no_workspace_objects.create(
                 job=attempt.job,
@@ -375,7 +467,12 @@ def ingest_result_receipt(
         update_execution_counts(attempt.job)
         if replay_usage:
             transaction.on_commit(lambda: replay_harness_usage(attempt))
-        return receipt, True
+    if execution_id is not None:
+        clear_listen_url(
+            execution_id=execution_id,
+            scenario_key=body["scenario_key"],
+        )
+    return receipt, not duplicate_receipt
 
 
 def ingest_artifact(
@@ -622,8 +719,43 @@ def ingest_manifest(
         return manifest, True
 
 
+def _load_known_scenario_keys(job_id: UUID, events: list[dict[str, Any]]) -> set[str]:
+    candidates: set[str] = set()
+    for event in events:
+        if event.get("type") not in _SCENARIO_SCOPED_EVENT_TYPES:
+            continue
+        payload = event.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        scenario_key = payload.get("scenario_key")
+        if (
+            isinstance(scenario_key, str)
+            and scenario_key
+            and storable_jsonb_strings(scenario_key) == scenario_key
+        ):
+            candidates.add(scenario_key)
+    if not candidates:
+        return set()
+    known = set(
+        HostedHarnessExecution.no_workspace_objects.filter(
+            job_id=job_id, execution_key__in=candidates
+        ).values_list("execution_key", flat=True)
+    )
+    remaining = candidates - known
+    if remaining:
+        known.update(
+            HostedHarnessScenario.no_workspace_objects.filter(
+                job_id=job_id, scenario_key__in=remaining
+            ).values_list("scenario_key", flat=True)
+        )
+    return known
+
+
 def _validate_event(
-    attempt: HostedHarnessAttempt, event: dict[str, Any]
+    attempt: HostedHarnessAttempt,
+    event: dict[str, Any],
+    *,
+    known_scenario_keys: set[str] | None = None,
 ) -> dict[str, Any] | None:
     def reject(code: str, message: str) -> dict[str, Any]:
         return {
@@ -651,13 +783,25 @@ def _validate_event(
         return reject("event_type_unknown", f"unknown event type: {event['type']}")
     if canonical_digest(event["payload"]) != event["digest"]:
         return reject("digest_mismatch", "event payload digest did not match")
-    if event["type"] in ("scenario_started", "call_connected") and (
+    if event["type"] in _STRICT_STORABLE_EVENT_TYPES and (
         storable_jsonb_strings(event["payload"]) != event["payload"]
     ):
-        # Keys are looked up and stored as sent; never match a cleaned one.
+        # Identifiers and capability URLs are matched as sent; never accept a cleaned one.
         return reject(
             "event_payload_invalid", "scenario events must contain storable text"
         )
+    if event["type"] == AlkV14EventType.SCENARIO_TURN and isinstance(
+        event["payload"], dict
+    ):
+        raw_scenario_key = event["payload"].get("scenario_key")
+        if (
+            isinstance(raw_scenario_key, str)
+            and storable_jsonb_strings(raw_scenario_key) != raw_scenario_key
+        ):
+            return reject(
+                "event_payload_invalid",
+                "scenario_turn scenario_key must contain storable text",
+            )
     if not jsonb_keys_storable(event["payload"]):
         # Cleaning a key could merge it with another one the checks below read.
         return reject(
@@ -669,16 +813,20 @@ def _validate_event(
     )
     if payload_error:
         return reject("event_payload_invalid", payload_error)
-    if event["type"] in ("scenario_started", "call_connected"):
+    if event["type"] in _SCENARIO_SCOPED_EVENT_TYPES:
         scenario_key = event["payload"]["scenario_key"]
-        if not (
-            HostedHarnessExecution.no_workspace_objects.filter(
-                job_id=attempt.job_id, execution_key=scenario_key
-            ).exists()
-            or HostedHarnessScenario.no_workspace_objects.filter(
-                job_id=attempt.job_id, scenario_key=scenario_key
-            ).exists()
-        ):
+        if known_scenario_keys is not None:
+            is_known = scenario_key in known_scenario_keys
+        else:
+            is_known = (
+                HostedHarnessExecution.no_workspace_objects.filter(
+                    job_id=attempt.job_id, execution_key=scenario_key
+                ).exists()
+                or HostedHarnessScenario.no_workspace_objects.filter(
+                    job_id=attempt.job_id, scenario_key=scenario_key
+                ).exists()
+            )
+        if not is_known:
             return reject(
                 "scenario_unknown", "scenario key is not registered for this job"
             )
@@ -704,26 +852,132 @@ def _validate_event(
     return None
 
 
+def _redact_call_monitor_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "scenario_key": payload["scenario_key"],
+        "provider": payload["provider"],
+        "expires_at": payload["expires_at"],
+        "redacted": True,
+    }
+
+
+def _trial_already_finished(attempt: HostedHarnessAttempt, scenario_key: str) -> bool:
+    if (
+        HostedHarnessReceipt.no_workspace_objects.filter(
+            job=attempt.job,
+            attempt_number=attempt.attempt_number,
+        )
+        .filter(
+            Q(execution__execution_key=scenario_key)
+            | Q(execution__isnull=True, scenario__scenario_key=scenario_key)
+        )
+        .exists()
+    ):
+        return True
+    return HostedHarnessEvent.no_workspace_objects.filter(
+        attempt=attempt,
+        event_type=AlkV14EventType.SCENARIO_GRADING,
+        accepted=True,
+        payload__scenario_key=scenario_key,
+    ).exists()
+
+
+def _job_listen_max_seconds(job: HostedHarnessJob) -> int | None:
+    bounds: list[int] = []
+    runtime = (job.payload or {}).get("runtime")
+    if isinstance(runtime, dict):
+        max_duration = runtime.get("max_duration_seconds")
+        if _is_int(max_duration) and max_duration > 0:
+            bounds.append(max_duration)
+    if job.deadline_at is not None:
+        remaining = math.ceil((job.deadline_at - timezone.now()).total_seconds())
+        if remaining > 0:
+            bounds.append(remaining)
+    return min(bounds) if bounds else None
+
+
+def _apply_pending_listen_ops(
+    job: HostedHarnessJob,
+    ops: list[tuple[str, str | None, dict[str, Any] | None]],
+    *,
+    allow_store: bool,
+) -> None:
+    if not ops or job.test_execution_id is None:
+        return
+    clear_all = False
+    to_store: dict[str, dict[str, Any]] = {}
+    to_clear: set[str] = set()
+    for action, scenario_key, data in ops:
+        if action == "clear_run":
+            clear_all = True
+            to_store.clear()
+            to_clear.clear()
+        elif action == "clear_trial" and scenario_key is not None:
+            to_store.pop(scenario_key, None)
+            to_clear.add(scenario_key)
+        elif action == "set" and scenario_key is not None and data is not None:
+            if allow_store:
+                to_clear.discard(scenario_key)
+                to_store[scenario_key] = data
+    if clear_all:
+        clear_job_listen_urls(job)
+    for scenario_key in to_clear:
+        clear_listen_url(
+            execution_id=job.test_execution_id,
+            scenario_key=scenario_key,
+        )
+    if not to_store:
+        return
+    max_call_seconds = _job_listen_max_seconds(job)
+    for scenario_key, data in to_store.items():
+        expires_at_raw = data["expires_at"]
+        expires_at = (
+            _parse_rfc3339_datetime(expires_at_raw)
+            if isinstance(expires_at_raw, str)
+            else None
+        )
+        store_listen_url(
+            execution_id=job.test_execution_id,
+            scenario_key=scenario_key,
+            listen_url=data["listen_url"],
+            provider=data["provider"],
+            expires_at=expires_at,
+            expires_at_raw=expires_at_raw,
+            max_call_seconds=max_call_seconds,
+        )
+
+
 def _store_event(
     attempt: HostedHarnessAttempt,
     event: dict[str, Any],
     rejection: dict[str, Any] | None,
-) -> None:
+) -> tuple[str, str | None, dict[str, Any] | None] | None:
     if HostedHarnessEvent.no_workspace_objects.filter(
         event_id=event["event_id"]
     ).exists():
-        return
+        return None
     if rejection is None:
         # The digest was checked against the payload as sent. Store, and act on
         # (a terminal failure included), a copy JSONB can hold: NUL dropped.
         event = {**event, "payload": storable_jsonb_strings(event["payload"])}
+    stored_payload: Any = None
+    if rejection is None:
+        if event["type"] == AlkV14EventType.CALL_MONITOR:
+            stored_payload = _redact_call_monitor_payload(event["payload"])
+        else:
+            stored_payload = _json_ready(event["payload"])
+    live_seq: int | None = None
+    if rejection is None and event["type"] in _LIVE_VIEW_EVENT_TYPES:
+        attempt.job.live_event_seq += 1
+        live_seq = attempt.job.live_event_seq
     HostedHarnessEvent.no_workspace_objects.create(
         event_id=event["event_id"],
         attempt=attempt,
         sequence=event["sequence"],
+        live_seq=live_seq,
         stage=event["stage"],
         event_type=event["type"],
-        payload=_json_ready(event["payload"]) if rejection is None else None,
+        payload=stored_payload,
         digest=event["digest"],
         emitted_at=event["emitted_at"],
         accepted=rejection is None,
@@ -817,6 +1071,25 @@ def _store_event(
                 "updated_at",
             ]
         )
+    if rejection is None and event["type"] == AlkV14EventType.CALL_MONITOR:
+        payload = event["payload"]
+        scenario_key = payload["scenario_key"]
+        if (
+            not attempt.terminal_event_received
+            and attempt.job.cancel_requested_at is None
+            and not _trial_already_finished(attempt, scenario_key)
+        ):
+            return (
+                "set",
+                scenario_key,
+                {
+                    "listen_url": payload["listen_url"],
+                    "provider": payload["provider"],
+                    "expires_at": payload["expires_at"],
+                },
+            )
+    if rejection is None and event["type"] == AlkV14EventType.SCENARIO_GRADING:
+        return ("clear_trial", event["payload"]["scenario_key"], None)
     if rejection is None and event["type"] == "terminal":
         payload = event["payload"]
         from simulate.services.hosted_harness import platform_set_failure
@@ -827,6 +1100,8 @@ def _store_event(
         attempt.terminal_failure = kept or payload.get("failure")
         attempt.terminal_event_received = True
         attempt.state = HostedHarnessAttempt.State.FINALIZING
+        return ("clear_run", None, None)
+    return None
 
 
 def _advance_event_watermark(attempt: HostedHarnessAttempt) -> None:
@@ -913,6 +1188,206 @@ def _event_payload_error(event_type: str, stage: str, payload: object) -> str | 
             return "invalid log level"
         if not isinstance(payload.get("message"), str):
             return "log message must be a string"
+    elif event_type == AlkV14EventType.HEARTBEAT:
+        return _heartbeat_payload_error(payload)
+    elif event_type == AlkV14EventType.SCENARIO_TURN:
+        return _scenario_turn_payload_error(payload)
+    elif event_type == AlkV14EventType.SCENARIO_GRADING:
+        return _scenario_grading_payload_error(payload)
+    elif event_type == AlkV14EventType.PROVIDER_PAUSED:
+        return _provider_paused_payload_error(payload)
+    elif event_type == AlkV14EventType.PROVIDER_RESUMED:
+        return _provider_resumed_payload_error(payload)
+    elif event_type == AlkV14EventType.CALL_MONITOR:
+        return _call_monitor_payload_error(payload)
+    return None
+
+
+def _is_int(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_nonblank_str(value: object, *, max_length: int) -> TypeGuard[str]:
+    return isinstance(value, str) and bool(value.strip()) and len(value) <= max_length
+
+
+def _parse_rfc3339_datetime(value: object) -> datetime | None:
+    if (
+        not isinstance(value, str)
+        or not value
+        or len(value) > 64
+        or ("T" not in value and "t" not in value)
+    ):
+        return None
+    try:
+        parsed = parse_datetime(value)
+    except (ValueError, OverflowError):
+        return None
+    if parsed is None or timezone.is_naive(parsed):
+        return None
+    return parsed
+
+
+def _is_valid_listen_url(value: object) -> bool:
+    if (
+        not isinstance(value, str)
+        or not value
+        or len(value) > 2048
+        or not value.startswith(("ws://", "wss://"))
+        or any(char.isspace() or ord(char) < 32 for char in value)
+    ):
+        return False
+    try:
+        parsed = urlsplit(value)
+        _ = parsed.port
+    except ValueError:
+        return False
+    return parsed.scheme in {"ws", "wss"} and bool(parsed.hostname)
+
+
+def _heartbeat_payload_error(payload: dict[str, Any]) -> str | None:
+    if not _HEARTBEAT_KEYS.issubset(payload):
+        return "heartbeat requires active and queued"
+    active = payload["active"]
+    if not isinstance(active, list) or len(active) > 5000:
+        return "heartbeat active must be a list of at most 5000 scenario keys"
+    seen: set[str] = set()
+    for scenario_key in active:
+        if not _is_nonblank_str(scenario_key, max_length=255):
+            return "heartbeat active entries must be non-empty strings up to 255 chars"
+        if scenario_key in seen:
+            return "heartbeat active entries must be unique"
+        seen.add(scenario_key)
+    queued = payload["queued"]
+    if not _is_int(queued) or queued < 0:
+        return "heartbeat queued must be a non-negative integer"
+    return None
+
+
+def _scenario_turn_payload_error(payload: dict[str, Any]) -> str | None:
+    if not _SCENARIO_TURN_KEYS.issubset(payload):
+        return "scenario_turn payload is missing required v1.4 keys"
+    if not _is_nonblank_str(payload["scenario_key"], max_length=255):
+        return "scenario_turn requires a non-empty scenario_key up to 255 chars"
+    if not _is_int(payload["turn"]) or payload["turn"] < 0:
+        return "scenario_turn turn must be a non-negative integer"
+    if not isinstance(payload["role"], str) or payload["role"] not in _LIVE_TURN_ROLES:
+        return "scenario_turn role must be one of caller, agent, worker, system"
+    participant = payload["participant"]
+    if not isinstance(participant, str) or len(participant) > 120:
+        return "scenario_turn participant must be a string up to 120 chars"
+    if not _is_int(payload["start_ms"]) or payload["start_ms"] < 0:
+        return "scenario_turn start_ms must be a non-negative integer"
+    end_ms = payload["end_ms"]
+    if end_ms is not None and (not _is_int(end_ms) or end_ms < 0):
+        return "scenario_turn end_ms must be a non-negative integer or null"
+    text = payload["text"]
+    if not isinstance(text, str) or len(text) > 4000:
+        return "scenario_turn text must be a string up to 4000 chars"
+    if not isinstance(payload["truncated"], bool):
+        return "scenario_turn truncated must be a boolean"
+    if not isinstance(payload["interrupted"], bool):
+        return "scenario_turn interrupted must be a boolean"
+    tool_calls = payload["tool_calls"]
+    if not isinstance(tool_calls, list) or len(tool_calls) > 100:
+        return "scenario_turn tool_calls must be a list of at most 100 items"
+    for tool_call in tool_calls:
+        if not isinstance(
+            tool_call, dict
+        ) or not _SCENARIO_TURN_TOOL_CALL_KEYS.issubset(tool_call):
+            return "scenario_turn tool_call is missing required v1.4 keys"
+        if not _is_nonblank_str(tool_call["id"], max_length=128):
+            return (
+                "scenario_turn tool_call id must be a non-empty string up to 128 chars"
+            )
+        if not _is_nonblank_str(tool_call["name"], max_length=255):
+            return "scenario_turn tool_call name must be a non-empty string up to 255 chars"
+        if (
+            not isinstance(tool_call["status"], str)
+            or tool_call["status"] not in _LIVE_TOOL_CALL_STATUSES
+        ):
+            return "scenario_turn tool_call status must be pending, ok, or error"
+        latency_ms = tool_call["latency_ms"]
+        if latency_ms is not None and (not _is_int(latency_ms) or latency_ms < 0):
+            return "scenario_turn tool_call latency_ms must be a non-negative integer or null"
+        if (
+            not isinstance(tool_call["args_preview"], str)
+            or len(tool_call["args_preview"]) > 500
+        ):
+            return (
+                "scenario_turn tool_call args_preview must be a string up to 500 chars"
+            )
+        if (
+            not isinstance(tool_call["result_preview"], str)
+            or len(tool_call["result_preview"]) > 500
+        ):
+            return "scenario_turn tool_call result_preview must be a string up to 500 chars"
+    handoff = payload["handoff"]
+    if handoff is not None:
+        if not isinstance(handoff, dict) or not _SCENARIO_TURN_HANDOFF_KEYS.issubset(
+            handoff
+        ):
+            return "scenario_turn handoff must be null or an object with from and to"
+        if not _is_nonblank_str(handoff["from"], max_length=120):
+            return (
+                "scenario_turn handoff from must be a non-empty string up to 120 chars"
+            )
+        if not _is_nonblank_str(handoff["to"], max_length=120):
+            return "scenario_turn handoff to must be a non-empty string up to 120 chars"
+    return None
+
+
+def _scenario_grading_payload_error(payload: dict[str, Any]) -> str | None:
+    if not _SCENARIO_GRADING_KEYS.issubset(payload):
+        return "scenario_grading requires scenario_key"
+    if not _is_nonblank_str(payload["scenario_key"], max_length=255):
+        return "scenario_grading requires a non-empty scenario_key up to 255 chars"
+    return None
+
+
+def _provider_paused_payload_error(payload: dict[str, Any]) -> str | None:
+    if not _PROVIDER_PAUSED_KEYS.issubset(payload):
+        return "provider_paused requires provider, status_code, retry_after_s, queued"
+    if not _is_nonblank_str(payload["provider"], max_length=64):
+        return "provider_paused requires a non-empty provider up to 64 chars"
+    if (
+        not _is_int(payload["status_code"])
+        or payload["status_code"] not in _PROVIDER_PAUSE_STATUS_CODES
+    ):
+        return "provider_paused status_code must be 429 or 503"
+    if (
+        not _is_int(payload["retry_after_s"])
+        or not 0 <= payload["retry_after_s"] <= 3600
+    ):
+        return "provider_paused retry_after_s must be an integer between 0 and 3600"
+    if not _is_int(payload["queued"]) or payload["queued"] < 0:
+        return "provider_paused queued must be a non-negative integer"
+    return None
+
+
+def _provider_resumed_payload_error(payload: dict[str, Any]) -> str | None:
+    if not _PROVIDER_RESUMED_KEYS.issubset(payload):
+        return "provider_resumed requires provider"
+    if not _is_nonblank_str(payload["provider"], max_length=64):
+        return "provider_resumed requires a non-empty provider up to 64 chars"
+    return None
+
+
+def _call_monitor_payload_error(payload: dict[str, Any]) -> str | None:
+    if not _CALL_MONITOR_KEYS.issubset(payload):
+        return "call_monitor requires scenario_key, provider, listen_url, expires_at"
+    if not _is_nonblank_str(payload["scenario_key"], max_length=255):
+        return "call_monitor requires a non-empty scenario_key up to 255 chars"
+    if (
+        not isinstance(payload["provider"], str)
+        or payload["provider"] not in _CALL_MONITOR_PROVIDERS
+    ):
+        return "call_monitor provider must be vapi"
+    if not _is_valid_listen_url(payload["listen_url"]):
+        return "call_monitor listen_url must be a valid ws:// or wss:// URI up to 2048 chars"
+    expires_at = payload["expires_at"]
+    if expires_at is not None and _parse_rfc3339_datetime(expires_at) is None:
+        return "call_monitor expires_at must be an RFC 3339 timestamp with timezone or null"
     return None
 
 

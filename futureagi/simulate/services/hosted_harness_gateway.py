@@ -5492,7 +5492,9 @@ class HostedHarnessGateway:
             if line.strip()
         ]
         for offset in range(0, len(events), 100):
-            ingest_event_batch(attempt, events[offset : offset + 100])
+            ingest_event_batch(
+                attempt, events[offset : offset + 100], live_delivery=False
+            )
 
         receipt_prefix = "outbound-spool/receipts/"
         receipts = [
