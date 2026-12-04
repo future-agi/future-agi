@@ -92,8 +92,14 @@ const TestRunDetailHeader = () => {
       },
     });
   };
-  // This run's own start; the run test's creation is when the test was made.
-  const runStartedAt = kpis?.started_at ?? testData?.created_at;
+  // This run's own start; the run test's creation is when the test was made, so it stands in only while the KPI
+  // payload does not carry `started_at` at all. A run that has not started (`started_at: null`) shows no start, and
+  // nothing shows before the KPIs load.
+  let runStartedAt;
+  if (kpis) {
+    runStartedAt =
+      "started_at" in kpis ? kpis.started_at : testData?.created_at;
+  }
   const formattedStartTime = formatStartTimeByRequiredFormat(
     runStartedAt,
     "dd-MM-yyyy HH:mm:ss",
