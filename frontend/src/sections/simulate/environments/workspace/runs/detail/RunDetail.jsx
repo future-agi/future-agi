@@ -58,6 +58,8 @@ import RunTraceTable from "./trace/RunTraceTable";
 import CallDrawer from "./CallDrawer";
 import AllEvaluationsDrawer from "./AllEvaluationsDrawer";
 import RunEvalDialogs from "./RunEvalDialogs";
+import TestRepairedBanner from "./TestRepairedBanner";
+import { debugFailuresTooltip } from "./debugCostTooltip";
 import { useRunEvalActions } from "./useRunEvalActions";
 import FixMyAgentDrawer from "./fixmyagent/FixMyAgentDrawer";
 import OptimizationRunsList from "./fixmyagent/OptimizationRunsList";
@@ -74,6 +76,9 @@ import { FIX_WITH_CODING_AGENT_HINT } from "./fixmyagent/codingAgentBrief";
 import FixWithCodingAgentButton from "./fixmyagent/FixWithCodingAgentButton";
 import { useCodingAgentAttemptsEnabled } from "src/api/simulate-environments/codingAgent";
 import { useSelfImprovementOpen } from "./fixmyagent/selfImprovement";
+import { isCodeSource } from "../../overview/agentLine";
+import { formatAgentVersionLabel } from "../agentVersionLabel";
+import RunAgainMenu from "./RunAgainMenu";
 import RunAnalytics from "./RunAnalytics";
 import ReliabilityHeadline from "./ReliabilityHeadline";
 import RunReport from "./RunReport";
@@ -176,15 +181,19 @@ export default function RunDetail({
     const was = previous.current;
     previous.current = { executionId, executionStatus, scoringPending };
     if (!executionStatus || was?.executionId !== executionId) return;
-    const finished = ACTIVE_EXECUTION_STATUSES.has(was.executionStatus) &&
+    const finished =
+      ACTIVE_EXECUTION_STATUSES.has(was.executionStatus) &&
       !ACTIVE_EXECUTION_STATUSES.has(executionStatus);
-    const gradingChanged = was.executionStatus !== executionStatus &&
+    const gradingChanged =
+      was.executionStatus !== executionStatus &&
       (was.executionStatus === "evaluating" ||
         ["completed", "failed", "cancelled"].includes(executionStatus));
     if (finished || gradingChanged || (was.scoringPending && !scoringPending)) {
       queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
       queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
-      queryClient.invalidateQueries({ queryKey: kpisQueryOptions(executionId).queryKey });
+      queryClient.invalidateQueries({
+        queryKey: kpisQueryOptions(executionId).queryKey,
+      });
       queryClient.invalidateQueries({ queryKey: compareRunsKeyPrefix });
       queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
     }
@@ -215,21 +224,31 @@ export default function RunDetail({
           connectedCalls: stats.connected,
           failingCalls: stats.failingCalls,
         }) ??
-        (stats.failingCalls == null ? "Waiting for the run’s Debug counts." : null)
+        (stats.failingCalls == null
+          ? "Waiting for the run’s Debug counts."
+          : null)
     : null;
   // The header launches from failing cases without opening the diagnosis drawer.
   const { options: fixOptions } = useFixLaunchOptions(executionId, {
     enabled: fixAllowed && !!identity && !live && !fixRun,
   });
   const headerLaunchOpen = fixLaunching && !!fixTargets;
-  // A run the rule blocks may hold a diagnosis already made; that one stays
-  // openable. Until the read says so, the button stays blocked.
-  const readDiagnosis = headerLaunchOpen || (!!ruleBlocked && !live && !fixRun);
+  // Read-only GET on finished non-fix runs so the Debug failures button shows
+  // its credit estimate (or "Already analysed · free to view") and so a run
+  // the rule blocks still stays openable when it already holds a diagnosis.
+  const readDiagnosis =
+    headerLaunchOpen || (access.canRun && !!identity && !live && !fixRun);
   const diagnosis = useDebugAnalysis(readDiagnosis ? executionId : null);
   const debugBlocked =
     ruleBlocked && diagnosis.analysis.status === "not_requested"
       ? ruleBlocked
       : null;
+  const debugTooltip = debugFailuresTooltip({
+    canRun: access.canRun,
+    live,
+    debugBlocked,
+    analysis: diagnosis.analysis,
+  });
   const epoch = epochTargets(fixOptions);
   const importedCount = epoch.imported.length;
   // Both fixes start from a finished run's failing cases; a run with none has
@@ -239,18 +258,28 @@ export default function RunDetail({
     !live &&
     !fixRun &&
     !!fixOptions?.scenarios?.some((one) => one.failing_sub_goals?.length);
-  const canOfferEpoch = fixAllowed && fixable;
+  // Non-code / hosted platform agents (Vapi, Retell, endpoint) cannot run Epoch;
+  // Debug failures remains available for diagnosis only.
+  const diagnosisOnly =
+    fixOptions?.blocked?.code === "fix_agent_not_editable" ||
+    env?.agentMode === "connect_only" ||
+    Boolean(env?.source?.kind && !isCodeSource(env.source));
+  const canOfferEpoch = fixAllowed && fixable && !diagnosisOnly;
   // A person's own coding agent fixes a finished run from its brief, gated as the
   // Epoch page's "Copy for coding agent" is. Only the header offers it: Debug
   // failures charges for a diagnosis, and the brief needs none.
   const codingAgentOn = useCodingAgentAttemptsEnabled();
-  const canOfferCodingAgent = codingAgentOn && fixable;
+  const canOfferCodingAgent = codingAgentOn && fixable && !diagnosisOnly;
   // finishedAt is a known gap (the executions row carries no end time), so the
   // sub-line reports when the run STARTED rather than inventing a finish.
   const startedLabel = identity?.startedAt ? fToNow(identity.startedAt) : "";
-  // The agent version this run was pinned to, else the one it was recorded with.
+  // The agent version this run was pinned to (including branch @ sha for GitHub
+  // agents), else the one it was recorded with.
   const agentLabel =
-    identity?.pinnedAgentVersion?.label ?? identity?.agentVersion ?? "-";
+    formatAgentVersionLabel(
+      identity?.pinnedAgentVersion,
+      identity?.agentVersion,
+    ) ?? "-";
   const envLabel = identity?.environmentVersion?.label
     ? `env ${identity.environmentVersion.label}`
     : null;
@@ -365,7 +394,7 @@ export default function RunDetail({
                     color="inherit"
                     underline="always"
                   >
-                    this fix
+                    this Epoch
                   </Link>
                 </>
               ) : identity ? (
@@ -503,23 +532,20 @@ export default function RunDetail({
             </Button>
           </ViewerLock>
         )}
-        {hasTickableCalls === false && !fixRun && (
+        {!!identity && !live && !fixRun && onStartRun && (
           <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
-            <Button
-              variant="outlined"
-              size="small"
-              disabled={!access.canRun || live || runStarting}
-              startIcon={<Iconify icon="solar:refresh-linear" width={15} />}
-              onClick={() =>
-                onStartRun?.(
-                  identity?.scenarioIds || undefined,
-                  identity?.trials || 1,
-                  rerunOptions,
-                )
+            <RunAgainMenu
+              executionId={executionId}
+              canRun={access.canRun}
+              runStarting={runStarting}
+              hasTickableCalls={hasTickableCalls}
+              trials={identity?.trials || 1}
+              scenarioIds={identity?.scenarioIds}
+              statsFailed={stats?.failed}
+              onStartRun={(keys, trials) =>
+                onStartRun(keys, trials, rerunOptions)
               }
-            >
-              Run again
-            </Button>
+            />
           </ViewerLock>
         )}
         {canOfferEpoch && (
@@ -564,7 +590,8 @@ export default function RunDetail({
             <Tooltip
               arrow
               describeChild
-              title={access.canRun && !live ? debugBlocked ?? "" : ""}
+              placement="bottom-end"
+              title={debugTooltip}
             >
               {/* A disabled button takes no focus; its wrapper does, so the reason
                   reaches the keyboard and screen readers. */}
@@ -594,6 +621,15 @@ export default function RunDetail({
         )}
       </Stack>
       {creditBanner}
+
+      {backed && !fixRun && (
+        <TestRepairedBanner
+          envId={env?.id}
+          executionId={executionId}
+          regradeAvailable={identity?.regradeAvailable}
+          canRegrade={executionStatus === "completed"}
+        />
+      )}
 
       {stopNotice?.live && (
         <Typography
@@ -841,9 +877,12 @@ export default function RunDetail({
       <FixMyAgentDrawer
         open={debugging}
         onClose={() => setDebugging(false)}
+        envId={backed ? env?.id : null}
         executionId={executionId}
+        canRegrade={executionStatus === "completed"}
         stats={stats}
         blockedReason={ruleBlocked}
+        diagnosisOnly={diagnosisOnly}
         onLaunch={() => {
           setDebugging(false);
           setFixTargets(null);
@@ -899,6 +938,10 @@ RunDetail.propTypes = {
   env: PropTypes.shape({
     id: PropTypes.string,
     name: PropTypes.string,
+    agentMode: PropTypes.string,
+    source: PropTypes.shape({
+      kind: PropTypes.string,
+    }),
     platform: PropTypes.shape({
       runTestId: PropTypes.string,
       testExecutionId: PropTypes.string,
