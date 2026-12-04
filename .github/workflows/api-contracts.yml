@@ -319,6 +319,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.contracts == 'true'
     runs-on: ubuntu-latest
+    # Measured on 11 successful runs (to 4 Dec): median 4.2, max 4.6 min;
+    # the cap is well above the max. A timeout fails the verdict, never skips.
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: frontend
@@ -402,6 +405,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.contracts == 'true'
     runs-on: ubuntu-latest
+    # Measured on 11 successful runs (to 4 Dec): median 14.7, max 15.2 min;
+    # the cap is well above the max. A timeout fails the verdict, never skips.
+    timeout-minutes: 40
     services:
       postgres:
         image: postgres:15

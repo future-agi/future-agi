@@ -37,6 +37,9 @@ jobs:
   gateway:
     name: Gateway contracts and tests
     runs-on: ubuntu-latest
+    # Measured on 25 successful runs (to 4 Dec): median 3.4, max 7.4 min;
+    # the cap is well above the max. A timeout fails the verdict, never skips.
+    timeout-minutes: 30
 
     services:
       redis:

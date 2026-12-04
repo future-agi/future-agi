@@ -22,6 +22,12 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # A newer push to the PR cancels the older run. Reruns, scheduled and manual
+  # runs each get their own slot and are never cancelled.
+  group: "${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}"
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
+
 jobs:
   check:
     runs-on: ubuntu-latest

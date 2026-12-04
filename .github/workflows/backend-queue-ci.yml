@@ -22,6 +22,7 @@ jobs:
     needs: backend
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - env:
           BACKEND_RESULT: ${{ needs.backend.result }}

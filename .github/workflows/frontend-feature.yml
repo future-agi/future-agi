@@ -19,6 +19,7 @@ jobs:
   # Branch name validation
   validate-branch-name:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Validate branch name
         run: |
@@ -41,6 +42,9 @@ jobs:
   # Essential tests for feature branches
   essential-tests:
     runs-on: ubuntu-latest
+    # Measured on 25 successful runs (to 4 Dec): median 28.3, max 36.2 min;
+    # the cap is well above the max. A timeout fails the verdict, never skips.
+    timeout-minutes: 90
     needs: validate-branch-name
     permissions:
       contents: read
@@ -189,6 +193,7 @@ jobs:
   # Feature branch summary
   feature-summary:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: [validate-branch-name, essential-tests]
     if: always()
     steps:

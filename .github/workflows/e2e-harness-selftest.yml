@@ -25,6 +25,15 @@ on:
       - ".github/workflows/retarget-proof.yml"
       - ".github/workflows/admission.yml"
       - ".github/scripts/ci_base_gate.py"
+      # Read by scripts/workflow-load-hygiene.test.mjs (caps, concurrency, crons).
+      - ".github/workflows/backend-queue-ci.yml"
+      - ".github/workflows/frontend-main.yml"
+      - ".github/workflows/reviewer-assigner.yml"
+      - ".github/workflows/worker-release-checks.yml"
+      - ".github/workflows/ci-scope-pilot.yml"
+      - ".github/workflows/devflow-approval-selftest.yml"
+      - ".github/workflows/reviewer-assigner-selftest.yml"
+      - ".github/workflows/base-digest-check.yml"
   push:
     branches: [dev, main]
     paths:
@@ -48,6 +57,14 @@ on:
       - ".github/workflows/retarget-proof.yml"
       - ".github/workflows/admission.yml"
       - ".github/scripts/ci_base_gate.py"
+      - ".github/workflows/backend-queue-ci.yml"
+      - ".github/workflows/frontend-main.yml"
+      - ".github/workflows/reviewer-assigner.yml"
+      - ".github/workflows/worker-release-checks.yml"
+      - ".github/workflows/ci-scope-pilot.yml"
+      - ".github/workflows/devflow-approval-selftest.yml"
+      - ".github/workflows/reviewer-assigner-selftest.yml"
+      - ".github/workflows/base-digest-check.yml"
   workflow_dispatch:
 
 permissions:
