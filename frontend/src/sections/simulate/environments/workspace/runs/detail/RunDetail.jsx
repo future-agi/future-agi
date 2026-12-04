@@ -79,6 +79,7 @@ import { useCodingAgentAttemptsEnabled } from "src/api/simulate-environments/cod
 import { useSelfImprovementOpen } from "./fixmyagent/selfImprovement";
 import { isCodeSource } from "../../overview/agentLine";
 import { formatAgentVersionLabel } from "../agentVersionLabel";
+import LiveRunGroupBar from "./live/LiveRunGroupBar";
 import RunAgainMenu from "./RunAgainMenu";
 import RunAnalytics from "./RunAnalytics";
 import ReliabilityHeadline from "./ReliabilityHeadline";
@@ -158,6 +159,23 @@ export default function RunDetail({
   const liveRun = useLiveRun(executionId, {
     enabled: liveViewAllowed && Boolean(executionId),
   });
+  const liveGroup =
+    liveRun?.run?.group ??
+    (location.state?.groupId
+      ? {
+          id: location.state.groupId,
+          member_count: location.state.memberCount ?? 0,
+          position: null,
+        }
+      : null);
+  const liveGroupBar =
+    liveViewAllowed && liveGroup?.id ? (
+      <LiveRunGroupBar
+        group={liveGroup}
+        currentExecutionId={executionId}
+        currentEnvironmentId={env?.id}
+      />
+    ) : null;
   const liveSnapshotActive = Boolean(
     liveViewAllowed && liveRun.snapshot && !liveRun.isTerminal,
   );
@@ -397,6 +415,7 @@ export default function RunDetail({
         liveRun={liveRun}
         onBack={back}
         creditBanner={creditBanner}
+        groupBarSlot={liveGroupBar}
         {...liveSlots}
       />
     );
@@ -740,6 +759,8 @@ export default function RunDetail({
           />
         </Box>
       )}
+
+      {liveGroupBar}
 
       <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
         {/* The tabs sit close under the header's divider; 16px above them
