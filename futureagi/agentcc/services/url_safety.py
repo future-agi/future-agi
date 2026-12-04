@@ -5,7 +5,8 @@ from urllib.parse import urlparse
 
 import requests as http_requests
 import structlog
-from requests.utils import select_proxy
+from requests.utils import prepend_scheme_if_needed, select_proxy
+from urllib3.exceptions import LocationValueError
 
 from tfc.utils.ssrf_guard import METADATA_HOSTNAMES, IPClass, classify_ip
 
@@ -183,6 +184,17 @@ def _host_header(url: str) -> str | None:
     return f"{authority}:{port}"
 
 
+def _normalised_proxy(proxy: str) -> str:
+    """``proxy`` as requests uses it: a value without a scheme is read as http.
+
+    A value urllib3 cannot parse is returned unchanged and classified as written;
+    where the proxy is kept, requests then rejects it."""
+    try:
+        return prepend_scheme_if_needed(proxy, "http")
+    except LocationValueError:
+        return proxy
+
+
 def _proxy_keeps_checked_address(url: str, proxies: Any) -> bool:
     """Whether the proxy that requests picks for ``url`` (if any) connects on to
     the address the pool is pinned to.
@@ -190,14 +202,15 @@ def _proxy_keeps_checked_address(url: str, proxies: Any) -> bool:
     An https URL goes through a CONNECT tunnel whose target is the pool's host,
     and a SOCKS proxy connects to the pool's host too: both reach the checked
     address. A forwarding proxy for a plain http URL is handed the URL and
-    looks the name up itself, so it does not.
+    looks the name up itself, so it does not. A proxy value without a scheme is
+    read as http, as requests reads it, whatever its host name starts with.
     """
     proxy = select_proxy(url, proxies or {})
     if not proxy:
         return False
     if urlparse(url).scheme.lower() == "https":
         return True
-    return proxy.strip().lower().startswith("socks")
+    return urlparse(_normalised_proxy(proxy)).scheme.lower().startswith("socks")
 
 
 def build_ssrf_safe_session(
@@ -272,7 +285,7 @@ def build_ssrf_safe_session(
                     # credentials.
                     logger.warning(
                         "forwarding_proxy_skipped_for_http_url",
-                        proxy_host=urlparse(skipped_proxy).hostname,
+                        proxy_host=urlparse(_normalised_proxy(skipped_proxy)).hostname,
                     )
                 kwargs["proxies"] = {}
             return super().send(request, **kwargs)

@@ -239,6 +239,40 @@ def test_an_http_url_does_not_go_through_a_forwarding_proxy(monkeypatch):
     )
 
 
+@pytest.mark.parametrize(
+    ("proxy", "proxy_host"),
+    [
+        ("proxy.example:3128", "proxy.example"),
+        ("proxy.example", "proxy.example"),
+        ("socks-gw.example:3128", "socks-gw.example"),
+    ],
+)
+def test_a_proxy_without_a_scheme_is_a_forwarding_proxy(monkeypatch, proxy, proxy_host):
+    # requests reads a value without a scheme as an http proxy, so plain http
+    # connects directly and the warning names the proxy's host.
+    monkeypatch.setenv("HTTP_PROXY", proxy)
+    resolve, _ = _resolver({"models.example": [PUBLIC]})
+    calls = []
+
+    def urlopen(pool, method, url, **kwargs):
+        calls.append((pool.host, pool.proxy, url))
+        return _response(204)
+
+    with (
+        patch(GETADDRINFO, resolve),
+        patch.object(urllib3.HTTPConnectionPool, "urlopen", urlopen),
+        patch(LOGGER) as logger,
+    ):
+        build_ssrf_safe_session(REFUSED).get(
+            "http://models.example/v1/models", timeout=5
+        )
+
+    assert calls == [(PUBLIC, None, "/v1/models")]
+    logger.warning.assert_called_once_with(
+        "forwarding_proxy_skipped_for_http_url", proxy_host=proxy_host
+    )
+
+
 def test_proxy_credentials_never_reach_a_direct_destination(monkeypatch):
     # Redirect handling adds the proxy's credentials to an http hop's headers;
     # that hop connects directly, so they would only reach the destination.
@@ -366,6 +400,21 @@ def test_no_proxy_sends_a_matching_host_direct(monkeypatch):
         ("https://models.example/v1", {"http": PROXY}, False),
         ("https://models.example/v1", {}, False),
         ("https://models.example/v1", None, False),
+        # Without a scheme requests reads the value as an http proxy, whatever
+        # its host name starts with.
+        ("http://models.example/v1", {"http": "proxy.example:3128"}, False),
+        ("http://models.example/v1", {"http": "proxy.example"}, False),
+        ("http://models.example/v1", {"http": "socks-gw.example:3128"}, False),
+        ("http://models.example/v1", {"http": "socks-gw.example"}, False),
+        ("http://models.example/v1", {"all": "socks-gw.example:3128"}, False),
+        ("https://models.example/v1", {"https": "proxy.example:3128"}, True),
+        ("https://models.example/v1", {"https": "socks-gw.example:3128"}, True),
+        ("http://models.example/v1", {"http": "socks5h://proxy.example:1080"}, True),
+        ("http://models.example/v1", {"all": "socks5://proxy.example:1080"}, True),
+        ("https://models.example/v1", {"https": "socks5h://proxy.example:1080"}, True),
+        # A port out of range does not parse; the value is classified as written.
+        ("http://models.example/v1", {"http": "http://proxy.example:99999"}, False),
+        ("http://models.example/v1", {"http": "socks5://proxy.example:99999"}, True),
     ],
 )
 def test_a_proxy_is_kept_only_when_it_reaches_the_checked_address(url, proxies, kept):
