@@ -168,15 +168,18 @@ const initialState = {
   like work already in progress — and only when nothing is stored, so it never
   overwrites what someone actually did.
 */
-const firstRunState = () => ({
-  ...initialState,
-  ...withFixPr(
-    withProjectLinkRepair(
-      withCommitTies(withCommitHistory(withRsiSeed(seededState()))),
+/* A first visit gets every sample the top-up adds (computer use, run views,
+   scenario organisation, browser tracing, RL endpoint), not only after a reload. */
+const firstRunState = () =>
+  topUpSeed({
+    ...initialState,
+    ...withFixPr(
+      withProjectLinkRepair(
+        withCommitTies(withCommitHistory(withRsiSeed(seededState()))),
+      ),
     ),
-  ),
-  seedVersion: SEED_VERSION,
-});
+    seedVersion: SEED_VERSION,
+  });
 
 /* ── agent versions: one way in ──────────────────────────────────────────────
    A version belongs to the agent. Every environment testing that agent, and

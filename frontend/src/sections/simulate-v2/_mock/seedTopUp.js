@@ -9,6 +9,7 @@ import { withScenarioOrgSeed } from "./scenarioOrgSeed";
 import { withSampleRunViews } from "./sampleRunViews";
 import { withComputerUseSample } from "./computerUseSample";
 import { withBrowserTracing } from "./browserTracing";
+import { withRlSeed } from "./rlSeed";
 import { seededState, AIRLINE_AGENT_KEY } from "./seedState";
 import { getEnvironment } from "./environments";
 import { envAgentKey, repairAgentRecord } from "./agentRegistry";
@@ -433,12 +434,14 @@ const withoutRetiredConcepts = (state) => {
 };
 
 export const topUpSeed = (stored) =>
-  withBrowserTracing(
-    withComputerUseSample(
-      withSampleRunViews(
-        withScenarioOrgSeed(
-          withScenarioHistoryDemo(
-            withoutRetiredConcepts(topUpSeedVersions(stored)),
+  withRlSeed(
+    withBrowserTracing(
+      withComputerUseSample(
+        withSampleRunViews(
+          withScenarioOrgSeed(
+            withScenarioHistoryDemo(
+              withoutRetiredConcepts(topUpSeedVersions(stored)),
+            ),
           ),
         ),
       ),
