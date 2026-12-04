@@ -91,6 +91,10 @@ jobs:
         run: python3 -I .github/scripts/test_registry_retry.py
       - name: EE branch resolution on a fake EE remote
         run: python3 -I .github/scripts/test_checkout_ee_action.py
+      - name: setup-buildx driver image checker on fixtures
+        run: python3 -I .github/scripts/test_check_buildx_driver_image.py
+      - name: Every setup-buildx driver image comes from the pinned pull
+        run: python3 -I .github/scripts/check_buildx_driver_image.py
 
   changes:
     runs-on: ubuntu-latest
