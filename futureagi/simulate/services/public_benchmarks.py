@@ -1985,6 +1985,11 @@ def finalize_locked_benchmark_import(
             "parallelism": 1,
             "max_duration_seconds": max(timeout_seconds, 360),
         },
+        "retry": {
+            "max_infrastructure_attempts": 2,
+            "initial_backoff_seconds": 1.0,
+            "max_backoff_seconds": 15.0,
+        },
         "scenario_count": len(selected_tasks),
         "seed": secrets.randbits(SEED_BITS),
         "metadata": {
