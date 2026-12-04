@@ -368,6 +368,54 @@ func TestPostgresProjectVersionUnnumberableStaysUnversioned(t *testing.T) {
 	}
 }
 
+// A deleted version does not number the next one, even when it is the newest:
+// a newer deleted unnumberable row over an older live v3 gives v4.
+func TestPostgresProjectVersionNumbersFromNewestLiveNotDeleted(t *testing.T) {
+	v := newVersionAuth(t)
+	project := v.newProject("experiment")
+	// The deleted row is inserted first; created_at alone sets the order.
+	v.f.exec(`INSERT INTO tracer_project_version (id, project_id, name, version, created_at, updated_at, deleted)
+ VALUES ($1, $2, 'gone', 'abcdefghij', '2026-01-02', now(), true)`, uuid.NewString(), project)
+	v.f.exec(`INSERT INTO tracer_project_version (id, project_id, name, version, created_at, updated_at, deleted)
+ VALUES ($1, $2, 'live', 'v3', '2026-01-01', now(), false)`, uuid.NewString(), project)
+	td := ptrace.NewTraces()
+	attrs := versionResource(td, project, "", "next")
+	if _, err := StampResourceAttrs(context.Background(), v.a, v.key, td, v.result); err != nil {
+		t.Fatalf("stamp: %v", err)
+	}
+	got := getStrAttr(attrs, "fi.project_version_id")
+	if got == "" || v.f.count(`SELECT count(*) FROM tracer_project_version WHERE id=$1 AND project_id=$2 AND name='next' AND version='v4'`, got, project) != 1 {
+		t.Fatalf("stamped %q, want a new version v4 named next", got)
+	}
+}
+
+// The newest live version numbers the next one: a newer live unnumberable row
+// over an older numberable one leaves a new name unversioned, in 2 statements.
+func TestPostgresProjectVersionNewestLiveUnnumberableStaysUnversioned(t *testing.T) {
+	v := newVersionAuth(t)
+	project := v.newProject("experiment")
+	// The newest row is inserted first; created_at alone sets the order.
+	v.f.exec(`INSERT INTO tracer_project_version (id, project_id, name, version, created_at, updated_at, deleted)
+ VALUES ($1, $2, 'odd', 'abcdefghij', '2026-01-02', now(), false)`, uuid.NewString(), project)
+	v.f.exec(`INSERT INTO tracer_project_version (id, project_id, name, version, created_at, updated_at, deleted)
+ VALUES ($1, $2, 'plain', 'v1', '2026-01-01', now(), false)`, uuid.NewString(), project)
+	counter := countQueries(t, v)
+	td := ptrace.NewTraces()
+	attrs := versionResource(td, project, "", "next")
+	if _, err := StampResourceAttrs(context.Background(), v.a, v.key, td, v.result); err != nil {
+		t.Fatalf("stamp: %v", err)
+	}
+	if got := getStrAttr(attrs, "fi.project_version_id"); got != "" {
+		t.Fatalf("stamped %q, want unversioned", got)
+	}
+	if n := counter.n.Load(); n != 2 {
+		t.Errorf("%d statements, want the 2 reads and no transaction", n)
+	}
+	if n := v.f.count(`SELECT count(*) FROM tracer_project_version`); n != 2 {
+		t.Fatalf("%d version rows, want only the original 2", n)
+	}
+}
+
 // End to end on a real PostgreSQL: StampResourceAttrs stamps the version the
 // resolver created, and the converter carries it to the spans row and the
 // traces row. An Observe project's resource stays unversioned.
