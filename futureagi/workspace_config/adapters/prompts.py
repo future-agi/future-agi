@@ -496,7 +496,8 @@ class PromptsAdapter:
         ).first()
         if template is None:
             raise ApplyItemError("not_found", "Prompt template was already removed.")
-        return delete_prompt_template(template)
+        removed_at: datetime = delete_prompt_template(template)
+        return removed_at
 
     def revert(
         self,
@@ -547,15 +548,12 @@ class PromptsAdapter:
             )
 
         # QuerySet(model=...) bypasses both soft-delete and thread-local workspace filters.
-        template = (
-            QuerySet(model=PromptTemplate)
-            .filter(
-                id=object_id,
-                organization=ctx.organization,
-                deleted=True,
-            )
-            .first()
-        )
+        qs: QuerySet[PromptTemplate] = QuerySet(model=PromptTemplate)
+        template = qs.filter(
+            id=object_id,
+            organization=ctx.organization,
+            deleted=True,
+        ).first()
         if template is None:
             raise ApplyItemError(
                 "not_found",

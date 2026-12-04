@@ -62,17 +62,14 @@ def _make_user(
     email: str,
     org_level: int = Level.MEMBER,
     org_role: str = OrganizationRoles.MEMBER,
-    first_name: str = "Alex",
-    last_name: str = "Rivera",
+    name: str = "Alex Rivera",
 ) -> User:
-    user = User.objects.create(
+    user = User.objects.create_user(
         email=email,
-        username=email,
-        first_name=first_name,
-        last_name=last_name,
+        name=name,
         organization=org,
+        organization_role=org_role,
         is_active=True,
-        email_verified=True,
     )
     OrganizationMembership.no_workspace_objects.create(
         user=user,
@@ -134,8 +131,7 @@ def org_setup():
         email=f"owner-{uuid.uuid4().hex[:6]}@example.com",
         org_level=Level.OWNER,
         org_role=OrganizationRoles.OWNER,
-        first_name="Priya",
-        last_name="Nair",
+        name="Priya Nair",
     )
     default_ws = Workspace.no_workspace_objects.create(
         name="default",
@@ -174,8 +170,7 @@ def org_setup():
         email=f"wsadmin-{uuid.uuid4().hex[:6]}@example.com",
         org_level=Level.MEMBER,
         org_role=OrganizationRoles.MEMBER,
-        first_name="Marcus",
-        last_name="Lee",
+        name="Marcus Lee",
     )
     _add_ws_member(
         staging,
@@ -231,7 +226,7 @@ def org_setup():
 
 def _with_request_ws(client: APIClient, ws: Workspace, user: User):
     """Attach workspace context via APIKeyAuthentication path using a real OrgApiKey."""
-    key = OrgApiKey.objects.create(
+    key = OrgApiKey.no_workspace_objects.create(
         organization=ws.organization,
         user=user,
         workspace=None,
@@ -812,7 +807,7 @@ class TestStaleLockPartialAndRecovery:
         assert prod_plan.status_code == 201
 
         # Staging-bound API key attempts to apply production plan while passing production header.
-        bound_key = OrgApiKey.objects.create(
+        bound_key = OrgApiKey.no_workspace_objects.create(
             organization=org_setup["org"],
             user=owner,
             workspace=staging,
@@ -866,7 +861,7 @@ class TestPromote:
         assert stg_apply.status_code == 200
 
         # Workspace-bound key refused on promote (403 key_bound_to_workspace).
-        bound_key = OrgApiKey.objects.create(
+        bound_key = OrgApiKey.no_workspace_objects.create(
             organization=org_setup["org"],
             user=owner,
             workspace=production,
@@ -1062,6 +1057,13 @@ class TestRollback:
             f"/workspace-config/plans/{rb2.data['ref']}/apply/", {}, format="json"
         )
         assert rb2_apply.status_code == 200
+        assert rb2_apply.data["can_rollback"] is False
+        assert rb2_apply.data["created_by"]["name"] == "Priya Nair"
+        rb_of_rb = client.post(
+            f"/workspace-config/plans/{rb2.data['ref']}/rollback/", {}, format="json"
+        )
+        assert rb_of_rb.status_code == 409
+        assert rb_of_rb.data["code"] == "nothing_to_roll_back"
         assert (
             PromptVersion.no_workspace_objects.filter(
                 original_template=greet_tmpl, deleted=False
@@ -1302,7 +1304,7 @@ class TestPermissionMatrixAndSystemKey:
         )
 
         # System key (user=None, workspace=None) acts as earliest org user (owner) -> can plan & apply.
-        sys_key = OrgApiKey.objects.create(
+        sys_key = OrgApiKey.no_workspace_objects.create(
             organization=org_setup["org"],
             user=None,
             workspace=None,

@@ -17,14 +17,21 @@ from workspace_config.models import ConfigPlan, ManagedSetting, format_plan_ref
 from workspace_config.types import (
     ABSENT_HASH,
     STALE_APPLYING_TIMEOUT,
+    ChangeResult,
+    ManagedSettingItemPayload,
     ManagedState,
     PlanChange,
+    PlanListPayload,
     PlanOrigin,
+    PlanPayload,
     PlanStatus,
     PlanSummary,
     SettingKind,
     StaleItem,
+    UserSummaryPayload,
     WorkspaceConfigError,
+    WorkspaceSettingsDocumentPayload,
+    WorkspaceStatePayload,
 )
 
 SHORT_REF_PATTERN = re.compile(r"^plan-([0-9a-f]{8})$")
@@ -506,17 +513,20 @@ def compute_staleness(plan: ConfigPlan) -> list[StaleItem]:
     return stale
 
 
-def _user_summary(user: Any) -> dict[str, str] | None:
+def _user_summary(user: Any) -> UserSummaryPayload | None:
     if user is None:
         return None
-    full_name = (
-        f"{getattr(user, 'first_name', '')} {getattr(user, 'last_name', '')}".strip()
+    display = (
+        (getattr(user, "name", "") or "").strip()
+        or (getattr(user, "email", "") or "").strip()
+        or str(user.id)
     )
-    display = full_name or getattr(user, "email", "") or str(user.id)
     return {"id": str(user.id), "name": display}
 
 
 def _can_plan_be_rolled_back(plan: ConfigPlan) -> bool:
+    if plan.origin == PlanOrigin.ROLLBACK:
+        return False
     if plan.status not in (PlanStatus.APPLIED, PlanStatus.PARTIALLY_APPLIED):
         return False
     applied_pairs = {
@@ -549,9 +559,9 @@ def serialize_plan_payload(
     *,
     include_staleness: bool = True,
     include_rollback_check: bool = True,
-) -> dict[str, Any]:
+) -> PlanPayload:
     changes: list[PlanChange] = list(plan.changes or [])
-    results = list(plan.results or [])
+    results: list[ChangeResult] = list(plan.results or [])
     stale_items = compute_staleness(plan) if include_staleness else []
     can_rollback = _can_plan_be_rolled_back(plan) if include_rollback_check else False
     return {
@@ -589,7 +599,7 @@ def serialize_plan_payload(
     }
 
 
-def get_plan(workspace: Any, ref: str) -> dict[str, Any]:
+def get_plan(workspace: Any, ref: str) -> PlanPayload:
     recover_stale_applying_plans(workspace)
     plan = resolve_plan_ref(workspace, ref)
     return serialize_plan_payload(plan, include_staleness=True)
@@ -602,7 +612,7 @@ def list_plans(
     status_filter: str | None = None,
     limit: int = 20,
     offset: int = 0,
-) -> dict[str, Any]:
+) -> PlanListPayload:
     recover_stale_applying_plans(workspace)
     qs = ConfigPlan.no_workspace_objects.filter(
         workspace=workspace,
@@ -641,7 +651,7 @@ def list_plans(
     }
 
 
-def get_state(workspace: Any) -> dict[str, Any]:
+def get_state(workspace: Any) -> WorkspaceStatePayload:
     recover_stale_applying_plans(workspace)
     managed_rows = list(
         ManagedSetting.no_workspace_objects.filter(
@@ -653,8 +663,8 @@ def get_state(workspace: Any) -> dict[str, Any]:
         .order_by("kind", "key")
     )
 
-    items: list[dict[str, Any]] = []
-    document: dict[str, Any] = {"version": 1, SettingKind.PROMPTS: {}}
+    items: list[ManagedSettingItemPayload] = []
+    prompts_doc: dict[str, dict[str, Any]] = {}
 
     by_kind: dict[str, list[ManagedSetting]] = {}
     for row in managed_rows:
@@ -667,7 +677,7 @@ def get_state(workspace: Any) -> dict[str, Any]:
             keys=[r.key for r in rows],
             ids=[r.object_id for r in rows],
         )
-        kind_doc: dict[str, Any] = {}
+        kind_doc: dict[str, dict[str, Any]] = {}
         for row in rows:
             current = live_by_key.get(row.key)
             state: ManagedState
@@ -691,8 +701,13 @@ def get_state(workspace: Any) -> dict[str, Any]:
                 }
             )
             kind_doc[row.key] = row.applied_spec
-        document[kind] = kind_doc
+        if kind == SettingKind.PROMPTS:
+            prompts_doc = kind_doc
 
+    document: WorkspaceSettingsDocumentPayload = {
+        "version": 1,
+        "prompts": prompts_doc,
+    }
     return {
         "workspace": {
             "id": str(workspace.id),

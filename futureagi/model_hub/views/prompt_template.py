@@ -4,6 +4,7 @@ import re
 import time
 import traceback
 import uuid
+from typing import Any
 from urllib.parse import unquote, urlparse
 from uuid import UUID
 
@@ -2861,7 +2862,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     from ee.usage.utils.event_properties import token_usage_properties
                 except ImportError:
 
-                    def token_usage_properties(token_usage):
+                    def token_usage_properties(token_usage: Any) -> dict[str, int]:
                         return {}
 
                 if (
@@ -3489,7 +3490,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     from ee.usage.utils.event_properties import token_usage_properties
                 except ImportError:
 
-                    def token_usage_properties(token_usage):
+                    def token_usage_properties(token_usage: Any) -> dict[str, int]:
                         return {}
 
                 _org = (
@@ -3629,7 +3630,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     from ee.usage.utils.event_properties import token_usage_properties
                 except ImportError:
 
-                    def token_usage_properties(token_usage):
+                    def token_usage_properties(token_usage: Any) -> dict[str, int]:
                         return {}
 
                 _org = (

@@ -2,6 +2,8 @@
 
 import re
 from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
 
 import structlog
 from django.db import transaction
@@ -370,11 +372,11 @@ def create_prompt_version(
     }
 
 
-def delete_prompt_template(template, now=None):
+def delete_prompt_template(template: Any, now: datetime | None = None) -> datetime:
     """Soft-delete a prompt template and its live versions with one timestamp."""
     from model_hub.models.run_prompt import PromptVersion
 
-    deleted_at = now or timezone.now()
+    deleted_at: datetime = now or timezone.now()
     with transaction.atomic():
         template.deleted = True
         template.deleted_at = deleted_at

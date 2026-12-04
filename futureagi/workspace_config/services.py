@@ -358,6 +358,12 @@ def create_promote_plan(
 def create_rollback_plan(*, plan: ConfigPlan, user: Any) -> ConfigPlan:
     """Build a rollback plan with explicit inverse ops for ``plan``'s applied items."""
     recover_stale_applying_plans(plan.workspace)
+    if plan.origin == PlanOrigin.ROLLBACK:
+        raise WorkspaceConfigError(
+            code=ApiErrorCode.NOTHING_TO_ROLL_BACK,
+            message="Rollback plans cannot be rolled back; run fagi settings plan instead.",
+            status_code=status.HTTP_409_CONFLICT,
+        )
     if plan.status not in (PlanStatus.APPLIED, PlanStatus.PARTIALLY_APPLIED):
         raise WorkspaceConfigError(
             code=ApiErrorCode.NOTHING_TO_ROLL_BACK,

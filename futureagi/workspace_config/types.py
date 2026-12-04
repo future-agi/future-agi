@@ -104,6 +104,62 @@ class SpecValidationIssue(TypedDict):
     message: str
 
 
+class WorkspaceRefPayload(TypedDict):
+    id: str
+    name: str
+
+
+class UserSummaryPayload(TypedDict):
+    id: str
+    name: str
+
+
+class PlanPayload(TypedDict):
+    id: str
+    ref: str
+    workspace: WorkspaceRefPayload
+    origin: str
+    source_label: str
+    source_workspace: WorkspaceRefPayload | None
+    source_plan_ref: str | None
+    status: str
+    summary: PlanSummary
+    has_irreversible: bool
+    can_rollback: bool
+    changes: list[PlanChange]
+    results: list[ChangeResult]
+    is_stale: bool
+    stale_items: list[StaleItem]
+    created_by: UserSummaryPayload | None
+    created_at: datetime
+    applied_by: UserSummaryPayload | None
+    applied_at: datetime | None
+
+
+class PlanListPayload(TypedDict):
+    count: int
+    results: list[PlanPayload]
+
+
+class ManagedSettingItemPayload(TypedDict):
+    kind: str
+    key: str
+    object_id: str
+    state: ManagedState
+    last_plan: str | None
+
+
+class WorkspaceSettingsDocumentPayload(TypedDict):
+    version: int
+    prompts: dict[str, dict[str, Any]]
+
+
+class WorkspaceStatePayload(TypedDict):
+    workspace: WorkspaceRefPayload
+    items: list[ManagedSettingItemPayload]
+    document: WorkspaceSettingsDocumentPayload
+
+
 @dataclass(frozen=True)
 class CurrentResource:
     object_id: UUID | None
