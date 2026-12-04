@@ -1648,3 +1648,4 @@ def test_probe_all_stops_at_budget_and_does_not_reject_slow_provider():
     assert results[1].rejected is False
     assert results[1].retryable is True
     assert results[1].aliases == ("ANTHROPIC_API_KEY",)
+    assert results[1].message == "Anthropic did not answer in time; try again"
