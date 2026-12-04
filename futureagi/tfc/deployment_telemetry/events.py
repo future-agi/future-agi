@@ -86,6 +86,9 @@ EVENT_PROPERTY_KEYS = frozenset(
 _GONE_PAUSE_SECONDS = 6 * 3600
 _CLIENT_BACKOFF = (60, 6 * 3600)
 _SERVER_BACKOFF = (30, 3600)
+# The receiver answered and called the batch itself invalid; resending the same
+# bytes can never succeed, so the batch is dropped instead of retried.
+_DROP_STATUSES = frozenset({400, 413, 422})
 PRUNE_WHILE_PAUSED_SECONDS = 600
 _COOLDOWN_CACHE_TTL = 30.0
 _cooldown_cache: tuple[str, float, datetime | None] | None = None
@@ -367,6 +370,17 @@ def _flush_events() -> int:
             response = TelemetryClient(secret=state["instance_secret"]).post(
                 EVENT_ENDPOINT, payload
             )
+            if not response.ok and response.status_code in _DROP_STATUSES:
+                # Only the files in this batch; no pause, the receiver is up.
+                for path in paths:
+                    delete_event(path)
+                _clear_cooldown(instance_id)
+                logger.warning(
+                    "deployment_telemetry_events_dropped",
+                    status_code=response.status_code,
+                    count=len(paths),
+                )
+                return 0
             if not response.ok:
                 _start_cooldown(instance_id, response)
                 return 0

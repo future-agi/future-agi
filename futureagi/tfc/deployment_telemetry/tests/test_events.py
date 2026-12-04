@@ -17,6 +17,7 @@ from tfc.deployment_telemetry.event_buffer import (
     prune_events,
     store_event,
 )
+from tfc.deployment_telemetry import events as events_module
 from tfc.deployment_telemetry.events import (
     build_event,
     flush_events,
@@ -446,18 +447,86 @@ def test_429_honours_retry_after_without_in_request_retry(backoff_env):
 
 
 @pytest.mark.django_db
-def test_400_is_not_retried_and_backs_off_exponentially(backoff_env):
-    backoff_env.responses.append((400, {}))
+def test_403_is_not_retried_and_backs_off_exponentially(backoff_env):
+    backoff_env.responses.append((403, {}))
 
     flush_events()
     assert len(backoff_env.calls) == 1
     assert _seconds_paused(backoff_env) == 60
+    assert len(pending_events()) == 1
 
     backoff_env.clock.advance(61)
     flush_events()
     assert len(backoff_env.calls) == 2
     assert _seconds_paused(backoff_env) == 120
     assert _cooldown(backoff_env)["failures"] == 2
+    assert len(pending_events()) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("status", [400, 413, 422])
+def test_rejected_batch_is_dropped_without_a_pause(backoff_env, monkeypatch, status):
+    instance_id = backoff_env.instance_id
+    warnings = []
+    monkeypatch.setattr(
+        "tfc.deployment_telemetry.events.logger",
+        SimpleNamespace(warning=lambda *a, **kw: warnings.append((a, kw))),
+    )
+    backoff_env.responses.append((status, {}))
+    monkeypatch.setattr(events_module, "EVENT_BATCH_SIZE", 1)
+    other = build_event(
+        "user_created",
+        instance_id=instance_id,
+        actor_type="human_user",
+        actor_id="user-2",
+        source="web",
+    )
+    store_event(other)
+    both = pending_events()
+    assert len(both) == 2
+
+    assert flush_events() == 0
+
+    # File order is by random id, so assert on the pair rather than a name.
+    remaining = pending_events()
+    assert len(remaining) == 1
+    assert remaining[0] in both
+    assert len(backoff_env.calls) == 1
+    assert not _cooldown_file(instance_id).exists()
+    assert len(warnings) == 1
+    args, kwargs = warnings[0]
+    assert args == ("deployment_telemetry_events_dropped",)
+    assert kwargs == {"status_code": status, "count": 1}
+    assert "user_" not in repr(warnings)
+    assert other["event_id"] not in repr(warnings)
+
+    # Not paused: the next batch goes out on the next flush.
+    backoff_env.responses[:] = [(202, {})]
+    assert flush_events() == 1
+    assert pending_events() == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("status", "seconds"), [(401, 60), (403, 60), (404, 6 * 3600), (410, 6 * 3600)]
+)
+def test_auth_and_gone_statuses_keep_the_batch(backoff_env, status, seconds):
+    backoff_env.responses.append((status, {}))
+
+    flush_events()
+
+    assert len(pending_events()) == 1
+    assert _seconds_paused(backoff_env) == seconds
+
+
+@pytest.mark.django_db
+def test_429_keeps_the_batch(backoff_env):
+    backoff_env.responses.append((429, {"Retry-After": "90"}))
+
+    flush_events()
+
+    assert len(pending_events()) == 1
+    assert _seconds_paused(backoff_env) == 90
 
 
 @pytest.mark.django_db
@@ -468,6 +537,7 @@ def test_5xx_is_retried_in_request_then_backs_off_thirty_seconds(backoff_env):
 
     assert len(backoff_env.calls) == 3
     assert _seconds_paused(backoff_env) == 30
+    assert len(pending_events()) == 1
 
 
 @pytest.mark.django_db
