@@ -22,6 +22,7 @@ import {
 } from "../../_mock/release";
 import { envLabelOf } from "../../_mock/envVersionKinds";
 import {
+  costEstimateOf,
   previousRunOf,
   testResultsOf,
   testRunPatch,
@@ -123,12 +124,12 @@ Step.propTypes = {
 };
 
 /*
-  The RL training tab. Until the first training run arrives it is a guide of
-  three steps — lock a release, connect your trainer, wait for the first
-  session — so there is always one next thing to do. Once runs arrive it is
-  the results: the runs, each scored on the test split in its own row, with
-  the connection one click away. A run (?rlRun=) and a comparison
-  (?rlCompare=a,b) open in place.
+  The RL training tab, one page: a Setup box (an accordion) with two steps —
+  lock a release, connect your trainer — then the training runs right below
+  it, each scored on the test split in its own row. Setup is open until a
+  trainer has sent runs, then folds to a one-line summary. Before the first
+  run the runs section says it is listening. A run (?rlRun=) and a
+  comparison (?rlCompare=a,b) open in place.
 */
 export default function RlTrainingView({ env, envState, patch, onGo }) {
   const navigate = useNavigate();
@@ -143,7 +144,8 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
 
   const [guide, setGuide] = useState(false);
   const [confirm, setConfirm] = useState(null);
-  const [showConnect, setShowConnect] = useState(false);
+  /* The setup accordion: null = follow the default (see below). */
+  const [setupOpen, setSetupOpen] = useState(null);
 
   /* A test run ends in seconds: tick while one is going. */
   const [now, setNow] = useState(() => Date.now());
@@ -318,108 +320,247 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
     </Stack>
   );
 
-  /* ── Results: once a trainer has sent runs ── */
-  if (locked && runs.length) {
-    const tests = testResultsOf(env, envState, runs, now);
-    const running = runs.filter((r) => r.status === "Running").length;
-    const credits = runs.reduce((n, r) => n + r.credits, 0);
-    return (
-      <Box sx={{ p: 2 }}>
-        <Stack spacing={2}>
-          <Stack direction="row" alignItems="center" spacing={1.5}>
+  /* ── One page: the setup box (an accordion), then the training runs ── */
+  const step = !locked ? 1 : !keyLive ? 2 : 3;
+  const setupDone = step === 3;
+  /* Open while setup isn't finished or nothing has come back yet; folded
+     once a trainer has sent runs. The user's toggle wins after that. */
+  const open = setupOpen ?? !(setupDone && runs.length > 0);
+  const cost = costEstimateOf(envState);
+  const summary = [
+    locked
+      ? `${version} locked ${dateText(locked.at)}`
+      : `${version} not locked`,
+    locked
+      ? `Train ${locked.splits.train.length} · Test ${locked.splits.test.length}`
+      : null,
+    /* The key only matters once there is a lock to train on. */
+    !locked
+      ? null
+      : keyLive
+        ? `key ${key.masked}`
+        : key
+          ? "key revoked"
+          : "no key yet",
+    locked ? `≈ ${cost.credits.toLocaleString()} credits per run` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const tests = testResultsOf(env, envState, runs, now);
+  const running = runs.filter((r) => r.status === "Running").length;
+  const credits = runs.reduce((n, r) => n + r.credits, 0);
+
+  return (
+    <Box sx={{ p: 2 }}>
+      <Stack spacing={2}>
+        <Box>
+          <Typography sx={{ typography: "s1", fontWeight: 600 }}>
+            Train your model on this environment
+          </Typography>
+          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+            Your trainer calls this environment. We run the world and score
+            every attempt.
+          </Typography>
+        </Box>
+
+        <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
+          {/* The accordion's head: what is set up, in one line. */}
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1.5}
+            role="button"
+            tabIndex={0}
+            aria-expanded={open}
+            onClick={() => setSetupOpen(!open)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                setSetupOpen(!open);
+              }
+            }}
+            sx={{
+              px: 1.5,
+              minHeight: 44,
+              cursor: "pointer",
+              borderBottom: open ? 1 : 0,
+              borderColor: "divider",
+              "&:hover": { bgcolor: "action.hover" },
+              "&:focus-visible": { outline: 2, outlineColor: "primary.main" },
+            }}
+          >
+            <Iconify
+              icon="solar:alt-arrow-down-linear"
+              width={16}
+              sx={{
+                color: "text.secondary",
+                flexShrink: 0,
+                transform: open ? "none" : "rotate(-90deg)",
+                transition: "transform 150ms ease",
+              }}
+            />
+            <Typography
+              sx={{
+                typography: "s2",
+                fontWeight: 600,
+                width: 168,
+                flexShrink: 0,
+              }}
+            >
+              Setup
+            </Typography>
             <Typography
               noWrap
-              sx={{ typography: "s2", color: "text.secondary", flex: 1 }}
+              sx={{
+                typography: "s2",
+                color: "text.secondary",
+                flex: 1,
+                minWidth: 0,
+              }}
             >
-              {lockLine}
-              <Box component="span" sx={{ color: "text.tertiary" }}>
-                {" · "}
-              </Box>
-              {keyLive ? (
-                <Box component="span" sx={{ fontFamily: "monospace" }}>
-                  {key.masked}
-                </Box>
-              ) : (
-                <Box component="span" sx={{ color: "status.danger.fg" }}>
-                  {key ? "Key revoked" : "No key"}
-                </Box>
-              )}
+              {summary}
             </Typography>
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={() => setShowConnect((v) => !v)}
-              endIcon={
-                <Iconify
-                  icon={
-                    showConnect
-                      ? "solar:alt-arrow-up-linear"
-                      : "solar:alt-arrow-down-linear"
-                  }
-                  width={14}
-                />
-              }
-              sx={OUTLINE}
+            <Typography
+              sx={{
+                typography: "s3",
+                flexShrink: 0,
+                color: setupDone ? "status.success.fg" : "text.tertiary",
+              }}
             >
-              Connection
-            </Button>
+              {setupDone ? "Done" : `Step ${step} of 2`}
+            </Typography>
           </Stack>
 
-          <Collapse in={showConnect || !keyLive} unmountOnExit>
-            <Stack spacing={1.5}>
-              <RlConnect
-                env={env}
-                envState={envState}
-                patch={patch}
-                runs={runs}
-                onOpenGuide={() => setGuide(true)}
-              />
-              <RlScaleFacts running={running} credits={credits} />
-              <Stack direction="row" alignItems="center" spacing={1.5}>
-                <Typography
-                  sx={{ typography: "s3", color: "text.tertiary", flex: 1 }}
-                >
-                  {earlier ||
-                    `${version} stays fixed while it is locked, so rewards stay comparable.`}
-                </Typography>
-                {patch && (
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    onClick={() => setConfirm("unlock")}
-                    startIcon={
-                      <Iconify
-                        icon="solar:lock-keyhole-linear"
-                        width={14}
-                      />
-                    }
-                    sx={OUTLINE}
+          <Collapse in={open} unmountOnExit>
+            <Step
+              n={1}
+              done={!!locked}
+              active={step === 1}
+              title="Lock a release"
+              state={
+                locked
+                  ? lockLine
+                  : `${version} · checks ${st.ready ? "5 of 5 passed" : failed ? `${failed} failed` : "pending"} · Train ${split.train.length} · Test ${split.test.length}`
+              }
+              stateColor={!locked && failed ? "status.danger.fg" : undefined}
+              action={
+                locked
+                  ? patch && (
+                      <TextLink onClick={() => setConfirm("unlock")}>
+                        Unlock
+                      </TextLink>
+                    )
+                  : null
+              }
+            >
+              {step === 1 && (
+                <Stack direction="row" alignItems="center" spacing={1.5}>
+                  <Typography
+                    sx={{ typography: "s3", color: "text.tertiary", flex: 1 }}
                   >
-                    {`Unlock ${version}`}
-                  </Button>
-                )}
-              </Stack>
-            </Stack>
-          </Collapse>
-
-          {editedBanner}
-
-          <Box>
-            <Typography sx={{ typography: "s1", fontWeight: 600, mb: 1 }}>
-              {`Training runs · ${runs.length}`}
-              {running > 0 && (
-                <Box
-                  component="span"
-                  sx={{
-                    typography: "s2",
-                    fontWeight: 400,
-                    color: "text.secondary",
-                  }}
-                >
-                  {` · ${running} running`}
-                </Box>
+                    {tasks
+                      ? "Locking fixes the tasks, the split and the scorer, so rewards stay comparable."
+                      : "Add scenarios first: each one is a task."}
+                  </Typography>
+                  {!st.ready && (
+                    <TextLink onClick={() => onGo("overview")}>
+                      View checks
+                    </TextLink>
+                  )}
+                  <TextLink onClick={toSplit} disabled={!tasks}>
+                    Review split
+                  </TextLink>
+                  {patch && (
+                    <Tooltip arrow title={lockHint}>
+                      <span>
+                        <Button
+                          size="small"
+                          variant="contained"
+                          color="primary"
+                          disabled={!canLock}
+                          onClick={() => setConfirm("lock")}
+                          startIcon={
+                            <Iconify
+                              icon="solar:lock-keyhole-linear"
+                              width={14}
+                            />
+                          }
+                        >
+                          {`Lock ${version}`}
+                        </Button>
+                      </span>
+                    </Tooltip>
+                  )}
+                </Stack>
               )}
-            </Typography>
+            </Step>
+            <Step
+              n={2}
+              done={setupDone}
+              active={step === 2}
+              title="Connect your trainer"
+              state={
+                step < 2
+                  ? "Key and command, once locked"
+                  : keyLive
+                    ? `Key ${key.masked}`
+                    : key
+                      ? "Key revoked · create a new one"
+                      : "Create a key, then run the command"
+              }
+            >
+              {step >= 2 && (
+                <Stack spacing={1.5}>
+                  <RlConnect
+                    env={env}
+                    envState={envState}
+                    patch={patch}
+                    runs={runs}
+                    onOpenGuide={() => setGuide(true)}
+                  />
+                  {runs.length > 0 && (
+                    <RlScaleFacts running={running} credits={credits} />
+                  )}
+                </Stack>
+              )}
+            </Step>
+            {earlier && (
+              <Typography
+                sx={{
+                  typography: "s3",
+                  color: "text.tertiary",
+                  px: 1.5,
+                  py: 1,
+                  borderTop: 1,
+                  borderColor: "divider",
+                }}
+              >
+                {earlier}
+              </Typography>
+            )}
+          </Collapse>
+        </Box>
+
+        {editedBanner}
+
+        {/* ── The training runs, always right below setup ── */}
+        <Box>
+          <Typography sx={{ typography: "s1", fontWeight: 600, mb: 1 }}>
+            {runs.length ? `Training runs · ${runs.length}` : "Training runs"}
+            {running > 0 && (
+              <Box
+                component="span"
+                sx={{
+                  typography: "s2",
+                  fontWeight: 400,
+                  color: "text.secondary",
+                }}
+              >
+                {` · ${running} running`}
+              </Box>
+            )}
+          </Typography>
+          {runs.length ? (
             <RlRunsTable
               runs={runs}
               onOpen={(id) => setQuery({ rlRun: id })}
@@ -435,154 +576,43 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
                   : null
               }
             />
-          </Box>
-        </Stack>
-        {dialogs}
-      </Box>
-    );
-  }
-
-  /* ── The guide: three steps, one to do at a time ── */
-  const step = !locked ? 1 : !keyLive ? 2 : 3;
-  return (
-    <Box sx={{ p: 2 }}>
-      <Stack spacing={2}>
-        <Box>
-          <Typography sx={{ typography: "s1", fontWeight: 600 }}>
-            Train your model on this environment
-          </Typography>
-          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-            Your trainer calls this environment. We run the world and score
-            every attempt.
-          </Typography>
-        </Box>
-
-        <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
-          <Step
-            n={1}
-            done={!!locked}
-            active={step === 1}
-            title="Lock a release"
-            state={
-              locked
-                ? lockLine
-                : `${version} · checks ${st.ready ? "5 of 5 passed" : failed ? `${failed} failed` : "pending"} · Train ${split.train.length} · Test ${split.test.length}`
-            }
-            stateColor={!locked && failed ? "status.danger.fg" : undefined}
-            action={
-              locked
-                ? patch && (
-                    <TextLink onClick={() => setConfirm("unlock")}>
-                      Unlock
-                    </TextLink>
-                  )
-                : null
-            }
-          >
-            {step === 1 && (
-              <Stack direction="row" alignItems="center" spacing={1.5}>
-                <Typography
-                  sx={{ typography: "s3", color: "text.tertiary", flex: 1 }}
-                >
-                  {tasks
-                    ? "Locking fixes the tasks, the split and the scorer, so rewards stay comparable."
-                    : "Add scenarios first: each one is a task."}
-                </Typography>
-                {!st.ready && (
-                  <TextLink onClick={() => onGo("overview")}>
-                    View checks
-                  </TextLink>
-                )}
-                <TextLink onClick={toSplit} disabled={!tasks}>
-                  Review split
-                </TextLink>
-                {patch && (
-                  <Tooltip arrow title={lockHint}>
-                    <span>
-                      <Button
-                        size="small"
-                        variant="contained"
-                        color="primary"
-                        disabled={!canLock}
-                        onClick={() => setConfirm("lock")}
-                        startIcon={
-                          <Iconify
-                            icon="solar:lock-keyhole-linear"
-                            width={14}
-                          />
-                        }
-                      >
-                        {`Lock ${version}`}
-                      </Button>
-                    </span>
-                  </Tooltip>
-                )}
-              </Stack>
-            )}
-          </Step>
-          <Step
-            n={2}
-            done={step > 2}
-            active={step === 2}
-            title="Connect your trainer"
-            state={
-              step < 2
-                ? "Key and command, once locked"
-                : keyLive
-                  ? `Key ${key.masked}`
-                  : key
-                    ? "Key revoked · create a new one"
-                    : "Create a key, then run the command"
-            }
-          >
-            {step >= 2 && (
-              <RlConnect
-                env={env}
-                envState={envState}
-                patch={patch}
-                runs={runs}
-                onOpenGuide={() => setGuide(true)}
-              />
-            )}
-          </Step>
-          <Step
-            n={3}
-            active={step === 3}
-            title="Your first training run"
-            state={
-              listening ? (
-                <Stack
+          ) : (
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="center"
+              spacing={0.75}
+              sx={{
+                border: 1,
+                borderColor: "divider",
+                borderRadius: 1,
+                minHeight: 72,
+                px: 2,
+              }}
+            >
+              {listening && (
+                <Box
                   component="span"
-                  direction="row"
-                  alignItems="center"
-                  spacing={0.75}
-                >
-                  <Box
-                    component="span"
-                    sx={{
-                      width: 6,
-                      height: 6,
-                      borderRadius: "50%",
-                      bgcolor: "status.success.fg",
-                      "@keyframes rl-listen": { "50%": { opacity: 0.3 } },
-                      animation: "rl-listen 1.6s ease-in-out infinite",
-                    }}
-                  />
-                  <span>Listening for your trainer · runs show here</span>
-                </Stack>
-              ) : (
-                "Runs, replays and test scores show here"
-              )
-            }
-          />
+                  sx={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: "50%",
+                    bgcolor: "status.success.fg",
+                    "@keyframes rl-listen": { "50%": { opacity: 0.3 } },
+                    animation: "rl-listen 1.6s ease-in-out infinite",
+                  }}
+                />
+              )}
+              <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
+                {listening
+                  ? "Listening for your trainer · runs, replays and test scores show here"
+                  : step === 1
+                    ? "No runs yet · lock a release, then connect your trainer"
+                    : "No runs yet · create a key, then run the command"}
+              </Typography>
+            </Stack>
+          )}
         </Box>
-
-        {editedBanner}
-        {earlier && (
-          <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-            {earlier}
-          </Typography>
-        )}
       </Stack>
       {dialogs}
     </Box>
