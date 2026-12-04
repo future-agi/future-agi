@@ -250,7 +250,9 @@ class AskConfiguredEvalSummarySerializer(serializers.Serializer):
     name = serializers.CharField()
     eval_config_id = serializers.UUIDField(allow_null=True)
     mapping = serializers.DictField(child=serializers.CharField())
-    applied_settings = serializers.DictField(allow_null=True)
+    # JSONField (not untyped DictField, which OpenAPI renders as a string map)
+    # because applied settings carry booleans, lists, and nested objects.
+    applied_settings = serializers.JSONField(allow_null=True)
 
 
 class AskQuestionSummarySerializer(serializers.Serializer):

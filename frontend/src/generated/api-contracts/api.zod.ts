@@ -103056,7 +103056,9 @@ export const SimulateV3TestExecutionAsksResponse = zod.object({
           kinds: zod.array(zod.string().min(1)),
           configured_eval: zod.object({
             name: zod.string().min(1),
+            eval_config_id: zod.string().uuid(),
             mapping: zod.record(zod.string(), zod.string().min(1)),
+            applied_settings: zod.object({}).passthrough(),
           }),
           counts: zod.object({
             requested: zod.number(),
@@ -103395,7 +103397,9 @@ export const SimulateV3TestExecutionAskDetailResponse = zod.object({
       kinds: zod.array(zod.string().min(1)),
       configured_eval: zod.object({
         name: zod.string().min(1),
+        eval_config_id: zod.string().uuid(),
         mapping: zod.record(zod.string(), zod.string().min(1)),
+        applied_settings: zod.object({}).passthrough(),
       }),
       counts: zod.object({
         requested: zod.number(),
@@ -103458,7 +103462,9 @@ export const SimulateV3TestExecutionAskStopResponse = zod.object({
       kinds: zod.array(zod.string().min(1)),
       configured_eval: zod.object({
         name: zod.string().min(1),
+        eval_config_id: zod.string().uuid(),
         mapping: zod.record(zod.string(), zod.string().min(1)),
+        applied_settings: zod.object({}).passthrough(),
       }),
       counts: zod.object({
         requested: zod.number(),

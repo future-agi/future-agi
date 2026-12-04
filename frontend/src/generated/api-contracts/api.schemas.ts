@@ -44074,10 +44074,16 @@ export interface RunAnalyticsV3ResponseApi {
 
 export type AskConfiguredEvalSummaryApiMapping = { [key: string]: string };
 
+export type AskConfiguredEvalSummaryApiAppliedSettings = {
+  [key: string]: unknown;
+};
+
 export interface AskConfiguredEvalSummaryApi {
   /** @minLength 1 */
   name: string;
+  eval_config_id: string;
   mapping: AskConfiguredEvalSummaryApiMapping;
+  applied_settings: AskConfiguredEvalSummaryApiAppliedSettings;
 }
 
 export type AskRateApiLabels = { [key: string]: number };

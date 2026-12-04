@@ -164287,13 +164287,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AskConfiguredEvalSummary: {
-      required: ["name", "mapping"],
+      required: ["name", "eval_config_id", "mapping", "applied_settings"],
       type: "object",
       properties: {
         name: {
           title: "Name",
           type: "string",
           minLength: 1,
+        },
+        eval_config_id: {
+          title: "Eval config id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
         mapping: {
           title: "Mapping",
@@ -164302,6 +164308,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+        },
+        applied_settings: {
+          title: "Applied settings",
+          type: "object",
+          "x-nullable": true,
         },
       },
     },
