@@ -61,6 +61,44 @@ STORED = [
     ("other-key", "other-key-1", OTHER_KEY, A, 29),
     ("outside", "outside-1", KEY, A, -5),
 ]
+
+
+def _sized(size: int, unit: str, kelvin_slots: int) -> str:
+    """``size`` bytes of ``unit`` (no "k", no edge whitespace), maybe one "k"."""
+
+    body = (unit * size)[: size - kelvin_slots]
+    return body[: size // 2] + "k" * kelvin_slots + body[size // 2 :]
+
+
+# The guard keeps a value's "k" spellings while their bytes (len << "k"s),
+# summed over the values, are at most 16 KiB, and declines them one byte on.
+# Each value set below is under 16 KiB raw, so it reaches that bound at all.
+EDGE = _sized(8192, "edge-", 1)  # 2 x 8 KiB of spellings: kept
+EDGE_OVER = _sized(8193, "over-", 1)  # 2 x 8193: two bytes over, declined
+PAIR_K = _sized(4096, "pair-", 1)  # 2 x 4 KiB, then the second value adds up
+PAIR_REST = _sized(8192, "rest-", 0)  # 16,384 in all: kept
+PAIR_OVER = _sized(8193, "tail-", 0)  # 16,385 in all: one byte over, declined
+assert len(EDGE) * 2 == 16_384 and len(EDGE_OVER) * 2 == 16_386
+assert len(PAIR_K) * 2 + len(PAIR_REST) == 16_384
+assert len(PAIR_K) * 2 + len(PAIR_OVER) == 16_385
+assert len(PAIR_K) + len(PAIR_OVER) < 16_384  # under the raw companion budget
+assert [v.count("k") for v in (EDGE, EDGE_OVER, PAIR_K)] == [1, 1, 1]
+assert "k" not in PAIR_REST + PAIR_OVER
+# Stored exact, upper and (with a "k") Kelvin, six hours apart: all distinct.
+for _label, _value, _hour in [
+    ("edge", EDGE, 70),
+    ("over", EDGE_OVER, 69),
+    ("pair-k", PAIR_K, 68),
+    ("pair-rest", PAIR_REST, 67),
+    ("pair-over", PAIR_OVER, 66),
+]:
+    _shapes = [("exact", _value), ("upper", _value.upper())]
+    if "k" in _value:
+        _shapes.append(("kelvin", _value.replace("k", KELVIN)))
+    for _step, (_shape, _stored) in enumerate(_shapes):
+        _user = f"{_label}-{_shape}"
+        STORED.append((_user, f"{_user}-1", KEY, _stored, _hour - 6 * _step))
+
 REPLAYED = "dup-1"
 LABELS = list(dict.fromkeys(entry[0] for entry in STORED))
 OFFSET_HOURS = {"p1": 0.0, "p2": 0.5}  # p2 newer: distinct across the workspace
@@ -288,3 +326,36 @@ def test_users_equal_length_absent_value_is_empty_and_terminal(
     assert all(read.has_more for read in reads[:-1])
     assert reads[-1].has_more is False and reads[-1].seen_rows == 0
     _assert_within_the_parser_limit(rendered, [ABSENT])
+
+
+@pytest.mark.parametrize("scope", list(SCOPES))
+@pytest.mark.parametrize(
+    ("operation", "values", "spelled"),
+    [
+        pytest.param("equals", [EDGE], True, id="boundary-at-the-byte-bound"),
+        pytest.param("equals", [EDGE_OVER], False, id="boundary-just-over"),
+        pytest.param("in", [PAIR_K, PAIR_REST], True, id="pair-at-the-byte-bound"),
+        pytest.param("in", [PAIR_K, PAIR_OVER], False, id="pair-one-byte-over"),
+    ],
+)
+def test_users_kelvin_spellings_stop_exactly_at_the_byte_bound(
+    ch_client, stored_world, scope, operation, values, spelled
+):
+    """Negative control for the byte bound: moved either way, a row here fails.
+
+    At the bound the Kelvin spellings ride in the walk's witness; just over,
+    the guard declines them. Both stay exact, under the parser limit.
+    """
+
+    reads, rendered = _follow(ch_client, scope, _filters(operation, values))
+
+    names = [row["user_id"] for read in reads for row in read.payload["table"]]
+    expected = _expected(SCOPES[scope][1], values)
+    assert any(name.endswith("-kelvin") for name in expected)
+    assert names == expected
+    assert reads[-1].seen_rows == len(expected) and not reads[-1].has_more
+    assert rendered
+    assert max(len(s.encode()) for s in rendered) < _CLICKHOUSE_MAX_QUERY_SIZE_BYTES
+    for value in values:
+        assert any(_literal(value) in statement for statement in rendered)
+    assert any(KELVIN in statement for statement in rendered) is spelled

@@ -72,6 +72,18 @@ STORED: dict[int, tuple[str, str]] = {
 for _minute in range(0, 300, 5):  # ordinary spans in the granules around them
     STORED.setdefault(_minute, (KEY, FILLER if _minute % 2 else "ok"))
 
+# Escaped (quote, newline) values around the guard's 16 KiB of spellings:
+# one "k" in 8,192 bytes is two 8 KiB spellings, kept; in 8,193 bytes it is
+# two bytes over, declined. Stored after the fillers, exact/upper/Kelvin.
+EDGE = _text(4096, "e'\n") + "k" + _text(4095, "e'\n")
+EDGE_OVER = _text(4096, "o'\n") + "k" + _text(4096, "o'\n")
+assert len(EDGE) * 2 == 16_384 and len(EDGE_OVER) * 2 == 16_386
+assert EDGE.count("k") == EDGE_OVER.count("k") == 1
+for _minute, _value in [(302, EDGE), (307, EDGE_OVER)]:
+    STORED[_minute] = (KEY, _value)
+    STORED[_minute + 10] = (KEY, _value.upper())
+    STORED[_minute + 20] = (KEY, _value.replace("k", KELVIN))
+
 SPAN_DEFAULTS: dict[str, object] = {"observation_type": "llm", "service_name": "svc"}
 SPAN_DEFAULTS |= {"name": "preview", "latency_ms": 10, "status": "OK", "model": ""}
 SPAN_DEFAULTS |= {"provider": "", "is_deleted": 0, "_version": 1}
@@ -256,6 +268,9 @@ def _assert_within_the_parser_limit(rendered: list[str], values: list[str]) -> N
     [
         pytest.param("equals", [MAX_VALUE], 3, id="max-length-value"),
         pytest.param("in", [MAX_VALUE, PAIR_VALUE], 9, id="value-pair"),
+        # Four spellings pass the count cap; only the byte bound declines
+        # them, which kept this seed off its measured 298,049 bytes.
+        pytest.param("equals", [PAIR_VALUE], 6, id="escaped-two-k-value"),
         pytest.param("equals", [LONGER], 2, id="longer-control"),
     ],
 )
@@ -282,3 +297,26 @@ def test_task_preview_equal_length_absent_value_is_empty_and_terminal(
     assert all(page.rows == [] for page in hops)
     assert hops[-1].complete is True and hops[-1].has_more is False
     _assert_within_the_parser_limit(rendered, [ABSENT])
+
+
+@pytest.mark.parametrize(
+    ("value", "spelled"),
+    [
+        pytest.param(EDGE, True, id="escaped-at-the-byte-bound"),
+        pytest.param(EDGE_OVER, False, id="escaped-just-over"),
+    ],
+)
+def test_task_preview_kelvin_spellings_stop_exactly_at_the_byte_bound(
+    ch_client, stored_spans, value, spelled
+):
+    """Negative control for the byte bound: moved either way, a row here fails."""
+
+    expected = _expected([value])
+    assert len(expected) == 3
+    hops, rendered = _preview(ch_client, _filters("equals", [value]))
+
+    assert [row["id"] for page in hops for row in page.rows] == expected
+    assert rendered
+    assert max(len(s.encode()) for s in rendered) < _CLICKHOUSE_MAX_QUERY_SIZE_BYTES
+    assert any(_literal(value) in statement for statement in rendered)
+    assert any(KELVIN in statement for statement in rendered) is spelled
