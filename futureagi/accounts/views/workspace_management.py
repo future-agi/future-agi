@@ -28,6 +28,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from accounts.models.auth_token import AuthToken, AuthTokenType
+from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import OrganizationRoles, Workspace, WorkspaceMembership
@@ -1367,6 +1368,28 @@ class ResendInviteAPIView(APIView):
                 # one.
                 logger.info(
                     "invite_email_skipped_deactivated_account",
+                    user_id=str(target_user.id),
+                )
+                return self._sent_response(target_user_id, current_workspace)
+
+            # A fresh password suits only an account still waiting on its
+            # invite: never an active account, and never one without a pending
+            # invitation (the state the accept link needs). Those keep their
+            # password, get no link, and receive the usual answer.
+            if target_user.is_active:
+                logger.info(
+                    "invite_email_skipped_active_account",
+                    user_id=str(target_user.id),
+                )
+                return self._sent_response(target_user_id, current_workspace)
+            has_pending_invite = OrganizationInvite.objects.filter(
+                organization=organization,
+                target_email__iexact=target_user.email,
+                status=InviteStatus.PENDING,
+            ).exists()
+            if not has_pending_invite:
+                logger.info(
+                    "invite_email_skipped_no_pending_invite",
                     user_id=str(target_user.id),
                 )
                 return self._sent_response(target_user_id, current_workspace)

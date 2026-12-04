@@ -338,6 +338,8 @@ const defaultName = (picked, source) =>
  */
 export default function GitHubConnectFlow({
   outcome,
+  onConnected,
+  onBusyChange,
   onComplete,
   draftKey,
   returnTo = `${CONNECT_AGENT_PATH}?source=${GITHUB_SOURCE}`,
@@ -433,6 +435,10 @@ export default function GitHubConnectFlow({
   const startScan = useStartScan();
   const scan = useAgentScan(scanId);
   const connect = useConnectAgent();
+  useEffect(() => {
+    onBusyChange?.(connect.isPending);
+    return () => onBusyChange?.(false);
+  }, [connect.isPending, onBusyChange]);
   const connecting = useRef(false);
   const check = useConnectPreflight();
   const message = GITHUB_INSTALL_OUTCOMES[outcome];
@@ -563,14 +569,15 @@ export default function GitHubConnectFlow({
       },
       {
         onSuccess: (data) => {
-          clearConnectDraft();
+          clearConnectDraft(undefined, draftKey);
           enqueueSnackbar(
             data.exists
               ? "This agent is already connected"
               : `${name.trim()} connected; we're reading it now`,
             { variant: data.exists ? "info" : "success" },
           );
-          navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
+          if (onConnected) onConnected(data.agent_id);
+          else navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
         },
         onError: (e) => {
           const conflict = parseProjectLinkConflict(e);
@@ -885,6 +892,8 @@ export default function GitHubConnectFlow({
 GitHubConnectFlow.propTypes = {
   outcome: PropTypes.string,
   onComplete: PropTypes.func,
+  onConnected: PropTypes.func,
+  onBusyChange: PropTypes.func,
   draftKey: PropTypes.string,
   returnTo: PropTypes.string,
   prefillProjectId: PropTypes.string,

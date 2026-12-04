@@ -729,7 +729,9 @@ function Die { Write-Output ('FAIL:' + ($args -join ' ')); exit 1 }
             ],
             capture_output=True,
             text=True,
-            timeout=10,
+            # pwsh can take tens of seconds to start on a loaded CI runner;
+            # the script itself finishes at once.
+            timeout=60,
             check=False,
         )
 

@@ -43,6 +43,40 @@ on:
       - "futureagi/simulate/views/**"
       - "futureagi/tracer/serializers/**"
       - "futureagi/tracer/views/**"
+      # Routes, schema settings and the generator: a change to any of them can
+      # add, remove or reshape an operation without touching the apps above.
+      - "futureagi/agent_playground/serializers/**"
+      - "futureagi/agent_playground/views/**"
+      - "futureagi/integrations/serializers/**"
+      - "futureagi/integrations/views/**"
+      - "futureagi/sdk/serializers/**"
+      - "futureagi/sdk/views/**"
+      - "futureagi/*/serializers.py"
+      - "futureagi/*/views.py"
+      - "futureagi/*/urls.py"
+      - "futureagi/model_hub/urls_*.py"
+      - "futureagi/tracer/otel_compat_urls.py"
+      - "futureagi/integrations/schemas.py"
+      - "futureagi/ee/falcon_ai/urls.py"
+      - "futureagi/ee/falcon_ai/views*.py"
+      - "futureagi/ee/falcon_ai/serializers*.py"
+      - "futureagi/ee/usage/serializers/**"
+      - "futureagi/ee/usage/urls.py"
+      - "futureagi/tfc/capabilities/*.py"
+      - "futureagi/tfc/host_updates/**"
+      - "futureagi/tfc/views/**"
+      - "futureagi/tfc/ee_stub_urls.py"
+      - "futureagi/tfc/openapi_urls.py"
+      - "futureagi/tfc/settings/openapi.py"
+      - "futureagi/tfc/settings/settings.py"
+      - "futureagi/tfc/settings/test.py"
+      - "futureagi/tfc/utils/api_serializers.py"
+      - "futureagi/tfc/utils/pagination.py"
+      - "futureagi/tfc/utils/schema_defaults.py"
+      - "futureagi/tfc/utils/serializer_fields.py"
+      - "futureagi/pyproject.toml"
+      - "futureagi/uv.lock"
+      - "scripts/generate-openapi-schema.sh"
       - "futureagi/model_hub/utils/annotation_queue_helpers.py"
       - "futureagi/tfc/utils/api_contracts.py"
       - "futureagi/tfc/utils/general_methods.py"
@@ -173,6 +207,38 @@ jobs:
             'futureagi/simulate/views/**'
             'futureagi/tracer/serializers/**'
             'futureagi/tracer/views/**'
+            'futureagi/agent_playground/serializers/**'
+            'futureagi/agent_playground/views/**'
+            'futureagi/integrations/serializers/**'
+            'futureagi/integrations/views/**'
+            'futureagi/sdk/serializers/**'
+            'futureagi/sdk/views/**'
+            'futureagi/*/serializers.py'
+            'futureagi/*/views.py'
+            'futureagi/*/urls.py'
+            'futureagi/model_hub/urls_*.py'
+            'futureagi/tracer/otel_compat_urls.py'
+            'futureagi/integrations/schemas.py'
+            'futureagi/ee/falcon_ai/urls.py'
+            'futureagi/ee/falcon_ai/views*.py'
+            'futureagi/ee/falcon_ai/serializers*.py'
+            'futureagi/ee/usage/serializers/**'
+            'futureagi/ee/usage/urls.py'
+            'futureagi/tfc/capabilities/*.py'
+            'futureagi/tfc/host_updates/**'
+            'futureagi/tfc/views/**'
+            'futureagi/tfc/ee_stub_urls.py'
+            'futureagi/tfc/openapi_urls.py'
+            'futureagi/tfc/settings/openapi.py'
+            'futureagi/tfc/settings/settings.py'
+            'futureagi/tfc/settings/test.py'
+            'futureagi/tfc/utils/api_serializers.py'
+            'futureagi/tfc/utils/pagination.py'
+            'futureagi/tfc/utils/schema_defaults.py'
+            'futureagi/tfc/utils/serializer_fields.py'
+            'futureagi/pyproject.toml'
+            'futureagi/uv.lock'
+            'scripts/generate-openapi-schema.sh'
             'futureagi/model_hub/utils/annotation_queue_helpers.py'
             'futureagi/tfc/utils/api_contracts.py'
             'futureagi/tfc/utils/general_methods.py'

@@ -15,6 +15,8 @@ describe("sessionReplayPolicy", () => {
     "/dashboard/tasks/create",
     "/dashboard/annotations/queues/queue-id",
     "/dashboard/error-feed",
+    "/dashboard/insights",
+    "/dashboard/insights/project-id/reports",
   ])("blocks mutation-heavy route %s", (pathname) => {
     expect(isSessionReplayBlockedPath(pathname)).toBe(true);
   });
