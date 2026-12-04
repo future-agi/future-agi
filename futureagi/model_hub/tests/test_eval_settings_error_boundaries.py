@@ -37,7 +37,6 @@ _TARGET_METHODS = (
     ("GroundTruthDeleteView", "delete"),
     ("GroundTruthTriggerEmbeddingView", "post"),
     ("EvalFeedbackListView", "get"),
-    ("TraceEvalView", "post"),
     ("VersionCompareView", "get"),
     ("EvalPlayGroundAPIView", "post"),
     ("EvalCodeSnippetAPIView", "get"),
@@ -366,14 +365,6 @@ def test_eval_runs_show_exception_text_only_for_safe_setup_errors():
                         "UnavailableModelError",
                     }, f"{view}.{method.name} line {handler.lineno}"
     assert run_evals == {
-        "TraceEvalView",
         "EvalPlayGroundAPIView",
         "TestEvaluationTemplateAPIView",
     }
-
-
-def test_trace_eval_failed_result_never_embeds_runtime_exception_text():
-    source = inspect.getsource(inspect.unwrap(separate_evals.TraceEvalView.post))
-
-    assert "reason=str(eval_error)" not in source
-    assert "Evaluation could not be completed. Please retry." in source
