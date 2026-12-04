@@ -242,17 +242,26 @@ export const createAgentVersion = async (envId, body) =>
 export const SUITE_MEMBERS_PAGE = 50;
 
 // One page of a suite version's scenarios matching `search`, only the split's when given: {items, next, total}.
+// A split resolves against the picked environment and agent versions; the server refuses picks without a split.
 export const getSuiteMembersPage = async (
   envId,
   versionId,
-  { search = "", split = null, cursor = 0 } = {},
+  { search = "", split = null, cursor = 0, picks = {} } = {},
 ) =>
   (
     await axios.get(suiteMembersPagePath(envId, versionId), {
       params: {
         limit: SUITE_MEMBERS_PAGE,
         ...(search ? { search } : {}),
-        ...(split ? { split } : {}),
+        ...(split
+          ? {
+              split,
+              ...versionPickFields({
+                agent: picks?.agent,
+                environment: picks?.environment,
+              }),
+            }
+          : {}),
         ...(cursor ? { cursor } : {}),
       },
     })
@@ -751,14 +760,22 @@ export function useSuiteMembers(envId, versionId, { enabled = true } = {}) {
 export function useSuiteMembersPage(
   envId,
   versionId,
-  { search = "", split = null, enabled = true } = {},
+  { search = "", split = null, picks = {}, enabled = true } = {},
 ) {
   return useInfiniteQuery({
-    queryKey: [...suiteMembersKey(envId, versionId), "page", search, split],
+    queryKey: [
+      ...suiteMembersKey(envId, versionId),
+      "page",
+      search,
+      split,
+      picks?.agent ?? null,
+      picks?.environment ?? null,
+    ],
     queryFn: ({ pageParam }) =>
       getSuiteMembersPage(envId, versionId, {
         search,
         split,
+        picks,
         cursor: pageParam,
       }),
     initialPageParam: 0,

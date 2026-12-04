@@ -176,6 +176,7 @@ export default function RunDialog({
   const members = useSuiteMembersPage(env?.id, selected.suite, {
     search: searched,
     split: runSplit,
+    picks,
     enabled: open && versioned && Boolean(selected.suite),
   });
   const listed = useMemo(
@@ -440,7 +441,8 @@ export default function RunDialog({
     if (!canSubmit) return;
     // Until the environment and suite defaults exist, send only the user's explicit picks. A release-backed default
     // is never pinned (the server refuses it); unlike an agent version, only an explicit `pickable: false` rules one out.
-    const pinnable = (version) => Boolean(version) && version.pickable !== false;
+    const pinnable = (version) =>
+      Boolean(version) && version.pickable !== false;
     const canPinRuns =
       pinnable(data?.defaults?.environment) && pinnable(data?.defaults?.suite);
     onSubmit?.(
