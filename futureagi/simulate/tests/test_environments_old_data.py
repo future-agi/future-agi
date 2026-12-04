@@ -26,6 +26,7 @@ from simulate.services.harness_environment import _agent as overview_agent
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     _environment_definition_for,
+    environment_agent_versions,
     unpinned_agent_version,
 )
 from simulate.services.hosted_harness_gateway import prepare_dispatch_payload
@@ -319,6 +320,34 @@ def test_a_version_an_unpinned_composition_runs_is_not_discarded(
     )
     runtime.refresh_from_db()
     assert runtime.preflight_status == "pending"
+
+
+@pytest.mark.django_db
+def test_an_unpinned_environment_whose_test_is_deleted_names_no_version_anywhere(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    versions = _versions(agent)
+    v3 = versions[2]
+    runtime = _runtime(v3)
+    environment = _composition(agent, 1, v3)
+    RunTest._base_manager.filter(id=environment.run_test_id).update(deleted=True)
+    environment.refresh_from_db()
+
+    rows = {row["id"]: row for row in _get(auth_client, workspace)["results"]}
+    counts = version_list_context(versions)["environments_count"]
+
+    assert environment.run_test.deleted is True
+    assert unpinned_agent_version(environment) is None
+    assert environment_agent_versions([environment])[environment.id] is None
+    assert (
+        rows.get(str(environment.id), {"agent_version": None})["agent_version"] is None
+    )
+    assert overview_agent(environment) is None
+    assert counts == {}
+    discard_agent_version(v3)
+    runtime.refresh_from_db()
+    assert runtime.preflight_status == "discarded"
 
 
 @pytest.mark.django_db

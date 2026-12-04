@@ -2966,7 +2966,9 @@ def discard_agent_version(version: AgentVersion, *, by_environment: Any = None) 
                 run_test__agent_definition_id=version.agent_definition_id,
             )
         if HostedHarnessJob.no_workspace_objects.filter(
-            held, environment__isnull=True
+            held,
+            Q(run_test__isnull=True) | Q(run_test__deleted=False),
+            environment__isnull=True,
         ).exists():
             raise HostedHarnessError(
                 "agent_version_in_use",

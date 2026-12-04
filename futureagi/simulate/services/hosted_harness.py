@@ -1620,7 +1620,7 @@ def unpinned_agent_version(environment: HostedHarnessJob) -> Any:
     from simulate.services.harness_agent_versions import environment_owned
 
     run_test = environment.run_test
-    if run_test is None:
+    if run_test is None or run_test.deleted:
         return environment.agent_version
     if run_test.agent_version is not None or run_test.agent_definition_id is None:
         return run_test.agent_version
@@ -1647,9 +1647,11 @@ def current_agent_versions(definition_ids: Iterable[Any]) -> dict[Any, AgentVers
     environment_made = HarnessAgentVersionRuntime._base_manager.filter(
         agent_definition_id__in=ids, agent_payload__definition_owner="environment"
     ).values("agent_definition_id")
-    versions = AgentVersion.no_workspace_objects.filter(
-        agent_definition_id__in=ids
-    ).exclude(agent_definition_id__in=environment_made)
+    versions = (
+        AgentVersion.no_workspace_objects.filter(agent_definition_id__in=ids)
+        .exclude(agent_definition_id__in=environment_made)
+        .defer("configuration_snapshot")
+    )
     if versioning_enabled():
         versions = versions.exclude(
             id__in=HarnessAgentVersionRuntime.no_workspace_objects.exclude(
@@ -1680,7 +1682,7 @@ def environment_agent_versions(
     for environment in environments:
         if environment.agent_version_id is None and environment.run_test_id is not None:
             run_test = environment.run_test
-            if run_test is not None:
+            if run_test is not None and not run_test.deleted:
                 run_tests[environment.id] = run_test
     following = current_agent_versions(
         run_test.agent_definition_id
