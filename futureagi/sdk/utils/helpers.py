@@ -26,12 +26,24 @@ def _get_api_call_type(model: str, template=None, runtime_config=None):
         if template is not None:
             from model_hub.utils.jev_templates import binding_model
 
+            # With a template in hand, the model the run is configured with
+            # decides; the caller's model already counts inside it, below any
+            # run setting.
             if uses_jev_billing(
                 binding_model(template, model=model, runtime_config=runtime_config)
             ):
                 return APICallTypeChoices.JEV_EVALUATOR.value
-        if uses_jev_billing(model):
+        elif uses_jev_billing(model):
             return APICallTypeChoices.JEV_EVALUATOR.value
+        return _ordinary_api_call_type(model)
+    except Exception as e:
+        logger.exception(f"Error getting api call type: {e}")
+        return APICallTypeChoices.TURING_LARGE_EVALUATOR.value
+
+
+def _ordinary_api_call_type(model) -> str:
+    """The label of a run that is not Jev, from the caller's model."""
+    try:
         if not model:
             return APICallTypeChoices.TURING_LARGE_EVALUATOR.value
 
@@ -52,6 +64,31 @@ def _get_api_call_type(model: str, template=None, runtime_config=None):
     except Exception as e:
         logger.exception(f"Error getting api call type: {e}")
         return APICallTypeChoices.TURING_LARGE_EVALUATOR.value
+
+
+def _without_unconfigured_jev_label(api_call_type, model, template, runtime_config):
+    """``api_call_type``, unless it is the Jev label and the model the run is
+    configured with (the template and the run's settings counted) is not
+    Jev-billed: then the ordinary label from ``model``.
+
+    It only ever removes the Jev label, never adds it, so a caller can apply it
+    to the label it already has.
+    """
+    if api_call_type != APICallTypeChoices.JEV_EVALUATOR.value or template is None:
+        return api_call_type
+    from evaluations.decision_models import uses_jev_billing
+
+    try:
+        from model_hub.utils.jev_templates import binding_model
+
+        if uses_jev_billing(
+            binding_model(template, model=model, runtime_config=runtime_config)
+        ):
+            return api_call_type
+    except Exception as e:
+        logger.exception(f"Error checking the configured model: {e}")
+        return api_call_type
+    return _ordinary_api_call_type(model)
 
 
 def _get_billing_event_type(api_call_type: str, *models, evaluator=None) -> str:
