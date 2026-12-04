@@ -24,7 +24,6 @@ from simulate.models import (
 )
 from simulate.pydantic_schemas.agent_fix import (
     BUDGET_CREDITS_MAX,
-    MARGIN_PCT_DEFAULT,
     MAX_MINUTES_MAX,
     FixStep,
 )
@@ -40,7 +39,6 @@ from simulate.pydantic_schemas.agent_fix_issue import (
 )
 from simulate.selectors.agent_environments import owned_by_any
 from simulate.selectors.agent_fix import (
-    DEFAULT_BUDGET_CREDITS,
     agent_blocker,
     environment_state_blocker,
     fix_lineage,
@@ -53,6 +51,10 @@ from simulate.selectors.agent_fix import (
 )
 from simulate.selectors.environment_documents import version_contract
 from simulate.selectors.evidence_import import SessionTraces, import_bundle
+from simulate.services.agent_epoch_constraints import (
+    agent_for_environment,
+    read_epoch_constraints,
+)
 from simulate.services.agent_fix_agents import (
     VersionedSourceAgent,
     agent_kind,
@@ -586,13 +588,24 @@ def launch_defaults(environment: HostedHarnessJob | None) -> dict[str, Any]:
         offered = agent_kind(environment).surfaces if environment else frozenset()
     except HostedHarnessError:
         offered = frozenset()
+    agent = agent_for_environment(environment)
+    constraints = read_epoch_constraints(agent)
     return {
-        "surfaces": [one.model_dump(mode="json") for one in launch_surfaces(offered)],
-        "budget_credits": DEFAULT_BUDGET_CREDITS,
+        "surfaces": [
+            one.model_dump(mode="json")
+            for one in launch_surfaces(
+                offered, agent_surfaces=set(constraints.surfaces)
+            )
+        ],
+        "locked_paths": list(constraints.locked_paths),
+        "budget_credits": constraints.budget_credits,
         "budget_credits_max": BUDGET_CREDITS_MAX,
         "max_minutes_max": MAX_MINUTES_MAX,
-        "reply_latency_margin_pct": MARGIN_PCT_DEFAULT,
-        "cost_margin_pct": MARGIN_PCT_DEFAULT,
+        "reply_latency_margin_pct": constraints.reply_latency_margin_pct,
+        "cost_margin_pct": constraints.cost_margin_pct,
+        "agent_constraints": constraints.model_dump(mode="json")
+        if agent is not None
+        else None,
     }
 
 

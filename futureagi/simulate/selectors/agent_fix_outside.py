@@ -72,6 +72,12 @@ from simulate.selectors.evidence_import import (
     unreadable_case_ids,
 )
 from simulate.selectors.held_back import coding_agent_reader
+from simulate.services.agent_epoch_constraints import (
+    agent_for_environment,
+    agent_for_version,
+    merge_locked_paths,
+    read_epoch_constraints,
+)
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_engine import (
     MAX_PATCH_BYTES,
@@ -356,7 +362,17 @@ def _attempt_scope(
     read (readable_cases, _held_from), so a caller that can read every case gets none
     held back. Its budget is sized by outside_attempt_request."""
     if previous is not None:
-        return _held_from(FixRequest.model_validate(previous.request), readable)
+        agent = agent_for_version(
+            previous.base_agent_version_id
+        ) or agent_for_environment(source_run.environment)
+        constraints = read_epoch_constraints(agent)
+        prev_scope = FixRequest.model_validate(previous.request)
+        merged_locked = merge_locked_paths(
+            constraints.locked_paths, prev_scope.locked_paths
+        )
+        if merged_locked != prev_scope.locked_paths:
+            prev_scope = prev_scope.model_copy(update={"locked_paths": merged_locked})
+        return _held_from(prev_scope, readable)
     environment = source_run.environment
     if environment is None:
         raise HostedHarnessError(
@@ -375,6 +391,18 @@ def _attempt_scope(
     usage = source_run_usage(source_run)
     seen = models_called(usage)
     targets = list(by_scenario)
+    kind = agent_kind(environment)
+    agent = agent_for_version(
+        kind.base_version_id(source_run)
+    ) or agent_for_environment(environment)
+    constraints = read_epoch_constraints(agent)
+    allowed_surfaces = [one for one in constraints.surfaces if one in kind.surfaces]
+    if not allowed_surfaces:
+        raise HostedHarnessError(
+            "epoch_wider_than_agent",
+            "This agent's Constraints do not allow any changes.",
+            status_code=400,
+        )
     try:
         scope = FixRequest(
             target_scenario_keys=targets,
@@ -389,8 +417,8 @@ def _attempt_scope(
             failing_sub_goals=list(
                 dict.fromkeys(name for names in by_scenario.values() for name in names)
             ),
-            # The coding agent edits the agent's own files, so every part is open to it.
-            surfaces=sorted(agent_kind(environment).surfaces),
+            surfaces=allowed_surfaces,
+            locked_paths=list(constraints.locked_paths),
             budget_usd=BUDGET_CREDITS_MAX / 100,
             max_minutes=default_max_minutes(len(ran)),
             evidence=evidence_origins(environment, targets),
@@ -539,13 +567,23 @@ def outside_attempt_request(
         previous,
         readable_cases(source_run, reader=reader),
     )
+    environment = source_run.environment
+    base_version_id = (
+        previous.base_agent_version_id
+        if previous
+        else (
+            agent_kind(environment).base_version_id(source_run) if environment else None
+        )
+    )
+    agent = agent_for_version(base_version_id) or agent_for_environment(environment)
+    constraints = read_epoch_constraints(agent)
     budget_credits = attempt_budget_credits(source_run, scope, previous, budget_credits)
     try:
         return FixRequest.model_validate(
             {
                 **scope.model_dump(mode="json"),
-                "locked_paths": list(
-                    dict.fromkeys([*scope.locked_paths, *(locked_paths or [])])
+                "locked_paths": merge_locked_paths(
+                    constraints.locked_paths, scope.locked_paths, locked_paths
                 ),
                 "budget_usd": budget_credits / 100,
                 "outside_candidate": OutsideCandidate(

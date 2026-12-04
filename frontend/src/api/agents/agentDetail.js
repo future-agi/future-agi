@@ -138,6 +138,8 @@ export const mapAgentDetail = (raw) => ({
   sourceCheckedAt: raw.source_checked_at ?? null,
   sourceCheckIntervalSeconds: raw.source_check_interval_seconds ?? null,
   observabilityProviderId: raw.observability_provider ?? null,
+  epochConstraints: raw.epoch_constraints ?? null,
+  mustPassSummary: raw.must_pass_summary ?? null,
 });
 
 const toStoredAgent = (d) => ({
@@ -354,6 +356,43 @@ export function useEditVoiceCredentials(agentId) {
     mutationFn: (body) =>
       axios.put(endpoints.agentDefinitions.edit(agentId), body),
     onSuccess: () => invalidateVersions(queryClient, agentId),
+  });
+}
+
+// Partial update of agent-level Epoch Constraints (never creates a new agent version).
+export function useUpdateAgentConstraints(agentId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async (patch) =>
+      unwrap(
+        (
+          await axios.put(endpoints.agentDefinitions.edit(agentId), {
+            epoch_constraints: patch,
+          })
+        ).data,
+      ),
+    onSuccess: (updated) => {
+      if (updated && typeof updated === "object") {
+        queryClient.setQueryData(agentDetailQueryKey(agentId), (prev) =>
+          prev
+            ? {
+                ...prev,
+                epoch_constraints:
+                  updated.epoch_constraints ?? prev.epoch_constraints,
+              }
+            : updated,
+        );
+      }
+      return Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: agentDetailQueryKey(agentId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["agent-fix-launch-options"],
+        }),
+      ]);
+    },
   });
 }
 

@@ -202,6 +202,13 @@ class AgentDefinition(BaseModel):
     # on its own; until then it is not built or run.
     found_checked_at = models.DateTimeField(null=True, blank=True)
     source_checked_at = models.DateTimeField(null=True, blank=True)
+    # Per-agent rules every Epoch reads and may only narrow, never widen.
+    # Null means safe defaults (Prompt and Tools only, model locked, no locked paths).
+    epoch_constraints = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Per-agent rules every Epoch reads and may only narrow.",
+    )
 
     class Meta:
         db_table = "simulate_agent_definition"

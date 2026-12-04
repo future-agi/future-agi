@@ -76,6 +76,7 @@ const renderAt = (url) => {
                 path="environments"
                 element={<Tab name="environments" />}
               />
+              <Route path="constraints" element={<Tab name="constraints" />} />
             </Route>
             <Route path="*" element={<div data-testid="elsewhere" />} />
           </Routes>
@@ -89,11 +90,20 @@ const renderAt = (url) => {
 
 // The agent detail, its paginated versions list (newest first, `pageSize`
 // per page) and each version's own detail.
-const serve = (detail, { pageSize = 10 } = {}) => {
+const serve = (detail, { pageSize = 10, epochsAllowed = false } = {}) => {
   const all = [...(detail.versions ?? [])].sort(
     (a, b) => b.version_number - a.version_number,
   );
   axios.get.mockImplementation((url, config) => {
+    if (url.includes("/api/capabilities")) {
+      return Promise.resolve({
+        data: {
+          features: {
+            fix_my_agent: { allowed: epochsAllowed },
+          },
+        },
+      });
+    }
     if (!url.includes(detail.id)) {
       return Promise.reject(new Error(`unexpected ${url}`));
     }
@@ -370,7 +380,8 @@ describe("AgentDetailLayout", () => {
   it("goes back to Connected agents", async () => {
     serve(HOSTED);
     renderAt(`${base(HOSTED)}/overview`);
-    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    await screen.findByText(HOSTED.agent_name);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(currentLocation.pathname).toBe("/dashboard/agents/connected");
   });
 
@@ -387,8 +398,8 @@ describe("AgentDetailLayout", () => {
     ).toBeInTheDocument();
   });
 
-  it("does not show the Constraints, Improvements and Connections tabs", async () => {
-    serve(HOSTED);
+  it("hides Constraints when fix_my_agent is not entitled, and hides Improvements and Connections", async () => {
+    serve(HOSTED, { epochsAllowed: false });
     renderAt(`${base(HOSTED)}/overview`);
     await screen.findByRole("tab", { name: "Overview" });
     ["Constraints", "Improvements", "Connections"].forEach((name) => {
@@ -396,6 +407,15 @@ describe("AgentDetailLayout", () => {
         screen.queryByRole("tab", { name: new RegExp(name) }),
       ).not.toBeInTheDocument();
     });
+  });
+
+  it("shows Constraints tab when fix_my_agent is entitled and navigates to it", async () => {
+    serve(CODE, { epochsAllowed: true });
+    renderAt(`${base(CODE)}/overview`);
+    const tab = await screen.findByRole("tab", { name: "Constraints" });
+    fireEvent.click(tab);
+    await screen.findByTestId("tab-constraints");
+    expect(currentLocation.pathname).toBe(`${base(CODE)}/constraints`);
   });
 
   it("opens Environments on a hosted agent", async () => {

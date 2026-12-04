@@ -5,6 +5,7 @@ import { Box, IconButton, Tab } from "@mui/material";
 import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
 import { CustomTabs } from "src/components/tabs/tabs";
+import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { CONNECTED_AGENTS_PATH } from "../../agentsTabs";
 import AgentDetailHeader, {
   AgentDetailHeaderSkeleton,
@@ -28,6 +29,16 @@ export default function AgentDetailLayout() {
   const navigate = useNavigate();
   const { search } = useLocation();
   const { agentId, agent, query, versionId, selectVersion } = useAgentRoute();
+  const { allowed: epochsAllowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
+  const visibleTabs = useMemo(
+    () =>
+      DETAIL_TABS.filter(
+        (t) =>
+          !t.feature ||
+          (t.feature === CAPABILITY.FIX_MY_AGENT && epochsAllowed),
+      ),
+    [epochsAllowed],
+  );
   const match = useMatch(`${CONNECTED_AGENTS_PATH}/:agentId/:tab/*`);
   const tab = match?.params.tab;
 
@@ -110,14 +121,14 @@ export default function AgentDetailLayout() {
         >
           <CustomTabs
             sx={{ boxShadow: "none" }}
-            value={DETAIL_TABS.some((t) => t.id === tab) ? tab : false}
+            value={visibleTabs.some((t) => t.id === tab) ? tab : false}
             onChange={(_, v) =>
               navigate(`${agentDetailPath(agentId, v)}${search}`)
             }
             variant="scrollable"
             scrollButtons={false}
           >
-            {DETAIL_TABS.map((t) => (
+            {visibleTabs.map((t) => (
               <Tab key={t.id} value={t.id} label={tabLabel(t)} disableRipple />
             ))}
             {/* {COMING_SOON_TABS.map((label) => (

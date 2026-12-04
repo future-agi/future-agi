@@ -544,6 +544,7 @@ export function fixtureLaunchOptions(sourceRunId) {
       version: 1,
     },
     agent: {
+      id: "agent-fixture",
       name: "Customer Support Line agent",
       kind: "github",
       version_id: BASE_VERSION_ID,
@@ -567,7 +568,8 @@ export function fixtureLaunchOptions(sourceRunId) {
     ],
     // A GitHub agent is not traced: the run's spans show no model it called.
     defaults: {
-      surfaces: ["prompt"],
+      surfaces: ["prompt", "tools"],
+      locked_paths: [],
       budget_credits: 1500,
       max_minutes: 150,
       allowed_models: [],

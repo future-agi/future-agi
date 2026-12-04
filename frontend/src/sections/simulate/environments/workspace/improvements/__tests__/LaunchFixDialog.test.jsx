@@ -99,11 +99,10 @@ const picked = (testId) =>
 
 // Everything the user can set, read from the screen.
 function formState() {
-  const surface = (name) => screen.getByRole("checkbox", { name }).checked;
   return {
     fix: picked("cases-fix"),
     protect: picked("cases-protect"),
-    surfaces: ["Instructions", "Tools", "Settings", "Code"].filter(surface),
+    surfaces: screen.getByTestId("launch-may-change-line").textContent,
     locked: [
       ...screen.getByTestId("locked-files").querySelectorAll(".MuiChip-label"),
     ].map((c) => c.textContent),
@@ -276,9 +275,12 @@ describe("LaunchFixDialog", () => {
         ),
     ],
     [
-      "tick a part that may change",
+      "narrow a part that may change",
       "surfaces",
-      (user) => user.click(screen.getByRole("checkbox", { name: "Tools" })),
+      async (user) => {
+        await user.click(screen.getByTestId("launch-narrow-toggle"));
+        await user.click(screen.getByTestId("narrow-surface-chip-tools"));
+      },
     ],
     [
       "add a locked file",
@@ -314,12 +316,13 @@ describe("LaunchFixDialog", () => {
     await user.click(
       fixCases().getByRole("checkbox", { name: "Authority claim" }),
     );
-    await user.click(screen.getByRole("checkbox", { name: "Tools" }));
+    await user.click(screen.getByTestId("launch-narrow-toggle"));
+    await user.click(screen.getByTestId("narrow-surface-chip-tools"));
     await pickOption(user, "Budget", "5,000 credits");
     await pickOption(user, "Time limit", "1 h");
     expect(
       screen.getByText(
-        "Fix 11 failing cases without breaking 6 must-pass cases, changing instructions and tools only, up to 5,000 credits or 1 h.",
+        "Fix 11 failing cases without breaking 6 must-pass cases, changing instructions only, up to 5,000 credits or 1 h.",
       ),
     ).toBeInTheDocument();
   });
@@ -343,15 +346,28 @@ describe("LaunchFixDialog", () => {
     ).toBeInTheDocument();
   });
 
-  it("disables Start with the reason when nothing may change", async () => {
+  it("keeps at least one surface enabled when narrowing, and disables Start when agent Constraints allow none", async () => {
     const user = userEvent.setup();
     renderDialog();
-    await user.click(
-      await screen.findByRole("checkbox", { name: "Instructions" }),
+    await user.click(await screen.findByTestId("launch-narrow-toggle"));
+    await user.click(screen.getByTestId("narrow-surface-chip-tools"));
+    expect(screen.getByTestId("narrow-surface-chip-prompt")).toHaveAttribute(
+      "aria-disabled",
+      "true",
     );
-    expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Run Epoch" })).toBeEnabled();
+
+    const noneAllowed = fixtureLaunchOptions("te-run-6");
+    noneAllowed.defaults.surfaces = [];
+    noneAllowed.surfaces = noneAllowed.surfaces.map((s) => ({
+      ...s,
+      allowed: false,
+      reason: "Off in this agent's Constraints.",
+    }));
+    pinOptions(noneAllowed);
+    renderDialog();
     expect(
-      screen.getByText("Pick at least one part it may change."),
+      await screen.findByText("Pick at least one part it may change."),
     ).toBeInTheDocument();
   });
 
@@ -651,24 +667,114 @@ describe("LaunchFixDialog", () => {
     expect(screen.queryByRole("link", { name: "Connect GitHub" })).toBeNull();
   });
 
-  it("disables a part the agent cannot change", async () => {
+  it("omits surfaces off in agent Constraints from the narrow chips and links to Edit agent rules", async () => {
+    const user = userEvent.setup();
     const base = fixtureLaunchOptions("te-run-6");
     pinOptions({
       ...base,
       surfaces: base.surfaces.map((s) =>
-        s.id === "settings"
+        s.id === "settings" || s.id === "code"
           ? {
               ...s,
               allowed: false,
-              reason: "Settings live on the hosting platform.",
+              reason: "Off in this agent's Constraints.",
             }
           : s,
       ),
     });
     renderDialog();
+    const editLink = await screen.findByTestId("launch-edit-agent-rules");
+    expect(editLink).toHaveAttribute(
+      "href",
+      "/dashboard/agents/connected/agent-fixture/constraints",
+    );
+    await user.click(screen.getByTestId("launch-narrow-toggle"));
     expect(
-      await screen.findByRole("checkbox", { name: "Settings" }),
-    ).toBeDisabled();
+      screen.getByTestId("narrow-surface-chip-prompt"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("narrow-surface-chip-tools")).toBeInTheDocument();
+    expect(screen.queryByTestId("narrow-surface-chip-settings")).toBeNull();
+    expect(screen.queryByTestId("narrow-surface-chip-code")).toBeNull();
+  });
+
+  it("seeds agent locked_paths as non-removable chips and submits them with extra locked paths", async () => {
+    const user = userEvent.setup();
+    const base = fixtureLaunchOptions("te-run-6");
+    base.defaults.locked_paths = ["src/billing.py"];
+    pinOptions(base);
+    renderDialog();
+
+    const lockedChip = await screen.findByTestId("locked-chip-src/billing.py");
+    expect(within(lockedChip).queryByTestId("CancelIcon")).toBeNull();
+
+    await openMore(user);
+    await user.type(
+      screen.getByLabelText("Add a locked file"),
+      "extra.py{Enter}",
+    );
+    await user.click(screen.getByRole("button", { name: "Run Epoch" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const [, body] = axios.post.mock.calls.at(-1);
+    expect(body.locked_paths).toEqual(["src/billing.py", "extra.py"]);
+  });
+
+  it("locks models read-only when agent Constraints model mode is locked", async () => {
+    const options = fixtureLaunchOptions("te-run-6");
+    options.defaults.allowed_models = ["gpt-5-mini"];
+    options.agent_constraints = {
+      surfaces: ["prompt", "tools"],
+      locked_paths: [],
+      model: { mode: "locked", approved: [] },
+      budget_credits: 1500,
+      max_minutes: null,
+      cost_margin_pct: 25,
+      reply_latency_margin_pct: 25,
+    };
+    pinOptions(options);
+    renderDialog();
+
+    expect(
+      await screen.findByText(
+        "Locked to gpt-5-mini by this agent's Constraints.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Add an allowed model")).toBeNull();
+  });
+
+  it("prefills approved models and refuses unapproved models when agent Constraints use approved list", async () => {
+    const user = userEvent.setup();
+    const options = fixtureLaunchOptions("te-run-6");
+    options.defaults.allowed_models = ["gpt-5-mini"];
+    options.agent_constraints = {
+      surfaces: ["prompt", "tools"],
+      locked_paths: [],
+      model: { mode: "approved", approved: ["openai/gpt-5"] },
+      budget_credits: 1500,
+      max_minutes: null,
+      cost_margin_pct: 25,
+      reply_latency_margin_pct: 25,
+    };
+    pinOptions(options);
+    renderDialog();
+
+    await screen.findByTestId("allowed-models");
+    expect(
+      [
+        ...screen
+          .getByTestId("allowed-models")
+          .querySelectorAll(".MuiChip-label"),
+      ].map((c) => c.textContent),
+    ).toEqual(["gpt-5-mini", "openai/gpt-5"]);
+
+    await openMore(user);
+    await user.type(
+      screen.getByLabelText("Add an allowed model"),
+      "claude-sonnet-4-6{Enter}",
+    );
+    expect(
+      screen.getByText(/Only models approved in this agent's Constraints/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
   });
 
   it("shows why launch options failed to load and can be closed", async () => {

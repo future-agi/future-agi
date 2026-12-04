@@ -8,6 +8,7 @@ import structlog
 from django.db import models, transaction
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
+from pydantic import ValidationError as PydanticValidationError
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, NotFound
@@ -55,7 +56,9 @@ from simulate.services.agent_definition import (
     resolve_stored_api_key,
     sync_provider_credentials,
 )
+from simulate.services.agent_epoch_constraints import merge_epoch_constraints
 from simulate.services.agent_overview import (
+    agent_must_pass_summary,
     annotate_agent_rows,
     environment_refs,
     filter_agent_rows,
@@ -809,6 +812,9 @@ class AgentDefinitionDetailView(APIView):
                     "source_check_interval_seconds": (
                         poll_interval_seconds() if source == "github" else None
                     ),
+                    "must_pass_summary": agent_must_pass_summary(
+                        agent, workspace=request_workspace(request)
+                    ),
                 },
                 status=status.HTTP_200_OK,
             )
@@ -1148,6 +1154,11 @@ class EditAgentDefinitionView(APIView):
                     if "knowledge_base" in validated:
                         agent.knowledge_base_id = validated["knowledge_base"]
                         changed_fields.add("knowledge_base")
+                    if "epoch_constraints" in validated:
+                        agent.epoch_constraints = merge_epoch_constraints(
+                            agent.epoch_constraints, validated["epoch_constraints"]
+                        )
+                        changed_fields.add("epoch_constraints")
                     if changed_fields:
                         agent.save(update_fields=[*changed_fields, "updated_at"])
                 if validated.get("observability_enabled") is False:
@@ -1211,6 +1222,10 @@ class EditAgentDefinitionView(APIView):
             return Response(conflict_body(error), status=status.HTTP_409_CONFLICT)
         except ProductionProjectError as error:
             return self._gm.bad_request(str(error))
+        except PydanticValidationError as error:
+            first = error.errors()[0] if error.errors() else None
+            detail = first.get("msg") if isinstance(first, dict) else str(error)
+            return self._gm.bad_request(f"Invalid epoch constraints: {detail}")
         except Exception as e:
             return self._gm.internal_server_error_response(
                 f"Failed to update agent definition: {str(e)}"

@@ -8651,12 +8651,106 @@
                 "type": "null"
               }
             ]
+          },
+          "epoch_constraints": {
+            "$ref": "#/definitions/AgentEpochConstraintsPatch"
           }
         },
         "additionalProperties": false,
         "required": [
           "agent_id"
-        ]
+        ],
+        "definitions": {
+          "AgentEpochConstraintsPatch": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "surfaces": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "prompt",
+                        "tools",
+                        "settings",
+                        "code"
+                      ]
+                    }
+                  },
+                  "locked_paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 512,
+                      "minLength": 1
+                    },
+                    "maxItems": 200
+                  },
+                  "model": {
+                    "$ref": "#/definitions/AgentEpochModelConstraintPatch"
+                  },
+                  "budget_credits": {
+                    "title": "Budget credits",
+                    "type": "integer",
+                    "maximum": 50000,
+                    "minimum": 1
+                  },
+                  "max_minutes": {
+                    "anyOf": [
+                      {
+                        "title": "Max minutes",
+                        "type": "integer",
+                        "maximum": 1440,
+                        "minimum": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "cost_margin_pct": {
+                    "title": "Cost margin pct",
+                    "type": "integer",
+                    "maximum": 1000,
+                    "minimum": 0
+                  },
+                  "reply_latency_margin_pct": {
+                    "title": "Reply latency margin pct",
+                    "type": "integer",
+                    "maximum": 1000,
+                    "minimum": 0
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "AgentEpochModelConstraintPatch": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "title": "Mode",
+                "type": "string",
+                "enum": [
+                  "locked",
+                  "approved"
+                ]
+              },
+              "approved": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "minLength": 1
+                },
+                "maxItems": 50
+              }
+            }
+          }
+        }
       },
       "annotations": {
         "readOnlyHint": false,
@@ -8701,7 +8795,8 @@
             "livekit_api_secret",
             "livekit_agent_name",
             "livekit_config_json",
-            "livekit_max_concurrency"
+            "livekit_max_concurrency",
+            "epoch_constraints"
           ]
         }
       },

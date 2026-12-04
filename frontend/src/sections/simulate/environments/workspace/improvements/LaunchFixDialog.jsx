@@ -16,22 +16,19 @@ import {
 } from "src/api/simulate-environments/fixRuns";
 
 import SideDrawer from "../../components/SideDrawer";
-import {
-  ChipsInput,
-  LaunchBudget,
-  LaunchGuards,
-  Row,
-  SurfacesRow,
-} from "./LaunchLimits";
+import { ChipsInput, LaunchBudget, LaunchGuards, Row } from "./LaunchLimits";
+import MayChangeRow from "./MayChangeRow";
 import ScenarioPicker from "./ScenarioPicker";
 import {
   NO_MODELS_NOTE,
   UNMEASURED_NOTE,
   UNTRACED_NOTE,
+  approvedModelsOf,
   blockerOf,
   costLimitOf,
   countsLine,
   heldBackNote,
+  initialAllowedModels,
   isTraced,
   callsUnmeasured,
   seesModels,
@@ -228,10 +225,10 @@ export function LaunchFixSetup({
     );
     setProtectedKeys(options.suggested.protected_scenario_keys);
     setSurfaces(options.defaults.surfaces);
-    setLocked([]);
+    setLocked(options.defaults.locked_paths ?? []);
     setBudget(options.defaults.budget_credits);
     setMinutes(options.defaults.max_minutes);
-    setModels(seenModelsOf(options));
+    setModels(initialAllowedModels(options));
     // `?? 0` (No increase) only covers a backend older than dev, which leaves the
     // margin defaults out; remove once every environment runs current dev.
     setLatencyMargin(options.defaults.reply_latency_margin_pct ?? 0);
@@ -290,20 +287,27 @@ export function LaunchFixSetup({
     (targetSet.size === initialTargets.length &&
       initialTargets.every((key) => targetSet.has(key)));
   const lockable = seesModels(options);
+  const seenModels = seenModelsOf(options);
+  const agentLockedPaths = options.defaults.locked_paths ?? [];
+  const agentModelMode = options.agent_constraints?.model?.mode ?? null;
+  const approvedModels = approvedModelsOf(options);
+  const agentLocksModel = lockable && agentModelMode === "locked";
   const error = launchError({
     targets,
     protectedKeys,
     surfaces,
     limits,
     models,
-    seenModels: seenModelsOf(options),
+    seenModels,
+    approvedModels,
     costLimit,
     testKeys: testSplitKeys(options),
   });
   // A wrong model lock or cost limit keeps More settings open, where it's fixed.
   const guardError = guardsError({
     models,
-    seenModels: seenModelsOf(options),
+    seenModels,
+    approvedModels,
     costLimit,
   });
   const moreOpen = more || !!guardError;
@@ -546,10 +550,13 @@ export function LaunchFixSetup({
             </Box>
           )}
         </Row>
-        <SurfacesRow
+        <MayChangeRow
           surfaces={options.surfaces}
           value={surfaces}
           onChange={setSurfaces}
+          modelMode={agentModelMode ?? "locked"}
+          agentId={agent?.id ?? null}
+          onEditAgentRules={onClose}
         />
         {/* A winner that can't ship yet needs the person now, not under More. */}
         {ship?.blocked ? shipsAs : null}
@@ -592,6 +599,7 @@ export function LaunchFixSetup({
           <Row k="Locked files" center>
             <ChipsInput
               values={locked}
+              lockedValues={agentLockedPaths}
               onChange={setLocked}
               label="Add a locked file"
               placeholder="Files or globs it must never edit, like prompts/*.md. Press Enter to add each."
@@ -600,15 +608,17 @@ export function LaunchFixSetup({
           </Row>
           <LaunchGuards
             modelsNote={
-              lockable
-                ? null
-                : tracesUnreadable(options)
-                  ? options.blocked.message
-                  : callsUnmeasured(options)
-                    ? UNMEASURED_NOTE
-                    : isTraced(options)
-                      ? NO_MODELS_NOTE
-                      : UNTRACED_NOTE
+              agentLocksModel
+                ? `Locked to ${seenModels.join(", ")} by this agent's Constraints.`
+                : lockable
+                  ? null
+                  : tracesUnreadable(options)
+                    ? options.blocked.message
+                    : callsUnmeasured(options)
+                      ? UNMEASURED_NOTE
+                      : isTraced(options)
+                        ? NO_MODELS_NOTE
+                        : UNTRACED_NOTE
             }
             models={models}
             onModels={setModels}

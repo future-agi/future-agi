@@ -1342,15 +1342,20 @@ class TestUserApi:
         assert options["environment"]["id"] == str(environment.id)
         assert options["agent"]["kind"] == "github"
         assert options["agent"]["version_id"] == str(source_run.agent_version_id)
+        assert options["agent"]["id"] == str(
+            environment.agent_version.agent_definition_id
+        )
+        # Missing Constraints default safely to Prompt and Tools only.
         assert [(one["id"], one["allowed"]) for one in options["surfaces"]] == [
             ("prompt", True),
             ("tools", True),
-            ("settings", True),
-            ("code", True),
+            ("settings", False),
+            ("code", False),
         ]
         # A GitHub agent is not traced: no model it called can be seen.
         assert options["defaults"] == {
-            "surfaces": ["prompt"],
+            "surfaces": ["prompt", "tools"],
+            "locked_paths": [],
             "budget_credits": 1500,
             "max_minutes": 180,
             "allowed_models": [],

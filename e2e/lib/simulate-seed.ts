@@ -1146,3 +1146,342 @@ export interface StopConfirmationSeed {
 export function seedStopConfirmationJourney(opts: { organizationId: string; workspaceId: string }): StopConfirmationSeed {
   return runInlineSeed<StopConfirmationSeed>('e2e-stopc-', STOP_CONFIRMATION_SEED_SCRIPT, opts);
 }
+
+/**
+ * Seeds a code agent with a stored source archive in object storage, a built versioned
+ * environment with must-pass scenarios, and a finished run with 12 failing + 2 passing
+ * scenarios so Constraints tab edits, protected-file picking, Launch narrowing, and
+ * real server-side `epoch_wider_than_agent` enforcement run end-to-end with zero stubs.
+ */
+export interface AgentConstraintsJourneySeed {
+  agentId: string;
+  agentName: string;
+  agentVersionId: string;
+  environmentId: string;
+  environmentName: string;
+  runTestId: string;
+  testExecutionId: string;
+  failingKeys: string[];
+  passingKeys: string[];
+  protectedFile: string;
+}
+
+const AGENT_CONSTRAINTS_JOURNEY_SEED_SCRIPT = `
+import io
+import json
+import os
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
+import django
+django.setup()
+from django.utils import timezone
+from minio.error import S3Error
+
+from accounts.models import Organization
+from accounts.models.workspace import Workspace
+from simulate.models import (
+    AgentDefinition,
+    AgentVersion,
+    HarnessAgentVersionRuntime,
+    HarnessSuiteMember,
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessStageOutput,
+    RunTest,
+)
+from simulate.models.agent_setup import AgentVersionSetup
+from simulate.models.test_execution import CallExecution, TestExecution
+from simulate.services.harness_versioning import archives
+from simulate.services.harness_versioning.versions import record_authoring
+from simulate.services.hosted_harness import (
+    create_hosted_job,
+    create_selected_harness_run,
+    pinned_stage_outputs,
+    provision_scenarios,
+    register_attempt,
+)
+from simulate.services.hosted_harness_gateway import store_source_archive
+from tfc.settings.settings import UPLOAD_BUCKET_NAME
+from tfc.utils.storage_client import ensure_bucket, get_storage_client
+
+try:
+    ensure_bucket(get_storage_client(), UPLOAD_BUCKET_NAME)
+except S3Error as exc:
+    if exc.code != "BucketAlreadyOwnedByYou":
+        raise
+
+
+def main():
+    organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
+    workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
+    suffix = os.environ["SEED_SUFFIX"]
+    agent_name = f"e2e-constraints-agent-{suffix}"
+    env_name = f"e2e-constraints-env-{suffix}"
+
+    source_files = {
+        "agent.py": b"PROMPT = 'Be concise and verify policy before refunding.'\\n",
+        "prompts/system.md": b"# System Prompt\\nAlways confirm order ID.\\n",
+        "src/billing.py": b"def issue_refund(amount):\\n    return amount <= 50\\n",
+    }
+    stored = store_source_archive(
+        organization,
+        [io.BytesIO(data) for data in source_files.values()],
+        list(source_files),
+        f"e2e-constraints-{suffix}",
+    )
+
+    agent = AgentDefinition.objects.create(
+        agent_name=agent_name,
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        description="e2e SIM-E2E-067 agent constraints seed",
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+        model="openai/gpt-4o-mini",
+    )
+    version = AgentVersion.objects.create(
+        agent_definition=agent,
+        organization=organization,
+        workspace=workspace,
+        description="v1 archive seed",
+        commit_message="Initial archive",
+        status=AgentVersion.StatusChoices.ACTIVE,
+        is_active=True,
+    )
+    AgentVersionSetup.all_objects.create(
+        agent_version=version,
+        status=AgentVersionSetup.Status.STORED,
+        agent_kind="source",
+        agent_type="chat",
+        name=agent.agent_name,
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.create(
+        agent_version=version,
+        source_kind=HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+        source={"archive_artifact_id": stored["source_id"]},
+        source_fingerprint=stored["source_fingerprint"],
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+    )
+
+    failing_names = [f"refund_case_{i:02d}" for i in range(1, 13)]
+    passing_names = ["must_pass_greeting", "must_pass_policy"]
+    all_names = failing_names + passing_names
+    key_of = lambda n: n.replace("_", "-")
+    failing_keys = [key_of(n) for n in failing_names]
+    passing_keys = [key_of(n) for n in passing_names]
+
+    refs = {
+        name: {
+            "key": f"harness-{name.lower()}",
+            "manager": "platform-vault",
+            "purpose": "target_provider",
+            "version": "1",
+        }
+        for name in ("OPENAI_API_KEY",)
+    }
+    payload = {
+        "schema_version": "futureagi.harness-job.v1",
+        "source": {"kind": "archive", "archive_artifact_id": stored["source_id"]},
+        "agent": {"connector": "auto", "config": {}, "secret_refs": refs},
+        "scenario_count": len(all_names),
+        "seed": 42,
+        "runtime": {
+            "isolation": "dedicated_vm",
+            "cpu_units": 4,
+            "memory_mb": 8192,
+            "parallelism": 1,
+            "concurrency_weight": 1,
+            "max_duration_seconds": 600,
+            "network_policy": "live",
+        },
+        "security": {
+            "untrusted_source": True,
+            "read_only_source": True,
+            "allow_privileged": False,
+            "allow_host_runtime_control": False,
+            "allowed_egress_domains": ["api.example.com"],
+        },
+        "retry": {
+            "max_infrastructure_attempts": 2,
+            "initial_backoff_seconds": 1,
+            "max_backoff_seconds": 15,
+            "retryable_domains": ["infrastructure"],
+        },
+        "artifacts": {
+            "level": "full",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+            "max_artifact_bytes": 1024,
+        },
+        "metadata": {"name": env_name},
+    }
+
+    environment, _ = create_hosted_job(
+        organization,
+        payload,
+        idempotency_key=f"e2e-constraints-env-{suffix}",
+        workspace=workspace,
+    )
+    run_test = RunTest.objects.create(
+        name=f"e2e-constraints-rt-{suffix}",
+        agent_definition=agent,
+        organization=organization,
+        workspace=workspace,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        name=env_name,
+        run_test=run_test,
+        agent_version=version,
+    )
+    environment.refresh_from_db()
+
+    attempt = register_attempt(environment.id, endpoint_base_url="https://e2e-seed.invalid").attempt
+    provision_scenarios(
+        attempt,
+        {
+            "operation": "provision",
+            "name": "Suite",
+            "modality": "chat",
+            "personas": [
+                {
+                    "scenario_key": key_of(n),
+                    "name": n,
+                    "role": "customer",
+                    "situation": f"Ask about {n}",
+                    "outcome": "Resolve accurately",
+                    "persona": {"name": n},
+                }
+                for n in all_names
+            ],
+        },
+    )
+    environment.refresh_from_db()
+    data = dict(environment.payload)
+    data["metadata"] = {
+        **(data.get("metadata") or {}),
+        "authoring_object_key": (
+            f"harness-authoring/{organization.id}/{environment.id}/e2e-constraints-{suffix}.tar.gz"
+        ),
+    }
+    environment.payload = data
+    environment.state = HostedHarnessJob.State.COMPLETED
+    environment.current_stage = "completed"
+    environment.save(update_fields=["payload", "state", "current_stage", "updated_at"])
+
+    documents = [
+        {"name": n, "scenario_key": key_of(n), "instruction": f"Ask about {n}", "tests": "t"}
+        for n in all_names
+    ]
+    authoring_files = {
+        "contract.json": json.dumps({"agent": "support", "tools": []}),
+        "sub_goals.json": json.dumps(
+            {"sub_goals": [{"name": "refund_policy", "what": "checks policy before refunding"}]}
+        ),
+        "schema.sql": "create table orders(id int);",
+        "handlers/lookup.py": "def handle(db):\\n    return {}\\n",
+        "scenarios.json": json.dumps(documents),
+        "environment-bundle/manifest.json": json.dumps({"files": []}),
+        "runtime-validation.json": json.dumps({"status": "passed"}),
+    }
+    for doc in documents:
+        folder = f"scenarios/{doc['name']}"
+        authoring_files[f"{folder}/scenario.json"] = json.dumps(doc)
+        authoring_files[f"{folder}/ready.py"] = "def ready(world):\\n    return True\\n"
+    bundle = archives.pack_archive({p: t.encode() for p, t in authoring_files.items()})
+    record_authoring(environment, bundle, origin="authoring")
+    environment.refresh_from_db()
+
+    # Mark the 2 passing scenarios as must-pass so Constraints tab shows real must-pass summary.
+    HarnessSuiteMember.no_workspace_objects.filter(
+        suite_version=environment.suite_version,
+        scenario_key__in=passing_keys,
+    ).update(must_pass=True)
+
+    pinned = pinned_stage_outputs(environment.environment_version, environment.suite_version)
+    for output in [*pinned.values(), {"kind": "environment", "title": "Execution environment", "data": {"a": 1}}]:
+        HostedHarnessStageOutput.no_workspace_objects.create(
+            job=environment,
+            kind=output["kind"],
+            title=output["title"],
+            summary=output.get("summary") or "",
+            data=output["data"],
+        )
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        stage_outputs=list(pinned.values()),
+        agent_version=version,
+    )
+    environment.refresh_from_db()
+
+    # Seed a finished source run with 12 failing + 2 passing receipts so Run Epoch opens live.
+    source_run, _ = create_selected_harness_run(
+        environment,
+        scenario_keys=failing_keys + passing_keys,
+        trials=1,
+        idempotency_key=f"e2e-constraints-run-{suffix}",
+    )
+    now = timezone.now()
+    HostedHarnessJob.no_workspace_objects.filter(id=source_run.id).update(
+        state=HostedHarnessJob.State.COMPLETED,
+        current_stage="completed",
+        completed_at=now,
+        agent_version=version,
+    )
+    TestExecution.objects.filter(id=source_run.test_execution_id).update(
+        status=TestExecution.ExecutionStatus.COMPLETED,
+        completed_at=now,
+    )
+    for execution in HostedHarnessExecution.no_workspace_objects.filter(job=source_run).select_related(
+        "source_scenario", "call_execution"
+    ):
+        key = execution.source_scenario.scenario_key
+        passed = key in passing_keys
+        call = execution.call_execution
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.completed_at = now
+        call.call_metadata = {
+            **(call.call_metadata or {}),
+            "hosted_harness_receipt": {
+                "scenario_key": key,
+                "status": "passed" if passed else "failed",
+                "sub_goals": [
+                    {
+                        "name": "refund_policy",
+                        "held": passed,
+                        "reason": "followed policy" if passed else "skipped policy check",
+                    }
+                ],
+            },
+        }
+        call.save(update_fields=["status", "completed_at", "call_metadata"])
+
+    print(
+        json.dumps(
+            {
+                "agentId": str(agent.id),
+                "agentName": agent.agent_name,
+                "agentVersionId": str(version.id),
+                "environmentId": str(environment.id),
+                "environmentName": env_name,
+                "runTestId": str(source_run.run_test_id),
+                "testExecutionId": str(source_run.test_execution_id),
+                "failingKeys": failing_keys,
+                "passingKeys": passing_keys,
+                "protectedFile": "src/billing.py",
+            }
+        )
+    )
+
+
+main()
+`;
+
+export function seedAgentConstraintsJourney(opts: {
+  organizationId: string;
+  workspaceId: string;
+}): AgentConstraintsJourneySeed {
+  return runInlineSeed<AgentConstraintsJourneySeed>(
+    'e2e-agent-constraints-',
+    AGENT_CONSTRAINTS_JOURNEY_SEED_SCRIPT,
+    opts,
+  );
+}

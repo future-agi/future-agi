@@ -4,6 +4,11 @@ from rest_framework import serializers
 
 from agentcc.services.credential_manager import mask_key
 from simulate.models import AgentDefinition, AgentVersion
+from simulate.pydantic_schemas.agent_fix import read_epoch_constraints
+from simulate.serializers.agent_epoch_constraints import (
+    AgentEpochConstraintsSerializer,
+    AgentMustPassSummarySerializer,
+)
 from simulate.serializers.harness_environment import (
     HarnessRunSummarySerializer,
     RunEnvironmentRefSerializer,
@@ -41,6 +46,7 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
         allow_null=True,
         help_text="Headers to be sent to the websocket server",
     )
+    epoch_constraints = serializers.SerializerMethodField()
 
     class Meta:
         model = AgentDefinition
@@ -73,6 +79,7 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
             "livekit_agent_name",
             "livekit_config_json",
             "livekit_max_concurrency",
+            "epoch_constraints",
         ]
         read_only_fields = fields
 
@@ -159,6 +166,10 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
             return creds.get_masked_api_key()
         except ValueError:
             return MASKED_CREDENTIAL_VALUE
+
+    @swagger_serializer_method(serializer_or_field=AgentEpochConstraintsSerializer)
+    def get_epoch_constraints(self, obj):
+        return read_epoch_constraints(obj).model_dump(mode="json")
 
 
 class AgentDefinitionCreateResponseSerializer(serializers.Serializer):
@@ -350,6 +361,7 @@ class AgentDefinitionDetailResponseSerializer(AgentDefinitionResponseSerializer)
     source_check_interval_seconds = serializers.IntegerField(
         read_only=True, allow_null=True
     )
+    must_pass_summary = AgentMustPassSummarySerializer(read_only=True, allow_null=True)
 
     class Meta(AgentDefinitionResponseSerializer.Meta):
         fields = [
@@ -369,6 +381,7 @@ class AgentDefinitionDetailResponseSerializer(AgentDefinitionResponseSerializer)
             "found_check",
             "source_checked_at",
             "source_check_interval_seconds",
+            "must_pass_summary",
         ]
         read_only_fields = fields
 

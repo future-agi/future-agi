@@ -133,6 +133,38 @@ export const seenModelsOf = (options) =>
   options?.defaults?.allowed_models ?? [];
 export const seesModels = (options) => seenModelsOf(options).length > 0;
 
+const modelKeyOf = (name) =>
+  String(name || "")
+    .toLowerCase()
+    .split("/")
+    .pop();
+
+// The approved models from the agent's Constraints when model mode is "approved",
+// or null when the agent locks the model or no Constraints were served.
+export const approvedModelsOf = (options) =>
+  options?.agent_constraints?.model?.mode === "approved"
+    ? options.agent_constraints.model.approved ?? []
+    : null;
+
+// Initial allowed_models in the launch form: baseline seen models plus any
+// agent-approved alternatives when the agent's Constraints allow switching.
+export function initialAllowedModels(options) {
+  const seen = seenModelsOf(options);
+  if (!seen.length) return [];
+  const approved = approvedModelsOf(options);
+  if (!approved?.length) return seen;
+  const keys = new Set(seen.map(modelKeyOf));
+  const merged = [...seen];
+  for (const name of approved) {
+    const key = modelKeyOf(name);
+    if (key && !keys.has(key)) {
+      keys.add(key);
+      merged.push(name);
+    }
+  }
+  return merged;
+}
+
 // Whether the run exported the agent's model calls at all, named or not.
 export const isTraced = (options) =>
   seesModels(options) || options.defaults.agent_cost_metered;
@@ -172,6 +204,7 @@ export function launchError({
   limits,
   models = [],
   seenModels = [],
+  approvedModels = null,
   costLimit = "",
   testKeys = [],
 }) {
@@ -199,19 +232,35 @@ export function launchError({
     return "A case can't be both a target and must-pass.";
   }
   if (!surfaces.length) return "Pick at least one part it may change.";
-  return guardsError({ models, seenModels, costLimit });
+  return guardsError({ models, seenModels, approvedModels, costLimit });
 }
 
 // What's wrong with the model lock or the cost limit: the rows under More
 // settings, which open while one is wrong.
-export function guardsError({ models = [], seenModels = [], costLimit = "" }) {
+export function guardsError({
+  models = [],
+  seenModels = [],
+  approvedModels = null,
+  costLimit = "",
+}) {
   if (seenModels.length && !models.length) return "Allow at least one model.";
   // The platform compares models without their provider, as the engine's lock does.
-  const keyOf = (name) => name.toLowerCase().split("/").pop();
-  const kept = new Set(models.map(keyOf));
-  const leftOut = seenModels.filter((name) => !kept.has(keyOf(name)));
+  const kept = new Set(models.map(modelKeyOf));
+  const leftOut = seenModels.filter((name) => !kept.has(modelKeyOf(name)));
   if (leftOut.length) {
     return `Allow every model this run called: ${leftOut.join(", ")}.`;
+  }
+  if (seenModels.length && Array.isArray(approvedModels)) {
+    const allowedKeys = new Set([
+      ...seenModels.map(modelKeyOf),
+      ...approvedModels.map(modelKeyOf),
+    ]);
+    const unapproved = models.filter(
+      (name) => !allowedKeys.has(modelKeyOf(name)),
+    );
+    if (unapproved.length) {
+      return `Only models approved in this agent's Constraints are allowed: ${unapproved.join(", ")}.`;
+    }
   }
   if (Number.isNaN(costLimitOf(costLimit))) {
     return "The cost limit must be a number of dollars above 0.";

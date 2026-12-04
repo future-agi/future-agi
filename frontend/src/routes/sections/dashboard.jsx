@@ -594,6 +594,12 @@ const AgentEnvironmentsTab = lazyWithRetry(
       "src/sections/agent-playground/connected/detail/AgentEnvironmentsTab"
     ),
 );
+const AgentConstraintsTab = lazyWithRetry(
+  () =>
+    import(
+      "src/sections/agent-playground/connected/detail/AgentConstraintsTab"
+    ),
+);
 const AgentPlayground = lazyWithRetry(
   () => import("src/sections/agent-playground/AgentPlayground"),
 );
@@ -1464,6 +1470,14 @@ export const dashboardRoutes = (
             { path: "values", element: <AgentValuesTab /> },
             { path: "versions", element: <AgentVersionsTab /> },
             { path: "environments", element: <AgentEnvironmentsTab /> },
+            {
+              path: "constraints",
+              element: (
+                <CapabilityGate feature={CAPABILITY.FIX_MY_AGENT}>
+                  <AgentConstraintsTab />
+                </CapabilityGate>
+              ),
+            },
           ],
         },
         {
