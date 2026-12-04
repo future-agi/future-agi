@@ -297,13 +297,16 @@ const STORED_KEY_UNVERIFIED =
   "key, or add model IDs manually below, to save changes.";
 
 const REENTER_KEY_FOR_DESTINATION =
-  "Re-enter the API key to change the base URL or API format.";
+  "The provider address or API format changed, so the saved key is not " +
+  "reused. Re-enter the API key to save this change.";
 
 const REENTER_AWS_KEYS_FOR_DESTINATION =
-  "Re-enter the AWS keys to change the region or API format.";
+  "The provider address changed (new region or API format), so the saved " +
+  "keys are not reused. Re-enter the AWS keys to save this change.";
 
 const REENTER_VERTEX_KEY_FOR_DESTINATION =
-  "Paste the service-account JSON again to change the project or location.";
+  "The provider address changed (new project or location), so the saved " +
+  "key is not reused. Paste the service-account JSON again to save this change.";
 
 const KEYLESS_MOVE_DROPS_KEY =
   "A saved key is not kept for a new endpoint. Enter it again, or leave " +
