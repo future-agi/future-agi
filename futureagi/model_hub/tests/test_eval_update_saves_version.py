@@ -1,0 +1,1043 @@
+from unittest.mock import patch
+
+import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+
+from model_hub.models.choices import OwnerChoices
+from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
+from model_hub.services.eval_template_as_of import (
+    COMPOSITE,
+    SAVE_ADDED_MODEL_KEY,
+    counts_as_differing,
+    differing_graded_fields,
+)
+
+pytestmark = pytest.mark.django_db
+
+_CREATE_V2_URL = "/model-hub/eval-templates/create-v2/"
+
+
+def _update_url(template_id):
+    return f"/model-hub/eval-templates/{template_id}/update/"
+
+
+def _versions_create_url(template_id):
+    return f"/model-hub/eval-templates/{template_id}/versions/create/"
+
+
+def _live_versions(template_id):
+    return list(
+        EvalTemplateVersion.objects.filter(
+            eval_template_id=template_id, deleted=False
+        ).order_by("version_number")
+    )
+
+
+def _flagged_defaults(template_id):
+    return list(
+        EvalTemplateVersion.objects.filter(
+            eval_template_id=template_id, is_default=True, deleted=False
+        )
+    )
+
+
+def _published_payload(eval_type="llm", **overrides):
+    payload = {
+        "name": f"pub-{eval_type}-eval",
+        "eval_type": eval_type,
+        "model": "turing_large",
+        "output_type": "pass_fail",
+        "is_draft": False,
+    }
+    if eval_type == "code":
+        payload["instructions"] = ""
+        payload["code"] = "def evaluate(row):\n    return 1.0"
+        payload["code_language"] = "python"
+    elif eval_type == "agent":
+        payload["instructions"] = "Judge {{response}} for accuracy."
+        payload["mode"] = "auto"
+    else:
+        payload["instructions"] = "Evaluate {{response}} strictly."
+        payload["messages"] = [
+            {"role": "system", "content": "You are an evaluator."},
+            {"role": "user", "content": "{{response}}"},
+        ]
+    payload.update(overrides)
+    return payload
+
+
+def _draft_payload(eval_type="llm", **overrides):
+    payload = {
+        "name": f"draft-{eval_type}-eval",
+        "eval_type": eval_type,
+        "instructions": "Initial draft {{response}}",
+        "model": "turing_large",
+        "output_type": "pass_fail",
+        "is_draft": True,
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _create_template(auth_client, payload):
+    response = auth_client.post(_CREATE_V2_URL, payload, format="json")
+    assert response.status_code == 200, response.data
+    return response.data["result"]["id"]
+
+
+class TestUpdateSavesVersion:
+    """Failing-first tests for saving a version on non-draft graded updates."""
+
+    def test_non_draft_graded_update_saves_new_default_version_for_llm(
+        self, auth_client
+    ):
+        template_id = _create_template(auth_client, _published_payload("llm"))
+        initial_versions = _live_versions(template_id)
+        assert len(initial_versions) == 1
+        v1 = initial_versions[0]
+
+        response = auth_client.put(
+            _update_url(template_id),
+            {
+                "instructions": "Evaluate {{response}} for factual grounding.",
+                "model": "gpt-4o",
+                "output_type": "deterministic",
+                "choice_scores": {"Exact": 1.0, "Partial": 0.5, "Wrong": 0.0},
+                "multi_choice": True,
+                "pass_threshold": 0.75,
+                "error_localizer_enabled": True,
+                "template_format": "jinja",
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        versions = _live_versions(template_id)
+        assert len(versions) == 2
+        v1_after, v2 = versions
+        assert v1_after.id == v1.id
+        assert v1_after.is_default is False
+        assert v2.version_number == 2
+        assert v2.is_default is True
+
+        flagged = _flagged_defaults(template_id)
+        assert [v.id for v in flagged] == [v2.id]
+
+        fresh_row = EvalTemplate.objects.get(id=template_id)
+        assert EvalTemplateVersion.objects.get_default(fresh_row).id == v2.id
+        assert differing_graded_fields(fresh_row, v2) == []
+
+    @pytest.mark.parametrize(
+        "eval_type,update_payload",
+        [
+            (
+                "code",
+                {
+                    "code": "def evaluate(row):\n    return 0.0",
+                    "code_language": "python",
+                },
+            ),
+            (
+                "agent",
+                {
+                    "instructions": "Audit {{response}} step by step.",
+                    "mode": "quick",
+                },
+            ),
+        ],
+    )
+    def test_non_draft_graded_update_saves_new_default_version_for_code_and_agent(
+        self, auth_client, eval_type, update_payload
+    ):
+        template_id = _create_template(auth_client, _published_payload(eval_type))
+        v1 = _live_versions(template_id)[0]
+
+        response = auth_client.put(
+            _update_url(template_id),
+            update_payload,
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        versions = _live_versions(template_id)
+        assert len(versions) == 2
+        assert versions[0].id == v1.id
+        assert versions[0].is_default is False
+        v2 = versions[1]
+        assert v2.is_default is True
+        assert [v.id for v in _flagged_defaults(template_id)] == [v2.id]
+
+        fresh_row = EvalTemplate.objects.get(id=template_id)
+        assert differing_graded_fields(fresh_row, v2) == []
+
+    def test_non_draft_cross_type_eval_type_update_saves_new_default_version(
+        self, auth_client
+    ):
+        template_id = _create_template(auth_client, _published_payload("llm"))
+
+        response = auth_client.put(
+            _update_url(template_id),
+            {
+                "eval_type": "code",
+                "code": "def evaluate(row):\n    return True",
+                "code_language": "python",
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        versions = _live_versions(template_id)
+        assert len(versions) == 2
+        v2 = versions[1]
+        assert v2.is_default is True
+        assert [v.id for v in _flagged_defaults(template_id)] == [v2.id]
+
+        fresh_row = EvalTemplate.objects.get(id=template_id)
+        assert fresh_row.eval_type == "code"
+        assert differing_graded_fields(fresh_row, v2) == []
+
+    def test_non_draft_explicit_is_draft_false_saves_version(self, auth_client):
+        template_id = _create_template(auth_client, _published_payload("llm"))
+
+        response = auth_client.put(
+            _update_url(template_id),
+            {
+                "instructions": "Updated with explicit false {{response}}",
+                "is_draft": False,
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        versions = _live_versions(template_id)
+        assert len(versions) == 2
+        v2 = versions[1]
+        assert v2.is_default is True
+        fresh_row = EvalTemplate.objects.get(id=template_id)
+        assert differing_graded_fields(fresh_row, v2) == []
+
+    def test_draft_marked_update_writes_row_only_and_keeps_default_version(
+        self, auth_client
+    ):
+        template_id = _create_template(auth_client, _published_payload("llm"))
+        v1 = _live_versions(template_id)[0]
+
+        response = auth_client.put(
+            _update_url(template_id),
+            {
+                "instructions": "Working copy draft {{response}}",
+                "model": "gpt-4o",
+                "pass_threshold": 0.9,
+                "is_draft": True,
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        versions = _live_versions(template_id)
+        assert [v.id for v in versions] == [v1.id]
+        assert versions[0].is_default is True
+
+        fresh_row = EvalTemplate.objects.get(id=template_id)
+        assert fresh_row.criteria == "Working copy draft {{response}}"
+        assert fresh_row.model == "gpt-4o"
+        assert fresh_row.pass_threshold == 0.9
+        assert counts_as_differing(differing_graded_fields(fresh_row, versions[0]))
+
+    @pytest.mark.parametrize("start_as_draft", [True, False])
+    def test_draft_and_publish_together_rejected_without_mutation(
+        self, auth_client, start_as_draft
+    ):
+        payload = _draft_payload("llm") if start_as_draft else _published_payload("llm")
+        template_id = _create_template(auth_client, payload)
+        before_row = EvalTemplate.objects.get(id=template_id)
+        before_versions = [v.id for v in _live_versions(template_id)]
+
+        response = auth_client.put(
+            _update_url(template_id),
+            {
+                "instructions": "Should never persist {{response}}",
+                "is_draft": True,
+                "publish": True,
+            },
+            format="json",
+        )
+        assert response.status_code == 400
+        body_text = str(response.data).lower()
+        assert "is_draft" in body_text
+        assert "publish" in body_text
+
+        after_row = EvalTemplate.objects.get(id=template_id)
+        assert after_row.criteria == before_row.criteria
+        assert after_row.visible_ui == before_row.visible_ui
+        assert [v.id for v in _live_versions(template_id)] == before_versions
+
+    def test_non_draft_update_after_prior_draft_publishes_working_copy(
+        self, auth_client
+    ):
+        template_id = _create_template(auth_client, _published_payload("llm"))
+        draft_resp = auth_client.put(
+            _update_url(template_id),
+            {"instructions": "Drafted criteria {{response}}", "is_draft": True},
+            format="json",
+        )
+        assert draft_resp.status_code == 200, draft_resp.data
+        assert len(_live_versions(template_id)) == 1
+
+        # Re-sending the same graded value without is_draft aligns the default
+        # version with the working copy even though the row column itself is
+        # already equal to the incoming value.
+        publish_resp = auth_client.put(
+            _update_url(template_id),
+            {"instructions": "Drafted criteria {{response}}"},
+            format="json",
+        )
+        assert publish_resp.status_code == 200, publish_resp.data
+
+        versions = _live_versions(template_id)
+        assert len(versions) == 2
+        v2 = versions[1]
+        assert v2.is_default is True
+        assert v2.criteria == "Drafted criteria {{response}}"
+        fresh_row = EvalTemplate.objects.get(id=template_id)
+        assert differing_graded_fields(fresh_row, v2) == []
+
+    def test_non_draft_non_graded_update_does_not_publish_prior_draft_changes(
+        self, auth_client
+    ):
+        template_id = _create_template(auth_client, _published_payload("llm"))
+        v1 = _live_versions(template_id)[0]
+
+        draft_resp = auth_client.put(
+            _update_url(template_id),
+            {"instructions": "Unpublished draft {{response}}", "is_draft": True},
+            format="json",
+        )
+        assert draft_resp.status_code == 200, draft_resp.data
+
+        meta_resp = auth_client.put(
+            _update_url(template_id),
+            {"description": "Updated description only"},
+            format="json",
+        )
+        assert meta_resp.status_code == 200, meta_resp.data
+
+        versions = _live_versions(template_id)
+        assert [v.id for v in versions] == [v1.id]
+        assert versions[0].is_default is True
+
+        fresh_row = EvalTemplate.objects.get(id=template_id)
+        assert fresh_row.description == "Updated description only"
+        assert fresh_row.criteria == "Unpublished draft {{response}}"
+
+    def test_version_failure_rolls_back_row_update(self, auth_client):
+        template_id = _create_template(auth_client, _published_payload("llm"))
+        before_row = EvalTemplate.objects.get(id=template_id)
+        v1 = _live_versions(template_id)[0]
+
+        with patch.object(
+            EvalTemplateVersion.objects,
+            "create_version",
+            side_effect=RuntimeError("simulated version write failure"),
+        ):
+            response = auth_client.put(
+                _update_url(template_id),
+                {"instructions": "Must roll back {{response}}"},
+                format="json",
+            )
+
+        assert response.status_code == 400
+        after_row = EvalTemplate.objects.get(id=template_id)
+        assert after_row.criteria == before_row.criteria
+        assert after_row.config == before_row.config
+        versions = _live_versions(template_id)
+        assert [v.id for v in versions] == [v1.id]
+        assert versions[0].is_default is True
+
+    def test_first_publish_version_failure_rolls_back_visible_ui(self, auth_client):
+        template_id = _create_template(auth_client, _draft_payload("llm"))
+        before_row = EvalTemplate.objects.get(id=template_id)
+        assert before_row.visible_ui is False
+
+        with patch.object(
+            EvalTemplateVersion.objects,
+            "create_version",
+            side_effect=RuntimeError("simulated V1 write failure"),
+        ):
+            response = auth_client.put(
+                _update_url(template_id),
+                {
+                    "instructions": "Must roll back publish {{response}}",
+                    "publish": True,
+                },
+                format="json",
+            )
+
+        assert response.status_code == 400
+        after_row = EvalTemplate.objects.get(id=template_id)
+        assert after_row.visible_ui is False
+        assert after_row.criteria == before_row.criteria
+        assert _live_versions(template_id) == []
+
+    def test_clearing_choice_scores_on_deterministic_eval_saves_version(
+        self, auth_client
+    ):
+        template_id = _create_template(
+            auth_client,
+            _published_payload(
+                "llm",
+                output_type="deterministic",
+                choice_scores={"Good": 1.0, "Bad": 0.0},
+            ),
+        )
+        assert len(_live_versions(template_id)) == 1
+
+        response = auth_client.put(
+            _update_url(template_id),
+            {"output_type": "pass_fail", "choice_scores": None},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        versions = _live_versions(template_id)
+        assert len(versions) == 2
+        v2 = versions[1]
+        assert v2.is_default is True
+        fresh_row = EvalTemplate.objects.get(id=template_id)
+        assert fresh_row.choice_scores is None
+        assert differing_graded_fields(fresh_row, v2) == []
+
+    def test_non_draft_update_copies_row_without_adding_config_model_key(
+        self, auth_client, organization, workspace, user
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name="no-config-model-update-eval",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail", "template_format": "mustache"},
+            eval_tags=["llm"],
+            criteria="Check {{response}}",
+            model="turing_large",
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot={"output": "Pass/Fail", "template_format": "mustache"},
+            criteria="Check {{response}}",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        response = auth_client.put(
+            _update_url(template.id),
+            {"instructions": "Updated {{response}} without model"},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        versions = _live_versions(template.id)
+        assert len(versions) == 2
+        assert versions[0].id == v1.id
+        assert versions[0].is_default is False
+        v2 = versions[1]
+        assert v2.is_default is True
+
+        fresh_row = EvalTemplate.objects.get(id=template.id)
+        assert "model" not in (fresh_row.config or {})
+        assert "model" not in (v2.config_snapshot or {})
+        assert v2.model == "turing_large"
+        assert differing_graded_fields(fresh_row, v2) == []
+
+    def test_is_draft_null_rejected_by_field_validation(self, auth_client):
+        template_id = _create_template(auth_client, _published_payload("llm"))
+
+        response = auth_client.put(
+            _update_url(template_id),
+            {"instructions": "Null flag {{response}}", "is_draft": None},
+            format="json",
+        )
+        assert response.status_code == 400
+        assert "null" in str(response.data).lower()
+        assert len(_live_versions(template_id)) == 1
+
+
+class TestSaveAlignsRow:
+    """Failing-first tests for Save applying the new version onto the row."""
+
+    def test_save_empty_body_on_row_without_config_model_aligns_row(
+        self, auth_client, organization, workspace
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name="save-empty-body-eval",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail"},
+            eval_tags=["llm"],
+            criteria="Check {{response}}",
+            model="turing_large",
+            description="Keep description",
+            visible_ui=True,
+        )
+
+        response = auth_client.post(
+            _versions_create_url(template.id), {}, format="json"
+        )
+        assert response.status_code == 200, response.data
+
+        versions = _live_versions(template.id)
+        assert len(versions) == 1
+        v1 = versions[0]
+        assert v1.is_default is True
+        assert [v.id for v in _flagged_defaults(template.id)] == [v1.id]
+
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_row.config["model"] == "turing_large"
+        assert differing_graded_fields(fresh_row, v1) == []
+        assert fresh_row.name == "save-empty-body-eval"
+        assert fresh_row.description == "Keep description"
+        assert fresh_row.owner == OwnerChoices.USER.value
+        assert fresh_row.eval_tags == ["llm"]
+
+    def test_save_body_criteria_and_model_land_on_row(
+        self, auth_client, organization, workspace
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name="save-body-overrides-eval",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail"},
+            eval_tags=["llm", "keep-tag"],
+            criteria="Old instructions {{response}}",
+            model="turing_large",
+            description="Unchanged description",
+            visible_ui=True,
+        )
+
+        response = auth_client.post(
+            _versions_create_url(template.id),
+            {"criteria": "New instructions {{response}}", "model": "gpt-4o"},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        versions = _live_versions(template.id)
+        assert len(versions) == 1
+        v1 = versions[0]
+        assert v1.is_default is True
+        assert [v.id for v in _flagged_defaults(template.id)] == [v1.id]
+
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_row.criteria == "New instructions {{response}}"
+        assert fresh_row.model == "gpt-4o"
+        assert fresh_row.config["model"] == "gpt-4o"
+        assert differing_graded_fields(fresh_row, v1) == []
+        assert fresh_row.name == "save-body-overrides-eval"
+        assert fresh_row.description == "Unchanged description"
+        assert fresh_row.owner == OwnerChoices.USER.value
+        assert fresh_row.eval_tags == ["llm", "keep-tag"]
+
+    @pytest.mark.parametrize("with_existing_v1", [False, True])
+    def test_save_failed_align_via_apply_rolls_back_and_leaves_no_version(
+        self, auth_client, organization, workspace, user, with_existing_v1
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name=f"save-rollback-apply-{str(with_existing_v1).lower()}",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail"},
+            eval_tags=["llm"],
+            criteria="Original {{response}}",
+            model="turing_large",
+            visible_ui=True,
+        )
+        existing_ids = []
+        if with_existing_v1:
+            v1 = EvalTemplateVersion.objects.create_version(
+                eval_template=template,
+                config_snapshot={"output": "Pass/Fail", "model": "turing_large"},
+                criteria="Original {{response}}",
+                model="turing_large",
+                user=user,
+                organization=organization,
+                workspace=workspace,
+                make_default=True,
+            )
+            existing_ids = [v1.id]
+
+        with patch(
+            "model_hub.views.separate_evals._apply_version_snapshot_to_template",
+            side_effect=RuntimeError("simulated align failure"),
+        ):
+            response = auth_client.post(
+                _versions_create_url(template.id),
+                {"criteria": "Should roll back", "model": "gpt-4o"},
+                format="json",
+            )
+
+        assert response.status_code == 400
+        assert [v.id for v in _live_versions(template.id)] == existing_ids
+        if existing_ids:
+            assert [v.id for v in _flagged_defaults(template.id)] == existing_ids
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_row.criteria == "Original {{response}}"
+        assert fresh_row.model == "turing_large"
+        assert "model" not in (fresh_row.config or {})
+
+    def test_save_failed_align_via_template_save_rolls_back_and_leaves_no_version(
+        self, auth_client, organization, workspace
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name="save-rollback-row-save",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail"},
+            eval_tags=["llm"],
+            criteria="Original {{response}}",
+            model="turing_large",
+            visible_ui=True,
+        )
+
+        with patch.object(
+            EvalTemplate,
+            "save",
+            side_effect=RuntimeError("simulated template save failure"),
+        ):
+            response = auth_client.post(
+                _versions_create_url(template.id),
+                {"criteria": "Should roll back", "model": "gpt-4o"},
+                format="json",
+            )
+
+        assert response.status_code == 400
+        assert _live_versions(template.id) == []
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_row.criteria == "Original {{response}}"
+        assert fresh_row.model == "turing_large"
+
+    def test_save_locks_row_before_building_snapshot_and_jev_check(
+        self, auth_client, organization, workspace
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name="save-lock-order-eval",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail"},
+            eval_tags=["llm"],
+            criteria="Check {{response}}",
+            model="turing_large",
+            visible_ui=True,
+        )
+        saw_for_update_before_jev = []
+
+        with CaptureQueriesContext(connection) as ctx:
+            from model_hub.utils import jev_templates
+
+            real_validate = jev_templates.validate_jev_template_save
+
+            def _spy_validate(*args, **kwargs):
+                saw_for_update_before_jev.append(
+                    any(
+                        "model_hub_evaltemplate" in q["sql"].lower()
+                        and "for update" in q["sql"].lower()
+                        for q in ctx.captured_queries
+                    )
+                )
+                return real_validate(*args, **kwargs)
+
+            with patch(
+                "model_hub.utils.jev_templates.validate_jev_template_save",
+                side_effect=_spy_validate,
+            ):
+                response = auth_client.post(
+                    _versions_create_url(template.id), {}, format="json"
+                )
+
+        assert response.status_code == 200, response.data
+        assert saw_for_update_before_jev == [True]
+
+
+class TestUpdateSavesVersionPins:
+    """Pins verifying existing and invariant behavior that already holds."""
+
+    def test_pin_unversioned_template_non_publish_update_saves_no_version(
+        self, auth_client
+    ):
+        template_id = _create_template(auth_client, _draft_payload("llm"))
+        assert _live_versions(template_id) == []
+
+        response = auth_client.put(
+            _update_url(template_id),
+            {"instructions": "Edited unversioned draft {{response}}"},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        assert _live_versions(template_id) == []
+        fresh_row = EvalTemplate.objects.get(id=template_id)
+        assert fresh_row.criteria == "Edited unversioned draft {{response}}"
+        assert fresh_row.visible_ui is False
+
+    def test_pin_first_publish_creates_v1_and_republish_is_idempotent(
+        self, auth_client
+    ):
+        template_id = _create_template(auth_client, _draft_payload("llm"))
+
+        first = auth_client.put(
+            _update_url(template_id),
+            {"instructions": "Ready {{response}}", "publish": True},
+            format="json",
+        )
+        assert first.status_code == 200, first.data
+        versions = _live_versions(template_id)
+        assert len(versions) == 1
+        assert versions[0].version_number == 1
+        assert versions[0].is_default is True
+        fresh_row = EvalTemplate.objects.get(id=template_id)
+        assert fresh_row.visible_ui is True
+        assert differing_graded_fields(fresh_row, versions[0]) == []
+
+        second = auth_client.put(
+            _update_url(template_id),
+            {"publish": True},
+            format="json",
+        )
+        assert second.status_code == 200, second.data
+        assert [v.id for v in _live_versions(template_id)] == [versions[0].id]
+
+    def test_pin_non_graded_only_updates_create_no_version(self, auth_client):
+        template_id = _create_template(auth_client, _published_payload("llm"))
+        v1 = _live_versions(template_id)[0]
+
+        for payload in (
+            {"description": "Updated description"},
+            {"name": "renamed-pin-eval"},
+            {"tags": ["quality", "safety"]},
+            {
+                "description": "With null graded keys",
+                "instructions": None,
+                "model": None,
+            },
+        ):
+            response = auth_client.put(_update_url(template_id), payload, format="json")
+            assert response.status_code == 200, response.data
+
+        assert [v.id for v in _live_versions(template_id)] == [v1.id]
+        fresh_row = EvalTemplate.objects.get(id=template_id)
+        assert fresh_row.name == "renamed-pin-eval"
+        assert fresh_row.description == "With null graded keys"
+        assert fresh_row.eval_tags == ["quality", "safety"]
+
+    def test_pin_legacy_config_without_template_format_non_graded_update_creates_no_version(
+        self, auth_client, organization, workspace, user
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name="legacy-no-format-eval",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail"},
+            eval_tags=["llm"],
+            criteria="Check {{response}}",
+            model="turing_large",
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot={"output": "Pass/Fail"},
+            criteria="Check {{response}}",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        response = auth_client.put(
+            _update_url(template.id),
+            {"description": "Legacy description edit"},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        assert [v.id for v in _live_versions(template.id)] == [v1.id]
+
+    def test_pin_noop_graded_update_creates_no_version(self, auth_client):
+        created_payload = _published_payload("llm")
+        template_id = _create_template(auth_client, created_payload)
+        v1 = _live_versions(template_id)[0]
+
+        response = auth_client.put(
+            _update_url(template_id),
+            {
+                "instructions": created_payload["instructions"],
+                "model": created_payload["model"],
+                "output_type": created_payload["output_type"],
+                "messages": created_payload["messages"],
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        assert [v.id for v in _live_versions(template_id)] == [v1.id]
+
+    def test_pin_save_added_model_key_only_difference_noop_creates_no_version(
+        self, auth_client, organization, workspace, user
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name="save-model-key-eval",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={
+                "output": "Pass/Fail",
+                "template_format": "mustache",
+                "pass_threshold": 0.5,
+            },
+            eval_tags=["llm"],
+            criteria="Check {{response}}",
+            model="turing_large",
+            pass_threshold=0.5,
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot={
+                "output": "Pass/Fail",
+                "template_format": "mustache",
+                "pass_threshold": 0.5,
+                "model": "turing_large",
+            },
+            criteria="Check {{response}}",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+        assert differing_graded_fields(template, v1) == [SAVE_ADDED_MODEL_KEY]
+
+        response = auth_client.put(
+            _update_url(template.id),
+            {"pass_threshold": 0.5},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        assert [v.id for v in _live_versions(template.id)] == [v1.id]
+
+    def test_pin_composite_template_update_creates_no_version(
+        self, auth_client, organization, workspace, user
+    ):
+        composite = EvalTemplate.no_workspace_objects.create(
+            name="composite-pin-eval",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            template_type=COMPOSITE,
+            config={"output": "Pass/Fail", "template_format": "mustache"},
+            criteria="",
+            model="",
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=composite,
+            config_snapshot={"children": []},
+            criteria="",
+            model="",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        response = auth_client.put(
+            _update_url(composite.id),
+            {"instructions": "Composite row text {{response}}"},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        assert [v.id for v in _live_versions(composite.id)] == [v1.id]
+
+    def test_pin_invalid_and_refused_updates_create_no_version(
+        self, auth_client, organization, workspace
+    ):
+        template_id = _create_template(auth_client, _published_payload("llm"))
+        v1 = _live_versions(template_id)[0]
+
+        bad_threshold = auth_client.put(
+            _update_url(template_id),
+            {"pass_threshold": 2.5},
+            format="json",
+        )
+        assert bad_threshold.status_code == 400
+
+        unknown_field = auth_client.put(
+            _update_url(template_id),
+            {"not_a_real_field": True},
+            format="json",
+        )
+        assert unknown_field.status_code == 400
+        assert [v.id for v in _live_versions(template_id)] == [v1.id]
+
+        system_template = EvalTemplate.no_workspace_objects.create(
+            name="system-readonly-eval",
+            organization=None,
+            workspace=None,
+            owner=OwnerChoices.SYSTEM.value,
+            config={"output": "Pass/Fail"},
+            criteria="System rule",
+            model="turing_large",
+            visible_ui=True,
+        )
+        system_resp = auth_client.put(
+            _update_url(system_template.id),
+            {"instructions": "Cannot edit"},
+            format="json",
+        )
+        assert system_resp.status_code == 404
+        assert _live_versions(system_template.id) == []
+
+    def test_pin_save_composite_row_is_unchanged(
+        self, auth_client, organization, workspace
+    ):
+        composite = EvalTemplate.no_workspace_objects.create(
+            name="save-composite-pin-eval",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            template_type=COMPOSITE,
+            config={"output": "Pass/Fail"},
+            eval_tags=["composite"],
+            criteria="Composite criteria",
+            model="turing_large",
+            description="Composite description",
+            visible_ui=True,
+        )
+
+        response = auth_client.post(
+            _versions_create_url(composite.id),
+            {"criteria": "Should not touch composite row", "model": "gpt-4o"},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        fresh_row = EvalTemplate.all_objects.get(id=composite.id)
+        assert fresh_row.config == {"output": "Pass/Fail"}
+        assert "model" not in fresh_row.config
+        assert fresh_row.criteria == "Composite criteria"
+        assert fresh_row.model == "turing_large"
+        assert fresh_row.description == "Composite description"
+        assert len(_live_versions(composite.id)) == 1
+
+    def test_pin_save_replaces_default_leaving_single_flagged_version(
+        self, auth_client, organization, workspace, user
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name="save-single-default-pin",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail", "model": "turing_large"},
+            eval_tags=["llm"],
+            criteria="V1 {{response}}",
+            model="turing_large",
+            description="Keep desc",
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot={"output": "Pass/Fail", "model": "turing_large"},
+            criteria="V1 {{response}}",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        response = auth_client.post(
+            _versions_create_url(template.id), {}, format="json"
+        )
+        assert response.status_code == 200, response.data
+
+        versions = _live_versions(template.id)
+        assert len(versions) == 2
+        assert versions[0].id == v1.id
+        assert versions[0].is_default is False
+        assert versions[1].is_default is True
+        assert [v.id for v in _flagged_defaults(template.id)] == [versions[1].id]
+
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_row.name == "save-single-default-pin"
+        assert fresh_row.description == "Keep desc"
+        assert fresh_row.owner == OwnerChoices.USER.value
+        assert fresh_row.eval_tags == ["llm"]
+
+    def test_pin_save_jev_check_rejects_before_writing_version_or_row(
+        self, auth_client, organization, workspace
+    ):
+        from rest_framework.response import Response
+
+        template = EvalTemplate.no_workspace_objects.create(
+            name="save-jev-reject-pin",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail"},
+            eval_tags=["llm"],
+            criteria="Original {{response}}",
+            model="turing_large",
+            visible_ui=True,
+        )
+
+        with patch(
+            "model_hub.utils.jev_templates.validate_jev_template_save",
+            return_value=Response({"message": "Invalid Jev mapping"}, status=400),
+        ):
+            response = auth_client.post(
+                _versions_create_url(template.id),
+                {"criteria": "Rejected {{response}}", "model": "gpt-4o"},
+                format="json",
+            )
+
+        assert response.status_code == 400
+        assert _live_versions(template.id) == []
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_row.criteria == "Original {{response}}"
+        assert fresh_row.model == "turing_large"
+        assert "model" not in (fresh_row.config or {})
+
+    def test_pin_save_added_model_key_remains_in_differing_graded_fields(
+        self, organization, workspace, user
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name="pre-existing-save-model-key-pin",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail"},
+            eval_tags=["llm"],
+            criteria="Check {{response}}",
+            model="turing_large",
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot={"output": "Pass/Fail", "model": "turing_large"},
+            criteria="Check {{response}}",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        diffs = differing_graded_fields(template, v1)
+        assert diffs == [SAVE_ADDED_MODEL_KEY]
+        assert counts_as_differing(diffs) is False

@@ -24816,6 +24816,8 @@ export const modelHubEvalTemplatesUpdateUpdateBodyNameMax = 255;
 export const modelHubEvalTemplatesUpdateUpdateBodyPassThresholdMin = 0;
 export const modelHubEvalTemplatesUpdateUpdateBodyPassThresholdMax = 1;
 
+export const modelHubEvalTemplatesUpdateUpdateBodyIsDraftDefault = false;
+
 export const ModelHubEvalTemplatesUpdateUpdateBody = zod.object({
   jev_mapping: zod.object({}).passthrough().optional(),
   input_data_types: zod.object({}).passthrough().optional(),
@@ -24851,6 +24853,9 @@ export const ModelHubEvalTemplatesUpdateUpdateBody = zod.object({
   summary: zod.object({}).passthrough().optional(),
   error_localizer_enabled: zod.boolean().optional(),
   publish: zod.boolean().optional(),
+  is_draft: zod
+    .boolean()
+    .default(modelHubEvalTemplatesUpdateUpdateBodyIsDraftDefault),
   template_format: zod.enum(["mustache", "jinja"]).optional(),
 });
 

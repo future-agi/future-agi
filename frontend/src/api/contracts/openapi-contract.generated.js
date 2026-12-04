@@ -80588,6 +80588,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           "x-nullable": true,
         },
+        is_draft: {
+          title: "Is draft",
+          type: "boolean",
+          default: false,
+        },
         template_format: {
           title: "Template format",
           type: "string",

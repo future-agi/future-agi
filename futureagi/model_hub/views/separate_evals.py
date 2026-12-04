@@ -138,6 +138,11 @@ from model_hub.services.eval_log_source_navigation import (
     resolve_eval_log_source_navigation,
 )
 from model_hub.services.eval_template_as_of import (
+    COMPOSITE,
+    counts_as_differing,
+    differing_graded_fields,
+)
+from model_hub.services.eval_template_as_of import (
     apply_version_to_template as _apply_version_snapshot_to_template,
 )
 from model_hub.utils.api_log_config import parse_api_log_config
@@ -3418,6 +3423,12 @@ class EvalTemplateDetailView(APIView):
             return self._gm.bad_request("Evaluation template could not be loaded")
 
 
+_NON_GRADED_UPDATE_KEYS = frozenset(
+    {"name", "description", "tags", "publish", "is_draft"}
+)
+_NULLABLE_GRADED_UPDATE_KEYS = frozenset({"choice_scores", "jev_mapping"})
+
+
 class EvalTemplateUpdateView(APIView):
     """
     PUT /model-hub/eval-templates/<id>/update/
@@ -3452,6 +3463,11 @@ class EvalTemplateUpdateView(APIView):
                 from tfc.utils.errors import format_request_error
 
                 return self._gm.bad_request(format_request_error(e))
+
+            if req.is_draft and req.publish:
+                return self._gm.bad_request(
+                    "Cannot set both is_draft and publish on the same update."
+                )
 
             organization = (
                 getattr(request, "organization", None) or request.user.organization
@@ -3572,7 +3588,9 @@ class EvalTemplateUpdateView(APIView):
                     di.pop("variablesOnly", None)
                     template.config["data_injection"] = di
 
-            if req.model is not None:
+            if req.model is not None and (
+                req.model != template.model or "model" in (template.config or {})
+            ):
                 template.model = req.model
                 if template.config is None:
                     template.config = {}
@@ -3754,28 +3772,57 @@ class EvalTemplateUpdateView(APIView):
             if req.publish:
                 template.visible_ui = True
 
+            request_touches_graded_input = any(
+                key not in _NON_GRADED_UPDATE_KEYS
+                and (value is not None or key in _NULLABLE_GRADED_UPDATE_KEYS)
+                for key, value in request.validated_data.items()
+            )
+            needs_version_check = (
+                not req.is_draft
+                and template.template_type != COMPOSITE
+                and (bool(req.publish) or request_touches_graded_input)
+            )
+
             # Write only dirty columns; default save() rewrites the whole row.
             _dirty_fields = [
                 name
                 for name, orig in _original_field_values.items()
                 if getattr(template, name) != orig
             ]
-            if _dirty_fields:
-                # auto_now=True on updated_at only fires if it's in update_fields.
-                if "updated_at" not in _dirty_fields:
-                    _dirty_fields.append("updated_at")
-                template.save(update_fields=_dirty_fields)
+            if _dirty_fields and "updated_at" not in _dirty_fields:
+                _dirty_fields.append("updated_at")
 
-            # Lazy V1 on first publish (idempotent).
-            if req.publish:
-                from model_hub.models.evals_metric import EvalTemplateVersion
+            with transaction.atomic():
+                if needs_version_check:
+                    locked = (
+                        EvalTemplate.no_workspace_objects.select_for_update()
+                        .filter(pk=template.pk)
+                        .first()
+                    )
+                    if locked is None:
+                        return self._gm.not_found(
+                            "Eval template not found or cannot be edited (system templates are read-only)."
+                        )
 
-                already_has_version = EvalTemplateVersion.objects.filter(
-                    eval_template=template
-                ).exists()
-                if not already_has_version:
-                    try:
-                        cfg = template.config or {}
+                if _dirty_fields:
+                    template.save(update_fields=_dirty_fields)
+
+                if needs_version_check:
+                    from model_hub.models.evals_metric import EvalTemplateVersion
+
+                    default_version = EvalTemplateVersion.objects.get_default(template)
+                    if default_version is None:
+                        should_create_version = bool(req.publish)
+                    else:
+                        should_create_version = (
+                            request_touches_graded_input
+                            and counts_as_differing(
+                                differing_graded_fields(template, default_version)
+                            )
+                        )
+
+                    if should_create_version:
+                        cfg = copy.deepcopy(template.config or {})
                         EvalTemplateVersion.objects.create_version(
                             eval_template=template,
                             prompt_messages=cfg.get("messages") or [],
@@ -3787,8 +3834,6 @@ class EvalTemplateUpdateView(APIView):
                             workspace=getattr(template, "workspace", None),
                             make_default=True,
                         )
-                    except Exception as ver_err:
-                        logger.warning(f"Failed to create V1 on publish: {ver_err}")
 
             response = EvalUpdateResponse(
                 id=str(template.id),
@@ -3936,58 +3981,81 @@ class EvalTemplateVersionCreateView(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
 
-            try:
-                template = EvalTemplate.objects.get(
+            from model_hub.utils.jev_templates import validate_jev_template_save
+
+            with transaction.atomic():
+                # Verify workspace-scoped visibility before locking through
+                # no_workspace_objects (Postgres rejects SELECT FOR UPDATE on
+                # the nullable side of BaseModelManager's workspace LEFT JOIN).
+                if not EvalTemplate.objects.filter(
                     id=template_id,
                     organization=organization,
                     owner=OwnerChoices.USER.value,
                     deleted=False,
+                ).exists():
+                    return self._gm.not_found(
+                        "Eval template not found or not editable."
+                    )
+
+                try:
+                    template = (
+                        EvalTemplate.no_workspace_objects.select_for_update().get(
+                            id=template_id,
+                            organization=organization,
+                            owner=OwnerChoices.USER.value,
+                            deleted=False,
+                        )
+                    )
+                except EvalTemplate.DoesNotExist:
+                    return self._gm.not_found(
+                        "Eval template not found or not editable."
+                    )
+
+                # Use live template.config; FE-supplied snapshot is incomplete.
+                effective_config = copy.deepcopy(template.config or {})
+                supplied_snapshot = req.config_snapshot or {}
+                mapping_provided = (
+                    "jev_mapping" in request.validated_data
+                    or "jev_mapping" in supplied_snapshot
                 )
-            except EvalTemplate.DoesNotExist:
-                return self._gm.not_found("Eval template not found or not editable.")
-
-            # Use live template.config; FE-supplied snapshot is incomplete.
-            from model_hub.utils.jev_templates import validate_jev_template_save
-
-            effective_config = copy.deepcopy(template.config or {})
-            supplied_snapshot = req.config_snapshot or {}
-            mapping_provided = (
-                "jev_mapping" in request.validated_data
-                or "jev_mapping" in supplied_snapshot
-            )
-            if mapping_provided:
-                effective_config["jev_mapping"] = (
-                    req.jev_mapping
-                    if "jev_mapping" in request.validated_data
-                    else supplied_snapshot["jev_mapping"]
+                if mapping_provided:
+                    effective_config["jev_mapping"] = (
+                        req.jev_mapping
+                        if "jev_mapping" in request.validated_data
+                        else supplied_snapshot["jev_mapping"]
+                    )
+                effective_model = (
+                    req.model or template.model or effective_config.get("model") or ""
                 )
-            effective_model = (
-                req.model or template.model or effective_config.get("model") or ""
-            )
-            effective_config["model"] = effective_model
-            jev_error = validate_jev_template_save(
-                effective_config,
-                model=effective_model,
-                previous_model=template.model,
-                mapping_provided=mapping_provided,
-                choice_scores=template.choice_scores,
-                multi_choice=template.multi_choice,
-            )
-            if jev_error is not None:
-                return jev_error
-            version = EvalTemplateVersion.objects.create_version(
-                eval_template=template,
-                prompt_messages=effective_config.get("messages") or [],
-                config_snapshot=effective_config,
-                criteria=req.criteria or template.criteria or "",
-                model=req.model or template.model or "",
-                user=request.user,
-                organization=organization,
-                workspace=getattr(template, "workspace", None),
-                make_default=True,
-            )
+                effective_config["model"] = effective_model
+                jev_error = validate_jev_template_save(
+                    effective_config,
+                    model=effective_model,
+                    previous_model=template.model,
+                    mapping_provided=mapping_provided,
+                    choice_scores=template.choice_scores,
+                    multi_choice=template.multi_choice,
+                )
+                if jev_error is not None:
+                    return jev_error
 
-            # Save always makes the new version the template's default (make_default=True above).
+                version = EvalTemplateVersion.objects.create_version(
+                    eval_template=template,
+                    prompt_messages=effective_config.get("messages") or [],
+                    config_snapshot=effective_config,
+                    criteria=req.criteria or template.criteria or "",
+                    model=req.model or template.model or "",
+                    user=request.user,
+                    organization=organization,
+                    workspace=getattr(template, "workspace", None),
+                    make_default=True,
+                )
+
+                if template.template_type != COMPOSITE:
+                    update_fields = _apply_version_snapshot_to_template(
+                        template, version
+                    )
+                    template.save(update_fields=update_fields)
 
             response = CreateVersionResponse(
                 id=str(version.id),
