@@ -258,10 +258,16 @@ def test_summary_refresh_queues_one_job_and_shows_it_running(
     )
 
     assert response.status_code == status.HTTP_200_OK
-    summary_queued.assert_called_once_with(args=(str(finished_run.id),))
     summary_ran.assert_not_called()
     finished_run.refresh_from_db()
     assert finished_run.eval_explanation_summary_status == Summary.RUNNING
+    # The job is handed the press's stamp, the one it claims by.
+    summary_queued.assert_called_once_with(
+        args=(
+            str(finished_run.id),
+            finished_run.eval_explanation_summary_last_updated.isoformat(),
+        )
+    )
 
 
 @pytest.mark.django_db
@@ -696,9 +702,19 @@ def test_optimiser_job_that_outwaits_a_summary_job_analyses_without_one(
 
 
 def _summarised(run, side_effect=None):
+    """Run the summary job for the run's press: the one that stands, or, when
+    none does and no current summary is stored, a new one stamped as the
+    Refresh view stamps it."""
     from simulate.tasks.eval_summary_tasks import run_eval_summary_task
 
     made = {"eval-1": [{"kind": "failure", "theme": "made by the job"}]}
+    run.refresh_from_db()
+    asked = run.eval_explanation_summary_last_updated
+    stands = run.eval_explanation_summary_status == Summary.RUNNING and asked
+    if not stands and run.eval_explanation_summary_status != Summary.COMPLETED:
+        asked = timezone.now()
+        _summary(run, Summary.RUNNING, asked, summary=run.eval_explanation_summary)
+    asked = asked or timezone.now()
 
     def _clusters(*args, **kwargs):
         if side_effect:
@@ -715,7 +731,7 @@ def _summarised(run, side_effect=None):
             "simulate.tasks.eval_summary_tasks.run_eval_summary_task.apply_async"
         ) as queued,
     ):
-        run_eval_summary_task(str(run.id))
+        run_eval_summary_task(str(run.id), asked.isoformat())
     queued.assert_not_called()
     run.refresh_from_db()
     return made
@@ -1131,7 +1147,8 @@ def test_a_summary_job_whose_first_read_fails_does_not_raise(finished_run):
 
     from simulate.tasks.eval_summary_tasks import run_eval_summary_task
 
-    _summary(finished_run, Summary.RUNNING, timezone.now())
+    asked = timezone.now()
+    _summary(finished_run, Summary.RUNNING, asked)
     with (
         patch("tfc.temporal.drop_in.decorator.close_old_connections"),
         patch(
@@ -1139,7 +1156,7 @@ def test_a_summary_job_whose_first_read_fails_does_not_raise(finished_run):
             side_effect=OperationalError("connection dropped"),
         ),
     ):
-        run_eval_summary_task(str(finished_run.id))
+        run_eval_summary_task(str(finished_run.id), asked.isoformat())
 
     finished_run.refresh_from_db()
     assert finished_run.eval_explanation_summary_status == Summary.FAILED
@@ -1188,22 +1205,34 @@ def test_the_optimiser_limit_covers_a_summary_made_inside_it():
     assert SUMMARY_JOB_GIVE_UP >= _OPTIMISER_RUN_GIVE_UP
 
 
-def test_neither_job_can_start_once_it_would_be_read_as_lost():
-    """A job waits in the queue at most so long that it starts, and ends, before
-    the give-up that reads it as lost. A job that would start later never
-    starts, so a second press after the give-up pays for the only job."""
-    import simulate.tasks.agent_optimiser_tasks  # noqa: F401 - registers it
-    import simulate.tasks.eval_summary_tasks  # noqa: F401 - registers it
+def test_neither_job_can_end_after_it_would_be_read_as_lost():
+    """A job starts no later than its latest start, so even running its full
+    time limit it ends before the give-up that reads it as lost: a second
+    press after the give-up pays for the only job. The queue lets go of a job
+    before its latest start, so one is not stranded waiting to be refused."""
+    from importlib import import_module
+
     from tfc.temporal.drop_in.decorator import get_activity_by_name
 
-    for name, give_up in (
-        ("run_eval_summary_task", SUMMARY_JOB_GIVE_UP),
-        ("execute_optimiser_run", _OPTIMISER_RUN_GIVE_UP),
+    summary_tasks = import_module("simulate.tasks.eval_summary_tasks")
+    optimiser_tasks = import_module("simulate.tasks.agent_optimiser_tasks")
+    for name, latest_start, give_up in (
+        (
+            "run_eval_summary_task",
+            summary_tasks.SUMMARY_LATEST_START,
+            SUMMARY_JOB_GIVE_UP,
+        ),
+        (
+            "execute_optimiser_run",
+            optimiser_tasks.OPTIMISER_RUN_LATEST_START,
+            _OPTIMISER_RUN_GIVE_UP,
+        ),
     ):
         activity = get_activity_by_name(name)
+        assert latest_start + timedelta(seconds=activity["time_limit"]) <= give_up
         queue_wait = activity["schedule_to_start_timeout"]
         assert queue_wait, name
-        assert timedelta(seconds=queue_wait + activity["time_limit"]) < give_up, name
+        assert timedelta(seconds=queue_wait) <= latest_start, name
 
 
 # --- the grading digest ----------------------------------------------------------

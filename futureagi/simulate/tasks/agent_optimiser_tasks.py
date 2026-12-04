@@ -7,6 +7,7 @@ from simulate.models import AgentOptimiserRun, AgentPromptOptimiserRun, TestExec
 from simulate.models.test_execution import EvalExplanationSummaryStatus
 from simulate.services.scoring_status import summary_job_alive
 from simulate.utils.agent_optimiser import (
+    OPTIMISER_RUN_LATEST_START,
     OPTIMISER_RUN_QUEUE_WAIT_SECONDS,
     OPTIMISER_RUN_TIME_LIMIT_SECONDS,
     execute_simulation_analysis,
@@ -79,7 +80,7 @@ def _with_run_summary(run: AgentOptimiserRun) -> dict:
         run_id=str(run.id),
         test_execution_id=str(test_execution_id),
     )
-    run_eval_summary_task(str(test_execution_id))
+    run_eval_summary_task(str(test_execution_id), now.isoformat())
     made = (
         TestExecution.objects.filter(id=test_execution_id)
         .values_list("eval_explanation_summary", "eval_explanation_summary_status")
@@ -165,10 +166,34 @@ def execute_optimiser_run(run_id: str):
 
     run = AgentOptimiserRun.objects.get(id=run_id)
 
+    # The job starts only while its run is pending: a run whose hand-off was
+    # marked failed, or that a second delivery of this job already started,
+    # starts nothing. One that would start so late it could outlive the run's
+    # give-up marks it failed and starts nothing.
+    now = timezone.now()
+    pending = AgentOptimiserRun.objects.filter(
+        id=run.id, status=AgentOptimiserRun.OptimiserStatus.PENDING
+    )
+    if now > run.created_at + OPTIMISER_RUN_LATEST_START:
+        marked = pending.update(
+            status=AgentOptimiserRun.OptimiserStatus.FAILED, updated_at=now
+        )
+        logger.warning(
+            "optimiser_run_started_too_late",
+            run_id=str(run_id),
+            marked_failed=bool(marked),
+        )
+        return {"status": "skipped", "run_id": str(run_id), "reason": "too_late"}
+    if not pending.update(
+        status=AgentOptimiserRun.OptimiserStatus.RUNNING, updated_at=now
+    ):
+        logger.info("optimiser_run_not_pending", run_id=str(run_id))
+        return {"status": "skipped", "run_id": str(run_id), "reason": "not_pending"}
+    run.status = AgentOptimiserRun.OptimiserStatus.RUNNING
+
     try:
         logger.info(f"Executing optimiser run {run_id} for {run.agent_optimiser.name}")
 
-        run.mark_as_running()
         result = execute_simulation_analysis(_with_run_summary(run))
         run.mark_as_completed(result=result)
 

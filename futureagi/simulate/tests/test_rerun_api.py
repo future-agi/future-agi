@@ -14,6 +14,7 @@ import pytest
 from django.db import OperationalError
 from django.test import override_settings
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import status
 
 from accounts.models.workspace import Workspace
@@ -1763,7 +1764,11 @@ class TestTestExecutionRuntimeContracts:
         response = auth_client.post(url, {}, format="json")
 
         assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-        mock_apply_async.assert_called_once_with(args=(str(test_execution.id),))
+        mock_apply_async.assert_called_once()
+        # The run, and the press's stamp the job claims by.
+        handed_id, handed_stamp = mock_apply_async.call_args.kwargs["args"]
+        assert handed_id == str(test_execution.id)
+        assert parse_datetime(handed_stamp) is not None
         test_execution.refresh_from_db()
         assert (
             test_execution.eval_explanation_summary_status
@@ -3080,7 +3085,11 @@ class TestEvalExplanationSummaryRefreshView:
         response = auth_client.post(url, {}, format="json")
 
         assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-        mock_apply_async.assert_called_once_with(args=(str(test_execution.id),))
+        mock_apply_async.assert_called_once()
+        # The run, and the press's stamp the job claims by.
+        handed_id, handed_stamp = mock_apply_async.call_args.kwargs["args"]
+        assert handed_id == str(test_execution.id)
+        assert parse_datetime(handed_stamp) is not None
 
         test_execution.refresh_from_db()
         assert (

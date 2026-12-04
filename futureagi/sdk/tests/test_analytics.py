@@ -1829,8 +1829,14 @@ class TestAdditionalCoverage:
             )
 
         assert response.status_code == status.HTTP_200_OK
-        queued.assert_called_once_with(args=(str(test_execution.id),))
         test_execution.refresh_from_db()
+        # The job is handed the press's stamp, the one it claims by.
+        queued.assert_called_once_with(
+            args=(
+                str(test_execution.id),
+                test_execution.eval_explanation_summary_last_updated.isoformat(),
+            )
+        )
         assert test_execution.eval_explanation_summary_status == "running"
 
     def test_pagination_page_2_returns_different_data(

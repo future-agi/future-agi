@@ -616,6 +616,12 @@ OPTIMISER_RUN_QUEUE_WAIT_SECONDS = 1200
 _OPTIMISER_RUN_GIVE_UP = timedelta(
     seconds=OPTIMISER_RUN_QUEUE_WAIT_SECONDS + OPTIMISER_RUN_TIME_LIMIT_SECONDS
 ) + timedelta(minutes=10)
+# The latest a run's job may start after the run was made: later, it could
+# still be running when the run is read as lost and a person presses again, so
+# it starts nothing and marks the run failed.
+OPTIMISER_RUN_LATEST_START = _OPTIMISER_RUN_GIVE_UP - timedelta(
+    seconds=OPTIMISER_RUN_TIME_LIMIT_SECONDS
+)
 
 
 def analysis_on_its_way(optimiser: AgentOptimiser | None) -> AgentOptimiserRun | None:
@@ -679,13 +685,10 @@ def get_latest_optimiser_result(optimiser: AgentOptimiser | None) -> dict:
 def create_optimiser_run_for_test_execution(
     test_execution: TestExecution,
     optimiser: AgentOptimiser,
-    *,
-    dispatch: bool = True,
 ) -> AgentOptimiserRun | None:
     """
-    Create a new optimiser run for a test execution, and hand its job over
-    unless ``dispatch`` is False (the caller then hands it over itself, with
-    ``dispatch_optimiser_run``, once the run is committed).
+    Create a new optimiser run for a test execution. The caller hands its job
+    over, with ``dispatch_optimiser_run``, once the run is committed.
 
     Args:
         test_execution: TestExecution instance
@@ -721,9 +724,6 @@ def create_optimiser_run_for_test_execution(
     logger.info(
         f"Created optimiser run {run.id} for test execution {test_execution.id}"
     )
-
-    if dispatch:
-        dispatch_optimiser_run(run, test_execution.id)
 
     return run
 

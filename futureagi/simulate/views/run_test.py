@@ -6677,7 +6677,9 @@ class RunTestEvalExplanationSummaryRefreshView(APIView):
                     {"message": "A summary is already on its way"}
                 )
             try:
-                run_eval_summary_task.apply_async(args=(str(test_execution.id),))
+                run_eval_summary_task.apply_async(
+                    args=(str(test_execution.id), asked_at.isoformat())
+                )
             except Exception as dispatch_error:
                 logger.exception(
                     "eval_summary_refresh_dispatch_failed",
@@ -6836,9 +6838,7 @@ class TestExecutionOptimiserAnalysisRefreshView(APIView):
 
                 optimiser = get_or_create_optimiser_for_test_execution(test_execution)
 
-                run = create_optimiser_run_for_test_execution(
-                    test_execution, optimiser, dispatch=False
-                )
+                run = create_optimiser_run_for_test_execution(test_execution, optimiser)
 
             if run:
                 dispatch_optimiser_run(run, test_execution.id)

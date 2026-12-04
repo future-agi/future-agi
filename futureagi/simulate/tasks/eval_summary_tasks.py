@@ -1,11 +1,15 @@
+from datetime import datetime, timedelta
+
 import structlog
 from django.contrib.postgres.aggregates import StringAgg
 from django.db.models import CharField, F, Func, TextField, Value
 from django.db.models.functions import Cast, Coalesce
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
 from simulate.models.test_execution import EvalExplanationSummaryStatus
+from simulate.services.scoring_status import SUMMARY_JOB_GIVE_UP
 from simulate.utils.eval_explaination_summary import _get_cluster_dict_by_eval
 from tfc.temporal.drop_in import temporal_activity
 
@@ -18,6 +22,14 @@ Summary = EvalExplanationSummaryStatus
 # inside SUMMARY_JOB_GIVE_UP from its press; one that would start later never
 # starts, so a second press after the give-up pays for the only job.
 SUMMARY_QUEUE_WAIT_SECONDS = 1800
+# How long a summary job may run.
+SUMMARY_TIME_LIMIT_SECONDS = 1800
+# The latest a job may start after its press: later, it could still be running
+# when the page reads it as lost (SUMMARY_JOB_GIVE_UP) and lets a person press
+# again, so it makes nothing.
+SUMMARY_LATEST_START = SUMMARY_JOB_GIVE_UP - timedelta(
+    seconds=SUMMARY_TIME_LIMIT_SECONDS
+)
 
 
 def _md5_of(*fields):
@@ -51,50 +63,77 @@ def _grading_digest(test_execution):
 
 
 @temporal_activity(
-    time_limit=1800,
+    time_limit=SUMMARY_TIME_LIMIT_SECONDS,
     max_retries=0,
     queue="tasks_l",
     schedule_to_start_timeout=SUMMARY_QUEUE_WAIT_SECONDS,
 )
-def run_eval_summary_task(test_execution_id):
-    """Make and store a run's evaluation explanation summary.
+def run_eval_summary_task(test_execution_id, asked_at=None):
+    """Make and store a run's evaluation explanation summary, for the press
+    stamped ``asked_at`` (an ISO time).
+
+    The job starts only while its press stands: the run still running with
+    that stamp. A job whose press was undone, given up or taken over by a later
+    press, or that arrives a second time, makes nothing and writes nothing. A
+    job that names no press (queued by an older version) makes nothing either.
+    One that starts later than SUMMARY_LATEST_START after its press makes
+    nothing and marks the summary failed, if its press still stands.
 
     The result is stored as current (completed) only when the run's grading
     did not change while it was made. Otherwise it is stored as out of date
-    (pending), and nothing more is queued. When another summary job stored a
-    current summary first, that one is kept, and this job's failure does not
-    replace it. A job that starts after another stored a current summary makes
-    none; one overtaken by a newer job (a newer start stamp) leaves the run to
-    that job.
+    (pending), and nothing more is queued.
     """
+    asked = _press_time(asked_at)
+    if asked is None:
+        logger.info(
+            "eval_summary_job_without_a_press",
+            test_execution_id=str(test_execution_id),
+        )
+        return
+    # The press's own claim. A job writes only while the run still carries it,
+    # or, once it has started, its own start stamp.
+    mine = {
+        "id": test_execution_id,
+        "eval_explanation_summary_status": Summary.RUNNING,
+        "eval_explanation_summary_last_updated": asked,
+    }
     started_at = None
     try:
         logger.info(
             f"Starting eval explanation summary calculation for test_execution: {test_execution_id}"
         )
 
+        now = timezone.now()
+        if now > asked + SUMMARY_LATEST_START:
+            marked = TestExecution.objects.filter(**mine).update(
+                eval_explanation_summary_status=Summary.FAILED,
+                eval_explanation_summary_last_updated=now,
+            )
+            logger.warning(
+                "eval_summary_job_started_too_late",
+                test_execution_id=str(test_execution_id),
+                marked_failed=bool(marked),
+            )
+            return
+
         test_execution = TestExecution.objects.get(id=test_execution_id)
 
-        # Stamped at the start, so a job that waited in the queue is timed
-        # from when it began (see SUMMARY_JOB_GIVE_UP). The stamp is this
-        # job's: its writes below apply only while the run still carries it.
-        # A summary another job stored as current since the press is kept,
-        # and nothing is made.
-        started_at = timezone.now()
-        claimed = (
-            TestExecution.objects.filter(id=test_execution_id)
-            .exclude(eval_explanation_summary_status=Summary.COMPLETED)
-            .update(
-                eval_explanation_summary_status=Summary.RUNNING,
-                eval_explanation_summary_last_updated=started_at,
-            )
+        # Restamped at the start, so a second delivery of this job finds the
+        # press's claim gone and makes nothing.
+        claimed = TestExecution.objects.filter(**mine).update(
+            eval_explanation_summary_last_updated=now,
         )
         if not claimed:
             logger.info(
-                "eval_summary_already_current",
+                "eval_summary_press_no_longer_stands",
                 test_execution_id=str(test_execution_id),
             )
             return
+        started_at = now
+        mine = {
+            "id": test_execution_id,
+            "eval_explanation_summary_last_updated": started_at,
+        }
 
         before = _grading_digest(test_execution)
         summary = _get_cluster_dict_by_eval(
@@ -142,11 +181,8 @@ def run_eval_summary_task(test_execution_id):
         logger.exception(f"Error calculating eval explanation summary: {e}")
         try:
             # By id, not through the row read above (which may be what
-            # failed). A current summary another job stored is left as it is,
-            # and so is a newer job's claim once this job has stamped its own.
-            mine = {"id": test_execution_id}
-            if started_at is not None:
-                mine["eval_explanation_summary_last_updated"] = started_at
+            # failed), and only under this job's claim: its press's before it
+            # started, its own after. A current summary is left as it is.
             TestExecution.objects.filter(**mine).exclude(
                 eval_explanation_summary_status=Summary.COMPLETED
             ).update(
@@ -161,3 +197,12 @@ def run_eval_summary_task(test_execution_id):
                 test_execution_id=str(test_execution_id),
             )
         return
+
+
+def _press_time(asked_at) -> datetime | None:
+    """The press's stamp, handed over as an ISO time."""
+    if isinstance(asked_at, datetime):
+        return asked_at
+    if isinstance(asked_at, str):
+        return parse_datetime(asked_at)
+    return None
