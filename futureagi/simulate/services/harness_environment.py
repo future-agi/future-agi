@@ -39,7 +39,7 @@ from django.db.models import (
     When,
 )
 from django.db.models.fields.json import KT, KeyTransform
-from django.db.models.functions import Coalesce, Lower, NullIf, Trim
+from django.db.models.functions import Cast, Coalesce, Lower, NullIf, Trim
 from django.db.models.lookups import Exact
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
@@ -252,10 +252,17 @@ def _contract_facts(prefix: str, document: Any) -> dict[str, Any]:
 def _live_output(kind: str) -> Func:
     return Func(
         F("stage_outputs"),
-        template=(
-            "jsonb_path_query_first(%(expressions)s, "
-            f"'strict $[*] ? (@.kind == \"{kind}\").data', '{{}}'::jsonb, true)"
+        Func(
+            template="'strict $[*] ? (@.kind == $kind).data'::jsonpath",
+            output_field=TextField(),
         ),
+        Func(
+            Cast(Value(kind), TextField()),
+            template="jsonb_build_object('kind', %(expressions)s)",
+            output_field=JSONField(),
+        ),
+        Value(True),
+        function="jsonb_path_query_first",
         output_field=JSONField(),
     )
 
@@ -264,10 +271,11 @@ def _sub_goal_names(catalogue: Func | F) -> Func:
     return Func(
         catalogue,
         template=(
-            "CASE WHEN jsonb_typeof((%(expressions)s) -> 'sub_goals') = 'array' "
+            "(SELECT CASE WHEN jsonb_typeof(goals) = 'array' "
             "THEN COALESCE((SELECT jsonb_agg(entry -> 'name') "
-            "FROM jsonb_array_elements((%(expressions)s) -> 'sub_goals') AS entry "
-            "WHERE jsonb_typeof(entry) = 'object'), '[]'::jsonb) END"
+            "FROM jsonb_array_elements(goals) AS entry "
+            "WHERE jsonb_typeof(entry) = 'object'), '[]'::jsonb) END "
+            "FROM (SELECT (%(expressions)s) -> 'sub_goals' AS goals) AS catalogue)"
         ),
         output_field=JSONField(),
     )
