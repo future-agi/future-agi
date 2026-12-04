@@ -1640,6 +1640,61 @@ def _in_default_suite(environment: HostedHarnessJob, keys: list[str]) -> list[st
     return [key for key in keys if key in members]
 
 
+def _refuse_while_telephony_paused(
+    payload: dict[str, Any], values: dict[str, str] | None = None
+) -> None:
+    """Refuse a run of a saved job, before anything is written, while the platform
+    telephony its calls need is paused. ``auto`` resolves from the job's credential
+    names and any ``values`` sent with the request, as the launch resolves it."""
+    from simulate.services.hosted_harness_gateway import _effective_connector
+    from simulate.services.phone_telephony import (
+        refuse_while_platform_telephony_paused,
+    )
+
+    refs = (payload.get("agent") or {}).get("secret_refs") or {}
+    credential_names = {**refs, **(values or {})}
+    refuse_while_platform_telephony_paused(
+        payload, _effective_connector(payload, credential_names)
+    )
+
+
+def _refuse_paused_run(
+    environment: HostedHarnessJob,
+    values: dict[str, str] | None = None,
+    *,
+    picks: Any = None,
+    rerun_of: HostedHarnessJob | None = None,
+) -> None:
+    """Refuse a new Run of ``environment``, before anything is written, while the
+    platform telephony its calls need is paused. Judged on the agent the Run would
+    carry, as its payload is built: a resolved version with a credential set of its
+    own runs its own agent, and a rerun of its source's version that source's."""
+    if not getattr(settings, "HARNESS_PLATFORM_TELEPHONY_PAUSED", False):
+        return
+    from simulate.services.harness_agent_versions import (
+        apply_agent_version,
+        own_credential_set,
+    )
+    from simulate.services.hosted_harness import resolve_run_pins
+
+    payload = copy.deepcopy(environment.payload or {})
+    resolved = resolve_run_pins(environment, rerun_of=rerun_of, picks=picks)
+    runtime = resolved.runtime if resolved is not None else None
+    if runtime is not None and own_credential_set(runtime):
+        apply_agent_version(payload, runtime, environment_id=environment.id)
+    elif (
+        resolved is not None
+        and resolved.rerun_of is not None
+        and rerun_of is not None
+        and resolved.agent_version_id == rerun_of.agent_version_id
+    ):
+        for name in ("source", "agent"):
+            value = (rerun_of.payload or {}).get(name)
+            if value:
+                payload[name] = copy.deepcopy(value)
+    _refuse_while_telephony_paused(payload, values)
+
+
 def _rerun_credentials_agent(
     environment: HostedHarnessJob,
     source: HostedHarnessJob,
@@ -2526,6 +2581,19 @@ class HostedHarnessProvider:
                 *secret_values,
             ]
         try:
+            from simulate.services.hosted_harness_gateway import _effective_connector
+            from simulate.services.phone_telephony import (
+                refuse_while_platform_telephony_paused,
+            )
+
+            # Before anything is written, a replay included: `auto` resolves from the
+            # credential names as the launch resolves it, never from their values.
+            credential_names = dict.fromkeys(
+                [*payload["agent"]["secret_refs"], *secret_values, *available_names]
+            )
+            refuse_while_platform_telephony_paused(
+                payload, _effective_connector(payload, credential_names)
+            )
             _validate_secret_refs_hosted(payload["agent"]["secret_refs"])
             _validate_phone_connectivity(payload)
             _validate_known_hosted_egress(payload, base_url)
@@ -3029,6 +3097,8 @@ class HostedHarnessProvider:
                 ),
                 suite_version_id=request.validated_data.get("suite_version_id"),
             )
+            # Also before a Run exists, on the agent the picked versions run.
+            _refuse_paused_run(environment, picks=picks)
             from simulate.services.hosted_harness import (
                 all_run_keys,
                 exclude_from_suite,
@@ -3494,8 +3564,14 @@ class HostedHarnessProvider:
                 f"hosted harness job cannot be rerun while it is {job.state}",
                 status_code=409,
             )
-
         environment = job.environment or job
+        # Before a Run, a stored value or a new agent version exists.
+        _refuse_paused_run(
+            environment,
+            environment_values,
+            rerun_of=job if job.environment_id is not None else None,
+        )
+
         prior_metadata = (job.payload or {}).get("metadata") or {}
         scenario_keys = requested_scenario_keys(prior_metadata)
         if not scenario_keys:
@@ -4557,6 +4633,11 @@ class HostedHarnessProvider:
                     return self._extend_in_chat(
                         request, job, count, guidance, client_request_id
                     )
+                # The rerun below would be refused; refuse before the request is saved.
+                _refuse_paused_run(
+                    job.environment or job,
+                    rerun_of=job if job.environment_id is not None else None,
+                )
                 # Add relative to what the environment actually holds: the scenarios
                 # registered by the last successful run are exactly what the saved authoring
                 # archive contains (it is only re-frozen on success). ``job.scenario_count``
