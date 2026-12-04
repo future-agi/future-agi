@@ -10,6 +10,11 @@ COMPOSE_FILE="docker-compose.test.yml"
 # moves its network and host ports to FI_TEST_*_PORT. Unset, everything below keeps the shared
 # futureagi-test defaults (and exports nothing new).
 FI_TEST_STACK_OVERRIDE="${FI_TEST_COMPOSE_PROJECT:+1}"
+if [ -z "$FI_TEST_STACK_OVERRIDE" ]; then
+    # Shared stack: ignore (and hide from tests) any stray FI_TEST_* port from the caller.
+    unset FI_TEST_COMPOSE_PROJECT FI_TEST_PG_PORT FI_TEST_REDIS_PORT FI_TEST_CH_HTTP_PORT \
+        FI_TEST_CH_NATIVE_PORT FI_TEST_MINIO_PORT FI_TEST_MINIO_CONSOLE_PORT
+fi
 FI_TEST_COMPOSE_PROJECT="${FI_TEST_COMPOSE_PROJECT:-futureagi-test}"
 COMPOSE_PROJECT="$FI_TEST_COMPOSE_PROJECT"
 FI_TEST_PG_PORT="${FI_TEST_PG_PORT:-15432}"
