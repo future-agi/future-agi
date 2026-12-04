@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import date, timedelta
 from unittest.mock import patch
 
@@ -435,7 +436,7 @@ def test_record_client_seen_skips_none_workspace_and_non_client_key_types():
 def test_record_client_seen_cache_outage_falls_back_to_upsert_and_logs_once(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    monkeypatch.setattr(client_usage_service, "_cache_outage_logged", False)
+    monkeypatch.setattr(client_usage_service, "_cache_outage_logged", threading.Event())
     key, _ = user_key_tenant(key_type="user", active=True)
     workspace = key.workspace
 
