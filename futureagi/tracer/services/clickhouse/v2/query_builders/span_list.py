@@ -214,7 +214,8 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         resets the row-budgeted seed width to one hour on every HTTP hop. The
         seed's own row budget (``filter_seed_width_policy``, with its density
         probe above the unprobed cap) crosses that stretch instead. Every
-        other lane keeps this gate unchanged.
+        other lane keeps this gate unchanged, and so does a status read built
+        without ``bounded_resumable_read``: it is not the status lane.
         """
         start, end = self._bounded_request_window
         return bool(
@@ -276,8 +277,9 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         that witness. A time-only list has no attribute predicate to be blind
         about; a native-column list's statements were never measured here.
         Both keep the wall-clock schedule they ship with today - except the
-        native status equality/IN lane, whose SEED (not its absence proof)
-        takes the same budget through ``_post_collapse_status_seed_lane``.
+        native status equality/IN lane of a RESUMABLE read, whose SEED (not
+        its absence proof) takes the same budget through
+        ``_post_collapse_status_seed_lane``.
 
         A CANDIDATE-SEED (Score relation) LANE IS EXCLUDED even when it also
         carries an attribute leaf. That lane does not issue the raw seed this
@@ -318,6 +320,11 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         resolution, custom sorts and the Score candidate relation. A lane that
         already declares the typed-Map budget is left to it.
 
+        A read built without ``bounded_resumable_read`` is never this lane:
+        the admission itself is refused there (see
+        ``_filter_post_collapse_seed_plans``), because a row-budgeted walk
+        that may stop short is only safe where a cursor can resume it.
+
         Only a lane whose seed the admission actually CHANGED is budgeted:
         status must be what replaced ``1 = 1``. When any leaf passes
         ``_plan_uses_indexed_anchor`` (status with ``latency_ms >``, say), the
@@ -328,7 +335,8 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         """
 
         if (
-            self._bounded_anchor_probe
+            not self._bounded_resumable_read
+            or self._bounded_anchor_probe
             or self._bounded_sampling_rate is not None
             or self.sort_params
             or self.supports_filter_candidate_seed_page()
@@ -378,6 +386,10 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         than a status seed, so it errs toward narrower slices there. Status
         beside an indexed native anchor is not this lane: that seed did not
         change and keeps its schedule (see ``_post_collapse_status_seed_lane``).
+        Nor is a status read without ``bounded_resumable_read``: with no
+        checkpoint to resume from, the budget's unprobed cap would stop it
+        short of the window its ``1 = 1`` walk covers, so it declares no
+        policy here and keeps the selector's whole-window schedule.
         """
 
         if not (
@@ -858,9 +870,27 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
 
         Only ``equals``/``in`` are ever admitted; every negative, null and
         substring form is refused here as well as in the compiler.
+
+        RESUMABLE READS ONLY. The admission is what makes this the status lane
+        (``_post_collapse_status_seed_lane``), and that lane trades the
+        selector's whole-window schedule for a row-budgeted walk that may stop
+        short and resume from its checkpoint. A read with nothing to resume
+        from - a legacy numbered list, the project-version list, span
+        navigation, a bounded span export, automation-rule selection and the
+        dataset select-all loop (cursor pages chained inside one request under
+        a page and wall cap) - would then fail closed where the ``1 = 1`` walk
+        completed (a 64-seed bulk read whose density probes the 128-statement
+        contract cannot buy stays pinned at the four-hour unprobed cap, 256
+        hours a page). So the admission requires the explicit
+        ``bounded_resumable_read`` flag, which only callers whose client gets
+        the cursor back pass (the Observe span-list cursor page and the
+        annotation-queue add-items span selection); ``bounded_continuation``
+        alone does not imply it. Without it this returns nothing, and the
+        seed, the width policy, the density probe and the population discovery
+        gate are all exactly the pre-TH-8459 ones.
         """
 
-        if not ordinary_seed:
+        if not ordinary_seed or not self._bounded_resumable_read:
             return []
         return [
             plan

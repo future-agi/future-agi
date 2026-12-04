@@ -16,6 +16,14 @@ so the classifier's own comparison may join that WHERE as well.
   status beside an indexed anchor keeps its SQL and its schedule.
 * Discovery pins: the status lane offers no population discovery (that proof
   is status-blind); every other lane keeps the gate it ships with.
+* Resumable pins: the lane is taken only by a read built with
+  ``bounded_resumable_read`` (callers whose client gets the cursor back).
+  Without it - legacy numbered lists, the project-version list, navigation,
+  bounded exports, automation-rule selection and the dataset select-all loop
+  (continuation pages inside one capped request) - the read is the pre-change
+  gate, and a status-only read over a window far longer than the lane's budget
+  completes with the old gate's rows (engine proof below); forcing the lane on
+  there stops short instead.
 * Engine proofs (isolated chdb session, never a server): latest-state
   exactness on the deployed ``LowCardinality(String) DEFAULT ''`` status
   column, empty status included (the shared fixture's nullable column is a
@@ -145,7 +153,10 @@ class OldGate(SpanListQueryBuilderV2):
         return []
 
 
-def builder(*items, cls=SpanListQueryBuilderV2, end=None, **kwargs):
+def builder(*items, cls=SpanListQueryBuilderV2, end=None, resumable=True, **kwargs):
+    # ``resumable`` defaults on here because most pins below are about the
+    # lane itself, which only a cursor/keyset read takes. Production builders
+    # default it off; see ``test_non_resumable_status_read_is_the_pre_change_gate``.
     return cls(
         project_id=PROJECT,
         filters=[
@@ -153,6 +164,7 @@ def builder(*items, cls=SpanListQueryBuilderV2, end=None, **kwargs):
             *(items or (STATUS,)),
         ],
         bounded_internal_scan=True,
+        bounded_resumable_read=resumable,
         **kwargs,
     )
 
@@ -543,6 +555,55 @@ def test_model_equality_alone_still_seeds_without_a_predicate():
     assert "1 = 1" in sql
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "op,value", [("equals", "ERROR"), ("in", ["ERROR", "TIMEOUT"])]
+)
+def test_non_resumable_status_read_is_the_pre_change_gate(op, value):
+    """No ``bounded_resumable_read``, no status lane.
+
+    Every caller whose client gets no cursor back - legacy numbered and
+    project-version lists, span navigation, bounded exports, automation rules
+    and the dataset select-all loop - builds without the flag, and its status
+    read is exactly the pre-TH-8459 one: the ``1 = 1`` seed, no width policy,
+    no density probe, the selector's own opening width and the population
+    discovery gate it shipped with. The flag alone switches the lane on.
+    """
+
+    item = native(op=op, value=value)
+    # The constructor default, as every production non-cursor caller builds.
+    target = SpanListQueryBuilderV2(
+        project_id=PROJECT,
+        filters=[time_filter(START, START + timedelta(hours=2)), item],
+        bounded_internal_scan=True,
+    )
+    assert target._bounded_resumable_read is False
+    old = builder(item, cls=OldGate, resumable=False)
+    sql, params = seed(target)
+    assert (sql, params) == seed(old)
+    assert "1 = 1" in sql
+    assert "lowerUTF8(" not in sql
+    plans = compile_span_filter_plans([item])
+    assert target._filter_post_collapse_seed_plans(plans, ordinary_seed=True) == []
+    assert target._post_collapse_status_seed_lane() is False
+    assert target.filter_seed_width_policy() is None
+    assert target.supports_filter_seed_density_probe() is False
+    assert target.recommended_filter_initial_slice_width() is None
+    assert old.recommended_filter_initial_slice_width() is None
+    assert target.supports_filter_population_time_discovery() is True
+    assert old.supports_filter_population_time_discovery() is True
+    window = {"slice_start": START, "slice_end": START + timedelta(hours=2)}
+    probe = target.build_filter_population_time_discovery_query(**window)
+    assert probe == old.build_filter_population_time_discovery_query(**window)
+
+    resumable = builder(item)
+    assert resumable._bounded_resumable_read is True
+    assert resumable._post_collapse_status_seed_lane() is True
+    assert resumable.filter_seed_width_policy() is not None
+    assert resumable.supports_filter_population_time_discovery() is False
+    assert "lowerUTF8(toString(status))" in seed(resumable)[0]
+
+
 # ---------------------------------------------------------------------------
 # Engine proofs (isolated chdb session)
 # ---------------------------------------------------------------------------
@@ -737,7 +798,7 @@ def _sparse_fixture(execute, insert):
         insert(id=identity, status="ERROR", start_time=START + offset)
 
 
-def _recorded_page(execute, target):
+def _recorded_page(execute, target, **overrides):
     seeds = []
 
     def record(sql, params, **kwargs):
@@ -745,7 +806,7 @@ def _recorded_page(execute, target):
             seeds.append(sql)
         return execute(sql, params, **kwargs)
 
-    page = _engine_population_page(record, target, target.filters)
+    page = _engine_population_page(record, target, target.filters, **overrides)
     return page, seeds
 
 
@@ -963,6 +1024,161 @@ def test_engine_status_cursor_hop_widens_by_budget_without_discovery(status_engi
     assert _width(blind_after) <= timedelta(hours=1)
 
 
+# A long, sparse status history for reads that cannot resume. Ninety days with
+# three errors - near the top, in the middle and eighty days down - each beside
+# a small cluster of OK spans, and nothing else. On the status lane's budget a
+# legacy numbered list (24 seed attempts) covers at most ~42.5 days, and a
+# bulk/automation selection (64 seeds under the 128-statement contract, so no
+# density probe can be bought) at most 64 x 4h = 256 hours. The old ``1 = 1``
+# walk schedules the whole window inside its attempts and reaches all three.
+_LONG_DAYS = 90
+_LONG_ERRORS = {
+    "err-c": timedelta(days=89, hours=20, seconds=3),
+    "err-b": timedelta(days=45, seconds=11),
+    "err-a": timedelta(days=10, minutes=30, seconds=7),
+}
+# The two non-resumable bounded budgets: the selector defaults a numbered list
+# reads with (observation_span.py legacy numbered and project-version lists),
+# and bulk selection's seed/statement budget (automation rules).
+_NON_RESUMABLE_BUDGETS = {
+    "numbered-list": {"max_seed_attempts": 24, "max_query_count": None},
+    "bulk-selection": {"max_seed_attempts": 64, "max_query_count": 128},
+}
+
+
+def _long_fixture(execute, insert):
+    for identity, offset in _LONG_ERRORS.items():
+        execute(
+            """INSERT INTO spans
+            (project_id, observation_type, service_name, start_time, trace_id, id,
+             status, _version)
+            SELECT toUUID(%(project)s), 'span', 'service-a',
+                   fromUnixTimestamp64Micro(toInt64(%(start)s + number * 60000000)),
+                   'trace', concat(%(prefix)s, toString(number)), 'OK', toUInt64(1)
+              FROM numbers(8)""",
+            {
+                "project": PROJECT,
+                "start": _unix_microseconds(START + offset - timedelta(minutes=30)),
+                "prefix": f"ok-{identity}-",
+            },
+        )
+        insert(id=identity, status="ERROR", start_time=START + offset)
+
+
+@pytest.mark.parametrize("budget", sorted(_NON_RESUMABLE_BUDGETS))
+def test_engine_non_resumable_status_read_completes_like_the_old_gate(
+    status_engine, budget
+):
+    """The gate's regression: a status read with no cursor to resume from.
+
+    Built the way every non-resumable caller builds it (no
+    ``bounded_resumable_read``), a status-only read over a window far longer
+    than the lane's budget completes with exactly the old gate's rows, on
+    ``1 = 1`` seeds and without a density probe. The control forces the lane
+    on under the same budget: it stops short of the oldest error.
+    """
+
+    execute, insert = status_engine
+    _require_lowerutf8(execute)
+    _long_fixture(execute, insert)
+    end = START + timedelta(days=_LONG_DAYS)
+    options = {
+        **_NON_RESUMABLE_BUDGETS[budget],
+        "include_incomplete_rows": False,
+        "bounded_continuation": False,
+    }
+
+    target = builder(STATUS, end=end, resumable=False)
+    page, seed_sql = _recorded_page(execute, target, **options)
+    old_page, old_seed_sql = _recorded_page(
+        execute, builder(STATUS, end=end, cls=OldGate, resumable=False), **options
+    )
+
+    for result in (page, old_page):
+        assert result.complete, result.error_code
+        assert result.has_more is False
+    expected = ["err-c", "err-b", "err-a"]
+    assert [r["id"] for r in page.rows] == expected
+    assert [r["id"] for r in old_page.rows] == expected
+    assert seed_sql == old_seed_sql
+    assert seed_sql and all("1 = 1" in sql for sql in seed_sql)
+    assert not any("lowerUTF8(toString(status))" in sql for sql in seed_sql)
+    assert not any(a.kind == "seed_density_probe" for a in page.attempts)
+
+    # CONTROL: the status lane forced on under the same non-resumable budget.
+    forced, forced_seed_sql = _recorded_page(
+        execute, builder(STATUS, end=end), **options
+    )
+    assert forced_seed_sql and all(
+        "lowerUTF8(toString(status))" in sql for sql in forced_seed_sql
+    )
+    assert not forced.complete
+
+
+def test_engine_dataset_select_all_page_is_the_old_gate(status_engine):
+    """A continuation page whose client cannot resume it.
+
+    The dataset select-all loop reads with ``bounded_continuation`` and
+    incomplete rows under bulk selection's 64/128 budget, but chains its pages
+    inside one request under a page and wall cap. Built the way it builds (no
+    ``bounded_resumable_read``), each page is exactly the old gate's page:
+    same rows, same completion, same ``1 = 1`` seed statements, no density
+    probe. On the lane the same page would stay at the four-hour unprobed
+    cap, about 256 hours a page.
+    """
+
+    execute, insert = status_engine
+    _require_lowerutf8(execute)
+    _long_fixture(execute, insert)
+    end = START + timedelta(days=_LONG_DAYS)
+    options = {
+        "max_seed_attempts": 64,
+        "max_query_count": 128,
+        "include_incomplete_rows": True,
+        "bounded_continuation": True,
+    }
+
+    target = builder(STATUS, end=end, resumable=False)
+    assert target.filter_seed_width_policy() is None
+    page, seed_sql = _recorded_page(execute, target, **options)
+    old_page, old_seed_sql = _recorded_page(
+        execute, builder(STATUS, end=end, cls=OldGate, resumable=False), **options
+    )
+
+    assert [r["id"] for r in page.rows] == [r["id"] for r in old_page.rows]
+    assert (page.complete, page.has_more, page.error_code) == (
+        old_page.complete,
+        old_page.has_more,
+        old_page.error_code,
+    )
+    assert seed_sql == old_seed_sql
+    assert seed_sql and all("1 = 1" in sql for sql in seed_sql)
+    assert not any("lowerUTF8(toString(status))" in sql for sql in seed_sql)
+    assert not any(a.kind == "seed_density_probe" for a in page.attempts)
+
+
+def test_engine_cursor_status_read_still_takes_the_lane(status_engine):
+    """A cursor read (``bounded_resumable_read`` + ``bounded_continuation``)
+    keeps the status lane on the same long history: exact status seeds that
+    open at the row budget's one-hour floor, and only matches published."""
+
+    execute, insert = status_engine
+    _require_lowerutf8(execute)
+    _long_fixture(execute, insert)
+    end = START + timedelta(days=_LONG_DAYS)
+    target = builder(STATUS, end=end)
+    assert target.filter_seed_width_policy() is not None
+
+    page, seed_sql = _recorded_page(execute, target)
+
+    assert seed_sql and all("lowerUTF8(toString(status))" in sql for sql in seed_sql)
+    assert not any("1 = 1" in sql for sql in seed_sql)
+    seeds = [a for a in page.attempts if a.kind == "seed"]
+    assert _width(seeds[0]) == timedelta(hours=1)
+    ids = [r["id"] for r in page.rows]
+    assert ids == ["err-c", "err-b", "err-a"][: len(ids)]
+
+
 # ---------------------------------------------------------------------------
 # Sidecar proof (the CI test ClickHouse, deployed v2 schema)
 # ---------------------------------------------------------------------------
@@ -1028,6 +1244,7 @@ def test_sidecar_status_seed_keeps_only_latest_matches(status_sidecar):
             project_id=project,
             filters=[time_filter(hour, hour + timedelta(hours=2)), item],
             bounded_internal_scan=True,
+            bounded_resumable_read=True,
         )
         sql, params = target.build_filter_seed_page(
             slice_start=hour, slice_end=hour + timedelta(hours=1), limit=50

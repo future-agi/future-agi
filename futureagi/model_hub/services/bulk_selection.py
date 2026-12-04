@@ -880,6 +880,7 @@ def _resolve_span_ids_clickhouse(
     annotation_label_ids: list[str],
     cursor: ListCursor | None = None,
     resumable: bool = False,
+    client_resumable: bool = False,
     deadline: ReadDeadline | None = None,
 ) -> ResolveResult:
     """Resolve span IDs from ClickHouse, mirroring ``list_spans_observe``.
@@ -892,6 +893,14 @@ def _resolve_span_ids_clickhouse(
     ClickHouse is the sole backend for span rows (the PG tracer tables are being
     dropped), so a ClickHouse failure propagates rather than silently resolving
     to a partial/empty set.
+
+    ``client_resumable`` is the only switch for resumable-only acquisition
+    (the TH-8459 status seed, the builder's ``bounded_resumable_read``). It
+    takes effect only together with ``resumable``, and only a caller that
+    hands the continuation back to its client may pass it: the
+    annotation-queue add-items endpoint. ``resumable`` alone is not enough:
+    the dataset select-all loop pages with it inside one request under a page
+    and wall cap, so it cannot resume a walk that stops short either.
     """
     from tracer.services.clickhouse.v2.query_builders.span_list import (
         SpanListQueryBuilderV2,
@@ -916,6 +925,13 @@ def _resolve_span_ids_clickhouse(
             annotation_label_ids=annotation_label_ids,
             bounded_internal_scan=_needs_bounded_internal_scan(ch_filters),
             bounded_identity_only=True,
+            # Explicit, never inferred from ``resumable``. Automation rules,
+            # the dataset select-all loop (bounded pages inside one request)
+            # and every other selection whose client gets no cursor back
+            # cannot resume a walk that stops short, so they keep the
+            # complete pre-TH-8459 schedule. Only a client-cursor page
+            # (``client_resumable``) may take the TH-8459 status seed.
+            bounded_resumable_read=resumable and client_resumable,
         )
     )
     if not builder.supports_bounded_filter_scan():
@@ -1005,6 +1021,7 @@ def resolve_filtered_span_ids(
     user=None,
     cursor: ListCursor | None = None,
     resumable: bool = False,
+    client_resumable: bool = False,
     deadline: ReadDeadline | None = None,
 ) -> ResolveResult:
     """Return span IDs matching ``filters`` in ``project_id``, minus ``exclude_ids``.
@@ -1023,6 +1040,10 @@ def resolve_filtered_span_ids(
         cap: Maximum number of IDs to return. Default 10_000.
         user: Requesting user. Required when filters reference user-scoped
             columns (``my_annotations``, ``annotator``).
+        client_resumable: Set only by a caller that returns the continuation
+            to its client (annotation-queue add-items), with ``resumable``.
+            Default off: automation rules and the dataset select-all loop
+            keep the complete pre-TH-8459 status schedule.
 
     Returns:
         ``ResolveResult`` with ids (capped, post-exclude), total_matching,
@@ -1059,6 +1080,7 @@ def resolve_filtered_span_ids(
         annotation_label_ids=annotation_label_ids,
         cursor=cursor,
         resumable=resumable,
+        client_resumable=client_resumable,
         **_optional_deadline_kwargs(deadline),
     )
 

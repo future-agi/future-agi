@@ -1836,6 +1836,83 @@ class TestFilteredSelectAllAddsExactSelection:
 
     @patch("tracer.views.dataset.process_spans_chunk_task")
     @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_spans_tab_select_all_never_takes_resumable_only_acquisition(
+        self, mock_check_allowed, mock_task, auth_client, observe_project, ch_seed
+    ):
+        """The select-all loop pages with ``resumable=True`` inside ONE request.
+
+        No cursor reaches the client and the loop is capped by pages and one
+        wall, so a span walk that stops short cannot be resumed. The span
+        resolver therefore never gets ``client_resumable`` and a status-only
+        selection keeps the complete pre-TH-8459 schedule (the status seed's
+        four-hour cap would cover about 256 hours a page, ~107 days in ten).
+        """
+        from model_hub.services.bulk_selection import ResolveResult
+
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        mock_task.delay.return_value = None
+        trace_id = str(uuid.uuid4())
+        span_ids = [f"ch_span_{i}_{uuid.uuid4().hex[:12]}" for i in range(2)]
+        ch_seed(
+            [
+                ch_only_span_row(observe_project, trace_id, span_ids[0]),
+                ch_only_span_row(
+                    observe_project, trace_id, span_ids[1], parent_span_id=span_ids[0]
+                ),
+            ]
+        )
+        calls = []
+        next_page = object()
+
+        def two_pages(**kwargs):
+            calls.append(kwargs)
+            if kwargs.get("cursor") is None:
+                return ResolveResult(
+                    ids=[span_ids[0]],
+                    total_matching=1,
+                    truncated=True,
+                    continuation=next_page,
+                )
+            return ResolveResult(ids=[span_ids[1]], total_matching=2, truncated=False)
+
+        now = timezone.now()
+        with patch(
+            "model_hub.services.bulk_selection.resolve_filtered_span_ids",
+            side_effect=two_pages,
+        ):
+            response = auth_client.post(
+                self.NEW_URL,
+                {
+                    "new_dataset_name": "Status Span Select All",
+                    "project": str(observe_project.id),
+                    "select_all": True,
+                    "span_ids": [],
+                    "filters": [
+                        _filter(
+                            "created_at",
+                            "datetime",
+                            "between",
+                            [
+                                _grid_iso(now - timedelta(days=180)),
+                                _grid_iso(now + timedelta(minutes=5)),
+                            ],
+                        ),
+                        _filter("status", "text", "equals", "ERROR"),
+                    ],
+                    "mapping_config": self.MAPPING,
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        assert len(calls) == 2
+        for call in calls:
+            assert call["resumable"] is True
+            assert "client_resumable" not in call
+        assert set(_dispatched_span_ids(mock_task)) == set(span_ids)
+
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
     def test_spans_tab_select_all_honours_time_window(
         self, mock_check_allowed, mock_task, auth_client, observe_project, ch_seed
     ):

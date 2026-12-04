@@ -5313,6 +5313,12 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 resolver_kwargs["remove_simulation_calls"] = bool(
                     selection.get("remove_simulation_calls", False)
                 )
+            # This endpoint hands ``next_cursor`` back to its client, so a span
+            # walk that stops short is resumed by the next request. Only that
+            # makes the span resolver's resumable-only acquisition (the
+            # TH-8459 status seed) safe; the other resolvers do not take it.
+            if source_type == "observation_span":
+                resolver_kwargs["client_resumable"] = True
             result = resolver(**resolver_kwargs)
             _add_items_deadline_checkpoint(deadline)
         except Project.DoesNotExist:

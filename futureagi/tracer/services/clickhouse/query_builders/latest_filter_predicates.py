@@ -353,11 +353,14 @@ class LatestFilterPredicate:
     # Native ``status`` equality/IN only (TH-8459): this plan's own
     # ``seed_predicate`` may join an ORDINARY CH25 span seed, where it is
     # evaluated in the post-collapse outer WHERE over the latest-state winner,
-    # even though it names no indexed column. A separate marker rather than
-    # ``post_final_scalar_seed_predicate`` so the emitted seed text stays the
-    # base ``raw_witness_predicate or seed_predicate`` (status combined with an
-    # indexed anchor is byte-identical) and no raw population, discovery or
-    # collapse scope ever carries it. See ``_status_post_collapse_seed_admissible``.
+    # even though it names no indexed column. The marker only says the shape
+    # is admissible; the builder admits it only for a read whose client can
+    # resume it, built with ``bounded_resumable_read``. A separate marker
+    # rather than ``post_final_scalar_seed_predicate`` so the emitted seed text
+    # stays the base ``raw_witness_predicate or seed_predicate`` (status
+    # combined with an indexed anchor is byte-identical) and no raw population,
+    # discovery or collapse scope ever carries it. See
+    # ``_status_post_collapse_seed_admissible``.
     post_collapse_seed_admissible: bool = False
     # What a statement that ALREADY carries this plan's exact comparison may
     # add to discover the raw population it must replay - the primary-key

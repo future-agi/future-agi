@@ -21,7 +21,11 @@ The native status equality/IN lane (TH-8459) is the one exception, by design:
 it takes the SEED budget only - it issues no absence proof at all, because that
 proof is status-blind - and its probe is the plain time range, because its seed
 collapses that whole range before it compares status. See
-``test_status_equality_seed_takes_the_seed_budget_only``.
+``test_status_equality_seed_takes_the_seed_budget_only``. Only a read whose
+client gets its cursor back (built with ``bounded_resumable_read``) takes that
+lane; any other status read - including a bounded export or the dataset
+select-all loop, which continue but cannot resume - keeps the schedule it ships
+with (see ``test_non_resumable_status_read_keeps_its_schedule``).
 
 The absence proof's wall-clock ladder is NOT replaced by the row budget. The
 ladder remains the outer contract each proof validates itself against and the
@@ -285,7 +289,9 @@ def test_a_native_column_list_declares_no_budget_either():
     assert subject.supports_filter_seed_density_probe() is False
 
 
-def _status_subject(op="equals", value="ERROR", *, extra=(), **kwargs):
+def _status_subject(op="equals", value="ERROR", *, extra=(), resumable=True, **kwargs):
+    # A cursor/keyset read unless a test says otherwise: only those take the
+    # status lane. Production builders default ``bounded_resumable_read`` off.
     return SpanListQueryBuilderV2(
         project_id=PROJECT,
         filters=[
@@ -302,6 +308,7 @@ def _status_subject(op="equals", value="ERROR", *, extra=(), **kwargs):
             *extra,
         ],
         bounded_internal_scan=True,
+        bounded_resumable_read=resumable,
         **kwargs,
     )
 
@@ -363,6 +370,8 @@ def test_status_equality_seed_takes_the_seed_budget_only(op, value):
             {"bounded_sampling_rate": 10, "bounded_sampling_salt": "fixture"},
         ),
         ("equals", "ERROR", {"sort_params": [{"column_id": "cost"}]}),
+        ("equals", "ERROR", {"resumable": False}),
+        ("in", ["ERROR", "OK"], {"resumable": False}),
     ],
 )
 def test_unadmitted_status_shapes_and_nonordinary_lanes_keep_their_schedule(
@@ -377,20 +386,58 @@ def test_unadmitted_status_shapes_and_nonordinary_lanes_keep_their_schedule(
 @pytest.mark.unit
 def test_status_budget_follows_seed_admission_not_the_column_name():
     """With admission switched off the lane is exactly the old one: no
-    policy, no probe, the selector's own opening width."""
+    policy, no probe, the selector's own opening width.
+
+    Both builders are RESUMABLE reads, so the only difference between them is
+    the admission hook: without the flag the lane is off anyway and this
+    would pin nothing (``test_non_resumable_status_read_keeps_its_schedule``
+    covers that case)."""
 
     class NoAdmission(SpanListQueryBuilderV2):
         def _filter_post_collapse_seed_plans(self, plans, *, ordinary_seed):
             return []
 
+    # Positive control: the same resumable status read with admission on.
+    assert _status_subject().filter_seed_width_policy() is not None
     subject = NoAdmission(
+        project_id=PROJECT,
+        filters=_status_subject().filters,
+        bounded_internal_scan=True,
+        bounded_resumable_read=True,
+    )
+    assert subject._bounded_resumable_read is True
+    assert subject.filter_seed_width_policy() is None
+    assert subject.supports_filter_seed_density_probe() is False
+    assert subject.recommended_filter_initial_slice_width() is None
+
+
+@pytest.mark.unit
+def test_non_resumable_status_read_keeps_its_schedule():
+    """A status read with no cursor to resume from is not the status lane.
+
+    The constructor default (``bounded_resumable_read`` off) is how every
+    numbered list, navigation read, bounded export, automation-rule selection
+    and dataset select-all builds. The lane's unprobed cap would stop such a read short of
+    the window its old ``1 = 1`` walk covers, so it keeps that walk's
+    schedule: no policy, no probe, the selector's own opening and maximum
+    widths. Only the explicit flag declares the budget.
+    """
+
+    subject = SpanListQueryBuilderV2(
         project_id=PROJECT,
         filters=_status_subject().filters,
         bounded_internal_scan=True,
     )
     assert subject.filter_seed_width_policy() is None
+    assert subject.filter_population_discovery_width_policy() is None
     assert subject.supports_filter_seed_density_probe() is False
     assert subject.recommended_filter_initial_slice_width() is None
+    assert subject.recommended_filter_max_slice_width() is None
+    with pytest.raises(ValueError):
+        subject.build_filter_seed_density_probe_query(
+            slice_start=WINDOW[1] - timedelta(hours=8), slice_end=WINDOW[1]
+        )
+    assert _status_subject().filter_seed_width_policy() is not None
 
 
 @pytest.mark.unit

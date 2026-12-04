@@ -13,6 +13,7 @@ from model_hub.services.bulk_selection import (
     BulkSelectionAmbiguousIdentity,
     _resolve_span_ids_clickhouse,
 )
+from model_hub.utils.annotation_queue_helpers import AUTOMATION_RULE_MATCH_LIMIT
 from tracer.selectors.trace_filter_reads import read_bounded_filter_page
 from tracer.services.clickhouse.v2.query_builders.span_list import (
     SpanListQueryBuilderV2,
@@ -572,3 +573,208 @@ def test_span_bulk_resolution_rejects_same_bare_id_under_two_traces(
             cap=25,
             annotation_label_ids=[],
         )
+
+
+def _status_filter(value: str) -> dict:
+    return {
+        "column_id": "status",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": value,
+        },
+    }
+
+
+def test_automation_rule_status_selection_covers_all_history(
+    monkeypatch, ch_client, spans_table
+):
+    """A span filter-mode automation rule with ``status equals ERROR``.
+
+    The rule resolves with ``resumable=False``, no time filter (so 1971 to
+    now) and the rule's match cap. Nothing can resume that read, so its
+    builder must not take the TH-8459 status seed: under bulk selection's
+    64-seed/128-statement budget that seed can buy no density probe and stays
+    at its four-hour unprobed cap, 256 hours in all, which ``err-old`` lies
+    far below. The ``1 = 1`` walk schedules the whole window and completes.
+    """
+
+    project_id = "00000000-0000-4000-8000-000000000006"
+    project_version_id = "00000000-0000-4000-8000-000000000061"
+    now = datetime.utcnow().replace(microsecond=0)
+    spans = {
+        "err-new": (now - timedelta(hours=1), "ERROR"),
+        "ok-new": (now - timedelta(hours=2), "OK"),
+        "ok-mid": (now - timedelta(days=12), "OK"),
+        "err-old": (now - timedelta(days=40), "ERROR"),
+        "ok-old": (now - timedelta(days=41), "OK"),
+    }
+    rows = []
+    for span_id, (start_time, status) in spans.items():
+        values = list(
+            _row(
+                project_id=project_id,
+                project_version_id=project_version_id,
+                trace_id=f"trace-{span_id}",
+                root_id=span_id,
+                start_time=start_time,
+                version=1,
+            )
+        )
+        values[9] = status
+        rows.append(tuple(values))
+    ch_client.execute(f"INSERT INTO {spans_table} {_INSERT_COLUMNS} VALUES", rows)
+
+    builders = []
+
+    class LocalSpanBuilder(SpanListQueryBuilderV2):
+        TABLE = spans_table
+
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            builders.append(self)
+
+    statements = []
+
+    class RecordingExecutor(_ClickHouseExecutor):
+        def execute_ch_query(self, query, params, *, timeout_ms, settings):
+            statements.append((query, params))
+            return super().execute_ch_query(
+                query, params, timeout_ms=timeout_ms, settings=settings
+            )
+
+    analytics = RecordingExecutor(ch_client)
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.query_builders.span_list.SpanListQueryBuilderV2",
+        LocalSpanBuilder,
+    )
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.query_service.V2AnalyticsQueryService",
+        lambda: analytics,
+    )
+
+    result = _resolve_span_ids_clickhouse(
+        project_id=project_id,
+        filters=[_status_filter("ERROR")],
+        exclude_ids=set(),
+        cap=AUTOMATION_RULE_MATCH_LIMIT,
+        annotation_label_ids=[],
+    )
+
+    assert sorted(result.ids) == ["err-new", "err-old"]
+    assert result.total_matching == 2
+    assert result.truncated is False
+    (builder,) = builders
+    assert builder._bounded_resumable_read is False
+    assert builder.filter_seed_width_policy() is None
+    seeds = [query for query, params in statements if "filter_seed_limit" in params]
+    assert seeds
+    assert not any("lowerUTF8(toString(status))" in query for query in seeds)
+
+
+def test_dataset_select_all_status_selection_covers_a_long_window(
+    monkeypatch, ch_client, spans_table
+):
+    """The dataset select-all loop's shape: ``resumable=True`` pages chained
+    inside one request, at most ``_FILTERED_SELECT_ALL_MAX_PAGES`` of them.
+
+    The client never gets a cursor, so the loop passes no
+    ``client_resumable`` and its builders must not take the TH-8459 status
+    seed: that seed's four-hour unprobed cap covers about 256 hours a page,
+    ~107 days in ten pages, and ``err-old`` lies 150 days down a 180-day
+    window. The pre-change schedule reaches it within the page ceiling.
+    """
+
+    from tracer.views.dataset import (
+        _FILTERED_SELECT_ALL_MAX_PAGES,
+        _FILTERED_SELECT_ALL_PAGE_SIZE,
+    )
+
+    project_id = "00000000-0000-4000-8000-000000000007"
+    project_version_id = "00000000-0000-4000-8000-000000000071"
+    now = datetime.utcnow().replace(microsecond=0)
+    spans = {
+        "err-new": (now - timedelta(hours=1), "ERROR"),
+        "ok-new": (now - timedelta(hours=2), "OK"),
+        "ok-mid": (now - timedelta(days=60), "OK"),
+        "err-old": (now - timedelta(days=150), "ERROR"),
+        "ok-old": (now - timedelta(days=151), "OK"),
+    }
+    rows = []
+    for span_id, (start_time, status) in spans.items():
+        values = list(
+            _row(
+                project_id=project_id,
+                project_version_id=project_version_id,
+                trace_id=f"trace-{span_id}",
+                root_id=span_id,
+                start_time=start_time,
+                version=1,
+            )
+        )
+        values[9] = status
+        rows.append(tuple(values))
+    ch_client.execute(f"INSERT INTO {spans_table} {_INSERT_COLUMNS} VALUES", rows)
+
+    builders = []
+
+    class LocalSpanBuilder(SpanListQueryBuilderV2):
+        TABLE = spans_table
+
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            builders.append(self)
+
+    statements = []
+
+    class RecordingExecutor(_ClickHouseExecutor):
+        def execute_ch_query(self, query, params, *, timeout_ms, settings):
+            statements.append((query, params))
+            return super().execute_ch_query(
+                query, params, timeout_ms=timeout_ms, settings=settings
+            )
+
+    analytics = RecordingExecutor(ch_client)
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.query_builders.span_list.SpanListQueryBuilderV2",
+        LocalSpanBuilder,
+    )
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.query_service.V2AnalyticsQueryService",
+        lambda: analytics,
+    )
+
+    filters = [
+        _time_filter(now - timedelta(days=180), now + timedelta(minutes=5)),
+        _status_filter("ERROR"),
+    ]
+    selected: list[str] = []
+    cursor = None
+    for _page in range(_FILTERED_SELECT_ALL_MAX_PAGES):
+        result = _resolve_span_ids_clickhouse(
+            project_id=project_id,
+            filters=filters,
+            exclude_ids=set(),
+            cap=_FILTERED_SELECT_ALL_PAGE_SIZE,
+            annotation_label_ids=[],
+            cursor=cursor,
+            resumable=True,
+        )
+        selected.extend(str(value) for value in result.ids)
+        if result.continuation is None:
+            break
+        assert result.continuation != cursor
+        cursor = result.continuation
+    else:
+        pytest.fail("select-all did not complete within the page ceiling")
+
+    # The dataset loop drops repeats across pages; so does this check.
+    assert sorted(set(selected)) == ["err-new", "err-old"]
+    assert builders
+    for builder in builders:
+        assert builder._bounded_resumable_read is False
+        assert builder.filter_seed_width_policy() is None
+    seeds = [query for query, params in statements if "filter_seed_limit" in params]
+    assert seeds
+    assert not any("lowerUTF8(toString(status))" in query for query in seeds)
