@@ -26,7 +26,7 @@ import useCanEditAgent from "../../hooks/useCanEditAgent";
  * `promoteDraft` — promotes a draft to active via metadata-only PUT (status + commit_message).
  *
  * @param {{ onCreateDraft?: (newVersionData: object) => void }} options
- * @returns {{ saveDraft: () => void, ensureDraft: () => Promise<boolean|"created">, promoteDraft: (options?: object) => void }}
+ * @returns {{ saveDraft: () => void, ensureDraft: (options?: { skipDirtyCheck?: boolean, keepNodeForm?: boolean }) => Promise<boolean|"created">, promoteDraft: (options?: object) => void }}
  */
 export default function useSaveDraft({ onCreateDraft } = {}) {
   const { mutate: saveDraftMutation } = useSaveDraftVersion();
@@ -40,6 +40,8 @@ export default function useSaveDraft({ onCreateDraft } = {}) {
   const debounceTimerRef = useRef(null);
   const firstCallTimeRef = useRef(null);
   const wasDirtyRef = useRef(false);
+  const keepNodeFormRef = useRef(false);
+  const promptRef = useRef(null);
 
   const DEBOUNCE_MS = 200;
   const MAX_WAIT_MS = 2000;
@@ -148,8 +150,11 @@ export default function useSaveDraft({ onCreateDraft } = {}) {
       useAgentPlaygroundStore.setState({ _skipNextLoadVersion: true });
 
       // Close the drawer before remapping IDs to prevent NodeDrawer's
-      // discard dialog from firing on the ID change.
-      useAgentPlaygroundStore.getState().clearSelectedNode();
+      // discard dialog from firing on the ID change. A position-only draft
+      // keeps it open; remapNodeIds moves the selection to the new ID.
+      if (!keepNodeFormRef.current) {
+        useAgentPlaygroundStore.getState().clearSelectedNode();
+      }
 
       // Remap all node IDs to fresh UUIDs and apply to store
       const { remappedNodes, remappedEdges } = useAgentPlaygroundStore
@@ -227,6 +232,26 @@ export default function useSaveDraft({ onCreateDraft } = {}) {
   );
 
   /**
+   * (Re)start the debounce timer for the draft POST. The POST remaps every
+   * node id, so it waits while a node drag is in progress: the drag's later
+   * moves still carry the old ids and would be dropped.
+   */
+  const scheduleDraftCreation = useCallback(
+    (graphId, delay) => {
+      const run = () => {
+        const { nodes } = useAgentPlaygroundStore.getState();
+        if (nodes.some((n) => n.dragging)) {
+          debounceTimerRef.current = setTimeout(run, DEBOUNCE_MS);
+          return;
+        }
+        executeDraftCreation(graphId);
+      };
+      debounceTimerRef.current = setTimeout(run, delay);
+    },
+    [executeDraftCreation],
+  );
+
+  /**
    * Async guard: ensures a draft version exists before individual mutations.
    * - Already a draft → resolves `true` immediately.
    * - Active version → debounces rapid calls (200ms), then snapshots the
@@ -237,23 +262,26 @@ export default function useSaveDraft({ onCreateDraft } = {}) {
    *
    * Callers should apply their optimistic edit to the store BEFORE calling
    * ensureDraft(). The edit will be included in the POST payload automatically.
+   *
+   * `keepNodeForm` (node drags): an open NodeDrawer form is neither saved
+   * nor discarded and stays open on the remapped node.
    */
   const ensureDraft = useCallback(
-    async ({ skipDirtyCheck = false } = {}) => {
+    async ({ skipDirtyCheck = false, keepNodeForm = false } = {}) => {
       if (isReadOnly) return false;
+      // Another edit's discard prompt is open. Wait for the answer, then
+      // decide on the state it leaves: join the draft it starts, or start
+      // one that leaves out its cancelled edit. Never a draft meanwhile.
+      while (promptRef.current) await promptRef.current;
       // Debounce window still open — reset timer, return same promise.
       // The caller's optimistic edit is already in the store and will be
       // included when the debounce fires and snapshots the current state.
       if (draftCreationPromiseRef.current && debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
         const { currentAgent } = useAgentPlaygroundStore.getState();
-        const graphId = currentAgent?.id;
         const elapsed = Date.now() - (firstCallTimeRef.current || 0);
         const delay = elapsed >= MAX_WAIT_MS ? 0 : DEBOUNCE_MS;
-        debounceTimerRef.current = setTimeout(
-          () => executeDraftCreation(graphId),
-          delay,
-        );
+        scheduleDraftCreation(currentAgent?.id, delay);
         return draftCreationPromiseRef.current;
       }
 
@@ -275,23 +303,35 @@ export default function useSaveDraft({ onCreateDraft } = {}) {
       // This prevents creating a draft that silently loses their in-progress edits.
       // Form submissions pass skipDirtyCheck=true — clear the flag since data is being saved.
       // Track previous value so it can be restored if draft creation fails.
-      if (skipDirtyCheck && _isNodeFormDirty) {
+      // keepNodeForm leaves the form and its dirty flag untouched.
+      const isFormDirty = _isNodeFormDirty && !keepNodeForm;
+      if (skipDirtyCheck && isFormDirty) {
         wasDirtyRef.current = true;
         useAgentPlaygroundStore.setState({ _isNodeFormDirty: false });
       }
-      if (!skipDirtyCheck && _isNodeFormDirty) {
-        const shouldProceed = await new Promise((resolve) => {
+      if (!skipDirtyCheck && isFormDirty) {
+        promptRef.current = new Promise((resolve) => {
+          const onConfirm = () => {
+            // Close the drawer to discard the dirty form — prevents NodeDrawer's
+            // own discard dialog from firing when remapNodeIds() changes IDs.
+            useAgentPlaygroundStore.getState().clearSelectedNode();
+            resolve(true);
+          };
           useAgentPlaygroundStore.getState().openDraftConfirmDialog(
-            () => {
-              // Close the drawer to discard the dirty form — prevents NodeDrawer's
-              // own discard dialog from firing when remapNodeIds() changes IDs.
-              useAgentPlaygroundStore.getState().clearSelectedNode();
-              resolve(true);
-            },
+            onConfirm,
             "You have unsaved changes. They will be discarded when creating a draft. Continue?",
             () => resolve(false),
           );
+          // Settle if the dialog is replaced or reset without an answer, so
+          // callers waiting on this prompt are never stuck.
+          const unsubscribe = useAgentPlaygroundStore.subscribe((s) => {
+            if (s.draftConfirmDialog.callback === onConfirm) return;
+            unsubscribe();
+            resolve(false);
+          });
         });
+        const shouldProceed = await promptRef.current;
+        promptRef.current = null;
         if (!shouldProceed) return false;
       }
 
@@ -311,16 +351,14 @@ export default function useSaveDraft({ onCreateDraft } = {}) {
       });
       draftCreationPromiseRef.current = promise;
       firstCallTimeRef.current = Date.now();
+      keepNodeFormRef.current = keepNodeForm;
 
       // Start debounce timer — delays the POST to batch rapid edits
-      debounceTimerRef.current = setTimeout(
-        () => executeDraftCreation(graphId),
-        DEBOUNCE_MS,
-      );
+      scheduleDraftCreation(graphId, DEBOUNCE_MS);
 
       return promise;
     },
-    [executeDraftCreation, isReadOnly],
+    [scheduleDraftCreation, isReadOnly],
   );
 
   // Clean up debounce timer on unmount to prevent firing against unmounted component

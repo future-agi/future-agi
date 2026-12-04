@@ -211,13 +211,8 @@ describe("GraphView – callback logic", () => {
     });
   });
 
-  // ---- onNodeDragStop ----
-  describe("onNodeDragStop logic", () => {
-    it("calls saveDraft on node drag stop", () => {
-      mockSaveDraft();
-      expect(mockSaveDraft).toHaveBeenCalled();
-    });
-  });
+  // onNodeDragStop is covered against the real canvas in
+  // GraphViewPositions.test.jsx.
 
   // ---- onConnectStart / onConnectEnd ----
   describe("connection tracking", () => {

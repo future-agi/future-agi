@@ -72,6 +72,13 @@ export default function NodeDrawer({
     setGraphData: s.setGraphData,
   }));
 
+  // While a draft is created the graph's node ids change before the drawer
+  // follows them. Keep the form and its writes away until it does.
+  const isActiveNodeInGraph = useAgentPlaygroundStore((s) =>
+    s.nodes.some((n) => n.id === activeNode?.id),
+  );
+  const remappedNodeIdRef = useRef(null);
+
   // Fetch fresh node detail from API when drawer opens
   const { data: nodeDetailData, isFetching: isLoadingNodeDetail } =
     useGetNodeDetail(
@@ -80,6 +87,7 @@ export default function NodeDrawer({
       open ? activeNode?.id : null,
       { meta: { errorHandled: true } },
     );
+  const isFormBusy = isLoadingNodeDetail || !isActiveNodeInGraph;
 
   // Get schema based on node type
   const schema = useMemo(() => {
@@ -119,7 +127,10 @@ export default function NodeDrawer({
       (n) =>
         n.data?.label === activeNode.data?.label && n.type === activeNode.type,
     );
-    if (remapped) setActiveNode(remapped);
+    if (remapped) {
+      remappedNodeIdRef.current = remapped.id;
+      setActiveNode(remapped);
+    }
   }, [currentAgent?.version_id, open, activeNode]);
 
   // When API data arrives, merge it with existing node and reset form
@@ -146,7 +157,11 @@ export default function NodeDrawer({
       hadInitialConfigRef.current = false;
     } else {
       const newDefaults = getDefaultValues(enrichedNode);
-      reset(newDefaults);
+      // The same node moved to a new draft version keeps unsaved edits.
+      const keep = remappedNodeIdRef.current === activeNode.id;
+      remappedNodeIdRef.current = null;
+      reset(newDefaults, { keepValues: keep, keepDirty: keep });
+      if (keep) setValue("nodeId", activeNode.id);
     }
 
     // Sync store with fresh API data
@@ -296,7 +311,8 @@ export default function NodeDrawer({
 
   // Delete node — follows the same pattern as useBaseNodeActions.handleDeleteClick
   const handleDeleteNode = useCallback(async () => {
-    if (!activeNode || isWorkflowRunning || isReadOnly) return;
+    if (!activeNode || isWorkflowRunning || isReadOnly || !isActiveNodeInGraph)
+      return;
     setShowDeleteDialog(false);
 
     const nodeId = activeNode.id;
@@ -335,6 +351,7 @@ export default function NodeDrawer({
     activeNode,
     isWorkflowRunning,
     isReadOnly,
+    isActiveNodeInGraph,
     deleteNode,
     onClose,
     ensureDraft,
@@ -417,7 +434,7 @@ export default function NodeDrawer({
                         <IconButton
                           size="small"
                           onClick={() => setShowDeleteDialog(true)}
-                          disabled={isWorkflowRunning}
+                          disabled={isWorkflowRunning || !isActiveNodeInGraph}
                           sx={{
                             color: "status.danger.fg",
                             "&:hover": {
@@ -465,14 +482,16 @@ export default function NodeDrawer({
               }}
             >
               <PanelErrorBoundary name="NodeConfigurationForm">
-                {isLoadingNodeDetail ? (
-                  <NodeDrawerSkeleton />
-                ) : (
+                {isFormBusy && <NodeDrawerSkeleton />}
+                {/* An edited form stays mounted (hidden) while busy so state
+                    kept outside react-hook-form is not lost. */}
+                {(!isFormBusy || isDirty) && (
                   // Read-only users can view config but not edit it. Blocking
                   // pointer events here (rather than disabling each input)
                   // covers custom controls like Monaco too; scrolling still
                   // works because the outer Box owns the overflow.
                   <Box
+                    hidden={isFormBusy}
                     sx={{
                       ...(isReadOnly && { pointerEvents: "none" }),
                     }}
@@ -519,6 +538,7 @@ export default function NodeDrawer({
             variant="contained"
             color="error"
             onClick={handleDeleteNode}
+            disabled={!isActiveNodeInGraph}
           >
             Delete
           </Button>

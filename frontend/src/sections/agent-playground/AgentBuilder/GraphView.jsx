@@ -345,26 +345,43 @@ export default function GraphView() {
   const onNodeDragStop = useCallback(
     (_event, _node, nodes) => {
       const draggedIds = nodes.map((n) => n.id);
-      const debounceKey = draggedIds.sort().join(",");
+      const debounceKey = [...draggedIds].sort().join(",");
 
       if (positionDebounceRef.current[debounceKey]) {
         clearTimeout(positionDebounceRef.current[debounceKey]);
       }
 
       positionDebounceRef.current[debounceKey] = setTimeout(async () => {
-        const { currentAgent, _isDraftCreating } =
-          useAgentPlaygroundStore.getState();
+        delete positionDebounceRef.current[debounceKey];
+        const rollback = (ids) =>
+          onNodesChange(
+            ids
+              .filter((id) => dragStartPositionRef.current[id])
+              .map((id) => ({
+                type: "position",
+                id,
+                position: dragStartPositionRef.current[id],
+              })),
+          );
 
-        // Don't persist positions if not a draft, or if a draft creation is
-        // in-flight (the version ID hasn't switched to the new draft yet).
-        if (!currentAgent?.is_draft || _isDraftCreating) {
-          delete positionDebounceRef.current[debounceKey];
+        // A saved agent becomes a draft first; an open form is left as is.
+        const draftResult = await ensureDraft({ keepNodeForm: true });
+        if (draftResult === false) {
+          // useSaveDraft already reported the failure.
+          rollback(draggedIds);
           return;
         }
+        // The new positions were part of the draft POST.
+        if (draftResult === "created") return;
 
-        // Already a draft — fire individual PATCH for each node position
+        // PATCH only ids of the current version, at their latest position.
+        // Ids remapped by another edit's draft were already in its POST.
+        const { currentAgent, nodes: storeNodes } =
+          useAgentPlaygroundStore.getState();
+        const moved = storeNodes.filter((n) => draggedIds.includes(n.id));
+        if (moved.length === 0) return;
         Promise.all(
-          nodes.map((n) =>
+          moved.map((n) =>
             updateNodeApi({
               graphId: currentAgent?.id,
               versionId: currentAgent?.version_id,
@@ -374,19 +391,12 @@ export default function GraphView() {
           ),
         ).catch((error) => {
           logger.error("[GraphView] updateNodeApi position failed", error);
-          onNodesChange(
-            nodes.map((n) => ({
-              type: "position",
-              id: n.id,
-              position: dragStartPositionRef.current[n.id],
-            })),
-          );
+          rollback(moved.map((n) => n.id));
           enqueueSnackbar("Failed to save positions", { variant: "error" });
         });
-        delete positionDebounceRef.current[debounceKey];
       }, 500);
     },
-    [onNodesChange],
+    [onNodesChange, ensureDraft],
   );
 
   const onDragOver = useCallback((event) => {
