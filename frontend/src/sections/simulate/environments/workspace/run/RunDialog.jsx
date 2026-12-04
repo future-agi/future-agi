@@ -683,8 +683,7 @@ export default function RunDialog({
           <ScenarioChecklist
             members={listed}
             total={listedTotal}
-            // The last answer stays (dimmed) while new ticks are asked about, so the count doesn't jump.
-            // A pick the version lacks is refused whole, so none of it runs.
+            // The last answer stays (dimmed) while ticks are asked about; a pick the version lacks runs none.
             picked={
               unknownPicks
                 ? 0
@@ -925,6 +924,7 @@ export default function RunDialog({
             <span>
               <Button
                 variant="contained"
+                color="primary"
                 onClick={submit}
                 disabled={!canSubmit}
                 data-testid="run-submit"
