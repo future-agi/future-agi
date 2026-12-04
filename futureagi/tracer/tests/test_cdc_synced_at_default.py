@@ -60,8 +60,7 @@ US_TABLES = ("tracer_eval_logger",)
 
 def _statement(table: str) -> str:
     return (
-        f"ALTER TABLE default.{table} MODIFY COLUMN _peerdb_synced_at "
-        "DEFAULT now64(6);"
+        f"ALTER TABLE default.{table} MODIFY COLUMN _peerdb_synced_at DEFAULT now64(6);"
     )
 
 
