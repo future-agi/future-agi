@@ -17,6 +17,7 @@ from agentcc.services.config_push import (
 )
 from agentcc.services.guardrail_sync import sync_guardrail_policies
 from agentcc.services.org_config_service import get_or_create_org_config
+from agentcc.services.outbound_settings import Lookups
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
@@ -66,6 +67,16 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
             validate_org_config(config)
         return policy, push_org_config(str(org.id), config)
 
+    def _serializer_context(self, request, org):
+        # Every outbound address check of one save shares one deadline and
+        # the lookup slots of this organization and the user who saves, and
+        # each host is looked up once.
+        return {
+            "request": request,
+            "organization": org,
+            "lookups": Lookups(org, request.user),
+        }
+
     def _response(self, policy, synced):
         data = AgentccGuardrailPolicySerializer(policy).data
         data["gateway_synced"] = synced
@@ -79,7 +90,7 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
             if org is None:
                 return self._gm.bad_request("Organization context is required")
             serializer = AgentccGuardrailPolicySerializer(
-                data=request.data, context={"request": request, "organization": org}
+                data=request.data, context=self._serializer_context(request, org)
             )
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
@@ -103,7 +114,7 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
                 instance,
                 data=request.data,
                 partial=kwargs.get("partial", False),
-                context={"request": request, "organization": org},
+                context=self._serializer_context(request, org),
             )
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
@@ -174,7 +185,7 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
                     instance,
                     data={"scope": "key", "applied_keys": key_ids},
                     partial=True,
-                    context={"request": request, "organization": org, "view": self},
+                    context={**self._serializer_context(request, org), "view": self},
                 )
                 if not serializer.is_valid():
                     return self._gm.bad_request(serializer.errors)

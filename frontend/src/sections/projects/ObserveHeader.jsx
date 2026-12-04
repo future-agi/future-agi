@@ -32,6 +32,7 @@ import { resetTraceGridStore, resetSpanGridStore } from "./LLMTracing/states";
 import TagEditor from "src/sections/project/TagEditor";
 import ConfigureProject from "../project-detail/ConfigureProject";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
+import ProjectAgentLink from "./ProjectAgentLink";
 import { ObserveIconButton } from "./SharedComponents";
 import { useGetProjectDetails } from "src/api/project/project-detail";
 import {
@@ -419,6 +420,15 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
               key={observeId}
               projectId={observeId}
               projectName={currentProject?.label}
+            />
+          )}
+          {/* Linked agent in header */}
+          {observeId && projectDetail && (
+            <ProjectAgentLink
+              key={`agent-link-${observeId}`}
+              projectId={observeId}
+              projectName={projectDetail.name || currentProject?.label}
+              linkedAgent={projectDetail.linked_agent ?? null}
             />
           )}
 

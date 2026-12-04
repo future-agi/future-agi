@@ -18,19 +18,26 @@ class RemoveUserInput(PydanticBaseModel):
 class RemoveUserTool(BaseTool):
     name = "remove_user"
     description = (
-        "Removes a user from the organization entirely. This deactivates the user "
-        "and removes all their workspace memberships. Requires Owner or Admin permissions."
+        "Removes a user from the organization: their organization and workspace "
+        "memberships here go inactive. The account itself is deactivated only "
+        "when the user has no other active organization. Requires Owner or "
+        "Admin permissions."
     )
     category = "users"
     input_model = RemoveUserInput
 
     def execute(self, params: RemoveUserInput, context: ToolContext) -> ToolResult:
+        from django.db import transaction
+
+        from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
         from accounts.models.workspace import WorkspaceMembership
         from accounts.services.organization_access import (
             is_organization_admin,
             membership_level,
         )
+        from accounts.views.workspace_management import clear_user_redis_cache
+        from sockets.membership import close_sockets_for_membership
         from tfc.constants.levels import Level
 
         org = context.organization
@@ -64,29 +71,46 @@ class RemoveUserTool(BaseTool):
                 error_code="PERMISSION_DENIED",
             )
 
-        # Remove all workspace memberships in this org
-        ws_memberships = WorkspaceMembership.no_workspace_objects.filter(
-            user=target_user,
-            workspace__organization=org,
-            is_active=True,
-        )
-        ws_count = ws_memberships.count()
-        ws_memberships.update(is_active=False, deleted=True)
+        # As DeactivateUserAPIView does: the memberships in this organization
+        # go inactive (kept, so Reactivate can restore them), and the account
+        # goes off only when no other organization membership is active. Lock
+        # order: the account row, then its membership rows.
+        clear_user_redis_cache(target_user.id)
+        with transaction.atomic():
+            target_user.lock_row()
+            OrganizationMembership.no_workspace_objects.filter(
+                user=target_user, organization=org
+            ).update(is_active=False)
+            ws_count = WorkspaceMembership.no_workspace_objects.filter(
+                user=target_user,
+                workspace__organization=org,
+                is_active=True,
+            ).update(is_active=False)
+            has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
+                user=target_user, is_active=True
+            ).exists()
+            if not has_other_orgs:
+                # Recorded as this organization's, so only it can turn the
+                # account back on. One that is already off keeps its source.
+                target_user.deactivate_account(org.id)
 
-        # Deactivate the user
-        target_user.is_active = False
-        target_user.save()
+        # The membership bulk updates above send no model signal.
+        close_sockets_for_membership(target_user.id, org.id)
 
+        if target_user.is_active:
+            action = (
+                "User has been removed from all workspaces in this organization. "
+                "Their account stays active for their other organizations."
+            )
+        else:
+            action = "User has been deactivated and removed from all workspaces."
         info = key_value_block(
             [
                 ("User", f"{target_user.name} ({target_user.email})"),
                 ("User ID", f"`{target_user.id}`"),
                 ("Status", "Removed"),
                 ("Workspace Memberships Removed", str(ws_count)),
-                (
-                    "Action",
-                    "User has been deactivated and removed from all workspaces.",
-                ),
+                ("Action", action),
             ]
         )
         content = section("User Removed", info)

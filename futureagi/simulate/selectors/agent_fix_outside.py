@@ -9,12 +9,13 @@ these reads give a coding agent names a held-back case, and Future AGI runs ever
 and computes its verdict."""
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from decimal import Decimal
 from hashlib import sha256
-from typing import Any
+from typing import Any, TypeVar
 from uuid import UUID
 
+from django.db import transaction
 from django.db.models import Q, QuerySet
 from pydantic import ValidationError
 
@@ -64,7 +65,12 @@ from simulate.selectors.agent_fix import (
     split_seed,
     verdict_tiers,
 )
-from simulate.selectors.evidence_import import evidence_origins
+from simulate.selectors.evidence_import import (
+    SessionTraces,
+    evidence_origins,
+    tied_case_ids,
+    unreadable_case_ids,
+)
 from simulate.selectors.held_back import coding_agent_reader
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_engine import (
@@ -73,9 +79,17 @@ from simulate.services.agent_fix_engine import (
     run_source_archive,
 )
 from simulate.services.evidence_drafts import scenario_key_for
-from simulate.services.harness_verify import read_held_back, require_held_back
+from simulate.services.harness_verify import (
+    preview_held_back,
+    preview_required_held_back,
+    read_held_back,
+    require_held_back,
+)
 from simulate.services.harness_versioning.locked_versions import run_locked_version
 from simulate.services.hosted_harness import HostedHarnessError
+
+# What a read served by read_then_mark returns.
+_Served = TypeVar("_Served")
 
 HELD_BACK_RULE = (
     "Do not read held-back cases or any held-back field of an Epoch. Future AGI checks"
@@ -178,29 +192,118 @@ def cases_readable(request: Any, environment: HostedHarnessJob) -> Readable | No
     return frozenset(chosen.seen_keys) if chosen is not None else frozenset()
 
 
-def import_readable(
-    request: Any, environment: HostedHarnessJob, evidence_import: EvidenceImport
-) -> Readable | None:
-    """cases_readable for a read of ``evidence_import``. A coding agent reads each case
-    not added yet, one it made itself or a person's, so each joins the cases its
-    environment shows it (require_held_back) before the read is served: no suite it is
-    added to later holds it back, and no verdict claims a check on it. Its scenario key
-    is set when the case is made (scenario_key_for), so the first read marks it: the
-    create that made it, or a read of a person's import. A case that repeats another
-    import's case holds the same conversation, so that case is marked too. With no
-    suite version nothing can be marked, so the read is refused."""
+def previewed_readable(request: Any, environment: HostedHarnessJob) -> Readable | None:
+    """cases_readable as it reads now, without marking any case as read: what a call
+    that may still be refused reads its cases with first (read_then_mark)."""
     if coding_agent_reader(request) is None:
         return None
-    pending = evidence_import.cases.exclude(
+    chosen = preview_held_back(environment)
+    return frozenset(chosen.seen_keys) if chosen is not None else frozenset()
+
+
+def read_then_mark(
+    request: Any,
+    environment: HostedHarnessJob,
+    read: Callable[[Readable | None], _Served],
+) -> _Served:
+    """``read`` served with cases_readable, read before any case is marked as read: a
+    read refused, as when Observe cannot say which session a trace is in
+    (tied_case_ids), marks nothing. Marked once it is read; when the marking changes
+    the cases a coding agent may read, as a call between the two can, it is read again
+    with those, and a refusal then rolls the marking back."""
+    readable = previewed_readable(request, environment)
+    served = read(readable)
+    if readable is None:
+        return served
+    with transaction.atomic():
+        marked = cases_readable(request, environment)
+        if marked != readable:
+            served = read(marked)
+    return served
+
+
+def import_readable(
+    request: Any,
+    environment: HostedHarnessJob,
+    evidence_import: EvidenceImport,
+    *,
+    traces: SessionTraces | None = None,
+) -> Readable | None:
+    """cases_readable for a read of ``evidence_import``. A coding agent reads each case
+    of it but those held back, added or not. Each not added yet, one it made itself or
+    a person's, joins the cases its environment shows it (require_held_back) before
+    the read is served: no suite it is added to later holds it back, and no verdict
+    claims a check on it. Its scenario key is set when the case is made
+    (scenario_key_for), so the first read marks it: the create that made it, or a read
+    of a person's import. Every case not added yet that holds the same evidence as one
+    it reads, added or not, in any import (tied_case_ids, as the read hides them), is
+    marked too: those stored by the time of the read. A case of the same evidence
+    stored after it is not marked by this read. With no suite version nothing can be
+    marked, so the read is refused.
+
+    Every case is followed before any is marked: a read refused because Observe cannot
+    say which session a trace is in marks nothing. ``traces`` keeps what Observe said
+    for the rest of the request: the read that serves the import with the cases
+    returned follows no case this one did not, so it never asks Observe again."""
+    if coding_agent_reader(request) is None:
+        return None
+    if traces is None:
+        traces = SessionTraces(environment.id)
+    seen = frozenset(preview_required_held_back(environment).seen_keys)
+    keys = _shown_keys(environment, evidence_import, seen, traces)
+    # Marked only now, as before: first every case it may read, then the cases the
+    # read shows.
+    with transaction.atomic():
+        marked = frozenset(require_held_back(environment).seen_keys)
+        if marked != seen:
+            # Changed since the preview, by another call: followed again with the
+            # cases marked; a refusal now rolls the marking back.
+            keys = _shown_keys(environment, evidence_import, marked, traces)
+        readable = frozenset(require_held_back(environment, keys).seen_keys)
+    return readable
+
+
+def resolve_import_readable(
+    request: Any,
+    environment: HostedHarnessJob,
+    evidence_import: EvidenceImport,
+    traces: SessionTraces,
+) -> None:
+    """Ask Observe now, into ``traces``, what import_readable of ``evidence_import``
+    asks it, marking nothing: a call that stores something before it reads the import
+    back is refused before it stores anything when Observe cannot say. A stop does
+    not ask first: it is stored, and only its reply is refused. Without a suite
+    version it asks nothing: import_readable refuses that read as before."""
+    if coding_agent_reader(request) is None:
+        return
+    chosen = preview_held_back(environment)
+    if chosen is None:
+        return
+    _shown_keys(environment, evidence_import, frozenset(chosen.seen_keys), traces)
+
+
+def _shown_keys(
+    environment: HostedHarnessJob,
+    evidence_import: EvidenceImport,
+    readable: Readable,
+    traces: SessionTraces,
+) -> list[str]:
+    """The scenario keys of the cases of ``evidence_import`` not added yet that a
+    coding agent reading ``readable`` is shown, with every case not added yet holding
+    the same evidence as one of them. Reads only; asks Observe through ``traces``."""
+    # A case tied to a held-back one (a variant of its source, a repeat, a case
+    # merged into it, the same source or conversation, or one of its traces read
+    # under another kind) is never shown, so it is never marked either: marking it
+    # would make it readable once it is added.
+    hidden = unreadable_case_ids(environment.id, readable, traces=traces)
+    # The read shows every case of the import but the hidden ones, added cases too.
+    shown = tied_case_ids(
+        environment.id, evidence_import.cases.all(), apart=hidden, traces=traces
+    )
+    pending = EvidenceImportCase.no_workspace_objects.filter(id__in=shown).exclude(
         status=EvidenceImportCase.Status.ADDED
-    ).select_related("duplicate_of")
-    keys = [
-        scenario_key_for(one)
-        for case in pending
-        for one in (case, case.duplicate_of)
-        if one is not None
-    ]
-    return frozenset(require_held_back(environment, keys).seen_keys)
+    )
+    return [scenario_key_for(case) for case in pending.only("id")]
 
 
 def epoch_cases(request: Mapping[str, Any], ran: Iterable[str]) -> set[str]:

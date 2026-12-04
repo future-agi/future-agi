@@ -1095,7 +1095,9 @@ def build_preflight(
     check, its stored code and the credential names it answers for."""
     from simulate.models import CodeArchive
     from simulate.services.harness_agent_versions import (
+        LEGACY_VERSION_REFUSAL,
         VERSION_UNOWNED,
+        names_without_values,
         values_to_warn_of,
         version_build_refusal,
         version_credential_names,
@@ -1172,11 +1174,15 @@ def build_preflight(
             "the upload is stored" if present else "the upload expired; upload again",
         )
     names = version_credential_names(runtime) if runtime is not None else []
+    # The build refuses a version whose names nothing can answer: say so here too.
+    unanswered = names_without_values(runtime)
     check(
         "credentials",
-        True,
+        not unanswered,
         (
-            "1 credential name comes from the version"
+            LEGACY_VERSION_REFUSAL
+            if unanswered
+            else "1 credential name comes from the version"
             if len(names) == 1
             else f"{len(names)} credential names come from the version"
         ),
