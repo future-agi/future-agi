@@ -57,6 +57,7 @@ from simulate.selectors.debug_failures import (
     failing_call_count,
     has_debug_failures_analysis,
 )
+from simulate.selectors.run_resume import unfinished_summaries
 from simulate.selectors.runs import user_executions
 from simulate.serializers.requests.call_execution import (
     CallExecutionFilterSerializer,
@@ -5927,6 +5928,7 @@ class RunTestExecutionsView(APIView):
             stops = stop_summaries(
                 test_execution.id for test_execution in result_page or []
             )
+            unfinished = unfinished_summaries(list(result_page or []))
 
             for test_execution in result_page:
                 # Use annotated values instead of querying
@@ -6110,6 +6112,7 @@ class RunTestExecutionsView(APIView):
                         **graded[test_execution.id],
                         **_version_labels(version_labels, test_execution.id),
                         "stop": stops.get(str(test_execution.id)),
+                        "unfinished": unfinished.get(test_execution.id),
                     }
                 )
 

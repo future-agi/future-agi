@@ -98618,6 +98618,34 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
           .describe(
             "The locked version the run of a split ran under; null without a split.",
           ),
+        unfinished: zod
+          .object({
+            count: zod.number().min(1).optional(),
+            total: zod.number().min(1).optional(),
+            reasons: zod
+              .array(
+                zod.object({
+                  reason: zod
+                    .enum([
+                      "stopped",
+                      "timed_out",
+                      "usage_limit",
+                      "platform_error",
+                      "could_not_start",
+                      "not_started",
+                      "other",
+                    ])
+                    .optional(),
+                  count: zod.number().min(1).optional(),
+                }),
+              )
+              .optional(),
+            resumable: zod.boolean().optional(),
+          })
+          .nullish()
+          .describe(
+            "Calls of a settled run that did not finish (the resume and billing rule), by reason; null while the run is live, for a run with none, and for a run without per-call allocations.",
+          ),
       }),
     )
     .optional(),

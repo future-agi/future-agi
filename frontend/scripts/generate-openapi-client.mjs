@@ -1476,6 +1476,13 @@ export type ${jsonAlias} = JsonValueApi;`,
         );
       }
     }
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface TestExecutionItemResponseApi {",
+      "unfinished?: RunUnfinishedApi;",
+      "unfinished?: RunUnfinishedApi | null;",
+      "TestExecutionItemResponseApi.unfinished nullable",
+    );
 
     for (const metadataType of [
       "SpanListMetadataApi",
@@ -2009,6 +2016,13 @@ export type ${jsonAlias} = JsonValueApi;`,
         `${response} split and locked version nullable`,
       );
     }
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const SimulateRunTestsExecutionsListResponse = zod.object({",
+      /("unfinished": zod\.object\(\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}\))\.optional\(\)/,
+      "$1.nullish()",
+      "SimulateRunTestsExecutionsListResponse unfinished nullable",
+    );
     // The same nullable nudge fields.
     for (const response of [
       "SimulateApiHarnessEnvironmentsNudgesResponseItem",
