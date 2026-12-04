@@ -6,15 +6,40 @@ Linear tickets keep landing with a backlink to the cluster and — when a
 cluster RCA has run — its synthesis, fix, confidence, and (UUID-only)
 evidence traces inline. When a trace is supplied, the evaluator's reasoning
 for that sampled trace is appended best-effort.
+
+The connection-scope tests at the end call both views directly and pin which
+organization's Linear connection they use: only the one resolved for the
+request, never the user's stored organization.
 """
 
 import uuid
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+import pytest
 from django.test import SimpleTestCase, override_settings
+from rest_framework.test import APIRequestFactory, force_authenticate
 
+from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import Workspace
+from integrations.models.integration_connection import (
+    ConnectionStatus,
+    IntegrationConnection,
+    IntegrationPlatform,
+)
+from model_hub.models.ai_model import AIModel
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    set_workspace_context,
+)
+from tracer.models.project import Project
+from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.views.feed.linear_issue_view import (
+    CreateLinearIssueView,
+    LinearTeamsView,
     _build_issue_description,
     _cluster_url,
 )
@@ -204,3 +229,264 @@ class TestBuildIssueDescriptionTraceJudge(SimpleTestCase):
         mock_judge.assert_not_called()
         assert "[View in Future AGI](" in body
         assert "## Evaluator reasoning" not in body
+
+
+# ---------------------------------------------------------------------------
+# Connection scope: the request's organization, never the user's stored one
+# ---------------------------------------------------------------------------
+
+TOKEN_A = "linear-key-org-a"
+TOKEN_B = "linear-key-org-b"
+
+
+@pytest.fixture
+def _error_feed_entitled(monkeypatch):
+    # The license gate is covered elsewhere; open it so the view body runs.
+    monkeypatch.setattr("tfc.ee_gating.check_ee_feature", lambda *a, **k: None)
+
+
+def _decrypt_stub(raw):
+    """Stand-in for CredentialManager.decrypt: the stored bytes are the key."""
+    return {"api_key": bytes(raw).decode()}
+
+
+def _linear_http_response(*args, json=None, headers=None, **kwargs):
+    """Fake Linear GraphQL reply; team ids and issue keys name the key used."""
+    api_key = headers["Authorization"]
+    response = MagicMock()
+    response.raise_for_status.return_value = None
+    if "issueCreate" in json["query"]:
+        response.json.return_value = {
+            "data": {
+                "issueCreate": {
+                    "success": True,
+                    "issue": {
+                        "id": f"issue-{api_key}",
+                        "identifier": f"KEY-{api_key}",
+                        "url": f"https://linear.app/example/issue/{api_key}",
+                        "title": "Upstream timeout",
+                    },
+                }
+            }
+        }
+    else:
+        response.json.return_value = {
+            "data": {
+                "teams": {
+                    "nodes": [{"id": f"team-{api_key}", "name": "Team", "key": "T"}]
+                }
+            }
+        }
+    return response
+
+
+def _used_keys(http_post):
+    return [
+        call.kwargs["headers"]["Authorization"] for call in http_post.call_args_list
+    ]
+
+
+def _join_second_org(user):
+    organization = Organization.objects.create(name="Second Organization")
+    workspace = Workspace.objects.create(
+        name="Second Workspace",
+        organization=organization,
+        is_default=True,
+        is_active=True,
+        created_by=user,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=user,
+        organization=organization,
+        role=OrganizationRoles.OWNER,
+        level=Level.OWNER,
+        is_active=True,
+    )
+    return organization, workspace
+
+
+def _linear_connection(organization, workspace, user, api_key):
+    return IntegrationConnection.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+        platform=IntegrationPlatform.LINEAR,
+        display_name="Linear",
+        host_url="https://linear.app",
+        encrypted_credentials=api_key.encode(),
+        external_project_name="linear",
+        status=ConnectionStatus.ACTIVE,
+        backfill_completed=True,
+    )
+
+
+def _feed_cluster(organization, workspace, cluster_id):
+    project = Project.objects.create(
+        name=f"Project {cluster_id}",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    return TraceErrorGroup.objects.create(
+        project=project,
+        cluster_id=cluster_id,
+        error_type="timeout",
+        title="Upstream timeout",
+    )
+
+
+def _call_view(view, request, user, organization, workspace, **view_kwargs):
+    """Run ``view`` with the scope authentication would have resolved.
+
+    force_authenticate skips the authentication class, so the request's
+    organization/workspace and the model-manager context are set here the
+    way that class sets them.
+    """
+    force_authenticate(request, user=user)
+    if organization is not None:
+        request.organization = organization
+    request.workspace = workspace
+    clear_workspace_context()
+    set_workspace_context(workspace=workspace, organization=organization, user=user)
+    try:
+        with (
+            patch(
+                "tracer.views.feed.linear_issue_view.CredentialManager.decrypt",
+                side_effect=_decrypt_stub,
+            ),
+            patch(
+                "integrations.services.linear_service.requests.post",
+                side_effect=_linear_http_response,
+            ) as http_post,
+        ):
+            response = view.as_view()(request, **view_kwargs)
+    finally:
+        clear_workspace_context()
+    return response, http_post
+
+
+def _get_teams(user, organization, workspace):
+    request = APIRequestFactory().get("/tracer/feed/integrations/linear/teams/")
+    return _call_view(LinearTeamsView, request, user, organization, workspace)
+
+
+def _create_issue(user, organization, workspace, cluster):
+    request = APIRequestFactory().post(
+        f"/tracer/feed/issues/{cluster.cluster_id}/create-linear-issue/",
+        {"team_id": "team-local-test"},
+        format="json",
+    )
+    return _call_view(
+        CreateLinearIssueView,
+        request,
+        user,
+        organization,
+        workspace,
+        cluster_id=cluster.cluster_id,
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
+@pytest.mark.parametrize("workspace_resolved", [True, False])
+def test_member_of_two_orgs_acting_in_second_org_uses_only_its_connection(
+    user, organization, workspace, workspace_resolved
+):
+    org_b, workspace_b = _join_second_org(user)
+    _linear_connection(organization, workspace, user, TOKEN_A)
+    _linear_connection(org_b, workspace_b, user, TOKEN_B)
+    cluster_b = _feed_cluster(org_b, workspace_b, "E-ORG-B")
+    request_workspace = workspace_b if workspace_resolved else None
+
+    response, http_post = _get_teams(user, org_b, request_workspace)
+
+    assert response.status_code == 200
+    assert response.data["result"]["connected"] is True
+    assert [team["id"] for team in response.data["result"]["teams"]] == [
+        f"team-{TOKEN_B}"
+    ]
+    assert _used_keys(http_post) == [TOKEN_B]
+
+    response, http_post = _create_issue(user, org_b, request_workspace, cluster_b)
+
+    assert response.status_code == 200
+    assert response.data["result"]["issue_id"] == f"KEY-{TOKEN_B}"
+    assert _used_keys(http_post) == [TOKEN_B]
+    cluster_b.refresh_from_db()
+    assert cluster_b.external_issue_id == f"KEY-{TOKEN_B}"
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
+@pytest.mark.parametrize("workspace_resolved", [True, False])
+def test_former_member_with_stale_profile_org_never_gets_old_org_connection(
+    user, organization, workspace, workspace_resolved
+):
+    org_b, workspace_b = _join_second_org(user)
+    _linear_connection(organization, workspace, user, TOKEN_A)
+    cluster_b = _feed_cluster(org_b, workspace_b, "E-ORG-B")
+    # Removed from org A, but the stored profile organization still names A.
+    OrganizationMembership.no_workspace_objects.filter(
+        user=user, organization=organization
+    ).update(is_active=False)
+    user.refresh_from_db()
+    assert user.organization_id == organization.id
+    # Without a resolved workspace the default manager adds no workspace
+    # filter, so a lookup by the stored organization would find A's row.
+    request_workspace = workspace_b if workspace_resolved else None
+
+    response, http_post = _get_teams(user, org_b, request_workspace)
+
+    assert response.status_code == 200
+    assert response.data["result"] == {"connected": False, "teams": []}
+    http_post.assert_not_called()
+
+    response, http_post = _create_issue(user, org_b, request_workspace, cluster_b)
+
+    assert response.status_code == 400
+    http_post.assert_not_called()
+    assert TOKEN_A not in _used_keys(http_post)
+    cluster_b.refresh_from_db()
+    assert not cluster_b.external_issue_url
+    assert not cluster_b.external_issue_id
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
+def test_unresolved_request_org_does_not_fall_back_to_profile_org(
+    user, organization, workspace
+):
+    _linear_connection(organization, workspace, user, TOKEN_A)
+
+    response, http_post = _get_teams(user, None, None)
+
+    assert response.status_code == 200
+    assert response.data["result"] == {"connected": False, "teams": []}
+    http_post.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
+def test_single_org_member_keeps_using_their_org_connection(
+    user, organization, workspace
+):
+    _linear_connection(organization, workspace, user, TOKEN_A)
+    cluster = _feed_cluster(organization, workspace, "E-ORG-A")
+
+    response, http_post = _get_teams(user, organization, workspace)
+
+    assert response.status_code == 200
+    assert response.data["result"]["connected"] is True
+    assert [team["id"] for team in response.data["result"]["teams"]] == [
+        f"team-{TOKEN_A}"
+    ]
+    assert _used_keys(http_post) == [TOKEN_A]
+
+    response, http_post = _create_issue(user, organization, workspace, cluster)
+
+    assert response.status_code == 200
+    assert response.data["result"]["issue_id"] == f"KEY-{TOKEN_A}"
+    assert _used_keys(http_post) == [TOKEN_A]
+    cluster.refresh_from_db()
+    assert cluster.external_issue_id == f"KEY-{TOKEN_A}"

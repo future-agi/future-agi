@@ -9,6 +9,7 @@ import uuid as _uuid
 
 import structlog
 from django.conf import settings
+from django.db.models import Q
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -151,6 +152,52 @@ def _build_issue_description(cluster: TraceErrorGroup, trace_id: str | None) -> 
     return "\n\n".join(parts)
 
 
+def _linear_connection_for_request(request):
+    """Return the request scope's usable Linear connection, or None.
+
+    Only the organization and workspace that authentication resolved for
+    this request (after confirming an active membership) are used. The
+    user's stored organization is never consulted: it can still name an
+    organization the user has switched away from or no longer belongs to.
+    Returns None when no organization was resolved, when the resolved
+    workspace is outside it, or when no usable connection exists.
+    """
+    from integrations.models.integration_connection import (
+        ConnectionStatus,
+        IntegrationConnection,
+    )
+
+    organization = getattr(request, "organization", None)
+    if organization is None:
+        return None
+
+    scope = Q(organization=organization)
+    workspace = getattr(request, "workspace", None)
+    if workspace is not None:
+        if str(workspace.organization_id) != str(organization.id):
+            return None
+        if getattr(workspace, "is_default", False):
+            # Same rule as the default model manager: the default workspace
+            # also sees rows saved under its organization's default workspace.
+            scope &= Q(workspace=workspace) | Q(
+                workspace__is_default=True,
+                workspace__organization_id=organization.id,
+            )
+        else:
+            scope &= Q(workspace=workspace)
+
+    return (
+        IntegrationConnection.objects.filter(
+            scope,
+            platform=IntegrationPlatform.LINEAR,
+            deleted=False,
+        )
+        .exclude(status=ConnectionStatus.ERROR)
+        .order_by("-created_at")
+        .first()
+    )
+
+
 class CreateLinearIssueView(ErrorFeedLicenseRequired, APIView):
     """POST /tracer/feed/issues/{cluster_id}/create-linear-issue/"""
 
@@ -185,22 +232,8 @@ class CreateLinearIssueView(ErrorFeedLicenseRequired, APIView):
                 }
             )
 
-        # Find active Linear connection for this org
-        from integrations.models.integration_connection import (
-            ConnectionStatus,
-            IntegrationConnection,
-        )
-
-        connection = (
-            IntegrationConnection.objects.filter(
-                organization=request.user.organization,
-                platform=IntegrationPlatform.LINEAR,
-                deleted=False,
-            )
-            .exclude(status=ConnectionStatus.ERROR)
-            .order_by("-created_at")
-            .first()
-        )
+        # Find the active Linear connection for the request's organization
+        connection = _linear_connection_for_request(request)
         if connection is None:
             return self._gm.bad_request(
                 "No active Linear integration found. "
@@ -305,7 +338,7 @@ class LinearTeamsView(ErrorFeedLicenseRequired, APIView):
     """GET /tracer/feed/integrations/linear/teams/
 
     Returns the list of Linear teams for the team picker dropdown.
-    Requires an active Linear integration for the user's org.
+    Requires an active Linear integration for the request's organization.
     """
 
     permission_classes = [IsAuthenticated]
@@ -315,21 +348,7 @@ class LinearTeamsView(ErrorFeedLicenseRequired, APIView):
         responses={200: LinearTeamsResponseSerializer, **ERROR_RESPONSES},
     )
     def get(self, request):
-        from integrations.models.integration_connection import (
-            ConnectionStatus,
-            IntegrationConnection,
-        )
-
-        connection = (
-            IntegrationConnection.objects.filter(
-                organization=request.user.organization,
-                platform=IntegrationPlatform.LINEAR,
-                deleted=False,
-            )
-            .exclude(status=ConnectionStatus.ERROR)
-            .order_by("-created_at")
-            .first()
-        )
+        connection = _linear_connection_for_request(request)
         if connection is None:
             return self._gm.success_response(
                 {
