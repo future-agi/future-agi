@@ -66,6 +66,21 @@ const records = [
 // Role badges or message text that would appear if a record became a message.
 const recordTexts = ["admin", "viewer", "owner", "tool", "Reply", "Message"];
 
+// Assistant replies carried outside content, which is null.
+const nullContentReplies = [
+  [
+    "refusal",
+    { refusal: "Request declined." },
+    '"refusal":"Request declined."',
+  ],
+  [
+    "function_call",
+    { function_call: { name: "findOwner", arguments: "{}" } },
+    '"name":"findOwner"',
+  ],
+  ["audio", { audio: { id: "audio-1" } }, '"id":"audio-1"'],
+];
+
 // Message metadata the card cannot render is dropped, not displayed.
 const invalidMetadata = [
   ["name", { name: { value: "HIDDEN_META" } }],
@@ -122,6 +137,22 @@ describe.each(["chat", "markdown"])(
       expect(screen.getByText(prompt)).toBeVisible();
       texts.forEach((text) => expect(screen.getByText(text)).toBeVisible());
     });
+
+    it.each(nullContentReplies)(
+      "renders an output array with a content:null %s reply as chat",
+      (_label, reply, json) => {
+        const output = [
+          { role: "assistant", content: "Owners: Ann and Bo." },
+          { role: "assistant", content: null, ...reply },
+        ];
+        const { container } = render(preview(JSON.stringify(output), mode));
+        expect(screen.getByText(prompt)).toBeVisible();
+        // One card per message, not one JSON reply holding both.
+        expect(screen.getAllByText("assistant")).toHaveLength(2);
+        expect(screen.getByText("Owners: Ann and Bo.")).toBeVisible();
+        expect(container).toHaveTextContent(json);
+      },
+    );
 
     it.each(["array", "object"])(
       "renders tool_calls metadata in a %s output as a tool call card",

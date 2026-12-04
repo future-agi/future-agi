@@ -134,7 +134,10 @@ function isMessageRecord(msg) {
   const hasBody =
     isString(content) ||
     isPartList(content) ||
-    (content == null &&
+    // A reply in another field (refusal, function_call, audio) comes with
+    // content: null; normalizeMessage shows such a message as its JSON.
+    content === null ||
+    (content === undefined &&
       (isPartList(msg.parts) ||
         (isToolCallList(msg.tool_calls) && msg.tool_calls.length > 0) ||
         (isToolCallList(msg.toolCalls) && msg.toolCalls.length > 0)));
