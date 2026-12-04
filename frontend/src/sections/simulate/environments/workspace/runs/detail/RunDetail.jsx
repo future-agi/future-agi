@@ -28,7 +28,12 @@ import {
   useOptimizationRuns,
 } from "src/api/simulate-environments/runDetail";
 import { runSummaryKey } from "src/api/simulate-environments/runCalls";
-import { useLiveRun } from "src/api/simulate-environments/liveRun";
+import {
+  liveRunKey,
+  liveRunTrialsKeyPrefix,
+  useLiveRun,
+} from "src/api/simulate-environments/liveRun";
+import { runCostKey } from "src/api/simulate-environments/runCost";
 import { exportRunResults } from "src/api/simulate-environments/runAnalytics";
 import {
   callDetailKeyPrefix,
@@ -195,6 +200,7 @@ export default function RunDetail({
     const gradingChanged =
       was.executionStatus !== executionStatus &&
       (was.executionStatus === "evaluating" ||
+        executionStatus === "evaluating" ||
         ["completed", "failed", "cancelled"].includes(executionStatus));
     if (finished || gradingChanged || (was.scoringPending && !scoringPending)) {
       queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
@@ -204,6 +210,11 @@ export default function RunDetail({
       });
       queryClient.invalidateQueries({ queryKey: compareRunsKeyPrefix });
       queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
+      queryClient.invalidateQueries({ queryKey: liveRunKey(executionId) });
+      queryClient.invalidateQueries({
+        queryKey: liveRunTrialsKeyPrefix(executionId),
+      });
+      queryClient.invalidateQueries({ queryKey: runCostKey(executionId) });
     }
   }, [executionStatus, scoringPending, executionId, queryClient]);
 
@@ -223,10 +234,12 @@ export default function RunDetail({
     run: liveRun.run,
     trials: liveRun.trials,
   });
+  const isRegrading = executionStatus === "evaluating";
   const showLiveResultsHeader = Boolean(
     liveViewEnabled &&
       liveRun.run &&
-      liveHandoff.viewMode === LIVE_RUN_VIEW_MODE.RESULTS,
+      liveHandoff.viewMode === LIVE_RUN_VIEW_MODE.RESULTS &&
+      !isRegrading,
   );
   // A live run has no final results yet, so its header actions wait for it to
   // finish. Stop simulation is the exception and stays in its own control.

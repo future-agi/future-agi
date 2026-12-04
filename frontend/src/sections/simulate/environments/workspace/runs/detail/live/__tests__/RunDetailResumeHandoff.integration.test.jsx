@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
 import { createTheme, ThemeProvider } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
@@ -12,6 +16,7 @@ import {
   LIVE_TRIAL_VERDICT,
 } from "src/api/simulate-environments/liveRun";
 import { RUN_COST_STATE } from "src/api/simulate-environments/runCost";
+import { runSummaryKey } from "src/api/simulate-environments/runCalls";
 
 const axiosGet = vi.fn();
 const axiosPost = vi.fn();
@@ -98,8 +103,25 @@ vi.mock("notistack", async (importOriginal) => ({
 vi.mock("../../RunAnalytics", () => ({ default: () => null }));
 vi.mock("../../RunReport", () => ({ default: () => null }));
 vi.mock("../../CallDrawer", () => ({ default: () => null }));
-vi.mock("../../AllEvaluationsDrawer", () => ({ default: () => null }));
-vi.mock("../../RunEvalDialogs", () => ({ default: () => null }));
+vi.mock("../../AllEvaluationsDrawer", () => ({
+  default: ({ open, onRerun }) =>
+    open ? (
+      <button
+        type="button"
+        onClick={() => onRerun?.([{ id: "eval-1", name: "Politeness" }])}
+      >
+        Select eval to regrade
+      </button>
+    ) : null,
+}));
+vi.mock("../../RunEvalDialogs", () => ({
+  default: ({ confirming, onConfirm }) =>
+    confirming ? (
+      <button type="button" onClick={() => onConfirm?.(confirming)}>
+        Confirm run evals
+      </button>
+    ) : null,
+}));
 vi.mock("../../TestRepairedBanner", () => ({ default: () => null }));
 vi.mock("../../fixmyagent/FixMyAgentDrawer", () => ({ default: () => null }));
 vi.mock("../../fixmyagent/LaunchOptimizationDrawer", () => ({
@@ -316,25 +338,28 @@ describe("RunDetail real useLiveRun resume & rerun cache invalidation", () => {
         mutations: { retry: false },
       },
     });
-    return render(
-      <ThemeProvider theme={theme}>
-        <QueryClientProvider client={queryClient}>
-          <MemoryRouter
-            initialEntries={[
-              `/dashboard/simulate/environments/env-1/runs/rt-1/${EXECUTION_ID}`,
-            ]}
-          >
-            <RunDetail
-              env={ENV}
-              backed
-              testId="rt-1"
-              executionId={EXECUTION_ID}
-              onStartRun={vi.fn()}
-            />
-          </MemoryRouter>
-        </QueryClientProvider>
-      </ThemeProvider>,
-    );
+    return {
+      queryClient,
+      ...render(
+        <ThemeProvider theme={theme}>
+          <QueryClientProvider client={queryClient}>
+            <MemoryRouter
+              initialEntries={[
+                `/dashboard/simulate/environments/env-1/runs/rt-1/${EXECUTION_ID}`,
+              ]}
+            >
+              <RunDetail
+                env={ENV}
+                backed
+                testId="rt-1"
+                executionId={EXECUTION_ID}
+                onStartRun={vi.fn()}
+              />
+            </MemoryRouter>
+          </QueryClientProvider>
+        </ThemeProvider>,
+      ),
+    };
   }
 
   it("resuming a stopped run invalidates liveRunKey, reconnects streaming, and clears the Stopped header & finished-only filter", async () => {
@@ -467,5 +492,376 @@ describe("RunDetail real useLiveRun resume & rerun cache invalidation", () => {
         filters: {},
       }),
     );
+  });
+
+  it("Run evals from a terminal run with cached final cost clears Completed during evaluating and refreshes live status and final cost after grading settles", async () => {
+    const COMPLETED_BEFORE = {
+      ...STOPPED_SNAPSHOT,
+      cursor: "cur-completed-1",
+      run: {
+        ...STOPPED_SNAPSHOT.run,
+        status: LIVE_RUN_STATUS.COMPLETED,
+        stops: [],
+        counts: {
+          ...STOPPED_SNAPSHOT.run.counts,
+          total: 2,
+          done: 2,
+          passed: 1,
+          failed: 1,
+          interrupted: 0,
+        },
+      },
+      trials: [
+        STOPPED_SNAPSHOT.trials[0],
+        {
+          ...STOPPED_SNAPSHOT.trials[1],
+          state: LIVE_TRIAL_STATE.DONE,
+          verdict: LIVE_TRIAL_VERDICT.FAILED,
+        },
+      ],
+    };
+    const COMPLETED_AFTER = {
+      ...COMPLETED_BEFORE,
+      cursor: "cur-completed-2",
+      run: {
+        ...COMPLETED_BEFORE.run,
+        counts: {
+          ...COMPLETED_BEFORE.run.counts,
+          passed: 2,
+          failed: 0,
+        },
+      },
+      trials: [
+        COMPLETED_BEFORE.trials[0],
+        {
+          ...COMPLETED_BEFORE.trials[1],
+          verdict: LIVE_TRIAL_VERDICT.PASSED,
+        },
+      ],
+    };
+    const FINAL_COST_BEFORE = {
+      ...COST_PAYLOAD,
+      state: RUN_COST_STATE.FINAL,
+      final_reason: "All usage events settled.",
+      credits_total: 14.5,
+      by_action: [
+        {
+          action: "voice_call",
+          quantity: 10,
+          unit: "minutes",
+          rate: 1.45,
+          credits: 14.5,
+          share: 1,
+        },
+      ],
+      history: [
+        {
+          at: "2026-12-04T10:15:00.000Z",
+          event: "Initial simulation run",
+          credits: 14.5,
+        },
+      ],
+    };
+    const FINAL_COST_AFTER = {
+      ...FINAL_COST_BEFORE,
+      credits_total: 18.25,
+      by_action: [
+        {
+          action: "voice_call",
+          quantity: 10,
+          unit: "minutes",
+          rate: 1.45,
+          credits: 14.5,
+          share: 14.5 / 18.25,
+        },
+        {
+          action: "evals",
+          quantity: 2,
+          unit: "evaluations",
+          rate: 1.875,
+          credits: 3.75,
+          share: 3.75 / 18.25,
+        },
+      ],
+      history: [
+        ...FINAL_COST_BEFORE.history,
+        {
+          at: "2026-12-04T10:20:00.000Z",
+          event: "Re-graded evaluations",
+          credits: 3.75,
+        },
+      ],
+    };
+
+    let phase = "initial";
+    let liveFetchCount = 0;
+    let costFetchCount = 0;
+
+    useRunDetail.mockImplementation((_runTestId, executionId) => {
+      const summaryQuery = useQuery({
+        queryKey: runSummaryKey(executionId),
+        queryFn: async () => {
+          if (phase === "evaluating") {
+            return {
+              executionStatus: "evaluating",
+              status: "running",
+              runState: "grading",
+              scoringPending: true,
+            };
+          }
+          return {
+            executionStatus: "completed",
+            status: "completed",
+            runState: "completed",
+            scoringPending: false,
+          };
+        },
+      });
+      const state = summaryQuery.data ?? {
+        executionStatus: "completed",
+        status: "completed",
+        runState: "completed",
+        scoringPending: false,
+      };
+      return {
+        identity: {
+          id: executionId,
+          ordinal: 3,
+          letter: "C",
+          color: "#0066CC",
+          status: state.status,
+          executionStatus: state.executionStatus,
+          runState: state.runState,
+          scoringPending: state.scoringPending,
+          agentVersion: "v4",
+          environmentVersion: "v3",
+          stoppable: false,
+          trials: 1,
+          resume: { resumable: false, unfinished: 0, finished: 2, history: [] },
+        },
+        stats: {
+          total: 2,
+          connected: 2,
+          failingCalls: phase === "settled" ? 0 : 1,
+          failed: phase === "settled" ? 0 : 1,
+          agentType: "voice",
+        },
+        isLoading: false,
+      };
+    });
+
+    axiosGet.mockImplementation(async (url) => {
+      if (String(url).includes("/live/")) {
+        liveFetchCount += 1;
+        return {
+          data: phase === "settled" ? COMPLETED_AFTER : COMPLETED_BEFORE,
+        };
+      }
+      if (String(url).includes("/cost/")) {
+        costFetchCount += 1;
+        return {
+          data: phase === "settled" ? FINAL_COST_AFTER : FINAL_COST_BEFORE,
+        };
+      }
+      return { data: {} };
+    });
+    axiosPost.mockImplementation(async () => {
+      phase = "evaluating";
+      return { data: { call_execution_count: 2 } };
+    });
+
+    const { queryClient } = renderRealRunDetail();
+
+    await waitFor(() => {
+      expect(screen.getByTestId("run-results-header")).toBeInTheDocument();
+      expect(screen.getByTestId("run-results-cost-button")).toHaveTextContent(
+        "14.5 credits · final",
+      );
+    });
+    expect(screen.getByTestId("run-results-status-chip")).toHaveTextContent(
+      "Completed",
+    );
+    expect(screen.getByTestId("run-results-pass-rate")).toHaveTextContent(
+      "50% passed",
+    );
+    expect(liveFetchCount).toBe(1);
+    expect(costFetchCount).toBe(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /Run evals/i }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Select eval to regrade" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Confirm run evals" }),
+    );
+
+    await waitFor(() => {
+      expect(axiosPost).toHaveBeenCalledWith(
+        expect.stringContaining(`/runs/${EXECUTION_ID}/evaluations/run/`),
+        { eval_config_ids: ["eval-1"] },
+      );
+      expect(screen.queryByTestId("run-results-header")).toBeNull();
+      expect(screen.getByText("Grading")).toBeInTheDocument();
+    });
+    expect(liveFetchCount).toBeGreaterThanOrEqual(2);
+
+    const liveFetchesBeforeSettle = liveFetchCount;
+    const costFetchesBeforeSettle = costFetchCount;
+    phase = "settled";
+    await queryClient.invalidateQueries({
+      queryKey: runSummaryKey(EXECUTION_ID),
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("run-results-header")).toBeInTheDocument();
+      expect(screen.getByTestId("run-results-pass-rate")).toHaveTextContent(
+        "100% passed",
+      );
+      expect(screen.getByTestId("run-results-cost-button")).toHaveTextContent(
+        "18.25 credits · final",
+      );
+    });
+    expect(liveFetchCount).toBeGreaterThan(liveFetchesBeforeSettle);
+    expect(costFetchCount).toBeGreaterThan(costFetchesBeforeSettle);
+
+    fireEvent.click(screen.getByTestId("run-results-cost-button"));
+    await waitFor(() => {
+      expect(screen.getByTestId("run-cost-drawer")).toBeInTheDocument();
+      expect(screen.getByTestId("run-cost-drawer-total")).toHaveTextContent(
+        "18.25",
+      );
+    });
+    expect(screen.getAllByText("Re-graded evaluations").length).toBeGreaterThan(
+      0,
+    );
+  });
+
+  it("Run evals ambiguous 504 error still invalidates liveRunKey and runCostKey so status and final cost refresh", async () => {
+    const COMPLETED_BEFORE = {
+      ...STOPPED_SNAPSHOT,
+      run: {
+        ...STOPPED_SNAPSHOT.run,
+        status: LIVE_RUN_STATUS.COMPLETED,
+        stops: [],
+        counts: {
+          ...STOPPED_SNAPSHOT.run.counts,
+          total: 2,
+          done: 2,
+          passed: 1,
+          failed: 1,
+          interrupted: 0,
+        },
+      },
+    };
+    const FINAL_COST_BEFORE = {
+      ...COST_PAYLOAD,
+      state: RUN_COST_STATE.FINAL,
+      credits_total: 14.5,
+    };
+    const FINAL_COST_AFTER = {
+      ...FINAL_COST_BEFORE,
+      credits_total: 18.25,
+    };
+
+    let phase = "initial";
+    let liveFetchCount = 0;
+    let costFetchCount = 0;
+
+    useRunDetail.mockImplementation((_runTestId, executionId) => {
+      const summaryQuery = useQuery({
+        queryKey: runSummaryKey(executionId),
+        queryFn: async () =>
+          phase === "evaluating"
+            ? {
+                executionStatus: "evaluating",
+                status: "running",
+                runState: "grading",
+                scoringPending: true,
+              }
+            : {
+                executionStatus: "completed",
+                status: "completed",
+                runState: "completed",
+                scoringPending: false,
+              },
+      });
+      const state = summaryQuery.data ?? {
+        executionStatus: "completed",
+        status: "completed",
+        runState: "completed",
+        scoringPending: false,
+      };
+      return {
+        identity: {
+          id: executionId,
+          ordinal: 3,
+          letter: "C",
+          color: "#0066CC",
+          status: state.status,
+          executionStatus: state.executionStatus,
+          runState: state.runState,
+          scoringPending: state.scoringPending,
+          agentVersion: "v4",
+          environmentVersion: "v3",
+          stoppable: false,
+          trials: 1,
+          resume: { resumable: false, unfinished: 0, finished: 2, history: [] },
+        },
+        stats: { total: 2, connected: 2, failingCalls: 1, agentType: "voice" },
+        isLoading: false,
+      };
+    });
+
+    axiosGet.mockImplementation(async (url) => {
+      if (String(url).includes("/live/")) {
+        liveFetchCount += 1;
+        return { data: COMPLETED_BEFORE };
+      }
+      if (String(url).includes("/cost/")) {
+        costFetchCount += 1;
+        return {
+          data: phase === "settled" ? FINAL_COST_AFTER : FINAL_COST_BEFORE,
+        };
+      }
+      return { data: {} };
+    });
+    axiosPost.mockImplementation(async () => {
+      phase = "evaluating";
+      throw { statusCode: 504, message: "Gateway Timeout" };
+    });
+
+    const { queryClient } = renderRealRunDetail();
+
+    await waitFor(() => {
+      expect(screen.getByTestId("run-results-cost-button")).toHaveTextContent(
+        "14.5 credits · final",
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Run evals/i }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Select eval to regrade" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Confirm run evals" }),
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("run-results-header")).toBeNull();
+      expect(screen.getByText("Grading")).toBeInTheDocument();
+      expect(liveFetchCount).toBeGreaterThanOrEqual(2);
+    });
+
+    phase = "settled";
+    await queryClient.invalidateQueries({
+      queryKey: runSummaryKey(EXECUTION_ID),
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("run-results-cost-button")).toHaveTextContent(
+        "18.25 credits · final",
+      );
+    });
+    expect(costFetchCount).toBeGreaterThanOrEqual(2);
   });
 });
