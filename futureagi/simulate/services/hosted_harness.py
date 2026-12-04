@@ -2348,6 +2348,9 @@ def rerun_calls_in_run(
             update_fields=["status", "completed_at", "error_reason", "updated_at"]
         )
         update_execution_counts(job)
+        from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+        invalidate_live_run_snapshot(job.test_execution_id)
 
     retry_cfg = job.payload["retry"]
     try:
@@ -2545,6 +2548,9 @@ def fail_unscheduled_run(run: HostedHarnessJob) -> bool:
                 completed_at=timezone.now(),
                 error_reason=failure["message"],
             )
+            from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+            invalidate_live_run_snapshot(run.test_execution_id)
     return bool(failed)
 
 
@@ -3038,6 +3044,9 @@ def _register_attempt(
                 completed_at=None,
                 error_reason=None,
             )
+            from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+            invalidate_live_run_snapshot(job.test_execution_id)
 
     base = endpoint_base_url.rstrip("/")
     prefix = f"{base}/simulate/api/harness/attempts/{attempt.id}"
@@ -3357,6 +3366,9 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                     *(["payload"] if closed_review else []),
                 ]
             )
+        from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+        invalidate_live_run_snapshot(locked.test_execution_id)
     clear_job_listen_urls(locked)
     return locked
 
@@ -4309,6 +4321,9 @@ def begin_scenarios(
         for registration, call in zip(registrations, mapped_calls, strict=True):
             registration.call_execution = call
             registration.save(update_fields=["call_execution", "updated_at"])
+        from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+        invalidate_live_run_snapshot(locked.test_execution_id)
     return _begin_response(locked, registrations)
 
 
@@ -4631,12 +4646,18 @@ def project_terminal_job_onto_run(job: HostedHarnessJob, now: datetime) -> None:
             in_transport.update(
                 status=execution_status, completed_at=now, error_reason=None
             )
+        from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+        invalidate_live_run_snapshot(job.test_execution_id)
         return
     TestExecution.no_workspace_objects.filter(id=job.test_execution_id).update(
         status=execution_status,
         completed_at=now,
         error_reason=message if job.state == HostedHarnessJob.State.FAILED else None,
     )
+    from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+    invalidate_live_run_snapshot(job.test_execution_id)
 
 
 def current_receipt_filter(job: HostedHarnessJob) -> Q:

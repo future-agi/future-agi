@@ -18,6 +18,7 @@ from simulate.selectors.live_events import (
     parse_live_events_cursor,
     scoped_live_events_execution,
 )
+from simulate.selectors.live_run import get_live_run_snapshot, scoped_live_execution
 from simulate.serializers.harness_job import HARNESS_OPERATION_KEY
 from simulate.serializers.live_view import (
     LiveRunEventsQuerySerializer,
@@ -34,6 +35,7 @@ from simulate.serializers.live_view import (
     SimulationRunGroupCreateResponseSerializer,
     SimulationRunGroupDetailResponseSerializer,
 )
+from simulate.services.harness_provider import request_workspace
 from simulate.services.live_view_flag import live_view_enabled
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -134,7 +136,14 @@ class RunLiveSnapshotView(APIView):
         gate = _check_live_view_gate(request)
         if gate is not None:
             return gate
-        return _not_implemented_response()
+        execution = scoped_live_execution(
+            test_execution_id=test_execution_id,
+            organization=_request_organization(request),
+            workspace=request_workspace(request),
+        )
+        if execution is None:
+            return _execution_not_found_response()
+        return Response(get_live_run_snapshot(execution), status=status.HTTP_200_OK)
 
 
 class RunLiveEventsView(APIView):

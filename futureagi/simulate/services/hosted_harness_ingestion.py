@@ -292,6 +292,9 @@ def ingest_event_batch(
             .get(id=attempt.id)
         )
         _assert_current_attempt(attempt)
+        from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+        invalidate_live_run_snapshot(attempt.job.test_execution_id)
         if any(event.get("type") in _LIVE_VIEW_EVENT_TYPES for event in events):
             # Lock the job after the attempt (same order as artifact/manifest ingestion)
             # so platform-assigned live_seq stays strictly contiguous across attempts.
@@ -501,6 +504,9 @@ def ingest_result_receipt(
             allocation, body, recovered_artifact_ids=recovered_artifact_ids
         )
         update_execution_counts(attempt.job)
+        from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+        invalidate_live_run_snapshot(attempt.job.test_execution_id)
         if not duplicate_receipt and execution_id is not None:
             publish_live_run_resync(execution_id)
         if replay_usage:
