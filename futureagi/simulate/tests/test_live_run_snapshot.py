@@ -1,0 +1,1561 @@
+"""Tests for live run read model, ended-reason mapping, Redis snapshot cache, and /live/ endpoint."""
+
+from __future__ import annotations
+
+import logging
+import threading
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from django.core.cache import cache
+from django.db import connection
+from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+from rest_framework import status
+
+from accounts.models import Organization, User, Workspace
+from conftest import WorkspaceAwareAPIClient
+from simulate.constants.live_ended_reasons import (
+    ENDED_REASON_TEXT_BY_CODE,
+    ENVIRONMENT_NOT_READY_TEXT,
+    FailureDomain,
+    LiveEndedReasonCode,
+    resolve_live_ended_reason,
+)
+from simulate.constants.live_view import (
+    PROVIDER_RATE_LIMITED_CODE,
+    CallMonitorProvider,
+    LiveAgentConnector,
+    LiveListenUnavailableReason,
+    LiveRunStatus,
+    LiveStageType,
+    LiveTrialState,
+    LiveTrialVerdict,
+    LiveTurnRole,
+    LiveViewEventType,
+)
+from simulate.models import (
+    CallExecution,
+    HarnessEnvironmentVersion,
+    HarnessSuiteMember,
+    HarnessSuiteVersion,
+    HostedHarnessAttempt,
+    HostedHarnessEvent,
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessReceipt,
+    TestExecution,
+)
+from simulate.models.harness_versioning import VersionOrigin, VersionStatus
+from simulate.selectors.live_run import (
+    _build_live_run_snapshot_with_expiry,
+    build_live_run_snapshot,
+    get_live_run_snapshot,
+    invalidate_live_run_snapshot,
+    live_run_snapshot_cache_key,
+    live_run_snapshot_epoch_cache_key,
+)
+from simulate.serializers.hosted_harness import HARNESS_FAILURE_DOMAINS
+from simulate.serializers.live_view import (
+    LiveRunSnapshotSerializer,
+    LiveTrialEndedReasonSerializer,
+)
+from simulate.services.canonical_json import canonical_digest
+from simulate.services.harness_cancel import Confirmation, record_confirmation
+from simulate.services.hosted_harness import (
+    project_terminal_job_onto_run,
+    register_attempt,
+    request_cancellation,
+)
+from simulate.services.hosted_harness_ingestion import (
+    ingest_event_batch,
+    ingest_result_receipt,
+)
+from simulate.testing.fake_guest import FakeGuestReplayer, load_script
+from simulate.tests.test_fake_guest import (
+    BASE_URL,
+    _create_run_for_script,
+    _forbid_sleep,
+    _RecordingDjangoTransport,
+    _trigger_real_stop,
+)
+
+
+@pytest.fixture(autouse=True)
+def _clear_snapshot_cache():
+    cache.clear()
+    yield
+    cache.clear()
+
+
+def _assert_snapshot_invariants(
+    snapshot: dict[str, Any],
+    *,
+    job: HostedHarnessJob | None = None,
+) -> None:
+    serializer = LiveRunSnapshotSerializer(data=snapshot)
+    assert serializer.is_valid(), serializer.errors
+
+    counts = snapshot["run"]["counts"]
+    critical = snapshot["run"]["critical"]
+    trials = snapshot["trials"]
+
+    assert counts["done"] == (
+        counts["passed"] + counts["failed"] + counts["not_scored"]
+    )
+    assert counts["total"] == (
+        counts["queued"]
+        + counts["running"]
+        + counts["grading"]
+        + counts["done"]
+        + counts["interrupted"]
+        + counts["not_started"]
+    )
+    assert counts["total"] == len(trials)
+    assert critical["passed"] + critical["failed"] <= critical["total"]
+
+    if job is not None:
+        receipt_keys = set(
+            HostedHarnessReceipt.no_workspace_objects.filter(
+                job=job,
+                execution__isnull=False,
+            ).values_list("execution__execution_key", flat=True)
+        )
+        for trial in trials:
+            if trial["scenario_key"] in receipt_keys:
+                assert trial["state"] != LiveTrialState.RUNNING.value
+
+
+def _make_signed_event(
+    attempt: HostedHarnessAttempt,
+    *,
+    sequence: int,
+    event_type: str,
+    stage: str,
+    payload: dict[str, Any],
+    emitted_at: datetime | None = None,
+) -> dict[str, Any]:
+    timestamp = (
+        (emitted_at or timezone.now())
+        .astimezone(UTC)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
+    return {
+        "event_id": f"evt-{uuid.uuid4().hex}",
+        "job_id": str(attempt.job_id),
+        "attempt_id": str(attempt.id),
+        "attempt_number": attempt.attempt_number,
+        "sequence": sequence,
+        "emitted_at": timestamp,
+        "stage": stage,
+        "type": event_type,
+        "payload": payload,
+        "digest": canonical_digest(payload),
+    }
+
+
+def _make_signed_receipt(
+    attempt: HostedHarnessAttempt,
+    execution: HostedHarnessExecution,
+    *,
+    receipt_status: str,
+    call_payload: dict[str, Any] | None = None,
+    failure: dict[str, Any] | None = None,
+    sub_goals: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "schema_version": "futureagi.harness-result.v1",
+        "job_id": str(attempt.job_id),
+        "attempt_id": str(attempt.id),
+        "attempt_number": attempt.attempt_number,
+        "scenario_key": execution.execution_key,
+        "scenario_id": str(execution.source_scenario.scenario_id),
+        "scenario_attempt": 1,
+        "world_index": 0,
+        "status": receipt_status,
+        "sub_goals": sub_goals if sub_goals is not None else [],
+        "evaluations": [],
+        "call": call_payload,
+        "failure": failure,
+        "reason": None,
+    }
+    body["digest"] = canonical_digest(body)
+    return body
+
+
+def _create_accepted_event(
+    attempt: HostedHarnessAttempt,
+    *,
+    sequence: int,
+    event_type: str,
+    payload: dict[str, Any],
+    stage: str = "running",
+    emitted_at: datetime | None = None,
+) -> HostedHarnessEvent:
+    return HostedHarnessEvent.no_workspace_objects.create(
+        event_id=f"evt-{uuid.uuid4().hex}",
+        attempt=attempt,
+        sequence=sequence,
+        stage=stage,
+        event_type=event_type,
+        payload=payload,
+        digest=canonical_digest(payload),
+        emitted_at=emitted_at or timezone.now(),
+        accepted=True,
+    )
+
+
+def _run_fake_guest(
+    run_job: HostedHarnessJob,
+    script_name: str,
+    *,
+    on_post_json=None,
+    cancel_after_steps: bool = False,
+) -> None:
+    script = load_script(script_name)
+    cancel_event = threading.Event()
+    transport = _RecordingDjangoTransport(on_post_json=on_post_json)
+    replayer = FakeGuestReplayer(
+        run_job,
+        script,
+        transport=transport,
+        endpoint_base_url=BASE_URL,
+        speed=0.0,
+        sleep_fn=_forbid_sleep,
+        cancel_event=cancel_event if cancel_after_steps else None,
+        on_await_cancel=_trigger_real_stop if cancel_after_steps else None,
+    )
+    replayer.run()
+
+
+class TestLiveEndedReasonMapping:
+    def test_environment_not_ready_codes_map_to_t16_copy(self):
+        for code in (
+            LiveEndedReasonCode.AGENT_NOT_READY_IN_TIME.value,
+            LiveEndedReasonCode.WORLD_UNAVAILABLE.value,
+            LiveEndedReasonCode.DEPENDENCY_NOT_READY_IN_TIME.value,
+            LiveEndedReasonCode.SANDBOX_LAUNCH_FAILED.value,
+        ):
+            mapped = resolve_live_ended_reason(
+                code=code, domain=FailureDomain.INFRASTRUCTURE.value
+            )
+            assert mapped["code"] == code
+            assert mapped["domain"] == FailureDomain.INFRASTRUCTURE.value
+            assert mapped["text"] == ENVIRONMENT_NOT_READY_TEXT
+            serializer = LiveTrialEndedReasonSerializer(data=mapped)
+            assert serializer.is_valid(), serializer.errors
+
+    def test_provider_rate_limited_maps_to_non_agent_connectivity_text(self):
+        mapped = resolve_live_ended_reason(code=PROVIDER_RATE_LIMITED_CODE)
+        assert mapped["code"] == PROVIDER_RATE_LIMITED_CODE
+        assert mapped["domain"] == FailureDomain.CONNECTIVITY.value
+        assert "rate limit" in mapped["text"].lower()
+        assert "not counted against the agent" in mapped["text"].lower()
+
+    def test_unknown_code_never_exposes_raw_code_and_normalizes_domain(self):
+        mapped = resolve_live_ended_reason(
+            code="Future_Internal_Code_42",
+            domain="not_a_real_domain",
+        )
+        assert mapped["code"] == "future_internal_code_42"
+        assert mapped["domain"] in HARNESS_FAILURE_DOMAINS
+        assert "future_internal_code_42" not in mapped["text"].lower()
+        serializer = LiveTrialEndedReasonSerializer(data=mapped)
+        assert serializer.is_valid(), serializer.errors
+
+    def test_every_mapped_code_validates_against_contract_serializer(self):
+        for code in ENDED_REASON_TEXT_BY_CODE:
+            mapped = resolve_live_ended_reason(code=code)
+            assert code not in mapped["text"]
+            serializer = LiveTrialEndedReasonSerializer(data=mapped)
+            assert serializer.is_valid(), (code, serializer.errors)
+
+
+@pytest.mark.django_db
+class TestCountInvariantsAcrossFakeGuestScripts:
+    @pytest.mark.parametrize(
+        ("script_name", "is_stop_script", "expected_status"),
+        [
+            ("chat_code_agent_happy", False, LiveRunStatus.COMPLETED.value),
+            ("voice_vapi_happy", False, LiveRunStatus.COMPLETED.value),
+            ("infra_failures", False, LiveRunStatus.INTERRUPTED.value),
+            ("legacy_guest_no_turns", False, LiveRunStatus.COMPLETED.value),
+            ("voice_stop_confirmed", True, LiveRunStatus.STOPPED.value),
+            ("voice_stop_unconfirmed", True, LiveRunStatus.STOP_UNCONFIRMED.value),
+            ("sandbox_stop_cleanup_ok", True, LiveRunStatus.STOPPED.value),
+            ("sandbox_stop_cleanup_failed", True, LiveRunStatus.CLEANUP_FAILED.value),
+            (
+                "endpoint_stop_never_confirmed",
+                True,
+                LiveRunStatus.STOP_UNCONFIRMED.value,
+            ),
+        ],
+    )
+    def test_t1_invariants_hold_at_every_step(
+        self,
+        organization,
+        workspace,
+        storage,
+        script_name: str,
+        is_stop_script: bool,
+        expected_status: str,
+    ):
+        script = load_script(script_name)
+        run_job = _create_run_for_script(
+            organization,
+            workspace,
+            script,
+            key_prefix=f"t1-{script_name}",
+        )
+        execution = TestExecution.no_workspace_objects.select_related(
+            "hosted_harness_job"
+        ).get(id=run_job.test_execution_id)
+
+        # Pre-start snapshot (queued).
+        initial_snapshot = build_live_run_snapshot(execution)
+        _assert_snapshot_invariants(initial_snapshot, job=run_job)
+        assert initial_snapshot["cursor"] == ""
+        assert initial_snapshot["run"]["status"] == LiveRunStatus.QUEUED.value
+        assert initial_snapshot["run"]["counts"]["queued"] == script.scenario_count
+
+        samples_checked = 0
+
+        def _sample_after_post(path: str, _payload: dict[str, object]) -> None:
+            nonlocal samples_checked
+            if not (path.endswith("/events/") or path.endswith("/results/")):
+                return
+            fresh_execution = TestExecution.no_workspace_objects.select_related(
+                "run_test",
+                "agent_definition",
+                "hosted_harness_job",
+                "hosted_harness_job__environment",
+            ).get(id=run_job.test_execution_id)
+            snapshot = build_live_run_snapshot(fresh_execution)
+            _assert_snapshot_invariants(snapshot, job=run_job)
+            samples_checked += 1
+
+        _run_fake_guest(
+            run_job,
+            script_name,
+            on_post_json=_sample_after_post,
+            cancel_after_steps=is_stop_script,
+        )
+
+        assert samples_checked >= 3
+        final_execution = TestExecution.no_workspace_objects.select_related(
+            "run_test",
+            "agent_definition",
+            "hosted_harness_job",
+            "hosted_harness_job__environment",
+        ).get(id=run_job.test_execution_id)
+        final_snapshot = build_live_run_snapshot(final_execution)
+        _assert_snapshot_invariants(final_snapshot, job=run_job)
+        assert final_snapshot["run"]["status"] == expected_status
+        assert final_snapshot["run"]["ended_at"] is not None
+
+
+@pytest.mark.django_db
+class TestReceiptOverridesLiveEvents:
+    def test_t2_trial_with_receipt_never_shows_running_and_overrides_live_turns(
+        self, organization, workspace
+    ):
+        script = load_script("chat_code_agent_happy")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="t2-receipt"
+        )
+        attempt = register_attempt(run_job.id, endpoint_base_url=BASE_URL).attempt
+        run_job.state = HostedHarnessJob.State.RUNNING
+        run_job.save(update_fields=["state", "updated_at"])
+
+        executions = list(
+            HostedHarnessExecution.no_workspace_objects.filter(job=run_job)
+            .select_related("source_scenario", "call_execution")
+            .order_by("execution_key")
+        )
+        first_execution = executions[0]
+        scenario_key = first_execution.execution_key
+        test_execution = TestExecution.no_workspace_objects.get(
+            id=run_job.test_execution_id
+        )
+
+        # Live events move the trial queued -> running (3 turns) -> grading.
+        _create_accepted_event(
+            attempt,
+            sequence=1,
+            event_type=LiveViewEventType.SCENARIO_STARTED.value,
+            payload={"scenario_key": scenario_key, "world_index": 0},
+        )
+        for turn_index in range(3):
+            _create_accepted_event(
+                attempt,
+                sequence=2 + turn_index,
+                event_type=LiveViewEventType.SCENARIO_TURN.value,
+                payload={
+                    "scenario_key": scenario_key,
+                    "turn": turn_index,
+                    "role": LiveTurnRole.CALLER.value,
+                    "participant": "Caller",
+                    "start_ms": turn_index * 500,
+                    "end_ms": turn_index * 500 + 300,
+                    "text": f"Turn {turn_index}",
+                    "truncated": False,
+                    "interrupted": False,
+                    "tool_calls": [],
+                    "handoff": None,
+                },
+            )
+        running_snapshot = build_live_run_snapshot(test_execution)
+        running_row = next(
+            row
+            for row in running_snapshot["trials"]
+            if row["scenario_key"] == scenario_key
+        )
+        assert running_row["state"] == LiveTrialState.RUNNING.value
+        assert running_row["verdict"] is None
+        assert running_row["turn_count"] == 3
+
+        _create_accepted_event(
+            attempt,
+            sequence=5,
+            event_type=LiveViewEventType.SCENARIO_GRADING.value,
+            payload={"scenario_key": scenario_key},
+        )
+        grading_snapshot = build_live_run_snapshot(test_execution)
+        grading_row = next(
+            row
+            for row in grading_snapshot["trials"]
+            if row["scenario_key"] == scenario_key
+        )
+        assert grading_row["state"] == LiveTrialState.GRADING.value
+        assert grading_row["verdict"] is None
+        assert grading_snapshot["run"]["counts"]["grading"] == 1
+
+        # Receipt lands with 5 turns and verdict=failed, overriding live events.
+        now = timezone.now()
+        receipt_body = _make_signed_receipt(
+            attempt,
+            first_execution,
+            receipt_status="failed",
+            call_payload={
+                "started_at": (now - timedelta(seconds=10))
+                .astimezone(UTC)
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "ended_at": now.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+                "duration_ms": 10000,
+                "turns": 5,
+                "transcript_artifact": None,
+                "recording_artifacts": [],
+                "stop_reason": "script_completed",
+                "script_completed": True,
+            },
+            sub_goals=[{"name": "policy", "held": False, "judged": False}],
+        )
+        ingest_result_receipt(attempt, receipt_body, replay_usage=False)
+
+        # Even if a late event or stale CallExecution.status=ONGOING appears, receipt wins.
+        CallExecution.no_workspace_objects.filter(
+            id=first_execution.call_execution_id
+        ).update(status=CallExecution.CallStatus.ONGOING)
+        _create_accepted_event(
+            attempt,
+            sequence=6,
+            event_type=LiveViewEventType.SCENARIO_STARTED.value,
+            payload={"scenario_key": scenario_key, "world_index": 0},
+        )
+
+        after_receipt = build_live_run_snapshot(test_execution)
+        _assert_snapshot_invariants(after_receipt, job=run_job)
+        done_row = next(
+            row
+            for row in after_receipt["trials"]
+            if row["scenario_key"] == scenario_key
+        )
+        assert done_row["state"] == LiveTrialState.DONE.value
+        assert done_row["verdict"] == LiveTrialVerdict.FAILED.value
+        assert done_row["turn_count"] == 5
+        assert after_receipt["run"]["counts"]["running"] == 0
+        assert after_receipt["run"]["counts"]["done"] == 1
+        assert after_receipt["run"]["counts"]["failed"] == 1
+
+
+@pytest.mark.django_db
+class TestLegacyGuestNoTurns:
+    def test_t5_legacy_guest_renders_clean_trial_states_with_zero_turns(
+        self, auth_client, organization, workspace, storage
+    ):
+        script = load_script("legacy_guest_no_turns")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="t5-legacy"
+        )
+        _run_fake_guest(run_job, "legacy_guest_no_turns")
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            response = auth_client.get(
+                f"/simulate/v3/test-executions/{run_job.test_execution_id}/live/"
+            )
+        assert response.status_code == status.HTTP_200_OK
+        payload = response.json()
+        _assert_snapshot_invariants(payload, job=run_job)
+        assert payload["run"]["status"] == LiveRunStatus.COMPLETED.value
+        assert payload["run"]["counts"] == {
+            "total": 3,
+            "queued": 0,
+            "running": 0,
+            "grading": 0,
+            "done": 3,
+            "passed": 2,
+            "failed": 1,
+            "not_scored": 0,
+            "interrupted": 0,
+            "not_started": 0,
+        }
+        assert all(trial["turn_count"] == 0 for trial in payload["trials"])
+        assert all(
+            trial["state"] == LiveTrialState.DONE.value for trial in payload["trials"]
+        )
+
+
+@pytest.mark.django_db
+class TestInfraFailuresNotCountedAgainstAgent:
+    def test_t16_infra_failures_render_friendly_text_and_count_in_not_scored(
+        self, auth_client, organization, workspace, storage
+    ):
+        script = load_script("infra_failures")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="t16-infra"
+        )
+        _run_fake_guest(run_job, "infra_failures")
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            response = auth_client.get(
+                f"/simulate/v3/test-executions/{run_job.test_execution_id}/live/"
+            )
+        assert response.status_code == status.HTTP_200_OK
+        payload = response.json()
+        _assert_snapshot_invariants(payload, job=run_job)
+
+        assert payload["run"]["status"] == LiveRunStatus.INTERRUPTED.value
+        assert payload["run"]["counts"] == {
+            "total": 4,
+            "queued": 0,
+            "running": 0,
+            "grading": 0,
+            "done": 1,
+            "passed": 1,
+            "failed": 0,
+            "not_scored": 0,
+            "interrupted": 2,
+            "not_started": 1,
+        }
+        assert payload["run"]["resume"]["resumable"] is True
+        assert payload["run"]["resume"]["finished"] == 1
+        assert payload["run"]["resume"]["unfinished"] == 3
+
+        infra_trials = [
+            trial
+            for trial in payload["trials"]
+            if trial["state"] == LiveTrialState.INTERRUPTED.value
+        ]
+        assert len(infra_trials) == 2
+        assert {trial["ended_reason"]["code"] for trial in infra_trials} == {
+            LiveEndedReasonCode.AGENT_NOT_READY_IN_TIME.value,
+            LiveEndedReasonCode.WORLD_UNAVAILABLE.value,
+        }
+        for trial in infra_trials:
+            assert trial["verdict"] is None
+            assert trial["ended_reason"]["domain"] == FailureDomain.INFRASTRUCTURE.value
+            assert trial["ended_reason"]["text"] == ENVIRONMENT_NOT_READY_TEXT
+
+    def test_provider_rate_limited_is_interrupted_and_grading_error_on_completed_call_is_not_scored(
+        self, organization, workspace
+    ):
+        script = load_script("chat_code_agent_happy")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="t16-429-grading"
+        )
+        attempt = register_attempt(run_job.id, endpoint_base_url=BASE_URL).attempt
+        executions = list(
+            HostedHarnessExecution.no_workspace_objects.filter(job=run_job)
+            .select_related("source_scenario", "call_execution")
+            .order_by("execution_key")
+        )
+        now = timezone.now()
+
+        # Unrecovered provider_rate_limited -> interrupted (resumable, not agent failed).
+        ingest_result_receipt(
+            attempt,
+            _make_signed_receipt(
+                attempt,
+                executions[0],
+                receipt_status="errored",
+                call_payload=None,
+                failure={
+                    "domain": FailureDomain.CONNECTIVITY.value,
+                    "stage": "running",
+                    "code": PROVIDER_RATE_LIMITED_CODE,
+                    "message": "HTTP 429 from Vapi",
+                },
+            ),
+            replay_usage=False,
+        )
+
+        # Grading-domain error on a completed call -> done + verdict=unmeasured (counts.not_scored).
+        ingest_result_receipt(
+            attempt,
+            _make_signed_receipt(
+                attempt,
+                executions[1],
+                receipt_status="errored",
+                call_payload={
+                    "started_at": (now - timedelta(seconds=4))
+                    .astimezone(UTC)
+                    .isoformat()
+                    .replace("+00:00", "Z"),
+                    "ended_at": now.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+                    "duration_ms": 4000,
+                    "turns": 3,
+                    "transcript_artifact": None,
+                    "recording_artifacts": [],
+                    "stop_reason": "script_completed",
+                    "script_completed": True,
+                },
+                failure={
+                    "domain": FailureDomain.GRADING.value,
+                    "stage": "grading",
+                    "code": LiveEndedReasonCode.GRADING_FAILED.value,
+                    "message": "Judge timed out",
+                },
+            ),
+            replay_usage=False,
+        )
+
+        # Passed call with only not_applicable sub-goals -> done + verdict=unmeasured (counts.not_scored).
+        ingest_result_receipt(
+            attempt,
+            _make_signed_receipt(
+                attempt,
+                executions[2],
+                receipt_status="passed",
+                call_payload={
+                    "started_at": (now - timedelta(seconds=3))
+                    .astimezone(UTC)
+                    .isoformat()
+                    .replace("+00:00", "Z"),
+                    "ended_at": now.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+                    "duration_ms": 3000,
+                    "turns": 2,
+                    "transcript_artifact": None,
+                    "recording_artifacts": [],
+                    "stop_reason": "script_completed",
+                    "script_completed": True,
+                },
+                sub_goals=[
+                    {
+                        "name": "conditional_check",
+                        "held": None,
+                        "judged": False,
+                        "verdict": "not_applicable",
+                    }
+                ],
+            ),
+            replay_usage=False,
+        )
+
+        test_execution = TestExecution.no_workspace_objects.get(
+            id=run_job.test_execution_id
+        )
+        snapshot = build_live_run_snapshot(test_execution)
+        _assert_snapshot_invariants(snapshot, job=run_job)
+
+        by_key = {trial["scenario_key"]: trial for trial in snapshot["trials"]}
+        rate_limited = by_key[executions[0].execution_key]
+        assert rate_limited["state"] == LiveTrialState.INTERRUPTED.value
+        assert rate_limited["verdict"] is None
+        assert rate_limited["ended_reason"]["code"] == PROVIDER_RATE_LIMITED_CODE
+        assert (
+            rate_limited["ended_reason"]["domain"] == FailureDomain.CONNECTIVITY.value
+        )
+
+        grading_err = by_key[executions[1].execution_key]
+        assert grading_err["state"] == LiveTrialState.DONE.value
+        assert grading_err["verdict"] == LiveTrialVerdict.UNMEASURED.value
+        assert grading_err["ended_reason"]["domain"] == FailureDomain.GRADING.value
+
+        no_score = by_key[executions[2].execution_key]
+        assert no_score["state"] == LiveTrialState.DONE.value
+        assert no_score["verdict"] == LiveTrialVerdict.UNMEASURED.value
+
+        assert snapshot["run"]["counts"]["interrupted"] == 1
+        assert snapshot["run"]["counts"]["done"] == 2
+        assert snapshot["run"]["counts"]["not_scored"] == 2
+        assert snapshot["run"]["counts"]["failed"] == 0
+
+
+@pytest.mark.django_db
+class TestStoppedRunHonesty:
+    def test_t20_stopped_run_shows_finished_done_and_unfinished_interrupted_or_not_started(
+        self, auth_client, organization, workspace, storage
+    ):
+        script = load_script("voice_stop_confirmed")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="t20-stop-ok"
+        )
+        _run_fake_guest(run_job, "voice_stop_confirmed", cancel_after_steps=True)
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            response = auth_client.get(
+                f"/simulate/v3/test-executions/{run_job.test_execution_id}/live/"
+            )
+        assert response.status_code == status.HTTP_200_OK
+        payload = response.json()
+        _assert_snapshot_invariants(payload, job=run_job)
+
+        assert payload["run"]["status"] == LiveRunStatus.STOPPED.value
+        assert payload["run"]["stop"] is not None
+        assert payload["run"]["stop"]["status"] == "confirmed"
+        assert payload["run"]["stops"] == [payload["run"]["stop"]]
+        assert payload["run"]["resume"]["resumable"] is True
+        assert payload["run"]["resume"]["finished"] == 1
+        assert payload["run"]["resume"]["unfinished"] == 3
+        assert payload["run"]["counts"] == {
+            "total": 4,
+            "queued": 0,
+            "running": 0,
+            "grading": 0,
+            "done": 1,
+            "passed": 1,
+            "failed": 0,
+            "not_scored": 0,
+            "interrupted": 1,
+            "not_started": 2,
+        }
+
+        states = [trial["state"] for trial in payload["trials"]]
+        assert states.count(LiveTrialState.DONE.value) == 1
+        assert states.count(LiveTrialState.INTERRUPTED.value) == 1
+        assert states.count(LiveTrialState.NOT_STARTED.value) == 2
+        for trial in payload["trials"]:
+            assert trial["verdict"] != LiveTrialVerdict.FAILED.value
+
+    def test_t20_stopped_run_without_missing_receipts_never_marks_unfinished_as_failed(
+        self, organization, workspace
+    ):
+        script = load_script("chat_code_agent_happy")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="t20-no-receipts"
+        )
+        attempt = register_attempt(run_job.id, endpoint_base_url=BASE_URL).attempt
+        executions = list(
+            HostedHarnessExecution.no_workspace_objects.filter(job=run_job)
+            .select_related("source_scenario", "call_execution")
+            .order_by("execution_key")
+        )
+        now = timezone.now()
+
+        # Trial 0 finished with passed receipt.
+        ingest_result_receipt(
+            attempt,
+            _make_signed_receipt(
+                attempt,
+                executions[0],
+                receipt_status="passed",
+                call_payload={
+                    "started_at": (now - timedelta(seconds=5))
+                    .astimezone(UTC)
+                    .isoformat()
+                    .replace("+00:00", "Z"),
+                    "ended_at": now.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+                    "duration_ms": 5000,
+                    "turns": 2,
+                    "transcript_artifact": None,
+                    "recording_artifacts": [],
+                    "stop_reason": "script_completed",
+                    "script_completed": True,
+                },
+                sub_goals=[{"name": "goal", "held": True, "judged": False}],
+            ),
+            replay_usage=False,
+        )
+        # Trial 1 started (no receipt ever lands); Trials 2 & 3 never started.
+        _create_accepted_event(
+            attempt,
+            sequence=1,
+            event_type=LiveViewEventType.SCENARIO_STARTED.value,
+            payload={"scenario_key": executions[1].execution_key, "world_index": 0},
+        )
+
+        # Simulate stop requested -> job canceled & settled (open calls bulk-updated).
+        request_cancellation(run_job, "user_canceled")
+        run_job.refresh_from_db()
+        run_job.state = HostedHarnessJob.State.CANCELED
+        run_job.terminal_at = now
+        run_job.save(update_fields=["state", "terminal_at", "updated_at"])
+        record_confirmation(run_job.id, Confirmation.SANDBOX_ABSENT)
+        run_job.refresh_from_db()
+        project_terminal_job_onto_run(run_job, now)
+
+        # Even if an open call had status FAILED, missing receipts stay interrupted/not_started.
+        CallExecution.no_workspace_objects.filter(
+            id=executions[1].call_execution_id
+        ).update(status=CallExecution.CallStatus.FAILED)
+        CallExecution.no_workspace_objects.filter(
+            id=executions[2].call_execution_id
+        ).update(status=CallExecution.CallStatus.FAILED)
+
+        test_execution = TestExecution.no_workspace_objects.get(
+            id=run_job.test_execution_id
+        )
+        snapshot = build_live_run_snapshot(test_execution)
+        _assert_snapshot_invariants(snapshot, job=run_job)
+        assert snapshot["run"]["status"] == LiveRunStatus.STOPPED.value
+        assert snapshot["run"]["counts"]["done"] == 1
+        assert snapshot["run"]["counts"]["passed"] == 1
+        assert snapshot["run"]["counts"]["failed"] == 0
+        assert snapshot["run"]["counts"]["interrupted"] == 1
+        assert snapshot["run"]["counts"]["not_started"] == 2
+
+    def test_stop_requested_stays_non_terminal_until_confirmed(
+        self, organization, workspace
+    ):
+        script = load_script("voice_stop_confirmed")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="t20-pending"
+        )
+        register_attempt(run_job.id, endpoint_base_url=BASE_URL)
+        request_cancellation(run_job, "user_canceled")
+
+        test_execution = TestExecution.no_workspace_objects.get(
+            id=run_job.test_execution_id
+        )
+        snapshot = build_live_run_snapshot(test_execution)
+        assert snapshot["run"]["status"] == LiveRunStatus.STOP_REQUESTED.value
+        assert snapshot["run"]["ended_at"] is None
+        assert snapshot["run"]["stop"]["status"] == "requested"
+
+
+@pytest.mark.django_db
+class TestLiveRunDerivedMetadata:
+    def test_last_event_at_ignores_platform_poll_heartbeat_and_uses_guest_event(
+        self, organization, workspace
+    ):
+        script = load_script("chat_code_agent_happy")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="meta-liveness"
+        )
+        attempt = register_attempt(run_job.id, endpoint_base_url=BASE_URL).attempt
+        # Platform poll updates heartbeat_at with zero guest events -> last_event_at must stay null.
+        attempt.heartbeat_at = timezone.now()
+        attempt.save(update_fields=["heartbeat_at", "updated_at"])
+
+        test_execution = TestExecution.no_workspace_objects.get(
+            id=run_job.test_execution_id
+        )
+        before_events = build_live_run_snapshot(test_execution)
+        assert before_events["run"]["last_event_at"] is None
+
+        guest_time = timezone.now() - timedelta(seconds=25)
+        _create_accepted_event(
+            attempt,
+            sequence=1,
+            event_type=LiveViewEventType.HEARTBEAT.value,
+            payload={"active": [], "queued": 4},
+            emitted_at=guest_time,
+        )
+        # Platform poll bumps heartbeat_at to now; last_event_at must remain guest_time.
+        attempt.heartbeat_at = timezone.now()
+        attempt.save(update_fields=["heartbeat_at", "updated_at"])
+
+        after_guest_event = build_live_run_snapshot(test_execution)
+        assert after_guest_event["run"]["last_event_at"] == (
+            guest_time.astimezone(UTC).isoformat().replace("+00:00", "Z")
+        )
+
+    def test_cursor_excludes_log_events_and_prefers_job_live_event_seq(
+        self, organization, workspace
+    ):
+        script = load_script("chat_code_agent_happy")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="meta-cursor"
+        )
+        attempt = register_attempt(run_job.id, endpoint_base_url=BASE_URL).attempt
+        first_execution = (
+            HostedHarnessExecution.no_workspace_objects.filter(job=run_job)
+            .order_by("execution_key")
+            .first()
+        )
+        assert first_execution is not None
+
+        _create_accepted_event(
+            attempt,
+            sequence=1,
+            event_type=LiveViewEventType.SCENARIO_STARTED.value,
+            payload={"scenario_key": first_execution.execution_key, "world_index": 0},
+        )
+        _create_accepted_event(
+            attempt,
+            sequence=2,
+            event_type="log",
+            payload={"level": "info", "message": "noisy log line"},
+        )
+        _create_accepted_event(
+            attempt,
+            sequence=3,
+            event_type="log",
+            payload={"level": "debug", "message": "another log line"},
+        )
+
+        test_execution = TestExecution.no_workspace_objects.select_related(
+            "hosted_harness_job"
+        ).get(id=run_job.test_execution_id)
+        snapshot = build_live_run_snapshot(test_execution)
+        assert snapshot["cursor"] == "1"
+
+        # When LV-B1's platform-assigned per-run counter is present, read it directly.
+        test_execution.hosted_harness_job.live_event_seq = 14
+        snapshot_with_counter = build_live_run_snapshot(test_execution)
+        assert snapshot_with_counter["cursor"] == "14"
+
+    def test_listen_live_availability_transitions(self, organization, workspace):
+        # Non-Vapi run -> provider_unsupported.
+        chat_job = _create_run_for_script(
+            organization,
+            workspace,
+            load_script("chat_code_agent_happy"),
+            key_prefix="listen-chat",
+        )
+        chat_snapshot = build_live_run_snapshot(
+            TestExecution.no_workspace_objects.get(id=chat_job.test_execution_id)
+        )
+        assert chat_snapshot["run"]["agent"]["type_stage"] == LiveStageType.CHAT.value
+        assert (
+            chat_snapshot["run"]["agent"]["connector"]
+            == LiveAgentConnector.GITHUB.value
+        )
+        assert chat_snapshot["run"]["listen_live"] == {
+            "available": False,
+            "reason": LiveListenUnavailableReason.PROVIDER_UNSUPPORTED.value,
+        }
+
+        # Vapi run transitions: not_connected -> unavailable (connected without monitor)
+        # -> available (active monitor) -> expired -> call_ended (terminal).
+        vapi_job = _create_run_for_script(
+            organization,
+            workspace,
+            load_script("voice_stop_confirmed"),
+            key_prefix="listen-vapi",
+        )
+        attempt = register_attempt(vapi_job.id, endpoint_base_url=BASE_URL).attempt
+        vapi_job.state = HostedHarnessJob.State.RUNNING
+        vapi_job.save(update_fields=["state", "updated_at"])
+        first_execution = (
+            HostedHarnessExecution.no_workspace_objects.filter(job=vapi_job)
+            .order_by("execution_key")
+            .first()
+        )
+        assert first_execution is not None
+        test_execution = TestExecution.no_workspace_objects.get(
+            id=vapi_job.test_execution_id
+        )
+        now = timezone.now()
+
+        assert build_live_run_snapshot(test_execution, server_now=now)["run"][
+            "listen_live"
+        ] == {
+            "available": False,
+            "reason": LiveListenUnavailableReason.NOT_CONNECTED.value,
+        }
+
+        _create_accepted_event(
+            attempt,
+            sequence=1,
+            event_type=LiveViewEventType.CALL_CONNECTED.value,
+            payload={
+                "scenario_key": first_execution.execution_key,
+                "provider_call_id": "vapi-call-1",
+            },
+        )
+        assert build_live_run_snapshot(test_execution, server_now=now)["run"][
+            "listen_live"
+        ] == {
+            "available": False,
+            "reason": LiveListenUnavailableReason.UNAVAILABLE.value,
+        }
+
+        monitor_expiry = now + timedelta(minutes=5)
+        _create_accepted_event(
+            attempt,
+            sequence=2,
+            event_type=LiveViewEventType.CALL_MONITOR.value,
+            payload={
+                "scenario_key": first_execution.execution_key,
+                "provider": CallMonitorProvider.VAPI.value,
+                "expires_at": monitor_expiry.astimezone(UTC)
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "redacted": True,
+            },
+        )
+        assert build_live_run_snapshot(test_execution, server_now=now)["run"][
+            "listen_live"
+        ] == {"available": True, "reason": None}
+
+        assert build_live_run_snapshot(
+            test_execution, server_now=monitor_expiry + timedelta(seconds=1)
+        )["run"]["listen_live"] == {
+            "available": False,
+            "reason": LiveListenUnavailableReason.EXPIRED.value,
+        }
+
+        vapi_job.state = HostedHarnessJob.State.COMPLETED
+        vapi_job.terminal_at = now
+        vapi_job.save(update_fields=["state", "terminal_at", "updated_at"])
+        refreshed_execution = TestExecution.no_workspace_objects.select_related(
+            "hosted_harness_job"
+        ).get(id=vapi_job.test_execution_id)
+        assert build_live_run_snapshot(refreshed_execution, server_now=now)["run"][
+            "listen_live"
+        ] == {
+            "available": False,
+            "reason": LiveListenUnavailableReason.CALL_ENDED.value,
+        }
+
+    def test_critical_counts_and_versions_and_multi_agent_projection(
+        self, organization, workspace
+    ):
+        script = load_script("multi_agent_handoffs")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="meta-critical"
+        )
+        environment = run_job.environment
+        assert environment is not None
+
+        env_version = HarnessEnvironmentVersion.no_workspace_objects.create(
+            job=environment,
+            organization=organization,
+            workspace=workspace,
+            version_number=2,
+            status=VersionStatus.ACTIVE,
+            origin=VersionOrigin.AUTHORING,
+            hash="sha256:" + "a" * 64,
+            archive_object_key="harness/env-v2.tar.gz",
+            archive_sha256="a" * 64,
+            archive_size=128,
+            documents={"contract": {"workers": [{"id": "shipping-worker"}]}},
+        )
+        suite_version = HarnessSuiteVersion.no_workspace_objects.create(
+            job=environment,
+            organization=organization,
+            workspace=workspace,
+            version_number=7,
+            status=VersionStatus.ACTIVE,
+            origin=VersionOrigin.AUTHORING,
+            hash="sha256:" + "b" * 64,
+            archive_object_key="harness/suite-v7.tar.gz",
+            archive_sha256="b" * 64,
+            archive_size=128,
+            scenario_count=script.scenario_count,
+        )
+        executions = list(
+            HostedHarnessExecution.no_workspace_objects.filter(job=run_job)
+            .select_related("source_scenario", "call_execution")
+            .order_by("execution_key")
+        )
+        for index, harness_exec in enumerate(executions):
+            HarnessSuiteMember.no_workspace_objects.create(
+                suite_version=suite_version,
+                scenario=harness_exec.source_scenario,
+                scenario_key=harness_exec.source_scenario.scenario_key,
+                number=index + 1,
+                content={
+                    "name": f"Scenario {index + 1}",
+                    "must_pass": index < 2,
+                },
+            )
+        run_job.environment_version = env_version
+        run_job.suite_version = suite_version
+        run_job.save(
+            update_fields=["environment_version", "suite_version", "updated_at"]
+        )
+
+        attempt = register_attempt(run_job.id, endpoint_base_url=BASE_URL).attempt
+        now = timezone.now()
+        call_payload = {
+            "started_at": (now - timedelta(seconds=3))
+            .astimezone(UTC)
+            .isoformat()
+            .replace("+00:00", "Z"),
+            "ended_at": now.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+            "duration_ms": 3000,
+            "turns": 2,
+            "transcript_artifact": None,
+            "recording_artifacts": [],
+            "stop_reason": "script_completed",
+            "script_completed": True,
+        }
+        ingest_result_receipt(
+            attempt,
+            _make_signed_receipt(
+                attempt,
+                executions[0],
+                receipt_status="passed",
+                call_payload=call_payload,
+            ),
+            replay_usage=False,
+        )
+        ingest_result_receipt(
+            attempt,
+            _make_signed_receipt(
+                attempt,
+                executions[1],
+                receipt_status="failed",
+                call_payload=call_payload,
+            ),
+            replay_usage=False,
+        )
+
+        test_execution = TestExecution.no_workspace_objects.select_related(
+            "hosted_harness_job__environment_version",
+            "hosted_harness_job__suite_version",
+        ).get(id=run_job.test_execution_id)
+        snapshot = build_live_run_snapshot(test_execution)
+        _assert_snapshot_invariants(snapshot, job=run_job)
+
+        assert snapshot["run"]["agent"]["multi_agent"] is True
+        assert snapshot["run"]["versions"]["environment_label"] == "v2"
+        assert snapshot["run"]["versions"]["suite_label"] == "v7"
+        assert snapshot["run"]["critical"] == {"total": 2, "passed": 1, "failed": 1}
+
+
+@pytest.mark.django_db
+class TestLiveRunSnapshotCache:
+    def test_cache_hit_fresh_server_now_and_invalidation_on_ingest_and_cancel(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        django_capture_on_commit_callbacks,
+    ):
+        script = load_script("chat_code_agent_happy")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="cache-lifecycle"
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            attempt = register_attempt(run_job.id, endpoint_base_url=BASE_URL).attempt
+        run_job.state = HostedHarnessJob.State.RUNNING
+        run_job.save(update_fields=["state", "updated_at"])
+        first_execution = (
+            HostedHarnessExecution.no_workspace_objects.filter(job=run_job)
+            .select_related("source_scenario", "call_execution")
+            .order_by("execution_key")
+            .first()
+        )
+        assert first_execution is not None
+
+        url = f"/simulate/v3/test-executions/{run_job.test_execution_id}/live/"
+        epoch_key = live_run_snapshot_epoch_cache_key(run_job.test_execution_id)
+
+        def _current_snapshot_key() -> str:
+            epoch = cache.get(epoch_key) or "0"
+            return live_run_snapshot_cache_key(run_job.test_execution_id, epoch=epoch)
+
+        assert cache.get(_current_snapshot_key()) is None
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            first_response = auth_client.get(url)
+            assert first_response.status_code == status.HTTP_200_OK
+            assert cache.get(_current_snapshot_key()) is not None
+
+            # Second GET hits cache: only workspace middleware + scoped_live_execution (2 SQL queries),
+            # and direct get_live_run_snapshot executes 0 SQL queries on warm cache.
+            later = timezone.now() + timedelta(seconds=20)
+            with (
+                patch("simulate.selectors.live_run.timezone.now", return_value=later),
+                CaptureQueriesContext(connection) as hit_queries,
+            ):
+                second_response = auth_client.get(url)
+            assert second_response.status_code == status.HTTP_200_OK
+            assert len(hit_queries) == 2, [entry["sql"] for entry in hit_queries]
+            assert second_response.json()["server_now"] == (
+                later.astimezone(UTC).isoformat().replace("+00:00", "Z")
+            )
+
+            cached_execution = TestExecution.no_workspace_objects.get(
+                id=run_job.test_execution_id
+            )
+            with CaptureQueriesContext(connection) as selector_hit_queries:
+                cached_snapshot = get_live_run_snapshot(
+                    cached_execution, use_cache=True, server_now=later
+                )
+            assert len(selector_hit_queries) == 0
+            assert cached_snapshot["server_now"] == second_response.json()["server_now"]
+
+            # Event ingestion bumps cache epoch on commit.
+            epoch_before_event = cache.get(epoch_key)
+            with django_capture_on_commit_callbacks(execute=True):
+                ingest_event_batch(
+                    attempt,
+                    [
+                        _make_signed_event(
+                            attempt,
+                            sequence=1,
+                            event_type=LiveViewEventType.SCENARIO_STARTED.value,
+                            stage="running",
+                            payload={
+                                "scenario_key": first_execution.execution_key,
+                                "world_index": 0,
+                            },
+                        )
+                    ],
+                )
+            assert cache.get(epoch_key) != epoch_before_event
+            assert cache.get(_current_snapshot_key()) is None
+            after_event = auth_client.get(url).json()
+            assert after_event["cursor"] == "1"
+            assert after_event["run"]["counts"]["running"] == 1
+            assert cache.get(_current_snapshot_key()) is not None
+
+            # Receipt ingestion bumps cache epoch on commit.
+            now = timezone.now()
+            epoch_before_receipt = cache.get(epoch_key)
+            with django_capture_on_commit_callbacks(execute=True):
+                ingest_result_receipt(
+                    attempt,
+                    _make_signed_receipt(
+                        attempt,
+                        first_execution,
+                        receipt_status="passed",
+                        call_payload={
+                            "started_at": (now - timedelta(seconds=2))
+                            .astimezone(UTC)
+                            .isoformat()
+                            .replace("+00:00", "Z"),
+                            "ended_at": now.astimezone(UTC)
+                            .isoformat()
+                            .replace("+00:00", "Z"),
+                            "duration_ms": 2000,
+                            "turns": 2,
+                            "transcript_artifact": None,
+                            "recording_artifacts": [],
+                            "stop_reason": "script_completed",
+                            "script_completed": True,
+                        },
+                    ),
+                    replay_usage=False,
+                )
+            assert cache.get(epoch_key) != epoch_before_receipt
+            assert cache.get(_current_snapshot_key()) is None
+            after_receipt = auth_client.get(url).json()
+            assert after_receipt["run"]["counts"]["done"] == 1
+            assert after_receipt["run"]["counts"]["passed"] == 1
+
+            # Cancellation + confirmation bump cache epoch on commit.
+            epoch_before_cancel = cache.get(epoch_key)
+            with django_capture_on_commit_callbacks(execute=True):
+                request_cancellation(run_job, "user_canceled")
+            assert cache.get(epoch_key) != epoch_before_cancel
+            after_cancel = auth_client.get(url).json()
+            assert after_cancel["run"]["status"] == LiveRunStatus.STOP_REQUESTED.value
+
+            run_job.refresh_from_db()
+            run_job.state = HostedHarnessJob.State.CANCELED
+            run_job.terminal_at = now
+            run_job.save(update_fields=["state", "terminal_at", "updated_at"])
+            epoch_before_confirm = cache.get(epoch_key)
+            with django_capture_on_commit_callbacks(execute=True):
+                record_confirmation(run_job.id, Confirmation.SANDBOX_ABSENT)
+            assert cache.get(epoch_key) != epoch_before_confirm
+            after_confirm = auth_client.get(url).json()
+            assert after_confirm["run"]["status"] == LiveRunStatus.STOPPED.value
+
+    def test_concurrent_invalidation_cannot_be_poisoned_by_inflight_stale_read(
+        self,
+        organization,
+        workspace,
+        django_capture_on_commit_callbacks,
+    ):
+        script = load_script("chat_code_agent_happy")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="cache-race"
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            attempt = register_attempt(run_job.id, endpoint_base_url=BASE_URL).attempt
+        run_job.state = HostedHarnessJob.State.RUNNING
+        run_job.save(update_fields=["state", "updated_at"])
+        first_execution = (
+            HostedHarnessExecution.no_workspace_objects.filter(job=run_job)
+            .order_by("execution_key")
+            .first()
+        )
+        assert first_execution is not None
+        test_execution = TestExecution.no_workspace_objects.get(
+            id=run_job.test_execution_id
+        )
+
+        # Simulate an event committing and invalidating AFTER Request A started reading DB
+        # but BEFORE Request A wrote its stale snapshot back to cache.
+        def _build_with_intervening_event(execution, *, server_now=None):
+            stale_snapshot, expiry = _build_live_run_snapshot_with_expiry(
+                execution, server_now=server_now
+            )
+            _create_accepted_event(
+                attempt,
+                sequence=1,
+                event_type=LiveViewEventType.SCENARIO_STARTED.value,
+                payload={
+                    "scenario_key": first_execution.execution_key,
+                    "world_index": 0,
+                },
+            )
+            with django_capture_on_commit_callbacks(execute=True):
+                invalidate_live_run_snapshot(run_job.test_execution_id)
+            return stale_snapshot, expiry
+
+        with patch(
+            "simulate.selectors.live_run._build_live_run_snapshot_with_expiry",
+            side_effect=_build_with_intervening_event,
+        ):
+            first_read = get_live_run_snapshot(test_execution, use_cache=True)
+        assert first_read["cursor"] == ""
+
+        # Next read sees the bumped epoch, ignores Request A's stale cache write, and returns cursor=1.
+        second_read = get_live_run_snapshot(test_execution, use_cache=True)
+        assert second_read["cursor"] == "1"
+        assert second_read["run"]["counts"]["running"] == 1
+
+    def test_warm_cache_rebuilds_when_listen_monitor_expires(
+        self, organization, workspace
+    ):
+        script = load_script("voice_stop_confirmed")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="cache-listen-expiry"
+        )
+        attempt = register_attempt(run_job.id, endpoint_base_url=BASE_URL).attempt
+        run_job.state = HostedHarnessJob.State.RUNNING
+        run_job.save(update_fields=["state", "updated_at"])
+        first_execution = (
+            HostedHarnessExecution.no_workspace_objects.filter(job=run_job)
+            .order_by("execution_key")
+            .first()
+        )
+        assert first_execution is not None
+        now = timezone.now()
+        expires_at = now + timedelta(seconds=10)
+        _create_accepted_event(
+            attempt,
+            sequence=1,
+            event_type=LiveViewEventType.CALL_CONNECTED.value,
+            payload={
+                "scenario_key": first_execution.execution_key,
+                "provider_call_id": "vapi-exp-1",
+            },
+        )
+        _create_accepted_event(
+            attempt,
+            sequence=2,
+            event_type=LiveViewEventType.CALL_MONITOR.value,
+            payload={
+                "scenario_key": first_execution.execution_key,
+                "provider": CallMonitorProvider.VAPI.value,
+                "expires_at": expires_at.astimezone(UTC)
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "redacted": True,
+            },
+        )
+        test_execution = TestExecution.no_workspace_objects.get(
+            id=run_job.test_execution_id
+        )
+
+        before_expiry = get_live_run_snapshot(
+            test_execution, use_cache=True, server_now=now
+        )
+        assert before_expiry["run"]["listen_live"] == {
+            "available": True,
+            "reason": None,
+        }
+
+        after_expiry = get_live_run_snapshot(
+            test_execution,
+            use_cache=True,
+            server_now=expires_at + timedelta(seconds=1),
+        )
+        assert after_expiry["run"]["listen_live"] == {
+            "available": False,
+            "reason": LiveListenUnavailableReason.EXPIRED.value,
+        }
+
+    def test_cache_failure_fails_open_and_logs(self, organization, workspace, caplog):
+        script = load_script("legacy_guest_no_turns")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="cache-fail-open"
+        )
+        test_execution = TestExecution.no_workspace_objects.get(
+            id=run_job.test_execution_id
+        )
+
+        with (
+            caplog.at_level(logging.WARNING, logger="simulate.selectors.live_run"),
+            patch(
+                "simulate.selectors.live_run.cache.get",
+                side_effect=RuntimeError("redis unavailable"),
+            ),
+            patch(
+                "simulate.selectors.live_run.cache.set",
+                side_effect=RuntimeError("redis unavailable"),
+            ),
+        ):
+            snapshot = get_live_run_snapshot(test_execution, use_cache=True)
+
+        _assert_snapshot_invariants(snapshot, job=run_job)
+        messages = [record.getMessage() for record in caplog.records]
+        assert "live_run_snapshot_cache_read_failed" in messages
+        assert "live_run_snapshot_cache_write_failed" in messages
+
+
+@pytest.mark.django_db
+class TestLiveRunSnapshotQueryBounds:
+    def test_bounded_o1_read_only_sql_queries_with_no_n_plus_1(
+        self, organization, workspace, storage
+    ):
+        small_script = load_script("legacy_guest_no_turns")
+        large_script = load_script("voice_vapi_happy")
+
+        small_job = _create_run_for_script(
+            organization, workspace, small_script, key_prefix="bounds-small"
+        )
+        large_job = _create_run_for_script(
+            organization, workspace, large_script, key_prefix="bounds-large"
+        )
+        _run_fake_guest(small_job, "legacy_guest_no_turns")
+        _run_fake_guest(large_job, "voice_vapi_happy")
+
+        def _measure(job: HostedHarnessJob) -> list[str]:
+            execution = TestExecution.no_workspace_objects.select_related(
+                "run_test",
+                "agent_definition",
+                "agent_version",
+                "run_test__agent_version",
+                "hosted_harness_job",
+                "hosted_harness_job__environment",
+                "hosted_harness_job__agent_version",
+                "hosted_harness_job__environment_version",
+                "hosted_harness_job__suite_version",
+                "hosted_harness_job__environment__environment_version",
+            ).get(id=job.test_execution_id)
+            with CaptureQueriesContext(connection) as queries:
+                snapshot = build_live_run_snapshot(execution)
+            _assert_snapshot_invariants(snapshot, job=job)
+            return [entry["sql"] for entry in queries]
+
+        small_sql = _measure(small_job)
+        large_sql = _measure(large_job)
+
+        # Query count must stay constant regardless of 3 vs 52 trials (zero N+1).
+        assert len(small_sql) == len(large_sql)
+        assert len(large_sql) <= 8
+
+        # Strictly read-only: zero INSERT/UPDATE/DELETE statements on read.
+        for statement in small_sql + large_sql:
+            normalized = statement.lstrip().upper()
+            assert not normalized.startswith(("INSERT", "UPDATE", "DELETE")), statement
+
+
+@pytest.mark.django_db
+class TestRunLiveSnapshotEndpoint:
+    def test_cross_org_isolation_even_with_hot_cache(
+        self, auth_client, organization, workspace
+    ):
+        script = load_script("legacy_guest_no_turns")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="endpoint-org"
+        )
+        url = f"/simulate/v3/test-executions/{run_job.test_execution_id}/live/"
+
+        other_org = Organization.objects.create(name="Other Org Live View")
+        other_user = User.objects.create_user(
+            email=f"other-{uuid.uuid4().hex[:8]}@example.com",
+            password="test-password-123",
+            organization=other_org,
+        )
+        other_workspace = Workspace.objects.create(
+            name="Other Workspace",
+            organization=other_org,
+            created_by=other_user,
+            is_default=True,
+        )
+        other_client = WorkspaceAwareAPIClient()
+        other_client.force_authenticate(user=other_user)
+        other_client.set_workspace(other_workspace)
+
+        try:
+            with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+                owner_response = auth_client.get(url)
+                assert owner_response.status_code == status.HTTP_200_OK
+
+                # Cache is now warm for this test_execution_id; other org must still get 404.
+                cross_org_response = other_client.get(url)
+                assert cross_org_response.status_code == status.HTTP_404_NOT_FOUND
+                assert cross_org_response.json()["code"] == "not_found"
+        finally:
+            other_client.stop_workspace_injection()
+
+    def test_cross_workspace_isolation_returns_404(
+        self, auth_client, organization, workspace, user
+    ):
+        other_workspace = Workspace.objects.create(
+            name="Isolated Workspace",
+            organization=organization,
+            created_by=user,
+            is_default=False,
+        )
+        script = load_script("legacy_guest_no_turns")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="endpoint-ws"
+        )
+        url = f"/simulate/v3/test-executions/{run_job.test_execution_id}/live/"
+
+        other_ws_client = WorkspaceAwareAPIClient()
+        other_ws_client.force_authenticate(user=user)
+        other_ws_client.set_workspace(other_workspace)
+        try:
+            with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+                assert auth_client.get(url).status_code == status.HTTP_200_OK
+                ws_response = other_ws_client.get(url)
+                assert ws_response.status_code == status.HTTP_404_NOT_FOUND
+                assert ws_response.json()["code"] == "not_found"
+        finally:
+            other_ws_client.stop_workspace_injection()
+
+    def test_viewer_can_read_live_snapshot_and_flag_off_returns_404(
+        self, organization, workspace
+    ):
+        from accounts.tests.test_rbac_regressions import _viewer_client
+
+        script = load_script("legacy_guest_no_turns")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="endpoint-viewer"
+        )
+        url = f"/simulate/v3/test-executions/{run_job.test_execution_id}/live/"
+        viewer = _viewer_client(organization, workspace)
+
+        with override_settings(
+            SIMULATE_LIVE_VIEW_ENABLED=False,
+            SIMULATE_LIVE_VIEW_ORG_IDS=frozenset(),
+        ):
+            disabled_response = viewer.get(url)
+            assert disabled_response.status_code == status.HTTP_404_NOT_FOUND
+            assert disabled_response.json()["code"] == "live_view_disabled"
+
+        with override_settings(
+            SIMULATE_LIVE_VIEW_ENABLED=False,
+            SIMULATE_LIVE_VIEW_ORG_IDS=frozenset({str(organization.id)}),
+        ):
+            viewer_response = viewer.get(url)
+            assert viewer_response.status_code == status.HTTP_200_OK
+            _assert_snapshot_invariants(viewer_response.json(), job=run_job)

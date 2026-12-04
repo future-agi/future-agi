@@ -214,6 +214,9 @@ def ingest_event_batch(
                 "updated_at",
             ]
         )
+        from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+        invalidate_live_run_snapshot(attempt.job.test_execution_id)
         return {
             "acked_through_sequence": attempt.event_watermark,
             "rejected": rejected,
@@ -373,6 +376,9 @@ def ingest_result_receipt(
             allocation, body, recovered_artifact_ids=recovered_artifact_ids
         )
         update_execution_counts(attempt.job)
+        from simulate.selectors.live_run import invalidate_live_run_snapshot
+
+        invalidate_live_run_snapshot(attempt.job.test_execution_id)
         if replay_usage:
             transaction.on_commit(lambda: replay_harness_usage(attempt))
         return receipt, True
