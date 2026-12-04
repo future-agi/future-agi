@@ -74,10 +74,13 @@ def piece_side(files: Mapping[str, bytes], piece: str) -> dict[str, bytes]:
 def piece_files(
     environment: HostedHarnessJob, piece: str, version: Any
 ) -> dict[str, bytes]:
-    """A version's files; an environment with no version yet, or a backfilled version whose
-    archive is gone, reads the default pair's side instead."""
+    """A version's files; an environment with no version yet, or a backfilled or
+    release-backed version with no authoring archive, reads the default pair's side instead."""
     fallback = archives.own_authoring_key(environment)
-    if version is None:
+    archive_key = (
+        getattr(version, "archive_object_key", "") if version is not None else ""
+    )
+    if not archive_key:
         return (
             piece_side(archives.read_archive(archives.get_archive(fallback)), piece)
             if fallback
@@ -85,7 +88,7 @@ def piece_files(
         )
     try:
         return piece_side(
-            archives.read_archive(archives.get_archive(version.archive_object_key)),
+            archives.read_archive(archives.get_archive(archive_key)),
             piece,
         )
     except (S3Error, HostedHarnessError):
