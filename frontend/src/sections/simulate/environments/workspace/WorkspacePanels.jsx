@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Alert, Box, IconButton, Stack, Tab, Typography } from "@mui/material";
 import { useNavigate } from "react-router-dom";
 import Iconify from "src/components/iconify";
@@ -37,12 +37,11 @@ import {
 // executions for a completed harness job — envState.runs is empty for those).
 //
 // The rail is the theme's own tabs, with no restyling. It lists the view groups
-// (Overview · World · Scenarios · Evaluations · Runs · History); a group with more than one
-// view lists them in a second row, and Settings is a gear at the end that opens
-// a drawer over whatever tab is open. The tabs
-// carry no hover hints: they fired on every pass of the cursor across the rail.
-// Numeric counts are hidden while
-// the builder streams — the parent passes `counts={null}` then. A deep-linked
+// (Overview · World · Scenarios · Evaluations · Runs · History); a group with
+// more than one view lists them in a second row. Settings is a gear at the end
+// that opens a drawer over whatever tab is open. The tabs carry no hover hints.
+// Numeric counts are hidden while the builder streams — the parent passes
+// `counts={null}` then. A deep-linked
 // run detail is a full page (the workspace early-returns the Outlet), so the
 // panels never host the run detail themselves.
 export default function WorkspacePanels({
@@ -140,13 +139,15 @@ export default function WorkspacePanels({
   // Settings is a drawer over the open tab. An old ?tab=settings link opens it
   // over the Overview, so bookmarks still land on settings.
   const [settingsOpen, setSettingsOpen] = useState(tab === "settings");
+  const settingsTitleId = useId();
   useEffect(() => {
     if (tab === "settings") setSettingsOpen(true);
   }, [tab]);
   const closeSettings = () => {
     setSettingsOpen(false);
-    // Drop the old link's ?tab=settings so a refresh doesn't reopen it.
-    if (tab === "settings") onTabChange("overview");
+    // Drop the old link's ?tab=settings in place, so neither a refresh nor
+    // Back reopens it.
+    if (tab === "settings") onTabChange("overview", {}, { replace: true });
   };
   // The second row shows when a group has more than one view, or when its only
   // view isn't the one it's named after (Runs holding just Epochs), so the page
@@ -338,7 +339,11 @@ export default function WorkspacePanels({
           value={activeGroup?.id ?? false}
           onChange={(_, v) => {
             const group = groups.find((g) => g.id === v);
-            if (group) onTabChange(group.kids[0].id);
+            if (!group) return;
+            // Open the first view the build has written; while all of them
+            // wait, the first one says what it's waiting for.
+            const ready = group.kids.find((t) => !tabWaits[t.id]);
+            onTabChange((ready || group.kids[0]).id);
           }}
           variant="scrollable"
           scrollButtons="auto"
@@ -405,15 +410,29 @@ export default function WorkspacePanels({
       </Box>
 
       <SideDrawer open={settingsOpen} onClose={closeSettings} width={600}>
-        <Box
-          component="header"
-          sx={{ px: 2, py: 1.5, pr: 5, borderBottom: 1, borderColor: "divider" }}
+        <Stack
+          role="dialog"
+          aria-labelledby={settingsTitleId}
+          sx={{ height: "100%", minHeight: 0 }}
         >
-          <Typography variant="h6">Settings</Typography>
-        </Box>
-        <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
-          <SettingsPanel env={env} locked={locked} backed={backed} />
-        </Box>
+          <Box
+            component="header"
+            sx={{
+              px: 2,
+              py: 1.5,
+              pr: 5,
+              borderBottom: 1,
+              borderColor: "divider",
+            }}
+          >
+            <Typography id={settingsTitleId} variant="h6">
+              Settings
+            </Typography>
+          </Box>
+          <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+            <SettingsPanel env={env} locked={locked} backed={backed} />
+          </Box>
+        </Stack>
       </SideDrawer>
     </Stack>
   );

@@ -173,7 +173,7 @@ describe("WorkspacePanels", () => {
     );
     const views = within(screen.getByRole("tablist", { name: "World views" }));
     expect(views.getAllByRole("tab").map((t) => t.textContent)).toEqual([
-      "World & tools",
+      "Tools & data",
       "Contract",
     ]);
     expect(views.getByRole("tab", { name: "Contract" })).toHaveAttribute(
@@ -214,7 +214,40 @@ describe("WorkspacePanels", () => {
     ).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByTestId("tab-unavailable")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Close" }));
-    expect(onTabChange).toHaveBeenCalledWith("overview");
+    // Replaces the history entry, so Back doesn't land on ?tab=settings again.
+    expect(onTabChange).toHaveBeenCalledWith("overview", {}, { replace: true });
+  });
+
+  it("names the Settings drawer as a dialog", async () => {
+    const user = userEvent.setup();
+    renderPanels();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens a group on its first view the build has written", async () => {
+    const user = userEvent.setup();
+    const onTabChange = vi.fn();
+    const { unmount } = renderPanels({
+      onTabChange,
+      tabWaits: { world: { phase: "Writing the world", now: true } },
+    });
+    await user.click(screen.getByRole("tab", { name: "World" }));
+    expect(onTabChange).toHaveBeenLastCalledWith("contract");
+    unmount();
+
+    // While every view in the group waits, it opens the first one.
+    renderPanels({
+      onTabChange,
+      tabWaits: {
+        world: { phase: "Writing the world", now: true },
+        contract: { phase: "Reading your agent", now: false },
+      },
+    });
+    await user.click(screen.getByRole("tab", { name: "World" }));
+    expect(onTabChange).toHaveBeenLastCalledWith("world");
   });
 
   it.each([
@@ -397,12 +430,12 @@ describe("WorkspacePanels", () => {
     );
   });
 
-  it("puts World & tools before Contract in World", () => {
+  it("puts Tools & data before Contract in World", () => {
     renderPanels({ tab: "world" });
     const names = within(screen.getByRole("tablist", { name: "World views" }))
       .getAllByRole("tab")
       .map((tab) => tab.textContent);
-    expect(names.slice(0, 2)).toEqual(["World & tools", "Contract"]);
+    expect(names.slice(0, 2)).toEqual(["Tools & data", "Contract"]);
   });
 
   it("renders the World & tools body on its tab", () => {
@@ -415,7 +448,7 @@ describe("WorkspacePanels", () => {
     const user = userEvent.setup();
     renderPanels({ tab: "world" });
     await user.hover(screen.getByRole("tab", { name: "World" }));
-    await user.hover(screen.getByRole("tab", { name: "World & tools" }));
+    await user.hover(screen.getByRole("tab", { name: "Tools & data" }));
     await act(() => new Promise((r) => setTimeout(r, 700)));
     expect(screen.queryByRole("tooltip")).toBeNull();
   });

@@ -5,7 +5,12 @@ import { Box, Stack, Typography } from "@mui/material";
 // blocking setup gap — an amber attention dot. The count is hidden while the
 // builder is streaming (the parent passes a null count), and a zero count never
 // shows a badge.
-export default function WorkspaceTabLabel({ label, count, gaps, small = false }) {
+export default function WorkspaceTabLabel({
+  label,
+  count,
+  gaps,
+  small = false,
+}) {
   const hasGaps = gaps && gaps.length > 0;
 
   return (

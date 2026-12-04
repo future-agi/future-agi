@@ -2,10 +2,10 @@
 // EnvironmentWorkspace.jsx and DerivedPanels.jsx. Strings live here rather than
 // inline so the shell, the build-page in-place swap and the tests share them.
 
-// The workspace views. Each keeps its own id, so a deep link (?tab=contract)
-// still opens it. The rail no longer lists them one by one: it shows
-// WORKSPACE_TAB_GROUPS below, and a group with more than one view lists them in
-// a second row. Overview is the default landing view. Scenarios, Evaluations,
+// The workspace views. Each has its own id, so a deep link (?tab=contract)
+// opens it. The rail shows WORKSPACE_TAB_GROUPS below, and a group with more
+// than one view lists them in a second row. Overview is the default landing
+// view. Scenarios, Evaluations,
 // Runs and Epochs badge the length of their matching env-state slice. The
 // Overview id is "overview" (URL reads ?tab=overview), and its panel
 // component/folder keep the OverviewPanel name.
@@ -79,9 +79,12 @@ export const WORKSPACE_TAB_GROUPS = [
   { id: "versions", label: "History", children: ["versions"] },
 ];
 
-// Inside a group a view can read differently than its own name: Runs → Runs
-// would repeat itself.
-export const WORKSPACE_SUB_TAB_LABEL = { runs: "Simulations" };
+// Inside a group a view can read differently than its own name, so the second
+// row never repeats the group's: World → Tools & data, Runs → Simulations.
+export const WORKSPACE_SUB_TAB_LABEL = {
+  world: "Tools & data",
+  runs: "Simulations",
+};
 
 export const GAP_AREA_TO_TAB = {
   Contract: "contract",
