@@ -1760,3 +1760,31 @@ class TestSimulateFakeGuestCommand:
 
         run_job.refresh_from_db()
         assert run_job.state == HostedHarnessJob.State.COMPLETED
+
+    def test_replayer_trial_active_delay_and_usage_report_hooks(
+        self, organization, workspace, storage
+    ):
+        script = load_script("legacy_guest_no_turns")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="hook-usage-delay"
+        )
+        recorded_sleeps: list[float] = []
+
+        report = replay_fake_guest(
+            run_job,
+            "legacy_guest_no_turns",
+            speed=0.0,
+            sleep_fn=recorded_sleeps.append,
+            trial_active_delay_s=3.25,
+            trial_active_delay_ref=1,
+            emit_usage_report=True,
+        )
+
+        assert report.final_job_state == HostedHarnessJob.State.COMPLETED
+        assert recorded_sleeps.count(3.25) == 1
+        attempt = HostedHarnessAttempt.no_workspace_objects.get(id=report.attempt_id)
+        assert isinstance(attempt.usage_report, dict)
+        records = attempt.usage_report.get("records") or []
+        assert len(records) == 3
+        assert all(record["action"] == "text_call" for record in records)
+        assert all(record["amount"] == 1000.0 for record in records)

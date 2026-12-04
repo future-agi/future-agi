@@ -23,6 +23,7 @@ import {
   seedLiveViewEnvironment,
   submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
+  waitForTerminalResultsLoaded,
   type LiveRunSnapshot,
   type RunSubmitConfirmed,
 } from './helpers';
@@ -87,10 +88,47 @@ test(
         await expect(page.getByText(LIVE_VIEW_COPY.chipRunning).first()).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
-        await expect(page.getByText(LIVE_VIEW_COPY.stalledLine)).toBeVisible({ timeout: 45_000 });
+
+        // Assert stalled banner is absent while heartbeat age is below the 15-second threshold.
+        const freshSnapshot = await actor.api.get<LiveRunSnapshot>(
+          LIVE_VIEW_PATHS.liveSnapshot(testExecutionId),
+        );
+        assertSnapshotInvariants(freshSnapshot, 'stalled-fresh-before-threshold');
+        expect(freshSnapshot.run.status).toBe(LiveRunStatus.RUNNING);
+        const freshLastEventMs = Date.parse(freshSnapshot.run.last_event_at ?? '');
+        expect(Number.isFinite(freshLastEventMs)).toBe(true);
+        expect(Date.now() - freshLastEventMs).toBeLessThan(14_000);
+
+        const stalledLocator = page.getByText(LIVE_VIEW_COPY.stalledLine);
+        await expect(stalledLocator).toHaveCount(0);
+
+        let preThresholdChecks = 0;
+        while (Date.now() - freshLastEventMs < 13_000) {
+          const latestSample = monitor.samples.at(-1);
+          const refEventMs = latestSample?.run.last_event_at
+            ? Math.max(freshLastEventMs, Date.parse(latestSample.run.last_event_at))
+            : freshLastEventMs;
+          if (Date.now() - refEventMs < 13_500) {
+            expect(await stalledLocator.count()).toBe(0);
+            preThresholdChecks += 1;
+          }
+          await page.waitForTimeout(1_000);
+        }
+        expect(preThresholdChecks).toBeGreaterThanOrEqual(2);
+
+        await expect(stalledLocator).toBeVisible({ timeout: 45_000 });
+        const stalledText = (await stalledLocator.first().textContent()) ?? '';
+        const stalledSecondsMatch = stalledText.match(/No heartbeat for\s+(\d+)s/i);
+        expect(stalledSecondsMatch, `Unexpected stalled banner copy: ${stalledText}`).not.toBeNull();
+        expect(Number(stalledSecondsMatch![1])).toBeGreaterThanOrEqual(15);
+        const stalledSnapshot = await actor.api.get<LiveRunSnapshot>(
+          LIVE_VIEW_PATHS.liveSnapshot(testExecutionId),
+        );
+        const stalledAgeMs = Date.now() - Date.parse(stalledSnapshot.run.last_event_at ?? '');
+        expect(stalledAgeMs).toBeGreaterThanOrEqual(14_500);
         await captureUiReviewScreenshot(page, testInfo, 'stalled-no-heartbeat');
 
-        await expect(page.getByText(LIVE_VIEW_COPY.stalledLine)).toHaveCount(0, {
+        await expect(stalledLocator).toHaveCount(0, {
           timeout: 45_000,
         });
         await expect(page.getByText(LIVE_VIEW_COPY.chipRunning).first()).toBeVisible({
@@ -112,6 +150,9 @@ test(
         assertSnapshotInvariants(terminalSnapshot, 'stalled-terminal');
         await expect(page.getByText(LIVE_VIEW_COPY.chipCompleted).first()).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
+        });
+        await waitForTerminalResultsLoaded(page, {
+          expectedScenarioKeys: seeded.scenarioKeys,
         });
         await captureUiReviewScreenshot(page, testInfo, 'stalled-resumed-completed');
         await monitor.assertClean({ minSamples: 3 });

@@ -8,10 +8,108 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import uuid
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
+
+T17_CAPABILITY_KEYS = frozenset(
+    {
+        "listen_url",
+        "livekit_token",
+        "livekit_api_key",
+        "livekit_api_secret",
+        "monitor_url",
+        "control_url",
+        "call_monitor_url",
+    }
+)
+T17_JWT_RE = re.compile(
+    r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"
+)
+T17_CAPABILITY_URL_RE = re.compile(
+    r"wss?://[^\s\"'<>]*(?:listen|monitor|control|livekit|[?&](?:token|access_token|sig)=)[^\s\"'<>]*",
+    re.IGNORECASE,
+)
+T17_CAPABILITY_KEY_TEXT_RE = re.compile(
+    r"(?:^|[\s{\"',])(?:listen_url|livekit_token|livekit_api_key|livekit_api_secret|monitor_url|control_url|call_monitor_url)(?:[\"']?\s*[:=])",
+    re.IGNORECASE,
+)
+
+
+def find_capability_leaks_in_value(
+    value: Any,
+    *,
+    sentinels: tuple[str, ...] = (),
+    path: str = "$",
+) -> list[str]:
+    """Recursively detect capability keys, capability WS URLs, JWTs under any key, and explicit sentinels."""
+    findings: list[str] = []
+    if isinstance(value, dict):
+        for raw_key, nested in value.items():
+            key_str = str(raw_key)
+            nested_path = f"{path}.{key_str}"
+            if key_str.lower() in T17_CAPABILITY_KEYS:
+                findings.append(f"forbidden_key:{nested_path}")
+            findings.extend(
+                find_capability_leaks_in_value(
+                    nested, sentinels=sentinels, path=nested_path
+                )
+            )
+    elif isinstance(value, list):
+        for index, nested in enumerate(value):
+            findings.extend(
+                find_capability_leaks_in_value(
+                    nested, sentinels=sentinels, path=f"{path}[{index}]"
+                )
+            )
+    elif isinstance(value, str):
+        for sentinel in sentinels:
+            if sentinel and sentinel in value:
+                findings.append(f"sentinel:{path}")
+        if T17_CAPABILITY_URL_RE.search(value):
+            findings.append(f"capability_url:{path}")
+        if T17_JWT_RE.search(value):
+            findings.append(f"jwt:{path}")
+    return findings
+
+
+def find_capability_leaks_in_text(
+    text: str,
+    *,
+    sentinels: tuple[str, ...] = (),
+) -> list[str]:
+    """Scan raw log text line-by-line for sentinels, capability keys, capability URLs, and JWTs."""
+    findings: list[str] = []
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        for sentinel in sentinels:
+            if sentinel and sentinel in line:
+                findings.append(f"sentinel:line:{line_number}")
+        if T17_CAPABILITY_KEY_TEXT_RE.search(line):
+            findings.append(f"capability_key:line:{line_number}")
+        if T17_CAPABILITY_URL_RE.search(line):
+            findings.append(f"capability_url:line:{line_number}")
+        if T17_JWT_RE.search(line):
+            findings.append(f"jwt:line:{line_number}")
+    return findings
+
+
+def inspect_log_file_for_leaks(
+    log_path: str | Path,
+    *,
+    sentinels: tuple[str, ...] = (),
+) -> tuple[int, list[str]]:
+    """Require a readable, non-empty backend log file and scan it for any T17 capability leaks."""
+    path_obj = Path(log_path)
+    if not path_obj.is_file():
+        raise RuntimeError(f"T17 audit requires readable backend log file: {path_obj}")
+    raw_bytes = path_obj.read_bytes()
+    if not raw_bytes or not raw_bytes.strip():
+        raise RuntimeError(f"T17 audit requires non-empty backend log file: {path_obj}")
+    text = raw_bytes.decode("utf-8", errors="replace")
+    return len(raw_bytes), find_capability_leaks_in_text(text, sentinels=sentinels)
 
 
 def _authoring_files(
@@ -153,6 +251,33 @@ def _seed_script_environment(options: dict[str, Any]) -> dict[str, Any]:
 
     organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
     workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
+    if bool(options.get("seed_pricing", False)):
+        from ee.usage.models.usage import PlanPricing
+
+        PlanPricing.no_workspace_objects.filter(
+            dimension__in=("voice_sim_minutes", "text_sim_tokens"),
+            organization=organization,
+        ).delete()
+        PlanPricing.no_workspace_objects.bulk_create(
+            [
+                PlanPricing(
+                    dimension="voice_sim_minutes",
+                    tier_start=Decimal(0),
+                    tier_end=None,
+                    price_per_unit=Decimal("0.08"),
+                    display_unit="minutes",
+                    organization=organization,
+                ),
+                PlanPricing(
+                    dimension="text_sim_tokens",
+                    tier_start=Decimal(0),
+                    tier_end=None,
+                    price_per_unit=Decimal("0.0001"),
+                    display_unit="tokens",
+                    organization=organization,
+                ),
+            ]
+        )
     suffix = os.environ["SEED_SUFFIX"]
 
     script_name = str(options["script"])
@@ -173,6 +298,9 @@ def _seed_script_environment(options: dict[str, Any]) -> dict[str, Any]:
     post_cancel_delay_s = float(options.get("post_cancel_delay_s") or 0.0)
     listen_url_sentinel = options.get("listen_url_sentinel")
     dispatch_faults = list(options.get("dispatch_faults") or [])
+    trial_active_delay_s = float(options.get("trial_active_delay_s") or 0.0)
+    trial_active_delay_ref = options.get("trial_active_delay_ref")
+    emit_usage_report = bool(options.get("emit_usage_report", False))
 
     source_kind = str(options.get("source_kind_override") or script.source_kind)
     connector = str(options.get("connector_override") or script.agent_connector)
@@ -239,7 +367,13 @@ def _seed_script_environment(options: dict[str, Any]) -> dict[str, Any]:
     if isinstance(listen_url_sentinel, str) and listen_url_sentinel.strip():
         metadata["fake_guest_listen_url"] = listen_url_sentinel.strip()
     if dispatch_faults:
-        metadata["fake_guest_dispatch_faults"] = [str(f) for f in dispatch_faults]
+        metadata["fake_guest_dispatch_faults"] = [str(item) for item in dispatch_faults]
+    if trial_active_delay_s > 0:
+        metadata["fake_guest_trial_active_delay_s"] = trial_active_delay_s
+    if trial_active_delay_ref is not None:
+        metadata["fake_guest_trial_active_delay_ref"] = int(trial_active_delay_ref)
+    if emit_usage_report:
+        metadata["fake_guest_emit_usage_report"] = True
     if multi_agent:
         metadata["multi_agent"] = True
         metadata["workers"] = [
@@ -860,30 +994,26 @@ def _inspect_t17_leaks(options: dict[str, Any]) -> dict[str, Any]:
     base_url = str(options.get("base_url") or "http://127.0.0.1:8199").rstrip("/")
     log_path = str(options.get("log_path") or "/tmp/lvq2-backend.log")
 
-    forbidden_tokens = (
-        "listen_url",
-        "livekit_token",
-        "livekit_api_key",
-        "livekit_api_secret",
-        sentinel,
-    )
+    sentinels = (sentinel,)
     persisted_events = list(
         HostedHarnessEvent.no_workspace_objects.filter(
             attempt__job__test_execution_id=execution_id
         ).values("event_id", "event_type", "payload")
     )
     leaked_event_ids: list[str] = []
+    event_findings: list[str] = []
     for row in persisted_events:
-        serialized = json.dumps(row["payload"], ensure_ascii=False)
-        lowered = serialized.lower()
-        if any(token.lower() in lowered for token in forbidden_tokens):
+        row_findings = find_capability_leaks_in_value(
+            row["payload"],
+            sentinels=sentinels,
+            path=f"event[{row['event_id']}]",
+        )
+        if row_findings:
             leaked_event_ids.append(str(row["event_id"]))
+            event_findings.extend(row_findings)
 
-    log_leaks = 0
-    log_file = Path(log_path)
-    if log_file.is_file():
-        log_text = log_file.read_text(errors="replace")
-        log_leaks = log_text.count(sentinel)
+    log_bytes, log_findings = inspect_log_file_for_leaks(log_path, sentinels=sentinels)
+    log_leaks = len(log_findings)
 
     trial_url = (
         f"{base_url}/simulate/v3/test-executions/{execution_id}/live/trials/{trial_id}/"
@@ -962,7 +1092,11 @@ def _inspect_t17_leaks(options: dict[str, Any]) -> dict[str, Any]:
     return {
         "persistedEventsCount": len(persisted_events),
         "leakedEventIds": leaked_event_ids,
+        "eventFindings": event_findings,
+        "logFileChecked": True,
+        "logBytes": log_bytes,
         "logLeaks": log_leaks,
+        "logFindings": log_findings,
         "anonymousStatus": anon_status,
         "anonymousContainsSentinel": sentinel in anon_body,
         "crossOrgStatus": cross_org_status,
@@ -1017,6 +1151,72 @@ def _set_job_external_tools(options: dict[str, Any]) -> dict[str, Any]:
     return {"jobId": str(job.id), "tools": tools}
 
 
+def _inspect_run_receipts(options: dict[str, Any]) -> dict[str, Any]:
+    from simulate.models import HostedHarnessAttempt, HostedHarnessReceipt
+
+    job_id = str(options["job_id"])
+    rows = (
+        HostedHarnessReceipt.no_workspace_objects.filter(job_id=job_id)
+        .select_related("attempt", "scenario", "execution__source_scenario")
+        .order_by("attempt_number", "created_at", "id")
+    )
+    receipts: list[dict[str, Any]] = []
+    for row in rows:
+        scenario_key = (
+            row.execution.source_scenario.scenario_key
+            if row.execution_id and row.execution.source_scenario_id
+            else (row.scenario.scenario_key if row.scenario_id else "")
+        )
+        execution_key = (
+            row.execution.execution_key
+            if row.execution_id
+            else (row.scenario.scenario_key if row.scenario_id else "")
+        )
+        call_execution_id = (
+            str(row.execution.call_execution_id)
+            if row.execution_id and row.execution.call_execution_id
+            else (
+                str(row.scenario.call_execution_id)
+                if row.scenario_id and row.scenario.call_execution_id
+                else None
+            )
+        )
+        receipts.append(
+            {
+                "id": str(row.id),
+                "attemptId": str(row.attempt_id),
+                "attemptNumber": int(row.attempt_number),
+                "scenarioKey": scenario_key,
+                "executionKey": execution_key,
+                "callExecutionId": call_execution_id,
+                "digest": str(row.digest),
+                "status": str(row.status),
+                "createdAt": row.created_at.isoformat(),
+            }
+        )
+    usage_records: list[dict[str, Any]] = []
+    attempts = HostedHarnessAttempt.no_workspace_objects.filter(job_id=job_id).order_by(
+        "attempt_number", "created_at", "id"
+    )
+    for attempt in attempts:
+        report = attempt.usage_report if isinstance(attempt.usage_report, dict) else {}
+        for record in report.get("records") or []:
+            if not isinstance(record, dict):
+                continue
+            usage_records.append(
+                {
+                    "id": str(record.get("id") or ""),
+                    "attemptId": str(attempt.id),
+                    "attemptNumber": int(attempt.attempt_number),
+                    "executionKey": str(record.get("scenario_key") or ""),
+                    "action": str(record.get("action") or ""),
+                    "amount": float(record.get("amount") or 0.0),
+                    "occurredAt": str(record.get("occurred_at") or ""),
+                }
+            )
+    return {"jobId": job_id, "receipts": receipts, "usageRecords": usage_records}
+
+
 def main() -> None:
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
     import django
@@ -1040,6 +1240,8 @@ def main() -> None:
         result = _get_issue_job_baseline_run(options)
     elif action == "set_job_external_tools":
         result = _set_job_external_tools(options)
+    elif action == "inspect_run_receipts":
+        result = _inspect_run_receipts(options)
     else:
         result = _seed_script_environment(options)
     sys.stdout.write(json.dumps(result) + "\n")

@@ -212,6 +212,9 @@ class FakeGuestReplayer:
         pre_terminal_delay_s: float = 0.0,
         post_cancel_delay_s: float = 0.0,
         listen_url_override: str | None = None,
+        trial_active_delay_s: float = 0.0,
+        trial_active_delay_ref: int | None = None,
+        emit_usage_report: bool = False,
     ) -> None:
         self._job = job
         self._script = script
@@ -236,6 +239,10 @@ class FakeGuestReplayer:
             if isinstance(listen_url_override, str) and listen_url_override.strip()
             else None
         )
+        self._trial_active_delay_s = max(0.0, float(trial_active_delay_s))
+        self._trial_active_delay_ref = trial_active_delay_ref
+        self._emit_usage_report = bool(emit_usage_report)
+        self._billable_trial_keys: list[str] = []
 
         self._sequence = 0
         self._events_sent = 0
@@ -836,10 +843,44 @@ class FakeGuestReplayer:
         self._completed_trials.add(trial_ref)
         self._active_trials.pop(trial_ref, None)
         self._receipt_counts[receipt_spec.status] += 1
+        if receipt_spec.status in {ReceiptStatus.PASSED, ReceiptStatus.FAILED}:
+            self._billable_trial_keys.append(target.scenario_key)
         return True
+
+    def _send_usage_report(self) -> None:
+        assert self._attempt is not None
+        if not self._emit_usage_report or not self._billable_trial_keys:
+            return
+        is_voice = str(self._script.modality).lower() == "voice"
+        action = "voice_call" if is_voice else "text_call"
+        amount = 1.0 if is_voice else 1000.0
+        occurred_at = _rfc3339(self._now)
+        records = [
+            {
+                "id": str(
+                    uuid.uuid5(self._attempt.id, f"fake-guest-usage:{scenario_key}")
+                ),
+                "action": action,
+                "scenario_key": scenario_key,
+                "amount": amount,
+                "occurred_at": occurred_at,
+                "funding": "platform",
+                "outcome": "completed",
+            }
+            for scenario_key in dict.fromkeys(self._billable_trial_keys)
+        ]
+        self._post_json(
+            "usage/",
+            {
+                "operation": "report",
+                "schema_version": "futureagi.harness-usage.v1",
+                "records": records,
+            },
+        )
 
     def _send_manifest(self, *, complete: bool) -> None:
         assert self._attempt is not None
+        self._send_usage_report()
         if complete:
             present_kinds = {item.kind for item in self._uploaded_artifacts.values()}
             for required_kind in sorted(
@@ -1197,6 +1238,15 @@ class FakeGuestReplayer:
 
         if self._cancel_requested():
             return True
+        if self._trial_active_delay_s > 0 and (
+            self._trial_active_delay_ref is None
+            or step.trial_ref == self._trial_active_delay_ref
+        ):
+            self._wait_wall_seconds(
+                self._trial_active_delay_s, interrupt_on_cancel=True
+            )
+            if self._cancel_requested():
+                return True
 
         for turn_index, turn in enumerate(step.turns):
             if self._cancel_requested():
@@ -1509,6 +1559,9 @@ def replay_fake_guest(
     pre_terminal_delay_s: float = 0.0,
     post_cancel_delay_s: float = 0.0,
     listen_url_override: str | None = None,
+    trial_active_delay_s: float = 0.0,
+    trial_active_delay_ref: int | None = None,
+    emit_usage_report: bool = False,
 ) -> ReplayReport:
     job_obj = (
         job
@@ -1543,4 +1596,7 @@ def replay_fake_guest(
         pre_terminal_delay_s=pre_terminal_delay_s,
         post_cancel_delay_s=post_cancel_delay_s,
         listen_url_override=listen_url_override,
+        trial_active_delay_s=trial_active_delay_s,
+        trial_active_delay_ref=trial_active_delay_ref,
+        emit_usage_report=emit_usage_report,
     ).run()

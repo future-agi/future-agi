@@ -141,6 +141,22 @@ def _resolve_str_metadata(job: HostedHarnessJob, key: str) -> str | None:
     return None
 
 
+def _resolve_optional_int_metadata(job: HostedHarnessJob, key: str) -> int | None:
+    metadata = _merged_job_metadata(job)
+    raw = metadata.get(key)
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _resolve_bool_metadata(job: HostedHarnessJob, key: str) -> bool:
+    metadata = _merged_job_metadata(job)
+    return bool(metadata.get(key))
+
+
 def _pop_dispatch_fault(job: HostedHarnessJob) -> FakeGuestDispatchFault | None:
     target_id = job.environment_id or job.id
     with transaction.atomic():
@@ -216,6 +232,13 @@ def dispatch_fake_guest_workflow(
             job, "fake_guest_post_cancel_delay_s"
         )
         listen_url_override = _resolve_str_metadata(job, "fake_guest_listen_url")
+        trial_active_delay_s = _resolve_float_metadata(
+            job, "fake_guest_trial_active_delay_s"
+        )
+        trial_active_delay_ref = _resolve_optional_int_metadata(
+            job, "fake_guest_trial_active_delay_ref"
+        )
+        emit_usage_report = _resolve_bool_metadata(job, "fake_guest_emit_usage_report")
         base_url = (
             str(getattr(settings, "HARNESS_FAKE_GUEST_BASE_URL", "") or "").strip()
             or None
@@ -246,6 +269,9 @@ def dispatch_fake_guest_workflow(
                     pre_terminal_delay_s=pre_terminal_delay_s,
                     post_cancel_delay_s=post_cancel_delay_s,
                     listen_url_override=listen_url_override,
+                    trial_active_delay_s=trial_active_delay_s,
+                    trial_active_delay_ref=trial_active_delay_ref,
+                    emit_usage_report=emit_usage_report,
                 )
             except NothingToLaunch:
                 logger.info(
@@ -277,6 +303,9 @@ def dispatch_fake_guest_workflow(
                     pre_terminal_delay_s=pre_terminal_delay_s,
                     post_cancel_delay_s=post_cancel_delay_s,
                     listen_url_override=listen_url_override,
+                    trial_active_delay_s=trial_active_delay_s,
+                    trial_active_delay_ref=trial_active_delay_ref,
+                    emit_usage_report=emit_usage_report,
                 )
                 logger.info(
                     "fake_guest_background_finished job_id=%s script=%s state=%s events=%s receipts=%s",

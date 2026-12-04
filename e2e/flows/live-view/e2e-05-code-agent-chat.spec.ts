@@ -27,6 +27,7 @@ import {
   settleBlockerPreflight,
   submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
+  waitForTerminalResultsLoaded,
   type LiveTrialEvidenceResponse,
   type RunSubmitConfirmed,
 } from './helpers';
@@ -227,6 +228,9 @@ test(
 
         await expect(page.getByText('4 evaluated of 4 requested')).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
+        });
+        await waitForTerminalResultsLoaded(page, {
+          expectedScenarioKeys: seeded.scenarioKeys,
         });
         await captureUiReviewScreenshot(page, testInfo, 'chat-results-handoff');
         await monitor.assertClean({ minSamples: 2 });

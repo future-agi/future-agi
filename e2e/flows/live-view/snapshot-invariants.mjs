@@ -52,9 +52,9 @@ export function validateLiveCountsInvariant(counts, sampleLabel = 'snapshot') {
   ];
   for (const field of fields) {
     const value = counts[field];
-    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
       throw new Error(
-        `${sampleLabel}: counts.${field} must be a non-negative number, got ${String(value)}`,
+        `${sampleLabel}: counts.${field} must be a non-negative integer, got ${String(value)}`,
       );
     }
   }

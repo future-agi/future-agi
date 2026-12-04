@@ -28,6 +28,8 @@ import {
   submitEnvironmentRun,
   updateFakeGuestJobScript,
   UI_READY_TIMEOUT_MS,
+  waitForTerminalResultsLoaded,
+  inspectRunReceipts,
   type LiveTrialEvidenceResponse,
   type RunCostResponse,
   type RunResumePlanResponse,
@@ -88,6 +90,8 @@ test(
         speed: 4,
         postCancelDelaySeconds: 7,
         externalActionTools: ['send_refund_email'],
+        emitUsageReport: true,
+        seedPricing: true,
       });
       environmentId = seeded.environmentId;
       const created = await submitEnvironmentRun(actor.api, seeded);
@@ -145,10 +149,35 @@ test(
         const finishedEvidenceBefore = await actor.api.get<LiveTrialEvidenceResponse>(
           LIVE_VIEW_PATHS.liveTrial(testExecutionId, finishedBefore!.call_execution_id),
         );
+        const billingBefore = inspectRunReceipts(created.job_id);
+        const finishedReceiptsBefore = billingBefore.receipts.filter(
+          (receipt) => receipt.executionKey === finishedBefore!.scenario_key || receipt.callExecutionId === finishedBefore!.call_execution_id,
+        );
+        expect(finishedReceiptsBefore).toHaveLength(1);
+        const finishedReceiptBefore = finishedReceiptsBefore[0];
+        expect(finishedReceiptBefore.attemptNumber).toBe(1);
+        expect(finishedReceiptBefore.status).toBe('passed');
+
+        const finishedChargesBefore = billingBefore.usageRecords.filter(
+          (record) => record.executionKey === finishedReceiptBefore.executionKey,
+        );
+        expect(finishedChargesBefore).toHaveLength(1);
+        const finishedChargeBefore = finishedChargesBefore[0];
+        expect(finishedChargeBefore.attemptNumber).toBe(1);
+        expect(finishedChargeBefore.amount).toBe(1000);
+
         const costBefore = await actor.api.get<RunCostResponse>(
           LIVE_VIEW_PATHS.cost(testExecutionId),
         );
         assertCostSumsToTotal(costBefore);
+        expect(costBefore.credits_total).toBeGreaterThan(0);
+        const textActionBefore = costBefore.by_action.find((row) => row.action === 'text_call');
+        expect(textActionBefore, 'Expected metered text_call action before retry').toBeDefined();
+        expect(textActionBefore!.quantity).toBe(1000);
+        const meteredHistoryBefore = costBefore.history.filter((entry) => entry.credits > 0);
+        expect(meteredHistoryBefore).toHaveLength(1);
+        const attemptOneHistoryEntry = meteredHistoryBefore[0];
+        expect(attemptOneHistoryEntry.credits).toBeCloseTo(costBefore.credits_total, 4);
 
         const resumePlan = await actor.api.get<RunResumePlanResponse>(
           LIVE_VIEW_PATHS.resumePlan(testExecutionId),
@@ -160,6 +189,9 @@ test(
         await expect(
           page.getByText(`1 evaluated of ${stoppedSnapshot.run.counts.total} requested`),
         ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await waitForTerminalResultsLoaded(page, {
+          expectedScenarioKeys: [finishedReceiptBefore.scenarioKey],
+        });
         await captureUiReviewScreenshot(page, testInfo, 'sandbox-stop-confirmed');
 
         updateFakeGuestJobScript(created.job_id, FakeGuestScript.CHAT_CODE_AGENT_HAPPY, 4);
@@ -228,6 +260,9 @@ test(
             `${stoppedSnapshot.run.counts.total} evaluated of ${stoppedSnapshot.run.counts.total} requested`,
           ),
         ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await waitForTerminalResultsLoaded(page, {
+          expectedScenarioKeys: seeded.scenarioKeys,
+        });
         await captureUiReviewScreenshot(page, testInfo, 'sandbox-resumed-completed');
 
         const finishedAfter = completedAfterRetry.trials.find(
@@ -235,22 +270,61 @@ test(
         );
         expect(finishedAfter?.call_execution_id).toBe(finishedBefore!.call_execution_id);
         expect(finishedAfter?.verdict).toBe(finishedBefore!.verdict);
+        expect(finishedAfter?.ended_at).toBe(finishedBefore!.ended_at);
         const finishedEvidenceAfter = await actor.api.get<LiveTrialEvidenceResponse>(
           LIVE_VIEW_PATHS.liveTrial(testExecutionId, finishedAfter!.call_execution_id),
         );
         expect(finishedEvidenceAfter.turns).toEqual(finishedEvidenceBefore.turns);
 
+        const billingAfter = inspectRunReceipts(created.job_id);
+        const finishedReceiptsAfter = billingAfter.receipts.filter(
+          (receipt) => receipt.executionKey === finishedBefore!.scenario_key || receipt.callExecutionId === finishedBefore!.call_execution_id,
+        );
+        expect(finishedReceiptsAfter).toHaveLength(1);
+        expect(finishedReceiptsAfter[0]).toEqual(finishedReceiptBefore);
+
+        const totalTrialCount = stoppedSnapshot.run.counts.total;
+        const finishedChargesAfter = billingAfter.usageRecords.filter(
+          (record) => record.executionKey === finishedReceiptBefore.executionKey,
+        );
+        expect(finishedChargesAfter).toHaveLength(1);
+        expect(finishedChargesAfter[0]).toEqual(finishedChargeBefore);
+        expect(billingAfter.usageRecords).toHaveLength(totalTrialCount);
+
         const costAfter = await actor.api.get<RunCostResponse>(
           LIVE_VIEW_PATHS.cost(testExecutionId),
         );
         assertCostSumsToTotal(costAfter);
-        expect(costAfter.credits_total).toBeGreaterThanOrEqual(costBefore.credits_total);
-        const totalBilledCalls = costAfter.by_action
-          .filter((row) => row.action.includes('call') || row.action.includes('conversation'))
-          .reduce((sum, row) => sum + (row.quantity ?? 0), 0);
-        if (totalBilledCalls > 0) {
-          expect(totalBilledCalls).toBeLessThanOrEqual(stoppedSnapshot.run.counts.total);
-        }
+        expect(costAfter.credits_total).toBeCloseTo(
+          costBefore.credits_total * totalTrialCount,
+          4,
+        );
+        const textActionAfter = costAfter.by_action.find((row) => row.action === 'text_call');
+        expect(textActionAfter, 'Expected metered text_call action after retry').toBeDefined();
+        expect(textActionAfter!.quantity).toBe(1000 * totalTrialCount);
+        const meteredHistoryAfter = costAfter.history.filter((entry) => entry.credits > 0);
+        expect(meteredHistoryAfter).toHaveLength(2);
+        const preservedHistoryEntry = meteredHistoryAfter.find(
+          (entry) =>
+            entry.at === attemptOneHistoryEntry.at &&
+            entry.event === `Attempt 1: ${attemptOneHistoryEntry.event}`,
+        );
+        expect(
+          preservedHistoryEntry,
+          'Expected attempt 1 cost history entry to remain untouched',
+        ).toBeDefined();
+        expect(preservedHistoryEntry!.credits).toBeCloseTo(attemptOneHistoryEntry.credits, 4);
+        const retryHistoryEntry = meteredHistoryAfter.find(
+          (entry) => entry.event === `Attempt 2: ${totalTrialCount - 1} trials metered`,
+        );
+        expect(
+          retryHistoryEntry,
+          'Expected one new cost history entry for the retried trials',
+        ).toBeDefined();
+        expect(retryHistoryEntry!.credits).toBeCloseTo(
+          costBefore.credits_total * (totalTrialCount - 1),
+          4,
+        );
 
         await monitor.assertClean({ minSamples: 3 });
       } finally {

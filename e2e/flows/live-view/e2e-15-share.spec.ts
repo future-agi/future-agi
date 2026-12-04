@@ -131,7 +131,11 @@ test(
       expect(liveAudit.crossOrgContainsSentinel).toBe(false);
       expect(liveAudit.persistedEventsCount).toBeGreaterThan(0);
       expect(liveAudit.leakedEventIds).toEqual([]);
+      expect(liveAudit.eventFindings).toEqual([]);
+      expect(liveAudit.logFileChecked).toBe(true);
+      expect(liveAudit.logBytes).toBeGreaterThan(0);
       expect(liveAudit.logLeaks).toBe(0);
+      expect(liveAudit.logFindings).toEqual([]);
 
       // Wait for completion, then inspect every page of GET /live/events/ for T17 compliance.
       await pollLiveSnapshot(
@@ -164,7 +168,11 @@ test(
         sentinel: listenSentinel,
       });
       expect(postAudit.leakedEventIds).toEqual([]);
+      expect(postAudit.eventFindings).toEqual([]);
+      expect(postAudit.logFileChecked).toBe(true);
+      expect(postAudit.logBytes).toBeGreaterThan(0);
       expect(postAudit.logLeaks).toBe(0);
+      expect(postAudit.logFindings).toEqual([]);
 
       await page.goto(runDetailPageUrl(environmentId, runTestId, testExecutionId));
       await page.getByRole('button', { name: LIVE_VIEW_COPY.share }).click({

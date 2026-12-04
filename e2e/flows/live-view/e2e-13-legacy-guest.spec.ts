@@ -23,6 +23,7 @@ import {
   seedLiveViewEnvironment,
   submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
+  waitForTerminalResultsLoaded,
   type LiveTrialEvidenceResponse,
   type RunSubmitConfirmed,
 } from './helpers';
@@ -77,8 +78,9 @@ test(
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.LEGACY_GUEST_NO_TURNS,
-        speed: 0.04,
-        preTerminalDelaySeconds: 10,
+        speed: 4,
+        trialActiveDelaySeconds: 14,
+        trialActiveDelayRef: 1,
       });
       environmentId = seeded.environmentId;
       const created = await submitEnvironmentRun(actor.api, seeded);
@@ -88,28 +90,57 @@ test(
       const monitor = attachSnapshotSampleMonitor(page, testExecutionId);
       try {
         await page.goto(runDetailPageUrl(environmentId, runTestId, testExecutionId));
-
         await expect(page.getByText(LIVE_VIEW_COPY.chipRunning).first()).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
-        const runningSnapshot = await pollLiveSnapshot(
+
+        const liveSnapshot = await pollLiveSnapshot(
           actor.api,
           testExecutionId,
           (snapshot) =>
-            snapshot.run.status === LiveRunStatus.RUNNING && snapshot.run.counts.done >= 1,
-          60_000,
+            snapshot.run.status === LiveRunStatus.RUNNING &&
+            snapshot.run.counts.done >= 1 &&
+            snapshot.run.counts.running >= 1 &&
+            snapshot.run.counts.queued >= 1,
+          30_000,
         );
-        assertSnapshotInvariants(runningSnapshot, 'legacy-guest-live-running');
-        for (const trial of runningSnapshot.trials) {
+        assertSnapshotInvariants(liveSnapshot, 'legacy-guest-live-running');
+
+        const doneTrial = liveSnapshot.trials.find((trial) => trial.state === LiveTrialState.DONE);
+        const runningTrial = liveSnapshot.trials.find(
+          (trial) => trial.state === LiveTrialState.RUNNING,
+        );
+        const queuedTrial = liveSnapshot.trials.find(
+          (trial) => trial.state === LiveTrialState.QUEUED,
+        );
+        expect(doneTrial).toBeDefined();
+        expect(runningTrial).toBeDefined();
+        expect(queuedTrial).toBeDefined();
+
+        for (const trial of liveSnapshot.trials) {
           await expect(page.getByText(trial.scenario_name).first()).toBeVisible({
             timeout: UI_READY_TIMEOUT_MS,
           });
         }
-        const liveTrial =
-          runningSnapshot.trials.find((trial) => trial.state === LiveTrialState.DONE) ??
-          runningSnapshot.trials[0];
+        // Assert rendered trial state badges for finished (Done/Passed), active (Running), and pending (Queued) trials.
+        await expect(page.getByText(/^Done$/i).first()).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(page.getByText(/^Passed$/i).first()).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(page.getByText(/^Running$/i).nth(1)).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(page.getByText(/^Queued$/i).first()).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+
+        await page.getByText(runningTrial!.scenario_name).first().click({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
         const liveEvidence = await actor.api.get<LiveTrialEvidenceResponse>(
-          LIVE_VIEW_PATHS.liveTrial(testExecutionId, liveTrial.call_execution_id),
+          LIVE_VIEW_PATHS.liveTrial(testExecutionId, runningTrial!.call_execution_id),
         );
         expect(liveEvidence.turns).toEqual([]);
         expect(pageErrors).toEqual([]);
@@ -126,6 +157,9 @@ test(
         expect(terminalSnapshot.run.counts.failed).toBe(1);
         await expect(page.getByText(LIVE_VIEW_COPY.chipCompleted).first()).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
+        });
+        await waitForTerminalResultsLoaded(page, {
+          expectedScenarioKeys: seeded.scenarioKeys,
         });
         await captureUiReviewScreenshot(page, testInfo, 'legacy-guest-completed');
         expect(pageErrors).toEqual([]);

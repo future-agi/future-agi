@@ -984,6 +984,10 @@ export function seedLiveViewEnvironment(options: {
   postCancelDelaySeconds?: number;
   listenUrlSentinel?: string;
   dispatchFaults?: Array<'refuse' | 'timeout'>;
+  trialActiveDelaySeconds?: number;
+  trialActiveDelayRef?: number;
+  emitUsageReport?: boolean;
+  seedPricing?: boolean;
   connectorOverride?: string;
   modalityOverride?: 'voice' | 'text';
   sourceKindOverride?: string;
@@ -1016,6 +1020,14 @@ export function seedLiveViewEnvironment(options: {
       : {}),
     ...(options.listenUrlSentinel ? { listen_url_sentinel: options.listenUrlSentinel } : {}),
     ...(options.dispatchFaults ? { dispatch_faults: options.dispatchFaults } : {}),
+    ...(options.trialActiveDelaySeconds
+      ? { trial_active_delay_s: options.trialActiveDelaySeconds }
+      : {}),
+    ...(options.trialActiveDelayRef !== undefined
+      ? { trial_active_delay_ref: options.trialActiveDelayRef }
+      : {}),
+    ...(options.emitUsageReport ? { emit_usage_report: true } : {}),
+    ...(options.seedPricing ? { seed_pricing: true } : {}),
     ...(options.connectorOverride ? { connector_override: options.connectorOverride } : {}),
     ...(options.modalityOverride ? { modality_override: options.modalityOverride } : {}),
     ...(options.sourceKindOverride ? { source_kind_override: options.sourceKindOverride } : {}),
@@ -1116,11 +1128,93 @@ export function settleBlockerPreflight(
 export interface T17LeakInspectionResult {
   persistedEventsCount: number;
   leakedEventIds: string[];
+  eventFindings: string[];
+  logFileChecked: boolean;
+  logBytes: number;
   logLeaks: number;
+  logFindings: string[];
   anonymousStatus: number;
   anonymousContainsSentinel: boolean;
   crossOrgStatus: number;
   crossOrgContainsSentinel: boolean;
+}
+
+export interface HostedRunReceiptRecord {
+  id: string;
+  attemptId: string;
+  attemptNumber: number;
+  scenarioKey: string;
+  executionKey: string;
+  callExecutionId: string | null;
+  digest: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface HostedRunUsageRecord {
+  id: string;
+  attemptId: string;
+  attemptNumber: number;
+  executionKey: string;
+  action: string;
+  amount: number;
+  occurredAt: string;
+}
+
+/** Reads persisted HostedHarnessReceipt rows and usage report records for a hosted run job (E2E-6). */
+export function inspectRunReceipts(jobId: string): {
+  jobId: string;
+  receipts: HostedRunReceiptRecord[];
+  usageRecords: HostedRunUsageRecord[];
+} {
+  return runLiveViewSeedScript({
+    SEED_SUFFIX: seedSuffix(),
+    LIVE_VIEW_SEED_OPTIONS: JSON.stringify({
+      action: 'inspect_run_receipts',
+      job_id: jobId,
+    }),
+  }) as {
+    jobId: string;
+    receipts: HostedRunReceiptRecord[];
+    usageRecords: HostedRunUsageRecord[];
+  };
+}
+
+/**
+ * Waits for the terminal Results table to finish loading ("Loading calls…" gone,
+ * table visible, optional Expand all + expected scenario keys rendered) before
+ * taking terminal screenshots or ending a spec.
+ */
+export async function waitForTerminalResultsLoaded(
+  page: Page,
+  options: {
+    expectedScenarioKeys?: string[];
+    expandAll?: boolean;
+  } = {},
+): Promise<void> {
+  const { expectedScenarioKeys = [], expandAll = expectedScenarioKeys.length > 0 } = options;
+  await expect(page.getByText(/Loading calls/i)).toHaveCount(0, {
+    timeout: UI_READY_TIMEOUT_MS,
+  });
+  const resultsTable = page.getByRole('table').first();
+  await expect(resultsTable).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+  await expect
+    .poll(async () => resultsTable.locator('tbody tr').count(), {
+      timeout: UI_READY_TIMEOUT_MS,
+    })
+    .toBeGreaterThanOrEqual(1);
+
+  if (expandAll) {
+    const expandAllSwitch = page.getByRole('checkbox', { name: /Expand all/i });
+    if ((await expandAllSwitch.count()) > 0 && !(await expandAllSwitch.first().isChecked())) {
+      await page.getByText(/^Expand all$/i).first().click({ timeout: UI_READY_TIMEOUT_MS });
+    }
+  }
+  for (const scenarioKey of expectedScenarioKeys) {
+    await expect(resultsTable.getByText(scenarioKey, { exact: false }).first()).toBeVisible({
+      timeout: UI_READY_TIMEOUT_MS,
+    });
+  }
 }
 
 /** Verifies T17 across persisted events, backend logs, anonymous access, and cross-org access. */

@@ -138,3 +138,27 @@ test('rejects livekit_token, listen_url, JWTs, capability URLs, and sentinels', 
     /leaked capability WebSocket URL|leaked forbidden sentinel/,
   );
 });
+
+test('fails loudly when counts contain fractional numbers', async () => {
+  const controller = createSnapshotMonitorController(EXPECTED_PATH);
+  controller.handleResponse(
+    fakeResponse(
+      validSnapshot({
+        total: 1,
+        queued: 0.5,
+        running: 0.5,
+        grading: 0,
+        done: 0,
+        passed: 0,
+        failed: 0,
+        not_scored: 0,
+        interrupted: 0,
+        not_started: 0,
+      }),
+    ),
+  );
+  await assert.rejects(
+    () => controller.assertClean({ minSamples: 1 }),
+    /must be a non-negative integer/i,
+  );
+});

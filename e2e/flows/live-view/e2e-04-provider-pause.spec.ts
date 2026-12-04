@@ -21,6 +21,7 @@ import {
   seedLiveViewEnvironment,
   submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
+  waitForTerminalResultsLoaded,
   type RunSubmitConfirmed,
 } from './helpers';
 import {
@@ -106,6 +107,9 @@ test(
         await expect(page.getByText(LIVE_VIEW_COPY.providerPauseBanner)).toHaveCount(0);
         await expect(page.getByText(LIVE_VIEW_COPY.chipCompleted).first()).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
+        });
+        await waitForTerminalResultsLoaded(page, {
+          expectedScenarioKeys: seeded.scenarioKeys,
         });
         await captureUiReviewScreenshot(page, testInfo, 'voice-provider-429-resumed-completed');
         await monitor.assertClean({ minSamples: 1 });

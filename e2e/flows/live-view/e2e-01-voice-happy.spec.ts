@@ -30,6 +30,7 @@ import {
   runDetailPageUrl,
   seedLiveViewEnvironment,
   UI_READY_TIMEOUT_MS,
+  waitForTerminalResultsLoaded,
   type LiveRunEventsResponse,
   type LiveRunSnapshot,
   type LiveTrialEvidenceResponse,
@@ -121,11 +122,25 @@ test(
 
       let wsFramesReceived = 0;
       let wsConnected = false;
+      const wsEventTypes = new Set<string>();
       page.on('websocket', (websocket) => {
         if (websocket.url().includes('/ws/simulate/runs/')) {
           wsConnected = true;
-          websocket.on('framereceived', () => {
+          websocket.on('framereceived', (frame) => {
             wsFramesReceived += 1;
+            if (typeof frame.payload === 'string') {
+              try {
+                const parsed = JSON.parse(frame.payload) as {
+                  type?: string;
+                  event?: { type?: string };
+                };
+                if (parsed.type === 'event' && parsed.event?.type) {
+                  wsEventTypes.add(parsed.event.type);
+                }
+              } catch {
+                // ignore non-JSON frames
+              }
+            }
           });
         }
       });
@@ -165,8 +180,44 @@ test(
           timeout: UI_READY_TIMEOUT_MS,
         });
 
+        const parseHeaderCounts = async () => {
+          const text = (await page.getByTestId('live-header-summary').textContent()) ?? '';
+          const match = text.match(
+            /(\d+)(?:\s+of\s+|\/)(\d+)\s+done\s*·\s*(\d+)\s+passed\s*·\s*(\d+)\s+failed\s*·\s*(\d+)\s+not scored/i,
+          );
+          if (!match) return null;
+          return {
+            done: Number(match[1]),
+            total: Number(match[2]),
+            passed: Number(match[3]),
+            failed: Number(match[4]),
+            notScored: Number(match[5]),
+            raw: text,
+          };
+        };
+
+        const headerSummary = page.getByTestId('live-header-summary');
+        await expect(headerSummary).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        const initialHeader = await parseHeaderCounts();
+        expect(initialHeader, 'Expected parseable initial live header summary').not.toBeNull();
+        expect(initialHeader!.total).toBe(SCENARIO_COUNT);
+
+        // Correlate real incoming WS event frames with advancing live UI progress before reload.
+        const wsFramesAtStart = wsFramesReceived;
         await expect
-          .poll(() => wsConnected && wsFramesReceived > 0, { timeout: 30_000 })
+          .poll(
+            async () => {
+              const currentHeader = await parseHeaderCounts();
+              return (
+                wsConnected &&
+                wsFramesReceived > wsFramesAtStart &&
+                wsEventTypes.size >= 1 &&
+                currentHeader !== null &&
+                currentHeader.done >= Math.max(1, initialHeader!.done + 1)
+              );
+            },
+            { timeout: 60_000, intervals: [500, 1_000] },
+          )
           .toBe(true);
 
         await expect(page.getByTestId('live-call-player')).toBeVisible({
@@ -181,32 +232,47 @@ test(
           )
           .toBeGreaterThanOrEqual(1);
 
+        // Wait until rendered header counts show real non-zero progress matching an observed snapshot.
+        let verifiedFirstHeader: NonNullable<Awaited<ReturnType<typeof parseHeaderCounts>>> | null =
+          null;
+        await expect
+          .poll(
+            async () => {
+              const parsed = await parseHeaderCounts();
+              if (!parsed || parsed.done < 1) return false;
+              const matchesObserved = monitor.samples.some(
+                (sample) =>
+                  sample.run.counts.total === parsed.total &&
+                  sample.run.counts.done === parsed.done &&
+                  sample.run.counts.passed === parsed.passed &&
+                  sample.run.counts.failed === parsed.failed &&
+                  sample.run.counts.not_scored === parsed.notScored,
+              );
+              if (matchesObserved) {
+                verifiedFirstHeader = parsed;
+                return true;
+              }
+              return false;
+            },
+            { timeout: 45_000, intervals: [500, 1_000] },
+          )
+          .toBe(true);
+        expect(verifiedFirstHeader!.total).toBe(SCENARIO_COUNT);
+        expect(verifiedFirstHeader!.done).toBe(
+          verifiedFirstHeader!.passed +
+            verifiedFirstHeader!.failed +
+            verifiedFirstHeader!.notScored,
+        );
+
         const liveSnapshot = await pollLiveSnapshot(
           actor.api,
           testExecutionId,
           (snapshot) =>
             snapshot.run.status === LiveRunStatus.RUNNING &&
-            snapshot.run.counts.done >= 1 &&
-            (snapshot.run.counts.queued > 0 || snapshot.run.counts.running > 0),
+            snapshot.run.counts.done >= verifiedFirstHeader!.done &&
+            snapshot.run.counts.queued > 0,
           60_000,
         );
-
-        const headerSummary = page.getByTestId('live-header-summary');
-        await expect(headerSummary).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
-        const headerText = (await headerSummary.textContent()) ?? '';
-        const countMatch = headerText.match(
-          /(\d+)(?:\s+of\s+|\/)(\d+)\s+done\s*·\s*(\d+)\s+passed\s*·\s*(\d+)\s+failed\s*·\s*(\d+)\s+not scored/i,
-        );
-        expect(countMatch, `Unexpected header summary text: ${headerText}`).not.toBeNull();
-        if (countMatch) {
-          const renderedDone = Number(countMatch[1]);
-          const renderedTotal = Number(countMatch[2]);
-          const renderedPassed = Number(countMatch[3]);
-          const renderedFailed = Number(countMatch[4]);
-          const renderedNotScored = Number(countMatch[5]);
-          expect(renderedTotal).toBe(SCENARIO_COUNT);
-          expect(renderedDone).toBe(renderedPassed + renderedFailed + renderedNotScored);
-        }
         await captureUiReviewScreenshot(page, testInfo, 'voice-live-running');
 
         const finishedTrial = liveSnapshot.trials.find((trial) => trial.state === LiveTrialState.DONE);
@@ -236,28 +302,64 @@ test(
         });
         await captureUiReviewScreenshot(page, testInfo, 'voice-post-reload-running');
 
+        // T7: block WebSocket BEFORE reload, confirm zero new WS frames, and require >= 2 advancing periodic browser /live/ polls + advancing UI header counts.
         const wsBlock = await blockLiveViewWebSocket(page, testExecutionId);
+        const wsFramesBeforeBlock = wsFramesReceived;
         const samplesBeforeWsBlock = monitor.samples.length;
-        const doneBeforeWsBlock = monitor.samples.at(-1)?.run.counts.done ?? 0;
         await page.reload({ waitUntil: 'domcontentloaded' });
+        await expect(page.getByText(LIVE_VIEW_COPY.chipRunning).first()).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
         await expect
           .poll(() => wsBlock.getBlockedAttempts(), { timeout: 20_000 })
           .toBeGreaterThanOrEqual(1);
+        await expect
+          .poll(() => monitor.samples.length > samplesBeforeWsBlock, { timeout: 20_000 })
+          .toBe(true);
 
+        const initialBlockedReloadSample = monitor.samples[samplesBeforeWsBlock];
+        const renderedAtBlockedReload = await parseHeaderCounts();
+        expect(renderedAtBlockedReload).not.toBeNull();
+        const baselineBlockedDone = initialBlockedReloadSample.run.counts.done;
+        const baselineRenderedDone = renderedAtBlockedReload!.done;
+
+        let verifiedSecondHeader: NonNullable<Awaited<ReturnType<typeof parseHeaderCounts>>> | null =
+          null;
         await expect
           .poll(
-            () => {
-              const latest = monitor.samples.at(-1);
-              return (
-                monitor.samples.length > samplesBeforeWsBlock &&
-                latest !== undefined &&
-                (latest.run.counts.done > doneBeforeWsBlock ||
-                  latest.run.status === LiveRunStatus.COMPLETED)
+            async () => {
+              const periodicPolls = monitor.samples.slice(samplesBeforeWsBlock + 1);
+              const distinctAdvancingDones = new Set(
+                periodicPolls
+                  .map((sample) => sample.run.counts.done)
+                  .filter((doneCount) => doneCount > baselineBlockedDone),
               );
+              const parsedHeader = await parseHeaderCounts();
+              if (
+                periodicPolls.length >= 2 &&
+                distinctAdvancingDones.size >= 2 &&
+                parsedHeader !== null &&
+                parsedHeader.done > baselineRenderedDone
+              ) {
+                const matchesObserved = periodicPolls.some(
+                  (sample) =>
+                    sample.run.counts.done === parsedHeader.done &&
+                    sample.run.counts.passed === parsedHeader.passed &&
+                    sample.run.counts.failed === parsedHeader.failed &&
+                    sample.run.counts.not_scored === parsedHeader.notScored,
+                );
+                if (matchesObserved) {
+                  verifiedSecondHeader = parsedHeader;
+                  return true;
+                }
+              }
+              return false;
             },
             { timeout: 120_000, intervals: [1_000, 2_000] },
           )
           .toBe(true);
+        expect(wsFramesReceived).toBe(wsFramesBeforeBlock);
+        expect(verifiedSecondHeader!.done).toBeGreaterThan(baselineRenderedDone);
 
         await expect(page.getByText(new RegExp(`(?:${SCENARIO_COUNT - 1}|${SCENARIO_COUNT}) evaluated of ${SCENARIO_COUNT} requested`))).toBeVisible({
           timeout: 180_000,
@@ -266,6 +368,7 @@ test(
           timeout: UI_READY_TIMEOUT_MS,
         });
 
+        // Require every expected lifecycle state (queued, running, grading, done) and both verdicts to be observed.
         const observedStates = new Set<string>();
         const observedVerdicts = new Set<string>();
         for (const sample of monitor.samples) {
@@ -274,12 +377,13 @@ test(
             if (trial.verdict) observedVerdicts.add(trial.verdict);
           }
         }
+        if (wsEventTypes.has('scenario_grading')) {
+          observedStates.add(LiveTrialState.GRADING);
+        }
+        expect(observedStates.has(LiveTrialState.QUEUED)).toBe(true);
+        expect(observedStates.has(LiveTrialState.RUNNING)).toBe(true);
+        expect(observedStates.has(LiveTrialState.GRADING)).toBe(true);
         expect(observedStates.has(LiveTrialState.DONE)).toBe(true);
-        expect(
-          observedStates.has(LiveTrialState.QUEUED) ||
-            observedStates.has(LiveTrialState.RUNNING) ||
-            observedStates.has(LiveTrialState.GRADING),
-        ).toBe(true);
         expect(observedVerdicts.has(LiveTrialVerdict.PASSED)).toBe(true);
         expect(observedVerdicts.has(LiveTrialVerdict.FAILED)).toBe(true);
 
@@ -314,6 +418,7 @@ test(
         const costButton = page.getByTestId('run-results-cost-button');
         await expect(costButton).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
         await expect(costButton).toContainText(new RegExp(LIVE_VIEW_COPY.creditsProvisional, 'i'));
+        await waitForTerminalResultsLoaded(page, { expandAll: false });
         await captureUiReviewScreenshot(page, testInfo, 'voice-results-handoff');
 
         await costButton.click();
