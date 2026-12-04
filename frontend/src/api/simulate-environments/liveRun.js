@@ -1200,61 +1200,77 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
     [executionId, queryClient],
   );
 
-  const drainBufferedSocketEvents = useCallback(() => {
-    const pending = bufferedSocketEventsRef.current;
-    if (pending.length === 0) {
-      return { sawTerminal: false, gapTargetSeq: null, forceResync: false };
-    }
-    bufferedSocketEventsRef.current = [];
+  const drainBufferedSocketEvents = useCallback(
+    ({ skipGapsThroughSeq = null } = {}) => {
+      const pending = bufferedSocketEventsRef.current;
+      if (pending.length === 0) {
+        return { sawTerminal: false, gapTargetSeq: null, forceResync: false };
+      }
+      bufferedSocketEventsRef.current = [];
 
-    const sorted = pending
-      .map((entry, index) => ({ ...entry, index }))
-      .sort((left, right) => {
-        const leftSeq = left.frameSeq ?? Number.MAX_SAFE_INTEGER;
-        const rightSeq = right.frameSeq ?? Number.MAX_SAFE_INTEGER;
-        if (leftSeq !== rightSeq) return leftSeq - rightSeq;
-        return left.index - right.index;
-      });
+      const sorted = pending
+        .map((entry, index) => ({ ...entry, index }))
+        .sort((left, right) => {
+          const leftSeq = left.frameSeq ?? Number.MAX_SAFE_INTEGER;
+          const rightSeq = right.frameSeq ?? Number.MAX_SAFE_INTEGER;
+          if (leftSeq !== rightSeq) return leftSeq - rightSeq;
+          return left.index - right.index;
+        });
 
-    let sawTerminal = false;
-    let gapTargetSeq = null;
-    let forceResync = false;
+      let sawTerminal = false;
+      let gapTargetSeq = null;
+      let forceResync = false;
 
-    for (let index = 0; index < sorted.length; index += 1) {
-      const entry = sorted[index];
-      if (entry.frameSeq === null) {
-        forceResync = true;
-        break;
+      for (let index = 0; index < sorted.length; index += 1) {
+        const entry = sorted[index];
+        if (entry.frameSeq === null) {
+          forceResync = true;
+          break;
+        }
+
+        const lastSeq = lastSeqRef.current;
+        if (lastSeq !== null && entry.frameSeq <= lastSeq) {
+          continue;
+        }
+
+        if (lastSeq !== null && entry.frameSeq > lastSeq + 1) {
+          if (
+            typeof skipGapsThroughSeq === "number" &&
+            entry.frameSeq <= skipGapsThroughSeq
+          ) {
+            logger.warn(
+              "Live run event sequence gap persisted after catch-up",
+              {
+                expectedSeq: lastSeq + 1,
+                appliedSeq: entry.frameSeq,
+              },
+            );
+          } else {
+            const remaining = sorted.slice(index);
+            bufferedSocketEventsRef.current = remaining.map(
+              ({ event, frameSeq }) => ({ event, frameSeq }),
+            );
+            gapTargetSeq = remaining.reduce(
+              (maxSeq, item) =>
+                item.frameSeq !== null && item.frameSeq > maxSeq
+                  ? item.frameSeq
+                  : maxSeq,
+              entry.frameSeq,
+            );
+            break;
+          }
+        }
+
+        const result = applyEventsToCaches([entry.event], null);
+        if (result.sawTerminal) {
+          sawTerminal = true;
+        }
       }
 
-      const lastSeq = lastSeqRef.current;
-      if (lastSeq !== null && entry.frameSeq <= lastSeq) {
-        continue;
-      }
-
-      if (lastSeq !== null && entry.frameSeq > lastSeq + 1) {
-        const remaining = sorted.slice(index);
-        bufferedSocketEventsRef.current = remaining.map(
-          ({ event, frameSeq }) => ({ event, frameSeq }),
-        );
-        gapTargetSeq = remaining.reduce(
-          (maxSeq, item) =>
-            item.frameSeq !== null && item.frameSeq > maxSeq
-              ? item.frameSeq
-              : maxSeq,
-          entry.frameSeq,
-        );
-        break;
-      }
-
-      const result = applyEventsToCaches([entry.event], null);
-      if (result.sawTerminal) {
-        sawTerminal = true;
-      }
-    }
-
-    return { sawTerminal, gapTargetSeq, forceResync };
-  }, [applyEventsToCaches]);
+      return { sawTerminal, gapTargetSeq, forceResync };
+    },
+    [applyEventsToCaches],
+  );
 
   const requestCatchUp = useCallback(
     async ({
@@ -1348,8 +1364,12 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
         baselineEstablishedRef.current = true;
 
         // Merge any WebSocket frames buffered while catch-up was in flight
-        // once REST catch-up has established an ordered baseline.
-        const drainedBuffer = drainBufferedSocketEvents();
+        // once REST catch-up has established an ordered baseline. If this drain
+        // already targeted a gap (targetSeq) and reached has_more: false without
+        // filling it, advance past the permanent seq hole instead of looping.
+        const drainedBuffer = drainBufferedSocketEvents({
+          skipGapsThroughSeq: typeof targetSeq === "number" ? targetSeq : null,
+        });
         if (drainedBuffer.sawTerminal) {
           sawTerminalDuringDrain = true;
         }

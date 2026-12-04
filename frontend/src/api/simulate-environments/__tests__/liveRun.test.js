@@ -2135,6 +2135,154 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
     unmount();
   });
 
+  it("applies buffered WS frames and advances lastSeq without looping when REST permanently omits a missing seq", async () => {
+    const initialSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    initialSnapshot.cursor = "cur_hole_18";
+
+    let eventsCalls = 0;
+
+    axios.get.mockImplementation((url) => {
+      if (url === liveRunSnapshotPath(executionId)) {
+        return Promise.resolve({ data: clone(initialSnapshot) });
+      }
+      if (url === liveTrialEvidencePath(executionId, runningCallId)) {
+        return Promise.resolve({
+          data: clone(LIVE_VIEW_FIXTURES.trialEvidenceLive),
+        });
+      }
+      if (url === liveRunEventsPath(executionId)) {
+        eventsCalls += 1;
+        // REST never returns seq 20 (permanent hole) and completes drain with has_more: false
+        return Promise.resolve({
+          data: { events: [], cursor: "cur_hole_18", has_more: false },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    const queryClient = createQueryClient();
+    const { result, unmount } = renderHook(
+      () => ({
+        liveRun: useLiveRun(executionId),
+        trialEvidence: useLiveTrialEvidence(executionId, runningCallId),
+      }),
+      { wrapper: createWrapper(queryClient) },
+    );
+
+    await waitFor(() => {
+      expect(FakeWebSocket.instances).toHaveLength(1);
+      expect(result.current.trialEvidence.turns).toHaveLength(2);
+    });
+
+    const socket = FakeWebSocket.instances[0];
+    act(() => {
+      socket.emitOpen();
+    });
+    await waitFor(() => {
+      expect(eventsCalls).toBe(1);
+    });
+
+    // Establish seq 19 over WS
+    act(() => {
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 19,
+        event: {
+          seq: 19,
+          type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+          at: "2026-12-04T10:15:31.000Z",
+          scenario_key: "cancel-subscription__t1",
+          payload: {
+            ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+            turn: 1,
+          },
+        },
+      });
+    });
+
+    // Skip seq 20 permanently and deliver seq 21 (turn 2) and seq 22 (turn 3)
+    act(() => {
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 21,
+        event: {
+          seq: 21,
+          type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+          at: "2026-12-04T10:15:35.000Z",
+          scenario_key: "cancel-subscription__t1",
+          payload: {
+            ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+            turn: 2,
+            role: "caller",
+            text: "Turn after permanent seq hole",
+          },
+        },
+      });
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 22,
+        event: {
+          seq: 22,
+          type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+          at: "2026-12-04T10:15:36.000Z",
+          scenario_key: "cancel-subscription__t1",
+          payload: {
+            ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+            turn: 3,
+            role: "agent",
+            text: "Subsequent contiguous turn",
+          },
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(
+        result.current.trialEvidence.turns.map((turn) => turn.turn),
+      ).toEqual([0, 1, 2, 3]);
+    });
+
+    // Wait briefly to confirm catch-up stopped completely (1 initial + 1 gap drain = 2 total)
+    await act(async () => {
+      for (let tick = 0; tick < 5; tick += 1) {
+        await Promise.resolve();
+      }
+    });
+    expect(eventsCalls).toBe(2);
+    expect(logger.warn).toHaveBeenCalledWith(
+      "Live run event sequence gap persisted after catch-up",
+      { expectedSeq: 20, appliedSeq: 21 },
+    );
+
+    // Subsequent contiguous WS frame seq 23 applies directly without triggering catch-up
+    act(() => {
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 23,
+        event: {
+          seq: 23,
+          type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+          at: "2026-12-04T10:15:37.000Z",
+          scenario_key: "cancel-subscription__t1",
+          payload: {
+            ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+            turn: 4,
+            role: "caller",
+            text: "Contiguous turn after recovery",
+          },
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(
+        result.current.trialEvidence.turns.map((turn) => turn.turn),
+      ).toEqual([0, 1, 2, 3, 4]);
+    });
+    expect(eventsCalls).toBe(2);
+    unmount();
+  });
+
   it("refreshes mounted trial evidence via REST when redacted call_monitor event arrives over WS", async () => {
     let trialEvidenceCalls = 0;
     const evidenceBeforeMonitor = clone(LIVE_VIEW_FIXTURES.trialEvidenceLive);
