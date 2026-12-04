@@ -188,3 +188,37 @@ def test_a_run_refused_for_two_models_is_refused_before_anything_is_logged(
     assert refused.value.code == "DECISION_MODEL_CONFLICT"
     logged.assert_not_called()
     emit.assert_not_called()
+
+
+def test_a_run_is_logged_by_the_model_it_is_configured_with(
+    template, organization, workspace, fake_evaluator, monkeypatch
+):
+    """The caller names a Jev model and the run setting an ordinary one, on a
+    code evaluator, which is handed no model: the run is logged under the
+    ordinary label."""
+    template.config = {
+        "eval_type_id": "CustomCodeEval",
+        "code": "def evaluate(**kwargs):\n    return True\n",
+        "output": "Pass/Fail",
+    }
+    template.save(update_fields=["config"])
+    monkeypatch.setattr(evals_module, "CustomCodeEval", fake_evaluator, raising=False)
+    seen = []
+    logged = evals_module.log_and_deduct_cost_for_api_request
+
+    def _record(organization, api_call_type, config=None, **kwargs):
+        seen.append(api_call_type)
+        return logged(organization, api_call_type, config=config, **kwargs)
+
+    monkeypatch.setattr(evals_module, "log_and_deduct_cost_for_api_request", _record)
+
+    evals_module.run_eval_func(
+        config={"run_config": {"model": "gpt-4o"}},
+        mappings={"input": "hello"},
+        template=template,
+        org=organization,
+        model="jev-latest",
+        workspace=workspace,
+    )
+
+    assert seen == ["turing_large_evaluator"]

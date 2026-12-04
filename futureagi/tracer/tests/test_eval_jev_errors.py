@@ -210,3 +210,48 @@ def test_a_run_refused_for_two_models_emits_no_usage_event(
         .first()
     )
     assert eval_log is not None and eval_log.error is True
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("run", [_run_span, _run_trace, _run_session])
+def test_a_run_is_logged_by_the_model_it_is_configured_with(
+    run,
+    monkeypatch,
+    organization,
+    workspace,
+    project,
+    trace,
+    observation_span,
+    trace_session,
+    eval_template,
+    custom_eval_config,
+    stub_cost_log,
+    rejected_key,
+):
+    """The binding's column names a Jev model and its run setting an ordinary
+    one, on a code evaluator, which is handed no model: the run is logged under
+    the ordinary label."""
+    eval_template.config = {
+        "eval_type_id": "CustomCodeEval",
+        "code": "def evaluate(**kwargs):\n    return True\n",
+    }
+    eval_template.save(update_fields=["config"])
+    custom_eval_config.model = "jev-latest"
+    custom_eval_config.config = {"run_config": {"model": "gpt-4o"}}
+    custom_eval_config.save(update_fields=["model", "config"])
+    seen = []
+
+    def _record(**kwargs):
+        seen.append(kwargs["api_call_type"])
+        return stub_cost_log(**kwargs)
+
+    monkeypatch.setattr(
+        "tracer.utils.eval.log_and_deduct_cost_for_api_request", _record
+    )
+    run(
+        observation_span=observation_span,
+        custom_eval_config=custom_eval_config,
+        trace=trace,
+        trace_session=trace_session,
+    )
+    assert seen == ["turing_large_evaluator"]
