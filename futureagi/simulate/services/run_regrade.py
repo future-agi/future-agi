@@ -20,6 +20,7 @@ from simulate.models import (
 from simulate.services.harness_evals import regrade_mapping
 from simulate.services.harness_run_evals import EVAL_QUEUED_KEY, stamp_eval_queued
 from simulate.services.test_executor import run_new_evals_on_call_executions_task
+from simulate.utils.verdicts import pending_placeholder
 
 logger = structlog.get_logger(__name__)
 
@@ -343,9 +344,13 @@ def regrade_run_evals(
                 for eval_config in eval_configs
             }
 
-            # Set placeholder values for each eval config that will be run
+            # Set placeholder values for each eval config that will be run. A harness result is held in its
+            # placeholder, so a regrade that ends without a verdict of its own puts it back.
             for eval_config in eval_configs:
-                call_execution.eval_outputs[str(eval_config.id)] = {"status": "pending"}
+                key = str(eval_config.id)
+                call_execution.eval_outputs[key] = pending_placeholder(
+                    call_execution.eval_outputs.get(key)
+                )
 
             call_executions_list.append(call_execution)
 

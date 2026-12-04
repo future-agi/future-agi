@@ -24,7 +24,11 @@ from simulate.services.call_rerun import kept_on_eval_rerun
 from simulate.services.evaluation_denials import record_evaluation_denial
 from simulate.services.test_executor import TestExecutor
 from simulate.temporal.activities.xl import _run_evaluations_standalone
-from simulate.utils.verdicts import is_harness_result, store_eval_row
+from simulate.utils.verdicts import (
+    is_harness_result,
+    pending_placeholder,
+    store_eval_row,
+)
 from simulate.views.run_test import _rerun_call_executions
 
 HARNESS = {
@@ -81,6 +85,36 @@ def test_any_row_is_written_over_a_platform_row(existing):
 
     assert store_eval_row(outputs, "cfg", SKIPPED) is True
     assert outputs == {"cfg": SKIPPED}
+
+
+def test_a_regrade_placeholder_holds_a_harness_result_and_only_that():
+    assert pending_placeholder(HARNESS) == {"status": "pending", "held": HARNESS}
+    assert pending_placeholder(PLATFORM) == {"status": "pending"}
+    assert pending_placeholder(None) == {"status": "pending"}
+
+
+@pytest.mark.parametrize(
+    "row", [SKIPPED, FAILED, PENDING], ids=["skipped", "failed", "pending"]
+)
+def test_a_held_harness_result_comes_back_when_the_regrade_ends_without_a_verdict(row):
+    outputs = {"cfg": pending_placeholder(HARNESS)}
+
+    assert store_eval_row(outputs, "cfg", row) is True
+    assert outputs == {"cfg": HARNESS}
+
+
+def test_a_regrade_verdict_replaces_the_held_harness_result():
+    outputs = {"cfg": pending_placeholder(HARNESS)}
+
+    assert store_eval_row(outputs, "cfg", PLATFORM) is True
+    assert outputs == {"cfg": PLATFORM}
+
+
+def test_a_placeholder_holding_a_platform_row_is_overwritten_as_before():
+    outputs = {"cfg": {"status": "pending", "held": PLATFORM}}
+
+    assert store_eval_row(outputs, "cfg", FAILED) is True
+    assert outputs == {"cfg": FAILED}
 
 
 def test_only_the_harness_marker_makes_a_harness_result():
@@ -316,6 +350,52 @@ def test_a_standalone_regrade_that_fails_keeps_the_harness_verdict(
         pytest.raises(RuntimeError),
     ):
         _run_single_evaluation(column, _reloaded(call), {"transcript": []})
+
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == HARNESS
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_a_regrade_a_person_starts_puts_the_harness_verdict_back_when_its_grade_fails(
+    organization, workspace
+):
+    from simulate.services.run_regrade import regrade_run_evals
+
+    call, column = _call(organization, workspace)
+    execution = call.test_execution
+
+    with (
+        patch(
+            "simulate.services.run_regrade.regrade_mapping",
+            return_value={"input": "transcript"},
+        ),
+        patch(
+            "simulate.services.run_regrade.run_new_evals_on_call_executions_task"
+        ) as task,
+    ):
+        regrade_run_evals(
+            execution.run_test,
+            [str(execution.id)],
+            {str(execution.id): execution.status},
+            [column.id],
+            harness_run=True,
+        )
+    task.apply_async.assert_called_once()
+
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == {"status": "pending", "held": HARNESS}
+
+    with (
+        patch(
+            "simulate.services.test_executor.regrade_mapping",
+            side_effect=RuntimeError("grader down"),
+        ),
+        pytest.raises(RuntimeError),
+    ):
+        TestExecutor(initialize_voice_service=False)._run_single_simulate_evaluation(
+            column, _reloaded(call), {"transcript": []}, harness_run=True
+        )
 
     call.refresh_from_db()
     assert call.eval_outputs[str(column.id)] == HARNESS

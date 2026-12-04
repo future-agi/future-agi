@@ -69,14 +69,34 @@ def is_harness_result(row: Any) -> bool:
     return isinstance(row, dict) and row.get("source") == _HARNESS_SOURCE
 
 
+def pending_placeholder(replaced: Any) -> dict[str, Any]:
+    """The ``pending`` row a regrade writes over ``replaced`` while it grades. A harness result is held inside it,
+    so a regrade that ends without a sealed verdict of its own puts the harness result back (``store_eval_row``)."""
+    if is_harness_result(replaced):
+        return {"status": _PENDING_STATUS, "held": replaced}
+    return {"status": _PENDING_STATUS}
+
+
+def _held_harness_result(row: Any) -> dict[str, Any] | None:
+    held = row.get("held") if is_pending_placeholder(row) else None
+    return held if is_harness_result(held) else None
+
+
 def store_eval_row(outputs: dict[str, Any], key: str, row: dict[str, Any]) -> bool:
     """Write ``row`` into a call's ``eval_outputs`` under ``key``, unless that would put a skipped, not-run,
     failed or pending row over the harness's own result: a harness result is replaced only by a sealed platform
-    verdict. Returns whether it was written.
+    verdict. A harness result a regrade's placeholder holds is put back instead. Returns whether anything was
+    written.
 
-    Every platform writer of a per-config row goes through this, so an evaluations-only rerun that re-grades a
-    harness result column keeps the harness verdict when the regrade does not produce one of its own."""
-    if is_harness_result(outputs.get(key)) and not is_sealed_verdict(row):
-        return False
+    Every platform writer of a per-config row goes through this, so an evaluations-only rerun or a regrade that
+    re-grades a harness result column keeps the harness verdict when it does not produce one of its own."""
+    current = outputs.get(key)
+    if not is_sealed_verdict(row):
+        if is_harness_result(current):
+            return False
+        held = _held_harness_result(current)
+        if held is not None:
+            outputs[key] = held
+            return True
     outputs[key] = row
     return True
