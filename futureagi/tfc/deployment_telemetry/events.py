@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -20,6 +21,7 @@ import structlog
 from django.db import close_old_connections
 from django.utils import timezone
 
+from tfc.deployment_telemetry.buffer import _refuse, _trusted
 from tfc.deployment_telemetry.config import (
     detect_deployment_type,
     get_telemetry_buffer_dir,
@@ -81,7 +83,6 @@ EVENT_PROPERTY_KEYS = frozenset(
         "version",
     }
 )
-COOLDOWN_FILENAME = "events-cooldown.json"
 _GONE_PAUSE_SECONDS = 6 * 3600
 _CLIENT_BACKOFF = (60, 6 * 3600)
 _SERVER_BACKOFF = (30, 3600)
@@ -177,51 +178,100 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _cooldown_path():
-    return get_telemetry_buffer_dir() / COOLDOWN_FILENAME
+def _cooldown_dir():
+    """The ownership-checked events directory, or None when it is not trusted."""
+    directory = get_telemetry_buffer_dir() / "events"
+    if not _trusted(directory):
+        _refuse(directory)
+        return None
+    return directory
 
 
-def _read_cooldown() -> dict | None:
+def _cooldown_name(instance_id) -> str:
+    # Per install: two installs may share one buffer directory.
+    return f"events-cooldown-{instance_id}.json"
+
+
+def _cooldown_path(instance_id):
+    return get_telemetry_buffer_dir() / "events" / _cooldown_name(instance_id)
+
+
+def _max_window(status) -> int:
+    client_error = isinstance(status, int) and 400 <= status < 500
+    return _GONE_PAUSE_SECONDS if client_error else _SERVER_BACKOFF[1]
+
+
+def _read_cooldown(instance_id) -> dict | None:
+    """Read the pause file; None if absent, bad, or not a regular file."""
+    directory = _cooldown_dir()
+    if directory is None:
+        return None
     try:
-        state = json.loads(_cooldown_path().read_text(encoding="utf-8"))
+        fd = os.open(
+            directory / _cooldown_name(instance_id),
+            os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+        )
+        with os.fdopen(fd, encoding="utf-8") as file:
+            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                return None
+            state = json.loads(file.read(4096))
         datetime.fromisoformat(state["until"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return state if isinstance(state, dict) else None
 
 
-def _cooldown_until() -> datetime | None:
-    """Cooldown end, cached ~30s per process and clamped against clock jumps."""
+def _parse_time(value) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(value)
+    except (ValueError, TypeError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _cooldown_until(instance_id, fresh: bool = False) -> datetime | None:
+    """Cooldown end, cached ~30s per process unless ``fresh`` is set.
+
+    Each file carries the ``written_at`` it was created with.  A file whose
+    ``until`` is further than one window past ``written_at`` (or that has no
+    ``written_at``, or one in the future) is treated as expired, so a stale or
+    tampered file can never pause delivery longer than one window.
+    """
     global _cooldown_cache
-    key = str(_cooldown_path())
+    key = str(_cooldown_path(instance_id))
     cached = _cooldown_cache
-    fresh = cached and time.monotonic() - cached[1] < _COOLDOWN_CACHE_TTL
-    if cached and fresh and cached[0] == key:
+    in_date = cached and time.monotonic() - cached[1] < _COOLDOWN_CACHE_TTL
+    if cached and in_date and cached[0] == key and not fresh:
         return cached[2]
     until = None
-    state = _read_cooldown()
+    state = _read_cooldown(instance_id)
     if state is not None:
-        until = datetime.fromisoformat(state["until"])
-        if until.tzinfo is None:
-            until = until.replace(tzinfo=UTC)
-        status = state.get("last_status")
-        client_error = isinstance(status, int) and 400 <= status < 500
-        window = _GONE_PAUSE_SECONDS if client_error else _SERVER_BACKOFF[1]
-        until = min(until, _now() + timedelta(seconds=window))
+        until = _parse_time(state["until"])
+        written_at = _parse_time(state.get("written_at"))
+        window = timedelta(seconds=_max_window(state.get("last_status")))
+        if (
+            until is None
+            or written_at is None
+            or written_at > _now() + timedelta(seconds=60)
+            or until > written_at + window
+        ):
+            until = None
     _cooldown_cache = (key, time.monotonic(), until)
     return until
 
 
-def _events_paused() -> bool:
-    until = _cooldown_until()
+def _events_paused(instance_id, fresh: bool = False) -> bool:
+    until = _cooldown_until(instance_id, fresh)
     return until is not None and _now() < until
 
 
-def _clear_cooldown() -> None:
+def _clear_cooldown(instance_id) -> None:
     global _cooldown_cache
     _cooldown_cache = None
     try:
-        _cooldown_path().unlink(missing_ok=True)
+        directory = _cooldown_dir()
+        if directory is not None:
+            (directory / _cooldown_name(instance_id)).unlink(missing_ok=True)
     except OSError:
         logger.warning("deployment_telemetry_cooldown_clear_failed", exc_info=True)
 
@@ -237,26 +287,34 @@ def _cooldown_seconds(status: int | None, retry_after: float | None, failures: i
     return min(base * 2 ** min(failures - 1, 20), cap)
 
 
-def _start_cooldown(response) -> None:
+def _start_cooldown(instance_id, response) -> None:
     """Persist a pause after a failed POST. Caller holds the flush lock."""
     global _cooldown_cache
-    previous = _read_cooldown() or {}
+    directory = _cooldown_dir()
+    if directory is None:
+        _cooldown_cache = None
+        return
+    previous = _read_cooldown(instance_id) or {}
     try:
-        failures = int(previous.get("failures", 0)) + 1
-    except (TypeError, ValueError):
+        failures = min(max(int(previous.get("failures", 0)), 0), 32) + 1
+    except (TypeError, ValueError, OverflowError):
         failures = 1
     seconds = _cooldown_seconds(response.status_code, response.retry_after, failures)
     state = {
+        "written_at": _now().isoformat(),
         "until": (_now() + timedelta(seconds=seconds)).isoformat(),
         "failures": failures,
         "last_status": response.status_code,
     }
-    path = _cooldown_path()
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    path = directory / _cooldown_name(instance_id)
+    tmp = directory / f".{path.name}.{os.getpid()}.{uuid4().hex}.tmp"
     try:
-        tmp.write_text(json.dumps(state), encoding="utf-8")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            file.write(json.dumps(state))
         os.replace(tmp, path)
     except OSError:
+        tmp.unlink(missing_ok=True)
         logger.warning("deployment_telemetry_cooldown_write_failed", exc_info=True)
     _cooldown_cache = None
 
@@ -271,11 +329,16 @@ def _flush_events() -> int:
             state = DeploymentTelemetryState.objects.values(
                 "instance_id", "instance_secret"
             ).first()
-            if not state or not state["instance_secret"]:
+            if not state:
                 return 0
             instance_id = str(state["instance_id"])
+            # Cap and age out the outbox even for an install with no secret.
             prune_events(instance_id=instance_id)
-            if _events_paused():
+            if not state["instance_secret"]:
+                return 0
+            # Re-read the file under the lock: another process may have just
+            # recorded a pause that this process's cache has not seen.
+            if _events_paused(instance_id, fresh=True):
                 return 0
             events = []
             paths = []
@@ -305,9 +368,9 @@ def _flush_events() -> int:
                 EVENT_ENDPOINT, payload
             )
             if not response.ok:
-                _start_cooldown(response)
+                _start_cooldown(instance_id, response)
                 return 0
-            _clear_cooldown()
+            _clear_cooldown(instance_id)
             for path in paths:
                 delete_event(path)
             return len(paths)
@@ -340,9 +403,9 @@ def _background_flush() -> None:
             _flush_thread = None
 
 
-def _schedule_flush() -> None:
+def _schedule_flush(instance_id) -> None:
     global _flush_thread, _last_paused_flush
-    paused = _events_paused()
+    paused = _events_paused(instance_id)
     with _flush_thread_lock:
         if _flush_thread and _flush_thread.is_alive():
             return
@@ -391,7 +454,7 @@ def record_event(event_name: str, **kwargs) -> bool:
     event = build_event(event_name, instance_id=instance_id, **kwargs)
     stored = _store_event(event)
     if stored:
-        _schedule_flush()
+        _schedule_flush(instance_id)
     return stored
 
 
@@ -405,7 +468,7 @@ def record_event_for_instance(instance_id: UUID, event_name: str, **kwargs) -> b
         )
     stored = _store_event(build_event(event_name, instance_id=instance_id, **kwargs))
     if stored:
-        _schedule_flush()
+        _schedule_flush(instance_id)
     return stored
 
 

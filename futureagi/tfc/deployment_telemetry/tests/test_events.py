@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -243,6 +242,35 @@ def test_shared_local_outbox_flushes_only_the_current_instance(monkeypatch):
     assert len(pending_events(instance_id=instance_b)) == 1
 
 
+@pytest.mark.django_db
+def test_one_installs_pause_does_not_pause_another_sharing_the_dir(monkeypatch):
+    from tfc.deployment_telemetry.events import _start_cooldown
+    from tfc.deployment_telemetry.transport import TelemetryResponse
+
+    instance_a, instance_b = uuid4(), uuid4()
+    store_event(
+        build_event(
+            "user_logged_in",
+            instance_id=instance_b,
+            actor_type="human_user",
+            actor_id="user-b",
+        )
+    )
+    _start_cooldown(instance_a, TelemetryResponse(ok=False, status_code=404))
+    state = {"instance_id": instance_b, "instance_secret": "secret-b"}
+    monkeypatch.setattr(
+        "tfc.deployment_telemetry.events.DeploymentTelemetryState.objects.values",
+        lambda *args: SimpleNamespace(first=lambda: state),
+    )
+
+    def fake_post(url, data, headers, timeout):
+        return SimpleNamespace(status_code=202, json=lambda: {"status": "ok"})
+
+    with patch("tfc.deployment_telemetry.transport.requests.post", fake_post):
+        assert flush_events() == 1
+    assert _cooldown_file(instance_a).exists()
+
+
 def test_opt_out_drops_events_without_network(monkeypatch):
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "true")
     with patch("tfc.deployment_telemetry.events._store_event") as store:
@@ -328,6 +356,12 @@ def backoff_env(monkeypatch):
     )
     clock = _Clock()
     monkeypatch.setattr("tfc.deployment_telemetry.events._now", clock)
+    # The cooldown cache expires on the same fake clock.
+    monkeypatch.setattr(
+        "tfc.deployment_telemetry.events.time",
+        SimpleNamespace(monotonic=lambda: clock.now.timestamp()),
+    )
+    monkeypatch.setattr("tfc.deployment_telemetry.events._cooldown_cache", None)
     monkeypatch.setattr(
         "tfc.deployment_telemetry.transport.time.sleep", lambda seconds: None
     )
@@ -351,17 +385,22 @@ def backoff_env(monkeypatch):
         )
 
     with patch("tfc.deployment_telemetry.transport.requests.post", fake_post):
-        yield SimpleNamespace(clock=clock, calls=calls, responses=responses)
+        yield SimpleNamespace(
+            clock=clock, calls=calls, responses=responses, instance_id=instance_id
+        )
 
 
-def _cooldown():
-    return json.loads(
-        (get_telemetry_buffer_dir() / "events-cooldown.json").read_text("utf-8")
-    )
+def _cooldown_file(instance_id):
+    name = f"events-cooldown-{instance_id}.json"
+    return get_telemetry_buffer_dir() / "events" / name
+
+
+def _cooldown(env):
+    return json.loads(_cooldown_file(env.instance_id).read_text("utf-8"))
 
 
 def _seconds_paused(env):
-    until = datetime.fromisoformat(_cooldown()["until"])
+    until = datetime.fromisoformat(_cooldown(env)["until"])
     return (until - env.clock.now).total_seconds()
 
 
@@ -372,7 +411,7 @@ def test_404_pauses_events_for_six_hours_and_keeps_outbox(backoff_env):
     assert flush_events() == 0
     assert len(backoff_env.calls) == 1
     assert _seconds_paused(backoff_env) == 6 * 3600
-    assert _cooldown()["last_status"] == 404
+    assert _cooldown(backoff_env)["last_status"] == 404
 
     backoff_env.clock.advance(3600)
     assert flush_events() == 0
@@ -392,7 +431,7 @@ def test_success_clears_cooldown_and_delivers(backoff_env):
     backoff_env.clock.advance(6 * 3600 + 1)
 
     assert flush_events() == 1
-    assert not (get_telemetry_buffer_dir() / "events-cooldown.json").exists()
+    assert not _cooldown_file(backoff_env.instance_id).exists()
     assert pending_events() == []
 
 
@@ -418,7 +457,7 @@ def test_400_is_not_retried_and_backs_off_exponentially(backoff_env):
     flush_events()
     assert len(backoff_env.calls) == 2
     assert _seconds_paused(backoff_env) == 120
-    assert _cooldown()["failures"] == 2
+    assert _cooldown(backoff_env)["failures"] == 2
 
 
 @pytest.mark.django_db
@@ -433,22 +472,14 @@ def test_5xx_is_retried_in_request_then_backs_off_thirty_seconds(backoff_env):
 
 @pytest.mark.django_db
 def test_cooldown_file_is_honoured_by_a_fresh_flush(backoff_env, monkeypatch):
-    (get_telemetry_buffer_dir() / "events-cooldown.json").write_text(
-        json.dumps(
-            {
-                "until": (backoff_env.clock.now + timedelta(seconds=90)).isoformat(),
-                "failures": 1,
-                "last_status": 404,
-            }
-        ),
-        encoding="utf-8",
-    )
+    _write_cooldown(backoff_env, 90)
     backoff_env.responses.append((202, {}))
 
     assert flush_events() == 0
     assert backoff_env.calls == []
     monkeypatch.setattr(
-        "tfc.deployment_telemetry.events._last_paused_flush", time.monotonic()
+        "tfc.deployment_telemetry.events._last_paused_flush",
+        backoff_env.clock.now.timestamp(),
     )
     with patch("tfc.deployment_telemetry.events.threading.Thread") as thread:
         record_event_for_instance(
@@ -457,16 +488,15 @@ def test_cooldown_file_is_honoured_by_a_fresh_flush(backoff_env, monkeypatch):
     thread.assert_not_called()
 
 
-def _write_cooldown(env, seconds, status=404):
-    (get_telemetry_buffer_dir() / "events-cooldown.json").write_text(
-        json.dumps(
-            {
-                "until": (env.clock.now + timedelta(seconds=seconds)).isoformat(),
-                "failures": 1,
-                "last_status": status,
-            }
-        ),
-        encoding="utf-8",
+def _write_cooldown(env, seconds, status=404, **extra):
+    state = {
+        "written_at": env.clock.now.isoformat(),
+        "until": (env.clock.now + timedelta(seconds=seconds)).isoformat(),
+        "failures": 1,
+        "last_status": status,
+    }
+    _cooldown_file(env.instance_id).write_text(
+        json.dumps({**state, **extra}), encoding="utf-8"
     )
 
 
@@ -514,35 +544,153 @@ def test_paused_schedule_starts_one_flush_per_ten_minutes(backoff_env, monkeypat
     monkeypatch.setattr(events, "_last_paused_flush", None)
     ticks = iter([1000.0, 1100.0, 1599.0, 1601.0])
     monkeypatch.setattr(events, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
-    monkeypatch.setattr(events, "_events_paused", lambda: True)
+    monkeypatch.setattr(events, "_events_paused", lambda *args: True)
     monkeypatch.setattr(events, "_flush_thread", None)
     with patch("tfc.deployment_telemetry.events.threading.Thread") as thread:
         thread.return_value.is_alive.return_value = False
         for _ in range(4):
-            events._schedule_flush()
+            events._schedule_flush(uuid4())
 
     assert thread.call_count == 2
 
 
 @pytest.mark.django_db
-def test_cooldown_far_in_the_future_is_clamped_to_the_window(backoff_env):
-    _write_cooldown(backoff_env, 100 * 86400)
+def test_a_genuine_pause_ends_one_window_after_it_was_written(backoff_env):
+    _write_cooldown(backoff_env, 6 * 3600)
+    backoff_env.responses.append((202, {}))
+
+    assert flush_events() == 0
+    backoff_env.clock.advance(6 * 3600 - 60)  # the 30s cache has long expired
+    assert flush_events() == 0
+    assert backoff_env.calls == []
+    backoff_env.clock.advance(61)
+    assert flush_events() == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("written", ["missing", "future", "now"])
+def test_cooldown_beyond_its_window_is_expired_not_reclamped(backoff_env, written):
+    now = backoff_env.clock.now
+    state = {
+        "until": (now + timedelta(days=30)).isoformat(),
+        "failures": 1,
+        "last_status": 404,
+    }
+    if written != "missing":
+        state["written_at"] = (
+            now + timedelta(days=30) if written == "future" else now
+        ).isoformat()
+    _cooldown_file(backoff_env.instance_id).write_text(json.dumps(state), "utf-8")
+    backoff_env.responses.append((202, {}))
+
+    assert flush_events() == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("garbage", ['{"until": "x"}', "[1]", ""])
+def test_corrupt_cooldown_file_is_replaced_by_the_next_failure(backoff_env, garbage):
+    _cooldown_file(backoff_env.instance_id).write_text(garbage, "utf-8")
+    backoff_env.responses.append((400, {}))
+
+    flush_events()
+
+    assert _cooldown(backoff_env)["failures"] == 1
+    assert _seconds_paused(backoff_env) == 60
+
+
+@pytest.mark.django_db
+def test_infinite_failure_count_does_not_abort_the_flush(backoff_env):
+    _write_cooldown(backoff_env, 1, failures=float("inf"))
+    backoff_env.clock.advance(5)
+    backoff_env.responses.append((400, {}))
+
+    flush_events()
+
+    assert _cooldown(backoff_env)["failures"] == 1
+    assert _seconds_paused(backoff_env) == 60
+
+
+@pytest.mark.django_db
+def test_cooldown_fifo_is_ignored_without_blocking(backoff_env):
+    os.mkfifo(_cooldown_file(backoff_env.instance_id))
+    backoff_env.responses.append((202, {}))
+
+    assert flush_events() == 1
+
+
+@pytest.mark.django_db
+def test_stale_cache_does_not_let_another_process_post_after_a_pause(backoff_env):
+    from tfc.deployment_telemetry import events
+
+    assert events._events_paused(backoff_env.instance_id) is False  # cached
+    _write_cooldown(backoff_env, 3600)  # another process records a pause
     backoff_env.responses.append((202, {}))
 
     assert flush_events() == 0
     assert backoff_env.calls == []
-    backoff_env.clock.advance(6 * 3600 - 1)
+
+
+@pytest.mark.django_db
+def test_untrusted_events_dir_means_no_pause_file_is_read_or_written(backoff_env):
+    from tfc.deployment_telemetry import events
+    from tfc.deployment_telemetry.transport import TelemetryResponse
+
+    path = _cooldown_file(backoff_env.instance_id)
+    _write_cooldown(backoff_env, 3600)
+    before = path.read_text("utf-8")
+    with patch("tfc.deployment_telemetry.events._trusted", return_value=False):
+        assert events._events_paused(backoff_env.instance_id, fresh=True) is False
+        events._start_cooldown(
+            backoff_env.instance_id, TelemetryResponse(ok=False, status_code=400)
+        )
+        events._clear_cooldown(backoff_env.instance_id)
+
+    assert path.read_text("utf-8") == before
+    assert list(path.parent.glob(".*.tmp")) == []
+
+
+@pytest.mark.django_db
+def test_prune_and_cap_run_without_a_signing_secret(backoff_env, monkeypatch):
+    monkeypatch.setattr("tfc.deployment_telemetry.event_buffer.MAX_PENDING_EVENTS", 2)
+    state = {"instance_id": backoff_env.instance_id, "instance_secret": ""}
+    monkeypatch.setattr(
+        "tfc.deployment_telemetry.events.DeploymentTelemetryState.objects.values",
+        lambda *args: SimpleNamespace(first=lambda: state),
+    )
+    now = datetime.now(UTC).timestamp()
+    old = store_event(
+        build_event(
+            "user_logged_in",
+            instance_id=backoff_env.instance_id,
+            actor_type="human_user",
+            actor_id="old",
+        )
+    )
+    os.utime(old, (now - 40 * 86400, now - 40 * 86400))
+    for index in range(3):
+        path = store_event(
+            build_event(
+                "user_logged_in",
+                instance_id=backoff_env.instance_id,
+                actor_type="human_user",
+                actor_id=f"user-{index}",
+            )
+        )
+        os.utime(path, (now - 100 + index, now - 100 + index))
+    backoff_env.responses.append((202, {}))
+
     assert flush_events() == 0
+
+    assert old not in pending_events()
+    assert len(pending_events(instance_id=backoff_env.instance_id)) == 2
     assert backoff_env.calls == []
-    backoff_env.clock.advance(2)
-    assert flush_events() == 1
 
 
 def test_heartbeat_post_ignores_events_cooldown(backoff_env):
     from tfc.deployment_telemetry.events import _start_cooldown
     from tfc.deployment_telemetry.transport import TelemetryClient, TelemetryResponse
 
-    _start_cooldown(TelemetryResponse(ok=False, status_code=404))
+    _start_cooldown(uuid4(), TelemetryResponse(ok=False, status_code=404))
     backoff_env.responses.append((202, {}))
 
     result = TelemetryClient(base_url="https://example.test").post(
