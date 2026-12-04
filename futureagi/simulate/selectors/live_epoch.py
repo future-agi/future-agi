@@ -44,7 +44,11 @@ def resolve_live_epoch_step(
     *,
     fix_label: str = "",
 ) -> LiveEpochStep:
-    """Map an AgentFixRun step/stage and check-run label to a canonical LiveEpochStep."""
+    """Resolve a check run's Epoch step from its label first, falling back to parent fix_run."""
+    label_step = _step_from_fix_label(fix_label)
+    if label_step is not None:
+        return label_step
+
     normalized_step = (fix_run.step or "").strip().lower()
     normalized_stage = (fix_run.stage or "").strip().lower()
 
@@ -62,15 +66,11 @@ def resolve_live_epoch_step(
         return LiveEpochStep.SEARCH
 
     if normalized_step == FixStep.DONE.value:
-        return _step_from_fix_label(fix_label) or LiveEpochStep.VERIFY
+        return LiveEpochStep.VERIFY
 
     stage_step = _step_from_stage(fix_run, normalized_stage)
     if stage_step is not None:
         return stage_step
-
-    label_step = _step_from_fix_label(fix_label)
-    if label_step is not None:
-        return label_step
 
     if is_verify_change(fix_run):
         return LiveEpochStep.VERIFY
@@ -249,6 +249,8 @@ def _step_from_fix_label(fix_label: str) -> LiveEpochStep | None:
         return LiveEpochStep.VARIATIONS
     if _BASELINE_LABEL_RE.match(normalized_label):
         return LiveEpochStep.REPRODUCE
+    if normalized_label.startswith("diagnos"):
+        return LiveEpochStep.DIAGNOSE
     if _VERIFY_LABEL_RE.match(normalized_label) or any(
         token in normalized_label for token in _VERIFY_LABEL_TOKENS
     ):

@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import io
+import tarfile
 import uuid
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.core.cache import cache
-from django.db import connection
+from django.db import connection, transaction
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -32,6 +34,7 @@ from simulate.pydantic_schemas.agent_fix import (
     FixDiagnosis,
     FixRequest,
     FixStep,
+    LaunchScenario,
     Surface,
 )
 from simulate.selectors.live_epoch import (
@@ -41,6 +44,7 @@ from simulate.selectors.live_epoch import (
 )
 from simulate.selectors.live_run import (
     build_live_run_snapshot,
+    live_run_snapshot_cache_key,
     live_run_snapshot_epoch_cache_key,
     scoped_live_execution,
 )
@@ -48,8 +52,14 @@ from simulate.serializers.live_view import (
     LiveRunEpochSerializer,
     LiveRunSnapshotSerializer,
 )
-from simulate.services.agent_fix_engine import apply_report
+from simulate.services import (
+    agent_fix_engine,
+    agent_fix_variations,
+    agent_fix_verify,
+)
+from simulate.services.agent_fix_engine import add_candidate, apply_report
 from simulate.services.agent_fix_runs import close_fix_run
+from simulate.services.agent_fix_variations import VariationsStep
 from simulate.testing.fake_guest import load_script
 from simulate.tests.test_fake_guest import _create_run_for_script
 from tracer.models.project import Project
@@ -91,6 +101,16 @@ def _create_agent_version(
         commit_message="Initial test version",
         status=AgentVersion.StatusChoices.ACTIVE,
     )
+
+
+def _build_source_archive(files: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for path, payload in files.items():
+            member = tarfile.TarInfo(f"source/{path}")
+            member.size = len(payload)
+            archive.addfile(member, io.BytesIO(payload))
+    return buffer.getvalue()
 
 
 def _create_fix_run(
@@ -186,7 +206,10 @@ def _create_issue_link(
 
 
 def _assert_live_epoch_url_safe(url: str, fix_run: AgentFixRun) -> None:
-    expected = f"/dashboard/simulate/environments/{fix_run.environment_id}/improvements/{fix_run.id}"
+    expected = (
+        f"/dashboard/simulate/environments/{fix_run.environment_id}"
+        f"/improvements/{fix_run.id}"
+    )
     assert url == expected
     assert url.startswith("/")
     assert not url.startswith("//")
@@ -245,14 +268,14 @@ class TestLiveEpochContextResolution:
                 FixStep.SEARCH.value,
                 "Diagnose",
                 None,
-                "baseline-r1",
+                "",
                 LiveEpochStep.DIAGNOSE.value,
             ),
             (
                 FixStep.SEARCH.value,
                 "Diagnose",
                 {"causes": []},
-                "c1-target",
+                "",
                 LiveEpochStep.SEARCH.value,
             ),
             (
@@ -315,6 +338,67 @@ class TestLiveEpochContextResolution:
         assert epoch["step"] == expected_step
         _assert_live_epoch_url_safe(epoch["url"], fix_run)
 
+    def test_check_run_label_takes_precedence_after_parent_epoch_advances(
+        self, auth_client, organization, workspace
+    ):
+        script = load_script("chat_code_agent_happy")
+        base_version = _create_agent_version(organization, workspace)
+        variations_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="epoch-prec-variations"
+        )
+        baseline_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="epoch-prec-baseline"
+        )
+        candidate_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="epoch-prec-candidate"
+        )
+        finalist_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="epoch-prec-finalist"
+        )
+        unlabeled_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="epoch-prec-unlabeled"
+        )
+
+        # Parent epoch has already advanced to verification.
+        fix_run = _create_fix_run(
+            baseline_job,
+            base_agent_version=base_version,
+            step=FixStep.VERIFY.value,
+            stage="Verify · attempt 2",
+        )
+        _attach_fix_run(variations_job, fix_run, fix_label="variations")
+        _attach_fix_run(baseline_job, fix_run, fix_label="baseline-r1")
+        _attach_fix_run(candidate_job, fix_run, fix_label="c2-target")
+        _attach_fix_run(finalist_job, fix_run, fix_label="c2-finalist-r1")
+        _attach_fix_run(unlabeled_job, fix_run, fix_label="")
+
+        expected_by_job = [
+            (variations_job, LiveEpochStep.VARIATIONS.value),
+            (baseline_job, LiveEpochStep.REPRODUCE.value),
+            (candidate_job, LiveEpochStep.SEARCH.value),
+            (finalist_job, LiveEpochStep.VERIFY.value),
+            (unlabeled_job, LiveEpochStep.VERIFY.value),
+        ]
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            for check_job, expected_step in expected_by_job:
+                url = (
+                    f"/simulate/v3/test-executions/{check_job.test_execution_id}/live/"
+                )
+                response = auth_client.get(url)
+                assert response.status_code == status.HTTP_200_OK
+                assert response.json()["run"]["epoch"]["step"] == expected_step
+
+        # Even when parent finishes (step="done"), earlier check runs keep their own stage.
+        AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+            state=AgentFixRun.State.READY,
+            step=FixStep.DONE.value,
+            stage="done",
+        )
+        for check_job, expected_step in expected_by_job:
+            epoch = resolve_live_epoch(check_job)
+            assert epoch is not None
+            assert epoch["step"] == expected_step
+
     def test_diagnose_transitions_to_search_once_candidate_exists(
         self, organization, workspace
     ):
@@ -333,7 +417,7 @@ class TestLiveEpochContextResolution:
             stage="Diagnose",
             diagnosis=None,
         )
-        _attach_fix_run(run_job, fix_run, fix_label="c1-target")
+        _attach_fix_run(run_job, fix_run, fix_label="")
 
         assert resolve_live_epoch_step(fix_run) == LiveEpochStep.DIAGNOSE
 
@@ -760,7 +844,7 @@ class TestLiveEpochQueryBudgetAndCacheInvalidation:
             stage="Reproduce",
         )
         _create_issue_link(fix_run, cluster_id="S-LIVE-5")
-        _attach_fix_run(run_job, fix_run, fix_label="baseline-r1")
+        _attach_fix_run(run_job, fix_run, fix_label="")
 
         url = f"/simulate/v3/test-executions/{run_job.test_execution_id}/live/"
         epoch_cache_key = live_run_snapshot_epoch_cache_key(run_job.test_execution_id)
@@ -772,13 +856,38 @@ class TestLiveEpochQueryBudgetAndCacheInvalidation:
                 initial_response.json()["run"]["epoch"]["step"]
                 == LiveEpochStep.REPRODUCE.value
             )
+            assert (
+                cache.get(live_run_snapshot_cache_key(run_job.test_execution_id))
+                is not None
+            )
+
+            # Rollback must NOT fire cache invalidation before commit.
+            epoch_before_rollback = cache.get(epoch_cache_key)
+            with django_capture_on_commit_callbacks(execute=True) as rollback_callbacks:
+                with pytest.raises(RuntimeError, match="rollback_report"):
+                    with transaction.atomic():
+                        apply_report(
+                            fix_run,
+                            EngineReport(stage="Diagnose", step=FixStep.SEARCH),
+                        )
+                        assert cache.get(epoch_cache_key) == epoch_before_rollback
+                        raise RuntimeError("rollback_report")
+            assert rollback_callbacks == []
+            assert cache.get(epoch_cache_key) == epoch_before_rollback
+            still_cached = auth_client.get(url)
+            assert (
+                still_cached.json()["run"]["epoch"]["step"]
+                == LiveEpochStep.REPRODUCE.value
+            )
 
             epoch_before_diagnose = cache.get(epoch_cache_key)
-            with django_capture_on_commit_callbacks(execute=True):
+            with django_capture_on_commit_callbacks(execute=True) as commit_callbacks:
                 apply_report(
                     fix_run,
                     EngineReport(stage="Diagnose", step=FixStep.SEARCH),
                 )
+                assert cache.get(epoch_cache_key) == epoch_before_diagnose
+            assert commit_callbacks
             assert cache.get(epoch_cache_key) != epoch_before_diagnose
 
             diagnose_response = auth_client.get(url)
@@ -832,6 +941,279 @@ class TestLiveEpochQueryBudgetAndCacheInvalidation:
             ):
                 close_fix_run(fix_run.id, AgentFixRun.State.STOPPED)
             assert cache.get(epoch_cache_key) != epoch_before_close
+
+    def test_add_candidate_invalidates_warm_cache_on_commit_and_skips_on_rollback(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        django_capture_on_commit_callbacks,
+    ):
+        script = load_script("chat_code_agent_happy")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="epoch-cache-add-candidate"
+        )
+        base_version = _create_agent_version(organization, workspace, version_number=1)
+        candidate_version = _create_agent_version(
+            organization, workspace, version_number=2
+        )
+        fix_run = _create_fix_run(
+            run_job,
+            base_agent_version=base_version,
+            step=FixStep.SEARCH.value,
+            stage="Diagnose",
+            diagnosis=None,
+        )
+        _attach_fix_run(run_job, fix_run, fix_label="")
+
+        base_archive = _build_source_archive({"prompt.txt": b"old prompt\n"})
+        candidate_archive = _build_source_archive({"prompt.txt": b"new prompt\n"})
+        mock_kind = MagicMock()
+        mock_kind.prepare_candidate.return_value = {"prepared": True}
+        mock_kind.candidate_version.return_value = candidate_version
+        mock_kind.check.return_value = "passed"
+
+        url = f"/simulate/v3/test-executions/{run_job.test_execution_id}/live/"
+        epoch_cache_key = live_run_snapshot_epoch_cache_key(run_job.test_execution_id)
+
+        with (
+            override_settings(SIMULATE_LIVE_VIEW_ENABLED=True),
+            patch.object(agent_fix_engine, "agent_kind", return_value=mock_kind),
+            patch.object(agent_fix_engine, "source_archive", return_value=base_archive),
+            patch.object(agent_fix_engine, "_put"),
+            patch.object(agent_fix_engine, "counted_files", return_value=None),
+        ):
+            warm = auth_client.get(url)
+            assert warm.status_code == status.HTTP_200_OK
+            assert warm.json()["run"]["epoch"]["step"] == LiveEpochStep.DIAGNOSE.value
+            assert (
+                cache.get(live_run_snapshot_cache_key(run_job.test_execution_id))
+                is not None
+            )
+
+            # Rollback inside outer transaction must not bump cache epoch before commit.
+            epoch_before = cache.get(epoch_cache_key)
+            with django_capture_on_commit_callbacks(execute=True) as rollback_callbacks:
+                with pytest.raises(RuntimeError, match="rollback_candidate"):
+                    with transaction.atomic():
+                        add_candidate(
+                            fix_run,
+                            attempt=1,
+                            summary="Tighten refund prompt",
+                            tree=candidate_archive,
+                        )
+                        assert cache.get(epoch_cache_key) == epoch_before
+                        raise RuntimeError("rollback_candidate")
+            assert rollback_callbacks == []
+            assert cache.get(epoch_cache_key) == epoch_before
+            assert (
+                auth_client.get(url).json()["run"]["epoch"]["step"]
+                == LiveEpochStep.DIAGNOSE.value
+            )
+
+            # Committed add_candidate invalidates warm cache and refreshes diagnose -> search.
+            with django_capture_on_commit_callbacks(execute=True) as commit_callbacks:
+                candidate, check_status = add_candidate(
+                    fix_run,
+                    attempt=1,
+                    summary="Tighten refund prompt",
+                    tree=candidate_archive,
+                )
+                assert cache.get(epoch_cache_key) == epoch_before
+            assert commit_callbacks
+            assert check_status == "passed"
+            assert candidate.attempt == 1
+            assert cache.get(epoch_cache_key) != epoch_before
+
+            refreshed = auth_client.get(url)
+            assert refreshed.status_code == status.HTTP_200_OK
+            assert (
+                refreshed.json()["run"]["epoch"]["step"] == LiveEpochStep.SEARCH.value
+            )
+
+    def test_variations_advance_invalidates_warm_cache_on_commit_and_skips_on_rollback(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        django_capture_on_commit_callbacks,
+    ):
+        script = load_script("chat_code_agent_happy")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="epoch-cache-variations"
+        )
+        base_version = _create_agent_version(organization, workspace)
+        fix_run = _create_fix_run(
+            run_job,
+            base_agent_version=base_version,
+            state=AgentFixRun.State.RUNNING,
+            step=FixStep.REPRODUCE.value,
+            stage="Reproduce",
+            request_overrides={"variations_pending": True},
+        )
+        _attach_fix_run(run_job, fix_run, fix_label="")
+
+        url = f"/simulate/v3/test-executions/{run_job.test_execution_id}/live/"
+        epoch_cache_key = live_run_snapshot_epoch_cache_key(run_job.test_execution_id)
+
+        with (
+            override_settings(SIMULATE_LIVE_VIEW_ENABLED=True),
+            patch.object(
+                agent_fix_variations, "_write", return_value=VariationsStep.WRITING
+            ),
+        ):
+            warm = auth_client.get(url)
+            assert warm.status_code == status.HTTP_200_OK
+            assert warm.json()["run"]["epoch"]["step"] == LiveEpochStep.REPRODUCE.value
+            assert (
+                cache.get(live_run_snapshot_cache_key(run_job.test_execution_id))
+                is not None
+            )
+
+            epoch_before = cache.get(epoch_cache_key)
+            with django_capture_on_commit_callbacks(execute=True) as rollback_callbacks:
+                with pytest.raises(RuntimeError, match="rollback_variations"):
+                    with transaction.atomic():
+                        assert (
+                            agent_fix_variations.advance(str(fix_run.id))
+                            == VariationsStep.WRITING
+                        )
+                        assert cache.get(epoch_cache_key) == epoch_before
+                        raise RuntimeError("rollback_variations")
+            assert rollback_callbacks == []
+            assert cache.get(epoch_cache_key) == epoch_before
+            assert (
+                auth_client.get(url).json()["run"]["epoch"]["step"]
+                == LiveEpochStep.REPRODUCE.value
+            )
+
+            with django_capture_on_commit_callbacks(execute=True) as commit_callbacks:
+                result = agent_fix_variations.advance(str(fix_run.id))
+                assert cache.get(epoch_cache_key) == epoch_before
+            assert commit_callbacks
+            assert result == VariationsStep.WRITING
+            assert cache.get(epoch_cache_key) != epoch_before
+
+            refreshed = auth_client.get(url)
+            assert refreshed.status_code == status.HTTP_200_OK
+            assert (
+                refreshed.json()["run"]["epoch"]["step"]
+                == LiveEpochStep.VARIATIONS.value
+            )
+
+    def test_verify_score_and_finish_invalidates_warm_cache_on_commit_and_skips_on_rollback(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        django_capture_on_commit_callbacks,
+    ):
+        script = load_script("chat_code_agent_happy")
+        source_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="epoch-cache-verify-source"
+        )
+        check_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="epoch-cache-verify-check"
+        )
+        base_version = _create_agent_version(organization, workspace, version_number=1)
+        candidate_version = _create_agent_version(
+            organization, workspace, version_number=2
+        )
+        fix_run = _create_fix_run(
+            source_job,
+            base_agent_version=base_version,
+            state=AgentFixRun.State.RUNNING,
+            step=FixStep.SEARCH.value,
+            stage="search",
+            request_overrides={
+                "verify_change": {
+                    "candidate_agent_version_id": str(candidate_version.id),
+                    "candidate_version_number": 2,
+                    "summary": "Verify v2",
+                    "number": 1,
+                }
+            },
+        )
+        AgentFixCandidate.no_workspace_objects.create(
+            fix_run=fix_run,
+            attempt=1,
+            agent_version=candidate_version,
+            patch_object_key="",
+            summary="Verify v2",
+            outcome=AgentFixCandidate.Outcome.PENDING,
+        )
+        _attach_fix_run(check_job, fix_run, fix_label="")
+
+        req = FixRequest.model_validate(fix_run.request)
+        base_results = [
+            LaunchScenario(
+                key="case-001",
+                name="Case 1",
+                passed=False,
+                failing_sub_goals=["refund_verified"],
+            )
+        ]
+        cand_results = [
+            LaunchScenario(
+                key="case-001",
+                name="Case 1",
+                passed=True,
+                failing_sub_goals=[],
+            )
+        ]
+
+        url = f"/simulate/v3/test-executions/{check_job.test_execution_id}/live/"
+        epoch_cache_key = live_run_snapshot_epoch_cache_key(check_job.test_execution_id)
+
+        with (
+            override_settings(SIMULATE_LIVE_VIEW_ENABLED=True),
+            patch.object(
+                agent_fix_verify,
+                "scenario_results",
+                side_effect=lambda job: (
+                    base_results if job.id == source_job.id else cand_results
+                ),
+            ),
+        ):
+            warm = auth_client.get(url)
+            assert warm.status_code == status.HTTP_200_OK
+            assert warm.json()["run"]["epoch"]["step"] == LiveEpochStep.SEARCH.value
+            assert (
+                cache.get(live_run_snapshot_cache_key(check_job.test_execution_id))
+                is not None
+            )
+
+            epoch_before = cache.get(epoch_cache_key)
+            with django_capture_on_commit_callbacks(execute=True) as rollback_callbacks:
+                with pytest.raises(RuntimeError, match="rollback_verify"):
+                    with transaction.atomic():
+                        assert agent_fix_verify._score_and_finish(
+                            fix_run, source_job, check_job, req
+                        )
+                        assert cache.get(epoch_cache_key) == epoch_before
+                        raise RuntimeError("rollback_verify")
+            assert rollback_callbacks == []
+            assert cache.get(epoch_cache_key) == epoch_before
+            assert (
+                auth_client.get(url).json()["run"]["epoch"]["step"]
+                == LiveEpochStep.SEARCH.value
+            )
+
+            with django_capture_on_commit_callbacks(execute=True) as commit_callbacks:
+                assert agent_fix_verify._score_and_finish(
+                    fix_run, source_job, check_job, req
+                )
+                assert cache.get(epoch_cache_key) == epoch_before
+            assert commit_callbacks
+            assert cache.get(epoch_cache_key) != epoch_before
+            fix_run.refresh_from_db()
+            assert fix_run.step == FixStep.DONE.value
+
+            refreshed = auth_client.get(url)
+            assert refreshed.status_code == status.HTTP_200_OK
+            assert (
+                refreshed.json()["run"]["epoch"]["step"] == LiveEpochStep.VERIFY.value
+            )
 
     def test_cross_org_caller_cannot_read_epoch_snapshot(self, organization, workspace):
         script = load_script("chat_code_agent_happy")
