@@ -1,5 +1,11 @@
 import React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -32,6 +38,7 @@ vi.mock("src/components/loading-screen", () => ({
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import PickProject from "../PickProject";
 import InsightsHubLanding from "../InsightsHubLanding";
+import { setTopicsTabOverride } from "../topicsTabFlag";
 
 const theme = createTheme({ palette: palette("light") });
 
@@ -46,6 +53,10 @@ const hubTree = (url) => (
       <MemoryRouter initialEntries={[url]}>
         <Routes>
           <Route path="/dashboard/insights" element={<InsightsHubLanding />} />
+          <Route
+            path="/dashboard/insights/topics"
+            element={<PickProject tab="topics" />}
+          />
           <Route
             path="/dashboard/insights/ask"
             element={<PickProject tab="ask" />}
@@ -174,6 +185,43 @@ describe("InsightsHubLanding", () => {
     window.localStorage.setItem("insights-hub-last-project:ws-2", "p2");
     renderAt("/dashboard/insights");
     expect(location()).toBe("/dashboard/insights/reports");
+  });
+});
+
+describe("the Topics pick page and landing, by the topicsTab flag", () => {
+  afterEach(() => {
+    // Unmount first, so no mounted flag listener updates state outside act().
+    cleanup();
+    setTopicsTabOverride(null);
+  });
+
+  it("sends the Topics pick page to the Reports one while the flag is off", () => {
+    renderAt("/dashboard/insights/topics");
+    expect(location()).toBe("/dashboard/insights/reports");
+    expect(screen.getByText("Pick a project")).toBeInTheDocument();
+    const tabs = screen.getByRole("navigation", { name: "Insights tabs" });
+    expect(within(tabs).queryByRole("button", { name: "Topics" })).toBeNull();
+  });
+
+  it("shows the Topics pick page, Topics first, with the flag on", () => {
+    setTopicsTabOverride(true);
+    renderAt("/dashboard/insights/topics");
+    expect(location()).toBe("/dashboard/insights/topics");
+    const tabs = screen.getByRole("navigation", { name: "Insights tabs" });
+    expect(
+      within(tabs)
+        .getAllByRole("button")
+        .map((tab) => tab.getAttribute("aria-label")),
+    ).toEqual(["Topics", "Ask", "Reports"]);
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
+    fireEvent.click(screen.getByRole("option", { name: "Alpha" }));
+    expect(location()).toBe("/dashboard/insights/p1/topics");
+  });
+
+  it("lands on the Topics pick page with the flag on and no remembered project", () => {
+    setTopicsTabOverride(true);
+    renderAt("/dashboard/insights");
+    expect(location()).toBe("/dashboard/insights/topics");
   });
 });
 

@@ -38,6 +38,7 @@ import { getRequestErrorMessage } from "src/utils/errorUtils";
 import { useAuthContext } from "src/auth/hooks";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { useInsightsHubEnabled } from "src/sections/insights-hub/insightsHubFlag";
+import { useTopicsTabEnabled } from "src/sections/insights-hub/topicsTabFlag";
 import {
   HUB_TABS,
   defaultHubTab,
@@ -153,9 +154,9 @@ const ObserveTabBar = ({
   // on the tab the hub opens for it (Ask for voice projects, which have no
   // Reports). It is marked when that tab's feature is denied.
   const insightsHubEnabled = useInsightsHubEnabled();
-  const hubLinkTab = defaultHubTab(projectSource);
+  const hubLinkTab = defaultHubTab(projectSource, useTopicsTabEnabled());
   const hubLinkLocked =
-    hubLinkTab === HUB_TABS.REPORTS ? insightsDenied : instantEvalDenied;
+    hubLinkTab === HUB_TABS.ASK ? instantEvalDenied : insightsDenied;
   const { user } = useAuthContext();
   // Only show trace-list views (traces/spans/voice) — exclude "imagine" tabs (those belong to trace detail)
   const customViews = (savedViewsData?.custom_views ?? []).filter(

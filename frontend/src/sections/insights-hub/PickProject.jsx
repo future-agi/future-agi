@@ -1,6 +1,10 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Link as RouterLink, useSearchParams } from "react-router-dom";
+import {
+  Navigate,
+  Link as RouterLink,
+  useSearchParams,
+} from "react-router-dom";
 import { Button } from "@mui/material";
 import { LoadingScreen } from "src/components/loading-screen";
 import EmptyState from "src/components/empty-state";
@@ -9,9 +13,10 @@ import { useObserveProjectList } from "src/api/errorFeed/error-feed";
 import { paths } from "src/routes/paths";
 import HubFrame from "./HubFrame";
 import { HUB_TABS, hubTabsFor } from "./insightsHubLinks";
+import { useTopicsTabEnabled } from "./topicsTabFlag";
 
-// /dashboard/insights/{ask,reports}: a tab with no project yet. The header's
-// project picker opens the tab for the chosen project.
+// /dashboard/insights/{topics,ask,reports}: a tab with no project yet. The
+// header's project picker opens the tab for the chosen project.
 //
 // ?state=loading|error|empty previews those states.
 const PREVIEW_STATES = ["loading", "error", "empty"];
@@ -63,8 +68,13 @@ function Content() {
 }
 
 export default function PickProject({ tab }) {
+  const topics = useTopicsTabEnabled();
+  // With Topics off, its pick page is the hub's landing.
+  if (tab === HUB_TABS.TOPICS && !topics) {
+    return <Navigate to={paths.dashboard.insightsHub.root} replace />;
+  }
   return (
-    <HubFrame projectId={null} activeTab={tab} tabs={hubTabsFor(null)}>
+    <HubFrame projectId={null} activeTab={tab} tabs={hubTabsFor(null, topics)}>
       <Content />
     </HubFrame>
   );

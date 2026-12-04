@@ -48,4 +48,11 @@ describe("Insights hub links", () => {
     expect(isHubTab("insights")).toBe(false);
     expect(isHubTab("p1")).toBe(false);
   });
+
+  it("puts Topics first, and opens on it, only with its flag on", () => {
+    expect(hubTabsFor("observe", true)).toEqual(["topics", "ask", "reports"]);
+    expect(defaultHubTab("observe", true)).toBe(HUB_TABS.TOPICS);
+    expect(hubTabsFor("simulator", true)).toEqual([HUB_TABS.ASK]);
+    expect(defaultHubTab("simulator", true)).toBe(HUB_TABS.ASK);
+  });
 });

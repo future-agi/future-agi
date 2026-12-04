@@ -12,9 +12,15 @@ import { InsightsHubContext } from "./hubContext";
 import { HUB_TABS, hubPath } from "./insightsHubLinks";
 
 // The Insights hub's chrome: title, project picker, tab row, then the tab.
-// No toolbar row: Ask and Reports bring their own scope controls.
+// No toolbar row: each tab brings its own controls (Topics its lens switch,
+// Ask and Reports their scope).
 
 const TAB_META = {
+  [HUB_TABS.TOPICS]: {
+    label: "Topics",
+    icon: "solar:widget-4-linear",
+    feature: CAPABILITY.INSIGHTS,
+  },
   [HUB_TABS.ASK]: {
     label: "Ask",
     icon: "solar:chat-round-line-linear",
@@ -29,6 +35,7 @@ const TAB_META = {
 
 const HUB_INFO =
   "Ask answers one question for every row. Reports find patterns in a sample.";
+const TOPICS_INFO = `Topics shows the newest report per lens, as a sample. ${HUB_INFO}`;
 
 function ProjectPicker({ projectId, onChange }) {
   const projects = useObserveProjectList();
@@ -135,7 +142,7 @@ export default function HubFrame({
         <Box sx={{ px: 2, pt: 2, flexShrink: 0 }}>
           <PageHeader
             title="Insights"
-            info={HUB_INFO}
+            info={tabs.includes(HUB_TABS.TOPICS) ? TOPICS_INFO : HUB_INFO}
             actions={
               <ProjectPicker projectId={projectId} onChange={setProject} />
             }

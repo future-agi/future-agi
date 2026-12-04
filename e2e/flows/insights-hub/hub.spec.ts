@@ -1,21 +1,20 @@
-import type { Page, Response, TestInfo } from '@playwright/test';
+import type { Page, Response } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { test, expect } from '../../lib/fixtures';
 import { E2E } from '../../lib/env';
-import type { TestActor } from '../../lib/provisioning';
-import type { StateProbe } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { recordRequests, seedProject } from './hub-seed';
 
-// The E2E frontend is built with VITE_INSIGHTS_HUB=on (e2e-ci.yml, docker-bake.hcl),
-// so the hub exists. The isolated stack has no Enterprise licence: Instant eval and
-// Insights are denied with LICENSE_MISSING (OBS-E2E-053, OBS-E2E-058), so each hub
-// tab shows the same upgrade page its Observe route shows. That is what proves the
-// hub mounts the existing pages in their existing capability gates. Nothing is stubbed.
+// The E2E frontend is built with VITE_INSIGHTS_HUB=on and VITE_TOPICS_TAB=on
+// (e2e-ci.yml, docker-bake.hcl), so the hub exists with its Topics tab, and a
+// project opens on Topics. The isolated stack has no Enterprise licence: Instant
+// eval and Insights are denied with LICENSE_MISSING (OBS-E2E-053, OBS-E2E-058), so
+// each hub tab shows the same upgrade page its Observe route shows (Topics reads
+// Insights, so it shows the Insights one). That is what proves the hub mounts the
+// existing pages in their existing capability gates. Nothing is stubbed.
 
 // frontend/src/routes/paths.js insightsHub and routes/sections/dashboard.jsx.
 const HUB = '/dashboard/insights';
-// tracer/urls.py; ProjectSerializer requires model_type (OBS-E2E-053 seeds the same body).
-const PROJECTS = '/tracer/project/';
 // InsightsHubPage.jsx's useGetProjectDetails: endpoints.project.projectExperimentDetail
 // (tracer/views/project.py:ProjectViewSet.retrieve), as ObservePage reads it.
 const projectRead = (id: string) => `/tracer/project/${id}/`;
@@ -32,6 +31,7 @@ const INSIGHTS_TITLE = 'Upgrade to use Insights';
 // tab "<label>, Enterprise feature".
 const TAB_ROW = 'Insights tabs';
 const PICKER = 'Project';
+const TOPICS_TAB = 'Topics, Enterprise feature';
 const ASK_TAB = 'Ask, Enterprise feature';
 const REPORTS_TAB = 'Reports, Enterprise feature';
 // layouts/dashboard/config-navigation.jsx: the OBSERVE nav item, marked with
@@ -40,7 +40,8 @@ const NAV_ITEM = /^Insights/;
 const ENTERPRISE = 'Enterprise';
 // components/observe-tabs/ObserveTabBar.jsx: the project tab bar's link-out, and the
 // Observe Insights tab it sits beside (FixedTab names a denied tab "<label>, Enterprise feature").
-// The link-out opens Reports, which is denied here, so it carries the same mark in its name.
+// The link-out opens Topics, which needs Insights and is denied here, so it carries the
+// same mark in its name.
 const LINK_OUT = 'Open in Insights hub, Enterprise feature';
 const OBSERVE_INSIGHTS_TAB = 'Insights, Enterprise feature';
 // PickProject.jsx and ResourceUnavailable.jsx (resourceLabel "project").
@@ -51,32 +52,6 @@ const UI_READY = 60_000;
 const ui = expect.configure({ timeout: UI_READY });
 
 interface Capabilities { features: Record<string, { allowed: boolean; reason_code: string | null }> }
-interface CreatedProject { result: { project_id: string; name: string } }
-interface Seeded { id: string; name: string }
-
-/** An Observe project of the actor's own, created the way the UI's API does. */
-async function seedProject(actor: TestActor, probe: StateProbe, testInfo: TestInfo,
-  label: string): Promise<Seeded> {
-  const name = `e2e-${label}-${testInfo.workerIndex}-${Date.now().toString(36)}`;
-  const created = await actor.api.post<CreatedProject>(PROJECTS,
-    { name, trace_type: 'observe', model_type: 'GenerativeLLM' });
-  const id = created.result.project_id;
-  const rows = await probe.pg<{ id: string }>(
-    'SELECT id FROM tracer_project WHERE name = $1 AND organization_id = $2',
-    [name, actor.organizationId]);
-  expect(rows).toEqual([{ id }]);
-  return { id, name };
-}
-
-/** The method and path of every browser request under `prefix`. */
-function recordRequests(page: Page, prefix: string): string[] {
-  const seen: string[] = [];
-  page.on('request', request => {
-    const { pathname } = new URL(request.url());
-    if (pathname.startsWith(prefix)) seen.push(`${request.method()} ${pathname}`);
-  });
-  return seen;
-}
 
 /** The browser's own GET of one API path, never an independent request. */
 function browserRead(page: Page, path: string): Promise<Response> {
@@ -110,7 +85,7 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
   tag: ['@flow'],
   annotation: flowAnnotation({
     id: 'INSIGHTSHUB-E2E-001', area: 'insights-hub',
-    userGoal: 'Open the Insights hub from the left nav or from a project\'s tab bar, pick a project, move between its Ask and Reports tabs and to another project, and come back to the last project; a link to a missing project shows a not-found page instead of a tab',
+    userGoal: 'Open the Insights hub from the left nav or from a project\'s tab bar, pick a project, move between its Topics, Ask and Reports tabs and to another project, and come back to the last project; a link to a missing project shows a not-found page instead of a tab',
     steps: ['create two Observe projects through the API', 'open the Insights hub from the left nav',
       'pick the first project', 'switch to the Ask tab', 'pick the second project in the picker',
       'open the Insights hub from the left nav again',
@@ -123,12 +98,12 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     ],
     browserChecks: [
       'the OBSERVE nav item Insights links to /dashboard/insights and carries the Enterprise mark, since both hub features are denied',
-      'with no remembered project the hub opens the Reports "pick a project" page',
-      'picking a project opens /dashboard/insights/:id/reports with the Insights upgrade page, and both tabs carry the Enterprise mark',
+      'with no remembered project the hub opens the Topics "pick a project" page',
+      'picking a project opens /dashboard/insights/:id/topics with the Insights upgrade page, and the Topics, Ask and Reports tabs all carry the Enterprise mark',
       'the Ask tab opens /dashboard/insights/:id/ask with the Instant eval upgrade page',
       'the picker keeps the Ask tab when it opens the second project',
-      'opening the hub from the nav again lands on the second project',
-      'the project tab bar keeps its Insights tab, and its "Open in Insights hub" link-out, marked Enterprise like that tab, opens /dashboard/insights/:id/reports',
+      'opening the hub from the nav again lands on the second project\'s Topics tab',
+      'the project tab bar keeps its Insights tab, and its "Open in Insights hub" link-out, marked Enterprise like that tab, opens /dashboard/insights/:id/topics',
       'a link to a missing project shows the not-found page and neither upgrade page',
       'the browser never requests an Instant eval or Insights endpoint',
     ],
@@ -152,23 +127,24 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     expect(caps.features.insights).toMatchObject({ allowed: false, reason_code: DENIED });
   });
 
-  await test.step('UI: the nav item, with no remembered project, opens the Reports pick page', async () => {
+  await test.step('UI: the nav item, with no remembered project, opens the Topics pick page', async () => {
     await page.goto('/dashboard/observe', { waitUntil: 'domcontentloaded' });
     await openHubFromNav(page);
-    await ui(page).toHaveURL(new RegExp(`${HUB}/reports$`));
+    await ui(page).toHaveURL(new RegExp(`${HUB}/topics$`));
     await ui(page.getByRole('heading', { name: PICK_TITLE, exact: true })).toBeVisible();
   });
 
-  await test.step('UI + API: picking a project opens its Reports tab', async () => {
+  await test.step('UI + API: picking a project opens its Topics tab', async () => {
     const read = browserRead(page, projectRead(first.id));
     await pickProject(page, first.name);
     expect((await read).status()).toBe(200);
-    await ui(page).toHaveURL(new RegExp(`${HUB}/${first.id}/reports$`));
+    await ui(page).toHaveURL(new RegExp(`${HUB}/${first.id}/topics$`));
     await expectUpgradePage(page, INSIGHTS_TITLE);
     const tabs = page.getByRole('navigation', { name: TAB_ROW });
+    await ui(tabs.getByRole('button', { name: TOPICS_TAB, exact: true })).toBeVisible();
     await ui(tabs.getByRole('button', { name: ASK_TAB, exact: true })).toBeVisible();
     await ui(tabs.getByRole('button', { name: REPORTS_TAB, exact: true })).toBeVisible();
-    await testInfo.attach('reports-tab', { body: await page.screenshot(), contentType: 'image/png' });
+    await testInfo.attach('topics-tab', { body: await page.screenshot(), contentType: 'image/png' });
   });
 
   await test.step('UI: the Ask tab opens Ask for the same project', async () => {
@@ -188,7 +164,7 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
 
   await test.step('UI: the nav item again lands on the last project', async () => {
     await openHubFromNav(page);
-    await ui(page).toHaveURL(new RegExp(`${HUB}/${second.id}/reports$`));
+    await ui(page).toHaveURL(new RegExp(`${HUB}/${second.id}/topics$`));
     await expectUpgradePage(page, INSIGHTS_TITLE);
   });
 
@@ -197,9 +173,9 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
       { waitUntil: 'domcontentloaded' });
     await ui(page.getByRole('button', { name: OBSERVE_INSIGHTS_TAB, exact: true })).toBeVisible();
     const linkOut = page.getByRole('link', { name: LINK_OUT, exact: true });
-    await ui(linkOut).toHaveAttribute('href', `${HUB}/${first.id}/reports`);
+    await ui(linkOut).toHaveAttribute('href', `${HUB}/${first.id}/topics`);
     await linkOut.click();
-    await ui(page).toHaveURL(new RegExp(`${HUB}/${first.id}/reports$`));
+    await ui(page).toHaveURL(new RegExp(`${HUB}/${first.id}/topics$`));
     await expectUpgradePage(page, INSIGHTS_TITLE);
   });
 

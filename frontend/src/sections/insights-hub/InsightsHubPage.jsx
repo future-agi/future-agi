@@ -15,17 +15,17 @@ import { getResourceUnavailableKind } from "src/sections/common/ResourceUnavaila
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import HubFrame from "./HubFrame";
 import { forgetProject, rememberProject } from "./hubContext";
+import { useTopicsTabEnabled } from "./topicsTabFlag";
 import {
-  HUB_TABS,
   defaultHubTab,
   hubPath,
   hubTabsFor,
   isHubTab,
 } from "./insightsHubLinks";
 
-// /dashboard/insights/:observeId/{ask,reports}: one project's hub. It owns
-// the project check that ObservePage does for the Observe pages, so a bad or
-// deleted project in a link never mounts Ask or Reports.
+// /dashboard/insights/:observeId/{topics,ask,reports}: one project's hub. It
+// owns the project check that ObservePage does for the Observe pages, so a
+// bad or deleted project in a link never mounts a tab.
 //
 // ?state=loading|error previews those states. There is no "empty" preview
 // here: one project's hub has no empty state (the pick pages have one).
@@ -55,10 +55,12 @@ export default function InsightsHubPage() {
   const unavailable = getResourceUnavailableKind(error, {
     acceptLegacy400: !project,
   });
-  const segment = pathname.replace(/\/$/, "").split("/").pop();
+  // The segment after the project: a topic page sits under Topics.
+  const segment = pathname.split(`/${observeId}/`)[1]?.split("/")[0];
   const requestedTab = isHubTab(segment) ? segment : null;
   const source = project?.source;
-  const tabs = hubTabsFor(source);
+  const topics = useTopicsTabEnabled();
+  const tabs = hubTabsFor(source, topics);
 
   useEffect(() => {
     if (project && !unavailable) rememberProject(currentWorkspaceId, observeId);
@@ -77,7 +79,12 @@ export default function InsightsHubPage() {
       {content}
     </HubFrame>
   );
-  const shownTab = requestedTab ?? HUB_TABS.REPORTS;
+  // While the project loads (or fails), the frame shows the requested tab if
+  // the tab row has it, so one tab is always highlighted.
+  const shownTab =
+    requestedTab && tabs.includes(requestedTab)
+      ? requestedTab
+      : defaultHubTab(source, topics);
 
   if (preview === "loading") return frame(shownTab, <Loader />);
   if (preview === "error") {
@@ -110,7 +117,10 @@ export default function InsightsHubPage() {
   if (!requestedTab || !tabs.includes(requestedTab)) {
     return (
       <Navigate
-        to={{ pathname: hubPath(observeId, defaultHubTab(source)), search }}
+        to={{
+          pathname: hubPath(observeId, defaultHubTab(source, topics)),
+          search,
+        }}
         replace
       />
     );

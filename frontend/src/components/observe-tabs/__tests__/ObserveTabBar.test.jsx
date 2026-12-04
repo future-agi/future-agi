@@ -11,6 +11,7 @@ import React from "react";
 import ObserveTabBar, { typingInto } from "../ObserveTabBar";
 import { ObserveHeaderContext } from "src/sections/project/context/ObserveHeaderContext";
 import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
+import { setTopicsTabOverride } from "src/sections/insights-hub/topicsTabFlag";
 
 const mockCreateSavedView = vi.fn();
 let mockSavedViewsList = [];
@@ -372,6 +373,56 @@ describe("ObserveTabBar — Insights hub link-out", () => {
       screen.getByRole("link", {
         name: "Open in Insights hub, Enterprise feature",
       }),
+    ).toHaveAttribute("href", "/dashboard/insights/p1/ask");
+  });
+});
+
+// With topicsTab on too, the hub opens a project on Topics, which reads
+// Insights reports, so the link's mark follows the Insights capability.
+describe("ObserveTabBar — Insights hub link-out with Topics on", () => {
+  const LOCKED = "Open in Insights hub, Enterprise feature";
+
+  beforeEach(() => {
+    mockSavedViewsList = [];
+    capabilities.denied = new Set();
+    setInsightsHubOverride(true);
+    setTopicsTabOverride(true);
+  });
+
+  afterEach(() => {
+    cleanup();
+    setInsightsHubOverride(null);
+    setTopicsTabOverride(null);
+  });
+
+  it("opens this project's Topics in the hub", () => {
+    renderWithCtx();
+    expect(
+      screen.getByRole("link", { name: "Open in Insights hub" }),
+    ).toHaveAttribute("href", "/dashboard/insights/p1/topics");
+  });
+
+  it("is marked when Insights is denied", () => {
+    capabilities.denied = new Set(["insights"]);
+    renderWithCtx();
+    expect(screen.getByRole("link", { name: LOCKED })).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p1/topics",
+    );
+  });
+
+  it("is not marked when only Instant eval is denied", () => {
+    capabilities.denied = new Set(["instant_eval"]);
+    renderWithCtx();
+    expect(
+      screen.getByRole("link", { name: "Open in Insights hub" }),
+    ).toHaveAttribute("href", "/dashboard/insights/p1/topics");
+  });
+
+  it("still opens a voice project's Ask", () => {
+    renderWithCtx({ projectSource: "simulator" });
+    expect(
+      screen.getByRole("link", { name: "Open in Insights hub" }),
     ).toHaveAttribute("href", "/dashboard/insights/p1/ask");
   });
 });

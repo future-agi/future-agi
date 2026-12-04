@@ -1,6 +1,12 @@
 import React, { useEffect } from "react";
 import PropTypes from "prop-types";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import {
   MemoryRouter,
   Route,
@@ -53,6 +59,7 @@ import { Events, trackEvent } from "src/utils/Mixpanel";
 import { CAPABILITY } from "src/hooks/useCapabilities";
 import InsightsHubPage from "../InsightsHubPage";
 import { useInsightsHub } from "../hubContext";
+import { setTopicsTabOverride } from "../topicsTabFlag";
 
 const theme = createTheme({ palette: palette("light") });
 const LAST_PROJECT = "insights-hub-last-project:ws-1";
@@ -108,6 +115,8 @@ const hubTree = (url) => (
               }
             />
             <Route path="reports" element={<ReportsTab />} />
+            {/* As routes/sections/dashboard.jsx registers it. */}
+            <Route path="topics" element={<Tab name="topics" />} />
           </Route>
         </Routes>
         <LocationProbe />
@@ -405,5 +414,50 @@ describe("useInsightsHub", () => {
   it("tells a page outside the hub that it is not in it", () => {
     render(<HubReader />);
     expect(screen.getByText("in hub: false null")).toBeInTheDocument();
+  });
+});
+
+describe("InsightsHubPage with the topicsTab flag", () => {
+  afterEach(() => {
+    // Unmount first, so no mounted flag listener updates state outside act().
+    cleanup();
+    setTopicsTabOverride(null);
+  });
+
+  it("adds Topics first and opens it for a link that names no tab", () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1");
+    expect(location()).toBe("/dashboard/insights/p1/topics");
+    const tabs = within(tabRow()).getAllByRole("button");
+    expect(tabs.map((tab) => tab.getAttribute("aria-label"))).toEqual([
+      "Topics",
+      "Ask",
+      "Reports",
+    ]);
+  });
+
+  it("mounts the Topics tab for its link", () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/topics?lens=short");
+    expect(location()).toBe("/dashboard/insights/p1/topics?lens=short");
+    expect(state.mounted).toEqual(["topics"]);
+  });
+
+  it("sends Topics links to Reports while the flag is off", () => {
+    renderHub("/dashboard/insights/p1/topics?lens=short");
+    expect(location()).toBe("/dashboard/insights/p1/reports?lens=short");
+    expect(state.mounted).toEqual(["reports"]);
+    const tabs = within(tabRow()).getAllByRole("button");
+    expect(tabs.map((tab) => tab.getAttribute("aria-label"))).toEqual([
+      "Ask",
+      "Reports",
+    ]);
+  });
+
+  it("gives voice projects no Topics tab", () => {
+    setTopicsTabOverride(true);
+    state.details.p1 = loaded("simulator");
+    renderHub("/dashboard/insights/p1/topics");
+    expect(location()).toBe("/dashboard/insights/p1/ask");
   });
 });
