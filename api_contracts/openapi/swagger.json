@@ -101301,7 +101301,15 @@
             "get": {
                 "operationId": "tracer_project_read",
                 "description": "Get a single project by ID with sampling rate.",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "include_has_traces",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -101337,6 +101345,7 @@
                 "tags": [
                     "tracer"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "put": {
@@ -251149,6 +251158,26 @@
                 }
             }
         },
+        "LinkedAgentRef": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
         "ProjectListItem": {
             "required": [
                 "id",
@@ -251243,6 +251272,9 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "linked_agent": {
+                    "$ref": "#/definitions/LinkedAgentRef"
                 }
             }
         },
@@ -251426,6 +251458,14 @@
                 "sampling_rate": {
                     "title": "Sampling rate",
                     "type": "number"
+                },
+                "linked_agent": {
+                    "$ref": "#/definitions/LinkedAgentRef"
+                },
+                "has_traces": {
+                    "title": "Has traces",
+                    "type": "boolean",
+                    "x-nullable": true
                 }
             }
         },

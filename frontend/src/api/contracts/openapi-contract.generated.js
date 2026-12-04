@@ -55226,10 +55226,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/tracer/project/{id}/": {
       get: {
         operationId: "tracer_project_read",
-        runtimeRequestValidation: false,
+        runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: null,
-        queryParameters: {},
+        queryParameters: {
+          include_has_traces: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
+        },
         responses: {
           200: {
             $ref: "#/definitions/ProjectDetailResponse",
@@ -146819,6 +146827,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Sampling rate",
           type: "number",
         },
+        linked_agent: {
+          $ref: "#/definitions/LinkedAgentRef",
+        },
+        has_traces: {
+          title: "Has traces",
+          type: "boolean",
+          "x-nullable": true,
+        },
       },
     },
     ProjectGraphDataResult: {
@@ -176940,6 +176956,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    LinkedAgentRef: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
     CostCoverageBucket: {
       required: [
         "status",
@@ -177098,6 +177131,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+        },
+        linked_agent: {
+          $ref: "#/definitions/LinkedAgentRef",
         },
       },
     },
