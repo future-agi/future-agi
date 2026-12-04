@@ -1,0 +1,354 @@
+# Regenerate a branch's checked-in API contracts before its PR is opened.
+#
+# The generators need the private EE package, which a developer checkout may
+# not have. To make a branch's contracts current with a single push:
+#   1. Push the branch to this repository (not a fork). Do not open a PR yet.
+#   2. Actions > Contracts Regen > Run workflow, with branch set to the branch
+#      name. Only a branch of this repository is accepted: never a SHA, a tag,
+#      a PR ref, a fork or a release-please branch. EE is paired as for a PR
+#      into dev (the same-named EE branch, else EE dev); a branch whose PR will
+#      target main may pair differently in its PR's API Contracts check.
+#   3. Download the artifact contracts-regen-<sha12>, where <sha12> is the first
+#      12 characters of the commit the run resolved the branch to. summary.txt
+#      names that commit and lists the files the patch changes.
+#   4. In a checkout of the branch at that commit, run
+#      git apply contracts.patch
+#      then commit, and push the branch once.
+#   5. Open the PR.
+# The run is read-only: it never pushes, comments or opens anything. The patch
+# holds generated paths only (the Swagger schema, the MCP tool manifest, the
+# contract debt reports, the packaged filter contract and the frontend
+# generated files), never EE files. Generator logs are suppressed because they
+# can quote private EE source; a failure is reported, not printed.
+# The run's cache scope is the ref it is dispatched from (normally dev), while
+# it executes the branch's code, so no step restores or saves a dependency
+# cache. Residual risk: branch code still runs in the same job as later
+# JavaScript actions, so dispatch only branches whose diff you have read.
+name: Contracts Regen
+run-name: Contracts regen for ${{ inputs.branch }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: A branch of this repository (its name, not a SHA or a ref)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: contracts-regen-${{ inputs.branch }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolve branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      branch: ${{ steps.branch.outputs.branch }}
+      sha: ${{ steps.sha.outputs.sha }}
+      sha12: ${{ steps.sha.outputs.sha12 }}
+    steps:
+      - name: Validate the branch name
+        id: branch
+        env:
+          BRANCH: ${{ inputs.branch }}
+        run: |
+          set -euo pipefail
+          reject() {
+            echo "::error::Not a plain branch name of this repository ($1)"
+            exit 1
+          }
+          [[ ${#BRANCH} -ge 1 && ${#BRANCH} -le 200 ]] || reject "length"
+          [[ $BRANCH =~ ^[A-Za-z0-9._/-]+$ ]] || reject "characters"
+          [[ $BRANCH != *..* ]] || reject "contains .."
+          [[ $BRANCH != -* ]] || reject "leading -"
+          [[ $BRANCH != refs/* ]] || reject "a ref, not a branch name"
+          [[ $BRANCH != HEAD ]] || reject "HEAD"
+          # A SHA (full or abbreviated) is never accepted, even if a branch
+          # of that name exists: commits from forks and PRs are reachable too.
+          [[ ! $BRANCH =~ ^[0-9A-Fa-f]{7,64}$ ]] || reject "looks like a SHA"
+          # Release PRs pair EE through the release pointer, which this run
+          # does not derive; refuse rather than build against another EE.
+          [[ $BRANCH != release-please--* ]] || reject "a release-please branch"
+          git check-ref-format "refs/heads/$BRANCH" || reject "invalid ref name"
+          printf 'branch=%s\n' "$BRANCH" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve the branch head
+        id: sha
+        env:
+          BRANCH: ${{ steps.branch.outputs.branch }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          origin="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          ref="refs/heads/${BRANCH}"
+          if ! listing=$(git ls-remote "$origin" "$ref"); then
+            echo "::error::Could not list the branches of ${GITHUB_REPOSITORY}"
+            exit 1
+          fi
+          # ls-remote matches pattern tails (refs/pull/9/refs/heads/x matches
+          # refs/heads/x too); keep the exact branch ref only. Two matches would
+          # concatenate and fail the SHA check below.
+          sha=""
+          while read -r object name; do
+            if [[ $name == "$ref" ]]; then
+              sha+="$object"
+            fi
+          done <<<"$listing"
+          if ! [[ $sha =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Branch ${BRANCH} does not exist in ${GITHUB_REPOSITORY}"
+            exit 1
+          fi
+          echo "::notice::Regenerating contracts for ${BRANCH} at ${sha}"
+          printf 'sha=%s\nsha12=%s\n' "$sha" "${sha:0:12}" >> "$GITHUB_OUTPUT"
+
+  regenerate:
+    # One job, so the regenerated Swagger schema feeds the frontend generators
+    # in the same tree, EE is checked out once, and one artifact is published.
+    name: Regenerate contracts
+    needs: resolve
+    runs-on: ubuntu-latest
+    # Backend contract setup and generation (measured max 15 min, budget 40)
+    # plus the frontend install and generation (budget 20).
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7
+        ports:
+          - 16379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    defaults:
+      run:
+        working-directory: futureagi
+    env:
+      PG_HOST: localhost
+      PG_PORT: 5432
+      PG_DB: postgres
+      PG_TEST_DB: test_tfc_test
+      PG_USER: postgres
+      PG_PASSWORD: postgres
+      CH_HOST: localhost
+      CH_PORT: 19000
+      CH_DATABASE: test_tfc
+      CH25_HOST: localhost
+      CH25_HTTP_PORT: 18123
+      CH25_TCP_PORT: 19000
+      CH25_DATABASE: test_tfc
+      CH_USE_REPLICATED_ENGINES: "false"
+      CH25_DROP_LEGACY_CDC_CHAIN: "true"
+      REDIS_URL: redis://localhost:6379/0
+      REDIS_LOCK_URL: redis://localhost:6379/2
+      TESTING: "false"
+      EE_REPO_BRANCH: ${{ needs.resolve.outputs.branch }}
+      EE_BASE_REF: dev
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+
+      - name: Confirm the checkout is the resolved commit
+        working-directory: .
+        env:
+          SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+          head=$(git rev-parse HEAD)
+          if [ "$head" != "$SHA" ]; then
+            echo "::error::Checked out ${head}, expected ${SHA}"
+            exit 1
+          fi
+
+      - name: Require private EE checkout token
+        working-directory: .
+        env:
+          EE_REPO_READ_TOKEN: ${{ secrets.EE_REPO_READ_TOKEN }}
+        run: |
+          if [ -z "${EE_REPO_READ_TOKEN}" ]; then
+            echo "::error::EE_REPO_READ_TOKEN is required to regenerate contracts because the generated Management API contract includes Enterprise routes."
+            exit 1
+          fi
+
+      - name: Checkout EE package
+        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        with:
+          token: ${{ secrets.EE_REPO_READ_TOKEN }}
+          branch: ${{ env.EE_REPO_BRANCH }}
+          base-ref: ${{ env.EE_BASE_REF }}
+
+      - name: Start ClickHouse test service
+        run: |
+          docker run -d \
+            --name futureagi-contracts-regen-clickhouse \
+            --ulimit nofile=262144:262144 \
+            -e CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1 \
+            -e CLICKHOUSE_SKIP_USER_SETUP=1 \
+            -e CLICKHOUSE_DB=test_tfc \
+            -p 18123:8123 \
+            -p 19000:9000 \
+            -v "$PWD/.ci/clickhouse-test-config.xml:/etc/clickhouse-server/config.d/test-overrides.xml:ro" \
+            -v "$PWD/.ci/clickhouse-storage-policy.xml:/etc/clickhouse-server/config.d/001_storage_policy.xml:ro" \
+            -v "$GITHUB_WORKSPACE/deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro" \
+            clickhouse/clickhouse-server:25.3-alpine
+
+          for _ in {1..60}; do
+            if curl -fsS http://127.0.0.1:18123/ping >/dev/null; then
+              echo "ClickHouse is ready"
+              exit 0
+            fi
+            sleep 2
+          done
+
+          docker logs futureagi-contracts-regen-clickhouse
+          echo "::error::ClickHouse did not become ready on localhost:18123"
+          exit 1
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+
+      - name: Install backend dependencies
+        run: uv sync --frozen --all-extras
+
+      - name: Apply ClickHouse test schema
+        run: >
+          uv run python -m tracer.services.clickhouse.v2.apply_schema
+          --schema-dir tracer/services/clickhouse/v2/schema
+          --ch-host localhost
+          --ch-http-port 18123
+          --ch-user default
+          --ch-database test_tfc
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.18"
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: yarn install --frozen-lockfile
+
+      - name: Regenerate the Swagger schema
+        working-directory: .
+        run: |
+          if ! ./scripts/generate-openapi-schema.sh > "$RUNNER_TEMP/openapi-generation.log" 2>&1; then
+            echo "::error::OpenAPI generation failed with EE checked out. Logs are suppressed here to avoid printing private EE source context; run locally with futureagi/ee present for details."
+            exit 1
+          fi
+
+      - name: Regenerate the MCP tool manifest
+        run: |
+          if ! uv run python ../scripts/generate-mcp-tools.py > "$RUNNER_TEMP/mcp-tools-generation.log" 2>&1; then
+            echo "::error::MCP tool manifest generation failed with EE checked out. Logs are suppressed here to avoid printing private EE source context; run locally with futureagi/ee present for details."
+            exit 1
+          fi
+
+      - name: Regenerate the frontend contracts
+        working-directory: frontend
+        run: |
+          if ! yarn contracts:generate > "$RUNNER_TEMP/frontend-contracts-generation.log" 2>&1; then
+            echo "::error::Frontend contract generation failed with EE checked out. Logs are suppressed here to avoid printing private EE source context; run locally with futureagi/ee present for details."
+            exit 1
+          fi
+
+      # Only generated output paths go into the patch, never EE files: the
+      # backend paths api-contracts.yml collects, the frontend pathspec
+      # frontend-contracts collects (here relative to the repository root),
+      # and the tracked files contracts:generate writes outside both (the two
+      # contract debt reports and the packaged filter contract).
+      - name: Build the contracts patch
+        id: patch
+        working-directory: .
+        env:
+          BRANCH: ${{ needs.resolve.outputs.branch }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/contracts-regen"
+          mkdir -p "$out"
+          generated=(
+            'api_contracts/openapi/swagger.json'
+            'futureagi/mcp_server/catalog/tools.generated.json'
+            'frontend/src/generated/'
+            ':(glob)frontend/src/**/*.generated.*'
+            'api_contracts/openapi/management-api-contract-debt.generated.json'
+            'api_contracts/openapi/runtime-management-api-contract-debt.generated.json'
+            'futureagi/tracer/contracts/filter_contract.json'
+          )
+          # A newly generated file is untracked; mark it intent-to-add so the
+          # patch creates it. Ignored paths (the EE checkout) are never listed.
+          git ls-files -z --others --exclude-standard -- "${generated[@]}" > "$out/new-files"
+          xargs -0 -r git add --intent-to-add -- < "$out/new-files"
+          rm -f "$out/new-files"
+          git diff --name-only -z --no-renames -- "${generated[@]}" > "$out/names"
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              futureagi/ee/*)
+                echo "::error::Refusing to publish an EE path"
+                exit 1 ;;
+              api_contracts/openapi/swagger.json|futureagi/mcp_server/catalog/tools.generated.json) ;;
+              frontend/src/generated/*|frontend/src/*.generated.*) ;;
+              api_contracts/openapi/management-api-contract-debt.generated.json) ;;
+              api_contracts/openapi/runtime-management-api-contract-debt.generated.json) ;;
+              futureagi/tracer/contracts/filter_contract.json) ;;
+              *)
+                echo "::error::Refusing to publish a path outside the generated contracts"
+                exit 1 ;;
+            esac
+          done < "$out/names"
+          rm -f "$out/names"
+          git diff --binary --no-ext-diff --no-renames -- "${generated[@]}" > "$out/contracts.patch"
+          {
+            echo "Contracts regenerated for branch ${BRANCH} at ${SHA}."
+            if [ -s "$out/contracts.patch" ]; then
+              echo "Apply contracts.patch to that commit with git apply."
+              echo
+              git diff --stat=200 --no-ext-diff --no-renames -- "${generated[@]}"
+            else
+              echo "The generated contracts are already current; contracts.patch is empty."
+            fi
+          } > "$out/summary.txt"
+          {
+            echo '```'
+            cat "$out/summary.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: contracts-regen-${{ needs.resolve.outputs.sha12 }}
+          path: |
+            ${{ runner.temp }}/contracts-regen/contracts.patch
+            ${{ runner.temp }}/contracts-regen/summary.txt
+          if-no-files-found: error
+          retention-days: 7
