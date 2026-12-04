@@ -1573,6 +1573,7 @@ def test_sweep_times_out_dead_job(run_test, eval_template):
         "timed_out": 1,
         "skipped_cancelled": 0,
         "closed": 0,
+        "restored": 0,
         "settled": 1,
         "errors": 0,
     }
@@ -4464,8 +4465,19 @@ def test_sweeper_puts_back_a_harness_result_a_lost_regrade_held(
         completed_at=now - timedelta(hours=2),
     )
 
-    _sweep_stuck_scoring_pass(now)
+    from structlog.testing import capture_logs
+
+    with capture_logs() as logs:
+        counts = _sweep_stuck_scoring_pass(now)
 
     call.refresh_from_db()
     assert call.eval_outputs[suite_id] == harness_row
     assert call.call_metadata["eval_completed"] is True
+    assert (counts["timed_out"], counts["restored"]) == (0, 1)
+    events = [line["event"] for line in logs]
+    assert "simulate_scoring_timed_out" not in events
+    assert [
+        line["eval_count"]
+        for line in logs
+        if line["event"] == "simulate_scoring_harness_result_restored"
+    ] == [1]

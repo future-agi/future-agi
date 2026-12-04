@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
@@ -29,7 +29,7 @@ from simulate.services.harness_run_evals import (
 )
 from simulate.services.run_results_v3_scoring import HARNESS_ERROR
 from simulate.utils.processing_outcomes import build_skipped_eval_output_payload
-from simulate.utils.verdicts import store_eval_row
+from simulate.utils.verdicts import is_harness_result, store_eval_row
 
 logger = structlog.get_logger(__name__)
 
@@ -450,6 +450,7 @@ SWEEP_COUNT_KEYS = (
     "timed_out",
     "skipped_cancelled",
     "closed",
+    "restored",
     "settled",
     "errors",
 )
@@ -486,6 +487,7 @@ def close_due_scoring(
     )
     meta = dict(call.call_metadata) if isinstance(call.call_metadata, dict) else {}
     outputs = dict(call.eval_outputs) if isinstance(call.eval_outputs, dict) else {}
+    restored: set[str] = set()
     for eval_id, (status, reason, _code) in due.evals.items():
         stored = outputs.get(eval_id)
         name = (
@@ -505,6 +507,8 @@ def close_due_scoring(
             }
         # A regrade's placeholder may hold a harness result: it comes back instead of the timeout.
         store_eval_row(outputs, eval_id, {**entry, "timestamp": now.isoformat()})
+        if is_harness_result(outputs.get(eval_id)):
+            restored.add(eval_id)
     closed = meta.get(EVAL_COMPLETED_KEY) is not True and due.eval_side
     if closed:
         meta[EVAL_COMPLETED_KEY] = True
@@ -522,14 +526,28 @@ def close_due_scoring(
     # `updated_at` too, as every other scoring write does: the calls list is
     # ordered by it.
     call.save(update_fields=["call_metadata", "eval_outputs", "updated_at"])
-    codes = {code for *_rest, code in due.evals.values()}
+    # A harness result put back is neither a timeout nor a skip: it is logged and counted on its own.
+    closed_evals = {
+        eval_id: due.evals[eval_id] for eval_id in due.evals if eval_id not in restored
+    }
+    codes = {code for *_rest, code in closed_evals.values()}
     if due.csat:
         codes.add(due.csat[2])
-    _log_closed(call, due)
+    _log_closed(call, replace(due, evals=closed_evals))
+    if restored:
+        logger.info(
+            "simulate_scoring_harness_result_restored",
+            component="evals",
+            eval_count=len(restored),
+            call_execution_id=str(call.id),
+            test_execution_id=str(call.test_execution_id),
+        )
     if "run_cancelled" in codes:
         return "skipped_cancelled"
     if codes & {"job_timeout", "start_timeout"}:
         return "timed_out"
+    if restored:
+        return "restored"
     return "closed"
 
 
