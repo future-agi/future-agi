@@ -6,7 +6,7 @@ import logging
 import math
 import re
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any, BinaryIO, TypeGuard, cast
 from urllib.parse import urlsplit
@@ -485,6 +485,9 @@ def ingest_result_receipt(
     return receipt, not duplicate_receipt
 
 
+_LEGACY_PARTIAL_TRACES_KEY = "__partial__"
+
+
 def _record_attempt_tool_trace(
     attempt: HostedHarnessAttempt,
     *,
@@ -494,7 +497,10 @@ def _record_attempt_tool_trace(
 ) -> None:
     if kind != "tool_trace" or not scenario_key:
         return
-    traces = dict(attempt.uploaded_tool_traces or {})
+    if attempt.uploaded_tool_traces is None:
+        traces: dict[str, Any] = {_LEGACY_PARTIAL_TRACES_KEY: True}
+    else:
+        traces = dict(attempt.uploaded_tool_traces)
     if traces.get(scenario_key) == digest:
         return
     traces[scenario_key] = digest
@@ -1510,8 +1516,17 @@ def _resolve_attempt_tool_trace(
     scenario_key: str,
     attempt: HostedHarnessAttempt | None,
     recovered: Sequence[HostedHarnessArtifact],
+    existing_artifacts: Mapping[str, Any] | None = None,
+    same_receipt_digest: bool = False,
 ) -> HostedHarnessArtifact | None:
-    """Select only a tool_trace uploaded or recovered for this attempt."""
+    """Select only a tool_trace uploaded or recovered for this attempt.
+
+    Post-migration attempts start with ``uploaded_tool_traces == {}`` and require
+    explicit upload or recovery provenance. Pre-migration attempts (``None`` or
+    marked partial during a rolling deploy) retain a bounded compatibility path so
+    pre-deploy traces and duplicate receipt replays are preserved without leaking
+    prior attempts' traces across reruns.
+    """
     if attempt is not None:
         uploaded = attempt.uploaded_tool_traces
         if isinstance(uploaded, dict):
@@ -1540,7 +1555,41 @@ def _resolve_attempt_tool_trace(
             .order_by("created_at")
             .last()
         )
-    return None
+
+    is_legacy_untracked = attempt.uploaded_tool_traces is None or (
+        isinstance(attempt.uploaded_tool_traces, dict)
+        and bool(attempt.uploaded_tool_traces.get(_LEGACY_PARTIAL_TRACES_KEY))
+    )
+    if not is_legacy_untracked:
+        return None
+
+    if same_receipt_digest:
+        existing_trace = (
+            existing_artifacts.get("tool_trace")
+            if isinstance(existing_artifacts, Mapping)
+            else None
+        )
+        existing_sha = (
+            existing_trace.get("sha256")
+            if isinstance(existing_trace, Mapping)
+            else None
+        )
+        if isinstance(existing_sha, str) and existing_sha.strip():
+            return HostedHarnessArtifact.no_workspace_objects.filter(
+                job=job,
+                sha256=existing_sha.strip().removeprefix("sha256:"),
+                kind="tool_trace",
+            ).first()
+        return None
+
+    legacy_queryset = HostedHarnessArtifact.no_workspace_objects.filter(
+        job=job,
+        scenario_key=scenario_key,
+        kind="tool_trace",
+    )
+    if attempt.attempt_number > 1:
+        legacy_queryset = legacy_queryset.filter(created_at__gte=attempt.created_at)
+    return legacy_queryset.order_by("created_at").last()
 
 
 def _apply_receipt_to_call(
@@ -1580,7 +1629,12 @@ def _apply_receipt_to_call(
     metadata = dict(call.call_metadata or {})
     record_harness_target(metadata, call)
     previous_receipt = metadata.get("hosted_harness_receipt") or {}
-    if previous_receipt.get("digest") != body.get("digest"):
+    same_receipt_digest = (
+        isinstance(previous_receipt, dict)
+        and bool(body.get("digest"))
+        and previous_receipt.get("digest") == body.get("digest")
+    )
+    if not same_receipt_digest:
         metadata.pop("hosted_harness_recovered_artifact_ids", None)
     if recovered_artifact_ids is not None:
         metadata["hosted_harness_recovered_artifact_ids"] = recovered_artifact_ids
@@ -1666,6 +1720,8 @@ def _apply_receipt_to_call(
             scenario_key=scenario_key,
             attempt=attempt,
             recovered=recovered,
+            existing_artifacts=metadata.get("hosted_harness_artifacts"),
+            same_receipt_digest=same_receipt_digest,
         )
         if tool_trace is not None and all(
             artifact.id != tool_trace.id for artifact in artifacts

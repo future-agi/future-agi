@@ -1856,6 +1856,370 @@ class TestLiveTrialEvidenceReceiptAuthority:
             "stale_attempt1_tool"
         ]
 
+    def test_pre_migration_legacy_attempt_preserves_uploaded_tool_trace_on_first_delivery_and_duplicate_replay(
+        self, auth_client, organization, workspace, monkeypatch, storage
+    ):
+        from simulate.temporal import client as temporal_client
+
+        monkeypatch.setattr(
+            temporal_client,
+            "hosted_harness_gateway_workflow_running",
+            lambda _job_id: False,
+        )
+        monkeypatch.setattr(
+            temporal_client,
+            "start_hosted_harness_gateway_workflow",
+            lambda *args, **kwargs: None,
+        )
+
+        job, attempt_1, executions = _create_vapi_running_job(
+            organization, workspace, key_prefix="legacy-pre-migration-trace"
+        )
+        # Post-migration attempts created by register_attempt initialize uploaded_tool_traces={}.
+        assert attempt_1.uploaded_tool_traces == {}
+
+        # Simulate an in-flight attempt created before migration 0143 (uploaded_tool_traces=NULL).
+        HostedHarnessAttempt.no_workspace_objects.filter(id=attempt_1.id).update(
+            uploaded_tool_traces=None
+        )
+        attempt_1.refresh_from_db()
+        assert attempt_1.uploaded_tool_traces is None
+
+        target_a = executions[0]
+        target_b = executions[1]
+        call_a = target_a.call_execution
+        call_b = target_b.call_execution
+        base_time = timezone.now()
+        base_ts = base_time.timestamp()
+
+        # Pre-deploy upload for target_a (artifact row exists; attempt.uploaded_tool_traces stays NULL).
+        transcript_a_sha = _store_recovered_artifact(
+            storage,
+            job=job,
+            scenario_key=target_a.execution_key,
+            kind="transcript",
+            payload=json.dumps(
+                {
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": "Legacy caller turn A.",
+                            "at": base_ts,
+                        },
+                        {
+                            "role": "assistant",
+                            "content": "Legacy agent turn A.",
+                            "at": base_ts + 1.0,
+                        },
+                    ]
+                }
+            ).encode("utf-8"),
+        )
+        legacy_trace_a_sha = _store_recovered_artifact(
+            storage,
+            job=job,
+            scenario_key=target_a.execution_key,
+            kind="tool_trace",
+            content_type="application/x-ndjson",
+            payload=(
+                json.dumps(
+                    {
+                        "id": "tc-legacy-a",
+                        "name": "legacy_pre_deploy_tool_a",
+                        "status": "ok",
+                        "latency_ms": 80,
+                        "arguments": {"k": "a"},
+                        "result": {"ok": True},
+                        "at": base_ts + 1.0,
+                    }
+                )
+                + "\n"
+            ).encode("utf-8"),
+        )
+
+        # Rolling deploy: target_b uploads AFTER deploy on the same legacy attempt (marks __partial__).
+        transcript_b_sha = _upload_hosted_artifact(
+            storage,
+            attempt=attempt_1,
+            scenario_key=target_b.execution_key,
+            kind="transcript",
+            payload=json.dumps(
+                {
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": "Rolling caller turn B.",
+                            "at": base_ts,
+                        },
+                        {
+                            "role": "assistant",
+                            "content": "Rolling agent turn B.",
+                            "at": base_ts + 1.0,
+                        },
+                    ]
+                }
+            ).encode("utf-8"),
+        )
+        _upload_hosted_artifact(
+            storage,
+            attempt=attempt_1,
+            scenario_key=target_b.execution_key,
+            kind="tool_trace",
+            content_type="application/x-ndjson",
+            payload=(
+                json.dumps(
+                    {
+                        "id": "tc-rolling-b",
+                        "name": "rolling_post_deploy_tool_b",
+                        "status": "ok",
+                        "latency_ms": 60,
+                        "arguments": {"k": "b"},
+                        "result": {"ok": True},
+                        "at": base_ts + 1.0,
+                    }
+                )
+                + "\n"
+            ).encode("utf-8"),
+        )
+
+        # (a) First receipt delivery for target_a preserves its pre-deploy tool_trace even though
+        # target_b uploaded post-deploy on the same legacy attempt.
+        receipt_a = _make_signed_receipt(
+            attempt_1,
+            target_a,
+            receipt_status="passed",
+            call_payload={
+                "started_at": base_time.isoformat().replace("+00:00", "Z"),
+                "ended_at": (base_time + timedelta(seconds=10))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "duration_ms": 10000,
+                "turns": 2,
+                "transcript_artifact": f"sha256:{transcript_a_sha}",
+                "recording_artifacts": [],
+            },
+        )
+        receipt_a["modality"] = "text"
+        receipt_a["digest"] = canonical_digest(
+            {key: value for key, value in receipt_a.items() if key != "digest"}
+        )
+        ingest_result_receipt(attempt_1, receipt_a, replay_usage=False)
+
+        call_a.refresh_from_db()
+        assert (call_a.call_metadata or {}).get("hosted_harness_artifacts", {}).get(
+            "tool_trace", {}
+        ).get("sha256") == legacy_trace_a_sha
+        assert [
+            item["name"]
+            for item in ((call_a.provider_call_data or {}).get("livekit") or {}).get(
+                "tool_calls", []
+            )
+        ] == ["legacy_pre_deploy_tool_a"]
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            payload_a = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_a.id)
+            ).json()
+        _assert_valid_evidence(payload_a)
+        assert [tc["name"] for tc in payload_a["turns"][1]["tool_calls"]] == [
+            "legacy_pre_deploy_tool_a"
+        ]
+
+        # target_b's post-deploy trace also works cleanly.
+        receipt_b = _make_signed_receipt(
+            attempt_1,
+            target_b,
+            receipt_status="passed",
+            call_payload={
+                "started_at": base_time.isoformat().replace("+00:00", "Z"),
+                "ended_at": (base_time + timedelta(seconds=10))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "duration_ms": 10000,
+                "turns": 2,
+                "transcript_artifact": f"sha256:{transcript_b_sha}",
+                "recording_artifacts": [],
+            },
+        )
+        receipt_b["modality"] = "text"
+        receipt_b["digest"] = canonical_digest(
+            {key: value for key, value in receipt_b.items() if key != "digest"}
+        )
+        ingest_result_receipt(attempt_1, receipt_b, replay_usage=False)
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            payload_b = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_b.id)
+            ).json()
+        _assert_valid_evidence(payload_b)
+        assert [tc["name"] for tc in payload_b["turns"][1]["tool_calls"]] == [
+            "rolling_post_deploy_tool_b"
+        ]
+
+        # (b) Duplicate receipt replay on a pre-migration attempt (even with uploaded_tool_traces=NULL
+        # and no attempt_id on hosted_harness_artifacts["tool_trace"]) preserves livekit.tool_calls.
+        HostedHarnessAttempt.no_workspace_objects.filter(id=attempt_1.id).update(
+            uploaded_tool_traces=None
+        )
+        call_a.refresh_from_db()
+        artifacts_a = dict(
+            (call_a.call_metadata or {}).get("hosted_harness_artifacts") or {}
+        )
+        trace_meta_a = dict(artifacts_a["tool_trace"])
+        trace_meta_a.pop("attempt_id", None)
+        artifacts_a["tool_trace"] = trace_meta_a
+        call_a.call_metadata = {
+            **(call_a.call_metadata or {}),
+            "hosted_harness_artifacts": artifacts_a,
+        }
+        call_a.save(update_fields=["call_metadata", "updated_at"])
+
+        _replayed_receipt, created = ingest_result_receipt(
+            attempt_1, receipt_a, replay_usage=False
+        )
+        assert created is False
+        call_a.refresh_from_db()
+        assert [
+            item["name"]
+            for item in ((call_a.provider_call_data or {}).get("livekit") or {}).get(
+                "tool_calls", []
+            )
+        ] == ["legacy_pre_deploy_tool_a"]
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            replayed_payload = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_a.id)
+            ).json()
+        _assert_valid_evidence(replayed_payload)
+        assert [tc["name"] for tc in replayed_payload["turns"][1]["tool_calls"]] == [
+            "legacy_pre_deploy_tool_a"
+        ]
+
+        # (c) Legacy Attempt 2 (uploaded_tool_traces=NULL) after rerun with NO new trace must STILL
+        # exclude Attempt 1's older tool_trace, while an Attempt 2 pre-deploy trace is preserved.
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            state=HostedHarnessJob.State.COMPLETED,
+            current_stage="completed",
+            terminal_at=timezone.now(),
+        )
+        TestExecutionModel.no_workspace_objects.filter(id=job.test_execution_id).update(
+            status=TestExecutionModel.ExecutionStatus.COMPLETED,
+            completed_at=timezone.now(),
+        )
+        job.refresh_from_db()
+        job.test_execution.refresh_from_db()
+        with override_settings(HARNESS_PUBLIC_BASE_URL=BASE_URL):
+            rerun_calls_in_run(job.test_execution, [call_a.id])
+        attempt_2 = register_attempt(job.id, endpoint_base_url=BASE_URL).attempt
+        HostedHarnessAttempt.no_workspace_objects.filter(id=attempt_2.id).update(
+            uploaded_tool_traces=None
+        )
+        # Ensure Attempt 1's artifact strictly precedes Attempt 2's start timestamp.
+        HostedHarnessArtifact.no_workspace_objects.filter(
+            job=job, sha256=legacy_trace_a_sha
+        ).update(created_at=attempt_2.created_at - timedelta(seconds=30))
+
+        receipt_a2 = _make_signed_receipt(
+            attempt_2,
+            target_a,
+            receipt_status="passed",
+            call_payload={
+                "started_at": (base_time + timedelta(seconds=30))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "ended_at": (base_time + timedelta(seconds=38))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "duration_ms": 8000,
+                "turns": 2,
+                "transcript_artifact": f"sha256:{transcript_a_sha}",
+                "recording_artifacts": [],
+            },
+        )
+        receipt_a2["modality"] = "text"
+        receipt_a2["digest"] = canonical_digest(
+            {key: value for key, value in receipt_a2.items() if key != "digest"}
+        )
+        ingest_result_receipt(attempt_2, receipt_a2, replay_usage=False)
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            payload_a2 = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_a.id)
+            ).json()
+        _assert_valid_evidence(payload_a2)
+        assert all(turn["tool_calls"] == [] for turn in payload_a2["turns"])
+
+        # Legacy Attempt 3 (uploaded_tool_traces=NULL) that DID upload its own trace after
+        # attempt_3.created_at preserves it on first delivery AND duplicate replay.
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            state=HostedHarnessJob.State.COMPLETED,
+            current_stage="completed",
+            terminal_at=timezone.now(),
+        )
+        TestExecutionModel.no_workspace_objects.filter(id=job.test_execution_id).update(
+            status=TestExecutionModel.ExecutionStatus.COMPLETED,
+            completed_at=timezone.now(),
+        )
+        job.refresh_from_db()
+        job.test_execution.refresh_from_db()
+        with override_settings(HARNESS_PUBLIC_BASE_URL=BASE_URL):
+            rerun_calls_in_run(job.test_execution, [call_a.id])
+        attempt_3 = register_attempt(job.id, endpoint_base_url=BASE_URL).attempt
+        HostedHarnessAttempt.no_workspace_objects.filter(id=attempt_3.id).update(
+            uploaded_tool_traces=None
+        )
+        legacy_trace_a3_sha = _store_recovered_artifact(
+            storage,
+            job=job,
+            scenario_key=target_a.execution_key,
+            kind="tool_trace",
+            content_type="application/x-ndjson",
+            payload=(
+                json.dumps(
+                    {
+                        "id": "tc-legacy-a3",
+                        "name": "legacy_attempt3_tool",
+                        "status": "ok",
+                        "latency_ms": 55,
+                        "arguments": {"attempt": 3},
+                        "result": {"ok": True},
+                        "at": base_ts + 1.0,
+                    }
+                )
+                + "\n"
+            ).encode("utf-8"),
+        )
+        HostedHarnessArtifact.no_workspace_objects.filter(
+            job=job, sha256=legacy_trace_a3_sha
+        ).update(created_at=attempt_3.created_at + timedelta(seconds=1))
+        receipt_a3 = _make_signed_receipt(
+            attempt_3,
+            target_a,
+            receipt_status="passed",
+            call_payload={
+                "started_at": (base_time + timedelta(seconds=60))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "ended_at": (base_time + timedelta(seconds=68))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "duration_ms": 8000,
+                "turns": 2,
+                "transcript_artifact": f"sha256:{transcript_a_sha}",
+                "recording_artifacts": [],
+            },
+        )
+        receipt_a3["modality"] = "text"
+        receipt_a3["digest"] = canonical_digest(
+            {key: value for key, value in receipt_a3.items() if key != "digest"}
+        )
+        ingest_result_receipt(attempt_3, receipt_a3, replay_usage=False)
+        ingest_result_receipt(attempt_3, receipt_a3, replay_usage=False)
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            payload_a3 = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_a.id)
+            ).json()
+        _assert_valid_evidence(payload_a3)
+        assert [tc["name"] for tc in payload_a3["turns"][1]["tool_calls"]] == [
+            "legacy_attempt3_tool"
+        ]
+
     def test_recorded_tool_error_merges_into_existing_pending_inline_tool_call(
         self, auth_client, organization, workspace, storage
     ):
