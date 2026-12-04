@@ -75,9 +75,20 @@ def update_version_content(
 
     node_id_to_node: dict[UUID, Node] = {}
     for node_data in nodes_data:
+        node_payload = (
+            {
+                **node_data,
+                "ports": [
+                    {k: v for k, v in port.items() if k != "id"}
+                    for port in node_data["ports"]
+                ],
+            }
+            if node_data.get("ports")
+            else node_data
+        )
         node = create_node_with_ports(
             version,
-            node_data,
+            node_payload,
             user,
             organization,
             workspace,
@@ -221,49 +232,6 @@ def _auto_create_edges(
                             source_port=out_port,
                             target_port=in_port,
                         ).save()
-
-
-def _resolve_ref_port(ref_port_id: str | None) -> Port | None:
-    """Fetch a Port by ID for ref_port, raising ValidationError if not found."""
-    if not ref_port_id:
-        return None
-    try:
-        return Port.no_workspace_objects.get(id=ref_port_id)
-    except Port.DoesNotExist:
-        raise ValidationError(f"Referenced port '{ref_port_id}' not found")
-
-
-def create_port(
-    node: Node,
-    port_data: dict[str, Any],
-    skip_validation: bool = False,
-) -> Port:
-    """
-    Create a port from port_data dictionary.
-
-    Args:
-        node: The Node this port belongs to.
-        port_data: Dictionary containing port fields.
-        skip_validation: If True, skip model-level validation (for drafts).
-
-    Returns:
-        The created Port instance.
-    """
-    ref_port = _resolve_ref_port(port_data.get("ref_port_id"))
-
-    port = Port(
-        node=node,
-        key=port_data["key"],
-        display_name=port_data["display_name"],
-        direction=port_data["direction"],
-        data_schema=port_data.get("data_schema", {}),
-        required=port_data.get("required", True),
-        default_value=port_data.get("default_value"),
-        metadata=port_data.get("metadata", {}),
-        ref_port=ref_port,
-    )
-    port.save(skip_validation=skip_validation)
-    return port
 
 
 def create_node_connection(

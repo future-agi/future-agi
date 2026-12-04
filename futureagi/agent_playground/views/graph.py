@@ -19,7 +19,6 @@ from agent_playground.models.graph import Graph
 from agent_playground.models.graph_dataset import GraphDataset
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
-from agent_playground.models.node_template import NodeTemplate
 from agent_playground.serializers.contracts import AGENT_PLAYGROUND_ERROR_RESPONSES
 from agent_playground.serializers.graph import (
     BulkDeleteSerializer,
@@ -477,11 +476,7 @@ class GraphViewSet(ModelViewSet):
             return self._gm.create_response(response_serializer.data)
         except Graph.DoesNotExist:
             return self._gm.not_found(get_error_message("GRAPH_NOT_FOUND"))
-        except (
-            ValidationError,
-            NodeTemplate.DoesNotExist,
-            GraphVersion.DoesNotExist,
-        ) as e:
+        except ValidationError as e:
             return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("Error creating version", error=str(e))

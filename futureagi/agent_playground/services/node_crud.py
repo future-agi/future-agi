@@ -226,9 +226,8 @@ def create_node_with_ports(
 
     if node_type == NodeType.ATOMIC:
         node_template_id = data.get("node_template_id")
-        if not node_template_id:
-            raise ValidationError("node_template_id is required for ATOMIC nodes")
-        node_template = _resolve_node_template(node_template_id)
+        if node_template_id:
+            node_template = _resolve_node_template(node_template_id)
     elif node_type == NodeType.SUBGRAPH:
         ref_gv_id = data.get("ref_graph_version_id")
         if ref_gv_id:
@@ -267,7 +266,6 @@ def create_node(
     user: Any,
     organization: Any,
     workspace: Any,
-    skip_validation: bool = True,
 ) -> tuple[Node, NodeConnection | None]:
     """
     Create a node within a graph version, including ports, connections, and edges.
@@ -278,9 +276,7 @@ def create_node(
 
     Returns (node, node_connection_or_None).
     """
-    node = create_node_with_ports(
-        version, data, user, organization, workspace, skip_validation
-    )
+    node = create_node_with_ports(version, data, user, organization, workspace)
 
     # Create NodeConnection if source_node_id provided
     nc = None
@@ -443,7 +439,10 @@ def cascade_soft_delete_node_connection(nc: NodeConnection) -> None:
 
 
 def _resolve_node_template(node_template_id: UUID) -> NodeTemplate:
-    return NodeTemplate.no_workspace_objects.get(id=node_template_id)
+    try:
+        return NodeTemplate.no_workspace_objects.get(id=node_template_id)
+    except NodeTemplate.DoesNotExist as exc:
+        raise ValidationError("Node template not found.") from exc
 
 
 def _resolve_ref_graph_version(
@@ -467,7 +466,10 @@ def _resolve_ref_graph_version(
             Q(graph__is_template=True) | Q(graph__workspace_id=workspace_id)
         )
 
-    ref_version = queryset.get()
+    try:
+        ref_version = queryset.get()
+    except GraphVersion.DoesNotExist as exc:
+        raise ValidationError("Referenced graph version not found.") from exc
     ref_graph = ref_version.graph
 
     if ref_version.status not in (
