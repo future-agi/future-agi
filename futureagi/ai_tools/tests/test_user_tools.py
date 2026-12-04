@@ -383,6 +383,58 @@ def test_the_platform_export_key_cannot_be_revoked(tool_context):
     assert emit.enabled is True
 
 
+def test_a_revoke_keeps_a_deletion_committed_after_its_lookup(tool_context, mocker):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from accounts.models.user import OrgApiKey
+    from accounts.services import organization_access
+
+    key = _someone_elses_key(tool_context)
+    deleted_at = timezone.now() - timedelta(minutes=5)
+    allow = organization_access.can_switch_key
+
+    def delete_then_allow(*args, **kwargs):
+        # Runs after the tool's lookup: the REST delete commits in this window.
+        other = OrgApiKey.no_workspace_objects.get(pk=key.pk)
+        other.deleted = True
+        other.deleted_at = deleted_at
+        other.save(update_fields=["deleted", "deleted_at"])
+        return allow(*args, **kwargs)
+
+    mocker.patch.object(
+        organization_access, "can_switch_key", side_effect=delete_then_allow
+    )
+
+    result = run_tool("revoke_api_key", {"key_id": str(key.id)}, tool_context)
+
+    assert result.is_error
+    assert "Not Found" in result.content
+    stored = OrgApiKey.all_objects.get(pk=key.pk)
+    assert stored.deleted is True
+    assert stored.deleted_at == deleted_at
+    assert stored.enabled is True
+    assert not OrgApiKey.no_workspace_objects.filter(pk=key.pk).exists()
+
+
+def test_a_revoke_evicts_the_key_from_collector_caches_after_commit(
+    tool_context, mocker, django_capture_on_commit_callbacks
+):
+    key = _someone_elses_key(tool_context)
+    publish = mocker.patch("accounts.key_cache.publish_key_revocation")
+
+    with django_capture_on_commit_callbacks(execute=True):
+        result = run_tool("revoke_api_key", {"key_id": str(key.id)}, tool_context)
+        publish.assert_not_called()
+
+    assert not result.is_error, result.content
+    publish.assert_called_once_with(key.api_key, key.secret_key)
+    key.refresh_from_db()
+    assert key.enabled is False
+    assert key.deleted is False
+
+
 @pytest.mark.parametrize(
     ("tool_name", "params_for"),
     [call for call in USER_WRITE_TOOLS if call[0] in TARGET_OWNER_TOOLS],
