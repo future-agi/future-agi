@@ -398,12 +398,12 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
             ? "Checking the version"
             : preflight.isError
               ? errorMessage(preflight.error)
-              : preflight.data && !preflight.data.ok
-                ? "Fix what the preflight found first"
-                : rejectedKeys.length
-                  ? canEdit
-                    ? "Replace the rejected keys first"
-                    : "Ask an editor to replace the rejected keys"
+              : rejectedKeys.length
+                ? canEdit
+                  ? "Replace the rejected keys first"
+                  : "Ask an editor to replace the rejected keys"
+                : preflight.data && !preflight.data.ok
+                  ? "Fix what the preflight found first"
                   : "";
   const canBuild =
     !lacksTracingProject &&

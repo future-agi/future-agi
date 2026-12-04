@@ -808,6 +808,25 @@ describe("BuildEnvironmentDialog", () => {
     await expectSubmitTooltip("Ask an editor to replace the rejected keys");
   });
 
+  it("says to replace the stored rejected keys rather than fix the preflight", async () => {
+    preflight.current = rejected();
+    renderDialog();
+
+    await screen.findByTestId("agent-keys-form");
+    expect(buildButton()).toBeDisabled();
+    await expectSubmitTooltip("Replace the rejected keys first");
+  });
+
+  it("asks a viewer to get an editor for the stored rejected keys", async () => {
+    auth.role = "Viewer";
+    preflight.current = rejected();
+    renderDialog();
+
+    await screen.findByText(`The provider rejected ${KEY}`);
+    expect(buildButton()).toBeDisabled();
+    await expectSubmitTooltip("Ask an editor to replace the rejected keys");
+  });
+
   it("does not offer a viewer the agent keys form", async () => {
     auth.role = "Viewer";
     preflight.current = rejected();
