@@ -18,8 +18,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
 from ai_tools.tests.conftest import run_tool
 from ai_tools.tests.fixtures import make_trace
+from model_hub.models.develop_dataset import KnowledgeBaseFile
 from tfc.ee_gating import EEFeature, FeatureUnavailable
 
 # ---------------------------------------------------------------------------
@@ -29,7 +32,6 @@ from tfc.ee_gating import EEFeature, FeatureUnavailable
 _FAKE_TRACE_ID = str(uuid.uuid4())
 _FAKE_SPAN_ID = str(uuid.uuid4())
 _FAKE_TEMPLATE_ID = str(uuid.uuid4())
-_FAKE_KB_ID = str(uuid.uuid4())
 
 _EMPTY_RESOURCES = {"knowledge_bases": [], "feedback_count": 0, "mcp_tools": []}
 
@@ -96,6 +98,21 @@ def _ai_patches():
 @pytest.fixture
 def trace(tool_context):
     return make_trace(tool_context)
+
+
+def _make_kb(tool_context, workspace, name="Eval Policies"):
+    return KnowledgeBaseFile.objects.create(
+        name=name,
+        organization=tool_context.organization,
+        workspace=workspace,
+        created_by="Test User",
+    )
+
+
+@pytest.fixture
+def knowledge_base(tool_context):
+    """A knowledge base in the caller's workspace."""
+    return _make_kb(tool_context, tool_context.workspace)
 
 
 @pytest.fixture
@@ -389,7 +406,8 @@ class TestChoices:
 class TestOptionalParams:
     pytestmark = pytest.mark.requires_ee
 
-    def test_kb_id_passed_to_gather_resources(self, tool_context):
+    def test_kb_id_passed_to_gather_resources(self, tool_context, knowledge_base):
+        kb_id = str(knowledge_base.id)
         with (
             patch(
                 "ee.agenthub.eval_orchestrator.utils.gather_available_resources",
@@ -411,7 +429,7 @@ class TestOptionalParams:
                     "source_id": _FAKE_TRACE_ID,
                     "input_scope": "trace",
                     "criteria": "Check policy compliance",
-                    "kb_id": _FAKE_KB_ID,
+                    "kb_id": kb_id,
                 },
                 tool_context,
             )
@@ -419,7 +437,7 @@ class TestOptionalParams:
             mock_gather.assert_called_once_with(
                 organization_id=str(tool_context.organization_id),
                 eval_template_id=None,
-                kb_id=_FAKE_KB_ID,
+                kb_id=kb_id,
             )
 
     def test_eval_template_id_passed_to_gather_resources(self, tool_context):
@@ -455,8 +473,11 @@ class TestOptionalParams:
                 kb_id=None,
             )
 
-    def test_eval_config_carries_kb_and_template(self, tool_context, mock_orchestrator):
+    def test_eval_config_carries_kb_and_template(
+        self, tool_context, knowledge_base, mock_orchestrator
+    ):
         MockScout, MockOrchestrator = mock_orchestrator
+        kb_id = str(knowledge_base.id)
 
         run_tool(
             "evaluate_with_agent",
@@ -464,7 +485,7 @@ class TestOptionalParams:
                 "source_id": _FAKE_TRACE_ID,
                 "input_scope": "trace",
                 "criteria": "Check accuracy",
-                "kb_id": _FAKE_KB_ID,
+                "kb_id": kb_id,
                 "eval_template_id": _FAKE_TEMPLATE_ID,
             },
             tool_context,
@@ -472,8 +493,83 @@ class TestOptionalParams:
 
         _, kwargs = MockOrchestrator.call_args
         eval_config = kwargs.get("eval_config") or MockOrchestrator.call_args[0][0]
-        assert eval_config.kb_id == _FAKE_KB_ID
+        assert eval_config.kb_id == kb_id
         assert eval_config.eval_template_id == _FAKE_TEMPLATE_ID
+
+    def test_kb_in_another_workspace_is_not_found(
+        self, tool_context, mock_orchestrator
+    ):
+        MockScout, MockOrchestrator = mock_orchestrator
+        other_workspace = Workspace.objects.create(
+            name="Eval Other Workspace",
+            organization=tool_context.organization,
+            is_default=False,
+            is_active=True,
+            created_by=tool_context.user,
+        )
+        kb = _make_kb(tool_context, other_workspace, name="Other Policies")
+
+        result = run_tool(
+            "evaluate_with_agent",
+            {
+                "source_id": _FAKE_TRACE_ID,
+                "input_scope": "trace",
+                "criteria": "Check accuracy",
+                "kb_id": str(kb.id),
+            },
+            tool_context,
+        )
+
+        assert result.is_error
+        assert result.error_code == "NOT_FOUND"
+        assert result.data is None
+        assert "Other Policies" not in result.content
+        MockScout.assert_not_called()
+        MockOrchestrator.assert_not_called()
+
+    @pytest.mark.parametrize("in_default_workspace", [False, True])
+    def test_kb_of_another_organization_is_not_found(
+        self, tool_context, mock_orchestrator, in_default_workspace
+    ):
+        MockScout, MockOrchestrator = mock_orchestrator
+        assert tool_context.workspace.is_default
+        other_organization = Organization.objects.create(name="Other Eval Org")
+        other_workspace = None
+        if in_default_workspace:
+            other_workspace = Workspace.objects.create(
+                name="Other Eval Default",
+                organization=other_organization,
+                is_default=True,
+                is_active=True,
+                created_by=tool_context.user,
+            )
+        kb = KnowledgeBaseFile.objects.create(
+            name="Other Org Policies",
+            organization=other_organization,
+            workspace=other_workspace,
+            created_by="Other User",
+        )
+        kb.refresh_from_db()
+        assert kb.organization_id == other_organization.id
+        assert kb.workspace == other_workspace
+
+        result = run_tool(
+            "evaluate_with_agent",
+            {
+                "source_id": _FAKE_TRACE_ID,
+                "input_scope": "trace",
+                "criteria": "Check accuracy",
+                "kb_id": str(kb.id),
+            },
+            tool_context,
+        )
+
+        assert result.is_error
+        assert result.error_code == "NOT_FOUND"
+        assert result.data is None
+        assert "Other Org Policies" not in result.content
+        MockScout.assert_not_called()
+        MockOrchestrator.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

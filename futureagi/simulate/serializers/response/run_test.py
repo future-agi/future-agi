@@ -15,8 +15,10 @@ stays in RunTestSerializer in simulate.serializers.run_test.
 from rest_framework import serializers
 
 from simulate.constants.run_outcome import OUTCOME_STATUSES
+from simulate.constants.run_unfinished import UnfinishedReason
 from simulate.models import RunTest
 from simulate.models.harness_versioning import TaskSplit
+from simulate.serializers.graded_pass import GradedPassFieldsSerializer
 from simulate.serializers.harness_job import (
     RunLockedVersionLabelSerializer,
     RunStopSerializer,
@@ -140,7 +142,21 @@ class AddEvalConfigResponseSerializer(serializers.Serializer):
     )
 
 
-class TestExecutionItemResponseSerializer(TrialPassFieldsSerializer):
+class RunUnfinishedReasonSerializer(serializers.Serializer):
+    reason = serializers.ChoiceField(choices=UnfinishedReason.choices, read_only=True)
+    count = serializers.IntegerField(read_only=True, min_value=1)
+
+
+class RunUnfinishedSerializer(serializers.Serializer):
+    count = serializers.IntegerField(read_only=True, min_value=1)
+    total = serializers.IntegerField(read_only=True, min_value=1)
+    reasons = RunUnfinishedReasonSerializer(many=True, read_only=True)
+    resumable = serializers.BooleanField(read_only=True)
+
+
+class TestExecutionItemResponseSerializer(
+    GradedPassFieldsSerializer, TrialPassFieldsSerializer
+):
     """
     Response shape for a single item in GET /run-tests/{run_test_id}/executions/.
     Exactly matches the dict built in RunTestExecutionsView.get().
@@ -225,6 +241,12 @@ class TestExecutionItemResponseSerializer(TrialPassFieldsSerializer):
         read_only=True,
         allow_null=True,
         help_text="The locked version the run of a split ran under; null without a split.",
+    )
+    unfinished = RunUnfinishedSerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="Calls of a settled run that did not finish (the resume and billing rule), by reason; null while "
+        "the run is live, for a run with none, and for a run without per-call allocations.",
     )
 
 

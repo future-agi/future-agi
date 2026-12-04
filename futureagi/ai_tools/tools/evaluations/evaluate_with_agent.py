@@ -175,6 +175,11 @@ class EvaluateWithAgentTool(BaseTool):
             return ToolResult.not_found(
                 params.input_scope.replace("_", " ").title(), params.source_id
             )
+        if params.kb_id:
+            from ai_tools.tools.web.kb_search import kb_visible_to_context
+
+            if not kb_visible_to_context(params.kb_id, context):
+                return ToolResult.not_found("Knowledge base", params.kb_id)
 
         # Gather external resources (KB, feedback examples, MCP tools)
         available_resources = gather_available_resources(

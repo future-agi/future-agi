@@ -279,7 +279,7 @@ def test_list_counts_every_environment_and_lists_the_five_oldest(
     ]
 
 
-def _observed(agent, user, *, enabled=True):
+def _observed(agent, user, *, enabled=True, link_production=False):
     project = Project.objects.create(
         name=f"{agent.agent_name} observe",
         organization=agent.organization,
@@ -295,7 +295,10 @@ def _observed(agent, user, *, enabled=True):
         organization=agent.organization,
         workspace=agent.workspace,
     )
-    AgentDefinition.objects.filter(id=agent.id).update(observability_provider=row)
+    fields = {"observability_provider": row}
+    if link_production:
+        fields["production_project"] = project
+    AgentDefinition.objects.filter(id=agent.id).update(**fields)
     return project
 
 
@@ -319,11 +322,11 @@ def test_list_filters_by_type_source_environments_and_observe_project(
     store_agent(agent_version_id=version.id, agent=source_agent(), sdk_version="0.2.3")
     _environment(code, 1, kind="archive")
     observed = _agent(organization, workspace, "Observed", provider="bland")
-    _observed(observed, user)
+    _observed(observed, user, link_production=True)
     switched_off = _agent(organization, workspace, "Switched Off", provider="bland")
     _observed(switched_off, user, enabled=False)
     project_gone = _agent(organization, workspace, "Project Gone", provider="bland")
-    project = _observed(project_gone, user)
+    project = _observed(project_gone, user, link_production=True)
     Project.objects.filter(id=project.id).update(deleted=True)
     everyone = sorted(
         [
@@ -376,23 +379,23 @@ def test_the_observe_filter_reads_each_agent_the_way_its_column_does(
     unlinked_code = _code_agent(organization, workspace, "Code Switched On")
     _observed(unlinked_code, user)
     hosted = _agent(organization, workspace, "Hosted Live", provider="bland")
-    _observed(hosted, user)
-    removed = _agent(organization, workspace, "Hosted Row Deleted", provider="bland")
-    _observed(removed, user)
-    ObservabilityProvider.objects.filter(
-        id=AgentDefinition.objects.get(id=removed.id).observability_provider_id
-    ).update(deleted=True)
+    _observed(hosted, user, link_production=True)
+    removed = _agent(
+        organization, workspace, "Hosted Project Deleted", provider="bland"
+    )
+    removed_project = _observed(removed, user, link_production=True)
+    Project.all_objects.filter(id=removed_project.id).update(deleted=True)
 
     assert _names(auth_client, observe="linked") == ["Code Linked", "Hosted Live"]
     assert _names(auth_client, observe="not_linked") == [
         "Code Switched On",
-        "Hosted Row Deleted",
+        "Hosted Project Deleted",
     ]
     rows = _rows(auth_client)
     assert rows["Code Linked"]["observe_project"]["name"] == "Production"
     assert rows["Code Switched On"]["observe_project"] is None
     assert rows["Hosted Live"]["observe_project"] is not None
-    assert rows["Hosted Row Deleted"]["observe_project"] is None
+    assert rows["Hosted Project Deleted"]["observe_project"] is None
 
 
 @pytest.mark.django_db
@@ -653,6 +656,10 @@ def test_runs_list_environment_and_simulate_runs_newest_first(
         "trials_inconclusive": 0,
         "trials_excluded_not_comparable": 0,
         "trial_pass_rate": None,
+        # Its pass rate as the run's own page and compare read it: no call passed or failed yet.
+        "graded_passed": 0,
+        "graded_measured": 0,
+        "graded_pass_rate": None,
         "started_at": None,
         "completed_at": None,
     }
@@ -798,6 +805,8 @@ def test_environments_filter_by_agent_and_carry_their_last_run(
     )
     assert (last_run["outcome_passed"], last_run["outcome_failed"]) == (1, 1)
     assert (last_run["trial_pass_rate"], last_run["trials_evaluated"]) == (50.0, 2)
+    # The pass rate the agent's pages show: the run page's, over the calls that passed or failed.
+    assert (last_run["graded_pass_rate"], last_run["graded_measured"]) == (50.0, 2)
     assert rows[str(untested.id)]["last_run"] is None
     everything = auth_client.get(ENVIRONMENTS, **headers).json()["results"]
     assert {row["id"] for row in everything} == {
@@ -806,6 +815,42 @@ def test_environments_filter_by_agent_and_carry_their_last_run(
         str(other.id),
     }
     assert all("last_run" in row for row in everything)
+
+
+def _tested_environment(agent, minutes):
+    """An environment whose last run made one call, as the list's last-run column reads it."""
+    environment = _environment(agent, minutes)
+    execution = _execution(environment.run_test, minutes + 10)
+    rerun = _job(
+        environment.run_test,
+        minutes=minutes + 10,
+        environment=environment,
+        execution=execution,
+    )
+    _receipts(rerun, "passed")
+    return environment
+
+
+@pytest.mark.django_db
+def test_the_environments_list_reads_last_runs_in_the_same_queries_however_many_rows(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    headers = {"HTTP_X_WORKSPACE_ID": str(workspace.id)}
+    for minutes in (1, 2):
+        _tested_environment(agent, minutes * 100)
+    with CaptureQueriesContext(connection) as two:
+        auth_client.get(ENVIRONMENTS, **headers)
+    for minutes in range(3, 9):
+        _tested_environment(agent, minutes * 100)
+
+    with CaptureQueriesContext(connection) as eight:
+        response = auth_client.get(ENVIRONMENTS, **headers)
+
+    rows = response.json()["results"]
+    assert len(rows) == 8
+    assert all(row["last_run"]["trials_passed"] == 1 for row in rows)
+    assert len(eight.captured_queries) == len(two.captured_queries)
 
 
 def _graded_environment(agent, minutes, eval_outputs):
@@ -1273,7 +1318,10 @@ def test_run_summaries_read_every_environment_s_scenarios_in_one_query(
         response = auth_client.get(url, {"limit": 3})
 
     assert len(response.json()["results"]) == 3
-    assert len(_scenario_reads(one_page)) == len(_scenario_reads(three_pages)) == 1
+    # The environments' scenarios are read once, and the runs' graded summary
+    # (one aggregate query for the whole page) names the table in a subquery:
+    # neither grows with the page.
+    assert len(_scenario_reads(one_page)) == len(_scenario_reads(three_pages)) == 2
 
 
 @pytest.mark.django_db
@@ -1596,10 +1644,10 @@ def test_a_code_agent_links_and_unlinks_its_production_project(
 
     linked = _link(auth_client, agent, str(chosen.id))
     assert linked.status_code == status.HTTP_200_OK, linked.content
-    assert _detail(auth_client, agent)["observe_project"] == {
-        "id": str(chosen.id),
-        "name": "Harbor production",
-    }
+    detail_project = _detail(auth_client, agent)["observe_project"]
+    assert detail_project["id"] == str(chosen.id)
+    assert detail_project["name"] == "Harbor production"
+    assert "has_traces" in detail_project
 
     moved = _link(auth_client, agent, str(other.id))
     assert moved.status_code == status.HTTP_200_OK, moved.content
@@ -1644,10 +1692,9 @@ def test_turning_simulation_export_off_keeps_the_production_project(
     assert saved.status_code == status.HTTP_200_OK, saved.content
     body = _detail(auth_client, agent)
     assert body["observability_enabled"] is False
-    assert body["observe_project"] == {
-        "id": str(chosen.id),
-        "name": "Harbor production",
-    }
+    assert body["observe_project"]["id"] == str(chosen.id)
+    assert body["observe_project"]["name"] == "Harbor production"
+    assert "has_traces" in body["observe_project"]
 
 
 @pytest.mark.django_db
@@ -1679,20 +1726,24 @@ def test_a_deleted_production_project_reads_as_not_linked(
 
 
 @pytest.mark.django_db
-def test_a_hosted_agent_shows_its_pulled_project_and_cannot_link(
+def test_a_hosted_agent_links_its_production_project_and_syncs_provider(
     auth_client, organization, workspace
 ):
     hosted = _agent(organization, workspace, "Northwind")
-    project = _observe_project(organization, workspace, "Northwind production")
+    original = _observe_project(organization, workspace, "Northwind initial")
+    _pulling(hosted, original, enabled=True, link_production=True)
+    replacement = _observe_project(organization, workspace, "Northwind production")
 
-    refused = _link(auth_client, hosted, str(project.id), agent_name="Renamed")
+    linked = _link(auth_client, hosted, str(replacement.id), agent_name="Renamed")
 
-    assert refused.status_code == status.HTTP_400_BAD_REQUEST, refused.content
-    assert "Only a code agent" in refused.json()["detail"]
+    assert linked.status_code == status.HTTP_200_OK, linked.content
     hosted.refresh_from_db()
-    # The rest of the edit was refused with it.
-    assert hosted.agent_name == "Northwind"
-    assert hosted.production_project_id is None
+    assert hosted.agent_name == "Renamed"
+    assert hosted.production_project_id == replacement.id
+    assert hosted.observability_provider.project_id == replacement.id
+    detail_project = _detail(auth_client, hosted)["observe_project"]
+    assert detail_project["id"] == str(replacement.id)
+    assert detail_project["name"] == "Northwind production"
 
 
 @pytest.mark.django_db
@@ -1718,7 +1769,7 @@ def test_linking_refuses_a_project_outside_the_agent_s_workspace(
     assert code.production_project_id is None
 
 
-def _pulling(agent, project, *, enabled=True):
+def _pulling(agent, project, *, enabled=True, link_production=False):
     row = ObservabilityProvider.objects.create(
         project=project,
         provider=ProviderChoices.VAPI,
@@ -1726,7 +1777,10 @@ def _pulling(agent, project, *, enabled=True):
         organization=agent.organization,
         workspace=agent.workspace,
     )
-    AgentDefinition.objects.filter(id=agent.id).update(observability_provider=row)
+    fields = {"observability_provider": row}
+    if link_production:
+        fields["production_project"] = project
+    AgentDefinition.objects.filter(id=agent.id).update(**fields)
 
 
 @pytest.mark.django_db
@@ -1741,13 +1795,11 @@ def test_the_list_names_each_agent_s_observe_project_by_kind(
     unlinked = _code_agent(organization, workspace, "Page Turner Books")
     hosted = _agent(organization, workspace, "Northwind")
     pulled = _observe_project(organization, workspace, "Northwind calls")
-    _pulling(hosted, pulled)
+    _pulling(hosted, pulled, link_production=True)
     switched_off = _agent(organization, workspace, "Clinic")
-    _pulling(
-        switched_off,
-        _observe_project(organization, workspace, "Clinic calls"),
-        enabled=False,
-    )
+    clinic_calls = _observe_project(organization, workspace, "Clinic calls")
+    _pulling(switched_off, clinic_calls, enabled=False, link_production=True)
+    legacy_unlinked = _agent(organization, workspace, "Legacy")
 
     rows = _rows(auth_client)
 
@@ -1760,8 +1812,13 @@ def test_the_list_names_each_agent_s_observe_project_by_kind(
         "id": str(pulled.id),
         "name": "Northwind calls",
     }
-    assert rows["Clinic"]["observe_project"] is None
+    assert rows["Clinic"]["observe_project"] == {
+        "id": str(clinic_calls.id),
+        "name": "Clinic calls",
+    }
+    assert rows["Legacy"]["observe_project"] is None
     assert unlinked.production_project_id is None
+    assert legacy_unlinked.production_project_id is None
 
 
 @pytest.mark.django_db
@@ -1770,11 +1827,19 @@ def test_the_list_reads_observe_projects_without_a_query_per_agent(
 ):
     for index in range(3):
         agent = _agent(organization, workspace, f"Hosted {index}")
-        _pulling(agent, _observe_project(organization, workspace, f"Calls {index}"))
+        _pulling(
+            agent,
+            _observe_project(organization, workspace, f"Calls {index}"),
+            link_production=True,
+        )
     with CaptureQueriesContext(connection) as one_more:
         _rows(auth_client)
     agent = _agent(organization, workspace, "Hosted 3")
-    _pulling(agent, _observe_project(organization, workspace, "Calls 3"))
+    _pulling(
+        agent,
+        _observe_project(organization, workspace, "Calls 3"),
+        link_production=True,
+    )
 
     with django_assert_max_num_queries(len(one_more.captured_queries)):
         assert len(_rows(auth_client)) == 4

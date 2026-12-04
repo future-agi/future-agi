@@ -2263,11 +2263,15 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             )
 
             kb = None
-            if new_config.get("kb_id", None):
-                try:
-                    kb = KnowledgeBaseFile.objects.get(id=new_config.get("kb_id"))
-                except KnowledgeBaseFile.DoesNotExist:
-                    pass
+            kb_id = new_config.get("kb_id", None)
+            if kb_id:
+                kb = KnowledgeBaseFile.no_workspace_objects.filter(
+                    request_workspace_filter(request),
+                    id=kb_id,
+                    organization=template.organization,
+                ).first()
+                if kb is None:
+                    return self._gm.bad_request("Knowledge base not found")
             normalized_config = normalize_eval_runtime_config(
                 eval_template.config,
                 {
