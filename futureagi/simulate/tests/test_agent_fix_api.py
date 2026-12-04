@@ -139,6 +139,16 @@ def browser_client(api_client, user, workspace):
     client.stop_workspace_injection()
 
 
+def _approve_models(source_run, models):
+    """Allow ``models`` on ``source_run``'s agent Constraints for tests exercising allowed_models."""
+    agent = source_run.agent_version.agent_definition
+    agent.epoch_constraints = {
+        "surfaces": ["prompt", "tools"],
+        "model": {"mode": "approved", "approved": list(models)},
+    }
+    agent.save(update_fields=["epoch_constraints"])
+
+
 def _armed(fix_run, *, expires_in=timedelta(hours=1)):
     """Give the fix the credentials its sandbox holds."""
     AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
@@ -1154,6 +1164,7 @@ class TestUserApi:
         assert brief["request"]["protected_scenario_keys"] == [KEYS[1]]
 
     def test_a_fix_reads_back_what_it_is_held_to(self, auth_client, source_run):
+        _approve_models(source_run, ["model-a", "model-b"])
         response = auth_client.post(
             f"{BASE}/",
             _launch_body(
@@ -1398,6 +1409,8 @@ class TestUserApi:
     def test_a_constraint_out_of_bounds_starts_nothing(
         self, auth_client, source_run, field, refused, taken
     ):
+        if field == "allowed_models":
+            _approve_models(source_run, taken)
         bad = auth_client.post(
             f"{BASE}/", _launch_body(source_run, **{field: refused}), format="json"
         )
@@ -1433,6 +1446,7 @@ class TestUserApi:
         ) == (True, True)
 
     def test_a_launch_keeps_the_constraints_it_was_given(self, auth_client, source_run):
+        _approve_models(source_run, ["gpt-5-mini"])
         response = auth_client.post(
             f"{BASE}/",
             _launch_body(
