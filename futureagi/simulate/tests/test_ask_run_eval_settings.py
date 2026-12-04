@@ -43,6 +43,7 @@ from simulate.services.ask_selection import (
     SelectionKind,
     launch_gate,
 )
+from simulate.services.call_evidence import Kind
 
 _WRITE_PREFIXES = ("INSERT", "UPDATE", "DELETE")
 
@@ -2364,3 +2365,127 @@ def test_legacy_pre_stopgap_row_with_eval_config_id_without_runtime_config(
         "mapping": {"agent_prompt": "agent_instructions"},
         "applied_settings": None,
     }
+
+
+# --- Mixed configured eval + typed question in one launch ---------------------------
+
+
+@pytest.mark.django_db
+def test_mixed_configured_and_typed_launch_isolates_template_model_and_reuses_typed_template(
+    organization, workspace, user, stub_agent_eval
+):
+    execution, calls = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(organization, workspace, user, model="turing_large")
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-4o",
+        config={"run_config": {"agent_mode": "deep"}},
+    )
+    cfg_defn = ask_engine.configured_eval(
+        "q1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        eval_config=eval_config,
+        organization=organization,
+        workspace=workspace,
+    )
+    typed_defn = ask_engine.typed_question(
+        "q2",
+        "Did the agent apologize before explaining the policy?",
+        kinds=(Kind.AGENT_INSTRUCTIONS,),
+    )
+    sel = _selection_for(execution, calls, user)
+    expected_cfg_digest = ask_engine.template_digest(template)
+
+    with (
+        patch(
+            "model_hub.utils.jev_templates.validate_jev_template_save",
+            return_value=None,
+        ),
+        patch("simulate.services.ask_selection._credits", return_value=None),
+        patch("simulate.services.ask_engine.launch_gate"),
+        patch("simulate.services.ask_engine._queue"),
+    ):
+        first_ask = ask_engine.launch_ask(
+            sel,
+            [cfg_defn, typed_defn],
+            organization=organization,
+            workspace_id=workspace.id,
+            asked_by=user,
+            accepted_credits=None,
+            accepted_answers=2,
+            answers_required=True,
+        )
+
+        first_cfg_q, first_typed_q = first_ask.questions
+        assert first_cfg_q["eval_template_id"] == str(template.id)
+        assert first_cfg_q["template_version"] == 1
+        assert first_cfg_q["template_digest"] == expected_cfg_digest
+        assert first_cfg_q["template_model"] == "turing_large"
+        assert first_cfg_q["model"] == "gpt-4o"
+        assert first_cfg_q["eval_config_id"] == str(eval_config.id)
+
+        typed_template = EvalTemplate.no_workspace_objects.get(
+            id=first_typed_q["eval_template_id"]
+        )
+        assert first_typed_q["eval_template_id"] == str(typed_template.id)
+        assert first_typed_q["eval_template_id"] != str(template.id)
+        assert first_typed_q["template_version"] == 1
+        assert first_typed_q["template_digest"] == ask_engine.template_digest(
+            typed_template
+        )
+        assert "template_model" not in first_typed_q
+
+        assert (
+            EvalTemplate.no_workspace_objects.filter(
+                organization=organization,
+                eval_tags__contains=[ask_engine.TEMPLATE_TAG],
+            ).count()
+            == 1
+        )
+        assert ask_engine._as_launched(
+            template, first_cfg_q, organization.id, workspace.id
+        )
+        assert ask_engine._as_launched(
+            typed_template, first_typed_q, organization.id, workspace.id
+        )
+
+        # Second identical mixed launch must reuse the saved typed template.
+        second_ask = ask_engine.launch_ask(
+            sel,
+            [cfg_defn, typed_defn],
+            organization=organization,
+            workspace_id=workspace.id,
+            asked_by=user,
+            accepted_credits=None,
+            accepted_answers=2,
+            answers_required=True,
+        )
+
+    second_cfg_q, second_typed_q = second_ask.questions
+    assert second_cfg_q["eval_template_id"] == str(template.id)
+    assert second_cfg_q["template_version"] == 1
+    assert second_cfg_q["template_digest"] == expected_cfg_digest
+    assert second_cfg_q["template_model"] == "turing_large"
+
+    assert second_typed_q["eval_template_id"] == first_typed_q["eval_template_id"]
+    assert second_typed_q["template_version"] == 1
+    assert second_typed_q["template_digest"] == first_typed_q["template_digest"]
+    assert "template_model" not in second_typed_q
+
+    assert (
+        EvalTemplate.no_workspace_objects.filter(
+            organization=organization,
+            eval_tags__contains=[ask_engine.TEMPLATE_TAG],
+        ).count()
+        == 1
+    )
+    assert ask_engine._as_launched(
+        template, second_cfg_q, organization.id, workspace.id
+    )
+    assert ask_engine._as_launched(
+        typed_template, second_typed_q, organization.id, workspace.id
+    )
