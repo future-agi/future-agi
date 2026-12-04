@@ -8,6 +8,8 @@
 
 - **evals:** CodeBLEU now scores on BLEU alone when the reference has no code keywords, so unrelated plain-text answers no longer get free keyword credit. Stored scores are not recomputed.
 
+- **evals:** GLEU now pools 1- to 4-gram matches across orders instead of taking a geometric mean, so a missing n-gram order no longer forces the score to 0. Some scores move across the 0.5 pass mark. Stored scores are not recomputed.
+
 - **annotations:** Open returned disagreed items from the Agreement tab in the appropriate workspace mode, show when the returned list is capped, and offer persistent recovery for unavailable items.
 - **evals:** In template usage, two multi-choice runs scored 75% and 0% now average to 37.5%. Older mapped selections still use the mean of their choice weights; empty or malformed results do not count as scored runs.
 - **gateway:** Keep a provider out of routing until the cooldown from its latest failure has elapsed, including failures from calls already in flight. Existing readmission and recovery callbacks are unchanged.
