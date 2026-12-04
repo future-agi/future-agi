@@ -45,7 +45,6 @@ import {
 import {
   createListCursorPagination,
   isListCursorContinuationLimitError,
-  LIST_CURSOR_CONTINUATION_NOTICE,
   loadExactListPage,
   retryServerSideCursorLoad,
   resumePendingListPage,
@@ -269,8 +268,7 @@ const TraceGrid = React.forwardRef(
     }, [canUsageSort, usageSort, gridRef]);
     const [readMessage, setReadMessage] = useState(null);
     const readMessageRef = useRef(null);
-    const [continuationNotice, setContinuationNoticeState] = useState(null);
-    const continuationGenerationRef = useRef(null);
+    const [continuationNotice, setContinuationNotice] = useState(null);
     const [gridLoading, setGridLoading] = useState(enabled);
     const firstPageRequestRef = useRef(0);
     const loadingRequestRef = useRef(0);
@@ -307,26 +305,6 @@ const TraceGrid = React.forwardRef(
 
     const inFlightPageLoads = useRef(new Map());
     const cursorPagination = useRef(createListCursorPagination());
-    const setContinuationNotice = useCallback((pending) => {
-      // AG Grid reads the failed-row text synchronously in params.fail(),
-      // before React commits the notice, so keep the pause in a ref too.
-      continuationGenerationRef.current = pending
-        ? cursorPagination.current.generation()
-        : null;
-      setContinuationNoticeState(pending);
-    }, []);
-    // A failed block shows readable text in its cells instead of AG Grid's
-    // default "ERR".
-    const getGridLocaleText = useCallback(({ key, defaultValue }) => {
-      if (key !== "loadingError" && key !== "ariaSkeletonCellLoadingFailed") {
-        return defaultValue;
-      }
-      return cursorPagination.current.isCurrent(
-        continuationGenerationRef.current,
-      )
-        ? LIST_CURSOR_CONTINUATION_NOTICE
-        : QUERY_FAILED_RETRY_MESSAGE;
-    }, []);
     // Read through refs only: confirming the source must not rebuild the
     // datasource, which would send the list request again.
     const { waitForSourceConfirmation, releaseHeldRequests, hasHeldRequests } =
@@ -363,7 +341,7 @@ const TraceGrid = React.forwardRef(
       if (retryServerSideCursorLoad(gridRef?.current?.api)) {
         setContinuationNotice(null);
       }
-    }, [continuationNotice, gridRef, setContinuationNotice]);
+    }, [continuationNotice, gridRef]);
     const selectionQueryKey = useMemo(
       () =>
         JSON.stringify({
@@ -1167,7 +1145,6 @@ const TraceGrid = React.forwardRef(
           suppressServerSideFullWidthLoadingRow={true}
           rowModelType="serverSide"
           serverSideDatasource={dataSource}
-          getLocaleText={getGridLocaleText}
           // Keep page-transition feedback in CursorGridPagination. Feeding the
           // same flag back into AG Grid suppresses the target rows whose paint
           // is used to finish that transition.
