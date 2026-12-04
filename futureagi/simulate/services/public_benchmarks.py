@@ -81,6 +81,7 @@ from simulate.services.public_benchmark_runtime import (
 from simulate.services.public_benchmark_runtime import (
     SOURCE_MODE_BUNDLED_FIXTURES,
     SUPPORTED_PARITY_FIX_ACTIONS,
+    VALID_VERIFICATION_MODES,
     benchmark_job_payload,
     grade_benchmark_trial_impl,
     safe_task_slug,
@@ -1726,17 +1727,20 @@ def assert_import_ready_to_lock(
             status_code=409,
         )
     report = locked_import.parity_report or {}
+    verification_mode = str(report.get("verification_mode") or "").strip()
     if (
         not locked_import.parity_matched
         or not report.get("is_matched")
         or not report.get("known_failure_matched")
         or report.get("upstream_revision") != locked_import.upstream_revision
+        or verification_mode not in VALID_VERIFICATION_MODES
     ):
         raise HostedHarnessError(
             "parity_not_matched",
             (
                 "Parity check must pass for this exact upstream revision "
-                "(including the known failure trajectory) before locking."
+                "(including the known failure trajectory and a valid verification mode) "
+                "before locking."
             ),
             status_code=409,
         )
@@ -1970,6 +1974,11 @@ def finalize_locked_benchmark_import(
         "frozen_summary": _frozen_summary(spec, locked_import),
     }
 
+    from simulate.serializers.harness_job import HarnessJobCreateSerializer
+
+    canonical_retry = dict(
+        HarnessJobCreateSerializer().fields["retry"].run_validation({})
+    )
     payload = {
         "source": {
             "kind": "public_benchmark",
@@ -1985,11 +1994,7 @@ def finalize_locked_benchmark_import(
             "parallelism": 1,
             "max_duration_seconds": max(timeout_seconds, 360),
         },
-        "retry": {
-            "max_infrastructure_attempts": 2,
-            "initial_backoff_seconds": 1.0,
-            "max_backoff_seconds": 15.0,
-        },
+        "retry": canonical_retry,
         "scenario_count": len(selected_tasks),
         "seed": secrets.randbits(SEED_BITS),
         "metadata": {
@@ -2192,8 +2197,9 @@ def benchmark_release_metadata(job: HostedHarnessJob | None) -> dict[str, Any] |
     release = metadata.get("benchmark_release")
     if isinstance(release, dict) and release.get("benchmark_id"):
         copied = dict(release)
-        parity = (
-            copied.get("parity") if isinstance(copied.get("parity"), Mapping) else {}
+        raw_parity = copied.get("parity")
+        parity: Mapping[str, Any] = (
+            raw_parity if isinstance(raw_parity, Mapping) else {}
         )
         copied.setdefault(
             "source_mode",
@@ -2211,9 +2217,8 @@ def benchmark_release_summary_for_release(
     manifest = release.manifest or {}
     if manifest.get("source") != "public_benchmark" or not manifest.get("benchmark_id"):
         return None
-    parity = (
-        manifest.get("parity") if isinstance(manifest.get("parity"), Mapping) else {}
-    )
+    raw_parity = manifest.get("parity")
+    parity: Mapping[str, Any] = raw_parity if isinstance(raw_parity, Mapping) else {}
     benchmark_id = str(manifest["benchmark_id"])
     raw_upstream_total = manifest.get("upstream_total_tasks")
     if raw_upstream_total is None:

@@ -23,7 +23,6 @@ from accounts.models.workspace import Workspace
 from accounts.tests.test_rbac_regressions import _viewer_client
 from simulate.models import (
     BenchmarkImportStatus,
-    CallExecution,
     HarnessBenchmarkImport,
     HarnessLockedVersion,
     HarnessTaskSplit,
@@ -33,7 +32,6 @@ from simulate.models import (
     HostedHarnessReceipt,
     HostedHarnessScenario,
     TaskSplit,
-    TestExecution,
 )
 from simulate.selectors.agent_environments import listed_environment_jobs
 from simulate.selectors.runs import user_runs
@@ -1859,6 +1857,201 @@ class TestRound1ReviewRegressions:
         )
         assert p2.status_code == 202, p2.content
         assert p2.json()["parity_job_id"] != p1_job_id
+
+    def test_pinned_archives_env_json_and_seal_verification_mode_mismatch_refused(
+        self, auth_client, dispatch_spy, tmp_path, monkeypatch, settings
+    ):
+        pinned_url = (
+            "https://codeload.github.com/sierra-research/tau-bench/tar.gz/"
+            + "59a200c"
+            + "0" * 33
+        )
+        pinned_sha = "a" * 64
+        settings.HARNESS_BENCHMARK_PINNED_ARCHIVES = None
+        monkeypatch.setenv(
+            "HARNESS_BENCHMARK_PINNED_ARCHIVES",
+            json.dumps(
+                {
+                    "tau-bench-airline@59a200c": {
+                        "url": pinned_url,
+                        "sha256": pinned_sha,
+                    }
+                }
+            ),
+        )
+
+        created = auth_client.post(
+            IMPORTS_URL,
+            {
+                "benchmark_id": "tau-bench-airline",
+                "upstream_revision": "59a200c",
+                "task_selection_mode": "subset",
+                "selected_task_ids": ["airline-1"],
+            },
+            format="json",
+        ).json()
+        import_id = created["id"]
+
+        p_resp = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/parity-check/", {}, format="json"
+        )
+        assert p_resp.status_code == 202, p_resp.content
+        p_job = HostedHarnessJob.no_workspace_objects.get(
+            id=p_resp.json()["parity_job_id"]
+        )
+        meta = benchmark_job_of(p_job)
+        assert meta is not None
+        assert meta["pinned_archive_url"] == pinned_url
+        assert meta["expected_sha256"] == pinned_sha
+
+        imp = HarnessBenchmarkImport.no_workspace_objects.get(id=import_id)
+        complete_benchmark_job(
+            p_job, _write_parity_result(tmp_path / "p-live", benchmark_import=imp)
+        )
+        imp.refresh_from_db()
+        assert imp.status == BenchmarkImportStatus.PARITY_PASSED
+        assert (
+            imp.parity_report["verification_mode"]
+            == VERIFICATION_MODE_LIVE_WORLD_REPLAY
+        )
+
+        # Dispatch lock, then simulate E2B trying to seal with drifted verification_mode
+        l_resp = auth_client.post(f"{IMPORTS_URL}{import_id}/lock/", {}, format="json")
+        assert l_resp.status_code == 202, l_resp.content
+        l_job = HostedHarnessJob.no_workspace_objects.get(
+            id=l_resp.json()["lock_job_id"]
+        )
+        imp.refresh_from_db()
+        # Mutate parity_report copy passed only to _write_seal_result so archive claims bundled mode
+        imp.parity_report = {
+            **imp.parity_report,
+            "verification_mode": VERIFICATION_MODE_PINNED_REPLAY,
+        }
+        drifted_seal_dir = _write_seal_result(
+            tmp_path / "seal-drifted-mode", benchmark_import=imp
+        )
+        settled = complete_benchmark_job(l_job, drifted_seal_dir)
+        assert settled.state == HostedHarnessJob.State.FAILED
+        assert settled.failure["code"] == "benchmark_seal_verification_mode_mismatch"
+        imp.refresh_from_db()
+        assert imp.status == BenchmarkImportStatus.PARITY_PASSED
+
+    def test_missing_verdict_world_boot_fault_stays_ungraded_while_agent_error_counts(
+        self, auth_client, dispatch_spy, tmp_path
+    ):
+        locked = _import_and_lock_via_e2b(
+            auth_client,
+            tmp_path,
+            benchmark_id="tau-bench-airline",
+            task_selection_mode="subset",
+            selected_task_ids=["airline-1"],
+            repeats=1,
+        )
+        env_job = HostedHarnessJob.no_workspace_objects.get(id=locked["environment_id"])
+
+        class _StubCall:
+            def __init__(self):
+                self.pk = None
+                self.call_metadata: dict[str, Any] = {}
+
+        # World-boot/sandbox fault with no trusted benchmark_verdict stays ungraded (errored=False)
+        c_world_fault = _StubCall()
+        v_fault = record_hosted_benchmark_verdict(
+            env_job,
+            c_world_fault,
+            verdict=None,
+            artifacts={"errored": True, "error_reason": "world server failed to boot"},
+            trusted_runner_receipt=True,
+            save=False,
+        )
+        assert v_fault is not None
+        assert v_fault["passed"] is False
+        assert v_fault["errored"] is False
+        assert v_fault["grading_status"] == "ungraded"
+        assert "world server failed to boot" in v_fault["reason"]
+
+        fault_score = compute_run_official_benchmark_score(
+            env_job,
+            None,
+            [{"scenario_key": "airline-1", "benchmark_grader": v_fault}],
+            selected_keys=["airline-1"],
+            repeats=1,
+        )
+        assert fault_score is not None
+        assert fault_score["score"] is None
+        assert fault_score["grading_status"] == "ungraded"
+        assert fault_score["ungraded_trials"] == 1
+        assert fault_score["errored_trials"] == 0
+
+        # Explicit ALK benchmark_verdict for target_agent_failed counts as errored=True (0.0)
+        c_agent_err = _StubCall()
+        v_agent_err = record_hosted_benchmark_verdict(
+            env_job,
+            c_agent_err,
+            verdict={
+                "grader_kind": "tau_bench_db_hash",
+                "benchmark_id": "tau-bench-airline",
+                "upstream_revision": locked["upstream_revision"],
+                "passed": False,
+                "errored": True,
+                "reason": "target_agent_failed",
+            },
+            trusted_runner_receipt=True,
+            save=False,
+        )
+        assert v_agent_err is not None
+        assert v_agent_err["errored"] is True
+        agent_err_score = compute_run_official_benchmark_score(
+            env_job,
+            None,
+            [{"scenario_key": "airline-1", "benchmark_grader": v_agent_err}],
+            selected_keys=["airline-1"],
+            repeats=1,
+        )
+        assert agent_err_score is not None
+        assert agent_err_score["score"] == 0.0
+        assert agent_err_score["errored_trials"] == 1
+
+    def test_locked_benchmark_has_canonical_retry_and_scoped_piece_files_fallback(
+        self, auth_client, organization, workspace, tmp_path, dispatch_spy
+    ):
+        """P2-B & P2-C: locked benchmark includes retryable_domains and piece_files only returns {} for benchmarks."""
+        from simulate.services.harness_versioning.draft_pieces import piece_files
+
+        locked = _import_and_lock_via_e2b(
+            auth_client,
+            tmp_path,
+            benchmark_id="tau-bench-airline",
+            task_selection_mode="subset",
+            subset_size=4,
+        )
+        env_job = HostedHarnessJob.no_workspace_objects.get(id=locked["environment_id"])
+
+        # P2-B: canonical retry config includes retryable_domains
+        retry_cfg = env_job.payload["retry"]
+        assert "retryable_domains" in retry_cfg
+        assert "infrastructure" in retry_cfg["retryable_domains"]
+
+        # P2-C: immutable locked public benchmark returns {} when archive_object_key is empty
+        class _EmptyVersion:
+            archive_object_key = ""
+
+        assert piece_files(env_job, "environment", _EmptyVersion()) == {}
+
+        # Non-benchmark environment with no authoring key & empty version archive fails loudly
+        non_bench_job = HostedHarnessJob.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            name="Non-benchmark prebuilt copy",
+            payload={"source": {"kind": "provider"}, "metadata": {}},
+            state=HostedHarnessJob.State.COMPLETED,
+        )
+        # Non-benchmark environment with no version yet still preserves origin/dev `{}` behavior
+        assert piece_files(non_bench_job, "environment", None) == {}
+        # Non-benchmark environment with a version whose archive_object_key is empty fails loudly
+        with pytest.raises(HostedHarnessError) as exc_info:
+            piece_files(non_bench_job, "environment", _EmptyVersion())
+        assert exc_info.value.code == "version_archive_missing"
 
 
 # =============================================================================================

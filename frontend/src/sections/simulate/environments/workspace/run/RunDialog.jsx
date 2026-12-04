@@ -116,7 +116,13 @@ export default function RunDialog({
     ),
   );
   // The split the user wants; it applies only while the picked pair is locked.
-  const [split, setSplit] = useState(() => initialPicks?.split || null);
+  const [split, setSplit] = useState(() => {
+    const initialSplit = initialPicks?.split || null;
+    if (env?.benchmarkRelease?.testOnly && initialSplit === "train") {
+      return null;
+    }
+    return initialSplit;
+  });
   const [splitTouched, setSplitTouched] = useState(false);
   // A re-run's versions stay picked once their plan resolves: "checking" until
   // then, "fellBack" to the defaults when they can't run now.
@@ -374,7 +380,8 @@ export default function RunDialog({
     // agent version is pickable only when the server says true, while an
     // environment or suite default carries `pickable: null` unless it is a
     // release, so only an explicit false rules it out.
-    const pinnable = (version) => Boolean(version) && version.pickable !== false;
+    const pinnable = (version) =>
+      Boolean(version) && version.pickable !== false;
     const canPinRuns =
       pinnable(data?.defaults?.environment) && pinnable(data?.defaults?.suite);
     const resolvedPicks = canPinRuns ? selected : picks;

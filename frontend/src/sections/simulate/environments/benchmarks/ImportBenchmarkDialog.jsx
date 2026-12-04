@@ -57,7 +57,7 @@ function initialFormFor(benchmark, initialRevision) {
  * Also opened from Screen 7's Versions upstream update row with
  * `initialBenchmarkId`, `initialRevision`, and `supersedesEnvironmentId`.
  */
-export default function ImportBenchmarkDialog({
+function ImportBenchmarkDialogContent({
   open,
   onClose,
   initialBenchmarkId = null,
@@ -599,6 +599,19 @@ export default function ImportBenchmarkDialog({
       </Box>
     </ModalWrapper>
   );
+}
+
+ImportBenchmarkDialogContent.propTypes = {
+  open: PropTypes.bool.isRequired,
+  onClose: PropTypes.func.isRequired,
+  initialBenchmarkId: PropTypes.string,
+  initialRevision: PropTypes.string,
+  supersedesEnvironmentId: PropTypes.string,
+};
+
+export default function ImportBenchmarkDialog({ open, ...props }) {
+  if (!open) return null;
+  return <ImportBenchmarkDialogContent open={open} {...props} />;
 }
 
 ImportBenchmarkDialog.propTypes = {

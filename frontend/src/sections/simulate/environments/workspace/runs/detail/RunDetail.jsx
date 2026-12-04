@@ -93,6 +93,27 @@ import {
   debugFailuresBlockedReason,
 } from "src/sections/test-detail/debugFailuresRule";
 
+function BenchmarkRunOfficialScore({ envId, executionId, live }) {
+  const benchmarkReport = useHarnessRunReport(envId, executionId, null, {
+    live,
+  });
+  const officialBenchmarkScore =
+    benchmarkReport.data?.officialBenchmarkScore || null;
+  if (!officialBenchmarkScore) return null;
+  return (
+    <OfficialBenchmarkScoreCard
+      officialScore={officialBenchmarkScore}
+      sx={{ mt: 1.5, mb: 1.5 }}
+    />
+  );
+}
+
+BenchmarkRunOfficialScore.propTypes = {
+  envId: PropTypes.string,
+  executionId: PropTypes.string,
+  live: PropTypes.bool,
+};
+
 /**
  * The designer-style run/execution detail page.
  *
@@ -216,14 +237,6 @@ export default function RunDetail({
   const live =
     identity?.status === "running" || identity?.status === "cancelling";
   const hasBenchmarkReport = Boolean(env?.benchmarkRelease);
-  const benchmarkReport = useHarnessRunReport(
-    hasBenchmarkReport ? env?.id : null,
-    executionId,
-    null,
-    { live },
-  );
-  const officialBenchmarkScore =
-    benchmarkReport.data?.officialBenchmarkScore || null;
   const showReportTab = Boolean(env?.composition || env?.benchmarkRelease);
   const stopNotice = stopNoticeOf(identity, live);
   // A new diagnosis needs enough connected calls and a failing one; the server
@@ -698,10 +711,11 @@ export default function RunDetail({
         {/* The tabs sit close under the header's divider; 16px above them
             read as an empty band. */}
         <Box sx={{ px: 2, pb: 2, pt: 0.5 }}>
-          {officialBenchmarkScore && (
-            <OfficialBenchmarkScoreCard
-              officialScore={officialBenchmarkScore}
-              sx={{ mt: 1.5, mb: 1.5 }}
+          {hasBenchmarkReport && (
+            <BenchmarkRunOfficialScore
+              envId={env?.id}
+              executionId={executionId}
+              live={live}
             />
           )}
           <CustomTabs
@@ -733,7 +747,7 @@ export default function RunDetail({
 
           {tab === "tasks" && (
             <>
-              {(officialBenchmarkScore || hasBenchmarkReport) && (
+              {hasBenchmarkReport && (
                 <Box sx={{ mb: 1.5 }}>
                   <Typography
                     sx={{

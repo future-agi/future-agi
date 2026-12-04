@@ -24,7 +24,15 @@ from simulate.services.hosted_harness_validation import validate_jsonb_strings
 BENCHMARK_VERDICT_SCHEMA = "futureagi.benchmark-verdict.v1"
 
 VERIFICATION_MODE_PINNED_REPLAY = "pinned_reference_replay"
+VERIFICATION_MODE_PINNED_TRAJECTORY_REPLAY = "pinned_reference_trajectory_replay"
 VERIFICATION_MODE_LIVE_WORLD_REPLAY = "live_upstream_world_replay"
+VALID_VERIFICATION_MODES = frozenset(
+    {
+        VERIFICATION_MODE_LIVE_WORLD_REPLAY,
+        VERIFICATION_MODE_PINNED_REPLAY,
+        VERIFICATION_MODE_PINNED_TRAJECTORY_REPLAY,
+    }
+)
 SOURCE_MODE_UPSTREAM_CHECKOUT = "upstream_checkout"
 SOURCE_MODE_PINNED_ARCHIVE = "pinned_archive"
 SOURCE_MODE_BUNDLED_FIXTURES = "bundled_fixtures"
@@ -444,7 +452,8 @@ def record_hosted_benchmark_verdict(
       ``failed_tests`` observations are evaluated purely in Python (zero subprocesses).
     - Missing trusted verdicts on ``tau_bench_db_hash`` / ``tau2_dual_control`` (or any
       untrusted SDK submission attempting to supply ``verdict`` or ``artifacts``) fail
-      closed as ``errored=True, passed=False, grading_status="ungraded"``.
+      closed as ``errored=False, passed=False, grading_status="ungraded"`` (tracked in
+      ``ungraded_trials`` rather than deflating ``pass^k`` as an agent failure).
     """
     if environment_job is None or call_entry is None:
         return None
@@ -507,23 +516,19 @@ def record_hosted_benchmark_verdict(
         bool(trial_artifacts.get("errored"))
         or bool(str(trial_artifacts.get("error_reason") or "").strip())
     ):
+        # Missing trusted verdict on a sandbox/world-boot fault stays ungraded
+        # (errored=False, grading_status="ungraded") so platform/world faults
+        # never penalize the agent; only an explicit ALK benchmark_verdict with
+        # errored=True counts as an agent trial error.
         error_reason = (
             str(trial_artifacts.get("error_reason") or "").strip() or "sandbox error"
         )
-        stored = {
-            "grader_kind": expected_grader_kind,
-            "benchmark_id": str(meta["benchmark_id"]),
-            "release_id": str(meta["release_id"]),
-            "upstream_revision": str(meta["upstream_revision"]),
-            "passed": False,
-            "reward": 0.0,
-            "timed_out": False,
-            "errored": True,
-            "reason": error_reason,
-            "graded_at": now_iso,
-        }
-        if scenario_key:
-            stored["task_id"] = str(scenario_key)
+        stored = _fail_closed_verdict(
+            meta=meta,
+            reason=error_reason,
+            now_iso=now_iso,
+            scenario_key=scenario_key,
+        )
     elif (
         trusted_runner_receipt
         and expected_grader_kind in TERMINAL_BENCH_GRADER_KINDS

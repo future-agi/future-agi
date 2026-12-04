@@ -224,10 +224,12 @@ export default function EnvironmentsHome() {
         onWayChange={setBuildWay}
         onClose={() => setBuildWay(null)}
       />
-      <ImportBenchmarkDialog
-        open={importOpen}
-        onClose={() => setImportOpen(false)}
-      />
+      {importOpen && (
+        <ImportBenchmarkDialog
+          open={importOpen}
+          onClose={() => setImportOpen(false)}
+        />
+      )}
     </Box>
   );
 }

@@ -113,15 +113,17 @@ export default function VersionsPanel({ env }) {
         upstreamUpdate={upstreamUpdate}
         onImport={() => setImportUpdateOpen(true)}
       />
-      <ImportBenchmarkDialog
-        open={importUpdateOpen}
-        onClose={() => setImportUpdateOpen(false)}
-        initialBenchmarkId={
-          upstreamUpdate.benchmarkId || env?.benchmarkRelease?.benchmarkId
-        }
-        initialRevision={upstreamUpdate.upstreamRevision}
-        supersedesEnvironmentId={env?.id}
-      />
+      {importUpdateOpen && (
+        <ImportBenchmarkDialog
+          open={importUpdateOpen}
+          onClose={() => setImportUpdateOpen(false)}
+          initialBenchmarkId={
+            upstreamUpdate.benchmarkId || env?.benchmarkRelease?.benchmarkId
+          }
+          initialRevision={upstreamUpdate.upstreamRevision}
+          supersedesEnvironmentId={env?.id}
+        />
+      )}
     </>
   ) : null;
 

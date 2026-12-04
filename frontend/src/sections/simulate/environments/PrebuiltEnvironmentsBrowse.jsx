@@ -94,10 +94,12 @@ export default function PrebuiltEnvironmentsBrowse() {
           }
         />
       </Box>
-      <ImportBenchmarkDialog
-        open={importOpen}
-        onClose={() => setImportOpen(false)}
-      />
+      {importOpen && (
+        <ImportBenchmarkDialog
+          open={importOpen}
+          onClose={() => setImportOpen(false)}
+        />
+      )}
     </Box>
   );
 }

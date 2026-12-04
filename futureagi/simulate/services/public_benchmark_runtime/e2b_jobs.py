@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import tarfile
 import urllib.parse
 import zlib
@@ -104,14 +105,36 @@ def benchmark_job_egress_domains(job: HostedHarnessJob) -> list[str]:
     return domains
 
 
+def _load_pinned_archives_config() -> Mapping[Any, Any]:
+    """Read ``HARNESS_BENCHMARK_PINNED_ARCHIVES`` from Django settings or env JSON."""
+    raw: Any = getattr(settings, "HARNESS_BENCHMARK_PINNED_ARCHIVES", None)
+    if raw is None or raw == "":
+        raw = os.environ.get("HARNESS_BENCHMARK_PINNED_ARCHIVES")
+    if isinstance(raw, Mapping):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            logger.warning("invalid_harness_benchmark_pinned_archives_json")
+            return {}
+        if isinstance(parsed, Mapping):
+            return parsed
+        logger.warning("invalid_harness_benchmark_pinned_archives_type")
+    return {}
+
+
 def _pinned_archive_for(
     spec: Any, upstream_revision: str
 ) -> tuple[str | None, str | None]:
-    """Resolve optional pinned archive URL & SHA-256 from Django settings or BenchmarkRevision."""
-    configured = getattr(settings, "HARNESS_BENCHMARK_PINNED_ARCHIVES", None)
-    if isinstance(configured, Mapping):
-        entry = configured.get(f"{spec.id}@{upstream_revision}") or configured.get(
-            (spec.id, upstream_revision)
+    """Resolve optional pinned archive URL & SHA-256 from settings/env or BenchmarkRevision."""
+    configured = _load_pinned_archives_config()
+    if configured:
+        nested = configured.get(spec.id)
+        entry = (
+            configured.get(f"{spec.id}@{upstream_revision}")
+            or configured.get((spec.id, upstream_revision))
+            or (nested.get(upstream_revision) if isinstance(nested, Mapping) else None)
         )
         if isinstance(entry, Mapping):
             url = str(entry.get("url") or entry.get("pinned_archive_url") or "").strip()
@@ -120,10 +143,10 @@ def _pinned_archive_for(
                 return url, sha or None
     rev_info = spec.revision_info(upstream_revision)
     if rev_info is not None:
-        url = getattr(rev_info, "pinned_archive_url", None)
-        sha = getattr(rev_info, "expected_sha256", None)
-        if url:
-            return str(url), str(sha) if sha else None
+        rev_url = getattr(rev_info, "pinned_archive_url", None)
+        rev_sha = getattr(rev_info, "expected_sha256", None)
+        if rev_url:
+            return str(rev_url), str(rev_sha) if rev_sha else None
     return None, None
 
 
@@ -523,6 +546,45 @@ def _prepare_seal_output(
             status_code=422,
         )
 
+    from simulate.services.public_benchmark_runtime.grading import (
+        VALID_VERIFICATION_MODES,
+    )
+
+    raw_expected_parity = meta.get("parity_summary")
+    expected_parity_summary: Mapping[str, Any] = (
+        raw_expected_parity if isinstance(raw_expected_parity, Mapping) else {}
+    )
+    expected_verification_mode = str(
+        expected_parity_summary.get("verification_mode") or ""
+    ).strip()
+    raw_manifest_parity = env_manifest.get("parity")
+    manifest_parity: Mapping[str, Any] = (
+        raw_manifest_parity if isinstance(raw_manifest_parity, Mapping) else {}
+    )
+    actual_manifest_mode = str(manifest_parity.get("verification_mode") or "").strip()
+    actual_result_mode = str(result.get("verification_mode") or "").strip()
+    if actual_manifest_mode not in VALID_VERIFICATION_MODES:
+        raise HostedHarnessError(
+            "benchmark_seal_verification_mode_mismatch",
+            (
+                f"Sealed environment verification_mode {actual_manifest_mode!r} "
+                "is missing or invalid."
+            ),
+            status_code=422,
+        )
+    if expected_verification_mode and (
+        actual_manifest_mode != expected_verification_mode
+        or (actual_result_mode and actual_result_mode != expected_verification_mode)
+    ):
+        raise HostedHarnessError(
+            "benchmark_seal_verification_mode_mismatch",
+            (
+                f"Sealed verification_mode {actual_manifest_mode!r} does not match "
+                f"parity verification_mode {expected_verification_mode!r}."
+            ),
+            status_code=422,
+        )
+
     raw_tools = _parse_json_member(env_files, "tools.json", default=[])
     if isinstance(raw_tools, Mapping) and isinstance(raw_tools.get("tools"), list):
         raw_tool_items = raw_tools["tools"]
@@ -534,7 +596,8 @@ def _prepare_seal_output(
     for item in raw_tool_items:
         if not isinstance(item, Mapping):
             continue
-        fn = item.get("function") if isinstance(item.get("function"), Mapping) else {}
+        raw_fn = item.get("function")
+        fn: Mapping[str, Any] = raw_fn if isinstance(raw_fn, Mapping) else {}
         tool_name = str(item.get("name") or fn.get("name") or "").strip()
         if not tool_name:
             continue
@@ -622,21 +685,21 @@ def _prepare_seal_output(
             if isinstance(parsed_us, Mapping):
                 user_sim_doc = parsed_us
 
-        persona = personas_by_key.get(task_id) or {}
+        matched_persona: Mapping[str, Any] = personas_by_key.get(task_id) or {}
         instruction = str(
             sc_doc.get("instruction")
             or sc_doc.get("prompt")
             or user_sim_doc.get("instruction")
-            or persona.get("situation")
-            or persona.get("goal")
-            or persona.get("persona")
+            or matched_persona.get("situation")
+            or matched_persona.get("goal")
+            or matched_persona.get("persona")
             or ""
         )
         raw_tests = sc_doc.get("tests")
         if raw_tests is None:
             raw_tests = sc_doc.get("checks")
         if raw_tests is None:
-            raw_tests = persona.get("outcome")
+            raw_tests = matched_persona.get("outcome")
         if isinstance(raw_tests, str):
             tests_str = raw_tests
         elif isinstance(raw_tests, list):
