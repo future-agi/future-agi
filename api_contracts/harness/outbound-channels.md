@@ -3,7 +3,8 @@
 **Date:** 2026-08-25 · **Status:** FROZEN — conform, don't redesign
 **Owners / defects:** Khushal (guest emitters) ↔ Azain (platform ingestion).
 **Pinned against:** seam contract ≥ v1.5.
-**Changelog:** 1.4 (2026-08-25) — `baseline_frozen` cardinality pinned:
+**Changelog:** 1.4-live-view (2026-12-04, LV-03 / TH-12550) — Outbound vocabulary v1.4 live-view extension: added six new event types (`heartbeat`, `scenario_turn`, `scenario_grading`, `provider_paused`, `provider_resumed`, `call_monitor`) with normative JSON Schemas, extended `call_connected` coverage to `phone` and `livekit` call paths, added `provider_rate_limited` failure code (domain `connectivity`, not billed), and aligned `FailureDomain` with `artifact` already accepted by platform ingestion. Companion contract: `api_contracts/harness/live-view.md`.
+1.4 (2026-08-25) — `baseline_frozen` cardinality pinned:
 one event per store (multi-store bundles were ambiguous). Terminal/fence
 ordering clarified: "fenced never emits a terminal" means fenced before
 the terminal was delivered; a fence arriving after the delivered
@@ -34,7 +35,7 @@ platform's finalizer decides terminal truth.
 ## Shared vocabulary (inline, so this file is standalone)
 
 `FailureDomain`: `agent` · `simulator` · `environment` · `connectivity` ·
-`infrastructure` · `grading` · `platform_sync`.
+`infrastructure` · `grading` · `platform_sync` · `artifact`.
 
 `HarnessStage`: `queued`, `acquiring_source`, `understanding_agent`,
 `generating_environment`, `building_environment`, `validating_environment`,
@@ -95,8 +96,8 @@ process's environment or argv.
   "expires_at": "2026-08-25T12:00:00.000Z",
   "token": "bearer",
   "endpoints": {
-    "events":    "https://<platform>/simulate/api/harness/attempts/<attempt_id>/events/",
-    "results":   "https://<platform>/simulate/api/harness/attempts/<attempt_id>/results/",
+    "events": "https://<platform>/simulate/api/harness/attempts/<attempt_id>/events/",
+    "results": "https://<platform>/simulate/api/harness/attempts/<attempt_id>/results/",
     "artifacts": "https://<platform>/simulate/api/harness/attempts/<attempt_id>/artifacts/",
     "scenarios": "https://<platform>/simulate/api/harness/attempts/<attempt_id>/scenarios/"
   }
@@ -115,7 +116,7 @@ process's environment or argv.
   provision/begin responses are the only reads; no finalization.
 - **Binding:** the token's attempt is authoritative; a body whose
   `job_id`/`attempt_id`/`attempt_number` disagrees → `403
-  attempt_mismatch`.
+attempt_mismatch`.
 - **Supersession:** `attempt_number` (1-based, monotonic per job) appears
   here and on every event and receipt; ingestion rejects writes from
   below the job's high-water number (`409 attempt_superseded`), which
@@ -147,17 +148,17 @@ turns spine §0 step 6's catch-all from an accident into the rule). No
 event is emitted for any of these. Codes (typed on the guest's
 `CapabilitiesError`):
 
-| code | meaning |
-|---|---|
-| `capabilities_file_missing` | the gateway never performed spine §0 step 4 |
-| `capabilities_file_unreadable` | OS-level read failure (permission, IO) |
-| `capabilities_file_malformed` | not parseable JSON, or not a JSON object |
-| `capabilities_field_invalid` | a field fails schema validation (messages built from field paths only — never echo values: the file carries the bearer) |
-| `capabilities_schema_unsupported` | `schema_version` this guest does not implement |
-| `capabilities_endpoint_invalid` | an endpoint violates shape rules (e.g. trailing slash) |
-| `capabilities_endpoint_insecure` | a non-`https` endpoint (all traffic is outbound HTTPS) |
-| `capabilities_expired` | `expires_at` already past at load — an infrastructure fault, NOT a supersession; must not surface as exit 3 |
-| `capabilities_attempt_mismatch` | an endpoint's `<attempt_id>` path segment disagrees with the declared `attempt_id` — caught locally instead of as the platform's eventual `403` |
+| code                              | meaning                                                                                                                                         |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `capabilities_file_missing`       | the gateway never performed spine §0 step 4                                                                                                     |
+| `capabilities_file_unreadable`    | OS-level read failure (permission, IO)                                                                                                          |
+| `capabilities_file_malformed`     | not parseable JSON, or not a JSON object                                                                                                        |
+| `capabilities_field_invalid`      | a field fails schema validation (messages built from field paths only — never echo values: the file carries the bearer)                         |
+| `capabilities_schema_unsupported` | `schema_version` this guest does not implement                                                                                                  |
+| `capabilities_endpoint_invalid`   | an endpoint violates shape rules (e.g. trailing slash)                                                                                          |
+| `capabilities_endpoint_insecure`  | a non-`https` endpoint (all traffic is outbound HTTPS)                                                                                          |
+| `capabilities_expired`            | `expires_at` already past at load — an infrastructure fault, NOT a supersession; must not surface as exit 3                                     |
+| `capabilities_attempt_mismatch`   | an endpoint's `<attempt_id>` path segment disagrees with the declared `attempt_id` — caught locally instead of as the platform's eventual `403` |
 
 ## Channel 1 — Events
 
@@ -168,14 +169,23 @@ event is emitted for any of these. Codes (typed on the guest's
 {
   "schema_version": "futureagi.harness-event.v1",
   "events": [
-    { "event_id": "event_<32hex-or-uuid>",
-      "job_id": "uuid", "attempt_id": "uuid", "attempt_number": 1,
+    {
+      "event_id": "event_<32hex-or-uuid>",
+      "job_id": "uuid",
+      "attempt_id": "uuid",
+      "attempt_number": 1,
       "sequence": 17,
       "emitted_at": "2026-08-25T10:14:03.412Z",
       "stage": "running",
       "type": "scenario_started",
-      "payload": { "scenario_key": "…", "world_index": 2, "scenario_attempt": 1 },
-      "digest": "sha256:<64-hex of canonical payload>" } ]
+      "payload": {
+        "scenario_key": "…",
+        "world_index": 2,
+        "scenario_attempt": 1
+      },
+      "digest": "sha256:<64-hex of canonical payload>"
+    }
+  ]
 }
 ```
 
@@ -190,7 +200,7 @@ malformed ack must not be able to discard pending records (v1.3).
   legal; strict UUID not required).
 - **Sequencing:** one allocator, one lock, assigned at spool append,
   contiguous from 1. The platform orders by `(attempt_number,
-  sequence)`; **the watermark is highest-processed** — accepted AND
+sequence)`; **the watermark is highest-processed** — accepted AND
   rejected sequences both advance it, so a rejected event closes its
   sequence and creates no gap. Genuine gaps (lost batches) are held up
   to 60s, then released and recorded.
@@ -220,13 +230,21 @@ malformed ack must not be able to discard pending records (v1.3).
     try's provider call is placed; both nonblank strings ≤255 chars, and
     `scenario_key` must be registered for the job (else per-event
     rejection `scenario_unknown`). A stopped run's provider calls are
-    checked by these ids.
+    checked by these ids. **v1.4 coverage:** emitted immediately for
+    `vapi`, `retell`, `phone`, and `livekit` call paths (previously Vapi
+    web and Retell web only).
+  - `heartbeat` `{active, queued}` — v1.4 live-view liveness signal (schema below).
+  - `scenario_turn` `{scenario_key, turn, role, participant, start_ms, end_ms, text, truncated, interrupted, tool_calls, handoff}` — v1.4 per-turn live transcript/tool event (schema below).
+  - `scenario_grading` `{scenario_key}` — v1.4 transition from active call to grading (schema below).
+  - `provider_paused` `{provider, status_code, retry_after_s, queued}` — v1.4 provider 429/503 throttling pause (schema below).
+  - `provider_resumed` `{provider}` — v1.4 provider throttling cleared (schema below).
+  - `call_monitor` `{scenario_key, provider, listen_url, expires_at}` — v1.4 Vapi live-listen capability URL, redacted before DB storage (schema below).
   - `log` `{level, message}` — `level` ∈ `debug|info|warning|error`;
     truncated to fit with a trailing `…[truncated]` marker.
   - `terminal` `{stage, reason, failure, scenario_counts}` — exactly one
     per attempt, last emitted. `stage` ∈ the terminal three, equal to
     the event-level `stage`; `reason` ∈ `null | ttl_exceeded |
-    user_canceled` (a fenced attempt never emits a terminal event — it
+user_canceled` (a fenced attempt never emits a terminal event — it
     exits 3; ordering clarification, v1.4: "fenced" here means fenced
     BEFORE the terminal event was delivered — a fence that lands after
     the terminal is on the wire but before later traffic, e.g. the
@@ -237,8 +255,359 @@ malformed ack must not be able to discard pending records (v1.3).
     `scenario_counts` `{passed, failed, errored, skipped}` (advisory —
     receipts are the truth).
 - **Redaction (enforced before emit):** no secret values, no endpoint
-  userinfo, no raw audio/transcript content; the emitter runs the same
-  secret-content scan as the artifact sealer.
+  userinfo, no raw audio bytes; the emitter runs the same secret-content
+  scan as the artifact sealer before emitting any event (including
+  `scenario_turn.text`, `tool_calls[].args_preview`, and
+  `tool_calls[].result_preview`). `call_monitor.listen_url` is a
+  provider capability URL — see the v1.4 security rules below.
+
+## Outbound Vocabulary v1.4 — Live View Events (FROZEN)
+
+All six v1.4 event types travel inside the unchanged Channel 1 envelope
+(`schema_version: "futureagi.harness-event.v1"`, `event_id`, `job_id`,
+`attempt_id`, `attempt_number`, `sequence`, `emitted_at`, `stage`, `type`,
+`payload`, `digest`), with batch size ≤ 100 and per-event `payload` ≤ 32 KB.
+
+**Deployment ordering & forward compatibility (Gate G2 → G3):** platform
+ingestion rejects unknown event types per event (`event_type_unknown`).
+Platform ingestion MUST accept all six v1.4 event types before an ALK release
+that emits them ships. Events remain best-effort: if an older platform rejects
+a v1.4 event, the guest logs it and continues the run without failing trials.
+To preserve forward compatibility on payload evolution, all v1.4 event payload
+JSON Schemas set `"additionalProperties": true` so platform ingestion ignores
+unknown additive fields (while still validating required fields, enum values,
+bounds, and the 32 KB payload cap). Introducing any new field that platform or
+UI behavior depends on still requires a `kind: "contract"` review and
+platform-first deployment before ALK relies on it.
+
+**Guest liveness rule:** every accepted guest event batch advances
+`HostedHarnessAttempt.last_guest_event_at`. The platform's 15 s sandbox poll
+MUST NEVER update `last_guest_event_at`.
+
+### Summary table
+
+| Type                          | Emitted                                                                             | Flush       |
+| ----------------------------- | ----------------------------------------------------------------------------------- | ----------- |
+| `heartbeat`                   | Every 5 s while the job runs, including during provisioning                         | Immediate   |
+| `scenario_turn`               | After each completed turn (voice: utterance end; chat: each message)                | ≤ 2 s timer |
+| `scenario_grading`            | When a trial's call has ended and grading starts                                    | Immediate   |
+| `provider_paused`             | On a provider 429 or 503 that pauses new calls                                      | Immediate   |
+| `provider_resumed`            | When calls resume after a provider pause                                            | Immediate   |
+| `call_monitor`                | Right after `call_connected` when Vapi returns a `listenUrl`                        | Immediate   |
+| `call_connected` _(extended)_ | Immediately when a trial's call connects on `vapi`, `retell`, `phone`, or `livekit` | Immediate   |
+
+`scenario_key` in every per-trial event is the receipt's `scenario_key`
+(`HostedHarnessExecution.execution_key`), never the authored scenario slug
+when trials > 1.
+
+### JSON Schema: `heartbeat`
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://futureagi.com/schemas/harness/v1.4/events/heartbeat.json",
+  "title": "AlkHeartbeatEventPayload",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["active", "queued"],
+  "properties": {
+    "active": {
+      "type": "array",
+      "maxItems": 5000,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 255
+      },
+      "description": "Execution scenario_key values currently active in the guest."
+    },
+    "queued": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Number of trials still queued locally in the guest."
+    }
+  }
+}
+```
+
+### JSON Schema: `scenario_turn`
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://futureagi.com/schemas/harness/v1.4/events/scenario_turn.json",
+  "title": "AlkScenarioTurnEventPayload",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "scenario_key",
+    "turn",
+    "role",
+    "participant",
+    "start_ms",
+    "end_ms",
+    "text",
+    "truncated",
+    "interrupted",
+    "tool_calls",
+    "handoff"
+  ],
+  "properties": {
+    "scenario_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "description": "Trial execution_key matching the receipt's scenario_key."
+    },
+    "turn": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Zero-based monotonic turn index within the trial."
+    },
+    "role": {
+      "type": "string",
+      "enum": ["caller", "agent", "worker", "system"],
+      "description": "Speaker role for the turn."
+    },
+    "participant": {
+      "type": "string",
+      "maxLength": 120,
+      "description": "Display name or participant identifier (e.g. caller, agent, worker id)."
+    },
+    "start_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Monotonic offset in milliseconds from trial call start when the turn began."
+    },
+    "end_ms": {
+      "type": ["integer", "null"],
+      "minimum": 0,
+      "description": "Monotonic offset in milliseconds when the turn ended, or null if unknown."
+    },
+    "text": {
+      "type": "string",
+      "maxLength": 4000,
+      "description": "Redacted utterance or message text, capped at 4000 characters."
+    },
+    "truncated": {
+      "type": "boolean",
+      "description": "True when text or any tool preview was truncated to stay within payload limits."
+    },
+    "interrupted": {
+      "type": "boolean",
+      "description": "True when the utterance was interrupted by barge-in or caller cut-in."
+    },
+    "tool_calls": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "id",
+          "name",
+          "status",
+          "latency_ms",
+          "args_preview",
+          "result_preview"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "status": {
+            "type": "string",
+            "enum": ["pending", "ok", "error"]
+          },
+          "latency_ms": {
+            "type": ["integer", "null"],
+            "minimum": 0
+          },
+          "args_preview": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "result_preview": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      },
+      "description": "Inline tool calls associated with this turn (empty array when none)."
+    },
+    "handoff": {
+      "type": ["object", "null"],
+      "additionalProperties": true,
+      "required": ["from", "to"],
+      "properties": {
+        "from": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        }
+      },
+      "description": "Participant handoff triggered during this turn, or null."
+    }
+  }
+}
+```
+
+### JSON Schema: `scenario_grading`
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://futureagi.com/schemas/harness/v1.4/events/scenario_grading.json",
+  "title": "AlkScenarioGradingEventPayload",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["scenario_key"],
+  "properties": {
+    "scenario_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "description": "Trial execution_key transitioning from active call to grading."
+    }
+  }
+}
+```
+
+### JSON Schema: `provider_paused`
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://futureagi.com/schemas/harness/v1.4/events/provider_paused.json",
+  "title": "AlkProviderPausedEventPayload",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["provider", "status_code", "retry_after_s", "queued"],
+  "properties": {
+    "provider": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Voice or agent provider returning throttle responses (e.g. vapi, retell)."
+    },
+    "status_code": {
+      "type": "integer",
+      "enum": [429, 503],
+      "description": "HTTP status code returned by the provider."
+    },
+    "retry_after_s": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3600,
+      "description": "Retry backoff in seconds derived from Retry-After or provider backoff policy."
+    },
+    "queued": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Number of queued calls held while the provider pause is active."
+    }
+  }
+}
+```
+
+### JSON Schema: `provider_resumed`
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://futureagi.com/schemas/harness/v1.4/events/provider_resumed.json",
+  "title": "AlkProviderResumedEventPayload",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["provider"],
+  "properties": {
+    "provider": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Provider whose pause has cleared."
+    }
+  }
+}
+```
+
+### JSON Schema: `call_monitor`
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://futureagi.com/schemas/harness/v1.4/events/call_monitor.json",
+  "title": "AlkCallMonitorEventPayload",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["scenario_key", "provider", "listen_url", "expires_at"],
+  "properties": {
+    "scenario_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "description": "Trial execution_key for the live monitored call."
+    },
+    "provider": {
+      "type": "string",
+      "enum": ["vapi"],
+      "description": "Monitor provider (only vapi is supported in v1)."
+    },
+    "listen_url": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^wss?://",
+      "minLength": 1,
+      "maxLength": 2048,
+      "description": "Ephemeral capability WebSocket URL for live audio monitoring."
+    },
+    "expires_at": {
+      "type": ["string", "null"],
+      "format": "date-time",
+      "description": "RFC 3339 UTC timestamp when the listen URL expires, or null if tied to call lifetime."
+    }
+  }
+}
+```
+
+**`call_monitor` security rules (normative):**
+
+- `listen_url` is a bearer capability URL. Platform ingestion MUST redact
+  `listen_url` BEFORE persisting `HostedHarnessEvent.payload` to the database
+  (persisted payload retains `{scenario_key, provider, expires_at, redacted: true}`
+  and NEVER stores `listen_url` in clear).
+- Platform stores the raw `listen_url` ONLY in ephemeral Redis cache with TTL
+  capped to call length (max 3600 s), deleted immediately when the trial's
+  receipt lands or the run stops.
+- `listen_url` MUST NEVER appear in stored `HostedHarnessEvent` rows,
+  application logs, Sentry breadcrumbs, `/live/events/`, WebSocket push
+  frames, or public share payloads. It is served exclusively in
+  `GET /simulate/v3/test-executions/{test_execution_id}/live/trials/{call_execution_id}/`
+  under `listen.url` to authenticated workspace members with read access to
+  the run.
+
+### New ALK Failure Code (v1.4): `provider_rate_limited`
+
+| Code                    | Domain         | Ownership                           | Billed | Retry / Resume                                                                                                                                                                                                                                              |
+| ----------------------- | -------------- | ----------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider_rate_limited` | `connectivity` | Platform / connectivity (not agent) | No     | Retried after `Retry-After`; queued calls hold; if unrecoverable, trial is `state: "interrupted"`, `verdict: null` (counted in `counts.interrupted`, never counted against agent or in `done`/`not_scored`) and eligible for Resume ("Retry N interrupted") |
+
+`connectivity` is in `PLATFORM_FAILURE_DOMAINS` (`infrastructure`,
+`connectivity`, `platform_sync`), so `provider_rate_limited` is never counted
+as an agent failure and never billed.
 
 **Cancellation signal (spine §0/§5):** the gateway writes
 `/run/futureagi/cancel.json` `{"reason": "user_canceled" |
@@ -257,22 +626,32 @@ resolves. The failed first try is recorded by `scenario_retried` /
 ```json
 {
   "schema_version": "futureagi.harness-result.v1",
-  "job_id": "uuid", "attempt_id": "uuid", "attempt_number": 1,
+  "job_id": "uuid",
+  "attempt_id": "uuid",
+  "attempt_number": 1,
   "scenario_key": "suspended-account-blocked",
   "scenario_id": "<platform id from pre-allocation>",
   "scenario_attempt": 1,
   "world_index": 2,
   "status": "passed | failed | errored | skipped",
-  "sub_goals": [ { "name": "…", "held": true, "reason": null,
-                   "judged": false } ],
+  "sub_goals": [{ "name": "…", "held": true, "reason": null, "judged": false }],
   "evaluations": [
-    { "name": "customer_agent_task_completion", "kind": "metric",
-      "score": 0.86, "reason": "…" },
-    { "name": "…", "kind": "checkpoint", "passed": true, "reason": "…" } ],
-  "call": { "started_at": "…", "ended_at": "…", "duration_ms": 184211,
-            "turns": 5,
-            "transcript_artifact": "sha256:<id> | null",
-            "recording_artifacts": ["sha256:<id>"] },
+    {
+      "name": "customer_agent_task_completion",
+      "kind": "metric",
+      "score": 0.86,
+      "reason": "…"
+    },
+    { "name": "…", "kind": "checkpoint", "passed": true, "reason": "…" }
+  ],
+  "call": {
+    "started_at": "…",
+    "ended_at": "…",
+    "duration_ms": 184211,
+    "turns": 5,
+    "transcript_artifact": "sha256:<id> | null",
+    "recording_artifacts": ["sha256:<id>"]
+  },
   "failure": null,
   "digest": "sha256:<64-hex>"
 }
@@ -284,7 +663,7 @@ resolves. The failed first try is recorded by `scenario_retried` /
   carry `run_id`.
 - **Idempotency:** keyed `(job_id, scenario_key)`. Same key + digest →
   `200` duplicate. Same key, same attempt, different digest → `409
-  receipt_conflict` (platform keeps the first; guest logs, no retry).
+receipt_conflict` (platform keeps the first; guest logs, no retry).
   Higher `attempt_number` supersedes; lower → `409 attempt_superseded`.
 - `status`: `passed` (all sub-goals held) / `failed` (≥1 not held — an
   agent result) / `errored` (no verdict; `failure` set — the code table
@@ -357,13 +736,13 @@ not-expected.)
 **Artifact level table** (`job.artifacts.level`; ingestion reads the
 level off the job record):
 
-| level | must upload | must not upload |
-|---|---|---|
-| `metadata-only` | `build`, `result`, `log` | recordings, `trace`, `tool_trace`, `transcript` |
-| `traces` | + `trace`, `tool_trace`, `transcript` | recordings |
-| `traces-and-recordings` | + recordings | — |
-| `full` | same as traces-and-recordings, plus `other` is admitted | — |
-| `local-only` | rejected at hosted admission (`local_only_not_hosted`) | |
+| level                   | must upload                                             | must not upload                                 |
+| ----------------------- | ------------------------------------------------------- | ----------------------------------------------- |
+| `metadata-only`         | `build`, `result`, `log`                                | recordings, `trace`, `tool_trace`, `transcript` |
+| `traces`                | + `trace`, `tool_trace`, `transcript`                   | recordings                                      |
+| `traces-and-recordings` | + recordings                                            | —                                               |
+| `full`                  | same as traces-and-recordings, plus `other` is admitted | —                                               |
+| `local-only`            | rejected at hosted admission (`local_only_not_hosted`)  |                                                 |
 
 `other` is admitted only at `full`; it is never required at any level.
 
@@ -372,12 +751,22 @@ level off the job record):
 survive the redirect):
 
 ```json
-{ "schema_version": "futureagi.harness-manifest.v1",
-  "job_id": "uuid", "attempt_id": "uuid", "attempt_number": 1,
-  "entries": [ { "artifact_id": "sha256:<id>", "kind": "…",
-                 "size": 1048576, "scenario_key": "…" } ],
+{
+  "schema_version": "futureagi.harness-manifest.v1",
+  "job_id": "uuid",
+  "attempt_id": "uuid",
+  "attempt_number": 1,
+  "entries": [
+    {
+      "artifact_id": "sha256:<id>",
+      "kind": "…",
+      "size": 1048576,
+      "scenario_key": "…"
+    }
+  ],
   "complete": true,
-  "digest": "sha256:<64-hex of the whole object minus digest>" }
+  "digest": "sha256:<64-hex of the whole object minus digest>"
+}
 ```
 
 Idempotent on `(attempt_id, digest)` → `200`; the digest covers the
@@ -408,15 +797,15 @@ as evidence-partial, not invalid).
 
 ## Failure semantics summary
 
-| Condition | Guest | Platform |
-|---|---|---|
-| network / 5xx / 429 | spool + backoff (honor Retry-After) | — |
-| 401 expired / 403 fence, scope, mismatch | stop emitting, exit 3 | superseded; no infra retry |
-| 400 / 409 / 422 (item-level) | log, permanent for the item | reject; keep first on conflicts |
-| 404 | retry 3×, then finalize `platform_sync` | — |
-| 413 budget | stop non-reserved uploads, log, continue | reject |
-| duplicate event / artifact / manifest | — | idempotent accept |
-| manifest never acked | exit 0 after window | finalize `platform_sync`; receipts retained |
+| Condition                                | Guest                                    | Platform                                    |
+| ---------------------------------------- | ---------------------------------------- | ------------------------------------------- |
+| network / 5xx / 429                      | spool + backoff (honor Retry-After)      | —                                           |
+| 401 expired / 403 fence, scope, mismatch | stop emitting, exit 3                    | superseded; no infra retry                  |
+| 400 / 409 / 422 (item-level)             | log, permanent for the item              | reject; keep first on conflicts             |
+| 404                                      | retry 3×, then finalize `platform_sync`  | —                                           |
+| 413 budget                               | stop non-reserved uploads, log, continue | reject                                      |
+| duplicate event / artifact / manifest    | —                                        | idempotent accept                           |
+| manifest never acked                     | exit 0 after window                      | finalize `platform_sync`; receipts retained |
 
 ## Implementation deltas (code this contract changes)
 

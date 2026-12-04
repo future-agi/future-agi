@@ -1669,11 +1669,21 @@ class RunStopSerializer(serializers.Serializer):
         help_text="How a stop can be confirmed: our sandbox, the provider's calls, or"
         " never for an agent at its own URL.",
     )
-    provider = serializers.CharField(allow_null=True)
-    requested_at = serializers.DateTimeField()
-    confirmed_at = serializers.DateTimeField(allow_null=True)
+    provider = serializers.CharField(
+        allow_null=True,
+        help_text="Provider display name when kind is provider or LiveKit; null otherwise.",
+    )
+    requested_at = serializers.DateTimeField(
+        help_text="Timestamp when the stop was requested.",
+    )
+    confirmed_at = serializers.DateTimeField(
+        allow_null=True,
+        help_text="Timestamp when stop confirmation completed, or null while pending.",
+    )
     confirmed_by = serializers.ChoiceField(
-        choices=HostedHarnessJob.CancelConfirmation.choices, allow_null=True
+        choices=HostedHarnessJob.CancelConfirmation.choices,
+        allow_null=True,
+        help_text="Mechanism or outcome that settled the stop confirmation, or null while pending.",
     )
     reason = serializers.ChoiceField(
         choices=("no_key", "key_rejected", "no_target", "no_calls", "too_many_calls"),

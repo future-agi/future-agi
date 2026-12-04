@@ -785,6 +785,18 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "`true` starts a build from the reading stored on its agent version instead of reading the agent again. Turn it on after `HARNESS_AGENT_READING_ENABLED`, once the sandbox template carries an agent-learning-kit release that takes `--seed-contract`; a version with no stored reading is still read in the build."
 
     [[part.section.row]]
+    keys = ["SIMULATE_LIVE_VIEW_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` enables the Simulation Live View experience (`simulate.liveView` capability), live read/events/trial/cost/resume-plan/share/run-group endpoints, and WebSocket push updates for all organizations. `false` keeps the existing polling run page unchanged."
+
+    [[part.section.row]]
+    keys = ["SIMULATE_LIVE_VIEW_ORG_IDS"]
+    default = "Empty"
+    setups = ["S", "D", "H"]
+    text = "Optional comma-separated list of organization UUIDs enabled for Simulation Live View (`simulate.liveView`) while `SIMULATE_LIVE_VIEW_ENABLED` is `false`."
+
+    [[part.section.row]]
     keys = ["HARNESS_DESIGN_REVIEW_ENABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]

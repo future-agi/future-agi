@@ -22,6 +22,7 @@ from simulate.constants.harness_environment import (
     STATUS_RUNNING,
     WORKER_REASON_CODES,
 )
+from simulate.constants.live_view import ReadinessLineStatus
 from simulate.constants.run_outcome import OUTCOME_STATUSES
 from simulate.constants.scenario_faults import FAULT_MODES
 from simulate.models import HarnessNudge, HostedHarnessJob
@@ -3255,6 +3256,13 @@ class HarnessRunPlanQuerySerializer(serializers.Serializer):
         help_text="The split of the locked version the run would run; absent previews the scenarios "
         "selected.",
     )
+    trials = serializers.IntegerField(
+        min_value=1,
+        max_value=20,
+        default=1,
+        required=False,
+        help_text="Repeat trials per scenario used to calculate total conversations (1..20, default 1).",
+    )
 
     def validate_scenario_keys(self, value: str) -> list[str] | None:
         keys = [key.strip() for key in value.split(",") if key.strip()]
@@ -3277,6 +3285,48 @@ class HarnessBlockedToolSerializer(serializers.Serializer):
 
     tool = serializers.CharField()
     scenarios = HarnessBlockedScenarioSerializer(many=True)
+
+
+class HarnessRunPlanReadinessLineSerializer(serializers.Serializer):
+    """One per-check readiness summary line rendered in the run plan."""
+
+    check = serializers.CharField(
+        max_length=64,
+        help_text="Readiness catalogue check identifier (e.g. start, message, continuity, cancel).",
+    )
+    status = serializers.ChoiceField(
+        choices=ReadinessLineStatus.choices,
+        help_text="Measured readiness status for this check.",
+    )
+    detail = serializers.CharField(
+        allow_blank=True,
+        max_length=500,
+        help_text="Plain-English status detail displayed in the run plan.",
+    )
+
+
+class HarnessRunPlanBlockerSerializer(serializers.Serializer):
+    """An actionable preflight or readiness blocker that can be fixed inline from the run plan."""
+
+    code = serializers.CharField(
+        max_length=128,
+        help_text="Machine-readable blocker code (e.g. runtime_native_command_missing).",
+    )
+    field = serializers.CharField(
+        allow_null=True,
+        max_length=128,
+        help_text="Inline editable agent field name (e.g. start_command, session_id), or null.",
+    )
+    message = serializers.CharField(
+        max_length=500,
+        help_text="Plain-English explanation of what blocks this run.",
+    )
+    fix = serializers.CharField(
+        allow_null=True,
+        allow_blank=True,
+        max_length=500,
+        help_text="Actionable fix instruction shown beside the inline control, or null.",
+    )
 
 
 class HarnessRunPlanSerializer(serializers.Serializer):
@@ -3313,6 +3363,21 @@ class HarnessRunPlanSerializer(serializers.Serializer):
         child=serializers.CharField(),
         required=False,
         help_text="The scenarios a run of the split would run, in suite order; absent without a split.",
+    )
+    conversations = serializers.IntegerField(
+        min_value=0,
+        required=False,
+        help_text="Total conversations this run will execute (runnable scenarios multiplied by trials).",
+    )
+    readiness_lines = HarnessRunPlanReadinessLineSerializer(
+        many=True,
+        required=False,
+        help_text="Per-check readiness lines sourced from the readiness catalogue, including cancel status.",
+    )
+    blockers = HarnessRunPlanBlockerSerializer(
+        many=True,
+        required=False,
+        help_text="Actionable preflight blockers surfaced with optional inline field repair metadata.",
     )
 
 
