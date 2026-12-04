@@ -17,6 +17,7 @@ import pytest
 from django.test import TestCase
 from rest_framework import status
 
+from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models.ask import SimulateAsk
 from simulate.models.eval_config import SimulateEvalConfig
@@ -572,6 +573,81 @@ def test_the_same_launch_key_with_another_mapping_starts_no_second_ask_and_no_ch
     assert second.data["code"] == "launch_key_reused"
     assert again.status_code == status.HTTP_200_OK, again.data
     assert again.data["id"] == first.data["id"]
+    assert SimulateAsk.objects.count() == 1
+    queued.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_the_same_launch_key_with_a_config_of_another_same_named_eval_is_refused(
+    auth_client,
+    run,
+    calls,
+    template,
+    gate_passes,
+    by_use,
+    queued,
+    organization,
+    workspace,
+    user,
+):
+    """A repeat names its eval by name, and a config id picks one of the evals of
+    that name: a config id that picks another eval than the one launched is not
+    this launch, so the key is refused rather than answered with the first ask.
+    A config of the launched eval is the same launch."""
+    # A system eval of the same name: an organisation can't hold two, so the
+    # organisation's own is renamed while the other is made, then named back.
+    templates = EvalTemplate.no_workspace_objects
+    templates.filter(id=template.id).update(name=f"{template.name}-aside")
+    other = _agent_template(
+        organization,
+        workspace,
+        user,
+        criteria=NAMES_BOTH,
+        keys=("agent_prompt", "tool_calls"),
+    )
+    templates.filter(id=other.id).update(
+        owner=OwnerChoices.SYSTEM.value, organization=None, workspace=None
+    )
+    templates.filter(id=template.id).update(name=other.name)
+    assert other.name == template.name
+    theirs = SimulateEvalConfig.objects.create(
+        eval_template=other, run_test=run.run_test, name="theirs"
+    )
+    ours = SimulateEvalConfig.objects.create(
+        eval_template=template, run_test=run.run_test, name="ours"
+    )
+    key = uuid.uuid4()
+
+    first = _launch(
+        auth_client,
+        run,
+        requested=3,
+        launch_key=key,
+        questions=[_eval(template)],
+        answers=3,
+    )
+    swapped = _launch(
+        auth_client,
+        run,
+        requested=3,
+        launch_key=key,
+        questions=[_eval(template, eval_config_id=str(theirs.id))],
+        answers=3,
+    )
+    same = _launch(
+        auth_client,
+        run,
+        requested=3,
+        launch_key=key,
+        questions=[_eval(template, eval_config_id=str(ours.id))],
+        answers=3,
+    )
+
+    assert first.status_code == status.HTTP_201_CREATED, first.data
+    assert swapped.status_code == status.HTTP_409_CONFLICT, swapped.data
+    assert swapped.data["code"] == "launch_key_reused"
+    assert same.status_code == status.HTTP_200_OK, same.data
+    assert same.data["id"] == first.data["id"]
     assert SimulateAsk.objects.count() == 1
     queued.assert_called_once()
 

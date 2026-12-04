@@ -381,13 +381,16 @@ def earlier_launch(
     launch_key: uuid.UUID,
     sent: Sequence[Mapping[str, Any]],
     selection: dict,
+    config_templates: Mapping[str, str | None] | None = None,
 ) -> SimulateAsk | None:
     """The ask this run already launched under ``launch_key``, or None.
 
     ``asks`` is this run's asks as the person may read them; ``sent`` is the
     request's questions as ``sent_questions`` reads them, without reading any
-    eval again. A key that launched other calls or other questions is refused:
-    it was not this launch."""
+    eval again; ``config_templates`` is the eval each sent config id picks, by
+    question key (``sent_config_templates``). A key that launched other calls or
+    other questions, or an eval of the same name other than the one a config id
+    picks, is refused: it was not this launch."""
     ask = asks.filter(launch_key=launch_key).first()
     if ask is None:
         return None
@@ -401,9 +404,38 @@ def earlier_launch(
     same_questions = len(stored) == len(sent) and all(
         same_question(question, one) for question, one in zip(stored, sent, strict=True)
     )
-    if not (same_calls and same_questions):
+    picked = config_templates or {}
+    same_evals = same_questions and all(
+        str(question.get("eval_template_id")) == picked[one["key"]]
+        for question, one in zip(stored, sent, strict=True)
+        if one["key"] in picked
+    )
+    if not (same_calls and same_evals):
         raise launch_key_reused()
     return ask
+
+
+def sent_config_templates(
+    execution: TestExecution, questions: Sequence[Mapping[str, Any]]
+) -> dict[str, str | None]:
+    """The eval each config id sent picks, by question key, read from this run's
+    config rows and not from the eval (removed rows included, so a config removed
+    since the launch still names its eval). An id that is not this run's picks
+    nothing, which no launched question matches."""
+    wanted = {
+        f"q{index}": str(one["configured_eval"]["eval_config_id"])
+        for index, one in enumerate(questions, start=1)
+        if (one.get("configured_eval") or {}).get("eval_config_id") is not None
+    }
+    if not wanted:
+        return {}
+    rows = dict(
+        SimulateEvalConfig.all_objects.filter(
+            id__in=wanted.values(), run_test_id=execution.run_test_id
+        ).values_list("id", "eval_template_id")
+    )
+    found = {str(config): str(template) for config, template in rows.items()}
+    return {key: found.get(config) for key, config in wanted.items()}
 
 
 def _stored_value(stored: Mapping[str, Any], key: str) -> Any:
