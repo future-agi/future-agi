@@ -435,6 +435,65 @@ def test_a_revoke_evicts_the_key_from_collector_caches_after_commit(
     assert key.deleted is False
 
 
+def test_a_revoke_rereads_the_key_under_a_row_lock(tool_context):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from accounts.models.user import OrgApiKey
+
+    key = _someone_elses_key(tool_context)
+    table = f'"{OrgApiKey._meta.db_table}"'
+
+    with CaptureQueriesContext(connection) as queries:
+        result = run_tool("revoke_api_key", {"key_id": str(key.id)}, tool_context)
+
+    assert not result.is_error, result.content
+    on_keys = [q["sql"] for q in queries.captured_queries if table in q["sql"]]
+    locks = [i for i, sql in enumerate(on_keys) if "FOR UPDATE" in sql]
+    writes = [i for i, sql in enumerate(on_keys) if sql.startswith("UPDATE")]
+    assert locks, on_keys
+    assert writes, on_keys
+    assert locks[0] < writes[0], on_keys
+    key.refresh_from_db()
+    assert key.enabled is False
+
+
+def test_a_revoke_refuses_a_key_disabled_after_its_lookup(
+    tool_context, mocker, django_capture_on_commit_callbacks
+):
+    from accounts.models.user import OrgApiKey
+    from accounts.services import organization_access
+
+    key = _someone_elses_key(tool_context)
+    allow = organization_access.can_switch_key
+    disabled = {}
+
+    def disable_then_allow(actor, api_key, *args, **kwargs):
+        # Runs after the tool's lookup, which still saw the key enabled.
+        assert api_key.enabled is True
+        other = OrgApiKey.no_workspace_objects.get(pk=key.pk)
+        other.enabled = False
+        other.save(update_fields=["enabled"])
+        other.refresh_from_db()
+        disabled["updated_at"] = other.updated_at
+        return allow(actor, api_key, *args, **kwargs)
+
+    mocker.patch.object(
+        organization_access, "can_switch_key", side_effect=disable_then_allow
+    )
+
+    with django_capture_on_commit_callbacks() as callbacks:
+        result = run_tool("revoke_api_key", {"key_id": str(key.id)}, tool_context)
+
+    assert result.is_error
+    assert result.error_code == "VALIDATION_ERROR", result.content
+    assert "already revoked" in result.content
+    assert callbacks == []
+    stored = OrgApiKey.no_workspace_objects.get(pk=key.pk)
+    assert stored.enabled is False
+    assert stored.updated_at == disabled["updated_at"]
+
+
 @pytest.mark.parametrize(
     ("tool_name", "params_for"),
     [call for call in USER_WRITE_TOOLS if call[0] in TARGET_OWNER_TOOLS],
