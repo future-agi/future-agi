@@ -16,6 +16,7 @@ from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
 )
+from model_hub.utils.workspace_scope import workspace_filter
 from model_hub.views.utils.utils import (
     fetch_required_keys_for_eval_template,
     fetch_specific_mapping_for_specific_eval_template,
@@ -293,12 +294,13 @@ def apply_eval_group(
         raise ValueError(f"Unknown page_id: {page_id}. Valid: {list(PageType)}")
 
     # Every handler stores filters["kb_id"] on the configs it writes, so the
-    # knowledge base must belong to the caller's organization before any write.
+    # knowledge base must belong to the caller's organization and be visible
+    # from the request workspace before any write.
     kb_id = (filters or {}).get("kb_id")
     if kb_id:
         _org = get_current_organization() or user.organization
         if not KnowledgeBaseFile.no_workspace_objects.filter(
-            id=kb_id, organization=_org
+            workspace_filter(workspace), id=kb_id, organization=_org
         ).exists():
             raise ValueError("Knowledge base not found")
 

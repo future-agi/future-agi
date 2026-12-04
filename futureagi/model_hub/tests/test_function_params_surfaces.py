@@ -609,6 +609,48 @@ def test_apply_eval_group_prompt_refuses_other_org_kb(
 
 
 @pytest.mark.django_db
+def test_apply_eval_group_prompt_refuses_sibling_workspace_kb(
+    auth_client, user, workspace, rag_function_template, prompt_template
+):
+    sibling = Workspace.objects.create(
+        name="Sibling Eval Group Workspace",
+        organization=user.organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    sibling_kb = _knowledge_base(
+        user.organization, workspace=sibling, name="Sibling Eval Group KB"
+    )
+    eval_group = _eval_group_with_template(
+        user, workspace, rag_function_template, "prompt_sibling_kb_group"
+    )
+
+    response = auth_client.post(
+        "/model-hub/eval-groups/apply-eval-group/",
+        {
+            "eval_group_id": str(eval_group.id),
+            "page_id": "PROMPT",
+            "filters": {
+                "prompt_template_id": str(prompt_template.id),
+                "kb_id": str(sibling_kb.id),
+            },
+            "mapping": {
+                "hypothesis": "retrieved_contexts",
+                "reference": "ground_truth_contexts",
+            },
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "Knowledge base not found" in str(response.json())
+    assert not PromptEvalConfig.objects.filter(
+        eval_group=eval_group, prompt_template=prompt_template
+    ).exists()
+
+
+@pytest.mark.django_db
 def test_apply_eval_group_prompt_attaches_own_kb(
     auth_client, user, workspace, rag_function_template, prompt_template
 ):

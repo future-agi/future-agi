@@ -2266,7 +2266,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             kb_id = new_config.get("kb_id", None)
             if kb_id:
                 kb = KnowledgeBaseFile.no_workspace_objects.filter(
-                    id=kb_id, organization=template.organization
+                    request_workspace_filter(request),
+                    id=kb_id,
+                    organization=template.organization,
                 ).first()
                 if kb is None:
                     return self._gm.bad_request("Knowledge base not found")

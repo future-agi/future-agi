@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from accounts.models import Organization
+from accounts.models.workspace import Workspace
 from evaluations.engine.instance import resolve_binding_model
 from model_hub.models.choices import OwnerChoices, StatusType
 from model_hub.models.develop_dataset import KnowledgeBaseFile
@@ -384,6 +385,82 @@ def _knowledge_base(organization, workspace=None, name="Workbench KB"):
 def _other_org_knowledge_base():
     other_org = Organization.objects.create(name="Other Workbench Organization")
     return _knowledge_base(other_org, name="Other Workbench KB")
+
+
+def _sibling_workspace_knowledge_base(user):
+    sibling = Workspace.objects.create(
+        name="Sibling Workbench Workspace",
+        organization=user.organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    return _knowledge_base(
+        user.organization, workspace=sibling, name="Sibling Workbench KB"
+    )
+
+
+@pytest.mark.django_db
+def test_update_evaluation_configs_refuses_kb_from_sibling_workspace(
+    auth_client, user, workspace
+):
+    template, prompt_template = _system_eval_and_prompt(
+        user, workspace, "workbench-fixture-kb-sibling-create"
+    )
+    sibling_kb = _sibling_workspace_knowledge_base(user)
+
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{prompt_template.id}/update-evaluation-configs/",
+        data={
+            "id": str(template.id),
+            "name": "eval_with_sibling_kb",
+            "mapping": {"output": "model_output"},
+            "config": {},
+            "kb_id": str(sibling_kb.id),
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400, response.content
+    assert "Knowledge base not found" in str(response.json())
+    assert not PromptEvalConfig.objects.filter(prompt_template=prompt_template).exists()
+
+
+@pytest.mark.django_db
+def test_update_evaluation_configs_keeps_own_kb_when_sibling_workspace_kb_sent(
+    auth_client, user, workspace
+):
+    template, prompt_template = _system_eval_and_prompt(
+        user, workspace, "workbench-fixture-kb-sibling-update"
+    )
+    own_kb = _knowledge_base(user.organization, workspace=workspace)
+    sibling_kb = _sibling_workspace_knowledge_base(user)
+    existing = PromptEvalConfig.objects.create(
+        name="eval_with_kb",
+        eval_template=template,
+        prompt_template=prompt_template,
+        mapping={"output": "model_output"},
+        config={},
+        kb=own_kb,
+    )
+
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{prompt_template.id}/update-evaluation-configs/",
+        data={
+            "id": str(template.id),
+            "name": "eval_with_kb",
+            "mapping": {"output": "model_output"},
+            "config": {},
+            "kb_id": str(sibling_kb.id),
+            "user_eval_id": str(existing.id),
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400, response.content
+    assert "Knowledge base not found" in str(response.json())
+    existing.refresh_from_db()
+    assert existing.kb_id == own_kb.id
 
 
 @pytest.mark.django_db
