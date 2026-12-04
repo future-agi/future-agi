@@ -197,7 +197,9 @@ def _already_connected(agent, message="This agent is already connected") -> Resp
 
 
 def _stored_prompt(agent) -> str:
-    versions = [v for v in (agent.active_version, agent.latest_version) if v is not None]
+    versions = [
+        v for v in (agent.active_version, agent.latest_version) if v is not None
+    ]
     runtimes = {
         row.agent_version_id: row
         for row in HarnessAgentVersionRuntime.no_workspace_objects.defer(
