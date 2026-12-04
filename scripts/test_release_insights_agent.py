@@ -66,6 +66,9 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(dispatch.args[1]["client_payload"],
                              {"version": VERSION, "source_sha": SHA, "request_id": "123-1"})
             sleep.assert_called_once_with(15)
+            # Every lookup, the dispatch, the run poll and the receipt fetch go to the agent repo.
+            for call in api.call_args_list:
+                self.assertIs(call.kwargs.get("target"), agent.AGENT)
 
     def test_failed_or_cancelled_run_never_passes(self):
         for conclusion in ["failure", "cancelled", "timed_out"]:
@@ -125,12 +128,19 @@ class ReleaseTests(unittest.TestCase):
     def test_main_reads_the_agent_variable_and_writes_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "out"
-            env = {"VERSION": VERSION, "GITHUB_EVENT_NAME": "workflow_dispatch",
+            # A tag push (not a dispatch retry), so the release ref is read from the agent's variable.
+            env = {"VERSION": VERSION, "GITHUB_EVENT_NAME": "push",
                    "RELEASE_REQUEST_ID": "123-1", "GITHUB_OUTPUT": str(output),
-                   "INSIGHTS_AGENT_RELEASE_REF": "main"}
-            with patch.dict(os.environ, env, clear=True), patch.object(core, "api", return_value=RELEASE), \
+                   "INSIGHTS_AGENT_RELEASE_REF": "release/agent-ref"}
+            completed = {"id": 2, "display_title": TITLE,
+                         "status": "completed", "conclusion": "success", "html_url": "run"}
+            with patch.dict(os.environ, env, clear=True), \
+                    patch.object(core, "api", side_effect=[None, {"sha": SHA}, None,
+                                 {"workflow_runs": [completed]}, RELEASE]) as api, \
+                    patch.object(core.time, "sleep"), \
                     patch("sys.stdout", new_callable=io.StringIO):
                 core.main(agent.AGENT)
+            self.assertEqual(api.call_args_list[1].args[0], "commits/release%2Fagent-ref")
             self.assertEqual(output.read_text(), f"digest={DIGEST}\nsource_sha={SHA}\n")
 
 
