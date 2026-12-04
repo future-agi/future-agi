@@ -399,3 +399,140 @@ def test_a_regrade_a_person_starts_puts_the_harness_verdict_back_when_its_grade_
 
     call.refresh_from_db()
     assert call.eval_outputs[str(column.id)] == HARNESS
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_an_edit_and_rerun_puts_the_harness_verdict_back_when_its_grade_fails(
+    organization, workspace, auth_client
+):
+    call, column = _call(organization, workspace)
+    execution = call.test_execution
+
+    with patch("simulate.views.run_test.run_new_evals_on_call_executions_task") as task:
+        response = auth_client.post(
+            f"/simulate/run-tests/{execution.run_test.id}/eval-configs/{column.id}/update/",
+            {"run": True, "test_execution_id": str(execution.id)},
+            format="json",
+        )
+    assert response.status_code == 200, response.content
+    task.apply_async.assert_called_once()
+
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == {"status": "pending", "held": HARNESS}
+    assert call.eval_outputs["h1"] == HARNESS
+
+    with (
+        patch(
+            "simulate.services.test_executor.regrade_mapping",
+            side_effect=RuntimeError("grader down"),
+        ),
+        pytest.raises(RuntimeError),
+    ):
+        TestExecutor(initialize_voice_service=False)._run_single_simulate_evaluation(
+            column, _reloaded(call), {"transcript": []}, harness_run=True
+        )
+
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == HARNESS
+
+
+def _held(call, column):
+    call.eval_outputs = {
+        **call.eval_outputs,
+        str(column.id): pending_placeholder(HARNESS),
+    }
+    call.save(update_fields=["eval_outputs"])
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_a_regrade_whose_grader_never_started_puts_the_harness_verdict_back(
+    organization, workspace
+):
+    call, column = _call(organization, workspace)
+    _held(call, column)
+
+    TestExecutor(initialize_voice_service=False)._settle_grading_that_never_ran(
+        _reloaded(call),
+        [str(column.id)],
+        SimulateEvalConfig.objects.filter(id=column.id),
+    )
+
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == HARNESS
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_a_regrade_of_an_eval_removed_before_it_ran_puts_the_harness_verdict_back(
+    organization, workspace
+):
+    call, column = _call(organization, workspace)
+    _held(call, column)
+
+    TestExecutor(initialize_voice_service=False)._drop_placeholders_of_removed_evals(
+        _reloaded(call), [str(column.id)], SimulateEvalConfig.objects.none()
+    )
+
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == HARNESS
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_a_call_whose_processing_was_skipped_keeps_the_harness_verdict(
+    organization, workspace
+):
+    from asgiref.sync import async_to_sync
+
+    from simulate.temporal.activities.small import persist_processing_skip_state
+    from simulate.temporal.types.activities import PersistProcessingSkipStateInput
+
+    call, column = _call(organization, workspace)
+
+    with patch("simulate.temporal.activities.small.close_old_connections"):
+        async_to_sync(persist_processing_skip_state)(
+            PersistProcessingSkipStateInput(
+                call_id=str(call.id),
+                processing_skipped=True,
+                processing_skip_reason="No valid conversation",
+                mark_eval_outputs_skipped=True,
+            )
+        )
+
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == HARNESS
+    assert call.eval_outputs["h1"] == HARNESS
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_queueing_a_finished_run_for_grading_holds_an_unsealed_harness_result(
+    organization, workspace
+):
+    from simulate.services.harness_run_evals import queue_evals_for_finished_calls
+
+    call, column = _call(organization, workspace)
+    # A harness result the platform may grade again: the harness filed it as failed.
+    failed_harness = {**HARNESS, "output": None, "status": "Failed"}
+    call.eval_outputs = {**call.eval_outputs, str(column.id): failed_harness}
+    call.save(update_fields=["eval_outputs"])
+
+    # Dispatch waits for the outermost commit, which a test transaction never reaches.
+    with patch(
+        "simulate.services.harness_run_evals.regrade_mapping",
+        return_value={"output": "transcript"},
+    ):
+        counts = queue_evals_for_finished_calls(call.test_execution, [column])
+
+    assert counts[str(column.id)]["queued"] == 1
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == {
+        "status": "pending",
+        "held": failed_harness,
+    }
+
+    # The regrade ends without a verdict of its own: the harness result comes back.
+    assert store_eval_row(call.eval_outputs, str(column.id), FAILED) is True
+    assert call.eval_outputs[str(column.id)] == failed_harness

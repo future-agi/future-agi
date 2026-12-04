@@ -320,7 +320,11 @@ from simulate.utils.test_execution_utils import (
     generate_simulator_agent_prompt,
     is_fix_check_run,
 )
-from simulate.utils.verdicts import has_stored_verdict, store_eval_row
+from simulate.utils.verdicts import (
+    has_stored_verdict,
+    is_harness_result,
+    store_eval_row,
+)
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE, APICallStatusChoices
 from tfc.settings.settings import VAPI_INDIAN_PHONE_NUMBER_ID
 from tfc.temporal.drop_in import temporal_activity
@@ -4825,7 +4829,12 @@ class TestExecutor:
         if not removed:
             return
         for config_id in removed:
-            outputs.pop(config_id, None)
+            # A harness result the placeholder holds goes back in place; only a bare placeholder is dropped.
+            held = outputs[config_id].get("held")
+            if is_harness_result(held):
+                outputs[config_id] = held
+            else:
+                outputs.pop(config_id, None)
         call_execution.eval_outputs = outputs
         call_execution.save(update_fields=["eval_outputs"])
 
@@ -4849,16 +4858,21 @@ class TestExecutor:
                 and outputs[key].get("status") == "pending"
             ):
                 continue
-            outputs[key] = {
-                "reason": "Grading could not be started.",
-                "error": "error",
-                "name": eval_config.name,
-                "timestamp": timezone.now().isoformat(),
-                "output": None,
-                "output_type": derive_kpi_output_type(eval_config.eval_template),
-                "status": StatusType.FAILED.value,
-            }
-            failed = True
+            # A harness result the placeholder holds is put back instead of the failure.
+            if store_eval_row(
+                outputs,
+                key,
+                {
+                    "reason": "Grading could not be started.",
+                    "error": "error",
+                    "name": eval_config.name,
+                    "timestamp": timezone.now().isoformat(),
+                    "output": None,
+                    "output_type": derive_kpi_output_type(eval_config.eval_template),
+                    "status": StatusType.FAILED.value,
+                },
+            ):
+                failed = True
         if failed:
             call_execution.eval_outputs = outputs
             call_execution.save(update_fields=["eval_outputs"])
@@ -5674,13 +5688,17 @@ class TestExecutor:
                 eval_reason = eval_result.get("reason", "")
 
                 # Store the evaluation result with eval_config.id as key
-                call_execution.eval_outputs[str(eval_config.id)] = {
-                    "output": eval_output,
-                    "reason": eval_reason,
-                    "output_type": eval_result.get("output_type"),
-                    "name": eval_config.name,
-                    "status": StatusType.COMPLETED.value,
-                }
+                store_eval_row(
+                    call_execution.eval_outputs,
+                    str(eval_config.id),
+                    {
+                        "output": eval_output,
+                        "reason": eval_reason,
+                        "output_type": eval_result.get("output_type"),
+                        "name": eval_config.name,
+                        "status": StatusType.COMPLETED.value,
+                    },
+                )
                 call_execution.save(update_fields=["eval_outputs"])
 
                 from model_hub.services.error_localizer_service import (

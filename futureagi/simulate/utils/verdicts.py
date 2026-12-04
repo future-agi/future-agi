@@ -88,8 +88,10 @@ def store_eval_row(outputs: dict[str, Any], key: str, row: dict[str, Any]) -> bo
     verdict. A harness result a regrade's placeholder holds is put back instead. Returns whether anything was
     written.
 
-    Every platform writer of a per-config row goes through this, so an evaluations-only rerun or a regrade that
-    re-grades a harness result column keeps the harness verdict when it does not produce one of its own."""
+    Every platform writer of a per-config row goes through this, and every writer of a pending row uses
+    ``pending_placeholder``, so an evaluations-only rerun, an edit-and-rerun or a regrade that re-grades a harness
+    result column keeps the harness verdict when it does not produce one of its own. The only direct writes left
+    are rollbacks that put back exactly the row a failed dispatch replaced."""
     current = outputs.get(key)
     if not is_sealed_verdict(row):
         if is_harness_result(current):

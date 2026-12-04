@@ -224,6 +224,7 @@ from simulate.utils.test_execution_utils import (
     reconcile_eval_column_order,
     reconcile_scenario_column_order,
 )
+from simulate.utils.verdicts import pending_placeholder
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.ee_gates import strip_turing_from_config_options
 from tfc.settings import settings as app_settings
@@ -5579,10 +5580,12 @@ class UpdateEvalConfigView(APIView):
                     if not call_execution.eval_outputs:
                         call_execution.eval_outputs = {}
 
-                    # Set placeholder values for the eval config that will be rerun
-                    call_execution.eval_outputs[str(eval_config.id)] = {
-                        "status": "pending"
-                    }
+                    # Set placeholder values for the eval config that will be rerun. A harness result is held
+                    # in its placeholder, so a rerun that ends without a verdict of its own puts it back.
+                    key = str(eval_config.id)
+                    call_execution.eval_outputs[key] = pending_placeholder(
+                        call_execution.eval_outputs.get(key)
+                    )
 
                     call_executions_list.append(call_execution)
 

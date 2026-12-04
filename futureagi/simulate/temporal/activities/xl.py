@@ -1122,12 +1122,16 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
             eval_output = eval_result.get("output")
             eval_reason = eval_result.get("reason", "")
 
-            call_execution.eval_outputs[str(eval_config.id)] = {
-                "output": eval_output,
-                "reason": eval_reason,
-                "output_type": eval_result.get("output_type"),
-                "name": eval_config.name,
-            }
+            store_eval_row(
+                call_execution.eval_outputs,
+                str(eval_config.id),
+                {
+                    "output": eval_output,
+                    "reason": eval_reason,
+                    "output_type": eval_result.get("output_type"),
+                    "name": eval_config.name,
+                },
+            )
             call_execution.save(update_fields=["eval_outputs"])
 
             from model_hub.services.error_localizer_service import (
