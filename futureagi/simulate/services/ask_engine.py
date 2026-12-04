@@ -116,8 +116,8 @@ JOB_CLOSE_SECONDS = 300
 # one deadline, then closes. Today: ceil(1,000 / 4) = 250 waves x 90 s = 22,500 s,
 # plus 300 s = 22,800 s (6 h 20 min). It is not a promise: a second ask of the
 # organisation shares the places, and the job can be delivered again (max_retries
-# below) while the settle counts from the launch. Both end Interrupted, with the
-# answers so far.
+# below) while the settle counts from the job's first start. Both end Interrupted,
+# with the answers so far.
 RUN_TIME_LIMIT_SECONDS = (
     math.ceil(MAX_GRADINGS / MAX_GRADING_AT_ONCE_PER_ORG) * GRADING_DEADLINE_SECONDS
     + JOB_CLOSE_SECONDS
@@ -140,12 +140,17 @@ BUSY_WAIT_KEY = "busy_wait_seconds"
 NEXT_RUN_KEY = "next_run_task_id"
 # The wait doubles while the organisation stays at its limit, up to this.
 MAX_BUSY_WAIT_SECONDS = 30
-# After this long since a launch, no delivery of its job can still be grading: the
-# job's time limit, then the give-up time for its last claims. Today 22,800 s +
-# 1,800 s = 24,600 s (6 h 50 min); the later settle is queued this plus the margin
-# after the launch.
+# After this long since the job first started, no delivery of it can still be
+# grading: the job's time limit, then the give-up time for its last claims. Today
+# 22,800 s + 1,800 s = 24,600 s (6 h 50 min). Until the job starts it counts from
+# the launch. The later settle is queued this plus the margin after the launch, and
+# again after the start when the job started later than the margin.
 SETTLE_AFTER = timedelta(seconds=RUN_TIME_LIMIT_SECONDS) + GRADING_GIVE_UP
 SETTLE_MARGIN = timedelta(minutes=5)
+# Where the ask keeps when its job first started, so the settle counts a queued
+# job's time from its start. The ask has no column for it; it is kept beside what
+# the check showed.
+JOB_STARTED_KEY = "job_started_at"
 # The source the evaluator's log row and usage name.
 EVAL_SOURCE = "simulate_ask"
 ROW_ID_KEY = "simulate_ask_result_id"
@@ -736,7 +741,10 @@ def _refuse_over_running_limit(organization, launch_key) -> None:
             [f"simulate-ask-launch:{organization.id}"],
         )
     # Deleted asks don't count, and neither does one still marked running past its
-    # settle window (its settle never ran), so a lost job can't hold the place.
+    # settle window (its settle never ran), so a lost job can't hold the place. The
+    # window counts from the job's first start when it started later than the
+    # launch: a job that waited in the queue is still grading until its own time is
+    # over, and the settle leaves it to grade.
     cutoff = timezone.now() - (SETTLE_AFTER + SETTLE_MARGIN)
     running = _asks().filter(
         organization_id=organization.id,
@@ -748,6 +756,15 @@ def _refuse_over_running_limit(organization, launch_key) -> None:
         # ask back; it is not refused here.
         running = running.exclude(launch_key=launch_key)
     count = running.filter(created_at__gte=cutoff).count()
+    if count < MAX_RUNNING_ASKS_PER_ORG:
+        # Launched before the window: counted only when the job started within it.
+        # Read here, not compared in the query: the start is kept as ISO text.
+        launched_before = running.filter(created_at__lt=cutoff)
+        for shown in launched_before.values_list("shown", flat=True):
+            stamp = shown.get(JOB_STARTED_KEY) if isinstance(shown, dict) else None
+            started = _parse_started(stamp)
+            if started is not None and started >= cutoff:
+                count += 1
     if count >= MAX_RUNNING_ASKS_PER_ORG:
         raise LaunchRefused(
             "too_many_running",
@@ -810,14 +827,17 @@ def _queue(ask_id) -> None:
     _asks().filter(id=ask_id).update(engine_run_id=str(getattr(started, "id", "")))
 
 
-def _queue_settle(ask_id, *, follow_up: bool = False) -> None:
+def _queue_settle(
+    ask_id, *, follow_up: bool = False, delay: timedelta | None = None
+) -> None:
     """Settle the ask once no delivery of its job can still be working: after the
     job's time limit and the give-up time for its last claims. A follow-up settles
     claims that were still live when the job or a settle ended, once they are past
-    the give-up time."""
+    the give-up time, or, with ``delay``, a job that started late, once its own
+    time is over."""
     if follow_up:
         task_id = f"simulate-ask-settle-{ask_id}-{uuid.uuid4().hex[:12]}"
-        delay = GRADING_GIVE_UP + SETTLE_MARGIN
+        delay = GRADING_GIVE_UP + SETTLE_MARGIN if delay is None else delay
     else:
         task_id = f"simulate-ask-settle-{ask_id}"
         delay = SETTLE_AFTER + SETTLE_MARGIN
@@ -848,6 +868,7 @@ def run_ask(ask_id: str) -> None:
         # it queued runs the job, so this one does nothing.
         logger.info("simulate_ask_run_superseded", ask_id=str(ask_id))
         return
+    _job_started(ask_id)
     pending = list(
         _results()
         .filter(ask_id=ask_id, state=RESULT.PENDING, claimed_at__isnull=True)
@@ -891,15 +912,20 @@ def run_ask(ask_id: str) -> None:
 def settle_ask(ask_id, *, follow_up: bool = False) -> None:
     """Close what no worker will finish, then the ask. A claim older than
     ``GRADING_GIVE_UP`` lost its worker; once the job's own time limit has passed
-    since the launch, a row nobody claimed will not be run either. The job calls
-    this when it ends; a reader calls it first, for an ask whose job died.
+    since the job first started (since the launch, while it has not started), a
+    row nobody claimed will not be run either. The job calls this when it ends; a
+    reader calls it first, for an ask whose job died.
 
     With ``follow_up`` (the job and the later settle, never a reader), a claim
     still too young to call dead gets one more settle after the give-up time.
     Claims are only taken on unclaimed rows, which the settle after the job's time
     limit closes, so these follow-ups end."""
     _close_dead(ask_id)
-    _close_unrun(ask_id, "job_ended", created_before=timezone.now() - SETTLE_AFTER)
+    cutoff = timezone.now() - SETTLE_AFTER
+    started = _job_started_at(ask_id)
+    if started is None or started < cutoff:
+        # A job that waited in the queue keeps its whole time from its start.
+        _close_unrun(ask_id, "job_ended", created_before=cutoff)
     _finish(ask_id)
     if (
         follow_up
@@ -915,6 +941,43 @@ def settle_ask_later(ask_id: str) -> None:
     """``settle_ask``, queued at launch to run after every delivery of the job is
     over, so an ask whose job died is closed without waiting for a reader."""
     settle_ask(ask_id, follow_up=True)
+
+
+def _job_started(ask_id) -> None:
+    """Keep when the ask's job first started; a later delivery keeps the first. A
+    job that started later than the launch's own settle allows for queues one more
+    settle, timed from its start."""
+    now = timezone.now()
+    with transaction.atomic():
+        ask = _lock_ask(ask_id)
+        if ask is None or not isinstance(ask.shown, dict):
+            return
+        if JOB_STARTED_KEY in ask.shown:
+            return
+        _asks().filter(id=ask_id).update(
+            shown={**ask.shown, JOB_STARTED_KEY: now.isoformat()}
+        )
+    if now - ask.created_at > SETTLE_MARGIN:
+        _queue_settle(ask_id, follow_up=True, delay=SETTLE_AFTER + SETTLE_MARGIN)
+
+
+def _job_started_at(ask_id) -> datetime | None:
+    """When the ask's job first started, or None while it has not."""
+    shown = _asks().filter(id=ask_id).values_list("shown", flat=True).first()
+    stamp = shown.get(JOB_STARTED_KEY) if isinstance(shown, dict) else None
+    return _parse_started(stamp)
+
+
+def _parse_started(stamp: Any) -> datetime | None:
+    """A kept start as a time, or None when it is missing or not one: written as
+    ISO text with its zone, so a time without a zone is not one either."""
+    if not isinstance(stamp, str):
+        return None
+    try:
+        started = datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    return started if started.tzinfo is not None else None
 
 
 def _in_thread(work, *args):

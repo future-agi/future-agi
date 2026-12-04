@@ -474,6 +474,42 @@ def test_deleted_or_stale_running_asks_do_not_hold_the_limit(
 
 
 @pytest.mark.django_db
+def test_a_running_ask_whose_job_started_late_still_holds_its_place(
+    organization, workspace, user, selection, gate_passes, queued
+):
+    """Launched before the settle window, but its job started within it: the job
+    is still grading and the settle leaves it to, so it counts. One whose job
+    started before the window, or never started, gives its place back."""
+    limit = engine.MAX_RUNNING_ASKS_PER_ORG
+    asks = [_launch(selection, organization, workspace, user) for _ in range(limit)]
+    window = engine.SETTLE_AFTER + engine.SETTLE_MARGIN
+    long_ago = timezone.now() - window - timedelta(minutes=1)
+    recently = timezone.now() - timedelta(minutes=1)
+    late = SimulateAsk._base_manager.get(id=asks[0].id)
+    SimulateAsk._base_manager.filter(id=late.id).update(
+        created_at=long_ago,
+        shown={**late.shown, engine.JOB_STARTED_KEY: recently.isoformat()},
+    )
+
+    with pytest.raises(LaunchRefused) as refused:
+        _launch(selection, organization, workspace, user)
+    assert refused.value.code == "too_many_running"
+
+    # Its job started before the window too: no delivery can still be grading.
+    SimulateAsk._base_manager.filter(id=late.id).update(
+        shown={**late.shown, engine.JOB_STARTED_KEY: long_ago.isoformat()}
+    )
+    _launch(selection, organization, workspace, user)
+
+    # Launched before the window and never started.
+    SimulateAsk._base_manager.filter(id=asks[1].id).update(created_at=long_ago)
+    _launch(selection, organization, workspace, user)
+
+    with pytest.raises(LaunchRefused):
+        _launch(selection, organization, workspace, user)
+
+
+@pytest.mark.django_db
 def test_a_question_that_reads_audio_is_refused_for_a_decision_model():
     with pytest.raises(LaunchRefused) as refused:
         typed_question("q1", "Was the caller angry?", kinds=(Kind.AUDIO,))
@@ -952,6 +988,69 @@ def test_a_recent_ask_is_left_to_its_job_when_read(
     assert {r.state for r in _rows(ask)} == {STATE.PENDING}
     ask.refresh_from_db()
     assert ask.status == SimulateAsk.Status.RUNNING
+
+
+@pytest.mark.django_db
+def test_a_job_that_waited_in_the_queue_is_settled_from_its_own_start(
+    organization, workspace, user, selection, gate_passes, queued, _settle_not_queued
+):
+    """The launch was longer ago than the settle's time, but the job only started
+    now. A reader and the launch's settle leave its rows to it; the job's start
+    queues a settle timed from that start, which closes them once its time is
+    over."""
+    ask = _launch(selection, organization, workspace, user)
+    launched = timezone.now() - engine.SETTLE_AFTER - timedelta(minutes=1)
+    SimulateAsk.objects.filter(id=ask.id).update(created_at=launched)
+    SimulateEvalResult.objects.filter(ask=ask).update(created_at=launched)
+    _settle_not_queued.reset_mock()
+
+    # What a delivery of the job does first, here long after the launch.
+    engine._job_started(ask.id)
+
+    (own,) = _settle_not_queued.call_args_list
+    assert own.kwargs["args"] == (str(ask.id),)
+    assert own.kwargs["start_delay"] == engine.SETTLE_AFTER + engine.SETTLE_MARGIN
+    assert own.kwargs["task_id"] != f"simulate-ask-settle-{ask.id}"
+
+    engine.settle_ask(ask.id)
+    engine.settle_ask_later._original_func(str(ask.id))
+
+    assert {(r.state, r.claimed_at) for r in _rows(ask)} == {(STATE.PENDING, None)}
+    ask.refresh_from_db()
+    assert (ask.status, ask.stop_cause) == (SimulateAsk.Status.RUNNING, "")
+
+    # Once the job's own time is over, the same settle closes them.
+    started = timezone.now() - engine.SETTLE_AFTER - timedelta(seconds=1)
+    SimulateAsk.objects.filter(id=ask.id).update(
+        shown={**ask.shown, engine.JOB_STARTED_KEY: started.isoformat()}
+    )
+    engine.settle_ask(ask.id)
+
+    assert {(r.state, r.cause) for r in _rows(ask)} == {
+        (STATE.INFRASTRUCTURE_ERROR, "job_ended")
+    }
+    ask.refresh_from_db()
+    assert (ask.status, ask.stop_cause) == (SimulateAsk.Status.STOPPED, "job_ended")
+
+
+@pytest.mark.django_db
+def test_the_job_keeps_its_first_start_across_deliveries(
+    organization, workspace, user, selection, gate_passes, queued, decision_model
+):
+    ask = _launch(selection, organization, workspace, user)
+    ask.refresh_from_db()
+    assert engine.JOB_STARTED_KEY not in ask.shown
+
+    _run_ask(ask)
+    ask.refresh_from_db()
+    first = ask.shown[engine.JOB_STARTED_KEY]
+    engine._job_started(ask.id)
+
+    ask.refresh_from_db()
+    assert ask.shown[engine.JOB_STARTED_KEY] == first
+    started = engine._job_started_at(ask.id)
+    assert started is not None
+    assert started.isoformat() == first
 
 
 @pytest.mark.django_db
@@ -1482,6 +1581,7 @@ def test_a_delivery_other_than_the_one_queued_last_does_nothing(
         _run_ask(ask)
 
     ask.refresh_from_db()
+    assert engine.JOB_STARTED_KEY not in ask.shown
     assert engine.JOB_DEADLINE_KEY not in ask.shown
     assert {(r.state, r.claimed_at) for r in _rows(ask)} == {(STATE.PENDING, None)}
     assert decision_model.requests == []

@@ -76,7 +76,10 @@ ASK_COLUMNS = {
     "workspace": ("ask_engine.launch_ask", "selectors, views"),
     "selection": ("ask_engine.launch_ask", "ask_engine, selectors.asks_of_run"),
     "questions": ("ask_engine.launch_ask", "ask_engine, serializers"),
-    "shown": ("ask_engine.launch_ask", "person: the check behind a charge"),
+    "shown": (
+        "ask_engine.launch_ask, _job_started (the job's first start)",
+        "person: the check behind a charge; ask_engine.settle_ask",
+    ),
     "credits_estimate": ("ask_engine.launch_ask", "serializers"),
     "asked_by": ("ask_engine.launch_ask", "serializers"),
     "status": ("ask_engine._finish, _stop_ask", "ask_engine, selectors"),
