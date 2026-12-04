@@ -6864,6 +6864,17 @@ def _create_rerun_call_execution(call_execution):
     )
 
 
+def kept_on_eval_rerun(eval_outputs):
+    """What an evaluations-only rerun keeps of a call's ``eval_outputs``: the hosted harness's
+    own results (its sub-goal verdicts, ``source: harness``). They come from the run's receipt,
+    and the rerun re-runs only the platform evals, so clearing them would lose them for good."""
+    return {
+        key: value
+        for key, value in (eval_outputs or {}).items()
+        if isinstance(value, dict) and value.get("source") == "harness"
+    }
+
+
 def _rerun_call_executions(call_executions, rerun_type):
     """
     Process rerun for a list of call executions.
@@ -6879,7 +6890,9 @@ def _rerun_call_executions(call_executions, rerun_type):
             if rerun_type == "eval_only":
                 _save_eval_snapshot(call_execution)
 
-                call_execution.eval_outputs = {}
+                call_execution.eval_outputs = kept_on_eval_rerun(
+                    call_execution.eval_outputs
+                )
                 call_execution.call_metadata = call_execution.call_metadata or {}
                 call_execution.call_metadata["eval_started"] = False
                 call_execution.call_metadata["eval_completed"] = False
