@@ -14,9 +14,10 @@ import { resolveBackendContainer, runSeedScript, seedSuffix } from './simulate-s
  * inside the backend container in the order a connect leaves them: `connect_checked_source`
  * with no workspace and no queued check (the agent and its first version), the check's pass on
  * the version's runtime, `make_production`, then the confirmed reading and the tracing project
- * on the agent. The source is a public GitHub repository pinned to a commit, so the build's
- * pre-check reads "the commit is pinned" without fetching it. A change to those services
- * breaks this seeder loudly, at the call.
+ * on the agent. The source is a public GitHub repository pinned to a commit that does not
+ * exist on GitHub, so `store_commit_archive` stores that commit's code for the actor's
+ * workspace, as an earlier build there leaves it: the build reads it from storage instead of
+ * cloning. A change to those services breaks this seeder loudly, at the call.
  */
 export interface SavedAgentSeed {
   agentDefinitionId: string;
@@ -26,8 +27,10 @@ export interface SavedAgentSeed {
 }
 
 const SEED_SCRIPT = `
+import io
 import json
 import os
+import tarfile
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
 import django
 django.setup()
@@ -37,6 +40,7 @@ from accounts.models import Organization
 from accounts.models.workspace import Workspace
 from simulate.models import AgentDefinition, HarnessAgentVersionRuntime
 from simulate.services.agent_connect import connect_checked_source
+from simulate.services.code_archives import store_commit_archive
 from simulate.services.harness_agent_versions import make_production
 from tracer.models.project import Project
 
@@ -46,15 +50,17 @@ def main():
     workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
     suffix = os.environ["SEED_SUFFIX"]
     name = os.environ["SEED_NAME"]
+    repository = f"e2e-agent9/agent-{suffix}"
+    commit_sha = "a" * 40
     connected = connect_checked_source(
         organization=organization,
         workspace=None,
         user=None,
         source={
             "kind": "github",
-            "repository": f"e2e-agent9/agent-{suffix}",
+            "repository": repository,
             "ref": "main",
-            "commit_sha": "a" * 40,
+            "commit_sha": commit_sha,
             "visibility": "public",
         },
         name=name,
@@ -68,6 +74,20 @@ def main():
         preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED, preflighted_at=now,
     )
     make_production(version)
+    code = b"print('agent')"
+    entry = tarfile.TarInfo("source/agent.py")
+    entry.size = len(code)
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+        tar.addfile(entry, io.BytesIO(code))
+    if not store_commit_archive(
+        organization_id=organization.id,
+        workspace_id=workspace.id,
+        repository=repository,
+        commit_sha=commit_sha,
+        body=archive.getvalue(),
+    ):
+        raise SystemExit("saved agent seed: the commit's code could not be stored")
     project = Project.no_workspace_objects.create(
         name=f"e2e-agent9-project-{suffix}",
         organization=organization,
