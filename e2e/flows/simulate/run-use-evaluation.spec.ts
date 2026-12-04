@@ -301,7 +301,7 @@ test(
     await actor.api.post(asks(runId), {
       ...checkBody,
       accepted: { requested: 2, credits_estimate: checkResult.credits_estimate, answers: checkResult.answers },
-      launch_key: `e2e-break3-${Date.now()}`,
+      launch_key: globalThis.crypto.randomUUID(),
     });
     // Step 9.
     const launchSeen = page.waitForResponse(postTo(asks(runId)), { timeout: UI_READY });
