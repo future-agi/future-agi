@@ -259,6 +259,8 @@ function RunTraceTableStub({
   rerunDisabledReason,
   onRerunScenarios,
   onRerunInRun,
+  finishedOnly = false,
+  liveTrials = null,
 }) {
   useEffect(() => {
     onQueryChange?.(TABLE_QUERY);
@@ -291,6 +293,7 @@ function RunTraceTableStub({
         </button>
       )}
       {onRerunInRun && <span>rerun-in-run</span>}
+      <span data-testid="trace-finished-only">{`${finishedOnly}:${Array.isArray(liveTrials) ? liveTrials.length : 0}`}</span>
       <button
         type="button"
         onClick={() => onOpenCall({ id: "c1", simulationCallType: "voice" })}
@@ -311,6 +314,8 @@ RunTraceTableStub.propTypes = {
   rerunDisabledReason: PropTypes.string,
   onRerunScenarios: PropTypes.func,
   onRerunInRun: PropTypes.func,
+  finishedOnly: PropTypes.bool,
+  liveTrials: PropTypes.array,
 };
 vi.mock("../trace/RunTraceTable", () => ({ default: RunTraceTableStub }));
 vi.mock("../CallDrawer", () => ({
@@ -2858,6 +2863,19 @@ describe("Live view in-place hand-off and results header (LV-F10)", () => {
         check_window_minutes: 5,
         cleanup_grace_minutes: 10,
       },
+      stops: [
+        {
+          status: "confirmed",
+          kind: "sandbox",
+          provider: null,
+          requested_at: "2026-12-04T10:16:00.000Z",
+          confirmed_at: "2026-12-04T10:16:20.000Z",
+          confirmed_by: "sandbox_deleted",
+          reason: null,
+          check_window_minutes: 5,
+          cleanup_grace_minutes: 10,
+        },
+      ],
     };
     const finalCost = {
       ...PROVISIONAL_COST,
@@ -2865,10 +2883,15 @@ describe("Live view in-place hand-off and results header (LV-F10)", () => {
       state: "final",
       final_reason: "Usage sealed.",
     };
+    const stoppedTrials = [
+      { call_execution_id: "c1", state: "done", verdict: "passed" },
+      { call_execution_id: "c2", state: "interrupted", verdict: null },
+      { call_execution_id: "c3", state: "not_started", verdict: null },
+    ];
     useLiveRun.mockReturnValue({
-      snapshot: { run: stoppedRun, trials: [] },
+      snapshot: { run: stoppedRun, trials: stoppedTrials },
       run: stoppedRun,
-      trials: [],
+      trials: stoppedTrials,
       isTerminal: true,
       isLoading: false,
     });

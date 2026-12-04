@@ -45,7 +45,9 @@ export function provisionalPollIntervalMs(
   if (query?.state?.data?.state !== RUN_COST_STATE.PROVISIONAL) {
     return false;
   }
-  const provisionalPolls = Math.max(0, (query.state.dataUpdateCount || 1) - 1);
+  const successfulPolls = Math.max(0, (query.state.dataUpdateCount || 1) - 1);
+  const failedPolls = Math.max(0, query.state.errorUpdateCount || 0);
+  const provisionalPolls = successfulPolls + failedPolls;
   if (provisionalPolls >= backoffSchedule.length) {
     return false;
   }

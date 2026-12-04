@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import PropTypes from "prop-types";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   LIVE_VIEW_FIXTURES,
@@ -212,5 +212,51 @@ describe("runCost API and hook", () => {
     await result.current.refetch();
     await waitFor(() => expect(result.current.isFinal).toBe(true));
     expect(query.options.refetchInterval(query)).toBe(false);
+  });
+
+  it("bounds unsuccessful polling attempts after a provisional response and stops after 5 failed polls", async () => {
+    vi.useFakeTimers();
+    try {
+      const provisional = clone(LIVE_VIEW_FIXTURES.costProvisional);
+      axios.get
+        .mockResolvedValueOnce({ data: provisional })
+        .mockRejectedValue(new Error("503 Service Unavailable"));
+
+      const { result } = renderHook(
+        () =>
+          useRunCost(LIVE_VIEW_IDS.testExecutionId, {
+            pollWhileProvisional: true,
+          }),
+        { wrapper: createWrapper(queryClient) },
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current.isProvisional).toBe(true);
+      expect(axios.get).toHaveBeenCalledTimes(1);
+
+      for (
+        let index = 0;
+        index < RUN_COST_PROVISIONAL_BACKOFF_MS.length;
+        index += 1
+      ) {
+        const delayMs = RUN_COST_PROVISIONAL_BACKOFF_MS[index];
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(delayMs);
+        });
+        expect(axios.get).toHaveBeenCalledTimes(index + 2);
+      }
+
+      // After exhausting the 5-attempt cap, polling stops permanently even across long idle windows.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000_000);
+      });
+      expect(axios.get).toHaveBeenCalledTimes(
+        RUN_COST_PROVISIONAL_BACKOFF_MS.length + 1,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

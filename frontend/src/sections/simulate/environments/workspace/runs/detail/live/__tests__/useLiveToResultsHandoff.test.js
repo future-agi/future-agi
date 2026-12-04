@@ -25,9 +25,11 @@ import {
 import { kpisQueryOptions } from "src/hooks/useKpis";
 import { LIVE_RUN_VIEW_MODE } from "../runCost.constants";
 import {
+  buildFinishedOnlyServerFilters,
   deriveResultsSummary,
   filterStoppedRunResultCalls,
   partitionTerminalRunTrials,
+  projectFinishedOnlyRunCalls,
   useLiveToResultsHandoff,
 } from "../useLiveToResultsHandoff";
 
@@ -336,5 +338,94 @@ describe("useLiveToResultsHandoff (F17, D9, T20)", () => {
       "c2",
       "c3",
     ]);
+  });
+
+  it("T20: scopes server filters and projects RunTraceTable groups, status counts, and pagination to finished trials only", () => {
+    expect(buildFinishedOnlyServerFilters({}, ["c1", "c2"])).toEqual({
+      filters: { call_execution_id: ["c1", "c2"] },
+      empty: false,
+    });
+    expect(
+      buildFinishedOnlyServerFilters({ call_execution_id: ["c2", "c9"] }, [
+        "c1",
+        "c2",
+      ]),
+    ).toEqual({
+      filters: { call_execution_id: ["c2"] },
+      empty: false,
+    });
+    expect(buildFinishedOnlyServerFilters({}, [])).toEqual({
+      filters: {},
+      empty: true,
+    });
+
+    const trials = [
+      {
+        call_execution_id: "c1",
+        state: LIVE_TRIAL_STATE.DONE,
+        verdict: LIVE_TRIAL_VERDICT.PASSED,
+      },
+      {
+        call_execution_id: "c2",
+        state: LIVE_TRIAL_STATE.DONE,
+        verdict: LIVE_TRIAL_VERDICT.FAILED,
+      },
+      {
+        call_execution_id: "c3",
+        state: LIVE_TRIAL_STATE.INTERRUPTED,
+        verdict: null,
+      },
+      {
+        call_execution_id: "c4",
+        state: LIVE_TRIAL_STATE.NOT_STARTED,
+        verdict: null,
+      },
+    ];
+    const tasks = [
+      { id: "c1", status: "passed" },
+      { id: "c2", status: "failed" },
+      { id: "c3", status: "failed" },
+      { id: "c4", status: "cancelled" },
+    ];
+    const groups = [
+      {
+        label: "Goal A",
+        count: 3,
+        passed: 1,
+        measured: 3,
+        passRate: 33,
+        rows: [tasks[0], tasks[1], tasks[2]],
+      },
+      {
+        label: "Unstarted Goal",
+        count: 1,
+        passed: 0,
+        measured: 0,
+        passRate: null,
+        rows: [tasks[3]],
+      },
+    ];
+
+    const projected = projectFinishedOnlyRunCalls({
+      tasks,
+      groups,
+      count: 4,
+      statusCounts: { passed: 1, failed: 2, cancelled: 1 },
+      totalPages: 2,
+      pageSize: 50,
+      trials,
+    });
+
+    expect(projected.tasks.map((task) => task.id)).toEqual(["c1", "c2"]);
+    expect(projected.groups).toHaveLength(1);
+    expect(projected.groups[0].label).toBe("Goal A");
+    expect(projected.groups[0].count).toBe(2);
+    expect(projected.groups[0].passed).toBe(1);
+    expect(projected.groups[0].measured).toBe(2);
+    expect(projected.groups[0].passRate).toBe(50);
+    expect(projected.groups[0].rows.map((row) => row.id)).toEqual(["c1", "c2"]);
+    expect(projected.statusCounts).toEqual({ passed: 1, failed: 1 });
+    expect(projected.count).toBe(2);
+    expect(projected.totalPages).toBe(1);
   });
 });

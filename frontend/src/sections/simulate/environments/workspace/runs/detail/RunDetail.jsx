@@ -87,6 +87,7 @@ import useCallListNavigation from "./useCallListNavigation";
 import { trialsOf } from "./trialsOf";
 import useOpenCallParam from "./useOpenCallParam";
 import RunResultsHeader from "./live/RunResultsHeader";
+import RunStopHistoryLine from "./live/RunStopHistoryLine";
 import { LIVE_RUN_VIEW_MODE } from "./live/runCost.constants";
 import { useLiveToResultsHandoff } from "./live/useLiveToResultsHandoff";
 import {
@@ -518,6 +519,11 @@ export default function RunDetail({
             trials={liveRun.trials}
             envName={env?.name}
             onBack={back}
+            stopHistorySlot={
+              liveRun.run?.stops?.length ? (
+                <RunStopHistoryLine stops={liveRun.run.stops} />
+              ) : null
+            }
             actions={headerActions}
           />
           {identity?.buildNotice && (
@@ -759,6 +765,13 @@ export default function RunDetail({
             <RunTraceTable
               key={tableHandoff.seq}
               executionId={executionId}
+              finishedOnly={
+                showLiveResultsHeader && liveHandoff.summary.unfinished > 0
+              }
+              liveTrials={showLiveResultsHeader ? liveRun.trials : null}
+              finishedCount={
+                showLiveResultsHeader ? liveHandoff.summary.evaluated : null
+              }
               onOpenCall={(task) =>
                 showCall({ task, source: "table", page: null })
               }

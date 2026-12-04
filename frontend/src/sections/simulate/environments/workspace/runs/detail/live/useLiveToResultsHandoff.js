@@ -174,6 +174,165 @@ export function filterStoppedRunResultCalls(
   });
 }
 
+const NON_FINISHED_STATUS_COUNT_KEYS = new Set([
+  LIVE_TRIAL_STATE.QUEUED,
+  "in_progress",
+  LIVE_TRIAL_STATE.RUNNING,
+  LIVE_TRIAL_STATE.GRADING,
+  LIVE_TRIAL_STATE.INTERRUPTED,
+  LIVE_TRIAL_STATE.NOT_STARTED,
+  "cancelled",
+  "not_run",
+]);
+
+/**
+ * Restricts server call-list filters to finished call_execution_ids when a
+ * stopped/interrupted run has unfinished trials (T20).
+ */
+export function buildFinishedOnlyServerFilters(
+  serverFilters = {},
+  finishedCallExecutionIds = null,
+) {
+  if (!Array.isArray(finishedCallExecutionIds)) {
+    return { filters: serverFilters, empty: false };
+  }
+  if (finishedCallExecutionIds.length === 0) {
+    return { filters: serverFilters, empty: true };
+  }
+  const finishedIdSet = new Set(finishedCallExecutionIds);
+  const existingIds = Array.isArray(serverFilters.call_execution_id)
+    ? serverFilters.call_execution_id
+    : null;
+  const scopedIds = existingIds
+    ? existingIds.filter((id) => finishedIdSet.has(id))
+    : finishedCallExecutionIds;
+  if (scopedIds.length === 0) {
+    return { filters: serverFilters, empty: true };
+  }
+  return {
+    filters: {
+      ...serverFilters,
+      call_execution_id: scopedIds,
+    },
+    empty: false,
+  };
+}
+
+/**
+ * Projects RunTraceTable data so stopped/interrupted runs display only finished
+ * trials across flat rows, grouped rows, status filter chips, total count, and
+ * pagination (T20).
+ */
+export function projectFinishedOnlyRunCalls({
+  tasks = EMPTY_LIST,
+  groups = EMPTY_LIST,
+  count = 0,
+  statusCounts = {},
+  totalPages = 1,
+  pageSize = 50,
+  trials = EMPTY_LIST,
+} = {}) {
+  const safeTasks = Array.isArray(tasks) ? tasks : EMPTY_LIST;
+  const finishedTasks = filterStoppedRunResultCalls(safeTasks, trials);
+  const finishedTaskIds = new Set(
+    finishedTasks
+      .map((task) => task?.call_execution_id ?? task?.id)
+      .filter(Boolean),
+  );
+  const droppedTasks = safeTasks.filter(
+    (task) => !finishedTaskIds.has(task?.call_execution_id ?? task?.id),
+  );
+  const excludedFromPage = droppedTasks.length;
+
+  const safeGroups = Array.isArray(groups) ? groups : EMPTY_LIST;
+  const filteredGroups = safeGroups
+    .map((group) => {
+      const originalRows = Array.isArray(group?.rows) ? group.rows : EMPTY_LIST;
+      const filteredRows = filterStoppedRunResultCalls(originalRows, trials);
+      if (filteredRows.length === 0) return null;
+      if (
+        filteredRows.length === originalRows.length &&
+        excludedFromPage === 0
+      ) {
+        return group;
+      }
+      const passedCount = filteredRows.filter(
+        (row) => row.status === LIVE_TRIAL_VERDICT.PASSED,
+      ).length;
+      const failedCount = filteredRows.filter(
+        (row) => row.status === LIVE_TRIAL_VERDICT.FAILED,
+      ).length;
+      const measuredCount = passedCount + failedCount;
+      return {
+        ...group,
+        rows: filteredRows,
+        count: filteredRows.length,
+        passed: passedCount,
+        measured: measuredCount,
+        passRate:
+          measuredCount > 0
+            ? Math.round((passedCount / measuredCount) * 100)
+            : null,
+      };
+    })
+    .filter(Boolean);
+
+  const rawStatusCounts =
+    statusCounts && typeof statusCounts === "object" ? statusCounts : {};
+  const filteredStatusCounts = {};
+  let nonFinishedBucketSum = 0;
+  for (const [bucketKey, bucketValue] of Object.entries(rawStatusCounts)) {
+    const numericCount = Number(bucketValue) || 0;
+    if (NON_FINISHED_STATUS_COUNT_KEYS.has(bucketKey)) {
+      nonFinishedBucketSum += numericCount;
+    } else {
+      filteredStatusCounts[bucketKey] = numericCount;
+    }
+  }
+
+  for (const droppedTask of droppedTasks) {
+    const droppedStatus = String(
+      droppedTask?.status ?? droppedTask?.state ?? "",
+    ).toLowerCase();
+    if (!droppedStatus || NON_FINISHED_STATUS_COUNT_KEYS.has(droppedStatus)) {
+      continue;
+    }
+    if (typeof filteredStatusCounts[droppedStatus] === "number") {
+      filteredStatusCounts[droppedStatus] = Math.max(
+        0,
+        filteredStatusCounts[droppedStatus] - 1,
+      );
+    } else if (
+      droppedStatus === LIVE_TRIAL_VERDICT.UNMEASURED &&
+      typeof filteredStatusCounts.inconclusive === "number"
+    ) {
+      filteredStatusCounts.inconclusive = Math.max(
+        0,
+        filteredStatusCounts.inconclusive - 1,
+      );
+    }
+  }
+
+  const totalExcluded = Math.max(excludedFromPage, nonFinishedBucketSum);
+  const baseCount = Number(count) || 0;
+  const filteredCount =
+    finishedTasks.length === 0 && safeTasks.length > 0 && totalPages <= 1
+      ? 0
+      : Math.max(finishedTasks.length, baseCount - totalExcluded);
+  const filteredTotalPages = Math.max(
+    1,
+    Math.ceil(filteredCount / Math.max(1, pageSize)),
+  );
+
+  return {
+    tasks: finishedTasks,
+    groups: filteredGroups,
+    count: filteredCount,
+    statusCounts: filteredStatusCounts,
+    totalPages: filteredTotalPages,
+  };
+}
+
 /**
  * Derives consistent results header counts and pass rate from run counts or trials.
  * Unfinished and unmeasured trials never penalize the agent pass rate.
