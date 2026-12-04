@@ -1187,13 +1187,16 @@ def build_preflight(
             repository=str(source.get("repository") or "").lower(),
             commit_sha=str(source.get("commit_sha") or "").lower(),
         ).exists()
+        pinned = bool(source.get("commit_sha"))
         check(
             "code",
-            stored or bool(source.get("commit_sha")),
+            stored or pinned,
             (
                 "the commit's code is stored"
                 if stored
                 else "the commit is pinned; its code is fetched on the first build"
+                if pinned
+                else "no commit is pinned; sync the agent to pin one"
             ),
         )
     elif runtime is not None and runtime.source_kind == SourceKind.ARCHIVE:

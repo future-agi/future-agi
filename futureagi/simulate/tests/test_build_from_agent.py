@@ -247,6 +247,46 @@ def test_build_preflight_names_the_version_its_check_and_its_code(
     }
 
 
+def _code_check(auth_client, agent):
+    url = f"/simulate/agent-definitions/{agent.id}/build-preflight/"
+    body = auth_client.get(url).json()
+    return body, next(one for one in body["checks"] if one["name"] == "code")
+
+
+def test_build_preflight_lets_a_pinned_commit_build_before_its_code_is_stored(
+    auth_client, agent, production
+):
+    body, code = _code_check(auth_client, agent)
+
+    assert body["ok"] is True
+    assert code == {
+        "name": "code",
+        "status": "ok",
+        "message": "the commit is pinned; its code is fetched on the first build",
+    }
+
+
+def test_build_preflight_blocks_a_github_version_with_no_pinned_commit(
+    auth_client, agent, production
+):
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+        agent_version=production
+    )
+    runtime.source = {
+        key: value for key, value in runtime.source.items() if key != "commit_sha"
+    }
+    runtime.save(update_fields=["source"])
+
+    body, code = _code_check(auth_client, agent)
+
+    assert body["ok"] is False
+    assert code == {
+        "name": "code",
+        "status": "blocked",
+        "message": "no commit is pinned; sync the agent to pin one",
+    }
+
+
 def test_build_preflight_refuses_a_version_the_build_would_refuse(
     auth_client, client, workspace, gates, agent
 ):
