@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createTheme, ThemeProvider } from "@mui/material/styles";
@@ -18,6 +24,7 @@ const useOptimizationRuns = vi.fn();
 const useDebugAnalysis = vi.fn();
 const useLiveRun = vi.fn();
 const useRunCost = vi.fn();
+const listMatchingCalls = vi.fn();
 
 vi.mock("src/api/simulate-environments/runDetail", async (importOriginal) => {
   const actual = await importOriginal();
@@ -45,6 +52,17 @@ vi.mock("src/api/simulate-environments/liveRun", async (importOriginal) => {
     useLiveRun: (...args) => useLiveRun(...args),
   };
 });
+
+vi.mock(
+  "src/api/simulate-environments/rerunScenarios",
+  async (importOriginal) => {
+    const actual = await importOriginal();
+    return {
+      ...actual,
+      listMatchingCalls: (...args) => listMatchingCalls(...args),
+    };
+  },
+);
 
 vi.mock("src/api/simulate-environments/runCost", async (importOriginal) => {
   const actual = await importOriginal();
@@ -227,6 +245,10 @@ function makeTask(id, goal, scenario, status, scenarioKey) {
 
 describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integration (T20, T22)", () => {
   beforeEach(() => {
+    useRunCalls.mockReset();
+    useLiveRun.mockReset();
+    useRunCost.mockReset();
+    listMatchingCalls.mockReset();
     useRunDetail.mockReturnValue({
       identity: {
         id: "ex-stop-1",
@@ -556,5 +578,251 @@ describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integra
     );
     expect(screen.queryByText("Should not show")).toBeNull();
     expect(screen.getByText("No calls match that filter")).toBeInTheDocument();
+  });
+
+  it("T20: filters >100 finished trials server-side before pagination, counts, aggregates, and Select all matching", async () => {
+    const cancelledRows = Array.from({ length: 50 }, (_, index) =>
+      makeTask(
+        `c-cancel-${index + 1}`,
+        "Cancelled queue",
+        `Cancelled scenario ${index + 1}`,
+        "cancelled",
+        `cancel-key-${index + 1}`,
+      ),
+    );
+    const finishedRows = Array.from({ length: 101 }, (_, index) =>
+      makeTask(
+        `c-done-${index + 1}`,
+        "Rebooking",
+        `Finished scenario ${index + 1}`,
+        index < 61 ? "passed" : "failed",
+        `done-key-${index + 1}`,
+      ),
+    );
+    const allServerRows = [...cancelledRows, ...finishedRows];
+
+    const largeStoppedTrials = [
+      ...cancelledRows.map((row) => ({
+        call_execution_id: row.id,
+        scenario_key: row.sourceScenarioKey,
+        scenario_name: row.sourceScenario,
+        state: LIVE_TRIAL_STATE.NOT_STARTED,
+        verdict: null,
+      })),
+      ...finishedRows.map((row) => ({
+        call_execution_id: row.id,
+        scenario_key: row.sourceScenarioKey,
+        scenario_name: row.sourceScenario,
+        state: LIVE_TRIAL_STATE.DONE,
+        verdict:
+          row.status === "passed"
+            ? LIVE_TRIAL_VERDICT.PASSED
+            : LIVE_TRIAL_VERDICT.FAILED,
+      })),
+    ];
+
+    useLiveRun.mockReturnValue({
+      run: {
+        ...STOPPED_RUN,
+        counts: {
+          total: 151,
+          done: 101,
+          passed: 61,
+          failed: 40,
+          not_scored: 0,
+          interrupted: 0,
+          not_started: 50,
+          queued: 0,
+          running: 0,
+          grading: 0,
+        },
+      },
+      trials: largeStoppedTrials,
+      isLoading: false,
+    });
+    useRunCost.mockReturnValue({
+      cost: null,
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      refetch: vi.fn(),
+    });
+
+    const applyServerFilter = (rows, filters = {}) => {
+      const excludedStatuses = new Set(filters.status_not ?? []);
+      const includedStatuses = filters.status?.length
+        ? new Set(filters.status)
+        : null;
+      const includedIds = filters.call_execution_id?.length
+        ? new Set(filters.call_execution_id)
+        : null;
+      return rows.filter((row) => {
+        if (excludedStatuses.has(row.status)) return false;
+        if (includedStatuses && !includedStatuses.has(row.status)) return false;
+        if (includedIds && !includedIds.has(row.id)) return false;
+        return true;
+      });
+    };
+
+    useRunCalls.mockImplementation((_execId, opts = {}) => {
+      const page = opts.page ?? 1;
+      const limit = opts.limit ?? 50;
+      const matching = applyServerFilter(allServerRows, opts.filters);
+      const start = (page - 1) * limit;
+      const pageRows = matching.slice(start, start + limit);
+      const passedCount = matching.filter(
+        (row) => row.status === "passed",
+      ).length;
+      const failedCount = matching.filter(
+        (row) => row.status === "failed",
+      ).length;
+      const measuredCount = passedCount + failedCount;
+      return {
+        tasks: pageRows,
+        columns: [],
+        count: matching.length,
+        groups:
+          pageRows.length > 0
+            ? [
+                {
+                  label: "Rebooking",
+                  count: matching.length,
+                  passed: passedCount,
+                  measured: measuredCount,
+                  passRate:
+                    measuredCount > 0
+                      ? Math.round((passedCount / measuredCount) * 100)
+                      : null,
+                  agg: { evals: {} },
+                  rows: pageRows,
+                },
+              ]
+            : [],
+        facets: {},
+        levelLabels: {},
+        statusCounts: { passed: 61, failed: 40, cancelled: 50 },
+        totalPages: Math.max(1, Math.ceil(matching.length / limit)),
+        agentType: "chat",
+        runActive: false,
+        isLoading: false,
+        isFirstLoad: false,
+        error: null,
+      };
+    });
+
+    listMatchingCalls.mockImplementation(
+      async (_execId, filters = {}, excludedIds = []) => {
+        const excludedSet = new Set(excludedIds);
+        return applyServerFilter(allServerRows, filters)
+          .filter((row) => !excludedSet.has(row.id))
+          .map((row) => ({
+            id: row.id,
+            sourceScenarioKey: row.sourceScenarioKey,
+          }));
+      },
+    );
+
+    const onStartRun = vi.fn().mockResolvedValue(undefined);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <ThemeProvider theme={theme}>
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter
+            initialEntries={[
+              "/dashboard/simulate/environments/env-1/runs/rt-1/ex-stop-1",
+            ]}
+          >
+            <RunDetail
+              env={ENV}
+              backed
+              testId="rt-1"
+              executionId="ex-stop-1"
+              onStartRun={onStartRun}
+            />
+          </MemoryRouter>
+        </QueryClientProvider>
+      </ThemeProvider>,
+    );
+
+    expect(useRunCalls).toHaveBeenCalledWith(
+      "ex-stop-1",
+      expect.objectContaining({
+        page: 1,
+        filters: expect.objectContaining({
+          status_not: ["queued", "in_progress", "cancelled", "error"],
+        }),
+      }),
+    );
+
+    const statusGroup = screen.getByRole("group", {
+      name: "Filter by status",
+    });
+    expect(
+      within(statusGroup).getByRole("button", { name: "All" }),
+    ).toHaveTextContent("All101");
+    expect(
+      within(statusGroup).getByRole("button", { name: "Passed" }),
+    ).toHaveTextContent("Passed61");
+    expect(
+      within(statusGroup).getByRole("button", { name: "Failed" }),
+    ).toHaveTextContent("Failed40");
+    expect(
+      within(statusGroup).queryByRole("button", { name: "Cancelled" }),
+    ).toBeNull();
+
+    expect(screen.getByText("Showing 1–50 of 101")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Expand all"));
+    expect(screen.getAllByText("Finished scenario 1").length).toBeGreaterThan(
+      0,
+    );
+    expect(screen.queryByText("Cancelled scenario 1")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Go to page 3" }));
+    expect(screen.getByText("Showing 101–101 of 101")).toBeInTheDocument();
+    expect(screen.getAllByText("Finished scenario 101").length).toBeGreaterThan(
+      0,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Go to page 1" }));
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Select all calls on this page" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Select all 101 matching calls" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Re-run/ }));
+    await waitFor(() => {
+      expect(listMatchingCalls).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("menuitem", { name: /Run as a new simulation/ }),
+      ).not.toHaveAttribute("aria-disabled", "true");
+    });
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: /Run as a new simulation/ }),
+    );
+    const [calledExecId, calledFilters, calledExcluded] =
+      listMatchingCalls.mock.calls[0];
+    expect(calledExecId).toBe("ex-stop-1");
+    expect(calledFilters).toEqual(
+      expect.objectContaining({
+        status_not: ["queued", "in_progress", "cancelled", "error"],
+      }),
+    );
+    expect(calledExcluded).toContain("c-cancel-1");
+    expect(calledExcluded).toContain("c-cancel-50");
+    await waitFor(() => {
+      expect(onStartRun).toHaveBeenCalledTimes(1);
+    });
+    const [selectedScenarioKeys] = onStartRun.mock.calls[0];
+    expect(selectedScenarioKeys).toHaveLength(101);
+    expect(selectedScenarioKeys).toContain("done-key-101");
+    expect(selectedScenarioKeys.some((key) => key.startsWith("cancel-"))).toBe(
+      false,
+    );
   });
 });

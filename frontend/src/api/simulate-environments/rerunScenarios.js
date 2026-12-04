@@ -2,6 +2,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 
+import { liveRunKey, liveRunTrialsKeyPrefix } from "./liveRun";
+import { runCostKey } from "./runCost";
 import {
   callDetailKeyPrefix,
   runAnalyticsKey,
@@ -78,11 +80,19 @@ export function useRerunCallsInRun(executionId) {
         variant: "error",
       });
     },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: runResultsKey(executionId) });
-      queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
-      queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
-    },
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: runResultsKey(executionId) }),
+        queryClient.invalidateQueries({
+          queryKey: runAnalyticsKey(executionId),
+        }),
+        queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix }),
+        queryClient.invalidateQueries({ queryKey: liveRunKey(executionId) }),
+        queryClient.invalidateQueries({
+          queryKey: liveRunTrialsKeyPrefix(executionId),
+        }),
+        queryClient.invalidateQueries({ queryKey: runCostKey(executionId) }),
+      ]),
   });
 }
 
@@ -114,6 +124,11 @@ export function useResumeRun(executionId) {
           queryKey: runAnalyticsKey(executionId),
         }),
         queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix }),
+        queryClient.invalidateQueries({ queryKey: liveRunKey(executionId) }),
+        queryClient.invalidateQueries({
+          queryKey: liveRunTrialsKeyPrefix(executionId),
+        }),
+        queryClient.invalidateQueries({ queryKey: runCostKey(executionId) }),
       ]),
   });
 }

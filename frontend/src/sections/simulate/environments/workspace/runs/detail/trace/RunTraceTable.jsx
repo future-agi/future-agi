@@ -165,14 +165,33 @@ export default function RunTraceTable({
     }
     return callIds;
   }, [finishedOnly, finishedCount, liveTrials]);
-  const { filters: effectiveServerFilters, empty: emptyFinishedScope } =
-    useMemo(
-      () =>
-        finishedOnly
-          ? buildFinishedOnlyServerFilters(serverFilters, finishedCallIds)
-          : { filters: serverFilters, empty: false },
-      [finishedOnly, serverFilters, finishedCallIds],
-    );
+  const unfinishedCallIds = useMemo(() => {
+    if (
+      !finishedOnly ||
+      !Array.isArray(liveTrials) ||
+      liveTrials.length === 0
+    ) {
+      return [];
+    }
+    return partitionTerminalRunTrials(liveTrials)
+      .unfinishedTrials.map((trial) => trial.call_execution_id)
+      .filter(Boolean);
+  }, [finishedOnly, liveTrials]);
+  const {
+    filters: effectiveServerFilters,
+    empty: emptyFinishedScope,
+    serverStatusFiltered,
+  } = useMemo(
+    () =>
+      finishedOnly
+        ? buildFinishedOnlyServerFilters(serverFilters, finishedCallIds)
+        : {
+            filters: serverFilters,
+            empty: false,
+            serverStatusFiltered: false,
+          },
+    [finishedOnly, serverFilters, finishedCallIds],
+  );
 
   // A pager click opens the new page at its first row. Not on a drawer step:
   // there the open call's row scrolls itself into view. The table scrolls in
@@ -277,6 +296,7 @@ export default function RunTraceTable({
       totalPages: rawTotalPages,
       pageSize: PAGE_SIZE,
       trials: liveTrials ?? [],
+      serverStatusFiltered,
     });
   }, [
     emptyFinishedScope,
@@ -287,6 +307,7 @@ export default function RunTraceTable({
     rawServerStatusCounts,
     rawTotalPages,
     liveTrials,
+    serverStatusFiltered,
   ]);
 
   const { tasks, groups, count, totalPages } = projected;
@@ -387,11 +408,15 @@ export default function RunTraceTable({
   // The calls behind the selection, with their scenarios: a re-run in this run
   // makes those calls again, a new simulation makes their scenarios again.
   const resolveSelection = async () => {
+    const excludedIds =
+      finishedOnly && unfinishedCallIds.length > 0
+        ? [...new Set([...selection.idList, ...unfinishedCallIds])]
+        : selection.idList;
     const calls = allMatching
       ? await listMatchingCalls(
           executionId,
           effectiveServerFilters,
-          selection.idList,
+          excludedIds,
         )
       : selection.idList
           .map((id) => ({ id, sourceScenarioKey: keyByIdRef.current.get(id) }))

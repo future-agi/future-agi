@@ -21,13 +21,26 @@ import {
 
 const EMPTY_LIST = Object.freeze([]);
 
+export const FINISHED_ONLY_EXCLUDED_SERVER_STATUSES = Object.freeze([
+  LIVE_TRIAL_STATE.QUEUED,
+  "in_progress",
+  "cancelled",
+  "error",
+]);
+
+const EXCLUDED_SERVER_STATUS_SET = new Set(
+  FINISHED_ONLY_EXCLUDED_SERVER_STATUSES,
+);
+
 const NON_FINISHED_CALL_STATUSES = new Set([
   LIVE_TRIAL_STATE.QUEUED,
+  "in_progress",
   LIVE_TRIAL_STATE.RUNNING,
   LIVE_TRIAL_STATE.GRADING,
   LIVE_TRIAL_STATE.INTERRUPTED,
   LIVE_TRIAL_STATE.NOT_STARTED,
   "cancelled",
+  "error",
   "not_run",
 ]);
 
@@ -182,6 +195,7 @@ const NON_FINISHED_STATUS_COUNT_KEYS = new Set([
   LIVE_TRIAL_STATE.INTERRUPTED,
   LIVE_TRIAL_STATE.NOT_STARTED,
   "cancelled",
+  "error",
   "not_run",
 ]);
 
@@ -193,11 +207,55 @@ export function buildFinishedOnlyServerFilters(
   serverFilters = {},
   finishedCallExecutionIds = null,
 ) {
+  const existingStatusNot = Array.isArray(serverFilters.status_not)
+    ? serverFilters.status_not
+    : [];
+  const mergedStatusNot = [
+    ...new Set([
+      ...existingStatusNot,
+      ...FINISHED_ONLY_EXCLUDED_SERVER_STATUSES,
+    ]),
+  ];
+
+  const existingStatus = Array.isArray(serverFilters.status)
+    ? serverFilters.status
+    : null;
+  const filteredStatus = existingStatus
+    ? existingStatus.filter(
+        (value) => !EXCLUDED_SERVER_STATUS_SET.has(String(value).toLowerCase()),
+      )
+    : null;
+  if (
+    existingStatus &&
+    existingStatus.length > 0 &&
+    filteredStatus.length === 0
+  ) {
+    return {
+      filters: serverFilters,
+      empty: true,
+      serverStatusFiltered: true,
+    };
+  }
+
+  const nextFilters = {
+    ...serverFilters,
+    status_not: mergedStatusNot,
+    ...(filteredStatus ? { status: filteredStatus } : {}),
+  };
+
   if (!Array.isArray(finishedCallExecutionIds)) {
-    return { filters: serverFilters, empty: false };
+    return {
+      filters: nextFilters,
+      empty: false,
+      serverStatusFiltered: true,
+    };
   }
   if (finishedCallExecutionIds.length === 0) {
-    return { filters: serverFilters, empty: true };
+    return {
+      filters: nextFilters,
+      empty: true,
+      serverStatusFiltered: true,
+    };
   }
   const finishedIdSet = new Set(finishedCallExecutionIds);
   const existingIds = Array.isArray(serverFilters.call_execution_id)
@@ -207,14 +265,19 @@ export function buildFinishedOnlyServerFilters(
     ? existingIds.filter((id) => finishedIdSet.has(id))
     : finishedCallExecutionIds;
   if (scopedIds.length === 0) {
-    return { filters: serverFilters, empty: true };
+    return {
+      filters: nextFilters,
+      empty: true,
+      serverStatusFiltered: true,
+    };
   }
   return {
     filters: {
-      ...serverFilters,
+      ...nextFilters,
       call_execution_id: scopedIds,
     },
     empty: false,
+    serverStatusFiltered: true,
   };
 }
 
@@ -231,6 +294,7 @@ export function projectFinishedOnlyRunCalls({
   totalPages = 1,
   pageSize = 50,
   trials = EMPTY_LIST,
+  serverStatusFiltered = false,
 } = {}) {
   const safeTasks = Array.isArray(tasks) ? tasks : EMPTY_LIST;
   const finishedTasks = filterStoppedRunResultCalls(safeTasks, trials);
@@ -250,10 +314,7 @@ export function projectFinishedOnlyRunCalls({
       const originalRows = Array.isArray(group?.rows) ? group.rows : EMPTY_LIST;
       const filteredRows = filterStoppedRunResultCalls(originalRows, trials);
       if (filteredRows.length === 0) return null;
-      if (
-        filteredRows.length === originalRows.length &&
-        excludedFromPage === 0
-      ) {
+      if (filteredRows.length === originalRows.length) {
         return group;
       }
       const passedCount = filteredRows.filter(
@@ -290,10 +351,14 @@ export function projectFinishedOnlyRunCalls({
     }
   }
 
+  let serverIgnoredStatusFilter = false;
   for (const droppedTask of droppedTasks) {
     const droppedStatus = String(
       droppedTask?.status ?? droppedTask?.state ?? "",
     ).toLowerCase();
+    if (EXCLUDED_SERVER_STATUS_SET.has(droppedStatus)) {
+      serverIgnoredStatusFilter = true;
+    }
     if (!droppedStatus || NON_FINISHED_STATUS_COUNT_KEYS.has(droppedStatus)) {
       continue;
     }
@@ -313,16 +378,28 @@ export function projectFinishedOnlyRunCalls({
     }
   }
 
-  const totalExcluded = Math.max(excludedFromPage, nonFinishedBucketSum);
   const baseCount = Number(count) || 0;
-  const filteredCount =
-    finishedTasks.length === 0 && safeTasks.length > 0 && totalPages <= 1
-      ? 0
-      : Math.max(finishedTasks.length, baseCount - totalExcluded);
-  const filteredTotalPages = Math.max(
+  const baseTotalPages = Math.max(
     1,
-    Math.ceil(filteredCount / Math.max(1, pageSize)),
+    Number(totalPages) || Math.ceil(baseCount / Math.max(1, pageSize)),
   );
+  let filteredCount = baseCount;
+  let filteredTotalPages = baseTotalPages;
+
+  if (!serverStatusFiltered || excludedFromPage > 0) {
+    const totalExcluded =
+      !serverStatusFiltered || serverIgnoredStatusFilter
+        ? Math.max(excludedFromPage, nonFinishedBucketSum)
+        : excludedFromPage;
+    filteredCount =
+      finishedTasks.length === 0 && safeTasks.length > 0 && baseTotalPages <= 1
+        ? 0
+        : Math.max(finishedTasks.length, baseCount - totalExcluded);
+    filteredTotalPages = Math.max(
+      1,
+      Math.ceil(filteredCount / Math.max(1, pageSize)),
+    );
+  }
 
   return {
     tasks: finishedTasks,
