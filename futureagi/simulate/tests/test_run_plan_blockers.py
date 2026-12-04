@@ -851,29 +851,17 @@ class TestSingleFieldBlockerPatch:
         assert [b["code"] for b in blocked_plan["blockers"]] == [expected_code]
         assert blocked_plan["blockers"][0]["field"] == field
 
-        with django_capture_on_commit_callbacks(execute=True):
-            patch_resp = _patch_env(
-                auth_client, environment.id, {field.value: fixed_value}
-            )
-
-        assert patch_resp.status_code == 200, patch_resp.content
-        candidate = _latest_created_version(environment, exclude_id=failed_version_id)
-        scheduled.assert_called_once()
-        assert scheduled.call_args.kwargs["args"] == [str(candidate.id)]
-
-        # Before preflight finishes, the failed version stays active so the blocker remains.
-        cache.clear()
-        pending_plan = _run_plan(auth_client, environment.id, trials=2).json()
-        assert pending_plan["conversations"] == 0
-        assert [b["code"] for b in pending_plan["blockers"]] == [expected_code]
-
-        # A failed recheck on a bad candidate keeps the blocker active as well.
+        # A failed recheck on a bad candidate keeps the blocker active.
         with django_capture_on_commit_callbacks(execute=True):
             bad_resp = _patch_env(
                 auth_client, environment.id, {field.value: f"{fixed_value}-broken"}
             )
         assert bad_resp.status_code == 200, bad_resp.content
-        bad_candidate = _latest_created_version(environment, exclude_id=candidate.id)
+        bad_candidate = _latest_created_version(
+            environment, exclude_id=failed_version_id
+        )
+        scheduled.assert_called_once()
+        assert scheduled.call_args.kwargs["args"] == [str(bad_candidate.id)]
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
             agent_version_id=bad_candidate.id
         ).update(
@@ -885,7 +873,23 @@ class TestSingleFieldBlockerPatch:
         assert still_blocked["conversations"] == 0
         assert [b["code"] for b in still_blocked["blockers"]] == [expected_code]
 
-        # Once preflight and pairing validation pass, the new version activates for this environment.
+        # Saving a corrected value creates a newer candidate and queues preflight.
+        with django_capture_on_commit_callbacks(execute=True):
+            patch_resp = _patch_env(
+                auth_client, environment.id, {field.value: fixed_value}
+            )
+        assert patch_resp.status_code == 200, patch_resp.content
+        candidate = _latest_created_version(environment, exclude_id=bad_candidate.id)
+        assert scheduled.call_count == 2
+        assert scheduled.call_args.kwargs["args"] == [str(candidate.id)]
+
+        # Before preflight finishes, the blocker remains active.
+        cache.clear()
+        pending_plan = _run_plan(auth_client, environment.id, trials=2).json()
+        assert pending_plan["conversations"] == 0
+        assert [b["code"] for b in pending_plan["blockers"]] == [expected_code]
+
+        # Once preflight and pairing validation pass, the newer version activates and supersedes the failed attempt.
         assert _preflight(candidate).status == "passed"
         settle_validations(environment)
         environment.refresh_from_db()
@@ -1125,6 +1129,230 @@ class TestSingleFieldBlockerPatch:
         assert run_config["port"] == 8000
         assert run_config["headers"] == {"X-Env": "staging"}
         assert run_config["target_speaks_first"] is True
+
+    def test_background_activation_of_earlier_candidate_preserves_newer_failed_candidate_and_settings(
+        self,
+        auth_client,
+        user,
+        workspace,
+        storage,
+        scheduled,
+        django_capture_on_commit_callbacks,
+    ):
+        environment = _with_rich_agent_settings(
+            _ten_certified(user, workspace, storage, "rpb-bg-activate")
+        )
+        initial_version_id = environment.agent_version_id
+        command_failure_report = {
+            "error": RunPlanBlockerCode.RUNTIME_NATIVE_COMMAND_MISSING.value,
+            "checks": [
+                {
+                    "id": "start",
+                    "status": "failed",
+                    "code": RunPlanBlockerCode.RUNTIME_NATIVE_COMMAND_MISSING.value,
+                }
+            ],
+        }
+        _set_preflight(environment, status="failed", report=command_failure_report)
+
+        # While on v1, save start_command (v2) then session_id (v3) before v2 finishes.
+        with django_capture_on_commit_callbacks(execute=True):
+            cmd_resp = _patch_env(
+                auth_client,
+                environment.id,
+                {
+                    RunPlanEditableField.START_COMMAND.value: "uvicorn app:app --port 8000"
+                },
+            )
+            session_resp = _patch_env(
+                auth_client,
+                environment.id,
+                {RunPlanEditableField.SESSION_ID.value: "x_session_id"},
+            )
+        assert cmd_resp.status_code == 200, cmd_resp.content
+        assert session_resp.status_code == 200, session_resp.content
+
+        versions = list(
+            AgentVersion.no_workspace_objects.filter(
+                agent_definition_id=environment.agent_version.agent_definition_id
+            )
+            .exclude(id=initial_version_id)
+            .order_by("version_number", "created_at")
+        )
+        assert len(versions) == 2
+        v2, v3 = versions[0], versions[1]
+
+        # Background activation completes for the earlier candidate v2 (default moves v1 -> v2).
+        assert _preflight(v2).status == "passed"
+        settle_validations(environment)
+        environment.refresh_from_db()
+        assert environment.agent_version_id == v2.id
+
+        # The newer candidate v3 then fails preflight; its blocker MUST stay visible even though v2 is active.
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=v3.id
+        ).update(
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.FAILED,
+            preflight_report=command_failure_report,
+        )
+        cache.clear()
+        plan_after_v3_fail = _run_plan(auth_client, environment.id, trials=2).json()
+        assert plan_after_v3_fail["conversations"] == 0
+        assert plan_after_v3_fail["versions"]["agent"]["id"] == str(v2.id)
+        assert [b["code"] for b in plan_after_v3_fail["blockers"]] == [
+            RunPlanBlockerCode.RUNTIME_NATIVE_COMMAND_MISSING
+        ]
+
+        # A subsequent start_command PATCH must build on failed v3 and preserve v3's session_id.
+        with django_capture_on_commit_callbacks(execute=True):
+            fix_resp = _patch_env(
+                auth_client,
+                environment.id,
+                {
+                    RunPlanEditableField.START_COMMAND.value: "uvicorn app:app --port 8080"
+                },
+            )
+        assert fix_resp.status_code == 200, fix_resp.content
+        v4 = _latest_created_version(environment, exclude_id=v3.id)
+        v4_runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=v4.id
+        )
+        assert v4_runtime.parent.agent_version_id == v3.id
+        v4_config = v4_runtime.agent_payload["config"]
+        assert (
+            v4_config[RunPlanEditableField.START_COMMAND]
+            == "uvicorn app:app --port 8080"
+        )
+        assert v4_config[RunPlanEditableField.SESSION_ID] == "x_session_id"
+        assert v4_config["model"] == "gpt-4o"
+        assert v4_config["port"] == 8000
+        assert v4_config["headers"] == {"X-Env": "staging"}
+        assert v4_config["target_speaks_first"] is True
+
+        # Activating v4 supersedes failed v3, clears blockers, and delivers both settings to runs.
+        assert _preflight(v4).status == "passed"
+        settle_validations(environment)
+        environment.refresh_from_db()
+        assert environment.agent_version_id == v4.id
+
+        cache.clear()
+        ready_plan = _run_plan(auth_client, environment.id, trials=2).json()
+        assert ready_plan["blockers"] == []
+        assert ready_plan["conversations"] == 20
+        assert ready_plan["versions"]["agent"]["id"] == str(v4.id)
+
+        run, _ = create_selected_harness_run(
+            environment,
+            scenario_keys=[LOOKUP_KEYS[0]],
+            idempotency_key="rpb-bg-activate-run",
+            trials=1,
+        )
+        assert (
+            run.payload["agent"]["config"][RunPlanEditableField.START_COMMAND]
+            == "uvicorn app:app --port 8080"
+        )
+        assert (
+            run.payload["agent"]["config"][RunPlanEditableField.SESSION_ID]
+            == "x_session_id"
+        )
+
+    def test_manual_default_move_turns_down_earlier_failed_candidate(
+        self,
+        auth_client,
+        user,
+        workspace,
+        storage,
+        scheduled,
+        django_capture_on_commit_callbacks,
+    ):
+        from simulate.services.harness_agent_versions import make_default
+
+        environment = _with_rich_agent_settings(
+            _ten_certified(user, workspace, storage, "rpb-manual-move")
+        )
+        _set_preflight(
+            environment,
+            status=HarnessAgentVersionRuntime.PreflightStatus.PASSED.value,
+            report={"checks": [{"id": "start", "status": "passed"}]},
+        )
+        v1 = environment.agent_version
+
+        # Create and activate a healthy v2, then submit a broken PATCH v3 that fails.
+        with django_capture_on_commit_callbacks(execute=True):
+            v2_resp = _patch_env(
+                auth_client,
+                environment.id,
+                {
+                    RunPlanEditableField.START_COMMAND.value: "uvicorn app:app --port 8001"
+                },
+            )
+        assert v2_resp.status_code == 200, v2_resp.content
+        v2 = _latest_created_version(environment, exclude_id=v1.id)
+        assert _preflight(v2).status == "passed"
+        settle_validations(environment)
+        environment.refresh_from_db()
+        assert environment.agent_version_id == v2.id
+
+        with django_capture_on_commit_callbacks(execute=True):
+            v3_resp = _patch_env(
+                auth_client,
+                environment.id,
+                {RunPlanEditableField.SESSION_ID.value: "broken_session"},
+            )
+        assert v3_resp.status_code == 200, v3_resp.content
+        v3 = _latest_created_version(environment, exclude_id=v2.id)
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=v3.id
+        ).update(
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.FAILED,
+            preflight_report={
+                "checks": [
+                    {"id": "start", "status": "passed"},
+                    {
+                        "id": "continuity",
+                        "status": "failed",
+                        "detail": "Turn 2 lost turn 1 session",
+                    },
+                ]
+            },
+        )
+        cache.clear()
+        blocked = _run_plan(auth_client, environment.id, trials=2).json()
+        assert blocked["conversations"] == 0
+        assert [b["code"] for b in blocked["blockers"]] == [
+            RunPlanBlockerCode.CONTINUITY_SESSION_ID_MISSING
+        ]
+
+        # Manually moving the default back to v1 turns down failed v3.
+        assert make_default(v1, environment, user=user) in ("activated", "validating")
+        settle_validations(environment)
+        environment.refresh_from_db()
+        assert environment.agent_version_id == v1.id
+
+        cache.clear()
+        restored = _run_plan(auth_client, environment.id, trials=2).json()
+        assert restored["blockers"] == []
+        assert restored["conversations"] == 20
+
+        # A subsequent PATCH after manual move builds on v1 rather than turned-down v3.
+        with django_capture_on_commit_callbacks(execute=True):
+            after_move = _patch_env(
+                auth_client,
+                environment.id,
+                {
+                    RunPlanEditableField.START_COMMAND.value: "uvicorn app:app --port 8002"
+                },
+            )
+        assert after_move.status_code == 200, after_move.content
+        v4 = _latest_created_version(environment, exclude_id=v3.id)
+        v4_runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=v4.id
+        )
+        assert v4_runtime.parent.agent_version_id == v1.id
+        assert (
+            v4_runtime.agent_payload["config"][RunPlanEditableField.SESSION_ID]
+            == "legacy_session"
+        )
 
     @pytest.mark.django_db(transaction=True)
     def test_concurrent_patches_serialize_and_preserve_both_fields(

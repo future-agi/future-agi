@@ -518,7 +518,6 @@ def latest_environment_blocker_candidate(
     from simulate.services.harness_versioning.read import _activation_outcome
 
     environment_id = str(environment.id)
-    default_id = str(default_version.id)
     default_requested_at_map = (
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
             agent_version_id=default_version.id
@@ -543,20 +542,18 @@ def latest_environment_blocker_candidate(
     )
     applicable: list[HarnessAgentVersionRuntime] = []
     for candidate in candidates:
-        payload = candidate.agent_payload or {}
-        recorded_default = (payload.get("requested_defaults") or {}).get(environment_id)
-        if recorded_default != default_id:
+        if _turned_down(environment, candidate.agent_version, candidate) is not None:
             continue
+        payload = candidate.agent_payload or {}
         candidate_requested_at = str(
             (payload.get("requested_at") or {}).get(environment_id) or ""
         )
         if (
             default_requested_at
-            and candidate_requested_at
-            and candidate_requested_at < default_requested_at
+            and candidate_requested_at == default_requested_at
+            and (default_version.version_number or 0)
+            > (candidate.agent_version.version_number or 0)
         ):
-            continue
-        if _turned_down(environment, candidate.agent_version, candidate) is not None:
             continue
         if (
             candidate.preflight_status
