@@ -426,6 +426,10 @@ _QUESTION_KEYS = ("input", "query")
 # The roles, matched exactly, that make an object one message; any other
 # ``role`` is data the object holds.
 _MESSAGE_ROLES = {*_AGENT_ROLES, *_LANGCHAIN_TYPES, "user"}
+# The fields that hold a message's text: its ``parts`` or one of
+# ``_AGENT_TEXT_KEYS``. An object with a user ``role`` and none of them is a
+# record (an account, a member), not a message.
+_MESSAGE_TEXT_KEYS = ("parts", *_AGENT_TEXT_KEYS)
 
 
 def agent_text(value) -> str:
@@ -677,28 +681,45 @@ def _without_question(node):
 def _from_user(node) -> bool:
     """Whether part of an output is one message from the user: an object with
     no ``messages`` whose role, read as ``_as_message`` reads it, is exactly
-    one of ``_USER_ROLES``. Only its role fields are read (``role``, a
-    LangChain ``type``, or a constructor's ``kwargs.type``, ``kwargs.role``
-    or class), never its content or parts, so this costs the same at any
-    depth."""
+    one of ``_USER_ROLES``. An object matched by its ``role`` alone must also
+    hold one of ``_MESSAGE_TEXT_KEYS``, so a record whose ``role`` is ``user``
+    is kept. Only its role fields and which keys it has are read (``role``, a
+    LangChain ``type``, or a constructor's role as ``_constructor_role`` reads
+    it), never the value of its content or parts, and a role field that is not
+    a string is never written out, so this costs the same at any depth."""
     if not isinstance(node, dict) or "messages" in node:
         return False
     kwargs = node.get("kwargs")
     constructor = node.get("lc") and node.get("type") == "constructor"
     if constructor and isinstance(kwargs, dict):
-        ids = node.get("id")
-        name = ids[-1] if isinstance(ids, list) and ids else ""
-        named = str(kwargs.get("type") or _LANGCHAIN_CLASSES.get(str(name), ""))
-        named = _LANGCHAIN_CLASSES.get(named, named)
-        if named == "chat" and isinstance(kwargs.get("role"), str):
-            named = kwargs["role"]
-        return named in _USER_ROLES
+        return _constructor_role(node, kwargs) in _USER_ROLES
     role = node.get("role")
     kind = node.get("type")
     kind = _LANGCHAIN_CLASSES.get(kind, kind) if isinstance(kind, str) else None
     if not role and kind in _LANGCHAIN_TYPES and "content" in node:
         return kind in _USER_ROLES
-    return isinstance(role, str) and role in _USER_ROLES
+    if not isinstance(role, str) or role not in _USER_ROLES:
+        return False
+    return any(key in node for key in _MESSAGE_TEXT_KEYS)
+
+
+def _constructor_role(node: dict, kwargs: dict) -> str:
+    """A LangChain constructor object's role: ``kwargs.type``, else the class
+    named last in its ``id`` (``_LANGCHAIN_CLASSES``), read as its base role;
+    a ``ChatMessage`` takes ``kwargs.role``. A ``kwargs.type`` or class that
+    is not a string is no role and is never written out, so this costs the
+    same however much it holds; nothing when no role is found."""
+    named = kwargs.get("type")
+    if not named:
+        ids = node.get("id")
+        name = ids[-1] if isinstance(ids, list) and ids else ""
+        named = _LANGCHAIN_CLASSES.get(name, "") if isinstance(name, str) else ""
+    if not isinstance(named, str):
+        return ""
+    named = _LANGCHAIN_CLASSES.get(named, named)
+    if named == "chat" and isinstance(kwargs.get("role"), str):
+        named = kwargs["role"]
+    return named
 
 
 def _json(value, *, ensure_ascii: bool = True) -> str:
@@ -735,13 +756,7 @@ def _as_message(item) -> tuple[str, object] | None:
     kwargs = item.get("kwargs")
     constructor = item.get("lc") and item.get("type") == "constructor"
     if constructor and isinstance(kwargs, dict):
-        ids = item.get("id")
-        name = ids[-1] if isinstance(ids, list) and ids else ""
-        named = str(kwargs.get("type") or _LANGCHAIN_CLASSES.get(str(name), ""))
-        named = _LANGCHAIN_CLASSES.get(named, named)
-        if named == "chat" and isinstance(kwargs.get("role"), str):
-            named = kwargs["role"]
-        return named, kwargs.get("content")
+        return _constructor_role(item, kwargs), kwargs.get("content")
     role = item.get("role")
     kind = item.get("type")
     kind = _LANGCHAIN_CLASSES.get(kind, kind) if isinstance(kind, str) else None
