@@ -5,6 +5,7 @@ Called when org configs are created, activated, or deleted.
 
 import copy
 import functools
+import json
 import math
 import uuid
 from typing import Any
@@ -14,6 +15,7 @@ import structlog
 from django.conf import settings as django_settings
 from pydantic import ValidationError
 from rest_framework.renderers import JSONRenderer
+from rest_framework.utils import encoders
 
 from agentcc.contracts.gateway_admin import (
     AlertChannelConfig as GatewayAlertChannelConfig,
@@ -43,6 +45,33 @@ from tfc.temporal.drop_in import temporal_activity
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+# What a save that stores a config but cannot update the gateway reports.
+# The gateway keeps the last config it loaded for the organization: running
+# replicas go on using it, the provider keys in it included, until a later
+# push or sync of the organization succeeds.
+GATEWAY_SYNC_WARNING = (
+    "Config saved, but the gateway was not updated. Running gateways keep "
+    "the previous config, previous provider keys included, until a later "
+    "sync succeeds."
+)
+
+# The gateway reads the whole bulk sync response, every organization's
+# config in one body, through a 10 MiB limit (SyncFromControlPlane), and decodes
+# none of it when the body is longer.
+GATEWAY_BULK_READ_LIMIT = 10 << 20
+
+# The most one organization's config may take of that response once built
+# and rendered. No org-config section has a size limit of its own, and the
+# gateway's other per-item limits are 1 MiB (one guardrail check's input, an
+# HTTP header block). A tenth of the read limit keeps one organization from
+# taking the response for every other one.
+ORG_PAYLOAD_MAX_BYTES = 1 << 20
+
+# What the configs in one bulk response may take together: the read limit
+# less 1 MiB for the envelope, the org ids that key the configs and the
+# unbuilt_org_ids list.
+BULK_RESULT_MAX_BYTES = GATEWAY_BULK_READ_LIMIT - (1 << 20)
 
 # Map org-config rule names → gateway registry names
 _RULE_TO_REGISTRY = {
@@ -123,16 +152,6 @@ def error_log_fields(exc):
             [str(part) for part in error["loc"]] for error in exc.errors()
         ]
     return fields
-
-
-class UnsupportedProviderCredentialFields(ValueError):
-    def __init__(self, provider_name, fields):
-        self.provider_name = provider_name
-        self.fields = tuple(sorted(fields))
-        super().__init__(
-            "Unsupported gateway credential fields for provider "
-            f"{provider_name}: {', '.join(self.fields)}"
-        )
 
 
 def _normalize_eval_ids(cfg):
@@ -459,23 +478,28 @@ def _inject_fi_credentials(checks, org_id):
 def _normalize_provider_credentials(provider_name, decrypted):
     """The row's encrypted credentials under the contract's field names.
 
-    Only credential fields are taken. A provider setting stored there (an
-    api_path_prefix or weight, say) would override the row's own setting
-    where no read, move check or listing sees it, so such a row is refused
-    as one with an unknown credential name is.
+    Only credential fields are taken. Any other name is left out, with a log
+    line that names the provider and the field names, never their values. A
+    row saved before names were checked can hold settings there (base_url,
+    models, timeout, api_path_prefix, ...): the push takes each from the
+    row's own column or extra_config instead, so the provider is still sent
+    and its own settings, its path prefix rules included, apply.
     """
     normalized = {}
-    unsupported = []
+    ignored = []
     for key, value in decrypted.items():
-        if value in (None, ""):
-            continue
         if key in STORED_CREDENTIAL_FIELDS:
-            normalized[_PROVIDER_CREDENTIAL_ALIASES.get(key, key)] = value
+            if value not in (None, ""):
+                normalized[_PROVIDER_CREDENTIAL_ALIASES.get(key, key)] = value
         else:
-            unsupported.append(key)
+            ignored.append(str(key))
 
-    if unsupported:
-        raise UnsupportedProviderCredentialFields(provider_name, unsupported)
+    if ignored:
+        logger.warning(
+            "provider_credential_fields_ignored",
+            provider=provider_name,
+            fields=sorted(ignored),
+        )
     return normalized
 
 
@@ -544,13 +568,13 @@ def extra_config_secret_fallback(extra_config, decrypted):
 
     ``decrypted`` is the row's decrypted credentials as stored. A field counts
     as held, as in the push, when any of its names holds a value other than
-    ``None`` or ``""``. Credential names outside the contract are ignored here;
-    the push refuses the row for them.
+    ``None`` or ``""``. Names outside the credential fields are ignored here,
+    as the push ignores them.
     """
     held = {
         _PROVIDER_CREDENTIAL_ALIASES.get(key, key)
         for key, value in (decrypted or {}).items()
-        if value not in (None, "")
+        if key in STORED_CREDENTIAL_FIELDS and value not in (None, "")
     }
     return _extra_config_secrets_for(extra_config, held)
 
@@ -664,18 +688,10 @@ def _assemble_providers(org_id):
                 "conn_pool_size": cred.conn_pool_size,
             }
             providers[cred.provider_name] = _provider_entry(cred.provider_name, raw)
-        except UnsupportedProviderCredentialFields as e:
-            logger.warning(
-                "provider_credential_unsupported_fields",
-                org_id=str(org_id),
-                provider=cred.provider_name,
-                fields=list(e.fields),
-            )
-            continue
         except ProviderConfigRefused as e:
             # One row the contract refuses (one saved before its values were
-            # checked) is left out, as one with an unknown credential name
-            # is, so the organization's other providers still push.
+            # checked) is left out, so the organization's other providers
+            # still push.
             logger.warning(
                 "provider_config_refused",
                 org_id=str(org_id),
@@ -1219,8 +1235,99 @@ def _build_payload(org_id, config):
     )
 
 
+class OrgPayloadUnbuildable(ValueError):
+    """A built org payload that cannot be sent to the gateway.
+
+    ``reason`` is the reason class ("non_finite" or "too_large") and
+    ``sections`` the top-level sections holding a number that is not finite.
+    Neither carries a value from the payload.
+    """
+
+    def __init__(self, reason, sections=()):
+        self.reason = reason
+        self.sections = tuple(sorted(sections))
+        super().__init__(f"org payload not sendable: {reason}")
+
+
+def _json_text(value):
+    """``value`` as the JSON text the bulk response renders it as.
+
+    The encoder, separators and character handling of DRF's JSONRenderer,
+    with ``allow_nan=False`` whatever the settings say: JSON has no inf or
+    nan, and the gateway's decoder refuses them.
+    """
+    return json.dumps(
+        value,
+        cls=encoders.JSONEncoder,
+        allow_nan=False,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+
+
+def _non_finite_sections(body):
+    """The top-level sections of ``body`` that JSON cannot hold."""
+    sections = []
+    for key, value in body.items():
+        try:
+            _json_text(value)
+        except ValueError:
+            sections.append(str(key))
+    return sections
+
+
+def rendered_org_payload(body, max_bytes=ORG_PAYLOAD_MAX_BYTES):
+    """``body`` rendered as UTF-8 JSON, or ``OrgPayloadUnbuildable``.
+
+    A number that is not finite cannot be rendered. With ``max_bytes``, a
+    rendering longer than that is refused too.
+    """
+    try:
+        text = _json_text(body)
+    except ValueError:
+        raise OrgPayloadUnbuildable("non_finite", _non_finite_sections(body)) from None
+    data = text.encode("utf-8")
+    if max_bytes is not None and len(data) > max_bytes:
+        raise OrgPayloadUnbuildable("too_large")
+    return data
+
+
+def unbuilt_reason(exc):
+    """The reason class logged for an org whose config could not be sent."""
+    if isinstance(exc, OrgPayloadUnbuildable):
+        return exc.reason
+    if isinstance(exc, (ValidationError, ProviderConfigRefused)):
+        return "contract_error"
+    return "build_error"
+
+
+def log_org_config_unbuilt(org_id, reason):
+    """The one log line for an org whose config the gateway is not sent.
+
+    The gateway keeps that org's last loaded config, so this is the signal
+    that it is now stale. The org id and the reason class only: no value
+    from the config, and no error text, which can repeat one.
+    """
+    logger.warning("org_config_unbuilt", org_id=str(org_id), reason=reason)
+
+
 class OrgConfigRejected(ValueError):
     """The gateway contract does not accept an org config."""
+
+
+def _not_sendable_message(error):
+    """The fixed message a save gets for an ``OrgPayloadUnbuildable``."""
+    if error.reason == "too_large":
+        return (
+            "The gateway cannot accept this config: built, it is larger than "
+            f"the {ORG_PAYLOAD_MAX_BYTES >> 20} MiB one organization may use. "
+            "Make model_map, routing or other large settings smaller."
+        )
+    where = ", ".join(error.sections) or "the config"
+    return (
+        f"The gateway cannot accept this config: {where} holds a number that "
+        "is not finite (NaN or Infinity)."
+    )
 
 
 def validate_org_config(config):
@@ -1229,10 +1336,14 @@ def validate_org_config(config):
 
     Call it before a config version becomes active. The gateway pulls every
     active config through the same contract, so a version the contract rejects
-    stops that org's sync until someone repairs the row.
+    stops that org's sync until someone repairs the row. The built payload is
+    also rendered as the bulk sync renders it: one that holds a number that
+    is not finite (text such as "NaN" included, which the contract reads as a
+    number), or is over ``ORG_PAYLOAD_MAX_BYTES``, is refused, since the
+    gateway would keep the previous config for the org instead.
     """
     try:
-        _build_payload(str(config.organization_id), config)
+        body = _build_payload(str(config.organization_id), config)
     except ValidationError as e:
         fields = "; ".join(
             f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
@@ -1243,6 +1354,10 @@ def validate_org_config(config):
         raise OrgConfigRejected(
             f"The gateway cannot accept this config. {fields}"
         ) from None
+    try:
+        rendered_org_payload(body)
+    except OrgPayloadUnbuildable as e:
+        raise OrgConfigRejected(_not_sendable_message(e)) from None
 
 
 def push_org_config(org_id, config):
@@ -1258,7 +1373,9 @@ def push_org_config(org_id, config):
     """
     try:
         client = get_gateway_client()
-        payload = _build_payload(org_id, config)
+        payload = _built_for_push(org_id, config)
+        if payload is None:
+            return False
         client.set_org_config(org_id, payload)
         logger.info("config_push_success", org_id=org_id, version=config.version)
         return True
@@ -1270,6 +1387,26 @@ def push_org_config(org_id, config):
         # error's text repeats the value it refused.
         logger.warning("config_push_error", org_id=org_id, **error_log_fields(e))
         return False
+
+
+def _built_for_push(org_id, config):
+    """The payload to push for ``config``, or ``None`` if it cannot be sent.
+
+    One the contract refuses or JSON cannot hold is logged as unbuilt: the
+    gateway keeps the org's previous config. Size is not checked here. The
+    per-org push has no size limit, and sending a large config keeps running
+    replicas current; the bulk sync leaves it out instead.
+    """
+    try:
+        payload = _build_payload(org_id, config)
+        rendered_org_payload(payload, max_bytes=None)
+    except (TypeError, ValueError, OverflowError, RecursionError) as e:
+        # The contract's ValidationError and the payload errors are among
+        # these. A database error is not: it is not a property of the config.
+        log_org_config_unbuilt(org_id, unbuilt_reason(e))
+        logger.warning("config_push_error", org_id=org_id, **error_log_fields(e))
+        return None
+    return payload
 
 
 def delete_org_config(org_id):
@@ -1303,7 +1440,10 @@ def push_all_org_configs():
     for cfg in configs:
         org_id = str(cfg.organization_id)
         try:
-            payload = _build_payload(org_id, cfg)
+            payload = _built_for_push(org_id, cfg)
+            if payload is None:
+                failed += 1
+                continue
             client.set_org_config(org_id, payload)
             success += 1
         except GatewayClientError as e:

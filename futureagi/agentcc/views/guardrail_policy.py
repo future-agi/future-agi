@@ -11,6 +11,7 @@ from rest_framework.viewsets import ModelViewSet
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerializer
 from agentcc.services.config_push import (
+    GATEWAY_SYNC_WARNING,
     OrgConfigRejected,
     push_org_config,
     validate_org_config,
@@ -23,9 +24,7 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
-_GATEWAY_SYNC_WARNING = (
-    "Config saved but gateway sync failed. Changes will apply on next gateway restart."
-)
+_GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
 
 
 class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):

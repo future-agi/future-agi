@@ -1,6 +1,6 @@
 import requests as http_requests
 import structlog
-from django.db import transaction
+from django.db import DataError, transaction
 from django.http import Http404
 from django.utils import timezone
 from rest_framework.decorators import action
@@ -15,6 +15,7 @@ from agentcc.serializers.provider_credential import (
     AgentccProviderCredentialCreateSerializer,
     AgentccProviderCredentialSerializer,
     AgentccProviderCredentialUpdateSerializer,
+    applies_api_path_prefix,
     changes_destination,
     holds_saved_credentials,
     new_credentials_error,
@@ -23,6 +24,7 @@ from agentcc.serializers.provider_credential import (
     with_saved_secrets,
 )
 from agentcc.services.config_push import (
+    GATEWAY_SYNC_WARNING,
     error_log_fields,
     extra_config_secret_fallback,
     kept_extra_config_secrets,
@@ -47,9 +49,7 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
-_GATEWAY_SYNC_WARNING = (
-    "Config saved but gateway sync failed. Changes will apply on next gateway restart."
-)
+_GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
 
 _DEFAULT_API_PATH_PREFIX = "/v1"
 
@@ -347,6 +347,17 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             return self._gm.success_response(data)
         except (Http404, NotFound):
             return self._gm.not_found("Provider credential not found")
+        except DataError as e:
+            # A value the database refuses. Its error text quotes the JSON
+            # around that value, and a saved secret stored beside it with it,
+            # so only the class is logged and answered; left to the default
+            # handler, the text would reach the server log in a traceback.
+            # The atomic block has rolled the save back by now. Any other
+            # fault keeps its server-error status.
+            logger.warning("provider_credential_update_error", **error_log_fields(e))
+            return self._gm.bad_request(
+                f"The provider credential could not be saved ({type(e).__name__})."
+            )
 
     def destroy(self, request, *args, **kwargs):
         try:
@@ -414,6 +425,12 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             return self._gm.success_response(data)
         except (Http404, NotFound):
             return self._gm.not_found("Provider credential not found")
+        except DataError as e:
+            # As for PATCH: the error's text can repeat what is stored.
+            logger.warning("provider_credential_rotate_error", **error_log_fields(e))
+            return self._gm.bad_request(
+                f"The provider credential could not be saved ({type(e).__name__})."
+            )
 
     @action(detail=False, methods=["post"])
     def fetch_models(self, request):
@@ -664,10 +681,19 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             return sorted(m["name"] for m in data.get("models", []) if m.get("name"))
 
         # Default: OpenAI-compatible (OpenAI, Groq, Together, Fireworks, Mistral,
-        # custom/self-hosted). The version segment is the
+        # custom/self-hosted). For the openai format the version segment is the
         # provider's own, so discovery probes the URL the proxy will really use.
+        # Every other format reaching here (a custom cohere row, bedrock with an
+        # api_key, deepgram, cartesia) is called without the stated prefix, so
+        # it is listed at the default "/v1" whatever prefix the row states: a
+        # change to that prefix needs no new key, and must not move the key.
+        prefix = (
+            api_path_prefix
+            if applies_api_path_prefix(api_format)
+            else _DEFAULT_API_PATH_PREFIX
+        )
         url = _join_api_endpoint(
-            base_url or "https://api.openai.com/v1", api_path_prefix, "/models"
+            base_url or "https://api.openai.com/v1", prefix, "/models"
         )
         resp = http.get(
             url,

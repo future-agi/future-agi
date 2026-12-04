@@ -817,6 +817,66 @@ describe("AddProviderDialog validation", () => {
     });
   });
 
+  it("keeps a saved Bedrock region when only the models change", async () => {
+    fetchMutate.mockImplementation(
+      deferred((_vars, opts) => opts?.onSuccess?.({ models: [] })),
+    );
+    renderEditDialogFor("bedrock", {
+      base_url: "https://bedrock-runtime.eu-west-1.amazonaws.com",
+      api_format: "bedrock",
+      default_timeout: 30,
+      models: ["model-a"],
+    });
+
+    expect(
+      screen.getByRole("combobox", { name: /^AWS Region/ }).textContent,
+    ).toContain("eu-west-1");
+    await userEvent.type(
+      screen.getByPlaceholderText(/model IDs/i),
+      "model-b{enter}",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.models).toEqual(
+      expect.arrayContaining(["model-a", "model-b"]),
+    );
+    expect(config.base_url).toBe(
+      "https://bedrock-runtime.eu-west-1.amazonaws.com",
+    );
+    // No region is sent, so the saved one is kept; never the dialog's
+    // initial us-east-1.
+    expect(config).not.toHaveProperty("aws_region");
+  });
+
+  it("sends the saved Bedrock region with newly typed AWS keys", async () => {
+    // New keys replace the saved credentials whole, region included.
+    fetchMutate.mockImplementation(
+      deferred((_vars, opts) => opts?.onSuccess?.({ models: [] })),
+    );
+    renderEditDialogFor("bedrock", {
+      base_url: "https://bedrock-runtime.eu-west-1.amazonaws.com",
+      api_format: "bedrock",
+      default_timeout: 30,
+      models: ["model-a"],
+    });
+    fireEvent.change(screen.getByLabelText(/^AWS Access Key ID/), {
+      target: { value: "synthetic-access-id" },
+    });
+    fireEvent.change(screen.getByLabelText(/^AWS Secret Access Key/), {
+      target: { value: "synthetic-secret" },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+      aws_access_key_id: "synthetic-access-id",
+      aws_secret_access_key: "synthetic-secret",
+      aws_region: "eu-west-1",
+    });
+  });
+
   it("asks for the service-account JSON again before moving Vertex", async () => {
     renderEditDialogFor("vertex", {
       base_url:

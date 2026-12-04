@@ -64,16 +64,19 @@ from agentcc.serializers.provider_credential import (
     ProviderBaseURLField,
     allows_keyless_system_one,
     changes_destination,
+    credential_name_error,
     credential_type_error,
     extra_config_type_error,
     holds_saved_credentials,
     masked_value_error,
     not_finite_error,
+    nul_character_error,
     stated_api_path_prefix,
     validated_service_account_json,
 )
 from agentcc.services.config_push import (
     _RULE_TO_REGISTRY,
+    GATEWAY_SYNC_WARNING,
     error_log_fields,
     kept_extra_config_secrets,
     push_all_org_configs_activity,
@@ -83,7 +86,6 @@ from agentcc.services.config_push import (
 from agentcc.services.credential_manager import (
     CREDENTIAL_FIELD_SPELLINGS,
     SECRET_CREDENTIAL_FIELDS,
-    STORED_CREDENTIAL_FIELDS,
     secret_keys_in,
 )
 from agentcc.services.gateway_client import (
@@ -104,9 +106,7 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
-_GATEWAY_SYNC_WARNING = (
-    "Config saved but gateway sync failed. Changes will apply on next gateway restart."
-)
+_GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
 
 
 def _fold_credential_spellings(provider_config):
@@ -752,6 +752,10 @@ class AgentccGatewayViewSet(ViewSet):
             # included, which the contract reads as a number).
             if reason := not_finite_error(provider_config, "config"):
                 return self._gm.bad_request(reason)
+            # The database refuses a NUL character in a JSON value, and its
+            # error quotes the stored text around it.
+            if reason := nul_character_error(provider_config, "config"):
+                return self._gm.bad_request(reason)
             lookup = {
                 "organization": org,
                 "provider_name": provider_name,
@@ -823,6 +827,11 @@ class AgentccGatewayViewSet(ViewSet):
             # matched as sent: an older mask can end in a space or line break
             # that trimming takes away.
             if reason := masked_value_error(new_cred_values):
+                return self._gm.bad_request(reason)
+            # The names create, PATCH and rotate allow. api_secret is taken
+            # out of config above, so it is never stored in plain text, but
+            # no gateway provider reads it, and the push would ignore it.
+            if reason := credential_name_error(new_cred_values):
                 return self._gm.bad_request(reason)
             new_cred_values = {
                 k: v.strip() if isinstance(v, str) else v
@@ -919,24 +928,19 @@ class AgentccGatewayViewSet(ViewSet):
                 if moves and not sends_secret and holds_saved_credentials(cred):
                     return self._gm.bad_request(REENTER_KEY_FOR_DESTINATION)
 
-                # Omitted keys keep the stored credentials; an explicit empty
-                # key must still pass the same rules as a new provider.
+                # A save that sends no key keeps the stored credentials, and
+                # a region it sends is set beside them. Credentials sent with
+                # a key replace the stored ones whole, as PATCH and rotate
+                # replace them: a saved field the request leaves out (an old
+                # AWS session token beside a new key pair, a stored setting
+                # such as api_path_prefix) does not stay live beside the new
+                # key. An explicit empty key must still pass the same rules
+                # as a new provider.
                 credentials = (
                     CredentialManager.decrypt(bytes(cred.encrypted_credentials))
-                    if cred is not None and not moves
+                    if cred is not None and not moves and not sends_secret
                     else {}
                 )
-                if sends_secret:
-                    # A new key keeps only credential fields beside it. The
-                    # push leaves out a provider whose credentials hold any
-                    # other name (a setting such as api_path_prefix, which no
-                    # read or move check sees), so a re-key repairs one. A
-                    # save without a key leaves such a row as it is.
-                    credentials = {
-                        key: value
-                        for key, value in credentials.items()
-                        if key in STORED_CREDENTIAL_FIELDS
-                    }
                 credentials.update(new_cred_values)
                 # A save that keeps the destination and sends no key keeps
                 # what an older save left under a secret name in extra_config;

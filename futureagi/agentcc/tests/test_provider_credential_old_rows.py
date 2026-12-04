@@ -313,10 +313,9 @@ def _dialog_save(name, shown):
         match = _VERTEX_SETTINGS.match(shown["base_url"] or "")
         config["gcp_project"] = match.group(1) if match else ""
         config["gcp_location"] = match.group(2) if match else "us-central1"
-    elif name == "bedrock":
-        # The region select is not filled from the saved row in edit mode,
-        # so Save sends its initial value.
-        config["aws_region"] = "us-east-1"
+    # Bedrock: the region select is filled from the saved base URL, and Save
+    # sends a region only with new AWS keys or a changed region, so an edit
+    # that changes nothing sends none.
     if shown["models"]:
         config["models"] = shown["models"]
     timeout = shown["default_timeout"]
@@ -769,25 +768,21 @@ def test_a_dialog_save_that_changes_only_the_models_keeps_the_key_and_address(
     }
 
 
-def test_a_dialog_save_of_a_bedrock_row_stores_the_dialogs_initial_region(
+def test_a_dialog_save_of_a_bedrock_row_keeps_its_saved_region(
     auth_client, organization, gateway
 ):
-    # The dialog does not fill its region select from the saved row, and Save
-    # sends it; update-provider stores a region with the credentials. A row
-    # saved for another region gets the dialog's initial one. Its AWS keys,
-    # base URL and format are kept.
-    cred, _, before, push_before, response = _save_through_the_dialog(
+    # The dialog reads the region from the saved base URL and sends none for
+    # an edit that types no key, so a row saved for a region other than the
+    # dialog's initial one keeps it, with its AWS keys, base URL and format.
+    cred, saved_bytes, before, push_before, response = _save_through_the_dialog(
         auth_client, organization, "bedrock"
     )
 
     assert response.status_code == 200, response.json()
     assert push_before["aws_region"] == "eu-west-1"
-    assert _saved(cred) == {
-        **before,
-        "credentials": {**before["credentials"], "aws_region": "us-east-1"},
-    }
-    pushed = _pushed(gateway, organization, "bedrock")
-    assert pushed == {**push_before, "aws_region": "us-east-1"}
+    assert _saved(cred) == before
+    assert bytes(cred.encrypted_credentials) == saved_bytes
+    assert _pushed(gateway, organization, "bedrock") == push_before
 
 
 @pytest.mark.parametrize("credentials", [{}, {"api_key": ""}])
@@ -823,7 +818,7 @@ def test_a_dialog_save_of_a_bedrock_row_moves_its_camel_case_aws_keys_in(
     # update-provider once kept AWS keys sent in camelCase as plain config,
     # and the push reads them from there. Save moves them into the encrypted
     # credentials under the contract's field names; the push sends the same
-    # keys. The region is the dialog's initial one, as for any Bedrock row.
+    # keys, and the saved region is kept.
     cred, _, before, push_before, response = _save_through_the_dialog(
         auth_client,
         organization,
@@ -842,14 +837,13 @@ def test_a_dialog_save_of_a_bedrock_row_moves_its_camel_case_aws_keys_in(
     assert _saved(cred) == {
         **before,
         "credentials": {
-            "aws_region": "us-east-1",
+            "aws_region": "eu-west-1",
             "aws_access_key_id": AWS_ACCESS_KEY_ID,
             "aws_secret_access_key": AWS_SECRET,
         },
         "extra_config": {},
     }
-    pushed = _pushed(gateway, organization, "bedrock")
-    assert pushed == {**push_before, "aws_region": "us-east-1"}
+    assert _pushed(gateway, organization, "bedrock") == push_before
 
 
 def test_a_dialog_save_keeps_a_secret_the_push_does_not_send_in_extra_config(
@@ -1166,3 +1160,103 @@ def test_rows_without_a_saved_api_key_are_not_listed(auth_client, organization, 
     plain.get.assert_not_called()
     for secret in seed["secrets"]:
         assert secret not in response.content.decode()
+
+
+# ----------------------------------------------------------------------------
+# A path prefix changed without a key, then the listing with the saved key
+# ----------------------------------------------------------------------------
+
+PREFIX_HOST = "https://api.provider.example"
+NEW_PREFIX = "/any/path"
+
+
+def _save_new_prefix(client, cred, route):
+    """Save ``NEW_PREFIX`` for ``cred`` through ``route``, sending no key."""
+    if route == "patch":
+        return client.patch(
+            f"{CREDENTIALS_URL}{cred.id}/",
+            {"extra_config": {"api_path_prefix": NEW_PREFIX}},
+            format="json",
+        )
+    body = {
+        "name": cred.provider_name,
+        "config": {
+            "base_url": cred.base_url,
+            "api_format": cred.api_format,
+            "api_path_prefix": NEW_PREFIX,
+            "models": list(MODELS),
+        },
+    }
+    return client.post(UPDATE_PROVIDER_URL, body, format="json")
+
+
+def _list_with_the_saved_key(client, cred, **body):
+    """The fetch_models call with no key, and every outbound GET it made."""
+    session, plain = _outbound()
+    with (
+        patch("agentcc.views.provider_credential.ensure_public_http_url"),
+        patch(
+            "agentcc.views.provider_credential.build_ssrf_safe_session",
+            return_value=session,
+        ),
+        patch("agentcc.views.provider_credential.http_requests", plain),
+    ):
+        response = client.post(
+            FETCH_MODELS_URL,
+            {"provider_name": cred.provider_name, **body},
+            format="json",
+        )
+    return response, session.get.call_args_list + plain.get.call_args_list
+
+
+@pytest.mark.parametrize("route", ["patch", "update-provider"])
+@pytest.mark.parametrize("api_format", ["cohere", "deepgram"])
+def test_a_prefix_saved_without_a_key_does_not_move_the_listing(
+    auth_client, organization, gateway, api_format, route
+):
+    # The gateway calls these formats without the stated prefix, so a save
+    # that changes it needs no new key. The listing with the saved key then
+    # keeps to the fixed "/v1" path on the saved host, not the new prefix.
+    cred = _seed(
+        organization, "no_stored_prefix", base_url=PREFIX_HOST, api_format=api_format
+    )
+
+    saved = _save_new_prefix(auth_client, cred, route)
+
+    assert saved.status_code == 200, saved.json()
+    stored = _saved(cred)
+    assert stored["extra_config"] == {"api_path_prefix": NEW_PREFIX}
+    assert stored["credentials"] == {"api_key": SAVED_KEY}
+
+    response, calls = _list_with_the_saved_key(auth_client, cred)
+
+    assert response.status_code == 200, response.json()
+    assert len(calls) == 1
+    args, kwargs = calls[0]
+    assert args[0] == f"{PREFIX_HOST}/v1/models"
+    assert NEW_PREFIX not in args[0]
+    assert kwargs["headers"] == {"Authorization": f"Bearer {SAVED_KEY}"}
+    assert SAVED_KEY not in response.content.decode()
+
+
+@pytest.mark.parametrize("route", ["patch", "update-provider", "fetch_models"])
+def test_a_prefix_change_for_the_openai_format_still_needs_the_key(
+    auth_client, organization, gateway, route
+):
+    # The control: the gateway calls the openai format at its stated prefix,
+    # so neither a save nor a listing moves the saved key to a new one.
+    cred = _seed(organization, "no_stored_prefix", base_url=PREFIX_HOST)
+    before = _saved(cred)
+
+    if route == "fetch_models":
+        response, calls = _list_with_the_saved_key(
+            auth_client, cred, api_path_prefix=NEW_PREFIX
+        )
+        assert calls == []
+    else:
+        response = _save_new_prefix(auth_client, cred, route)
+        gateway.set_org_config.assert_not_called()
+
+    assert response.status_code == 400, response.json()
+    assert "Re-enter the API key" in response.json()["message"]
+    assert _saved(cred) == before

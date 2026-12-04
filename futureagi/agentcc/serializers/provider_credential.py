@@ -30,11 +30,13 @@ from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
 # no part of the secret.
 MASKED_PLACEHOLDER = ENCRYPTED_SENTINEL
 
-# The credential settings a read shows as stored, since the edit dialog
-# prefills them: the region update-provider stores with Bedrock keys
+# The credential settings a read shows as stored, since they are settings
+# rather than secrets: the region update-provider stores with Bedrock keys
 # (``region``, the contract's ``aws_region``) and the Google project and
-# location. Every other credential value with something in it, whatever it is
-# named, is shown as the placeholder.
+# location. (The gateway edit dialog opens from the gateway config read, not
+# this one: it reads the region and location from the saved base URL.) Every
+# other credential value with something in it, whatever it is named, is shown
+# as the placeholder.
 SHOWN_CREDENTIAL_SETTINGS = frozenset(
     {
         "region",
@@ -354,9 +356,45 @@ def not_finite_error(config, what):
     return f"{what} has a number that is not finite for {', '.join(paths)}."
 
 
+def _nul_paths(value, path=""):
+    """The dotted paths in ``value`` whose key or text holds a NUL character."""
+    if isinstance(value, str):
+        return [path or "value"] if "\x00" in value else []
+    if isinstance(value, Mapping):
+        found = []
+        for key, item in value.items():
+            name = str(key)
+            where = f"{path}.{name}" if path else name
+            if "\x00" in name:
+                found.append(where)
+            else:
+                found.extend(_nul_paths(item, where))
+        return found
+    if isinstance(value, list):
+        found = []
+        for i, item in enumerate(value):
+            found.extend(_nul_paths(item, f"{path}[{i}]"))
+        return found
+    return []
+
+
+def nul_character_error(value, what):
+    """Why ``value`` cannot be saved for a NUL character in it, or ``None``.
+
+    The database refuses one in a JSON value, and its error quotes the text
+    stored around it. Only the paths are named, a NUL written as \\u0000.
+    """
+    paths = _nul_paths(value)
+    if not paths:
+        return None
+    shown = ", ".join(p.replace("\x00", "\\u0000") for p in paths)
+    return f"{what} cannot hold a NUL character (\\u0000), found at {shown}."
+
+
 def extra_config_value_error(extra_config):
     """Why ``extra_config``'s values cannot be saved, or ``None``."""
-    reason = not_finite_error(extra_config, "extra_config")
+    reason = nul_character_error(extra_config, "extra_config")
+    reason = reason or not_finite_error(extra_config, "extra_config")
     return reason or extra_config_type_error(extra_config)
 
 
@@ -611,10 +649,10 @@ CREDENTIAL_NAME_ERROR = (
 def credential_name_error(credentials):
     """``CREDENTIAL_NAME_ERROR`` if a name is not a credential field, or ``None``.
 
-    The push sends only credential fields from the encrypted credentials, and
-    leaves out a provider whose credentials hold any other name. A setting
-    such as weight or api_path_prefix stored there would also be out of sight
-    of every read and of the move check.
+    The push sends only credential fields from the encrypted credentials and
+    ignores any other name, so a setting such as weight or api_path_prefix
+    stored there would never be sent, and would be out of sight of every read
+    and of the move check.
     """
     if any(key not in STORED_CREDENTIAL_FIELDS for key in credentials):
         return CREDENTIAL_NAME_ERROR
@@ -633,14 +671,17 @@ def new_credentials_error(credentials, provider_name, api_format, base_url=None)
     """Why ``credentials`` cannot be saved as new ones, or ``None``.
 
     The one check create, PATCH/PUT and rotate make, on the credentials as
-    sent. Each value must be a string, no value may have a masked shape, each
-    name must be a credential field, and a service-account JSON must be a
-    valid key. Bedrock and Vertex need one of their own secret fields (or an
-    api_key). A Generic System One endpoint may be keyless, as create allows
-    (``allows_keyless_system_one`` on its name, format and base URL). Every
-    other provider needs a non-empty api_key, so an empty one is refused.
+    sent. Each value must be a string with no NUL character, no value may
+    have a masked shape, each name must be a credential field, and a
+    service-account JSON must be a valid key. Bedrock and Vertex need one of
+    their own secret fields (or an api_key). A Generic System One endpoint
+    may be keyless, as create allows (``allows_keyless_system_one`` on its
+    name, format and base URL). Every other provider needs a non-empty
+    api_key, so an empty one is refused.
     """
     if reason := credential_type_error(credentials):
+        return reason
+    if reason := nul_character_error(credentials, "credentials"):
         return reason
     if reason := masked_value_error(credentials):
         return reason

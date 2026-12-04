@@ -275,6 +275,15 @@ const vertexSettingsFromUrl = (url) => {
   return { project: match?.[1] || "", location: match?.[2] || "us-central1" };
 };
 
+// The region a saved Bedrock base URL names, as the dialog builds it
+// (https://bedrock-runtime.<region>.amazonaws.com); "us-east-1" otherwise.
+const bedrockRegionFromUrl = (url) => {
+  const match = String(url || "").match(
+    /^https:\/\/bedrock-runtime\.([a-z0-9-]+)\.amazonaws\.com\/?$/,
+  );
+  return match?.[1] || "us-east-1";
+};
+
 // The API types a provider's models as free-form JSON, so an entry need not be
 // a string — and a non-string one takes the dialog down when it reaches state.
 const toModelId = (value) => {
@@ -533,12 +542,18 @@ const AddProviderDialog = ({
       // The format the key was saved for, not the repaired one shown: saving
       // a decision preset's chat format as System One moves the key too.
       const storedPrefix = getApiPathPrefix(c);
+      // The config read carries no region, so it is read from the saved
+      // base URL: a Save that changes nothing else sends no region, and the
+      // one the credentials hold is kept.
+      const storedRegion = bedrockRegionFromUrl(c.base_url ?? c.baseUrl);
       savedDestination.current = {
         baseUrl: c.base_url ?? c.baseUrl ?? "",
         apiFormat: normalizeApiFormat(c.api_format ?? c.apiFormat ?? "openai"),
         apiPathPrefix: storedPrefix,
+        awsRegion: storedRegion,
       };
       setApiPathPrefix(storedPrefix);
+      setAwsRegion(storedRegion);
       setModels(normalizeModels(c.models));
       setModelInput("");
       const timeoutRaw = c.default_timeout ?? c.defaultTimeout;
@@ -1018,8 +1033,19 @@ const AddProviderDialog = ({
     } else if (isAwsAuth) {
       if (awsAccessKeyId) config.aws_access_key_id = awsAccessKeyId;
       if (awsSecretAccessKey) config.aws_secret_access_key = awsSecretAccessKey;
-      if (awsRegion) config.aws_region = awsRegion;
       if (awsSessionToken) config.aws_session_token = awsSessionToken;
+      // An edit that types no AWS key and keeps the region leaves the saved
+      // credentials, region included, as they are. Keys typed replace the
+      // saved credentials whole, so the region goes with them.
+      const sendsAwsKeys = Boolean(
+        awsAccessKeyId || awsSecretAccessKey || awsSessionToken,
+      );
+      if (
+        awsRegion &&
+        (!savedFor || sendsAwsKeys || awsRegion !== savedFor.awsRegion)
+      ) {
+        config.aws_region = awsRegion;
+      }
     } else if (apiKey.trim()) {
       config.api_key = apiKey.trim();
     } else if (movesStoredKey) {

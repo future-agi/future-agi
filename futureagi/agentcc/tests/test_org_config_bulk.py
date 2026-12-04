@@ -13,6 +13,10 @@ from integrations.services.credentials import CredentialManager
 
 ADMIN_TOKEN = "agentcc-admin-secret"
 
+# A built payload JSON cannot hold, and one over the 1 MiB one org may use.
+NAN_ROUTING = {"routing": {"adaptive": {"smoothing_factor": float("nan")}}}
+BIG_MODEL_MAP = {"model_map": {f"m{i:06d}": "p" * 100 for i in range(12000)}}
+
 
 @pytest.fixture(autouse=True)
 def _set_agentcc_admin_token():
@@ -207,6 +211,74 @@ class TestOrgConfigBulk:
         assert "weight" not in providers["legacy"]
         assert providers["legacy"]["api_path_prefix"] == "/v1"
         assert providers["healthy"]["weight"] == 2
+
+    @pytest.mark.parametrize(
+        ("payload", "reason"),
+        [(NAN_ROUTING, "non_finite"), (BIG_MODEL_MAP, "too_large")],
+    )
+    def test_an_unbuilt_org_is_logged_by_id_and_reason_only(
+        self, admin_client, organization, db, payload, reason
+    ):
+        # The gateway keeps an unbuilt org's last config, so each one is
+        # logged under one event name, with the org id and reason class and
+        # no value from the payload.
+        _make_active_config(organization)
+        org_b = Organization.objects.create(name="Bulk Sync Healthy Org")
+        _make_active_config(org_b)
+
+        def _payload(org_id, cfg):
+            return payload if org_id == str(organization.id) else {"routing": {}}
+
+        with (
+            patch("agentcc.views.org_config_bulk._build_payload", side_effect=_payload),
+            patch("agentcc.services.config_push.logger") as push_logger,
+        ):
+            response = admin_client.get("/agentcc/org-configs/bulk/")
+
+        assert response.status_code == status.HTTP_200_OK
+        body = response.json()
+        assert body["result"] == {str(org_b.id): {"routing": {}}}
+        assert body["unbuilt_org_ids"] == [str(organization.id)]
+        events = [
+            call.kwargs
+            for call in push_logger.warning.call_args_list
+            if call.args == ("org_config_unbuilt",)
+        ]
+        assert events == [{"org_id": str(organization.id), "reason": reason}]
+        logged = str(push_logger.mock_calls)
+        assert "m000001" not in logged
+        assert "smoothing_factor" not in logged
+
+    def test_orgs_past_the_response_budget_are_left_out(
+        self, admin_client, organization, db
+    ):
+        # The gateway decodes none of a response over its read limit, so the
+        # orgs that would take the response past the budget are named as
+        # unbuilt instead, in org id order, and the rest still sync.
+        _make_active_config(organization)
+        org_b = Organization.objects.create(name="Bulk Sync Peer Org")
+        _make_active_config(org_b)
+        first, second = sorted([str(organization.id), str(org_b.id)])
+        # '{"routing":{}}' and its '"<org id>":' key, for one org only.
+        one_org = len('{"routing":{}}') + len(first) + 4
+
+        with (
+            patch(
+                "agentcc.views.org_config_bulk._build_payload",
+                return_value={"routing": {}},
+            ),
+            patch("agentcc.views.org_config_bulk.BULK_RESULT_MAX_BYTES", one_org),
+            patch("agentcc.services.config_push.logger") as push_logger,
+        ):
+            response = admin_client.get("/agentcc/org-configs/bulk/")
+
+        assert response.status_code == status.HTTP_200_OK
+        body = response.json()
+        assert body["result"] == {first: {"routing": {}}}
+        assert body["unbuilt_org_ids"] == [second]
+        push_logger.warning.assert_any_call(
+            "org_config_unbuilt", org_id=second, reason="too_large"
+        )
 
     def test_soft_deleted_configs_excluded(self, admin_client, organization, db):
         # Soft-deleted rows are still present in the DB but must be filtered

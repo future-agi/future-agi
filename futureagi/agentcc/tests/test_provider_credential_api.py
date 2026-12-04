@@ -6,6 +6,7 @@ import pytest
 import requests as http_requests
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from django.db import DataError
 from pydantic import ValidationError
 
 from accounts.models.organization import Organization
@@ -15,7 +16,11 @@ from agentcc.contracts.gateway_admin import ProviderConfig
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.services.config_push import OrgConfigRejected, validate_org_config
-from agentcc.services.credential_manager import mask_key
+from agentcc.services.credential_manager import (
+    SECRET_CREDENTIAL_FIELDS,
+    STORED_CREDENTIAL_FIELDS,
+    mask_key,
+)
 from agentcc.services.url_safety import (
     PROVIDER_URL_ERROR,
     ensure_provider_base_url_allowed,
@@ -3472,6 +3477,85 @@ def test_a_provider_the_contract_refuses_is_left_out_and_logs_no_key(
         assert key not in str(logger.mock_calls)
 
 
+@pytest.mark.integration
+@pytest.mark.api
+def test_settings_an_old_row_holds_in_its_credentials_are_ignored_by_the_push(
+    secondary_org_context, secondary_org_client, provider_dns
+):
+    # A row saved before credential names were checked holds settings in its
+    # encrypted credentials. The push ignores them, logging the provider and
+    # the names only, and still sends the provider with the row's own column
+    # values and its own path prefix: it is pushed as a twin row without them.
+    provider_dns({})
+    org_b, _ = secondary_org_context
+    key = "sk-synthetic-saved-0016"
+    stored_settings = {
+        "base_url": "https://elsewhere.example/v9",
+        "timeout": "5",
+        "models": ["model-z"],
+        "enabled": False,
+        "api_path_prefix": "/elsewhere",
+    }
+    for name, credentials in (
+        ("legacy", {"api_key": key, **stored_settings}),
+        ("twin", {"api_key": key}),
+    ):
+        AgentccProviderCredential.no_workspace_objects.create(
+            organization=org_b,
+            provider_name=name,
+            display_name=name,
+            encrypted_credentials=CredentialManager.encrypt(credentials),
+            base_url="https://api.provider.example",
+            api_format="openai",
+            models_list=["model-a"],
+            default_timeout_seconds=60,
+            extra_config={"api_path_prefix": "/openai/v1"},
+        )
+
+    with (
+        patch("agentcc.services.config_push.get_gateway_client") as client,
+        patch("agentcc.services.config_push.logger") as push_logger,
+    ):
+        response = secondary_org_client.post(
+            "/agentcc/gateways/default/update-provider/",
+            {
+                "name": "custom",
+                "config": {
+                    "base_url": "https://api.next.example/v1",
+                    "api_format": "openai",
+                    "models": ["model-a"],
+                    "api_key": "sk-synthetic-next-0002",
+                },
+            },
+            format="json",
+        )
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["result"]["gateway_synced"] is True
+    client.return_value.set_org_config.assert_called_once()
+    _, payload = client.return_value.set_org_config.call_args.args
+    providers = payload["providers"]
+    assert set(providers) == {"legacy", "twin", "custom"}
+    assert providers["legacy"] == providers["twin"]
+    pushed = json.dumps(providers["legacy"])
+    assert "/openai/v1" in pushed
+    assert key in pushed
+    for value in ("elsewhere", "model-z"):
+        assert value not in pushed
+    events = [
+        call.kwargs
+        for call in push_logger.warning.call_args_list
+        if call.args[0] == "provider_credential_fields_ignored"
+    ]
+    # One line per payload built: the legacy row's names, never the twin's.
+    assert events
+    for event in events:
+        assert event == {"provider": "legacy", "fields": sorted(stored_settings)}
+    logged = str(push_logger.mock_calls)
+    for value in (key, "elsewhere", "model-z"):
+        assert value not in logged
+
+
 def _refused_row(org, key):
     """A row saved before credential types were checked: its key is held in a
     value the contract refuses, and the contract's error repeats it."""
@@ -3999,6 +4083,91 @@ class TestEverySaveRouteChecksValuesAlike:
         assert cred.extra_config == {}
         assert cred.models_list == ["model-a"]
 
+    # The same as JSON numbers. Python's json reads 1e999 as float inf and the
+    # NaN constant as float nan, and json.dumps cannot write either, so each
+    # body is written by hand with NUMBER standing for the literal.
+    RAW_NOT_FINITE = ["1e999", "-1e999", "NaN"]
+    RAW_CREATE_BODY = (
+        '{"provider_name": "custom",'
+        ' "credentials": {"api_key": "sk-synthetic-next-0002"},'
+        ' "base_url": "https://api.provider.example/v1",'
+        ' "extra_config": {"weight": NUMBER}}'
+    )
+    RAW_PATCH_BODY = '{"extra_config": {"weight": NUMBER}}'
+    RAW_UPDATE_BODY = (
+        '{"name": "custom", "config": {'
+        '"base_url": "https://api.provider.example/v1",'
+        ' "api_format": "openai", "models": ["model-b"], "weight": NUMBER}}'
+    )
+
+    def _raw(self, client, method, url, template, number):
+        return getattr(client, method)(
+            url,
+            data=template.replace("NUMBER", number),
+            content_type="application/json",
+        )
+
+    def _assert_refused(self, response, number):
+        assert response.status_code == 400, response.content
+        # 1e999 parses, and the save's own check names it. NaN is refused
+        # sooner, by the JSON parser, which takes no constant.
+        if number != "NaN":
+            assert "not finite" in response.content.decode()
+
+    @pytest.mark.parametrize("number", RAW_NOT_FINITE)
+    def test_create_refuses_a_json_number_that_is_not_finite(
+        self, secondary_org_context, secondary_org_client, pushes, number
+    ):
+        org_b, _ = secondary_org_context
+
+        response = self._raw(
+            secondary_org_client, "post", self.CREATE_URL, self.RAW_CREATE_BODY, number
+        )
+
+        self._assert_refused(response, number)
+        pushes["direct"].assert_not_called()
+        assert not AgentccProviderCredential.no_workspace_objects.filter(
+            organization=org_b
+        ).exists()
+
+    @pytest.mark.parametrize("method", ["patch", "put"])
+    @pytest.mark.parametrize("number", RAW_NOT_FINITE)
+    def test_patch_and_put_refuse_a_json_number_that_is_not_finite(
+        self, secondary_org_context, secondary_org_client, pushes, number, method
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b)
+
+        response = self._raw(
+            secondary_org_client,
+            method,
+            f"{self.CREATE_URL}{cred.id}/",
+            self.RAW_PATCH_BODY,
+            number,
+        )
+
+        self._assert_refused(response, number)
+        pushes["direct"].assert_not_called()
+        cred.refresh_from_db()
+        assert cred.extra_config == {}
+
+    @pytest.mark.parametrize("number", RAW_NOT_FINITE)
+    def test_update_provider_refuses_a_json_number_that_is_not_finite(
+        self, secondary_org_context, secondary_org_client, pushes, number
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b)
+
+        response = self._raw(
+            secondary_org_client, "post", self.UPDATE_URL, self.RAW_UPDATE_BODY, number
+        )
+
+        self._assert_refused(response, number)
+        pushes["gateway"].assert_not_called()
+        cred.refresh_from_db()
+        assert cred.extra_config == {}
+        assert cred.models_list == ["model-a"]
+
     def test_a_finite_number_given_as_text_is_still_saved(
         self, secondary_org_context, secondary_org_client, pushes
     ):
@@ -4027,8 +4196,8 @@ class TestEverySaveRouteChecksValuesAlike:
     def test_a_setting_sent_in_the_credentials_is_refused(
         self, secondary_org_context, secondary_org_client, pushes, route, credentials
     ):
-        # The push would send it over the row's own setting, out of sight of
-        # every read and of the move check, or leave the provider out.
+        # The push would ignore it, and it would be out of sight of every read
+        # and of the move check.
         org_b, _ = secondary_org_context
         cred = self._credential(org_b) if route != "create" else None
 
@@ -4055,7 +4224,7 @@ class TestEverySaveRouteChecksValuesAlike:
         self, secondary_org_context, secondary_org_client, pushes
     ):
         # A row saved before names were checked holds a prefix in its
-        # credentials. A new key keeps only credential fields beside it.
+        # credentials. A new key replaces the saved credentials whole.
         org_b, _ = secondary_org_context
         cred = self._credential(
             org_b,
@@ -4066,3 +4235,195 @@ class TestEverySaveRouteChecksValuesAlike:
 
         assert response.status_code == 200, response.json()
         assert self._stored(cred) == {"api_key": self.NEW_KEY}
+
+    # -- update-provider replaces the credentials a key is sent with ---------
+
+    AWS_SAVED = {
+        "aws_access_key_id": "synthetic-access-key-0001",
+        "aws_secret_access_key": "synthetic-aws-secret-0001",
+        "aws_session_token": "synthetic-session-0001",
+        "aws_region": "eu-west-1",
+    }
+    AWS_NEW = {
+        "aws_access_key_id": "synthetic-access-key-0002",
+        "aws_secret_access_key": "synthetic-aws-secret-0002",
+        "aws_region": "eu-west-1",
+    }
+    BEDROCK_URL = "https://bedrock-runtime.eu-west-1.amazonaws.com"
+
+    def test_a_new_aws_pair_does_not_keep_the_saved_session_token(
+        self, secondary_org_context, secondary_org_client, pushes
+    ):
+        # An STS token belongs to the pair it was issued with. Left beside a
+        # new pair, it would be signed with on every call.
+        org_b, _ = secondary_org_context
+        cred = self._credential(
+            org_b,
+            credentials=self.AWS_SAVED,
+            provider_name="bedrock",
+            base_url=self.BEDROCK_URL,
+            api_format="bedrock",
+        )
+
+        response = self._update(
+            secondary_org_client,
+            name="bedrock",
+            base_url=self.BEDROCK_URL,
+            api_format="bedrock",
+            **self.AWS_NEW,
+        )
+
+        assert response.status_code == 200, response.json()
+        assert self._stored(cred) == self.AWS_NEW
+
+    def test_a_new_api_key_does_not_keep_a_saved_aws_pair(
+        self, secondary_org_context, secondary_org_client, pushes
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(
+            org_b, credentials={"api_key": self.SAVED_KEY, **self.AWS_SAVED}
+        )
+
+        response = self._update(secondary_org_client, api_key=self.NEW_KEY)
+
+        assert response.status_code == 200, response.json()
+        assert self._stored(cred) == {"api_key": self.NEW_KEY}
+
+    def test_a_region_alone_is_set_beside_the_saved_keys(
+        self, secondary_org_context, secondary_org_client, pushes
+    ):
+        # No key is sent, so nothing is replaced.
+        org_b, _ = secondary_org_context
+        cred = self._credential(
+            org_b,
+            credentials=self.AWS_SAVED,
+            provider_name="bedrock",
+            base_url=self.BEDROCK_URL,
+            api_format="bedrock",
+        )
+
+        response = self._update(
+            secondary_org_client,
+            name="bedrock",
+            base_url=self.BEDROCK_URL,
+            api_format="bedrock",
+            aws_region="eu-central-1",
+        )
+
+        assert response.status_code == 200, response.json()
+        assert self._stored(cred) == {**self.AWS_SAVED, "aws_region": "eu-central-1"}
+
+    # -- update-provider allows the credential names the others allow ------
+
+    @pytest.mark.parametrize(
+        "name", sorted(set(SECRET_CREDENTIAL_FIELDS) - STORED_CREDENTIAL_FIELDS)
+    )
+    def test_update_provider_refuses_a_name_the_push_would_not_send(
+        self, secondary_org_context, secondary_org_client, pushes, name
+    ):
+        # Saved, the push would leave it out, so the provider would stay
+        # without it while the save reported success.
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b)
+        saved = bytes(cred.encrypted_credentials)
+
+        response = self._update(secondary_org_client, **{name: "synthetic-x"})
+
+        assert response.status_code == 400, response.json()
+        assert "can only hold the provider's keys" in response.json()["message"]
+        assert "synthetic-x" not in response.content.decode()
+        pushes["gateway"].assert_not_called()
+        cred.refresh_from_db()
+        assert bytes(cred.encrypted_credentials) == saved
+        assert "synthetic-x" not in json.dumps(cred.extra_config)
+
+    # -- a NUL character ----------------------------------------------------
+
+    LEGACY_SECRET = "cs-synthetic-legacy-0018-abcdefghijklmnopqrstuvwxyz"
+
+    @pytest.mark.parametrize(
+        "extra_config",
+        [
+            {"z": "\x00"},
+            {"vendor": {"client_secret": "__encrypted__", "z": "\x00"}},
+            {"z\x00": "a"},
+        ],
+    )
+    def test_patch_refuses_a_nul_character_in_extra_config(
+        self, secondary_org_context, secondary_org_client, pushes, extra_config
+    ):
+        # The database refuses it, and its error quotes the JSON stored
+        # around it: here a secret an older save left in extra_config.
+        org_b, _ = secondary_org_context
+        saved_extra = {
+            "client_secret": self.LEGACY_SECRET,
+            "vendor": {"client_secret": self.LEGACY_SECRET},
+        }
+        cred = self._credential(org_b, extra_config=saved_extra)
+
+        response = self._patch(
+            secondary_org_client, cred, {"extra_config": extra_config}
+        )
+
+        assert response.status_code == 400, response.json()
+        assert "NUL character" in str(response.json())
+        assert self.LEGACY_SECRET not in response.content.decode()
+        pushes["direct"].assert_not_called()
+        cred.refresh_from_db()
+        assert cred.extra_config == saved_extra
+
+    @pytest.mark.parametrize("route", ["create", "update", "rotate"])
+    def test_every_route_refuses_a_nul_character(
+        self, secondary_org_context, secondary_org_client, pushes, route
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b) if route == "rotate" else None
+
+        if route == "create":
+            response = self._create(
+                secondary_org_client,
+                {"api_key": self.NEW_KEY},
+                extra_config={"z": "\x00"},
+            )
+        elif route == "update":
+            response = self._update(secondary_org_client, team="a\x00b")
+        else:
+            response = self._rotate(
+                secondary_org_client, cred, {"api_key": "sk-synthetic\x00-0019"}
+            )
+
+        assert response.status_code == 400, response.json()
+        assert "NUL character" in str(response.json())
+        if cred is None:
+            assert not AgentccProviderCredential.no_workspace_objects.filter(
+                organization=org_b
+            ).exists()
+        else:
+            assert self._stored(cred) == {"api_key": self.SAVED_KEY}
+
+    def test_a_database_error_on_patch_logs_and_answers_no_stored_text(
+        self, secondary_org_context, secondary_org_client, pushes
+    ):
+        # Whatever else the database refuses, its error's text, which quotes
+        # the stored JSON, reaches neither the log nor the response.
+        org_b, _ = secondary_org_context
+        cred = self._credential(
+            org_b, extra_config={"client_secret": self.LEGACY_SECRET}
+        )
+        error = DataError(f"JSON data, line 1: ...{self.LEGACY_SECRET}")
+
+        with (
+            patch.object(AgentccProviderCredential, "save", side_effect=error),
+            patch("agentcc.views.provider_credential.logger") as view_logger,
+        ):
+            response = self._patch(
+                secondary_org_client, cred, {"display_name": "Renamed"}
+            )
+
+        assert response.status_code == 400, response.json()
+        assert response.json()["message"] == (
+            "The provider credential could not be saved (DataError)."
+        )
+        assert self.LEGACY_SECRET not in response.content.decode()
+        assert self.LEGACY_SECRET not in str(view_logger.mock_calls)
+        pushes["direct"].assert_not_called()
