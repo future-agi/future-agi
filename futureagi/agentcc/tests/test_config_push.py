@@ -3,13 +3,33 @@ Tests for config_push._transform_guardrails — Django org-config -> gateway
 tenant-config translation.
 """
 
+import json
+import uuid
 from copy import deepcopy
 from unittest.mock import patch
 
 import pytest
 
-from agentcc.models import AgentccOrgConfig
-from agentcc.services.config_push import _build_payload, _transform_guardrails
+from accounts.models.user import OrgApiKey
+from agentcc.models import AgentccGuardrailPolicy, AgentccOrgConfig
+from agentcc.services.config_push import (
+    _build_key_policy,
+    _build_payload,
+    _inject_fi_credentials,
+    _transform_guardrails,
+)
+
+FI_CHECK = "futureagi-eval"
+PLATFORM_URL = "https://platform.example.test"
+SYSTEM_API_KEY = "synthetic-system-api-key"
+SYSTEM_SECRET_KEY = "synthetic-system-secret-key"
+SHAPES = ("rules", "checks-map", "checks-list")
+PLATFORM_VALUES = {
+    "call_type": "protect",
+    "base_url": PLATFORM_URL,
+    "api_key": SYSTEM_API_KEY,
+    "secret_key": SYSTEM_SECRET_KEY,
+}
 
 
 class TestTransformGuardrailsProviderDefaults:
@@ -195,3 +215,126 @@ class TestTransformGuardrailsProviderDefaults:
             "model": "synthetic-guard-model",
         }
         assert config.guardrails == original
+
+
+@pytest.fixture
+def system_key(db, settings, organization):
+    settings.BASE_URL = PLATFORM_URL
+    return OrgApiKey.no_workspace_objects.create(
+        name="Synthetic system key",
+        organization=organization,
+        type="system",
+        enabled=True,
+        api_key=SYSTEM_API_KEY,
+        secret_key=SYSTEM_SECRET_KEY,
+    )
+
+
+def _fi_guardrails(shape, config):
+    check = {"enabled": True, "action": "block", "config": config}
+    if shape == "checks-map":
+        return {"checks": {FI_CHECK: check}}
+    key = "rules" if shape == "rules" else "checks"
+    return {key: [{"name": FI_CHECK, **check}]}
+
+
+def _pushed_fi_config(organization, shape, config):
+    org_config = AgentccOrgConfig(
+        organization=organization, guardrails=_fi_guardrails(shape, config)
+    )
+    payload = _build_payload(str(organization.id), org_config)
+    return payload, payload["guardrails"]["checks"][FI_CHECK]["config"]
+
+
+def _has_platform_key(payload):
+    text = json.dumps(payload)
+    return SYSTEM_API_KEY in text or SYSTEM_SECRET_KEY in text
+
+
+class TestFutureAgiCredentialProviderScope:
+    """Platform credentials and defaults go only to a Future AGI check."""
+
+    @pytest.mark.parametrize("shape", SHAPES)
+    def test_other_provider_without_base_url_is_left_unchanged(
+        self, organization, system_key, shape
+    ):
+        payload, cfg = _pushed_fi_config(organization, shape, {"provider": "lakera"})
+
+        assert cfg == {"provider": "lakera"}
+        assert not _has_platform_key(payload)
+
+    @pytest.mark.parametrize("shape", SHAPES)
+    def test_other_provider_with_platform_base_url_gets_no_platform_key(
+        self, organization, system_key, shape
+    ):
+        config = {"provider": "lakera", "base_url": PLATFORM_URL}
+
+        payload, cfg = _pushed_fi_config(organization, shape, config)
+
+        assert cfg == {"provider": "lakera", "base_url": PLATFORM_URL}
+        assert not _has_platform_key(payload)
+
+    @pytest.mark.parametrize("shape", SHAPES)
+    def test_other_provider_keeps_its_own_key(self, organization, system_key, shape):
+        config = {"provider": "lakera", "api_key": "synthetic-lakera-key"}
+
+        payload, cfg = _pushed_fi_config(organization, shape, config)
+
+        assert cfg == {"provider": "lakera", "api_key": "synthetic-lakera-key"}
+        assert not _has_platform_key(payload)
+
+    def test_key_policy_other_provider_is_left_unchanged(
+        self, organization, system_key
+    ):
+        policy = AgentccGuardrailPolicy(
+            id=uuid.uuid4(),
+            organization_id=organization.id,
+            name="synthetic-key-policy",
+            mode="enforce",
+            priority=100,
+            scope="key",
+            applied_keys=[],
+            checks=[
+                {
+                    "name": FI_CHECK,
+                    "enabled": True,
+                    "action": "block",
+                    "config": {"provider": "lakera"},
+                },
+            ],
+            runs_on_gateway=True,
+        )
+
+        entry = _build_key_policy(str(organization.id), policy, ["synthetic-key"])
+
+        assert entry["checks"][FI_CHECK]["config"] == {"provider": "lakera"}
+        assert not _has_platform_key(entry)
+
+    @pytest.mark.parametrize("shape", SHAPES)
+    def test_check_without_provider_gets_platform_values(
+        self, organization, system_key, shape
+    ):
+        _, cfg = _pushed_fi_config(organization, shape, {})
+
+        assert cfg == {"provider": "futureagi", **PLATFORM_VALUES}
+
+    @pytest.mark.parametrize("shape", SHAPES)
+    def test_explicit_futureagi_provider_gets_platform_values(
+        self, organization, system_key, shape
+    ):
+        _, cfg = _pushed_fi_config(organization, shape, {"provider": "futureagi"})
+
+        assert cfg == {"provider": "futureagi", **PLATFORM_VALUES}
+
+    @pytest.mark.parametrize("shape", SHAPES)
+    def test_empty_provider_gets_platform_values(self, organization, system_key, shape):
+        _, cfg = _pushed_fi_config(organization, shape, {"provider": ""})
+
+        assert cfg == {"provider": "", **PLATFORM_VALUES}
+
+    def test_absent_provider_gets_platform_values(self, organization, system_key):
+        checks = {FI_CHECK: {"enabled": True, "config": {}}}
+
+        _inject_fi_credentials(checks, str(organization.id))
+
+        assert checks[FI_CHECK]["config"] == PLATFORM_VALUES

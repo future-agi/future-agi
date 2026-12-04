@@ -12,6 +12,7 @@ from tfc.utils.api_errors import build_error_envelope
 from tracer.models.feed_alert import FeedAlertTrigger
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.project import Project
+from tracer.models.trace_error_analysis import FeedIssueStatus
 from tracer.serializers.monitor import UserAlertMonitorSerializer
 from tracer.services.feed_alerts.rules import (
     FeedAlertError,
@@ -373,12 +374,7 @@ class AlertOptionsView(APIView):
                             for value, label in FeedAlertTrigger.choices
                         ],
                         "severities": ["low", "medium", "high", "critical"],
-                        "statuses": [
-                            "for_review",
-                            "escalating",
-                            "acknowledged",
-                            "resolved",
-                        ],
+                        "statuses": list(FeedIssueStatus.values),
                         "sources": ["scanner", "eval"],
                         "projects": list(projects),
                     },
