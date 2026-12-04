@@ -251,18 +251,27 @@ describe("runGroups API module", () => {
       LIVE_VIEW_IDS.environmentId,
       {
         environmentIds: [
-          LIVE_VIEW_IDS.secondEnvironmentId,
           LIVE_VIEW_IDS.environmentId,
+          "99999999-9999-4999-8999-999999999999",
         ],
         selectedEnvironments: [
-          { id: LIVE_VIEW_IDS.secondEnvironmentId, name: "Billing Desk" },
+          { id: "99999999-9999-4999-8999-999999999999", name: "Different Env" },
         ],
-        trials: 2,
-        agentVersionId: "agent-ver-4",
+        trials: 5,
+        agentVersionId: "agent-ver-5",
       },
     );
 
+    // Never silently overwrites an unresolved pending submission even when defaults change.
     expect(reused.idempotencyKey).toBe(first.idempotencyKey);
+    expect(reused.payload).toEqual({
+      environment_ids: [
+        LIVE_VIEW_IDS.environmentId,
+        LIVE_VIEW_IDS.secondEnvironmentId,
+      ],
+      trials: 2,
+      agent_version_id: "agent-ver-4",
+    });
     expect(getPendingRunGroupSubmission(LIVE_VIEW_IDS.environmentId)).toEqual(
       first,
     );

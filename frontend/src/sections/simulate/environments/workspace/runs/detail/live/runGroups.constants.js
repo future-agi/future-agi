@@ -36,6 +36,11 @@ export const RUN_GROUP_COPY = Object.freeze({
       "The same agent version in each — one run per environment, started together and read side by side. Each costs what its own run would.",
     currentBadge: "Current environment",
     agentVersionBadge: (label) => `Agent ${label}`,
+    agentVersionLoading: "Resolving agent version…",
+    agentVersionError:
+      "Couldn't load the shared agent version to run across environments.",
+    agentVersionUnavailable:
+      "This environment doesn't have a pinned agent version to share across environments yet.",
     searchPlaceholder: "Filter environments…",
     loading: "Loading environments…",
     loadError: "Couldn't load environments.",
@@ -51,7 +56,8 @@ export const RUN_GROUP_COPY = Object.freeze({
     maxLimitNotice: (maxCount) =>
       `You can run up to ${maxCount} environments in one group.`,
     pendingSubmissionNotice:
-      "Previous submission wasn't confirmed — retrying reuses the same request key so runs aren't duplicated.",
+      "Previous submission wasn't confirmed — retrying replays the exact same environments, settings, and request key so runs aren't duplicated.",
+    discardPending: "Discard",
     pageSummary: (page, totalPages) => `Page ${page} of ${totalPages}`,
     previousPage: "Previous",
     nextPage: "Next",

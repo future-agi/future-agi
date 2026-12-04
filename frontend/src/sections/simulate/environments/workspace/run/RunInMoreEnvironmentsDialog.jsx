@@ -106,29 +106,42 @@ export default function RunInMoreEnvironmentsDialog({
   const [page, setPage] = useState(1);
   const [submitError, setSubmitError] = useState(null);
   const [submissionOutcome, setSubmissionOutcome] = useState(null);
-  const [restoredPendingSubmission, setRestoredPendingSubmission] =
-    useState(false);
+  const [pendingSubmission, setPendingSubmission] = useState(null);
 
   const debouncedSearch = useDebounce(searchQuery.trim(), SEARCH_DEBOUNCE_MS);
   const createMutation = useCreateRunGroup();
 
   const currentAgentId = env?.testSubject?.id ?? null;
 
+  const needsVersionsQuery = Boolean(
+    open &&
+      env?.id &&
+      currentAgentId &&
+      !explicitAgentVersionId &&
+      (env?.versioning?.enabled ||
+        (!env?.agentVersion?.id && env?.versioning?.enabled !== false)),
+  );
+
   const versionsQuery = useEnvironmentVersions(env?.id, {
-    enabled: Boolean(
-      open && env?.id && env?.versioning?.enabled && !explicitAgentVersionId,
-    ),
+    enabled: needsVersionsQuery,
   });
 
   const defaultAgentVersion = versionsQuery.data?.defaults?.agent ?? null;
-  const resolvedAgentVersionId =
-    explicitAgentVersionId ??
-    defaultAgentVersion?.id ??
-    env?.agentVersion?.id ??
-    env?.testSubject?.active_version_id ??
-    null;
+  const isAgentVersionLoading = Boolean(
+    needsVersionsQuery && versionsQuery.isPending && !explicitAgentVersionId,
+  );
+  const isAgentVersionError = Boolean(
+    needsVersionsQuery && versionsQuery.isError && !explicitAgentVersionId,
+  );
+  const resolvedAgentVersionId = explicitAgentVersionId
+    ? explicitAgentVersionId
+    : needsVersionsQuery
+      ? isAgentVersionLoading || isAgentVersionError
+        ? null
+        : defaultAgentVersion?.id ?? env?.agentVersion?.id ?? null
+      : env?.agentVersion?.id ?? null;
   const resolvedAgentVersionLabel = resolveAgentVersionLabel(
-    defaultAgentVersion,
+    needsVersionsQuery && !isAgentVersionError ? defaultAgentVersion : null,
     env,
   );
 
@@ -164,13 +177,19 @@ export default function RunInMoreEnvironmentsDialog({
     setSubmitError(null);
     setSubmissionOutcome(null);
 
-    const pending = getPendingRunGroupSubmission(env?.id);
-    if (pending && Array.isArray(pending.selectedEnvironments)) {
-      setSelectedEnvironments(pending.selectedEnvironments);
-      setRestoredPendingSubmission(pending.selectedEnvironments.length > 0);
+    const storedPending = getPendingRunGroupSubmission(env?.id);
+    if (
+      storedPending &&
+      storedPending.payload &&
+      storedPending.idempotencyKey &&
+      Array.isArray(storedPending.selectedEnvironments) &&
+      storedPending.selectedEnvironments.length > 0
+    ) {
+      setPendingSubmission(storedPending);
+      setSelectedEnvironments(storedPending.selectedEnvironments);
     } else {
+      setPendingSubmission(null);
       setSelectedEnvironments([]);
-      setRestoredPendingSubmission(false);
     }
   }, [open, env?.id]);
 
@@ -207,12 +226,43 @@ export default function RunInMoreEnvironmentsDialog({
     [selectedEnvironments],
   );
 
+  const hasPendingSubmission = Boolean(
+    pendingSubmission?.payload && pendingSubmission?.idempotencyKey,
+  );
+  const displayedTrials = hasPendingSubmission
+    ? pendingSubmission.payload.trials ?? pendingSubmission.trials ?? trials
+    : trials;
+  const displayedAgentVersionLabel = hasPendingSubmission
+    ? pendingSubmission.agentVersionLabel ?? resolvedAgentVersionLabel
+    : resolvedAgentVersionLabel;
+
   const maxAdditionalSelections = Math.max(0, RUN_GROUP_MAX_ENVIRONMENTS - 1);
-  const totalSelectedCount = 1 + selectedEnvironments.length;
-  const hasSelection = selectedEnvironments.length > 0;
+  const totalSelectedCount = hasPendingSubmission
+    ? pendingSubmission.payload.environment_ids.length
+    : 1 + selectedEnvironments.length;
+  const hasSelection = hasPendingSubmission
+    ? pendingSubmission.payload.environment_ids.length > 1
+    : selectedEnvironments.length > 0;
   const atSelectionLimit =
     selectedEnvironments.length >= maxAdditionalSelections;
   const isSubmitting = createMutation.isPending;
+
+  const showAgentVersionLoading = Boolean(
+    !hasPendingSubmission && currentAgentId && isAgentVersionLoading,
+  );
+  const showAgentVersionError = Boolean(
+    !hasPendingSubmission &&
+      currentAgentId &&
+      !isAgentVersionLoading &&
+      !resolvedAgentVersionId,
+  );
+  const isSubmitDisabled =
+    isSubmitting ||
+    (!hasPendingSubmission &&
+      (!hasSelection ||
+        !currentAgentId ||
+        isAgentVersionLoading ||
+        !resolvedAgentVersionId));
 
   const environmentNamesById = useMemo(() => {
     const map = new Map();
@@ -229,7 +279,7 @@ export default function RunInMoreEnvironmentsDialog({
   }, [candidateRows, env?.id, env?.name, selectedEnvironments]);
 
   const handleToggleEnvironment = (candidate) => {
-    if (isSubmitting) {
+    if (isSubmitting || hasPendingSubmission) {
       return;
     }
     setSubmitError(null);
@@ -245,6 +295,16 @@ export default function RunInMoreEnvironmentsDialog({
     });
   };
 
+  const handleDiscardPending = () => {
+    if (isSubmitting) {
+      return;
+    }
+    clearPendingRunGroupSubmission(env?.id);
+    setPendingSubmission(null);
+    setSubmitError(null);
+    setSubmissionOutcome(null);
+  };
+
   const handleClose = () => {
     if (isSubmitting) {
       return;
@@ -253,37 +313,40 @@ export default function RunInMoreEnvironmentsDialog({
   };
 
   const handleSubmit = async () => {
-    if (!hasSelection || !env?.id || !currentAgentId || isSubmitting) {
+    if (isSubmitDisabled || !env?.id) {
       return;
     }
-    const environmentIds = [
-      env.id,
-      ...selectedEnvironments.map((item) => item.id),
-    ];
-    const pendingSubmission = resolveOrCreatePendingRunGroupSubmission(env.id, {
-      environmentIds,
-      selectedEnvironments,
-      trials,
-      agentVersionId: resolvedAgentVersionId,
-    });
+
+    let submissionToSend = pendingSubmission;
+    if (!hasPendingSubmission) {
+      if (!currentAgentId || !resolvedAgentVersionId || !hasSelection) {
+        return;
+      }
+      const environmentIds = [
+        env.id,
+        ...selectedEnvironments.map((item) => item.id),
+      ];
+      submissionToSend = resolveOrCreatePendingRunGroupSubmission(env.id, {
+        environmentIds,
+        selectedEnvironments,
+        trials,
+        agentVersionId: resolvedAgentVersionId,
+        agentVersionLabel: resolvedAgentVersionLabel,
+      });
+      setPendingSubmission(submissionToSend);
+    }
 
     setSubmitError(null);
     setSubmissionOutcome(null);
 
     try {
       const response = await createMutation.mutateAsync({
-        payload: {
-          environment_ids: environmentIds,
-          trials,
-          ...(resolvedAgentVersionId
-            ? { agent_version_id: resolvedAgentVersionId }
-            : {}),
-        },
-        idempotencyKey: pendingSubmission.idempotencyKey,
+        payload: submissionToSend.payload,
+        idempotencyKey: submissionToSend.idempotencyKey,
       });
 
       clearPendingRunGroupSubmission(env.id);
-      setRestoredPendingSubmission(false);
+      setPendingSubmission(null);
 
       const outcome = summarizeRunGroupCreateResponse(
         response,
@@ -400,25 +463,78 @@ export default function RunInMoreEnvironmentsDialog({
             spacing={0.75}
             sx={{ flexShrink: 0 }}
           >
-            {resolvedAgentVersionLabel && (
-              <Typography
-                data-testid="run-group-agent-version"
-                sx={{ typography: "s3", color: "text.secondary" }}
+            {showAgentVersionLoading ? (
+              <Stack
+                direction="row"
+                alignItems="center"
+                spacing={0.5}
+                data-testid="run-group-agent-version-loading"
               >
-                {RUN_GROUP_COPY.picker.agentVersionBadge(
-                  resolvedAgentVersionLabel,
-                )}
-              </Typography>
+                <CircularProgress size={12} />
+                <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+                  {RUN_GROUP_COPY.picker.agentVersionLoading}
+                </Typography>
+              </Stack>
+            ) : (
+              displayedAgentVersionLabel && (
+                <Typography
+                  data-testid="run-group-agent-version"
+                  sx={{ typography: "s3", color: "text.secondary" }}
+                >
+                  {RUN_GROUP_COPY.picker.agentVersionBadge(
+                    displayedAgentVersionLabel,
+                  )}
+                </Typography>
+              )
             )}
-            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-              · {RUN_GROUP_COPY.picker.trialsSummary(trials)}
+            <Typography
+              data-testid="run-group-trials-summary"
+              sx={{ typography: "s3", color: "text.secondary" }}
+            >
+              · {RUN_GROUP_COPY.picker.trialsSummary(displayedTrials)}
             </Typography>
           </Stack>
         </Stack>
 
-        {restoredPendingSubmission && (
-          <Alert severity="info" data-testid="run-group-pending-notice">
+        {hasPendingSubmission && (
+          <Alert
+            severity="info"
+            data-testid="run-group-pending-notice"
+            action={
+              <Button
+                size="small"
+                color="inherit"
+                data-testid="run-group-discard-pending"
+                disabled={isSubmitting}
+                onClick={handleDiscardPending}
+              >
+                {RUN_GROUP_COPY.picker.discardPending}
+              </Button>
+            }
+          >
             {RUN_GROUP_COPY.picker.pendingSubmissionNotice}
+          </Alert>
+        )}
+
+        {showAgentVersionError && (
+          <Alert
+            severity="error"
+            data-testid="run-group-agent-version-error"
+            action={
+              needsVersionsQuery ? (
+                <Button
+                  size="small"
+                  color="inherit"
+                  onClick={() => versionsQuery.refetch()}
+                >
+                  {RUN_GROUP_COPY.picker.retryLoad}
+                </Button>
+              ) : undefined
+            }
+          >
+            {isAgentVersionError
+              ? RUN_GROUP_COPY.picker.agentVersionError
+              : RUN_GROUP_COPY.picker.agentVersionUnavailable}
           </Alert>
         )}
 
@@ -535,6 +651,8 @@ export default function RunInMoreEnvironmentsDialog({
               {candidateRows.map((candidate, index) => {
                 const isSelected = selectedIdSet.has(candidate.id);
                 const isDisabledByLimit = !isSelected && atSelectionLimit;
+                const rowDisabled =
+                  isDisabledByLimit || isSubmitting || hasPendingSubmission;
                 const metadata = buildCandidateMetadata(candidate);
 
                 return (
@@ -542,7 +660,7 @@ export default function RunInMoreEnvironmentsDialog({
                     key={candidate.id}
                     dense
                     selected={isSelected}
-                    disabled={isDisabledByLimit || isSubmitting}
+                    disabled={rowDisabled}
                     onClick={() => handleToggleEnvironment(candidate)}
                     sx={{
                       py: 0.75,
@@ -559,7 +677,7 @@ export default function RunInMoreEnvironmentsDialog({
                       size="small"
                       edge="start"
                       checked={isSelected}
-                      disabled={isDisabledByLimit || isSubmitting}
+                      disabled={rowDisabled}
                       tabIndex={-1}
                       disableRipple
                       inputProps={{ "aria-label": candidate.name }}
@@ -636,7 +754,7 @@ export default function RunInMoreEnvironmentsDialog({
           </Stack>
         )}
 
-        {atSelectionLimit && (
+        {atSelectionLimit && !hasPendingSubmission && (
           <Typography sx={{ typography: "s3", color: "text.secondary" }}>
             {RUN_GROUP_COPY.picker.maxLimitNotice(RUN_GROUP_MAX_ENVIRONMENTS)}
           </Typography>
@@ -732,7 +850,7 @@ export default function RunInMoreEnvironmentsDialog({
               variant="contained"
               color="primary"
               loading={isSubmitting}
-              disabled={!hasSelection || !currentAgentId || isSubmitting}
+              disabled={isSubmitDisabled}
               onClick={handleSubmit}
               startIcon={<Iconify icon="solar:play-bold" width={14} />}
             >

@@ -72,6 +72,50 @@ export function buildRunGroupSubmissionSignature({
   return `${sortedIds}|t:${trials ?? 1}|av:${agentVersionId ?? ""}`;
 }
 
+function normalizeStoredPendingEntry(entry) {
+  if (!entry || typeof entry !== "object" || !entry.idempotencyKey) {
+    return null;
+  }
+  const normalizedPayload = entry.payload
+    ? normalizeCreateRunGroupPayload(entry.payload)
+    : normalizeCreateRunGroupPayload({
+        environment_ids: entry.environmentIds,
+        trials: entry.trials,
+        agent_version_id: entry.agentVersionId,
+      });
+
+  if (
+    !Array.isArray(normalizedPayload.environment_ids) ||
+    normalizedPayload.environment_ids.length === 0
+  ) {
+    return null;
+  }
+
+  return {
+    payload: normalizedPayload,
+    environmentIds: [...normalizedPayload.environment_ids],
+    selectedEnvironments: Array.isArray(entry.selectedEnvironments)
+      ? entry.selectedEnvironments.map((item) => ({
+          id: item.id,
+          name: item.name,
+        }))
+      : [],
+    trials: normalizedPayload.trials ?? entry.trials ?? 1,
+    agentVersionId:
+      normalizedPayload.agent_version_id ?? entry.agentVersionId ?? null,
+    agentVersionLabel: entry.agentVersionLabel ?? null,
+    signature:
+      entry.signature ||
+      buildRunGroupSubmissionSignature({
+        environmentIds: normalizedPayload.environment_ids,
+        trials: normalizedPayload.trials ?? entry.trials ?? 1,
+        agentVersionId:
+          normalizedPayload.agent_version_id ?? entry.agentVersionId ?? null,
+      }),
+    idempotencyKey: entry.idempotencyKey,
+  };
+}
+
 export function getPendingRunGroupSubmission(sourceEnvId) {
   if (!sourceEnvId) {
     return null;
@@ -80,20 +124,24 @@ export function getPendingRunGroupSubmission(sourceEnvId) {
     return pendingSubmissionsByEnvId.get(sourceEnvId);
   }
   const stored = readStoragePendingSubmissions();
-  const entry = stored[sourceEnvId] ?? null;
-  if (entry) {
-    pendingSubmissionsByEnvId.set(sourceEnvId, entry);
+  const normalized = normalizeStoredPendingEntry(stored[sourceEnvId] ?? null);
+  if (normalized) {
+    pendingSubmissionsByEnvId.set(sourceEnvId, normalized);
   }
-  return entry;
+  return normalized;
 }
 
 export function savePendingRunGroupSubmission(sourceEnvId, entry) {
   if (!sourceEnvId || !entry) {
     return;
   }
-  pendingSubmissionsByEnvId.set(sourceEnvId, entry);
+  const normalized = normalizeStoredPendingEntry(entry);
+  if (!normalized) {
+    return;
+  }
+  pendingSubmissionsByEnvId.set(sourceEnvId, normalized);
   const stored = readStoragePendingSubmissions();
-  stored[sourceEnvId] = entry;
+  stored[sourceEnvId] = normalized;
   writeStoragePendingSubmissions(stored);
 }
 
@@ -121,25 +169,34 @@ export function resolveOrCreatePendingRunGroupSubmission(
     selectedEnvironments = [],
     trials = 1,
     agentVersionId = null,
+    agentVersionLabel = null,
   } = {},
 ) {
-  const signature = buildRunGroupSubmissionSignature({
-    environmentIds,
-    trials,
-    agentVersionId,
-  });
+  // Never silently replace an unresolved submission with a new key or payload.
   const existing = getPendingRunGroupSubmission(sourceEnvId);
-  if (existing && existing.signature === signature && existing.idempotencyKey) {
+  if (existing && existing.idempotencyKey && existing.payload) {
     return existing;
   }
+  const payload = normalizeCreateRunGroupPayload({
+    environment_ids: environmentIds,
+    trials,
+    agent_version_id: agentVersionId,
+  });
+  const signature = buildRunGroupSubmissionSignature({
+    environmentIds: payload.environment_ids,
+    trials: payload.trials ?? trials,
+    agentVersionId: payload.agent_version_id ?? null,
+  });
   const nextEntry = {
-    environmentIds: [...environmentIds],
+    payload,
+    environmentIds: [...payload.environment_ids],
     selectedEnvironments: selectedEnvironments.map((item) => ({
       id: item.id,
       name: item.name,
     })),
-    trials,
-    agentVersionId: agentVersionId ?? null,
+    trials: payload.trials ?? trials,
+    agentVersionId: payload.agent_version_id ?? null,
+    agentVersionLabel: agentVersionLabel ?? null,
     signature,
     idempotencyKey: harnessIdempotencyKey(),
   };
