@@ -1357,6 +1357,19 @@ def test_an_explicit_refusal_of_a_key_counts_as_a_rejection(provider_request, st
     assert _rejected_by_real_probe(GATEWAY_VALUES) == ["OPENAI_API_KEY"]
 
 
+def test_a_check_of_some_keys_calls_only_their_providers(provider_request):
+    from simulate.services.harness_credential_probes import probe_all
+
+    provider_request.return_value = Mock(status_code=401)
+    values = {"OPENAI_API_KEY": "k", "ANTHROPIC_API_KEY": "k"}
+
+    with patch(REAL_PROBES, side_effect=probe_all):
+        rejected = rejected_value_names(values, among=["OPENAI_API_KEY"])
+
+    assert rejected == ["OPENAI_API_KEY"]
+    assert provider_request.call_count == 1
+
+
 @pytest.mark.usefixtures("gateway_dns")
 @pytest.mark.parametrize("status", [302, 400, 404, 410, 429, 500, 503])
 def test_other_answers_from_a_provider_are_not_a_rejection(provider_request, status):

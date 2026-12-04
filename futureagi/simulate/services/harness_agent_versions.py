@@ -2028,11 +2028,25 @@ def _probe_values(values: Mapping[str, str]) -> list[Any]:
     return probe_all(values)
 
 
+def _probed_with(wanted: set[str]) -> set[str]:
+    from simulate.services.harness_credential_probes import PROVIDER_PROBES
+
+    return {
+        alias
+        for spec in PROVIDER_PROBES.values()
+        if wanted.intersection((*spec.aliases, *spec.base_aliases))
+        for alias in (*spec.aliases, *spec.base_aliases)
+    }
+
+
 def rejected_value_names(
     values: Mapping[str, str], *, among: Iterable[str] | None = None
 ) -> list[str]:
     tried = {str(name).upper(): str(value) for name, value in values.items() if value}
     wanted = None if among is None else {str(name).upper() for name in among}
+    if wanted is not None:
+        probed = _probed_with(wanted)
+        tried = {name: value for name, value in tried.items() if name in probed}
     rejected: set[str] = set()
     for result in _probe_values(tried):
         if not result.rejected:
