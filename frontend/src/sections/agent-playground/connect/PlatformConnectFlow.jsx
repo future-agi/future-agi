@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -98,12 +98,14 @@ const refusalOf = (error) => {
 };
 
 /**
- * Connect a voice agent that runs on Vapi, Retell AI, a LiveKit project or a
- * phone number. It is saved to Agents and opens there; no environment is
- * built from here.
+ * Persist a hosted agent. Standalone connections open Agents; embedded
+ * callers receive the saved ID. Retell also supports chat worlds.
  */
 export default function PlatformConnectFlow({
   platform,
+  modality = "voice",
+  onConnected,
+  onBusyChange,
   prefillProjectId = null,
   prefillProjectName = null,
 }) {
@@ -113,7 +115,15 @@ export default function PlatformConnectFlow({
   const { role } = useAuthContext();
   const canConnect =
     !!RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role];
-  const spec = PLATFORMS[platform];
+  const chat = modality === "text" && platform === "retell";
+  const spec = chat
+    ? {
+        ...PLATFORMS.retell,
+        ...HOSTED_PLATFORMS_BY_TYPE[AGENT_TYPES.CHAT].find(
+          (entry) => entry.id === "retell_chat",
+        ),
+      }
+    : PLATFORMS[platform];
   const isHostedPlatform = platform === "vapi" || platform === "retell";
   const [form, setForm] = useState({
     name: "",
@@ -149,7 +159,7 @@ export default function PlatformConnectFlow({
     refusal?.field === field ? refusal.text : undefined;
 
   const dial = COUNTRY_BY_ISO[form.countryIso]?.dial || "";
-  const byPhone = spec.phoneOnly || form.simMode === "phone";
+  const byPhone = !chat && (spec.phoneOnly || form.simMode === "phone");
   /* The agent API takes 10 to 12 digits with the country code, a narrower
      range than the phone field allows, so a number it would refuse is
      caught here, before Connect agent. */
@@ -182,13 +192,12 @@ export default function PlatformConnectFlow({
   const payload = (confirmMove = false) =>
     Object.fromEntries(
       Object.entries({
-        agent_type: AGENT_TYPES.VOICE,
+        agent_type: chat ? AGENT_TYPES.CHAT : AGENT_TYPES.VOICE,
         agent_name: form.name.trim(),
         provider: spec.provider,
         languages: ["en"],
         commit_message: COMMIT_MESSAGE,
-        inbound,
-        target_speaks_first: form.agentSpeaksFirst,
+        ...(!chat && { inbound, target_speaks_first: form.agentSpeaksFirst }),
         contact_number: byPhone ? fullNumber(dial, form.contactNumber) : "",
         system_prompt: spec.needsPrompt ? form.systemPrompt.trim() : "",
         ...(isHostedPlatform
@@ -234,8 +243,15 @@ export default function PlatformConnectFlow({
           : `${form.name.trim()} connected`,
         { variant: data?.exists ? "info" : "success" },
       );
-      if (agentId) navigate(`${CONNECTED_AGENTS_PATH}/${agentId}/overview`);
-      else navigate(CONNECTED_AGENTS_PATH);
+      if (agentId && onConnected) onConnected(agentId);
+      else if (agentId)
+        navigate(`${CONNECTED_AGENTS_PATH}/${agentId}/overview`);
+      else if (!onConnected) navigate(CONNECTED_AGENTS_PATH);
+      else
+        enqueueSnackbar(
+          "Your agent was saved, but its ID was missing. Close this panel and refresh the agent list.",
+          { variant: "error" },
+        );
     },
     onError: (error) => {
       const conflict = parseProjectLinkConflict(error);
@@ -248,6 +264,11 @@ export default function PlatformConnectFlow({
       else enqueueSnackbar(refusalText(error), { variant: "error" });
     },
   });
+
+  useEffect(() => {
+    onBusyChange?.(save.isPending);
+    return () => onBusyChange?.(false);
+  }, [save.isPending, onBusyChange]);
 
   const submit = (confirmMove = false) => {
     if (submitting.current) return;
@@ -348,20 +369,22 @@ export default function PlatformConnectFlow({
             inputProps={{ "aria-label": "System prompt" }}
           />
         )}
-        <ContactInformation
-          mode={form.simMode}
-          onMode={set("simMode")}
-          countryIso={form.countryIso}
-          onCountryIso={set("countryIso")}
-          contactNumber={form.contactNumber}
-          onContactNumber={set("contactNumber")}
-          inboundCalls={inbound}
-          onInboundCalls={set("inboundCalls")}
-          agentSpeaksFirst={form.agentSpeaksFirst}
-          onAgentSpeaksFirst={set("agentSpeaksFirst")}
-          phoneOnly={!!spec.phoneOnly}
-          inboundOnly={!!spec.livekit}
-        />
+        {!chat && (
+          <ContactInformation
+            mode={form.simMode}
+            onMode={set("simMode")}
+            countryIso={form.countryIso}
+            onCountryIso={set("countryIso")}
+            contactNumber={form.contactNumber}
+            onContactNumber={set("contactNumber")}
+            inboundCalls={inbound}
+            onInboundCalls={set("inboundCalls")}
+            agentSpeaksFirst={form.agentSpeaksFirst}
+            onAgentSpeaksFirst={set("agentSpeaksFirst")}
+            phoneOnly={!!spec.phoneOnly}
+            inboundOnly={!!spec.livekit}
+          />
+        )}
         {isHostedPlatform ? (
           <HostedObservabilityRow
             agentName={form.name}
@@ -441,6 +464,9 @@ export default function PlatformConnectFlow({
 }
 
 PlatformConnectFlow.propTypes = {
+  modality: PropTypes.oneOf(["voice", "text"]),
+  onConnected: PropTypes.func,
+  onBusyChange: PropTypes.func,
   platform: PropTypes.oneOf(["vapi", "retell", "livekit", "phone"]).isRequired,
   prefillProjectId: PropTypes.string,
   prefillProjectName: PropTypes.string,

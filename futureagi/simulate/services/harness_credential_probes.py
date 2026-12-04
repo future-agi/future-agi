@@ -43,6 +43,9 @@ TRANSIENT_HTTP_STATUSES = frozenset({408, 425, 429})
 # The variables an SDK reads to reach the provider through a compatible gateway, first wins.
 OPENAI_BASE_ALIASES = ("OPENAI_BASE_URL", "OPENAI_API_BASE")
 ANTHROPIC_BASE_ALIASES = ("ANTHROPIC_BASE_URL",)
+AGENTCC_BASE_ALIASES = ("AGENTCC_BASE_URL",)
+AGENTCC_DEFAULT_HOST = "gateway.futureagi.com"
+AGENTCC_DEFAULT_BASE_URL = f"https://{AGENTCC_DEFAULT_HOST}"
 
 
 class BaseUrlRefused(ValueError):
@@ -383,6 +386,19 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
         _header(
             "https://api.elevenlabs.io/v1/user", "ELEVENLABS_API_KEY", "xi-api-key"
         ),
+    ),
+    "agentcc": ProviderProbe(
+        "Agent Command Center",
+        ("AGENTCC_API_KEY",),
+        _bearer(
+            _at_base(
+                AGENTCC_DEFAULT_BASE_URL,
+                "/v1/models",
+                AGENTCC_BASE_ALIASES,
+            ),
+            "AGENTCC_API_KEY",
+        ),
+        base_aliases=AGENTCC_BASE_ALIASES,
     ),
 }
 
