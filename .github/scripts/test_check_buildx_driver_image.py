@@ -35,6 +35,60 @@ PULL = """\
         uses: ./.github/actions/pull-pinned-buildkit
 """
 
+# The setup-buildx steps as they were before the pull action: the builder
+# pulled its image from mirror.gcr.io itself. The checker must refuse each.
+# Verbatim from git show a38fdc237:.github/workflows/e2e-ci.yml lines 694-702; re-derive with that command.
+A38FDC237_E2E_CI = """\
+      - uses: docker/setup-buildx-action@v3
+        with:
+          # BuildKit image pinned by digest on mirror.gcr.io (Google's Docker Hub cache).
+          # docker.io base images try mirror.gcr.io first, then Docker Hub.
+          driver-opts: |
+            image=mirror.gcr.io/moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+"""
+# Verbatim from git show a38fdc237:.github/workflows/standalone-ci.yml lines 265-273; re-derive with that command.
+A38FDC237_STANDALONE_CI = """\
+      - uses: docker/setup-buildx-action@v3
+        with:
+          # BuildKit image pinned by digest on mirror.gcr.io (Google's Docker Hub cache).
+          # No registry mirror here: the size budget reads docker.io :latest baselines
+          # through this builder and must see Docker Hub's current tag.
+          # The builder container reaches the registry on the runner's loopback.
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+"""
+# Verbatim from git show a38fdc237:.github/workflows/helm-ci.yml lines 344-352; re-derive with that command.
+A38FDC237_HELM_CI = """\
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          # BuildKit image pinned by digest on mirror.gcr.io (Google's Docker Hub cache).
+          # docker.io base images try mirror.gcr.io first, then Docker Hub.
+          driver-opts: |
+            image=mirror.gcr.io/moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+"""
+# The shape that replaced them, as .github/workflows/e2e-ci.yml has it now.
+PULL_THEN_SETUP_BUILDX = """\
+      - name: Pull pinned BuildKit image (mirror, then Docker Hub)
+        uses: ./.github/actions/pull-pinned-buildkit
+
+      - uses: docker/setup-buildx-action@v3
+        with:
+          # The pinned BuildKit image, from the local tag the step above set.
+          # docker.io base images try mirror.gcr.io first, then Docker Hub.
+          driver-opts: |
+            image=localhost/fagi-buildkit:v0.35.1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+"""
+
 
 def buildx(opts, uses="docker/setup-buildx-action@v3"):
     lines = "".join(f"            {line}\n" for line in opts)
@@ -62,12 +116,15 @@ def check(text):
     return checker.check_text(text, "wf.yml")
 
 
-def check_repo(actions):
+def check_repo(actions, workflows=None):
     """main() on a temporary repository root with the real pull action plus
-    `actions` ({directory name: action.yml text}): (exit code, output)."""
+    `actions` ({directory name: action.yml text}) and `workflows` ({file name:
+    workflow text}): (exit code, output)."""
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         (root / ".github/workflows").mkdir(parents=True)
+        for name, text in (workflows or {}).items():
+            (root / ".github/workflows" / name).write_text(text, encoding="utf-8")
         actions = {"pull-pinned-buildkit": checker.ACTION_FILE.read_text(encoding="utf-8"), **actions}
         for name, text in actions.items():
             (root / ".github/actions" / name).mkdir(parents=True)
@@ -201,6 +258,29 @@ class Checker(unittest.TestCase):
         code, out = check_repo({"good": composite(PULL, buildx([IMAGE]))})
         self.assertEqual(code, 0, out)
         self.assertIn("1 set image=", out)
+
+    def assertOldShapeFails(self, name, step):
+        code, out = check_repo({}, {name: workflow(CHECKOUT, step)})
+        self.assertNotEqual(code, 0, out)
+        self.assertIn(f".github/workflows/{name}", out)
+        self.assertIn("driver-opts sets image=mirror.gcr.io", out)
+        self.assertIn("must use ./.github/actions/pull-pinned-buildkit", out)
+
+    def test_a38fdc237_e2e_ci_shape_fails(self):
+        self.assertOldShapeFails("e2e-ci.yml", A38FDC237_E2E_CI)
+
+    def test_a38fdc237_standalone_two_line_shape_fails(self):
+        self.assertOldShapeFails("standalone-ci.yml", A38FDC237_STANDALONE_CI)
+
+    def test_a38fdc237_helm_sha_pinned_shape_fails(self):
+        self.assertOldShapeFails("helm-ci.yml", A38FDC237_HELM_CI)
+
+    def test_the_pull_then_setup_buildx_shape_now_in_e2e_ci_passes(self):
+        text = workflow(CHECKOUT, PULL_THEN_SETUP_BUILDX)
+        self.assertPasses(text, 1, 1)
+        code, out = check_repo({}, {"e2e-ci.yml": text})
+        self.assertEqual(code, 0, out)
+        self.assertIn("1 setup-buildx steps, 1 set image=, 0 problems.", out)
 
     def test_the_action_defaults_are_the_pins(self):
         text = checker.ACTION_FILE.read_text(encoding="utf-8")
