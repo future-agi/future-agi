@@ -1,6 +1,8 @@
 from django.contrib.postgres.operations import AddIndexConcurrently
 from django.db import migrations, models
 
+UPDATE_SCOPE = ("postgres:simulate_test_execution",)
+
 
 class Migration(migrations.Migration):
     atomic = False
