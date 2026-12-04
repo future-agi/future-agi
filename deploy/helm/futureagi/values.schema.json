@@ -2415,6 +2415,32 @@
           "type": "array",
           "description": "Extra volume mounts."
         },
+        "persistence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Keep the dead-letter file and the observed-attribute spool on a volume, so rollouts and evictions do not delete them. Each pod writes a directory named after itself; a file a deleted pod left stays there for a manual replay (fi-collector README, \"Replaying the dead-letter file\"). Off: a 1Gi emptyDir, deleted with the pod."
+            },
+            "accessMode": {
+              "type": "string",
+              "description": "`ReadWriteOnce`: one replica, which a rollout stops before it starts the new pod. `ReadWriteMany`: any number of replicas share the volume."
+            },
+            "size": {
+              "type": "string",
+              "description": "Size of the volume."
+            },
+            "storageClass": {
+              "type": "string",
+              "description": "StorageClass of the volume. Empty: `global.storageClass`, else the cluster default."
+            },
+            "existingClaim": {
+              "type": "string",
+              "description": "An existing PersistentVolumeClaim to use instead of the chart's own; `accessMode` must describe it."
+            }
+          }
+        },
         "nodeSelector": {
           "type": "object",
           "additionalProperties": {

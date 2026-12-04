@@ -316,6 +316,41 @@ def prestop_seconds(container: dict) -> int:
     return int(command[1]) if command[:1] == ["sleep"] else 0
 
 
+def collector_volume_failures(where: str, doc: dict, docs: list[dict]) -> list[str]:
+    """A collector whose data volume is a claim writes one directory per pod,
+    and never surges while its claim is ReadWriteOnce (the new pod could not
+    attach it)."""
+    spec = pod_spec(doc)
+    data = next((v for v in spec.get("volumes", []) if v["name"] == "data"), {})
+    claim = data.get("persistentVolumeClaim", {}).get("claimName")
+    if not claim:
+        return []
+    failed = []
+    container = spec["containers"][0]
+    mount = next(
+        (m for m in container.get("volumeMounts", []) if m["name"] == "data"), {}
+    )
+    if mount.get("subPathExpr") != "$(POD_NAME)" or not any(
+        e["name"] == "POD_NAME"
+        and e.get("valueFrom", {}).get("fieldRef", {}).get("fieldPath")
+        == "metadata.name"
+        for e in container.get("env", [])
+    ):
+        failed.append(f"{where}: the data claim is not split into per-pod directories")
+    modes = next(
+        (
+            d["spec"].get("accessModes", [])
+            for d in docs
+            if d["kind"] == "PersistentVolumeClaim" and d["metadata"]["name"] == claim
+        ),
+        None,
+    )
+    rolling = doc["spec"].get("strategy", {}).get("rollingUpdate", {})
+    if modes is not None and "ReadWriteMany" not in modes and rolling.get("maxSurge") != 0:
+        failed.append(f"{where}: a ReadWriteOnce data claim with a surge rollout")
+    return failed
+
+
 def check_scheduling(name: str, docs: list[dict]) -> list[str]:
     """Spread constraints select their own component; worker grace periods
     cover the preStop sleep and the graceful shutdown; the exact-aggregation
@@ -354,6 +389,7 @@ def check_scheduling(name: str, docs: list[dict]) -> list[str]:
                     f"{where}: grace {grace} leaves under 10s after the preStop "
                     "sleep and the shutdown drain deadline"
                 )
+            failed.extend(collector_volume_failures(where, doc, docs))
         if not own.startswith("worker"):
             continue
         values = env_values(container)

@@ -1769,6 +1769,11 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `fiCollector.containerSecurityContext` | `{}` | Merged over the chart's container security context (read-only root filesystem). |
 | `fiCollector.extraVolumes` | `[]` | Extra volumes, e.g. the CA of `postgres.external.sslMode=verify-full`. |
 | `fiCollector.extraVolumeMounts` | `[]` | Extra volume mounts. |
+| `fiCollector.persistence.enabled` | `false` | Keep the dead-letter file and the observed-attribute spool on a volume, so rollouts and evictions do not delete them. Each pod writes a directory named after itself; a file a deleted pod left stays there for a manual replay (fi-collector README, "Replaying the dead-letter file"). Off: a 1Gi emptyDir, deleted with the pod. |
+| `fiCollector.persistence.accessMode` | `"ReadWriteOnce"` | `ReadWriteOnce`: one replica, which a rollout stops before it starts the new pod. `ReadWriteMany`: any number of replicas share the volume. |
+| `fiCollector.persistence.size` | `"1Gi"` | Size of the volume. |
+| `fiCollector.persistence.storageClass` | `""` | StorageClass of the volume. Empty: `global.storageClass`, else the cluster default. |
+| `fiCollector.persistence.existingClaim` | `""` | An existing PersistentVolumeClaim to use instead of the chart's own; `accessMode` must describe it. |
 | `fiCollector.nodeSelector` | `{}` | Node selector. Empty: the top-level `nodeSelector`. |
 | `fiCollector.tolerations` | `[]` | Tolerations. Empty: the top-level `tolerations`. |
 | `fiCollector.affinity` | `{}` | Affinity. Empty: the top-level `affinity`. |
