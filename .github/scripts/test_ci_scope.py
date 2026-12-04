@@ -1,6 +1,8 @@
 """Exercise complete Git object diffs and the immutable policy loader offline."""
 
 import ast
+import contextlib
+import io
 import json
 import os
 import re
@@ -995,6 +997,219 @@ class CandidateScope(unittest.TestCase):
         unrelated = self.commit()
         self.git("checkout", "-q", "--detach", merge)
         self.assertIsNone(run(unrelated, head))
+
+
+class E2eSubset(unittest.TestCase):
+    """E2E CI's pull request subset: only mapped product paths narrow it."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        original = os.getcwd()
+        self.addCleanup(os.chdir, original)
+        os.chdir(directory.name)
+        self.branches = 0
+        self.git("init", "-q", "-b", "dev")
+        self.git("config", "user.name", "fixture")
+        self.git("config", "user.email", "fixture@example.invalid")
+        self.write("BRANCH_NAMING_CONVENTION.md")
+        self.commit()
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], text=True).strip()
+
+    def write(self, path, data="text"):
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data + str(self.branches))
+
+    def commit(self):
+        self.git("add", "-A")
+        self.git("commit", "-qm", "fixture")
+        return self.git("rev-parse", "HEAD")
+
+    def pull_request(self, *paths, standalone=False, event="pull_request"):
+        """Plan a pull request into dev that changes `paths`, as E2E CI does."""
+        self.git("checkout", "-q", "dev")
+        base = self.git("rev-parse", "HEAD")
+        self.branches += 1
+        self.git("checkout", "-q", "-b", f"work-{self.branches}")
+        for path in paths:
+            self.write(path)
+        head = self.commit()
+        self.git("checkout", "-q", "dev")
+        self.git("merge", "-q", "--no-ff", "--no-edit", f"work-{self.branches}")
+        tested = self.git("rev-parse", "HEAD")
+        if event == "merge_group":
+            # A queue entry tests its own head on top of the base.
+            self.git("checkout", "-q", "--detach", head)
+            return plan(event, head, base, head, "qualified")
+        if event != "pull_request":
+            return plan(event, tested, tested, tested, "")
+        return plan(event, tested, base, head, "", standalone)
+
+    def assert_full(self, result, reason):
+        e2e = result["e2e"]
+        self.assertEqual(e2e["mode"], "full", e2e)
+        self.assertTrue(e2e["skills"], e2e)
+        self.assertRegex(e2e["reason"], reason)
+        self.assertNotIn("\n", e2e["reason"])
+
+    def test_a_backend_module_mapped_to_journeys_runs_the_subset_and_skills(self):
+        # futureagi/**/*skill* is what all seven registered journeys share
+        # (e2e-ci.yml journeys step): the subset keeps them and the Skills jobs.
+        for paths in (
+            ("futureagi/model_hub/views/skills_hub.py",),
+            ("futureagi/tracer/services/trace_skills.py", "docs/tracing.md"),
+            ("frontend/src/sections/skills/list.jsx",),
+            ("futureagi/simulate/services/campaign_runner.py",),
+            ("futureagi/sdk/views.py",),
+            ("futureagi/mcp_server/tools/catalog.py",),
+        ):
+            with self.subTest(paths=paths):
+                e2e = self.pull_request(*paths)["e2e"]
+                self.assertEqual(e2e["mode"], "subset", e2e)
+                self.assertTrue(e2e["skills"], e2e)
+                self.assertRegex(e2e["reason"], r"^\d+ mapped product path\(s\)$")
+
+    def test_ordinary_product_source_runs_the_subset_without_skills(self):
+        for paths in (
+            ("futureagi/tracer/views/project.py",),
+            ("futureagi/accounts/views/user.py", "frontend/src/pages/login.jsx"),
+            ("futureagi/model_hub/migrations/0200_new_field.py",),
+            ("agentcc-gateway/internal/router.go", "fi-collector/main.go"),
+            ("docs/guide.md", "README.md"),
+            ("futureagi/tracer/apps.py", "BRANCH_NAMING_CONVENTION.md"),
+        ):
+            with self.subTest(paths=paths):
+                result = self.pull_request(*paths)
+                self.assertEqual(result["e2e"]["mode"], "subset", result["e2e"])
+                self.assertFalse(result["e2e"]["skills"], result["e2e"])
+                # The other suites' flags are untouched by the subset.
+                self.assertTrue(result["flags"]["any"])
+
+    def test_harness_ci_infrastructure_and_lockfiles_run_the_full_suite(self):
+        for path in (
+            "e2e/lib/env.ts",
+            "e2e/stack/e2e.env",
+            "e2e/scripts/shard-report.mjs",
+            "e2e/playwright.config.ts",
+            "e2e/fixtures/skills-r3/support-application/app.py",
+            "e2e/flows/auth/login.spec.ts",
+            "e2e/.test-durations.json",
+            ".github/workflows/e2e-ci.yml",
+            ".github/scripts/ci_scope.py",
+            ".github/actions/pull-pinned-buildkit/action.yml",
+            "bin/e2e",
+            "bin/context-campaign.mjs",
+            "scripts/reclaim-runner-disk.sh",
+            "docker-compose.distributed.yml",
+            "deploy/helm/futureagi/values.yaml",
+            "futureagi/Dockerfile",
+            "futureagi/docker/lock-wheels/README",
+            "futureagi/entrypoint.sh",
+            "futureagi/uv.lock",
+            "futureagi/requirements.txt",
+            "futureagi/pyproject.toml",
+            "futureagi/.ci/e2e_db.py",
+            "futureagi/code-executor/Dockerfile.base",
+            "frontend/yarn.lock",
+            "frontend/package.json",
+            "agentcc-gateway/go.sum",
+        ):
+            with self.subTest(path=path):
+                # Alone, and beside a mapped product path.
+                for paths in ((path,), ("futureagi/tracer/views/project.py", path)):
+                    self.assert_full(
+                        self.pull_request(*paths),
+                        "^harness, CI or infrastructure path " + re.escape(f'"{path}"'),
+                    )
+
+    def test_an_unmapped_path_runs_the_full_suite(self):
+        for path in (
+            "new-root/file",
+            "api_contracts/openapi/swagger.json",
+            "frontend/vite.config.js",
+            "frontend/public/favicon.ico",
+            "helm/values.yaml",
+        ):
+            with self.subTest(path=path):
+                self.assert_full(
+                    self.pull_request("futureagi/tracer/apps.py", path),
+                    "^unmapped path " + re.escape(f'"{path}"'),
+                )
+        # A path name cannot break the output line.
+        self.assert_full(
+            self.pull_request("odd\nname"), r'^unmapped path "odd\\nname"$'
+        )
+
+    def test_a_selector_error_or_unknown_impact_runs_the_full_suite(self):
+        def broken(*unused):
+            raise RuntimeError("selector")
+
+        with patch.dict(plan.__globals__, e2e_subset=broken):
+            self.assert_full(
+                self.pull_request("futureagi/tracer/apps.py"),
+                r"^the E2E selector failed \(RuntimeError\)$",
+            )
+        with patch.dict(
+            plan.__globals__,
+            changes=lambda *unused: (_ for _ in ()).throw(ValueError("diff")),
+        ):
+            self.assert_full(
+                self.pull_request("futureagi/tracer/apps.py"), "^impact unknown$"
+            )
+
+    def test_merge_groups_pushes_and_labelled_pull_requests_run_the_full_suite(self):
+        for event in ("merge_group", "push", "schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                self.assert_full(
+                    self.pull_request("futureagi/tracer/apps.py", event=event),
+                    f"^{event} runs the full suite$",
+                )
+        self.assert_full(
+            self.pull_request("futureagi/tracer/apps.py", standalone=True),
+            "^the e2e-standalone label$",
+        )
+        # Only repository metadata: nothing to narrow, so nothing is narrowed.
+        self.assert_full(
+            self.pull_request("BRANCH_NAMING_CONVENTION.md"),
+            "^no product path changed$",
+        )
+
+    def test_the_planner_writes_the_subset_outputs_on_one_line_each(self):
+        self.pull_request("futureagi/tracer/apps.py")
+        tested = self.git("rev-parse", "HEAD")
+        base, head = self.git("show", "-s", "--format=%P", tested).split()
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "outputs"
+            env = {
+                "GITHUB_EVENT_NAME": "pull_request",
+                "GITHUB_SHA": tested,
+                "BASE_SHA": base,
+                "HEAD_SHA": head,
+                "GITHUB_OUTPUT": str(output),
+                "CI_SCOPE_MODE": "",
+                "STANDALONE_LABEL": "false",
+            }
+            with patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()):
+                scope["main"]()
+            outputs = dict(
+                line.split("=", 1) for line in output.read_text().splitlines()
+            )
+        self.assertEqual(outputs["e2e_mode"], "subset")
+        self.assertEqual(outputs["e2e_skills"], "false")
+        self.assertEqual(outputs["e2e_reason"], "1 mapped product path(s)")
+        self.assertEqual(json.loads(outputs["scope"])["e2e"]["mode"], "subset")
+
+    def test_the_workflow_reads_the_planner_and_fails_safe_without_it(self):
+        text = (SCRIPTS.parent / "workflows/e2e-ci.yml").read_text()
+        self.assertIn("PLANNED: ${{ steps.filter.outputs.e2e_mode }}\n", text)
+        self.assertIn("PLANNED: ${{ steps.filter.outputs.e2e_skills }}\n", text)
+        self.assertIn("e2e_mode: ${{ steps.shards.outputs.mode || 'full' }}\n", text)
+        self.assertIn("skills: ${{ steps.skills.outputs.skills || 'true' }}\n", text)
+        # The legacy bootstrap (a base without ci_scope.py) writes no e2e_mode.
+        self.assertNotIn("e2e_mode", bootstrap("e2e-ci.yml"))
 
 
 if __name__ == "__main__":

@@ -808,6 +808,38 @@ all of them passed, so they cannot be skipped on every shard unseen. A manual ru
 `E2E Tests Pass` passes in two cases only: every shard and the `report` job succeeded, or the
 `changes` job found nothing that needs the suite. A skipped `report` job does not pass.
 
+### The pull request subset
+
+A pull request into `dev` whose every changed path is mapped product source runs a subset,
+because the merge queue re-tests it on every leg. The subset is opt-in: it needs the repository
+variable `E2E_PR_SUBSET` set to exactly `on`, and GitHub must report a merge queue on `dev`
+(`repository.mergeQueue(branch: "dev")`, read by the `changes` job on each run). Any other value,
+an unset variable, a null queue or a failed read runs the full suite. The planner (`.github/scripts/ci_scope.py`, run
+from the policy base) decides with three lists: `E2E_FULL_PATHS` (checked first: `.github/**`,
+`e2e/**`, `bin/**`, `scripts/**`, `deploy/**`, Docker, Compose and entrypoint files, lockfiles,
+dependency manifests, `futureagi/.ci/**`, `futureagi/code-executor/**`), `E2E_SUBSET_PATHS`
+(`futureagi/**`, `frontend/src/**`, `agentcc-gateway/**`, `fi-collector/**`, `docs/**`, top-level
+`*.md`) and `E2E_SKILLS_PATHS`.
+
+| The change | e2e_mode | Distributed legs | Skills cohorts, campaign-executor | Registered journeys |
+|---|---|---|---|---|
+| Only mapped product paths, no Skills path | subset | shards 2, 3 and 8 of 8 | skipped | as the journeys step selects (none) |
+| Only mapped product paths, a Skills path among them | subset | shards 2, 3 and 8 of 8 | run | as the journeys step selects |
+| Any `E2E_FULL_PATHS` path, any unmapped path, only repository metadata | full | all 8 | run | as today |
+| Unknown diff, planner error, a base whose planner predates the subset | full | all 8 | run | as today |
+| `e2e-standalone` label, a base other than `dev`, Retarget proof, `E2E_PR_SUBSET` not exactly `on` (unset included), no merge queue on `dev` or its state unread | full | all 8 (and 6 Standalone when labelled) | run | as today |
+| Merge group, push, nightly, dispatch | full | all 8 and 6 Standalone | run | as today |
+
+The subset keeps the Distributed plan of 8 shards, so every spec file stays in the shard the full
+suite gives it. Shards 2 and 3 are the zero and control legs of a run that restores a saved
+database; the last runs the flow catalog check and the SDK live suites. The `report` job lists
+exactly those shards' files (`E2E_SHARD_SET=2,3,8/8`, `lib/shard.ts`) and expects only their
+receipts, so the parity proof still holds for what ran; a shard left out was skipped on purpose,
+not lost. `E2E Tests Pass` still reports on every pull request: the legs that ran must pass with
+their report, and the Skills receipts may be skipped only when the plan says the subset needs no
+Skills job. A subset run records no tested merge candidate. The `changes` job's summary shows the
+mode, its reason, the legs and the Skills decision.
+
 **Why edits and labels start no run.** Backend CI, Python lint and E2E CI start only on `opened`,
 `synchronize` and `reopened`. A run for any other activity type becomes the workflow's newest
 suite for the head commit. GitHub then ignores the required check of the older, real suite, so the

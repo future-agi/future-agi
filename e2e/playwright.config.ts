@@ -3,11 +3,13 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 import { E2E } from './lib/env';
 import { grepInvertPattern } from './lib/quarantine';
-import { SPEC_GLOBS, listEntitledErrorFeedSpecs, parseShard, shardTestMatch } from './lib/shard';
+import { SPEC_GLOBS, listEntitledErrorFeedSpecs, parseShard, shardSetTestMatch, shardTestMatch } from './lib/shard';
 
 // E2E_SHARD=k/N (CI sets it per matrix leg) runs one duration-balanced share of
 // the spec files; see lib/shard.ts. Each shard's blob report needs its own file
 // name, because the report job merges all of them from one directory.
+// E2E_SHARD_SET=k,l,N/N (the report job of a pull request subset only) lists
+// the files of exactly those shards.
 const shard = parseShard(process.env.E2E_SHARD);
 const blobName = shard ? `report-${shard.index}-of-${shard.total}.zip` : 'report.zip';
 
@@ -35,7 +37,7 @@ export default defineConfig({
   testDir: '.',
   globalSetup: process.env.SKILLS_CAMPAIGN_PREFLIGHT === '1' ? './stack/check-skills-capabilities.ts' : undefined,
   testMatch: process.env.E2E_ERROR_FEED_ONLY === '1'
-    ? ERROR_FEED_STACK_ONLY : shardTestMatch() ?? SPEC_GLOBS,
+    ? ERROR_FEED_STACK_ONLY : shardTestMatch() ?? shardSetTestMatch() ?? SPEC_GLOBS,
   testIgnore: [
     // Native flows require their separate, fail-closed cloud qualification setup.
     '**/*.native.spec.ts',

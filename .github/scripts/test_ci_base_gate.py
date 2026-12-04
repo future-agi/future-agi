@@ -917,7 +917,15 @@ class WorkflowTests(unittest.TestCase):
                 "needs.changes.outputs.backend == 'true'",
                 "!cancelled() && ",
             ),
-            ("e2e", "e2e-ci.yml", "e2e-tests", "needs.changes.outputs.any == 'true'", ""),
+            (
+                "e2e",
+                "e2e-ci.yml",
+                "e2e-tests",
+                # A pull request subset proves no full run: no receipt.
+                "needs.changes.outputs.any == 'true'"
+                " && needs.changes.outputs.e2e_mode == 'full'",
+                "",
+            ),
         ):
             text = self.text(name)
             job = re.search(r"(?ms)^  candidate-receipt:\n(.*?)(?=^  \S|\Z)", text)[1]

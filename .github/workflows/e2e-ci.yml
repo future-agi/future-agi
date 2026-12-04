@@ -74,8 +74,9 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     # The shards step retries its one GitHub API read for up to 300 s plus a
-    # last 60 s try (360 s); the db step stops at 2 minutes; checkout, the
-    # migration check and planning take about 2: about 10 minutes, 5 short.
+    # last 60 s try (360 s); the db step stops at 2 minutes and the dev-queue
+    # step at 3; checkout, the migration check and planning take about 2:
+    # about 13 minutes, 2 short.
     timeout-minutes: 15
     permissions:
       contents: read
@@ -90,6 +91,13 @@ jobs:
       scope: ${{ steps.filter.outputs.scope }}
       stacks: ${{ steps.stacks.outputs.stacks }}
       shard_totals: ${{ steps.shards.outputs.totals }}
+      # A pull request into dev whose every path is mapped product source runs
+      # a subset (see the e2e-mode step); anything else, every leg.
+      e2e_mode: ${{ steps.shards.outputs.mode || 'full' }}
+      # {stack: "k,l,m/N"} for each stack that runs only some of its shards.
+      shard_subset: ${{ steps.shards.outputs.subset || '{}' }}
+      # Whether the Skills cohorts, campaign-executor and the receipts run.
+      skills: ${{ steps.skills.outputs.skills || 'true' }}
       today: ${{ steps.shards.outputs.today }}
       db: ${{ steps.db.outputs.db }}
       db_artifact: ${{ steps.db.outputs.artifact }}
@@ -256,12 +264,105 @@ jobs:
             *) stacks='["distributed"]' ;;
           esac
           echo "stacks=$stacks" >> "$GITHUB_OUTPUT"
+      - name: Read whether a merge queue guards dev
+        id: dev-queue
+        if: github.event_name == 'pull_request' && github.base_ref == 'dev'
+        # The subset is safe only because the merge queue re-tests every leg
+        # before anything lands on dev. With no queue on dev (the pilot's
+        # inactive state, or a rollback) a subset's green E2E Tests Pass would
+        # meet the required check and merge. So GitHub must say now that dev
+        # has a queue: a null queue, an error or no answer runs every leg.
+        # A failure here never fails the plan.
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          owner=${GITHUB_REPOSITORY%%/*} name=${GITHUB_REPOSITORY#*/}
+          query="query { repository(owner: \"$owner\", name: \"$name\") { mergeQueue(branch: \"dev\") { id } } }"
+          queue=unknown why="GitHub did not answer"
+          err="$RUNNER_TEMP/dev-queue.err"
+          # Four tries, 30 s each, with pauses of 2, 4 and 8 s between them.
+          for pause in 2 4 8 0; do
+            if id=$(timeout -k 5 30 gh api graphql -f query="$query" --jq '.data.repository.mergeQueue.id // "none"' 2> "$err"); then
+              if [[ $id == none ]]; then
+                queue=none why="GitHub reports no merge queue on dev"
+              elif [[ -n $id && $id != null ]]; then
+                queue=active why="a merge queue guards dev"
+              else
+                why="GitHub's answer named no queue"
+              fi
+              break
+            fi
+            why="GitHub did not answer: $(tail -n 1 "$err" | tr -d '\r')"
+            if ((pause > 0)); then sleep "$pause"; fi
+          done
+          {
+            echo "queue=$queue"
+            echo "reason=${why//$'\n'/ }"
+          } >> "$GITHUB_OUTPUT"
+          echo "Merge queue on dev: $queue ($why)"
+      - name: Choose the full suite or the pull request subset
+        id: e2e-mode
+        # A pull request into dev may run only the smoke legs (shards 2, 3
+        # and the last of the Distributed stack), the registered journeys its
+        # diff selects, and the Skills cohorts only when a Skills path
+        # changed, because the merge queue re-tests it on every leg. The
+        # planner (ci_scope.py, from the policy
+        # base) must say "subset": any unmapped path, any harness, CI, image,
+        # Compose, deploy or lockfile change, an unknown diff, a planner error
+        # or a base whose planner predates the subset runs the full suite.
+        # Merge groups, pushes, the nightly run, dispatches, Retarget proof,
+        # pull requests into other bases and labelled (Standalone) pull
+        # requests always run the full suite. The subset is opt-in: only the
+        # repository variable E2E_PR_SUBSET set to exactly "on" allows it
+        # (unset, empty or any other value runs the full suite), and only
+        # while GitHub reports a merge queue on dev (the dev-queue step).
+        env:
+          EVENT: ${{ github.event_name }}
+          RETARGET: ${{ github.workflow == 'Retarget proof' }}
+          BASE_REF: ${{ github.base_ref }}
+          SWITCH: ${{ vars.E2E_PR_SUBSET }}
+          QUEUE: ${{ steps.dev-queue.outputs.queue }}
+          QUEUE_REASON: ${{ steps.dev-queue.outputs.reason }}
+          ANY: ${{ steps.filter.outputs.any }}
+          STACKS: ${{ steps.stacks.outputs.stacks }}
+          PLANNED: ${{ steps.filter.outputs.e2e_mode }}
+          PLAN_REASON: ${{ steps.filter.outputs.e2e_reason }}
+        run: |
+          mode=full
+          if [[ $EVENT != pull_request ]]; then
+            reason="a $EVENT run tests every leg"
+          elif [[ $RETARGET != false ]]; then
+            reason="Retarget proof tests every leg"
+          elif [[ $BASE_REF != dev ]]; then
+            reason="only a pull request into dev, which the merge queue re-tests, runs a subset (base: ${BASE_REF:-unknown})"
+          elif [[ $SWITCH != on ]]; then
+            reason="the repository variable E2E_PR_SUBSET is not on"
+          elif [[ $QUEUE != active ]]; then
+            reason="the subset needs a merge queue on dev (${QUEUE_REASON:-the queue was not read})"
+          elif [[ $ANY != true ]]; then
+            reason="the planner selected no E2E run"
+          elif [[ $STACKS != '["distributed"]' ]]; then
+            reason="the pull request asks for the Standalone stack (e2e-standalone)"
+          elif ! [[ $E2E_SHARDS =~ ^[0-9]+$ ]] || ((E2E_SHARDS < 3)); then
+            reason="fewer than 3 Distributed shards (E2E_SHARDS=$E2E_SHARDS)"
+          elif [[ $PLANNED != subset ]]; then
+            reason="planner: ${PLAN_REASON:-the planner at the policy base predates the subset}"
+          else
+            mode=subset
+            reason="planner: $PLAN_REASON"
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "reason=${reason//$'\n'/ }" >> "$GITHUB_OUTPUT"
+          echo "E2E mode: $mode ($reason)"
       - id: shards
         env:
           GH_TOKEN: ${{ github.token }}
           ANY: ${{ steps.filter.outputs.any }}
           STACKS: ${{ steps.stacks.outputs.stacks }}
           FALLIBILITY: ${{ github.event_name == 'workflow_dispatch' && inputs.host_update_fallibility }}
+          MODE: ${{ steps.e2e-mode.outputs.mode }}
         run: |
           distributed=$E2E_SHARDS standalone=$E2E_STANDALONE_SHARDS
           # The fallibility proof follows the whole suite inside one job.
@@ -276,8 +377,28 @@ jobs:
           legs=$(jq -cn --argjson active "$ANY" --argjson totals "$totals" '
             [select($active) | $totals | to_entries[] | .key as $stack | .value as $n | range(1;$n+1) as $i |
               {stack:$stack, shard:$i, total:$n, catalog_and_sdk:($i == $n)}]')
-          echo "legs=$legs" >> "$GITHUB_OUTPUT"
-          echo "Expected E2E legs: $legs"
+          # The pull request subset keeps the Distributed shard plan (the same
+          # N, so every file stays in the shard the full suite gives it) and
+          # runs shards 2 and 3 (the zero and control legs of a run that
+          # restores a saved database) and the last (flow catalog check and the
+          # SDK live suites). The report job lists exactly those shards' files.
+          mode=full subset='{}'
+          if [[ ${MODE:-} == subset ]]; then
+            if [[ $ANY == true && $FALLIBILITY != true && $STACKS == '["distributed"]' ]] && ((distributed >= 3)); then
+              keep=$(jq -cn --argjson n "$distributed" '[2, 3, $n] | unique')
+              legs=$(jq -c --argjson keep "$keep" '[.[] | select(.stack != "distributed" or (.shard as $s | $keep | index($s) != null))]' <<< "$legs")
+              subset=$(jq -cn --argjson keep "$keep" --argjson n "$distributed" '{distributed: "\($keep | map(tostring) | join(","))/\($n)"}')
+              mode=subset
+            else
+              echo "::warning title=E2E subset::The subset needs one Distributed stack with 3 or more shards; every leg runs."
+            fi
+          fi
+          {
+            echo "mode=$mode"
+            echo "subset=$subset"
+            echo "legs=$legs"
+          } >> "$GITHUB_OUTPUT"
+          echo "Expected E2E legs ($mode): $legs"
           echo "totals=$totals" >> "$GITHUB_OUTPUT"
           # GitHub REST can answer 5xx for minutes (4 Dec 2026), so this read
           # is retried as futureagi/.ci/check_collected_ids.py retries its
@@ -482,10 +603,50 @@ jobs:
           fi
           echo "journeys=$journeys" >> "$GITHUB_OUTPUT"
           echo "Registered Skills journeys for this run: $journeys"
+      - name: Decide whether the Skills jobs run, and summarise the E2E plan
+        id: skills
+        # Every run but a pull request subset runs the Skills cohorts,
+        # campaign-executor and their receipts. A subset skips them only when
+        # the planner found no Skills path and no registered journey was
+        # selected (the journeys need the packages those jobs build).
+        env:
+          MODE: ${{ steps.shards.outputs.mode }}
+          REASON: ${{ steps.e2e-mode.outputs.reason }}
+          PLANNED: ${{ steps.filter.outputs.e2e_skills }}
+          JOURNEYS: ${{ steps.journeys.outputs.journeys }}
+          LEGS: ${{ steps.shards.outputs.legs }}
+          SUBSET: ${{ steps.shards.outputs.subset }}
+        run: |
+          skills=true
+          why="every Skills cohort runs outside a pull request subset"
+          if [[ $MODE == subset ]]; then
+            if [[ $PLANNED == false && $JOURNEYS == '[]' ]]; then
+              skills=false
+              why="no Skills path changed and no registered journey was selected"
+            elif [[ $PLANNED == false ]]; then
+              why="registered journeys were selected"
+            else
+              why="a Skills path changed (or the planner did not say)"
+            fi
+          fi
+          echo "skills=$skills" >> "$GITHUB_OUTPUT"
+          # The summary never fails the plan.
+          leg_list=$(jq -r 'map("\(.stack) \(.shard)/\(.total)") | join(", ")' <<< "$LEGS") || leg_list="(unreadable)"
+          ran=run
+          [[ $skills == true ]] || ran=skipped
+          {
+            echo "### E2E plan"
+            echo
+            echo "- e2e_mode: **${MODE:-full}** (${REASON:-no reason recorded})"
+            echo "- Shard subset ({} means every shard): ${SUBSET:-none}"
+            echo "- Legs: ${leg_list:-none}"
+            echo "- Skills cohorts and campaign-executor: $ran ($why)"
+            echo "- Registered Skills journeys: ${JOURNEYS:-none}"
+          } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
   skill-packages:
     needs: changes
-    if: needs.changes.outputs.any == 'true'
+    if: needs.changes.outputs.any == 'true' && needs.changes.outputs.skills == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
@@ -1737,7 +1898,7 @@ jobs:
   # The JavaScript executor needs no package pin, so it does not wait for the pair.
   campaign-executor:
     needs: [changes, lock-wheels]
-    if: needs.changes.outputs.any == 'true'
+    if: needs.changes.outputs.any == 'true' && needs.changes.outputs.skills == 'true'
     name: skills (${{ matrix.cohort }})
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -2045,11 +2206,12 @@ jobs:
 
   # One verdict for every Skills job: each passed (the registered journeys only
   # when this run selected any), and every required case has a receipt from this
-  # run on this commit, with the package pair this run built.
+  # run on this commit, with the package pair this run built. A pull request
+  # subset that needs no Skills job skips them all, and this with them.
   skills-receipts:
     name: Skills E2E receipts
     needs: [changes, skill-packages, application-wheels, skills, campaign-executor, skills-journeys]
-    if: ${{ !cancelled() && needs.changes.outputs.any == 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.any == 'true' && needs.changes.outputs.skills == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -2284,6 +2446,12 @@ jobs:
       E2E_STACK: ${{ matrix.stack }}
       E2E_QUARANTINE_TODAY: ${{ needs.changes.outputs.today }}
       E2E_JOB_PREFIX: ${{ inputs.job_prefix }}
+      # A pull request subset ("2,3,8/8"; empty: every shard). The receipts
+      # step expects exactly these shards, and the listing names exactly their
+      # spec files, planned as the legs planned them (E2E_DB_RESTORES moves
+      # files between shards). Empty, the listing is the unsharded suite.
+      E2E_SHARD_SET: ${{ fromJSON(needs.changes.outputs.shard_subset || '{}')[matrix.stack] }}
+      E2E_DB_RESTORES: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -2313,6 +2481,7 @@ jobs:
         run: npx playwright merge-reports --reporter html,json all-blob-reports
 
       - name: List the unsharded suite
+        # A pull request subset lists only its shards' files (E2E_SHARD_SET).
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: listed-suite.json
         run: npx playwright test --list --reporter json > /dev/null
@@ -2409,8 +2578,10 @@ jobs:
           E2E_NEEDED: ${{ needs.changes.outputs.any }}
           E2E: ${{ needs.e2e.result }}
           REPORT: ${{ needs.report.result }}
+          # Wording only: a subset's report proves its shards ran their files.
+          E2E_MODE: ${{ needs.changes.outputs.e2e_mode }}
         run: |
-          echo "changes: $CHANGES, e2e needed: ${E2E_NEEDED:-<none>}, e2e: $E2E, report: $REPORT"
+          echo "changes: $CHANGES, e2e needed: ${E2E_NEEDED:-<none>}, e2e mode: ${E2E_MODE:-<none>}, e2e: $E2E, report: $REPORT"
           # Stricter than "every dependency succeeded or was skipped": a skip
           # passes only when the changes job said there was nothing to run. A
           # skipped report job would otherwise pass without the parity proof.
@@ -2418,7 +2589,9 @@ jobs:
             echo "::error::The changes job did not succeed ($CHANGES)."
             exit 1
           fi
-          if [ "$E2E_NEEDED" = true ] && [ "$E2E" = success ] && [ "$REPORT" = success ]; then
+          if [ "$E2E_NEEDED" = true ] && [ "$E2E" = success ] && [ "$REPORT" = success ] && [ "$E2E_MODE" = subset ]; then
+            echo "Every subset shard passed and the report job proved they ran exactly their files; the other shards were skipped on purpose and the merge queue runs them."
+          elif [ "$E2E_NEEDED" = true ] && [ "$E2E" = success ] && [ "$REPORT" = success ]; then
             echo "Every shard passed and the report job proved they ran the whole suite."
           elif [ "$E2E_NEEDED" = false ] && [ "$E2E" = skipped ] && [ "$REPORT" = skipped ]; then
             echo "No path that the E2E suite covers changed, so it was not needed."
@@ -2431,10 +2604,16 @@ jobs:
         env:
           E2E_NEEDED: ${{ needs.changes.outputs.any }}
           SKILLS: ${{ needs.skills-receipts.result }}
+          # "false" only for a pull request subset that touched no Skills path
+          # and selected no registered journey; anything else requires them.
+          SKILLS_NEEDED: ${{ needs.changes.outputs.skills }}
+          E2E_MODE: ${{ needs.changes.outputs.e2e_mode }}
         run: |
-          echo "e2e needed: ${E2E_NEEDED:-<none>}, Skills receipts: $SKILLS"
-          if [ "$E2E_NEEDED" = true ] && [ "$SKILLS" = success ]; then
+          echo "e2e needed: ${E2E_NEEDED:-<none>}, e2e mode: ${E2E_MODE:-<none>}, Skills needed: ${SKILLS_NEEDED:-<none>}, Skills receipts: $SKILLS"
+          if [ "$E2E_NEEDED" = true ] && [ "$SKILLS_NEEDED" != false ] && [ "$SKILLS" = success ]; then
             echo "Every Skills cohort and selected registered journey passed on this commit."
+          elif [ "$E2E_NEEDED" = true ] && [ "$E2E_MODE" = subset ] && [ "$SKILLS_NEEDED" = false ] && [ "$SKILLS" = skipped ]; then
+            echo "A pull request subset that touched no Skills path skipped the Skills jobs on purpose; the merge queue runs them."
           elif [ "$E2E_NEEDED" = false ] && [ "$SKILLS" = skipped ]; then
             echo "No path that the E2E suite covers changed, so the Skills cohorts were not needed."
           else
@@ -2455,11 +2634,12 @@ jobs:
   candidate-receipt:
     # Not part of the required check: records which merge candidate this run
     # tested, for the "CI ran on this base" check (.github/scripts/ci_base_gate.py).
-    # Only on pull requests whose suite was selected, ran and passed; its own
-    # failure never changes the required verdict. Default permissions (read).
+    # Only on pull requests whose full suite was selected, ran and passed (a
+    # pull request subset records nothing); its own failure never changes the
+    # required verdict. Default permissions (read).
     name: Record the tested merge candidate
     needs: [changes, e2e-tests]
-    if: ${{ github.event_name == 'pull_request' && needs.e2e-tests.result == 'success' && needs.changes.outputs.any == 'true' }}
+    if: ${{ github.event_name == 'pull_request' && needs.e2e-tests.result == 'success' && needs.changes.outputs.any == 'true' && needs.changes.outputs.e2e_mode == 'full' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
