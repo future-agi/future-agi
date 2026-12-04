@@ -18,7 +18,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from enum import Enum
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from django.db import IntegrityError, transaction
 from django.db.models import JSONField, Max, Q
@@ -61,9 +61,13 @@ from simulate.services.voice_binding import (
     logical,
     scope_matches,
     scope_workspace,
+    workspace_scope_q,
 )
 from simulate.services.voice_binding_writer import plan_write, writer_source
 from tfc.routers import primary_required
+
+if TYPE_CHECKING:
+    from accounts.models import Workspace
 
 logger = logging.getLogger(__name__)
 
@@ -3190,7 +3194,7 @@ def version_build_refusal(
 
 
 def named_version_refusal(
-    organization_id: Any, workspace_id: Any, metadata: Mapping[str, Any]
+    organization_id: Any, workspace: Workspace | None, metadata: Mapping[str, Any]
 ) -> str:
     """Why a creation naming an agent's version can't build it from here."""
     try:
@@ -3202,8 +3206,10 @@ def named_version_refusal(
         agent_definition_id=definition_id,
         agent_version_id=version_id,
         agent_version__deleted=False,
+        agent_definition__in=AgentDefinition.no_workspace_objects.filter(
+            workspace_scope_q(workspace, organization_id)
+        ),
         agent_definition__organization_id=organization_id,
-        agent_definition__workspace_id=workspace_id,
         agent_definition__deleted=False,
     ).first()
     return version_build_refusal(definition_id, runtime) or VERSION_UNOWNED
@@ -3225,15 +3231,23 @@ def bound_environments(definition_id: Any) -> list[HostedHarnessJob]:
     """The live environments that test this agent, oldest first: a build not yet
     linked to a test included, through the version it was made from, in the agent's
     own scope as its count and list have it."""
-    workspace_id = (
+    found: tuple[Any, Any] | None = (
         AgentDefinition._base_manager.filter(id=definition_id)
-        .values_list("workspace_id", flat=True)
+        .values_list("workspace_id", "organization_id")
         .first()
     )
+    if found is None:
+        return []
+    workspace_id, organization_id = found
+    scope = in_scope(workspace_id)
+    if workspace_id is None:
+        scope |= Q(
+            workspace__is_default=True, workspace__organization_id=organization_id
+        )
     return list(
         environment_jobs()
         .filter(owned_by(definition_id))
-        .filter(Q(run_test__isnull=False) | in_scope(workspace_id))
+        .filter(Q(run_test__isnull=False) | scope)
         .order_by("created_at")
     )
 
@@ -3836,16 +3850,16 @@ def _definition_columns(payload: Mapping[str, Any]) -> dict[str, Any]:
 def _requested_definition(
     job: HostedHarnessJob, raw_id: Any, connector: str
 ) -> tuple[AgentDefinition | None, str | None]:
-    """The agent a creation names, when it is one of the job's workspace that can run
-    the connector; else why not."""
+    """The agent a creation names, when it is in the job's ``workspace_scope_q``
+    and can run the connector; else why not."""
     try:
         definition_id = uuid.UUID(str(raw_id))
     except (TypeError, ValueError, AttributeError):
         return None, "not_found"
     definition = AgentDefinition.no_workspace_objects.filter(
+        workspace_scope_q(job.workspace, job.organization_id),
         id=definition_id,
         organization_id=job.organization_id,
-        workspace_id=job.workspace_id,
         deleted=False,
     ).first()
     if definition is None:
@@ -3886,11 +3900,15 @@ def provider_agent_key(
     )
 
 
-def lock_provider_agent(organization_id: Any, workspace_id: Any, key: AgentKey) -> None:
-    """Serialise every making of the agent this key stands for in the workspace."""
+def lock_provider_agent(
+    organization_id: Any, workspace: Workspace | None, key: AgentKey
+) -> None:
+    """Serialise every making of the agent this key stands for in the workspace's
+    ``workspace_scope_q``: no workspace and the default workspace take one lock."""
     provider, target, agent_type, contact_number, url = key
+    scope = "default" if workspace is None or workspace.is_default else workspace.pk
     advisory_xact_lock(
-        f"harness-agent:{organization_id}:{workspace_id}:{provider}:"
+        f"harness-agent:{organization_id}:{scope}:{provider}:"
         f"{target}:{agent_type}:{contact_number}" + (f":{url}" if url else "")
     )
 
@@ -3926,9 +3944,18 @@ def provider_agent(
     no other making of it passes until this transaction commits."""
     from django.db.models import Q
 
+    from accounts.models import Workspace
+
     provider, target, agent_type, contact_number, url = key
+    workspace = (
+        Workspace._base_manager.filter(id=workspace_id).first()
+        if workspace_id
+        else None
+    )
+    if workspace_id and workspace is None:
+        return None
     if lock:
-        lock_provider_agent(organization_id, workspace_id, key)
+        lock_provider_agent(organization_id, workspace, key)
     owned = HarnessAgentVersionRuntime._base_manager.filter(
         organization_id=organization_id,
         agent_payload__definition_owner__in=("environment", CONNECTED_OWNER),
@@ -3947,8 +3974,8 @@ def provider_agent(
         AgentDefinition.no_workspace_objects.filter(
             number,
             identity,
+            workspace_scope_q(workspace, organization_id),
             organization_id=organization_id,
-            workspace_id=workspace_id,
             provider__in=_SHARED_PROVIDER_COLUMNS[provider],
             agent_type=agent_type,
             deleted=False,

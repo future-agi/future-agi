@@ -30,6 +30,8 @@ func newTestWriter(t *testing.T, url string) *chwriter.Writer {
 	if err != nil {
 		t.Fatalf("chwriter.New: %v", err)
 	}
+	// Close the dead-letter files before t.TempDir is removed.
+	t.Cleanup(func() { _ = w.Close() })
 	return w
 }
 
@@ -280,6 +282,12 @@ func TestWrite_BestEffort_ErrorDoesNotPanic(t *testing.T) {
 	err := cw.Write(context.Background(), b, time.Now().UTC())
 	if err == nil {
 		t.Fatal("expected a non-nil error from the forced-failure CH (best-effort returns it for the caller to swallow)")
+	}
+	// Every table's error is returned, not only the first.
+	for _, table := range []string{tableEndUsers, tableTraceSessions} {
+		if !strings.Contains(err.Error(), "curated insert into "+table) {
+			t.Errorf("err %q does not report the %s failure", err, table)
+		}
 	}
 	if _, ok := find(sink, tableEndUsers); !ok {
 		t.Error("end_users insert should have been attempted")

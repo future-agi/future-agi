@@ -48,6 +48,7 @@ export function FoundAgents({
   manualLabel = "Not in the list? Name its folder",
   failedManualLabel = "Name the agent's folder yourself",
   rootLabel = "repository root",
+  readingLabel = "Reading the upload for agents",
   loadError = null,
   onRetry,
 }) {
@@ -117,7 +118,7 @@ export function FoundAgents({
           <Typography sx={{ typography: "s1", flex: 1, minWidth: 0 }}>
             {scan?.repository
               ? `Reading ${scan.repository}${scan.ref ? ` at ${scan.ref}` : ""} for agents`
-              : "Reading the upload for agents"}
+              : readingLabel}
           </Typography>
           {logsLink}
         </Stack>
@@ -261,6 +262,7 @@ FoundAgents.propTypes = {
   manualLabel: PropTypes.string,
   failedManualLabel: PropTypes.string,
   rootLabel: PropTypes.string,
+  readingLabel: PropTypes.string,
   loadError: PropTypes.object,
   onRetry: PropTypes.func,
 };
