@@ -936,6 +936,32 @@ describe("participants.utils", () => {
     expect(ackModel.coordinator.state).toBe(LIVE_PARTICIPANT_STATE.WAITING);
     expect(ackModel.caller.state).toBe(LIVE_PARTICIPANT_STATE.SPEAKING);
 
+    // Live sequence output must keep Billing's delegation open (no answer-back row
+    // or completed duration) while its tool is still pending and no return occurred,
+    // while preserving the progress utterance without marking it as the final answer.
+    const ackSeq = buildLiveSequenceModel({
+      run: liveRun,
+      trial: liveTrial,
+      evidence: { turns: callerAckTurns, final: false },
+      isLive: true,
+    });
+    expect(ackSeq).not.toBeNull();
+    const openBillingStep = ackSeq.steps.find(
+      (step) => step.kind === "handoff" && step.to === "worker:billing",
+    );
+    expect(openBillingStep).toBeDefined();
+    expect(openBillingStep.answer).toBeNull();
+    expect(openBillingStep.dur).toBeNull();
+    expect(openBillingStep.progressText).toBe(
+      "Checking your invoice ledger now.",
+    );
+    expect(
+      ackSeq.rows.some(
+        (row) => row.n === openBillingStep.n && row.type === "back",
+      ),
+    ).toBe(false);
+    expect(ackSeq.problems).toEqual([]);
+
     // 2. Concurrent worker activity while Billing's tool remains pending.
     const concurrentTurns = [
       ...callerAckTurns.slice(0, 3),
@@ -1021,6 +1047,31 @@ describe("participants.utils", () => {
     expect(doneBilling.state).toBe(LIVE_PARTICIPANT_STATE.DONE);
     expect(stillWorkingShipping.returned).toBe(false);
     expect(stillWorkingShipping.state).toBe(LIVE_PARTICIPANT_STATE.WORKING);
+
+    // Once Billing settles its pending tool and returns, its sequence step emits
+    // the completed answer preserving earlier progress utterances, while Shipping stays open.
+    const returnedSeq = buildLiveSequenceModel({
+      run: liveRun,
+      trial: liveTrial,
+      evidence: { turns: billingReturnedTurns, final: false },
+      isLive: true,
+    });
+    const completedBillingStep = returnedSeq.steps.find(
+      (step) => step.kind === "handoff" && step.to === "worker:billing",
+    );
+    const openShippingStep = returnedSeq.steps.find(
+      (step) => step.kind === "handoff" && step.to === "worker:shipping",
+    );
+    expect(completedBillingStep.answer?.kind).toBe("answer");
+    expect(completedBillingStep.answer?.full).toBe(
+      "Checking your invoice ledger now.\nDuplicate charge reversed.",
+    );
+    expect(completedBillingStep.answer?.at).toBe(8.8);
+    expect(completedBillingStep.dur).toBeCloseTo(7.2, 2);
+    expect(openShippingStep.answer).toBeNull();
+    expect(openShippingStep.dur).toBeNull();
+    expect(openShippingStep.progressText).toBe("Checking courier tracking.");
+    expect(returnedSeq.problems).toEqual([]);
 
     // 4. Worker-to-worker delegation keeps parent worker in Waiting while child works.
     const nestedTurns = [

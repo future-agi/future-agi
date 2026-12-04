@@ -769,6 +769,11 @@ export function buildLiveSequenceModel({
       calls: [],
       _hasWorkerActivity: false,
       _delegatedToChild: false,
+      _returned: false,
+      _progressText: [],
+      _observedEnd: null,
+      _returnFallbackResult: null,
+      _toolStatuses: new Map(),
     };
     round.workers.push(block);
     openWorkerBlocks.set(key, block);
@@ -802,10 +807,7 @@ export function buildLiveSequenceModel({
       return existing;
     }
     if (existing) {
-      const hasFailedCall = existing.calls.some((call) => call.failed);
-      if (existing.state === "unknown") {
-        existing.state = hasFailedCall ? "failed" : "done";
-      }
+      existing._returned = true;
     }
     return createWorkerBlock(round, workerName, {
       parentId,
@@ -840,13 +842,15 @@ export function buildLiveSequenceModel({
   ) => {
     const openBlock = openWorkerBlocks.get(workerKey);
     if (!openBlock) return null;
+    openBlock._returned = true;
     if (endedAt != null) {
-      openBlock.endedAt = Math.max(openBlock.endedAt ?? endedAt, endedAt);
+      openBlock._observedEnd = Math.max(
+        openBlock._observedEnd ?? endedAt,
+        endedAt,
+      );
     }
-    const hasFailedCall = openBlock.calls.some((call) => call.failed);
-    openBlock.state = hasFailedCall ? "failed" : "done";
-    if (!openBlock.result && fallbackResult) {
-      openBlock.result = fallbackResult;
+    if (fallbackResult && !openBlock._returnFallbackResult) {
+      openBlock._returnFallbackResult = fallbackResult;
     }
     openWorkerBlocks.delete(workerKey);
     return openBlock;
@@ -936,34 +940,54 @@ export function buildLiveSequenceModel({
       sourceTurnIndex,
     });
 
+    const rawToolCalls = Array.isArray(turn?.tool_calls) ? turn.tool_calls : [];
     const workerCalls = mapToolCallsForSequence(
-      turn?.tool_calls,
+      rawToolCalls,
       block.key,
       startSeconds ?? block.delegatedAt ?? round.at,
       turnKey,
     );
-    workerCalls.forEach((call) => {
+    workerCalls.forEach((call, callIndex) => {
+      const rawTool = rawToolCalls[callIndex];
+      const rawToolId = rawTool?.id ? String(rawTool.id) : null;
+      const statusKey = rawToolId || call.id;
+      block._toolStatuses.set(
+        statusKey,
+        rawTool?.status || LIVE_TOOL_CALL_STATUS.OK,
+      );
+      if (rawToolId) {
+        const existingIndex = block.calls.findIndex(
+          (candidate) => candidate._rawToolId === rawToolId,
+        );
+        const callWithRawId = { ...call, _rawToolId: rawToolId };
+        if (existingIndex >= 0) {
+          callWithRawId.id = block.calls[existingIndex].id;
+          block.calls[existingIndex] = callWithRawId;
+          sourceTurnIndexByKey.set(callWithRawId.id, sourceTurnIndex);
+          return;
+        }
+        sourceTurnIndexByKey.set(callWithRawId.id, sourceTurnIndex);
+        block.calls.push(callWithRawId);
+        return;
+      }
       sourceTurnIndexByKey.set(call.id, sourceTurnIndex);
+      block.calls.push(call);
     });
-    block.calls.push(...workerCalls);
     block._hasWorkerActivity = true;
 
     if (text) {
-      block.result = block.result ? `${block.result}\n${text}` : text;
+      block._progressText.push(text);
     }
 
-    const hasFailedCall = block.calls.some((call) => call.failed);
     if (endSeconds != null) {
-      block.endedAt = Math.max(block.endedAt ?? endSeconds, endSeconds);
-    } else if (text && block.endedAt == null) {
-      block.endedAt = startSeconds;
+      block._observedEnd = Math.max(
+        block._observedEnd ?? endSeconds,
+        endSeconds,
+      );
+    } else if (text && block._observedEnd == null) {
+      block._observedEnd = startSeconds;
     }
 
-    if (hasFailedCall) {
-      block.state = "failed";
-    } else if (block.result || !model.isLive) {
-      block.state = "done";
-    }
     return block;
   };
 
@@ -1075,13 +1099,37 @@ export function buildLiveSequenceModel({
   });
 
   const allBlocks = rounds.flatMap((round) => round.workers);
+  const progressTextByKey = new Map();
   rounds.forEach((round) => {
     round.workers.forEach((block) => {
-      if (!model.isLive && block.state === "unknown") {
-        const hasFailedCall = block.calls.some((call) => call.failed);
+      const toolStatuses = Array.from(block._toolStatuses.values());
+      const hasPendingTool = toolStatuses.some(
+        (status) => status === LIVE_TOOL_CALL_STATUS.PENDING,
+      );
+      const hasFailedCall =
+        toolStatuses.some((status) => status === LIVE_TOOL_CALL_STATUS.ERROR) ||
+        block.calls.some((call) => call.failed);
+      const combinedText = block._progressText.join("\n") || null;
+
+      if (model.isLive) {
+        if (block._returned && !hasPendingTool) {
+          block.result = combinedText || block._returnFallbackResult || null;
+          block.endedAt = block._observedEnd;
+          block.state = hasFailedCall ? "failed" : "done";
+        } else {
+          block.result = null;
+          block.endedAt = null;
+          block.state = "unknown";
+          if (combinedText) {
+            progressTextByKey.set(block.key, combinedText);
+          }
+        }
+      } else {
+        block.result = combinedText || block._returnFallbackResult || null;
+        block.endedAt = block._observedEnd;
         if (hasFailedCall) {
           block.state = "failed";
-        } else if (block.result) {
+        } else if (block.result || block._returned) {
           block.state = "done";
         } else if (block._delegatedToChild) {
           const childBlocks = allBlocks.filter(
@@ -1089,7 +1137,10 @@ export function buildLiveSequenceModel({
           );
           const childEnd = childBlocks.reduce(
             (latest, child) =>
-              Math.max(latest, child.endedAt ?? child.delegatedAt ?? 0),
+              Math.max(
+                latest,
+                child._observedEnd ?? child.endedAt ?? child.delegatedAt ?? 0,
+              ),
             block.delegatedAt ?? 0,
           );
           if (block.endedAt == null && childEnd > 0) {
@@ -1100,8 +1151,17 @@ export function buildLiveSequenceModel({
           block.state = "timeout";
         }
       }
+
+      block.calls.forEach((call) => {
+        delete call._rawToolId;
+      });
       delete block._hasWorkerActivity;
       delete block._delegatedToChild;
+      delete block._returned;
+      delete block._progressText;
+      delete block._observedEnd;
+      delete block._returnFallbackResult;
+      delete block._toolStatuses;
     });
   });
 
@@ -1122,7 +1182,13 @@ export function buildLiveSequenceModel({
     ...rawSeq,
     steps: rawSeq.steps.map((step) => {
       const sourceTurnIndex = sourceTurnIndexByKey.get(step.key);
-      return sourceTurnIndex != null ? { ...step, sourceTurnIndex } : step;
+      const progressText = progressTextByKey.get(step.key);
+      if (sourceTurnIndex == null && progressText == null) return step;
+      return {
+        ...step,
+        ...(sourceTurnIndex != null ? { sourceTurnIndex } : {}),
+        ...(progressText != null ? { progressText } : {}),
+      };
     }),
   };
 

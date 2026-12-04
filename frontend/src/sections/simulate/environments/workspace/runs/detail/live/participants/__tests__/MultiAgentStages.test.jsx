@@ -499,6 +499,72 @@ describe("Multi-agent CallPlayer worker lanes and hand-off Moments", () => {
     );
     expect(openBilling.start).toBe(4);
     expect(openBilling.end).toBe(31);
+
+    // Worker progress utterance with pending tool followed by caller acknowledgement
+    // (no return yet) keeps the worker lane extending through observed timeline end.
+    const progressTimeline = buildCallTimeline(
+      [
+        {
+          scenario_key: "worker-progress__t1",
+          turn: 0,
+          role: LIVE_TURN_ROLE.CALLER,
+          participant: "Margaret Whitaker",
+          start_ms: 0,
+          end_ms: 1500,
+          text: "Why was I charged twice?",
+          tool_calls: [],
+          handoff: null,
+        },
+        {
+          scenario_key: "worker-progress__t1",
+          turn: 1,
+          role: LIVE_TURN_ROLE.AGENT,
+          participant: "Front desk",
+          start_ms: 1600,
+          end_ms: 3000,
+          text: "Let me check with Billing.",
+          tool_calls: [],
+          handoff: { from: "Front desk", to: "Billing" },
+        },
+        {
+          scenario_key: "worker-progress__t1",
+          turn: 2,
+          role: LIVE_TURN_ROLE.WORKER,
+          participant: "Billing",
+          start_ms: 3200,
+          end_ms: 4800,
+          text: "Checking your invoice ledger now.",
+          tool_calls: [
+            {
+              id: "tc_inv_1",
+              name: "lookup_invoice",
+              status: LIVE_TOOL_CALL_STATUS.PENDING,
+            },
+          ],
+          handoff: null,
+        },
+        {
+          scenario_key: "worker-progress__t1",
+          turn: 3,
+          role: LIVE_TURN_ROLE.CALLER,
+          participant: "Margaret Whitaker",
+          start_ms: 5000,
+          end_ms: 5600,
+          text: "Okay",
+          tool_calls: [],
+          handoff: null,
+        },
+      ],
+      { callerName: "Margaret Whitaker", agentName: "Front desk" },
+    );
+
+    const progressBilling = progressTimeline.workers.find(
+      (worker) => worker.name === "Billing",
+    );
+    expect(progressBilling).toBeDefined();
+    expect(progressBilling.returned).toBe(false);
+    expect(progressBilling.start).toBe(1.6);
+    expect(progressBilling.end).toBe(5.6);
   });
 
   it("jumps to the sender delegation turn and seeks to its start timestamp from SequenceDiagram Show in transcript on sender-side hand-offs", () => {

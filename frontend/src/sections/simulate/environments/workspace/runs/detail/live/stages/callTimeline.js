@@ -107,9 +107,10 @@ export const buildCallTimeline = (
   const turns = [];
   const markers = [];
   const workerMap = new Map();
-  const workerLatestSpokenEnd = new Map();
   const workerLatestDelegationAt = new Map();
   const workerLatestReturnAt = new Map();
+  const workerToolStatuses = new Map();
+  const openDelegationParents = new Map();
   let maxEndSeconds = 0;
 
   let inferredCallerName = "";
@@ -361,13 +362,17 @@ export const buildCallTimeline = (
         workerEntry.end == null
           ? displayEndSeconds
           : Math.max(workerEntry.end, displayEndSeconds);
-      workerLatestSpokenEnd.set(
-        workerEntry.id,
-        Math.max(
-          workerLatestSpokenEnd.get(workerEntry.id) ?? displayEndSeconds,
-          displayEndSeconds,
-        ),
-      );
+      if (toolCalls.length > 0) {
+        let statusMap = workerToolStatuses.get(workerEntry.id);
+        if (!statusMap) {
+          statusMap = new Map();
+          workerToolStatuses.set(workerEntry.id, statusMap);
+        }
+        toolCalls.forEach((toolCall, toolIndex) => {
+          const toolKey = toolCall?.id || `${turnId}-tool-${toolIndex}`;
+          statusMap.set(toolKey, toolCall?.status || LIVE_TOOL_CALL_STATUS.OK);
+        });
+      }
       workerEntry.hasError = workerEntry.hasError || hasErrorToolCall;
       workerEntry.turnCount += 1;
       workerEntry.ticks.push(...workerTicks);
@@ -448,15 +453,29 @@ export const buildCallTimeline = (
     return CALL_LANE_ID.AGENT;
   };
 
+  const isDelegationAncestor = (candidateAncestorLaneId, workerLaneId) => {
+    const visited = new Set();
+    let cursorId = openDelegationParents.get(workerLaneId);
+    while (cursorId && !visited.has(cursorId)) {
+      if (cursorId === candidateAncestorLaneId) return true;
+      visited.add(cursorId);
+      cursorId = openDelegationParents.get(cursorId);
+    }
+    return false;
+  };
+
   turns.forEach((turn) => {
     if (!turn.handoff) return;
     const fromLaneId = resolveParticipantLaneId(turn.handoff.from);
     const toLaneId = resolveParticipantLaneId(turn.handoff.to);
-    const isReturnToCoordinator =
-      fromLaneId !== CALL_LANE_ID.AGENT && toLaneId === CALL_LANE_ID.AGENT;
-
     const fromWorker = workerByLaneId.get(fromLaneId);
     const toWorker = workerByLaneId.get(toLaneId);
+    const isReturnToCoordinator =
+      fromLaneId !== CALL_LANE_ID.AGENT && toLaneId === CALL_LANE_ID.AGENT;
+    const isReturnToWorkerAncestor =
+      Boolean(fromWorker && toWorker) &&
+      isDelegationAncestor(toLaneId, fromLaneId);
+    const isReturn = isReturnToCoordinator || isReturnToWorkerAncestor;
 
     if (toWorker) {
       toWorker.handoffCount += 1;
@@ -464,20 +483,20 @@ export const buildCallTimeline = (
         toWorker.start == null
           ? turn.start
           : Math.min(toWorker.start, turn.start);
-      workerLatestDelegationAt.set(
-        toWorker.id,
-        Math.max(
-          workerLatestDelegationAt.get(toWorker.id) ?? turn.start,
-          turn.start,
-        ),
-      );
+      if (!isReturn) {
+        openDelegationParents.set(toWorker.id, fromLaneId);
+        workerLatestDelegationAt.set(
+          toWorker.id,
+          Math.max(
+            workerLatestDelegationAt.get(toWorker.id) ?? turn.start,
+            turn.start,
+          ),
+        );
+      }
     }
 
     if (fromWorker) {
       fromWorker.handoffCount += 1;
-      if (isReturnToCoordinator) {
-        fromWorker.returned = true;
-      }
       fromWorker.start =
         fromWorker.start == null
           ? Math.max(
@@ -493,20 +512,22 @@ export const buildCallTimeline = (
         fromWorker.end == null
           ? observedEnd
           : Math.max(fromWorker.end, observedEnd);
-      workerLatestReturnAt.set(
-        fromWorker.id,
-        Math.max(
-          workerLatestReturnAt.get(fromWorker.id) ?? turn.start,
-          turn.start,
-        ),
-      );
+      if (isReturn) {
+        fromWorker.returned = true;
+        openDelegationParents.delete(fromWorker.id);
+        workerLatestReturnAt.set(
+          fromWorker.id,
+          Math.max(
+            workerLatestReturnAt.get(fromWorker.id) ?? turn.start,
+            turn.start,
+          ),
+        );
+      }
     }
 
     markers.push({
       id: `${turn.id}-handoff`,
-      kind: isReturnToCoordinator
-        ? CALL_MARKER_KIND.RETURN
-        : CALL_MARKER_KIND.HANDOFF,
+      kind: isReturn ? CALL_MARKER_KIND.RETURN : CALL_MARKER_KIND.HANDOFF,
       at: turn.start,
       turnIndex: turn.index,
       turnId: turn.id,
@@ -525,12 +546,17 @@ export const buildCallTimeline = (
   workers.forEach((worker) => {
     if (worker.start == null) return;
     const latestDelegationAt = workerLatestDelegationAt.get(worker.id);
-    const latestSpokenEnd = workerLatestSpokenEnd.get(worker.id);
     const latestReturnAt = workerLatestReturnAt.get(worker.id);
+    const statusMap = workerToolStatuses.get(worker.id);
+    const hasPendingTool = statusMap
+      ? Array.from(statusMap.values()).some(
+          (status) => status === LIVE_TOOL_CALL_STATUS.PENDING,
+        )
+      : false;
     const hasUnclosedDelegation =
-      latestDelegationAt != null &&
-      (latestSpokenEnd == null || latestSpokenEnd < latestDelegationAt) &&
-      (latestReturnAt == null || latestReturnAt < latestDelegationAt);
+      (latestDelegationAt != null &&
+        (latestReturnAt == null || latestReturnAt < latestDelegationAt)) ||
+      hasPendingTool;
     if (hasUnclosedDelegation || worker.end == null) {
       const minEnd =
         worker.start + CALL_TIMELINE_LAYOUT.MIN_TURN_DISPLAY_SECONDS;
