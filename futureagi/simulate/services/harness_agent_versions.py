@@ -1327,7 +1327,20 @@ def create_agent_version(
         if legacy_parent and env is None:
             raise _agent_versions_unavailable()
         voice_plan = None
-        is_code = (source or {}).get("kind") in {"github", "archive", "remote"} or (
+        # A new agent's first version reached through a voice connector (LiveKit,
+        # Vapi, Retell) keeps that provider's keys and names through the voice plan,
+        # even when its code comes from a repository or an upload. Later versions
+        # and remote targets keep the code path.
+        built_from = (source or {}).get("kind")
+        voice_first_version = (
+            parent is None
+            and built_from in {"github", "archive"}
+            and bool(connector)
+            and logical(connector_provider(connector)) in STORAGE
+        )
+        is_code = (
+            built_from in {"github", "archive", "remote"} and not voice_first_version
+        ) or (
             not source
             and getattr(parent_facts, "source_kind", None) in {"github", "archive"}
         )
@@ -4018,6 +4031,15 @@ def _bind_connected_agent(
     return version
 
 
+def uses_repository_agent(payload: Mapping[str, Any]) -> bool:
+    """Whether a build's agent is its repository's own code (connector ``auto``), so
+    it shares the repository's connected agent. A build that reaches its agent
+    through a connector (LiveKit, a phone line, an assistant) keeps an agent of its
+    own, typed for that connector. Reuse and binding both decide with this."""
+    agent = payload.get("agent") or {}
+    return str(agent.get("connector") or "auto").strip().lower() == "auto"
+
+
 def align_repo_agent_type(definition_id: Any, modality: str) -> bool:
     """Give a repository agent the type its code was authored as, while nothing has
     fixed it yet: no reading of another type is stored and no call has run on it.
@@ -4117,7 +4139,7 @@ def reused_agent_runtime(
         found = provider_agent(organization_id, workspace_id, key, lock=False)
         if found is not None and not environment_owned(found.id):
             definition = found
-    elif reading_enabled():
+    elif reading_enabled() and uses_repository_agent(payload):
         source = build_connect_source(payload)
         found_pair = (
             existing_connected_agent(organization_id, workspace_id, source)
@@ -4191,6 +4213,8 @@ def _bind_source_agent(
     payload = job.payload
     source = build_connect_source(payload, repository_id)
     if source is None or not reading_enabled():
+        return None
+    if not uses_repository_agent(payload):
         return None
     metadata = dict(payload.get("metadata") or {})
     name = metadata.get("agent_name") or metadata.get("name")

@@ -40,6 +40,7 @@ from simulate.services.harness_agent_versions import (
     CreationCheck,
     SubmittedCredentials,
     agent_version_secret_ref,
+    create_agent_version,
     ensure_environment_agent,
     submitted_credentials,
 )
@@ -1433,28 +1434,51 @@ class TestOneAgentPerRepository:
         assert AgentVersion.objects.count() == 1
         _no_values(json.dumps(other_values.payload))
 
-    def test_a_livekit_build_from_a_repository_makes_its_agent_voice(
-        self, client, user, workspace, gates
+    @pytest.mark.parametrize("mode", ["connect_only", None])
+    def test_a_livekit_build_from_a_repository_keeps_a_voice_agent_of_its_own(
+        self, client, user, workspace, gates, mode
     ):
-        # With no agent of that LiveKit name yet, a LiveKit build from a repository
-        # makes the repository's agent, as a voice agent.
+        # The repository's connected agent is a text agent: a LiveKit build bound to
+        # it failed scenario provisioning ("modality does not match") on every attempt.
+        # The suite's LiveKit agent, with its code in a repository.
         body = _livekit()
         body["source"] = _repo()["source"]
         body["metadata"] = {"name": "Harbor"}
+        if mode is None:
+            body["agent"].pop("mode")
 
         job = _job(_post(client, workspace, body))
 
         definition = job.agent_version.agent_definition
         assert definition.agent_type == "voice"
-        assert job.payload["metadata"]["agent_definition_owner"] == "connected"
-        again = _job(_post(client, workspace, body))
-        assert again.agent_version.agent_definition_id == definition.id
+        assert job.payload["metadata"]["agent_definition_owner"] == "environment"
+        assert _side(job.agent_version_id).agent_payload["definition_owner"] == (
+            "environment"
+        )
+        # Its LiveKit agent is named on its own provider row, as without a repository.
+        row = ProviderCredentials.objects.get(agent_version=job.agent_version)
+        assert row.agent_name == "lk-agent"
 
-    def test_a_connector_build_of_a_connected_repository_reuses_its_agent(
+        # A later version the environment makes without a source (a key change)
+        # keeps the agent's name and is not refused.
+        child = create_agent_version(
+            definition,
+            parent=job.agent_version,
+            env=job,
+            trigger="credentials",
+            secret_values={
+                "LIVEKIT_API_KEY": "val-lk-key-2",
+                "LIVEKIT_API_SECRET": "val-lk-secret-2",
+            },
+        )
+        child_row = ProviderCredentials.objects.get(agent_version=child)
+        assert child_row.agent_name == "lk-agent"
+
+    def test_a_connector_build_of_a_connected_repository_keeps_its_own_agent(
         self, client, user, workspace, gates
     ):
-        # A connector build with no provider agent to share reuses the repository's
-        # connected agent, with its type.
+        # Reuse is decided before the creation's transaction: a build through a
+        # connector must not take the repository's agent (or its source) there either.
         connected = _connected_from_agents_page(user, workspace)
         body = _repo(values=VALUES)
         # No agent name, so no LiveKit agent key: only the repository could be reused.
@@ -1475,11 +1499,13 @@ class TestOneAgentPerRepository:
 
         job = _job(_post(client, workspace, body))
 
-        assert job.agent_version_id == connected.version.id
+        assert job.agent_version_id != connected.version.id
         definition = job.agent_version.agent_definition
-        assert definition.id == connected.definition.id
-        assert definition.agent_type == "text"
-        assert job.payload["metadata"]["agent_definition_owner"] == "connected"
+        assert definition.id != connected.definition.id
+        assert definition.agent_type == "voice"
+        assert job.payload["metadata"]["agent_definition_owner"] == "environment"
+        assert "commit_sha" not in job.payload["source"]
+        gates.probe.assert_called()
 
     def test_a_vapi_build_from_a_repository_binds_the_assistants_agent(
         self, client, user, workspace, gates
