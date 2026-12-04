@@ -661,6 +661,45 @@ def test_the_optimiser_job_notes_its_summary_claim_before_it_claims(finished_run
 
 
 @pytest.mark.django_db
+def test_the_optimiser_job_notes_its_claim_before_the_claim_is_written(finished_run):
+    """A job that dies between the claim and the note would leave a summary its
+    marker cannot find: the note must already be on the run when the claim's
+    update is built."""
+    from simulate.services.scoring_status import summary_job_alive
+    from simulate.tasks.agent_optimiser_tasks import (
+        SUMMARY_CLAIM_KEY,
+        execute_optimiser_run,
+    )
+
+    run = _optimiser_run(finished_run, cluster_dict_by_eval=None)
+    at_claim = []
+
+    def _claim_filter(*args, **kwargs):
+        if not at_claim:
+            at_claim.append(AgentOptimiserRun.objects.get(id=run.id).input_data)
+        return summary_job_alive(*args, **kwargs)
+
+    with (
+        patch("tfc.temporal.drop_in.decorator.close_old_connections"),
+        patch(
+            "simulate.tasks.agent_optimiser_tasks.summary_job_alive",
+            side_effect=_claim_filter,
+        ),
+        patch(
+            "simulate.tasks.eval_summary_tasks._get_cluster_dict_by_eval",
+            return_value={"eval-1": []},
+        ),
+        patch(
+            "simulate.tasks.agent_optimiser_tasks.execute_simulation_analysis",
+            return_value={"agent_level": {}},
+        ),
+    ):
+        execute_optimiser_run(str(run.id))
+
+    assert SUMMARY_CLAIM_KEY in at_claim[0]
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("started", [False, True])
 @pytest.mark.parametrize("later_press", [False, True])
 def test_an_optimiser_marker_fails_the_summary_its_job_was_making(

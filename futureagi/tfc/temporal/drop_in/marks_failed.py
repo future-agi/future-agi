@@ -24,6 +24,8 @@ written its own end already, or may still write one late.
 
 What stays on the readers' give-ups (nothing here marks the row):
 - the workflow itself terminated, cancelled, or timed out as a whole;
+- no worker on the job's queue to run this workflow: neither the job nor its
+  marker is ever scheduled;
 - a marker that fails on every attempt;
 - the worker running the workflow gone before the marker ran;
 - a job started on a queue outside MARKS_FAILED_QUEUES, where the marker is
