@@ -516,7 +516,7 @@ def observe_config(org, config_id):
     """Observe's saved report with this id: never a simulation run's. Every
     Observe view that starts from a config id in the address finds it here."""
     return InsightConfig.objects.filter(
-        id=config_id, organization=org, deleted=False, test_execution__isnull=True
+        id=config_id, organization=org, deleted=False
     ).first()
 
 
