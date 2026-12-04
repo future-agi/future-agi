@@ -29,6 +29,11 @@ const pick = (...values) => values.find((v) => v != null && v !== "") ?? null;
  * older version shows only what it had. Where the agent lives is the one
  * exception: the agent's source when the snapshot doesn't say.
  */
+const livesIn = (agent, version, config) =>
+  config.provider === "others" && agent.source === "phone"
+    ? "phone"
+    : pick(config.provider, version.source?.kind, agent.source);
+
 export const factsOf = (agent = {}, version = {}, stored = null) => {
   const config = version.config ?? {};
   return {
@@ -42,7 +47,7 @@ export const factsOf = (agent = {}, version = {}, stored = null) => {
     agentFirst: pick(config.target_speaks_first),
     contactNumber: pick(config.contact_number),
     model: pick(config.model, config.model_details?.model),
-    provider: pick(config.provider, version.source?.kind, agent.source),
+    provider: livesIn(agent, version, config),
     assistantId: pick(config.assistant_id),
     apiKey: version.apiKey ?? null,
     livekitUrl: config.livekit_url ?? null,

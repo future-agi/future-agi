@@ -79,6 +79,19 @@ describe("identityRows", () => {
 });
 
 describe("sourceRows", () => {
+  it("shows an old phone agent saved as others as living in Phone", () => {
+    const rows = byLabel(
+      sourceRows(
+        factsOf(
+          { source: "phone" },
+          { config: { provider: "others", contact_number: "+14155550100" } },
+        ),
+        { isCode: false },
+      ),
+    );
+    expect(rows["Lives in"].value).toBe("Phone");
+  });
+
   it("reads where a hosted agent lives and what we read it with", () => {
     const rows = byLabel(
       sourceRows(factsOf(agent, version), { isCode: false }),

@@ -349,7 +349,17 @@ export function useDeleteAgent(agentId) {
         agentDetailQueryKey(agentId),
         ["agents", "version", agentId],
         ["agents", "environments", agentId],
+        ["agents", "runs", agentId],
+        ["agents", "stored-agent", agentId],
+        ["agents", "build-preflight", agentId],
+        ["agent-definition-versions", agentId],
       ].forEach((queryKey) => queryClient.removeQueries({ queryKey }));
+      queryClient.removeQueries({
+        predicate: ({ queryKey }) =>
+          queryKey[0] === "agents" &&
+          queryKey[1] === "code" &&
+          queryKey[3] === agentId,
+      });
       return queryClient.invalidateQueries({
         queryKey: ["agents", "connected"],
       });
