@@ -320,7 +320,7 @@ from simulate.utils.test_execution_utils import (
     generate_simulator_agent_prompt,
     is_fix_check_run,
 )
-from simulate.utils.verdicts import has_stored_verdict
+from simulate.utils.verdicts import has_stored_verdict, store_eval_row
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE, APICallStatusChoices
 from tfc.settings.settings import VAPI_INDIAN_PHONE_NUMBER_ID
 from tfc.temporal.drop_in import temporal_activity
@@ -4881,8 +4881,12 @@ class TestExecutor:
         for eval_config in eval_configs:
             if skip_existing and has_stored_verdict(call_execution, eval_config.id):
                 continue
-            outputs[str(eval_config.id)] = build_skipped_eval_output_payload(
-                eval_name=eval_config.name, reason=reason
+            store_eval_row(
+                outputs,
+                str(eval_config.id),
+                build_skipped_eval_output_payload(
+                    eval_name=eval_config.name, reason=reason
+                ),
             )
 
         def _close_eval_side(metadata):
@@ -4900,18 +4904,22 @@ class TestExecutor:
             )
 
     def _mark_eval_left_to_the_harness(self, call_execution, eval_config) -> None:
-        """Mark a harness result column the platform can't grade as skipped."""
+        """Mark a harness result column the platform can't grade as skipped, unless the harness's own result
+        is there."""
         call_execution.eval_outputs = call_execution.eval_outputs or {}
-        call_execution.eval_outputs[str(eval_config.id)] = (
+        written = store_eval_row(
+            call_execution.eval_outputs,
+            str(eval_config.id),
             build_skipped_eval_output_payload(
                 eval_name=eval_config.name,
                 reason=(
                     "The harness scores this evaluation during the call. "
                     "Only rerunning the call refreshes it."
                 ),
-            )
+            ),
         )
-        call_execution.save(update_fields=["eval_outputs"])
+        if written:
+            call_execution.save(update_fields=["eval_outputs"])
 
     def _mark_processing_skipped_for_eval_rerun(
         self,
@@ -4956,11 +4964,13 @@ class TestExecutor:
                     f"{call_execution.id} - skipped payload not written"
                 )
                 continue
-            call_execution.eval_outputs[str(eval_config.id)] = (
+            store_eval_row(
+                call_execution.eval_outputs,
+                str(eval_config.id),
                 build_skipped_eval_output_payload(
                     eval_name=eval_config.name,
                     reason=reason,
-                )
+                ),
             )
 
         update_fields = ["call_metadata", "eval_outputs"]
@@ -5556,12 +5566,14 @@ class TestExecutor:
                             "timestamp": timezone.now().isoformat(),
                             "output": None,
                             "output_type": derive_kpi_output_type(eval_template),
+                            "status": StatusType.FAILED.value,
                         }
-                        call_execution.eval_outputs[str(eval_config.id)] = error_result
-                        call_execution.eval_outputs[str(eval_config.id)]["status"] = (
-                            StatusType.FAILED.value
-                        )
-                        call_execution.save(update_fields=["eval_outputs"])
+                        if store_eval_row(
+                            call_execution.eval_outputs,
+                            str(eval_config.id),
+                            error_result,
+                        ):
+                            call_execution.save(update_fields=["eval_outputs"])
                         raise ValueError(error_message)
 
             # A recording variable that resolved empty (e.g. stereo on a
@@ -5706,16 +5718,20 @@ class TestExecutor:
                 # must still close, and the person must see why.
                 if not call_execution.eval_outputs:
                     call_execution.eval_outputs = {}
-                call_execution.eval_outputs[str(eval_config.id)] = {
-                    "reason": REASON_EVAL_NO_RESULT,
-                    "error": "error",
-                    "name": eval_config.name,
-                    "timestamp": timezone.now().isoformat(),
-                    "output": None,
-                    "output_type": derive_kpi_output_type(eval_template),
-                    "status": StatusType.FAILED.value,
-                }
-                call_execution.save(update_fields=["eval_outputs"])
+                if store_eval_row(
+                    call_execution.eval_outputs,
+                    str(eval_config.id),
+                    {
+                        "reason": REASON_EVAL_NO_RESULT,
+                        "error": "error",
+                        "name": eval_config.name,
+                        "timestamp": timezone.now().isoformat(),
+                        "output": None,
+                        "output_type": derive_kpi_output_type(eval_template),
+                        "status": StatusType.FAILED.value,
+                    },
+                ):
+                    call_execution.save(update_fields=["eval_outputs"])
                 logger.warning(
                     "simulate_eval_no_result",
                     call_execution_id=str(call_execution.id),
@@ -5739,12 +5755,12 @@ class TestExecutor:
                 "timestamp": timezone.now().isoformat(),
                 "output": None,
                 "output_type": derive_kpi_output_type(eval_config.eval_template),
+                "status": StatusType.FAILED.value,
             }
-            call_execution.eval_outputs[str(eval_config.id)] = error_result
-            call_execution.eval_outputs[str(eval_config.id)]["status"] = (
-                StatusType.FAILED.value
-            )
-            call_execution.save(update_fields=["eval_outputs"])
+            if store_eval_row(
+                call_execution.eval_outputs, str(eval_config.id), error_result
+            ):
+                call_execution.save(update_fields=["eval_outputs"])
 
             eval_config.status = StatusType.FAILED.value
             eval_config.save(update_fields=["status", "updated_at"])

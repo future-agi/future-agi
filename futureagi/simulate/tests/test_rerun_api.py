@@ -366,8 +366,16 @@ class TestCallExecutionRerunView:
         # The harness's own sub-goal verdicts share `eval_outputs` with the platform evals; only the
         # platform evals are re-run, so only theirs may be cleared.
         mock_rerun.return_value = {"workflow_id": "test-workflow-id", "merged": False}
-        harness = {"name": "refund_outcome_communicated", "output": "Passed", "status": "completed", "source": "harness"}
-        call_execution.eval_outputs = {"h1": harness, "p1": {"name": "coherence", "output": 1.0, "status": "completed"}}
+        harness = {
+            "name": "refund_outcome_communicated",
+            "output": "Passed",
+            "status": "completed",
+            "source": "harness",
+        }
+        call_execution.eval_outputs = {
+            "h1": harness,
+            "p1": {"name": "coherence", "output": 1.0, "status": "completed"},
+        }
         call_execution.save(update_fields=["eval_outputs"])
 
         response = auth_client.post(
@@ -380,29 +388,6 @@ class TestCallExecutionRerunView:
         call_execution.refresh_from_db()
         assert call_execution.eval_outputs["h1"] == harness
         assert "p1" not in call_execution.eval_outputs
-
-    @patch("simulate.temporal.client.rerun_call_executions")
-    @patch("simulate.views.run_test.runnable_eval_config_ids")
-    def test_an_evals_only_rerun_regrades_a_harness_result_filed_under_a_rerun_config(
-        self, mock_ids, mock_rerun, auth_client, test_execution, call_execution
-    ):
-        mock_rerun.return_value = {"workflow_id": "test-workflow-id", "merged": False}
-        mock_ids.return_value = ["cfg-1"]
-        harness = {"name": "order_inspected", "output": "Passed", "status": "completed", "source": "harness"}
-        graded_for_config = {**harness, "name": "coherence"}
-        call_execution.eval_outputs = {"h1": harness, "cfg-1": graded_for_config}
-        call_execution.save(update_fields=["eval_outputs"])
-
-        response = auth_client.post(
-            self.URL_TEMPLATE.format(test_execution.id),
-            {"rerun_type": "eval_only", "select_all": True},
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_200_OK
-        call_execution.refresh_from_db()
-        assert call_execution.eval_outputs["h1"] == harness
-        assert call_execution.eval_outputs.get("cfg-1") != graded_for_config
 
     @patch(
         "simulate.temporal.client.rerun_call_executions",
@@ -882,8 +867,16 @@ class TestTestExecutionRerunView:
     ):
         """Test eval_only rerun with select_all=True across multiple test executions."""
         mock_rerun.return_value = {"workflow_id": "test-workflow-id", "merged": False}
-        harness = {"name": "order_inspected", "output": "Passed", "status": "completed", "source": "harness"}
-        call_execution.eval_outputs = {"h1": harness, "p1": {"name": "coherence", "output": 1.0, "status": "completed"}}
+        harness = {
+            "name": "order_inspected",
+            "output": "Passed",
+            "status": "completed",
+            "source": "harness",
+        }
+        call_execution.eval_outputs = {
+            "h1": harness,
+            "p1": {"name": "coherence", "output": 1.0, "status": "completed"},
+        }
         call_execution.save(update_fields=["eval_outputs"])
         url = self.URL_TEMPLATE.format(run_test.id)
         response = auth_client.post(

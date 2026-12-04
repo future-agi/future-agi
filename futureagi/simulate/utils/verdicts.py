@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 # The status strings a row can carry that mean "not a real verdict yet (or
 # not one any more)". Compared exactly as written -- case is not normalized.
 #
@@ -55,3 +57,26 @@ def is_sealed_verdict(row) -> bool:
 def is_pending_placeholder(row) -> bool:
     """A row a grading job holds open until its verdict lands."""
     return isinstance(row, dict) and row.get("status") == _PENDING_STATUS
+
+
+# What the hosted harness itself filed for a call (its sub-goal verdicts, and results it graded under a result
+# column), ingested from the run's receipt. The platform's evals never write this marker.
+_HARNESS_SOURCE = "harness"
+
+
+def is_harness_result(row: Any) -> bool:
+    """A row the hosted harness filed, not one the platform graded."""
+    return isinstance(row, dict) and row.get("source") == _HARNESS_SOURCE
+
+
+def store_eval_row(outputs: dict[str, Any], key: str, row: dict[str, Any]) -> bool:
+    """Write ``row`` into a call's ``eval_outputs`` under ``key``, unless that would put a skipped, not-run,
+    failed or pending row over the harness's own result: a harness result is replaced only by a sealed platform
+    verdict. Returns whether it was written.
+
+    Every platform writer of a per-config row goes through this, so an evaluations-only rerun that re-grades a
+    harness result column keeps the harness verdict when the regrade does not produce one of its own."""
+    if is_harness_result(outputs.get(key)) and not is_sealed_verdict(row):
+        return False
+    outputs[key] = row
+    return True

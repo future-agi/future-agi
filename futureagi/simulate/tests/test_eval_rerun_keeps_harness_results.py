@@ -1,17 +1,31 @@
 """An evaluations-only rerun keeps the hosted harness's own results.
 
-A call's ``eval_outputs`` holds the platform evals and, on a hosted harness run, the harness's sub-goal
-verdicts (``source: harness``) ingested from the run's receipt. The evals-only rerun cleared the whole
-column and re-ran only the platform evals, so every sub-goal verdict on the run was lost for good.
+A call's ``eval_outputs`` holds the platform evals and, on a hosted harness run, the results the harness filed
+(``source: harness``) from the run's receipt: its sub-goal verdicts, and results it filed under a result column's
+config. The rerun clears only the platform's rows, and no platform writer puts a skipped, not-run, failed or
+pending row over a harness result: only a sealed platform verdict replaces one.
 """
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
-from simulate.models import AgentDefinition, CallExecution, RunTest, Scenarios
+from model_hub.models.evals_metric import EvalTemplate
+from simulate.models import (
+    AgentDefinition,
+    CallExecution,
+    RunTest,
+    Scenarios,
+    SimulateEvalConfig,
+)
 from simulate.models.test_execution import TestExecution as SimulationExecution
-from simulate.views.run_test import _rerun_call_executions, kept_on_eval_rerun
+from simulate.services.call_rerun import kept_on_eval_rerun
+from simulate.services.evaluation_denials import record_evaluation_denial
+from simulate.services.test_executor import TestExecutor
+from simulate.temporal.activities.xl import _run_evaluations_standalone
+from simulate.utils.verdicts import is_harness_result, store_eval_row
+from simulate.views.run_test import _rerun_call_executions
 
 HARNESS = {
     "name": "refund_outcome_communicated",
@@ -23,6 +37,12 @@ HARNESS = {
 }
 CHECKPOINT = {**HARNESS, "name": "order_inspected", "kind": "checkpoint"}
 PLATFORM = {"name": "conversation_coherence", "output": 1.0, "status": "completed"}
+SKIPPED = {"name": "x", "status": "skipped", "skipped": True, "output": None}
+FAILED = {"name": "x", "status": "Failed", "error": "error", "output": None}
+PENDING = {"status": "pending"}
+
+
+# --- the rule -----------------------------------------------------------------------------------------------
 
 
 def test_only_the_harness_results_are_kept():
@@ -31,22 +51,49 @@ def test_only_the_harness_results_are_kept():
     assert kept_on_eval_rerun(outputs) == {"h1": HARNESS, "h2": CHECKPOINT}
 
 
-def test_a_harness_result_filed_under_a_config_the_rerun_regrades_is_not_kept():
-    # A platform eval the harness graded for the run sits under that config's id. The rerun grades the config
-    # again, so keeping the old result would read as already done to its completion check.
-    outputs = {"cfg-1": HARNESS, "h2": CHECKPOINT, "p1": PLATFORM}
-
-    assert kept_on_eval_rerun(outputs, ["cfg-1", "p1"]) == {"h2": CHECKPOINT}
-
-
 @pytest.mark.parametrize("outputs", [None, {}, {"p1": PLATFORM}])
 def test_a_call_with_no_harness_results_is_cleared_as_before(outputs):
     assert kept_on_eval_rerun(outputs) == {}
 
 
-@pytest.mark.integration
-@pytest.mark.django_db
-def test_an_evals_only_rerun_keeps_the_sub_goal_verdicts_and_reruns_the_platform_evals(organization, workspace):
+@pytest.mark.parametrize(
+    "row", [SKIPPED, FAILED, PENDING], ids=["skipped", "failed", "pending"]
+)
+def test_a_harness_result_is_never_replaced_by_a_row_that_is_not_a_verdict(row):
+    outputs = {"cfg": HARNESS}
+
+    assert store_eval_row(outputs, "cfg", row) is False
+    assert outputs == {"cfg": HARNESS}
+
+
+def test_a_sealed_platform_verdict_replaces_a_harness_result():
+    outputs = {"cfg": HARNESS}
+
+    assert store_eval_row(outputs, "cfg", PLATFORM) is True
+    assert outputs == {"cfg": PLATFORM}
+
+
+@pytest.mark.parametrize(
+    "existing", [None, PLATFORM, SKIPPED], ids=["empty", "platform", "skipped"]
+)
+def test_any_row_is_written_over_a_platform_row(existing):
+    outputs = {} if existing is None else {"cfg": existing}
+
+    assert store_eval_row(outputs, "cfg", SKIPPED) is True
+    assert outputs == {"cfg": SKIPPED}
+
+
+def test_only_the_harness_marker_makes_a_harness_result():
+    assert is_harness_result(HARNESS)
+    assert not is_harness_result(PLATFORM)
+    assert not is_harness_result({**HARNESS, "source": "platform"})
+    assert not is_harness_result("harness")
+
+
+# --- through the real rerun and the real writers ------------------------------------------------------------
+
+
+def _call(organization, workspace, *, harness_column: bool = True):
     agent = AgentDefinition.objects.create(
         organization=organization,
         workspace=workspace,
@@ -55,8 +102,15 @@ def test_an_evals_only_rerun_keeps_the_sub_goal_verdicts_and_reruns_the_platform
         inbound=True,
         languages=["en"],
     )
-    run = RunTest.objects.create(organization=organization, workspace=workspace, name="Rerun", agent_definition=agent)
-    execution = SimulationExecution.objects.create(run_test=run, status=SimulationExecution.ExecutionStatus.COMPLETED)
+    run = RunTest.objects.create(
+        organization=organization,
+        workspace=workspace,
+        name="Rerun",
+        agent_definition=agent,
+    )
+    execution = SimulationExecution.objects.create(
+        run_test=run, status=SimulationExecution.ExecutionStatus.COMPLETED
+    )
     suite = Scenarios.objects.create(
         organization=organization,
         workspace=workspace,
@@ -64,19 +118,204 @@ def test_an_evals_only_rerun_keeps_the_sub_goal_verdicts_and_reruns_the_platform
         source="suite",
         scenario_type=Scenarios.ScenarioTypes.SCRIPT,
     )
+    template = EvalTemplate.objects.create(
+        name="claim-x",
+        organization=organization,
+        workspace=workspace,
+        config={"output": "Pass/Fail"},
+    )
+    # A harness result column: no mapping of its own, so only the harness fills it.
+    column = SimulateEvalConfig.objects.create(
+        name="Claim", eval_template=template, run_test=run, mapping={}
+    )
     call = CallExecution.objects.create(
         scenario=suite,
         test_execution=execution,
         status=CallExecution.CallStatus.COMPLETED,
-        eval_outputs={"h1": HARNESS, "h2": CHECKPOINT, "p1": PLATFORM},
+        eval_outputs={
+            "h1": HARNESS,
+            "h2": CHECKPOINT,
+            "p1": PLATFORM,
+            str(column.id): HARNESS,
+        },
         call_metadata={"eval_completed": True},
     )
+    return call, column
+
+
+@pytest.fixture(autouse=True)
+def _keep_the_test_connection():
+    # The task and the runner drop stale connections first; in a test that would close the test's own.
+    with (
+        patch("simulate.temporal.activities.xl.close_old_connections"),
+        patch("simulate.services.test_executor.close_old_connections"),
+    ):
+        yield
+
+
+def _reloaded(call):
+    return CallExecution.objects.select_related("test_execution__run_test").get(
+        id=call.id
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_an_evals_only_rerun_keeps_the_sub_goal_verdicts_and_reruns_the_platform_evals(
+    organization, workspace
+):
+    call, column = _call(organization, workspace)
 
     with patch("simulate.views.run_test._run_simulate_evaluations_task") as task:
         ok, failed, _calls, pending_evals = _rerun_call_executions([call], "eval_only")
 
     call.refresh_from_db()
     assert (ok, failed, pending_evals) == ([str(call.id)], [], True)
-    assert call.eval_outputs == {"h1": HARNESS, "h2": CHECKPOINT}
+    assert call.eval_outputs == {
+        "h1": HARNESS,
+        "h2": CHECKPOINT,
+        str(column.id): HARNESS,
+    }
     assert call.call_metadata["eval_completed"] is False
     task.apply_async.assert_called_once_with(args=(str(call.id),))
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_the_evaluation_task_keeps_a_harness_verdict_filed_under_its_result_column(
+    organization, workspace
+):
+    # The single-call path's task grades every live config of the run, the harness's result columns included.
+    # With no transcript it marks the batch skipped; it must not mark the harness's own verdict skipped.
+    call, column = _call(organization, workspace)
+    with patch("simulate.views.run_test._run_simulate_evaluations_task"):
+        _rerun_call_executions([call], "eval_only")
+
+    with patch(
+        "simulate.services.test_executor.is_harness_run_test", return_value=True
+    ):
+        TestExecutor(initialize_voice_service=False)._run_simulate_evaluations(
+            _reloaded(call)
+        )
+
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == HARNESS
+    assert call.eval_outputs["h1"] == HARNESS
+    assert call.call_metadata["eval_completed"] is True
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_a_harness_column_the_platform_cannot_grade_keeps_the_harness_verdict(
+    organization, workspace
+):
+    call, column = _call(organization, workspace)
+    transcript = {
+        "transcript": [{"role": "user", "content": "hi"}],
+        "recording_url": None,
+    }
+
+    with (
+        patch("simulate.services.test_executor.is_harness_run_test", return_value=True),
+        patch.object(
+            TestExecutor,
+            "_get_conversation_presence_signals",
+            return_value=(4, True, True),
+        ),
+        patch.object(
+            TestExecutor, "_get_call_transcript_data", return_value=transcript
+        ),
+        patch.object(TestExecutor, "_run_single_simulate_evaluation") as graded,
+    ):
+        TestExecutor(initialize_voice_service=False)._run_simulate_evaluations(
+            _reloaded(call)
+        )
+
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == HARNESS
+    graded.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_a_call_that_errored_keeps_the_harness_verdict(organization, workspace):
+    call, column = _call(organization, workspace)
+
+    with patch("simulate.services.scoring_status.call_errored", return_value=True):
+        TestExecutor(initialize_voice_service=False)._run_simulate_evaluations(
+            _reloaded(call)
+        )
+
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == HARNESS
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_the_standalone_runner_keeps_the_harness_verdict_without_a_transcript(
+    organization, workspace
+):
+    call, column = _call(organization, workspace)
+
+    _run_evaluations_standalone(_reloaded(call))
+
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == HARNESS
+    assert call.call_metadata["eval_completed"] is True
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_a_refused_regrade_keeps_the_harness_verdict(organization, workspace):
+    call, column = _call(organization, workspace)
+
+    record_evaluation_denial(
+        call, column, SimpleNamespace(as_dict=lambda: {"code": "denied"})
+    )
+
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == HARNESS
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_a_regrade_that_fails_keeps_the_harness_verdict(organization, workspace):
+    # The platform re-grades a harness result column it has inputs for; when that grade errors, the harness
+    # verdict stays instead of an error row.
+    call, column = _call(organization, workspace)
+
+    with (
+        patch(
+            "simulate.services.test_executor.regrade_mapping",
+            side_effect=RuntimeError("grader down"),
+        ),
+        pytest.raises(RuntimeError),
+    ):
+        TestExecutor(initialize_voice_service=False)._run_single_simulate_evaluation(
+            column, _reloaded(call), {"transcript": []}, harness_run=True
+        )
+
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == HARNESS
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_a_standalone_regrade_that_fails_keeps_the_harness_verdict(
+    organization, workspace
+):
+    from simulate.temporal.activities.xl import _run_single_evaluation
+
+    call, column = _call(organization, workspace)
+
+    with (
+        patch(
+            "simulate.temporal.activities.xl.effective_simulation_mapping",
+            side_effect=RuntimeError("grader down"),
+        ),
+        pytest.raises(RuntimeError),
+    ):
+        _run_single_evaluation(column, _reloaded(call), {"transcript": []})
+
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == HARNESS
