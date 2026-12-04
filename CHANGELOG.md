@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Features
+
+- **simulate:** Reuse an organisation workspace's existing `instant-eval` template when a typed run question grades identically to it, instead of creating a duplicate library copy on every ask.
+
 ### Bug Fixes
 
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
