@@ -34,6 +34,7 @@ import { RouterLink } from "src/routes/components";
 import RegionSelect from "src/components/RegionSelect";
 import RightSectionAuth from "./RightSectionAuth";
 import { isValidUtm } from "src/utils/utmUtils";
+import { safeInAppPath } from "src/utils/safeInAppPath";
 import { getSignupFieldErrors } from "src/utils/errorUtils";
 import { isWorkEmail } from "src/utils/workEmail";
 import {
@@ -128,8 +129,10 @@ export default function JwtRegisterView() {
   // Persist returnTo on an auth action so it survives flows that drop the
   // URL param (OAuth / SSO round-trip, register → setup-org).
   const persistReturnTo = () => {
-    const returnTo = new URLSearchParams(search).get("returnTo");
-    if (returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//")) {
+    const returnTo = safeInAppPath(
+      new URLSearchParams(search).get("returnTo"),
+    );
+    if (returnTo) {
       localStorage.setItem("redirectUrl", returnTo);
     }
   };
@@ -250,7 +253,9 @@ export default function JwtRegisterView() {
             if (response.result.new_org) {
               navigate(paths.auth.jwt.setup_org + search);
             } else {
-              const returnTo = new URLSearchParams(search).get("returnTo");
+              const returnTo = safeInAppPath(
+                new URLSearchParams(search).get("returnTo"),
+              );
               if (returnTo) localStorage.setItem("initial-render", "done");
               navigate(returnTo || postLoginPath);
               localStorage.removeItem("redirectUrl");
