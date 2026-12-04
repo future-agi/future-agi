@@ -1277,6 +1277,7 @@ def main():
         note="Initial E2E version",
         base_version=None,
         labels=["production"],
+        expected_release_revision=0,
         acknowledge_warnings=True,
         source={"type": "api"},
     )
