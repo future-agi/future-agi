@@ -256,7 +256,10 @@ jobs:
 
       - name: Install frontend dependencies
         working-directory: frontend
-        run: yarn install --frozen-lockfile
+        # --ignore-scripts: no dependency lifecycle script runs in this job. The
+        # generators import only zod, prettier and orval (pure JavaScript; esbuild
+        # under orval ships its binary as an optional dependency).
+        run: yarn install --frozen-lockfile --ignore-scripts
 
       - name: Regenerate the Swagger schema
         working-directory: .
