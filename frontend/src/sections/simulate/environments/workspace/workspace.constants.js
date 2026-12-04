@@ -2,26 +2,17 @@
 // EnvironmentWorkspace.jsx and DerivedPanels.jsx. Strings live here rather than
 // inline so the shell, the build-page in-place swap and the tests share them.
 
-// The workspace tabs, in rail order (matching the designer). Overview is first
-// and is the default landing tab. Overview, World & tools and Contract are views
-// of the environment itself, so they carry no count badge; Scenarios, Evaluations and
-// Runs badge the length of their matching env-state slice. Settings is last.
-// The Overview tab id is "overview" (URL reads ?tab=overview), and its panel
+// The workspace views. Each keeps its own id, so a deep link (?tab=contract)
+// still opens it. The rail no longer lists them one by one: it shows
+// WORKSPACE_TAB_GROUPS below, and a group with more than one view lists them in
+// a second row. Overview is the default landing view. Scenarios, Evaluations,
+// Runs and Epochs badge the length of their matching env-state slice. The
+// Overview id is "overview" (URL reads ?tab=overview), and its panel
 // component/folder keep the OverviewPanel name.
 export const WORKSPACE_TABS = [
   { id: "overview", label: "Overview", icon: "solar:widget-5-linear" },
-  {
-    id: "world",
-    label: "World & tools",
-    icon: "solar:global-linear",
-    hint: "What your agent talks to during a run: the data and the tools that answer its calls.",
-  },
-  {
-    id: "contract",
-    label: "Contract",
-    icon: "solar:document-text-linear",
-    hint: "The agent's rules and purpose, and how a conversation runs and is scored. Editing makes a new environment version; affected scenarios are marked Re-check.",
-  },
+  { id: "world", label: "World & tools", icon: "solar:global-linear" },
+  { id: "contract", label: "Contract", icon: "solar:document-text-linear" },
   { id: "actors", label: "Actors", icon: "solar:users-group-rounded-linear" },
   { id: "composition", label: "Alignment", icon: "solar:routing-2-linear" },
   {
@@ -57,6 +48,37 @@ export const WORKSPACE_TABS = [
     icon: "solar:settings-linear",
   },
 ];
+
+// The rail, kept short as features land. Setup holds what defines the
+// environment; Runs holds everything that ran against it. Settings is a gear at
+// the end of the rail, and History (versions) opens from the version pin and
+// the version bar, so neither is a group. A group shows while any of its views
+// can, and opens on its first visible view.
+export const WORKSPACE_TAB_GROUPS = [
+  { id: "overview", label: "Overview", children: ["overview"] },
+  {
+    id: "setup",
+    label: "Setup",
+    children: ["world", "contract", "actors", "composition"],
+  },
+  {
+    id: "scenarios",
+    label: "Scenarios",
+    children: ["scenarios"],
+    badge: "scenarios",
+  },
+  { id: "evals", label: "Evaluations", children: ["evals"], badge: "evals" },
+  {
+    id: "runs",
+    label: "Runs",
+    children: ["runs", "improvements"],
+    badge: "runs",
+  },
+];
+
+// Inside a group a view can read differently than its own name: Runs → Runs
+// would repeat itself.
+export const WORKSPACE_SUB_TAB_LABEL = { runs: "Simulations" };
 
 export const GAP_AREA_TO_TAB = {
   Contract: "contract",
@@ -1049,12 +1071,6 @@ export const TAB_UNAVAILABLE_COPY = {
 };
 
 export const TAB_WAITING_COPY = {
-  tabTip: (wait) =>
-    wait.stopped
-      ? `Not written. The build stopped at ${wait.step}.`
-      : wait.now
-        ? `Being written now: ${wait.phase.toLowerCase()}.`
-        : `Opens after ${wait.phase.toLowerCase()}.`,
   now: (phase, tab) => `${phase}… ${tab} opens once it's written.`,
   next: (tab, phase) => `${tab} opens after ${phase.toLowerCase()}.`,
 };

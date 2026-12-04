@@ -1,7 +1,8 @@
 import PropTypes from "prop-types";
-import { Alert, Box, Stack, Tab, Tooltip } from "@mui/material";
+import { Alert, Box, IconButton, Stack, Tab } from "@mui/material";
 import { useNavigate } from "react-router-dom";
-import { CustomTabs } from "src/components/tabs/tabs";
+import Iconify from "src/components/iconify";
+import { CustomTabs, SegmentedTabs } from "src/components/tabs/tabs";
 import { paths } from "src/routes/paths";
 import { useEnvironmentRuns } from "src/api/simulate-environments/runs";
 import { useEnvironmentFixRuns } from "src/api/simulate-environments/fixRuns";
@@ -21,8 +22,9 @@ import { BUILD_STATUS } from "../myEnvironments.constants";
 import TabWaiting from "./TabWaiting";
 import {
   TAB_UNAVAILABLE_COPY,
-  TAB_WAITING_COPY,
   WORKSPACE_COPY,
+  WORKSPACE_SUB_TAB_LABEL,
+  WORKSPACE_TAB_GROUPS,
   WORKSPACE_TABS,
 } from "./workspace.constants";
 
@@ -32,7 +34,11 @@ import {
 // passed in, and the only data it reads for itself is the Runs history (the live
 // executions for a completed harness job — envState.runs is empty for those).
 //
-// The rail is the theme's own tabs, with no restyling. Numeric counts are hidden while
+// The rail is the theme's own tabs, with no restyling. It lists the view groups
+// (Overview · Setup · Scenarios · Evaluations · Runs); a group with more than one
+// view lists them in a second row, and Settings is a gear at the end. The tabs
+// carry no hover hints: they fired on every pass of the cursor across the rail.
+// Numeric counts are hidden while
 // the builder streams — the parent passes `counts={null}` then. A deep-linked
 // run detail is a full page (the workspace early-returns the Outlet), so the
 // panels never host the run detail themselves.
@@ -116,6 +122,24 @@ export default function WorkspacePanels({
     if (!tabs.some((t) => t.id === tabId)) return;
     onTabChange(tabId);
   };
+
+  // The rail's groups, each with the views it can show right now.
+  const groups = WORKSPACE_TAB_GROUPS.map((g) => ({
+    ...g,
+    kids: g.children
+      .map((id) => tabs.find((t) => t.id === id))
+      .filter(Boolean),
+  })).filter((g) => g.kids.length);
+  // History and Settings sit outside the rail, so no group is lit for them.
+  const activeGroup =
+    groups.find((g) => g.kids.some((t) => t.id === current.id)) || null;
+  const onSettings = current.id === "settings";
+  // The second row shows when a group has more than one view, or when its only
+  // view isn't the one it's named after (Runs holding just Epochs), so the page
+  // always says which view is open.
+  const showViews =
+    activeGroup &&
+    (activeGroup.kids.length > 1 || activeGroup.kids[0].id !== activeGroup.id);
 
   const openRun = (run) => {
     const runTestId = env?.platform?.runTestId;
@@ -254,70 +278,108 @@ export default function WorkspacePanels({
     }
   };
 
+  // One label for a group or a view. While the build writes them, a label is
+  // greyed until its views land (bold while one is being written), and its
+  // count and gap dot wait too.
+  const tabLabel = (label, views, badge, small = false) => {
+    const waits = views.map((t) => tabWaits[t.id]);
+    const allWaiting = waits.every(Boolean);
+    const writing = waits.some((w) => w?.now);
+    const gaps = views.flatMap((t) =>
+      tabWaits[t.id] ? [] : gapsByTab?.[t.id] || [],
+    );
+    return (
+      <Box
+        component="span"
+        sx={
+          allWaiting && writing
+            ? { color: "text.primary", fontWeight: 500 }
+            : allWaiting
+              ? { color: "text.tertiary" }
+              : undefined
+        }
+      >
+        <WorkspaceTabLabel
+          label={label}
+          small={small}
+          count={badge && !allWaiting ? badgeCount(badge) : null}
+          gaps={gaps}
+        />
+      </Box>
+    );
+  };
+
   return (
     <Stack sx={{ height: "100%", minHeight: 0 }}>
-      <Box
+      <Stack
+        direction="row"
+        alignItems="center"
         sx={{
           flexShrink: 0,
           borderBottom: "1px solid",
           borderColor: "divider",
+          pr: 1.5,
         }}
       >
         <CustomTabs
-          sx={{ boxShadow: "none" }}
-          value={current.id}
-          onChange={(_, v) => onTabChange(v)}
+          sx={{ boxShadow: "none", flex: 1, minWidth: 0 }}
+          value={activeGroup?.id ?? false}
+          onChange={(_, v) => {
+            const group = groups.find((g) => g.id === v);
+            if (group) onTabChange(group.kids[0].id);
+          }}
           variant="scrollable"
           scrollButtons="auto"
           allowScrollButtonsMobile
         >
-          {tabs.map((t) => {
-            const wait = tabWaits[t.id];
-            const tip = wait ? TAB_WAITING_COPY.tabTip(wait) : t.hint;
-            const label = (
-              <Box
-                component="span"
-                sx={
-                  wait?.now
-                    ? { color: "text.primary", fontWeight: 500 }
-                    : wait
-                      ? { color: "text.tertiary" }
-                      : undefined
-                }
-              >
-                <WorkspaceTabLabel
-                  label={t.label}
-                  count={t.badge && !wait ? badgeCount(t.badge) : null}
-                  gaps={wait ? null : gapsByTab?.[t.id]}
-                />
-              </Box>
-            );
-            return (
+          {groups.map((g) => (
+            <Tab
+              key={g.id}
+              value={g.id}
+              label={tabLabel(g.label, g.kids, g.badge)}
+            />
+          ))}
+        </CustomTabs>
+        {tabs.some((t) => t.id === "settings") && (
+          <IconButton
+            size="small"
+            aria-label="Settings"
+            aria-pressed={onSettings}
+            onClick={() => onTabChange("settings")}
+            sx={{
+              flexShrink: 0,
+              ml: 1,
+              color: onSettings ? "text.primary" : "text.subtitle",
+              bgcolor: onSettings ? "action.selected" : "transparent",
+            }}
+          >
+            <Iconify icon="solar:settings-linear" width={16} />
+          </IconButton>
+        )}
+      </Stack>
+
+      {showViews && (
+        <Box sx={{ flexShrink: 0, px: 2, pt: 1.5 }}>
+          <SegmentedTabs
+            value={current.id}
+            onChange={(_, v) => onTabChange(v)}
+            aria-label={`${activeGroup.label} views`}
+          >
+            {activeGroup.kids.map((t) => (
               <Tab
                 key={t.id}
                 value={t.id}
-                label={
-                  tip ? (
-                    <Tooltip
-                      title={tip}
-                      describeChild
-                      arrow
-                      placement="bottom"
-                      enterDelay={400}
-                      enterNextDelay={200}
-                      slotProps={{ tooltip: { sx: { maxWidth: 320 } } }}
-                    >
-                      <span>{label}</span>
-                    </Tooltip>
-                  ) : (
-                    label
-                  )
-                }
+                label={tabLabel(
+                  WORKSPACE_SUB_TAB_LABEL[t.id] || t.label,
+                  [t],
+                  t.badge,
+                  true,
+                )}
               />
-            );
-          })}
-        </CustomTabs>
-      </Box>
+            ))}
+          </SegmentedTabs>
+        </Box>
+      )}
 
       {unavailable && (
         <Alert

@@ -154,21 +154,51 @@ describe("WorkspacePanels", () => {
     expect(screen.getByText(/^overview-body/)).toBeInTheDocument();
   });
 
-  it("renders all workspace tabs with Overview first and Settings last once a run exists", () => {
+  it("groups the rail as Overview, Setup, Scenarios, Evaluations and Runs once a run exists, with Settings as a gear", () => {
     renderPanels({ envState: baseEnvState({ runs: [{ id: "r1" }] }) });
-    [
-      "Overview",
+    expect(
+      screen.getAllByRole("tab").map((tab) => tab.textContent.replace(/\d+/g, "")),
+    ).toEqual(["Overview", "Setup", "Scenarios", "Evaluations", "Runs"]);
+    expect(screen.getByRole("button", { name: "Settings" })).toBeInTheDocument();
+  });
+
+  it("lists a group's views in a second row, and only for the open group", () => {
+    renderPanels({ tab: "contract" });
+    expect(screen.getByRole("tab", { name: "Setup" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    const views = within(screen.getByRole("tablist", { name: "Setup views" }));
+    expect(views.getAllByRole("tab").map((t) => t.textContent)).toEqual([
       "World & tools",
       "Contract",
-      "Scenarios",
-      "Evaluations",
-      "Runs",
-      "Settings",
-    ].forEach((label) => {
-      expect(
-        screen.getByRole("tab", { name: new RegExp(label) }),
-      ).toBeInTheDocument();
-    });
+    ]);
+    expect(views.getByRole("tab", { name: "Contract" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("shows no second row on a group with one view", () => {
+    renderPanels({ tab: "scenarios" });
+    expect(screen.queryByRole("tablist", { name: /views$/ })).toBeNull();
+  });
+
+  it("opens Settings from the gear, lighting no rail tab", async () => {
+    const user = userEvent.setup();
+    const onTabChange = vi.fn();
+    const { unmount } = renderPanels({ onTabChange });
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(onTabChange).toHaveBeenCalledWith("settings");
+    unmount();
+    renderPanels({ tab: "settings" });
+    expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(
+      screen.getAllByRole("tab").filter((t) => t.getAttribute("aria-selected") === "true"),
+    ).toHaveLength(0);
   });
 
   it.each([
@@ -191,13 +221,11 @@ describe("WorkspacePanels", () => {
   it("hides the Runs tab until the environment has a run", () => {
     renderPanels();
     expect(screen.queryByRole("tab", { name: /Runs/ })).toBeNull();
-    ["Overview", "Contract", "Scenarios", "Evaluations", "Settings"].forEach(
-      (label) => {
-        expect(
-          screen.getByRole("tab", { name: new RegExp(label) }),
-        ).toBeInTheDocument();
-      },
-    );
+    ["Overview", "Setup", "Scenarios", "Evaluations"].forEach((label) => {
+      expect(
+        screen.getByRole("tab", { name: new RegExp(label) }),
+      ).toBeInTheDocument();
+    });
   });
 
   it("falls back to the Overview for ?tab=runs while there are no runs, and says why", () => {
@@ -353,13 +381,12 @@ describe("WorkspacePanels", () => {
     );
   });
 
-  it("puts World & tools between Overview and Contract", () => {
-    renderPanels();
-    const names = screen
+  it("puts World & tools before Contract in Setup", () => {
+    renderPanels({ tab: "world" });
+    const names = within(screen.getByRole("tablist", { name: "Setup views" }))
       .getAllByRole("tab")
-      .map((tab) => tab.textContent)
-      .slice(0, 3);
-    expect(names).toEqual(["Overview", "World & tools", "Contract"]);
+      .map((tab) => tab.textContent);
+    expect(names.slice(0, 2)).toEqual(["World & tools", "Contract"]);
   });
 
   it("renders the World & tools body on its tab", () => {
@@ -367,15 +394,14 @@ describe("WorkspacePanels", () => {
     expect(screen.getByText("world-body")).toBeInTheDocument();
   });
 
-  it("explains the World & tools tab on hover", async () => {
+  // Hover hints fired on every pass of the cursor across the rail.
+  it("shows no hover hint on the rail or the second row", async () => {
     const user = userEvent.setup();
-    renderPanels();
-    await user.hover(screen.getByText("World & tools"));
-    expect(
-      await screen.findByText(
-        "What your agent talks to during a run: the data and the tools that answer its calls.",
-      ),
-    ).toBeInTheDocument();
+    renderPanels({ tab: "world" });
+    await user.hover(screen.getByRole("tab", { name: "Setup" }));
+    await user.hover(screen.getByRole("tab", { name: "World & tools" }));
+    await act(() => new Promise((r) => setTimeout(r, 700)));
+    expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
   it("hands the Contract tab the builder chat it was given, and none otherwise", () => {
@@ -411,11 +437,16 @@ describe("WorkspacePanels", () => {
     expect(screen.queryByText(/^overview-body:/)).toBeNull();
   });
 
-  it("fires onTabChange when a tab is clicked", async () => {
+  it("fires onTabChange with a group's first view, and with a view picked in the second row", async () => {
     const user = userEvent.setup();
     const onTabChange = vi.fn();
-    renderPanels({ onTabChange });
+    const { unmount } = renderPanels({ onTabChange });
 
+    await user.click(screen.getByRole("tab", { name: /Setup/ }));
+    expect(onTabChange).toHaveBeenCalledWith("world");
+    unmount();
+
+    renderPanels({ onTabChange, tab: "world" });
     await user.click(screen.getByRole("tab", { name: /Contract/ }));
     expect(onTabChange).toHaveBeenCalledWith("contract");
   });
@@ -589,13 +620,15 @@ describe("Versions tab", () => {
     expect(screen.queryByRole("tab", { name: /History/ })).toBeNull();
   });
 
-  it("is shown and renders the versions body when versioning is on", () => {
+  // History opens from the version pin and the version bar, not the rail.
+  it("renders the versions body when versioning is on, without a rail tab", () => {
     renderPanels({
       env: { ...ENV, versioning: { enabled: true, nudges_enabled: false } },
       tab: "versions",
     });
-    expect(screen.getByRole("tab", { name: /History/ })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /History/ })).toBeNull();
     expect(screen.getByText("versions-body")).toBeInTheDocument();
+    expect(screen.queryByTestId("tab-unavailable")).toBeNull();
   });
 
   it("falls back to the Overview when versions is deep-linked with versioning off", () => {
