@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -219,4 +219,81 @@ test('the final check accepts only successful work or an intentional skip', () =
     } });
     assert.equal(result.status, expected, result.stdout.toString());
   }
+});
+
+test('a stale backend schema regenerates the frontend contracts in the same run', t => {
+  const backend = jobs['backend-contracts'];
+  const regen = jobs['frontend-contracts-regen'];
+  const generate = backend.steps.find(step => step.id === 'swagger');
+  const check = backend.steps.find(step => step.name === 'Check generated Swagger schema');
+  assert.equal(check.run.trim(), 'git diff --exit-code api_contracts/openapi/swagger.json');
+  assert.equal(backend.steps.indexOf(check), backend.steps.indexOf(generate) + 1);
+  assert.equal(backend.outputs.swagger_stale, '${{ steps.swagger.outputs.stale }}');
+
+  // Both steps, in order, against a stand-in generator that writes GENERATED.
+  const dir = mkdtempSync(path.join(tmpdir(), 'contract-swagger-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const repo = path.join(dir, 'repo');
+  mkdirSync(path.join(repo, 'scripts'), { recursive: true });
+  mkdirSync(path.join(repo, 'api_contracts', 'openapi'), { recursive: true });
+  writeFileSync(path.join(repo, 'api_contracts', 'openapi', 'swagger.json'), '{"old":true}\n');
+  writeFileSync(
+    path.join(repo, 'scripts', 'generate-openapi-schema.sh'),
+    '#!/usr/bin/env bash\nprintf "%s\\n" "$GENERATED" > api_contracts/openapi/swagger.json\n',
+    { mode: 0o755 },
+  );
+  const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+  git('init', '-q');
+  git('add', '.');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgSign=false', 'commit', '-qm', 'base');
+  const runCheck = (generated, name) => {
+    const temp = path.join(dir, name);
+    mkdirSync(temp);
+    const output = path.join(temp, 'output');
+    writeFileSync(output, '');
+    const env = { ...process.env, GENERATED: generated, RUNNER_TEMP: temp, GITHUB_OUTPUT: output };
+    const step = run => spawnSync('bash', ['-eo', 'pipefail', '-c', run], { cwd: repo, encoding: 'utf8', env });
+    const generation = step(generate.run);
+    assert.equal(generation.status, 0, generation.stderr);
+    const result = step(check.run);
+    git('checkout', '--', 'api_contracts');
+    const copy = path.join(temp, 'swagger.json');
+    return {
+      status: result.status,
+      output: readFileSync(output, 'utf8'),
+      copied: existsSync(copy) ? readFileSync(copy, 'utf8') : null,
+    };
+  };
+  // Up to date: passes, says nothing, hands nothing on.
+  assert.deepEqual(runCheck('{"old":true}', 'fresh'), { status: 0, output: '', copied: null });
+  // Stale: still fails, and hands the regenerated schema to the regen job.
+  assert.deepEqual(runCheck('{"new":true}', 'stale'), { status: 1, output: 'stale=true\n', copied: '{"new":true}\n' });
+
+  // The backend job publishes that schema only for a same-repository PR.
+  const upload = backend.steps.find(step => step.with?.name === 'regenerated-swagger');
+  assert.equal(upload.if, "failure() && steps.swagger.outputs.stale == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository");
+  assert.equal(upload.with.path, '${{ runner.temp }}/swagger.json');
+  assert.ok(backend.steps.indexOf(upload) > backend.steps.indexOf(check));
+
+  // The regen job runs only then, after the backend job, and never decides the verdict.
+  assert.deepEqual(regen.needs, ['changes', 'backend-contracts']);
+  assert.equal(regen.if, "always() && needs.backend-contracts.outputs.swagger_stale == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository");
+  assert.ok(!jobs['contracts-pass'].needs.includes('frontend-contracts-regen'));
+  const download = regen.steps.find(step => step.uses?.startsWith('actions/download-artifact@'));
+  assert.match(download.uses, /@[a-f0-9]{40} *$/);
+  assert.equal(download.with.name, 'regenerated-swagger');
+
+  // Same EE checkout and token handling as the frontend worker.
+  const frontend = jobs['frontend-contracts'];
+  assert.deepEqual(regen.env, frontend.env);
+  const requireToken = regen.steps.find(step => step.name === 'Require private EE checkout token');
+  const ee = regen.steps.find(step => step.uses?.includes('/.github/actions/checkout-ee@'));
+  assert.deepEqual(regen.steps.filter(step => JSON.stringify(step).includes('secrets.EE_REPO_READ_TOKEN')), [requireToken, ee]);
+  assert.equal(ee.uses, frontend.steps.find(step => step.uses?.includes('/.github/actions/checkout-ee@')).uses);
+
+  // Its patch holds the same generated paths as the frontend worker's, never the schema or EE.
+  const pathspec = step => step.run.match(/git diff --binary -- (.*) >/)[1];
+  const regenerate = regen.steps.find(step => step.name === 'Regenerate frontend contracts from the regenerated schema');
+  assert.equal(pathspec(regenerate), pathspec(frontend.steps.find(step => step.name === 'Collect regenerated frontend contracts')));
+  assert.ok(regen.steps.indexOf(download) < regen.steps.indexOf(regenerate));
 });

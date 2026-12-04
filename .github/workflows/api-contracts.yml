@@ -402,6 +402,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.contracts == 'true'
     runs-on: ubuntu-latest
+    outputs:
+      # "true" when the committed Swagger schema is stale; frontend-contracts-regen
+      # then regenerates the frontend contracts from the regenerated schema.
+      swagger_stale: ${{ steps.swagger.outputs.stale }}
     services:
       postgres:
         image: postgres:15
@@ -529,14 +533,24 @@ jobs:
           --ch-user default
           --ch-database test_tfc
 
-      - name: Check generated Swagger schema
+      # Generation and the check are separate steps so the stale output is set
+      # by a step that succeeded, whatever the check then decides.
+      - name: Generate Swagger schema
+        id: swagger
         working-directory: .
         run: |
           if ! ./scripts/generate-openapi-schema.sh > /tmp/openapi-generation.log 2>&1; then
             echo "::error::OpenAPI generation failed with EE checked out. Logs are suppressed here to avoid printing private EE source context; run locally with futureagi/ee present for details."
             exit 1
           fi
-          git diff --exit-code api_contracts/openapi/swagger.json
+          if ! git diff --quiet api_contracts/openapi/swagger.json; then
+            cp api_contracts/openapi/swagger.json "$RUNNER_TEMP/swagger.json"
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check generated Swagger schema
+        working-directory: .
+        run: git diff --exit-code api_contracts/openapi/swagger.json
 
       - name: Check generated MCP tool manifest
         run: uv run python ../scripts/generate-mcp-tools.py --check
@@ -555,6 +569,13 @@ jobs:
           path: ${{ runner.temp }}/backend-contracts.patch
           if-no-files-found: ignore
           retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: failure() && steps.swagger.outputs.stale == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          name: regenerated-swagger
+          path: ${{ runner.temp }}/swagger.json
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Run annotation/filter contract tests
         env:
@@ -591,6 +612,85 @@ jobs:
           simulate/tests/test_test_execution_api_contract.py
           tracer/tests/test_tracer_feed_api_contract.py
           tfc/deployment_telemetry/tests/test_schema_contract.py
+
+  # A PR that changes the backend API must also regenerate the frontend
+  # contracts from the NEW schema. frontend-contracts checks against the
+  # committed schema, so its patch only appears after the backend patch is
+  # pushed: two regeneration pushes. When backend-contracts finds the committed
+  # schema stale, this job regenerates the frontend contracts from the schema it
+  # produced, so one push of backend-contracts-patch and
+  # frontend-contracts-from-backend-patch fixes both. It only publishes a patch;
+  # API Contracts Pass does not wait for it.
+  frontend-contracts-regen:
+    needs: [changes, backend-contracts]
+    if: always() && needs.backend-contracts.outputs.swagger_stale == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      EE_REPO_BRANCH: ${{ needs.changes.outputs.queue_target || github.head_ref || github.ref_name }}
+      EE_BASE_REF: ${{ needs.changes.outputs.queue_target || github.base_ref || 'dev' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Require private EE checkout token
+        working-directory: .
+        env:
+          EE_REPO_READ_TOKEN: ${{ secrets.EE_REPO_READ_TOKEN }}
+        run: |
+          if [ -z "${EE_REPO_READ_TOKEN}" ]; then
+            echo "::error::EE_REPO_READ_TOKEN is required for frontend contract CI because the runtime Management API contract debt report includes Enterprise routes."
+            exit 1
+          fi
+
+      - name: Derive the release pointer
+        id: release-pointer
+        working-directory: .
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+        run: python3 -I .github/scripts/release-pointer.py
+
+      - name: Checkout EE package
+        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        with:
+          token: ${{ secrets.EE_REPO_READ_TOKEN }}
+          branch: ${{ env.EE_REPO_BRANCH }}
+          base-ref: ${{ env.EE_BASE_REF }}
+          release-pointer: ${{ steps.release-pointer.outputs.pointer }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.18"
+          cache: "yarn"
+          cache-dependency-path: frontend/yarn.lock
+
+      - name: Install frontend dependencies
+        run: yarn install --frozen-lockfile
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: regenerated-swagger
+          path: ${{ runner.temp }}/regenerated-swagger
+
+      # Only generated output paths go in the patch, never EE files or the
+      # schema itself (backend-contracts-patch carries that).
+      - name: Regenerate frontend contracts from the regenerated schema
+        run: |
+          cp "$RUNNER_TEMP/regenerated-swagger/swagger.json" ../api_contracts/openapi/swagger.json
+          yarn contracts:generate > /dev/null 2>&1 || true
+          git diff --binary -- 'src/generated/' ':(glob)src/**/*.generated.*' > "$RUNNER_TEMP/frontend-contracts-from-backend.patch"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: frontend-contracts-from-backend-patch
+          path: ${{ runner.temp }}/frontend-contracts-from-backend.patch
+          if-no-files-found: ignore
+          retention-days: 7
 
   contracts-pass:
     name: API Contracts Pass
