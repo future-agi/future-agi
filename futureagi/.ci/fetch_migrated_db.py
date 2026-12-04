@@ -251,10 +251,9 @@ def dropped(artifact, name):
         reasons.append("expired")
     if origin.get("head_branch") != "dev":
         reasons.append("not dev")
-    if (
-        origin.get("repository_id") is None
-        or origin.get("head_repository_id") != origin.get("repository_id")
-    ):
+    if origin.get("repository_id") is None or origin.get(
+        "head_repository_id"
+    ) != origin.get("repository_id"):
         reasons.append("fork or other repository")
     # Passed every filter, so only its age kept it out of the lookups.
     return reasons or [f"not looked up: older than the newest {CANDIDATES}"]
