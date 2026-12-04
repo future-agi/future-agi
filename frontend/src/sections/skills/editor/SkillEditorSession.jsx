@@ -4,7 +4,7 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import { Alert, Box, Button, IconButton, Menu, MenuItem, Stack, Tab, TextField, Tooltip, Typography } from "@mui/material";
 
-import { useDiscardSkillDraft } from "src/api/skills";
+import { useDiscardSkillDraft, useSkillsLimits } from "src/api/skills";
 import { useSkillTestingOptions } from "src/api/skills/testing";
 import { paths } from "src/routes/paths";
 import Iconify from "src/components/iconify";
@@ -16,6 +16,7 @@ import ErrorState from "src/components/error-state";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { CustomTabs, SegmentedTabs } from "src/components/tabs/tabs";
 import FileTree from "src/sections/skills/components/FileTree";
+import { effectiveLimits } from "src/sections/skills/constants";
 import ChecksList from "src/sections/skills/components/ChecksList";
 import SkillMarkdownPreview from "src/sections/skills/components/SkillMarkdownPreview";
 import EditorTestsPanel from '../tests/EditorTestsPanel';
@@ -91,6 +92,8 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
   const [operationError, setOperationError] = useState(null);
   const [serverDraft, setServerDraft] = useState(null);
   const legacyDiscard = useDiscardSkillDraft(skill.id);
+  // Skill and context drafts are both checked against the server's SKILLS_MAX_FILES.
+  const limits = effectiveLimits(useSkillsLimits().data);
   const options = useSkillTestingOptions();
   // When AI drafting is off for the workspace nothing about it is shown; a missing permission keeps the disabled button and its tooltip.
   const assistOn = Boolean(options.data?.assistEnabled);
@@ -275,7 +278,7 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
     <CustomTabs value={mobilePanel} onChange={(_, value) => setMobilePanel(value)} aria-label="Editor panels" sx={{ display: { xs: 'flex', md: 'none' }, flexShrink: 0 }}><Tab value="files" label="Files" /><Tab value="editor" label="Editor" /><Tab value="review" label="Checks and tests" /></CustomTabs>
     <Box data-slot="editor-grid" sx={{ display: 'grid', flex: 1, minHeight: 0, gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: '200px minmax(0, 1fr)', lg: '200px minmax(0, 1fr) 280px' }, gridTemplateRows: { xs: 'minmax(400px, 1fr)', md: 'minmax(0, 1fr) auto', lg: 'minmax(0, 1fr)' }, gap: 3, ...(isContext ? contextGridSx : {}) }}>
       <Box sx={{ display: { xs: mobilePanel === 'files' ? 'block' : 'none', md: 'block' }, minWidth: 0, minHeight: 0, overflowY: 'auto' }}>
-        <FileTree files={files} pinned={[root]} protectedPaths={[root]} {...(isContext ? { generatedFolders: ['.futureagi'], collapsedFolders: ['skills'] } : {})} isPathReadOnly={isContext ? contextReserved : undefined} selectedPath={selectedPath} onSelect={(path) => { openFile(path); setMobilePanel('editor'); }} readOnly={locked}
+        <FileTree files={files} pinned={[root]} protectedPaths={[root]} {...(isContext ? { generatedFolders: ['.futureagi'], collapsedFolders: ['skills'] } : {})} maxFiles={limits.MAX_FILES} isPathReadOnly={isContext ? contextReserved : undefined} selectedPath={selectedPath} onSelect={(path) => { openFile(path); setMobilePanel('editor'); }} readOnly={locked}
           onCreate={(path) => {
             if (locked || (isContext && contextReserved(path)) || session.files.some((item) => item.path.toLowerCase() === path.toLowerCase())) return;
             session.edit([...session.files, { path, content: '' }]); setSelectedPath(path); setTarget(null); setMode('edit');

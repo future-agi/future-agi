@@ -6,6 +6,7 @@ import ContextMigrationExport from "./ContextMigrationExport";
 
 vi.mock('src/api/skills/context-skill-inventory', () => ({ useLinkedSkillUpstream: () => ({}) }));
 vi.mock('src/api/skills/j1-migration-export', () => ({ useMigrationCollectionExport: () => ({ mutateAsync: vi.fn(), isPending: false }) }));
+vi.mock('src/api/skills', () => ({ useSkillsLimits: () => ({ data: undefined }) }));
 const digest = `sha256:${"a".repeat(64)}`;
 const session = (links = []) => {
   const value = { revision: 1, dirty: false, editSequence: 0, contextSpec: { links }, resolvedLock: { links: [] } };
