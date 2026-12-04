@@ -194,7 +194,8 @@ class FakeProvider:
         self.uploads = {}
 
     def create(self, spec, *, timeout):
-        sandbox = SimpleNamespace(id=f"sbx-{len(self.sandboxes)}")
+        # Never reused: a sandbox made after a deletion gets a new id, as a provider's does.
+        sandbox = SimpleNamespace(id=f"sbx-{len(self.sandboxes) + len(self.deleted)}")
         provider = self
 
         def exec_(command, timeout=None):
@@ -1326,3 +1327,79 @@ def test_no_response_carries_the_private_sentinel(trainer, lock, provider):
     # The sandbox was given the staged scenario data; no response hands it back.
     assert SENTINEL.encode() in provider.uploads["/work/rl-suite.tar.gz"]
     assert SENTINEL.encode() not in _seen(*responses)
+
+
+class TestBootRetry:
+    """A sandbox whose server never answers in time is deleted and booted once more. A
+    second timeout fails the session, and a refusal to serve is never retried."""
+
+    def _time_out(self, monkeypatch, times):
+        waited = rl_sessions._wait_until_up
+        left = [times]
+
+        def wait(preview):
+            if left[0]:
+                left[0] -= 1
+                raise rl_sessions._BootTimedOut(
+                    "sandbox_not_ready", "never answered", status_code=503
+                )
+            waited(preview)
+
+        monkeypatch.setattr(rl_sessions, "_wait_until_up", wait)
+
+    def _boot(self, trainer):
+        sid = _open(trainer)
+        response = _call(
+            trainer, "post", "/create", sid, {"split": "train", "index": 0}
+        )
+        return sid, response
+
+    def test_a_timeout_deletes_that_sandbox_then_boots_one_more(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        self._time_out(monkeypatch, 1)
+
+        sid, _response = self._boot(trainer)
+
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert session.state == RlSession.State.READY
+        assert provider.deleted == ["sbx-0"]
+        assert (session.provider_ref, list(provider.sandboxes)) == ("sbx-1", ["sbx-1"])
+        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+
+    def test_a_second_timeout_fails_the_session_and_leaves_no_sandbox(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        self._time_out(monkeypatch, 2)
+
+        sid, _response = self._boot(trainer)
+
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert (session.state, session.failure["code"]) == (
+            RlSession.State.FAILED,
+            "sandbox_start_failed",
+        )
+        assert provider.deleted == ["sbx-0", "sbx-1"]
+        assert provider.sandboxes == {}
+
+    def test_a_refusal_to_serve_is_not_retried(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        handle = FakeSandbox.handle
+
+        def refuse_serve(self, method, url, headers, body):
+            if url.removeprefix(FakeSandbox.URL + "/").startswith("rl/serve"):
+                return _Response(409, {"detail": "already serving"})
+            return handle(self, method, url, headers, body)
+
+        monkeypatch.setattr(FakeSandbox, "handle", refuse_serve)
+
+        sid, _response = self._boot(trainer)
+
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert (session.state, session.failure["code"]) == (
+            RlSession.State.FAILED,
+            "sandbox_serve_failed",
+        )
+        assert len(provider.servers) == 1
+        assert provider.deleted == ["sbx-0"]

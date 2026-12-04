@@ -857,6 +857,11 @@ def _release_archives(playable: Playable) -> list[tuple[str, bytes]]:
     ]
 
 
+class _BootTimedOut(HostedHarnessError):
+    """The sandbox came up but its server never answered in time: the one boot failure
+    worth a second sandbox. A refusal to serve is an answer, and is never retried."""
+
+
 def _wait_until_up(preview) -> None:
     deadline = time.monotonic() + _READY_TIMEOUT_SECONDS
     while True:
@@ -873,8 +878,10 @@ def _wait_until_up(preview) -> None:
         except requests.RequestException:
             pass
         if time.monotonic() > deadline:
-            raise _refuse(
-                "sandbox_not_ready", "the session's sandbox did not start", 503
+            raise _BootTimedOut(
+                "sandbox_not_ready",
+                "the session's sandbox did not start",
+                status_code=503,
             )
         time.sleep(1)
 
@@ -894,11 +901,24 @@ def boot(session_id) -> None:
     """Start the session's sandbox, stage its lock's releases and ask it to serve them. On
     any failure the session records a public code and its sandbox is deleted."""
     try:
-        _boot(session_id)
+        try:
+            _boot(session_id)
+        except _BootTimedOut:
+            # One retry, on a boot timeout only. The timed-out sandbox is deleted first, so
+            # nothing left behind keeps billing; if it cannot be, there is no retry.
+            logger.warning(
+                "rl session boot timed out, retrying once session=%s", session_id
+            )
+            if not _forget_timed_out_sandbox(session_id):
+                raise
+            _boot(session_id)
     except Exception as exc:
+        # A boot that timed out twice (or once, with no retry) failed to start, as any
+        # unexpected failure did.
         public = (
             exc
             if isinstance(exc, HostedHarnessError)
+            and not isinstance(exc, _BootTimedOut)
             else _refuse(
                 "sandbox_start_failed",
                 "the session's sandbox could not be started",
@@ -915,6 +935,19 @@ def boot(session_id) -> None:
             ended_at=timezone.now(),
         )
         _delete_sandbox(session_id)
+
+
+def _forget_timed_out_sandbox(session_id) -> bool:
+    """Delete a still-starting session's timed-out sandbox and clear it from the session, so
+    a second boot can make its own. False when it could not be deleted, or the session is no
+    longer starting (then there is nothing to retry)."""
+    if not _delete_sandbox(session_id):
+        return False
+    return bool(
+        RlSession.no_workspace_objects.filter(
+            id=session_id, state=RlSession.State.STARTING
+        ).update(provider_ref="", sandbox_deleted_at=None)
+    )
 
 
 def _boot(session_id) -> None:
