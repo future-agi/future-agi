@@ -7,6 +7,7 @@ import { alpha } from "@mui/material/styles";
 import {
   Alert,
   Box,
+  ButtonBase,
   Stack,
   Typography,
   Button,
@@ -38,6 +39,7 @@ import {
   useRerunCallsInRun,
   useResumeRun,
 } from "src/api/simulate-environments/rerunScenarios";
+import { formatRunCreditsWithUnit } from "src/api/simulate-environments/runCost";
 
 import SectionCard from "../../../components/SectionCard";
 import ViewerLock from "../../../components/ViewerLock";
@@ -57,7 +59,9 @@ import AddEvalsDrawer from "../../evals/AddEvalsDrawer";
 import RunTraceTable from "./trace/RunTraceTable";
 import CallDrawer from "./CallDrawer";
 import AllEvaluationsDrawer from "./AllEvaluationsDrawer";
+import RunCostDrawer from "./RunCostDrawer";
 import RunEvalDialogs from "./RunEvalDialogs";
+import StoppedAtLimitBanner from "./StoppedAtLimitBanner";
 import TestRepairedBanner from "./TestRepairedBanner";
 import { debugFailuresTooltip } from "./debugCostTooltip";
 import { useRunEvalActions } from "./useRunEvalActions";
@@ -138,6 +142,7 @@ export default function RunDetail({
     tableShown: tab === "tasks",
   });
   const [debugging, setDebugging] = useState(false);
+  const [costDrawerOpen, setCostDrawerOpen] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [fixLaunching, setFixLaunching] = useState(false);
   const [briefOpen, setBriefOpen] = useState(false);
@@ -204,6 +209,10 @@ export default function RunDetail({
     navigate(
       `${paths.dashboard.simulate.test}/${testId}/${executionId}/${row.id}`,
     );
+
+  useEffect(() => {
+    setCostDrawerOpen(false);
+  }, [executionId]);
 
   const status = identity?.runState;
   // A fix's check run is not one of the user's runs: it has no run number, and
@@ -297,6 +306,11 @@ export default function RunDetail({
     .filter(Boolean)
     .join(" · ");
   // An interrupted run says how far it got and can resume the calls it left.
+  const runCost = identity?.cost ?? null;
+  const showRunCost = Boolean(
+    runCost && runCost.reason !== "billing_off" && !fixRun,
+  );
+  const harnessJobId = location.state?.harnessJobId ?? null;
   const resumeState = identity?.resume;
   const resume = useResumeRun(executionId);
   const lastResume = resumeState?.history?.at(-1);
@@ -308,6 +322,7 @@ export default function RunDetail({
       split: identity?.split ?? undefined,
     },
     seed: identity?.seed ?? undefined,
+    maxCredits: runCost?.max_credits ?? undefined,
   };
 
   // A check run opened from a fix carries the fix page as its way back; it is
@@ -412,6 +427,40 @@ export default function RunDetail({
             )}
             {status && (
               <StatusChip status={status} tip={stopTipOf(identity?.stop)} />
+            )}
+            {showRunCost && (
+              <Tooltip
+                arrow
+                title="Credits used at list rates, before your monthly free tier. Click to view breakdown."
+              >
+                <ButtonBase
+                  data-testid="run-header-cost"
+                  onClick={() => setCostDrawerOpen(true)}
+                  sx={{
+                    px: 0.75,
+                    py: 0.25,
+                    borderRadius: 1,
+                    color: "text.secondary",
+                    "&:hover": {
+                      bgcolor: "action.hover",
+                      color: "text.primary",
+                    },
+                  }}
+                >
+                  <Typography
+                    noWrap
+                    sx={{
+                      typography: "s2",
+                      color: "inherit",
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {runCost.credits == null
+                      ? "Cost unavailable"
+                      : `${formatRunCreditsWithUnit(runCost.credits)} · ${runCost.state === "final" ? "final" : "provisional"}`}
+                  </Typography>
+                </ButtonBase>
+              </Tooltip>
             )}
             {!fixRun && (
               <StopRunControl
@@ -520,19 +569,25 @@ export default function RunDetail({
             {exporting ? "Exporting…" : "Export"}
           </Button>
         </ViewerLock>
-        {resumeState?.resumable && (
-          <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
-            <Button
-              variant="outlined"
-              size="small"
-              disabled={!access.canRun || live || resume.isPending}
-              startIcon={<Iconify icon="solar:play-linear" width={15} />}
-              onClick={() => resume.mutate()}
+        {resumeState?.resumable &&
+          (fixRun ||
+            (runCost?.stopped_by !== "run_limit" &&
+              runCost?.stopped_by !== "org_limit")) && (
+            <ViewerLock
+              locked={!access.canRun}
+              title={WORKSPACE_COPY.viewer.run}
             >
-              {resume.isPending ? "Resuming…" : "Resume"}
-            </Button>
-          </ViewerLock>
-        )}
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={!access.canRun || live || resume.isPending}
+                startIcon={<Iconify icon="solar:play-linear" width={15} />}
+                onClick={() => resume.mutate()}
+              >
+                {resume.isPending ? "Resuming…" : "Resume"}
+              </Button>
+            </ViewerLock>
+          )}
         {!!identity && !live && !fixRun && onStartRun && (
           <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
             <RunAgainMenu
@@ -622,6 +677,15 @@ export default function RunDetail({
         )}
       </Stack>
       {creditBanner}
+
+      {!fixRun && (
+        <StoppedAtLimitBanner
+          executionId={executionId}
+          cost={runCost}
+          live={live}
+          resumable={Boolean(resumeState?.resumable)}
+        />
+      )}
 
       {backed && !fixRun && (
         <TestRepairedBanner
@@ -877,6 +941,18 @@ export default function RunDetail({
             )
           }
           onAdd={() => setAddingEvals(false)}
+        />
+      )}
+
+      {showRunCost && (
+        <RunCostDrawer
+          open={costDrawerOpen}
+          onClose={() => setCostDrawerOpen(false)}
+          executionId={executionId}
+          runLabel={identity ? `Run ${identity.ordinal}` : "This run"}
+          summary={runCost}
+          harnessJobId={harnessJobId}
+          live={live}
         />
       )}
 
