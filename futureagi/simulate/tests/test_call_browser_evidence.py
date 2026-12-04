@@ -159,21 +159,27 @@ def _file(job, store, body, *, scenario_key="trial-1", size=None, raw=None):
 
 def _call(
     job,
-    end_state,
+    browser_file,
     *,
     organization_id=None,
     workspace_id="same",
     recorded=False,
     job_id=None,
-    key="end_state_artifact",
+    key="browser_state_artifact",
+    end_state=None,
+    counts=None,
 ):
     state = {"state_changes": []}
     if recorded is False:
         state.update({"recorded": False, "why": "no_world_door"})
     else:
         state["door"] = True
+    if browser_file:
+        state[key] = browser_file
     if end_state:
-        state[key] = end_state
+        state["end_state_artifact"] = end_state
+    if counts is not None:
+        state["browser"] = counts
     run_test = SimpleNamespace(
         organization_id=organization_id or job.organization_id,
         workspace_id=job.workspace_id if workspace_id == "same" else workspace_id,
@@ -483,7 +489,33 @@ def test_a_picture_stored_as_something_other_than_an_image_is_not_shown(job, sto
 
 
 @pytest.mark.django_db
-def test_a_door_world_s_file_is_read_whatever_it_says_of_its_records(job, store):
+def test_a_door_world_s_browser_file_is_read_whatever_its_record_says_of_its_records(
+    job, store
+):
+    shot = _digest("door shot")
+    _stored(job, shot)
+    own = _file(
+        job,
+        store,
+        {
+            "schema": BROWSER_SCHEMA,
+            "why": "world_end_in_end_state",
+            "in_end_state": ["tables", "action_log"],
+            "browser": _browser(_shot(shot)),
+            "blocked": [],
+        },
+    )
+
+    shown = be.browser_evidence(_call(job, own, recorded=True))
+
+    assert shown["state"] == "listed"
+    assert shown["screenshots"][0]["kept"] is True
+
+
+@pytest.mark.django_db
+def test_the_browser_tab_never_reads_the_world_s_end_state(job, store):
+    # Only the browser's own file is read: an end state, even one holding a browser's rows as an earlier build wrote
+    # it, is the world's records, linked for download and never parsed here.
     shot = _digest("door shot")
     _stored(job, shot)
     end = _file(
@@ -497,10 +529,110 @@ def test_a_door_world_s_file_is_read_whatever_it_says_of_its_records(job, store)
         },
     )
 
-    shown = be.browser_evidence(_call(job, end, recorded=True))
+    shown = be.browser_evidence(_call(job, None, recorded=True, end_state=end))
 
-    assert shown["state"] == "listed"
-    assert shown["screenshots"][0]["kept"] is True
+    assert shown["state"] == "not_kept"
+    assert store.read == []
+
+
+@pytest.mark.django_db
+def test_a_browser_file_under_the_world_s_end_schema_is_unreadable(job, store):
+    own = _file(
+        job,
+        store,
+        {"schema": DOOR_SCHEMA, "tables": {}, "action_log": [], "browser": _browser()},
+    )
+
+    assert be.browser_evidence(_call(job, own, recorded=True))["state"] == "unreadable"
+
+
+def test_the_file_s_cap_is_the_kit_s_bound():
+    # The kit writes the browser's file within 4 MiB; a larger one is never read.
+    assert be.FILE_BYTES == 4 * 1024 * 1024
+    assert be.SCHEMAS == frozenset({BROWSER_SCHEMA})
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("lost", ["browser_file", "end_state"])
+def test_one_of_a_door_trial_s_two_files_lost_is_said_for_what_was_lost(
+    job, store, lost
+):
+    # Each file is uploaded on its own, so one can be lost alone. A browser that ran with its file lost reads as not
+    # kept, never as no browser; a lost end state takes nothing from the browser's file.
+    for text in KIT_FILES["shot_bytes"].values():
+        _stored(job, hashlib.sha256(text.encode()).hexdigest())
+    own = _file(job, store, KIT_FILES["door_browser"])
+    end = _file(job, store, KIT_FILES["door"])
+    never = f"sha256:{_digest('never stored')}"
+    counts = KIT_FILES["door"]["browser"]
+    call = _call(
+        job,
+        never if lost == "browser_file" else own,
+        recorded=True,
+        end_state=end if lost == "browser_file" else never,
+        counts=counts,
+    )
+
+    shown = be.browser_evidence(call)
+
+    if lost == "browser_file":
+        assert shown["state"] == "not_kept"
+        assert "file_url" not in shown
+    else:
+        assert shown["state"] == "listed"
+        assert [one["kept"] for one in shown["screenshots"]] == [True, True]
+
+
+@pytest.mark.django_db
+def test_the_browser_s_file_is_offered_for_download_as_it_was_stored(job, store):
+    own = _file(job, store, KIT_FILES["no_door"])
+    row = HostedHarnessArtifact.no_workspace_objects.get(
+        sha256=own.removeprefix("sha256:")
+    )
+    too_large = _file(job, store, _no_door_file(_browser()), size=be.FILE_BYTES + 1)
+    large_row = HostedHarnessArtifact.no_workspace_objects.get(
+        sha256=too_large.removeprefix("sha256:")
+    )
+
+    assert be.browser_evidence(_call(job, own))["file_url"] == (
+        f"http://storage/{row.object_key}"
+    )
+    # A file too large to read here is still the trial's, and can be downloaded whole.
+    shown = be.browser_evidence(_call(job, too_large))
+    assert shown["state"] == "unreadable"
+    assert shown["file_url"] == f"http://storage/{large_row.object_key}"
+    assert "file_url" not in be.browser_evidence(_call(job, None))
+
+
+@pytest.mark.django_db
+def test_a_door_trial_with_both_files_links_its_end_state_to_the_end_state_file(
+    job, store
+):
+    # Two world_state files on one trial: the world's records link serves the file named as the end state, and the
+    # Browser tab the browser's own.
+    from simulate.selectors.call_detail import _end_state_url
+
+    own = _file(job, store, KIT_FILES["door_browser"])
+    end = _file(job, store, KIT_FILES["door"])
+    call = _call(job, own, recorded=True, end_state=end)
+    state = call.call_metadata[TRIAL_STATE_KEY]
+    end_row = HostedHarnessArtifact.no_workspace_objects.get(
+        sha256=end.removeprefix("sha256:")
+    )
+    own_row = HostedHarnessArtifact.no_workspace_objects.get(
+        sha256=own.removeprefix("sha256:")
+    )
+
+    with patch(
+        "simulate.selectors.call_detail.get_object_url",
+        side_effect=lambda bucket, key: f"http://storage/{key}",
+    ):
+        assert _end_state_url(call, call.call_metadata, state) == (
+            f"http://storage/{end_row.object_key}"
+        )
+    assert (
+        be.browser_evidence(call)["file_url"] == f"http://storage/{own_row.object_key}"
+    )
 
 
 @pytest.mark.django_db
@@ -636,10 +768,11 @@ def test_the_kit_s_own_files_read_as_listed_with_their_pictures_and_refusals(
     for text in KIT_FILES["shot_bytes"].values():
         _stored(job, hashlib.sha256(text.encode()).hexdigest())
     no_door = _file(job, store, KIT_FILES["no_door"])
-    door = _file(job, store, KIT_FILES["door"])
+    door = _file(job, store, KIT_FILES["door_browser"])
+    end = _file(job, store, KIT_FILES["door"])
 
     without = be.browser_evidence(_call(job, no_door))
-    with_door = be.browser_evidence(_call(job, door, recorded=True))
+    with_door = be.browser_evidence(_call(job, door, recorded=True, end_state=end))
 
     for shown in (without, with_door):
         assert shown["state"] == "listed"

@@ -137,6 +137,30 @@ describe("TrialBrowserPanel", () => {
     expect(screen.getByText(C.incomplete)).toBeInTheDocument();
   });
 
+  it("offers the browser's own file for download when it was stored, even unread, and says a lost one was not kept", () => {
+    result = loaded(listed({ file_url: "http://storage/browser-file" }));
+    const { unmount } = render(<TrialBrowserPanel callExecutionId="c1" />);
+    const link = screen.getByRole("link", { name: C.download });
+    expect(link).toHaveAttribute("href", "http://storage/browser-file");
+    expect(link).toHaveAttribute("download");
+    unmount();
+
+    // Too large to read here, it is still the trial's file.
+    result = loaded(
+      listed({ state: "unreadable", file_url: "http://storage/browser-file" }),
+    );
+    const second = render(<TrialBrowserPanel callExecutionId="c1" />);
+    expect(screen.getByRole("link", { name: C.download })).toBeInTheDocument();
+    expect(screen.getByText(C.states.unreadable)).toBeInTheDocument();
+    second.unmount();
+
+    result = loaded(listed({ state: "not_kept" }));
+    render(<TrialBrowserPanel callExecutionId="c1" />);
+    expect(screen.queryByRole("link", { name: C.download })).toBeNull();
+    expect(screen.getByText(C.states.not_kept)).toBeInTheDocument();
+    expect(C.states.not_kept).toMatch(/record/);
+  });
+
   it("shows a no-door trial's blocked list from the file, and says when it could not be read", () => {
     result = loaded(
       listed({
