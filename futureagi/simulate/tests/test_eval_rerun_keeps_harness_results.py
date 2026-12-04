@@ -31,6 +31,14 @@ def test_only_the_harness_results_are_kept():
     assert kept_on_eval_rerun(outputs) == {"h1": HARNESS, "h2": CHECKPOINT}
 
 
+def test_a_harness_result_filed_under_a_config_the_rerun_regrades_is_not_kept():
+    # A platform eval the harness graded for the run sits under that config's id. The rerun grades the config
+    # again, so keeping the old result would read as already done to its completion check.
+    outputs = {"cfg-1": HARNESS, "h2": CHECKPOINT, "p1": PLATFORM}
+
+    assert kept_on_eval_rerun(outputs, ["cfg-1", "p1"]) == {"h2": CHECKPOINT}
+
+
 @pytest.mark.parametrize("outputs", [None, {}, {"p1": PLATFORM}])
 def test_a_call_with_no_harness_results_is_cleared_as_before(outputs):
     assert kept_on_eval_rerun(outputs) == {}

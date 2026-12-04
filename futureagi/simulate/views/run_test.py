@@ -6864,14 +6864,19 @@ def _create_rerun_call_execution(call_execution):
     )
 
 
-def kept_on_eval_rerun(eval_outputs):
+def kept_on_eval_rerun(eval_outputs, rerun_config_ids=()):
     """What an evaluations-only rerun keeps of a call's ``eval_outputs``: the hosted harness's
     own results (its sub-goal verdicts, ``source: harness``). They come from the run's receipt,
-    and the rerun re-runs only the platform evals, so clearing them would lose them for good."""
+    and the rerun re-runs only the platform evals, so clearing them would lose them for good.
+
+    A harness result filed under one of ``rerun_config_ids`` (a platform eval the harness graded
+    for the run) is not kept: the rerun grades that config again, and a kept result would read
+    as already done to the rerun's completion check."""
+    rerun = {str(one) for one in rerun_config_ids or ()}
     return {
         key: value
         for key, value in (eval_outputs or {}).items()
-        if isinstance(value, dict) and value.get("source") == "harness"
+        if isinstance(value, dict) and value.get("source") == "harness" and str(key) not in rerun
     }
 
 
@@ -6891,7 +6896,8 @@ def _rerun_call_executions(call_executions, rerun_type):
                 _save_eval_snapshot(call_execution)
 
                 call_execution.eval_outputs = kept_on_eval_rerun(
-                    call_execution.eval_outputs
+                    call_execution.eval_outputs,
+                    runnable_eval_config_ids(call_execution.test_execution.run_test_id),
                 )
                 call_execution.call_metadata = call_execution.call_metadata or {}
                 call_execution.call_metadata["eval_started"] = False
@@ -7342,7 +7348,7 @@ class CallExecutionRerunView(APIView):
                         # Rerun evaluations only - clear the platform evals' data (never the
                         # harness's own sub-goal results) and reset status
                         call_execution.eval_outputs = kept_on_eval_rerun(
-                            call_execution.eval_outputs
+                            call_execution.eval_outputs, rerun_eval_ids
                         )
 
                         call_execution.call_metadata = (
@@ -7663,7 +7669,8 @@ class TestExecutionRerunView(APIView):
                             )
                         )
                     call_execution.eval_outputs = kept_on_eval_rerun(
-                        call_execution.eval_outputs
+                        call_execution.eval_outputs,
+                        rerun_eval_ids[call_execution.test_execution_id],
                     )
                     call_execution.call_metadata = call_execution.call_metadata or {}
                     call_execution.call_metadata["eval_started"] = False
