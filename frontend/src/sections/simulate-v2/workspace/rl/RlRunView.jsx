@@ -19,7 +19,6 @@ import Iconify from "src/components/iconify";
 import MetricStrip from "src/components/metric-strip";
 import { CustomTabs, SegmentedTabs } from "src/components/tabs/tabs";
 import StatusBadge from "src/components/status-badge/StatusBadge";
-import { SectionCard } from "../../components/primitives";
 import LogViewer from "../../components/logs/LogViewer";
 import useLogClock from "../../components/logs/useLogClock";
 import { clickable, focusRing } from "../../components/clickable";
@@ -33,6 +32,7 @@ import {
   previousRunOf,
   rewardTextOf,
   stepCountOf,
+  variantOfScenarioId,
 } from "../../_mock/rlRuns";
 import RlAttemptDrawer from "./RlAttemptDrawer";
 import { Dots, FoldableChartCard, PassRateChart, TextLink } from "./RlParts";
@@ -67,6 +67,12 @@ function ScenariosTab({ run }) {
             >
               <Typography noWrap sx={{ typography: "s2" }}>
                 {s.title}
+                {/* The variant tells apart scenarios that share a title. */}
+                {variantOfScenarioId(s.id) && (
+                  <Box component="span" sx={{ color: "text.tertiary" }}>
+                    {` · ${variantOfScenarioId(s.id)}`}
+                  </Box>
+                )}
               </Typography>
             </TableCell>
             <TableCell sx={{ ...NUM_SX, color: "text.secondary" }}>
@@ -176,6 +182,11 @@ function AttemptsTab({ env, run, onOpen }) {
               <TableCell sx={{ typography: "s2", maxWidth: 320 }}>
                 <Typography noWrap sx={{ typography: "s2" }}>
                   {a.title}
+                  {variantOfScenarioId(a.scenarioId) && (
+                    <Box component="span" sx={{ color: "text.tertiary" }}>
+                      {` · ${variantOfScenarioId(a.scenarioId)}`}
+                    </Box>
+                  )}
                 </Typography>
               </TableCell>
               <TableCell
