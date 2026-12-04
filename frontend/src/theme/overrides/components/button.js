@@ -1,12 +1,13 @@
 import { alpha } from "@mui/material/styles";
 import { buttonClasses } from "@mui/material/Button";
 
-// Filled (main) buttons — Design System D1: brand purple in light theme,
-// white with dark text in dark theme. Applies to color "primary" and to a
-// filled button with no colour set ("inherit"); error/warning/etc. keep theirs.
+// Filled (main) buttons, decision D1: brand purple with white text in light
+// theme; white with dark text in dark theme. Applies to color "primary" and to
+// a filled button with no colour set ("inherit"); error/warning/etc. keep
+// theirs. Values are the DS action.primaryBg / primaryBgHover / primaryFg tokens.
 const FILL = {
-  light: { bg: "#7857FC", hover: "#5A41BD", fg: "#FFFFFF" },
-  dark: { bg: "#FFFFFF", hover: "#D0D5DD", fg: "#1D2939" },
+  light: { bg: "#7857FC", hover: "#684BE3", fg: "#FFFFFF" },
+  dark: { bg: "#EFEFF1", hover: "#D4D4D8", fg: "#09090B" },
 };
 
 // ----------------------------------------------------------------------
