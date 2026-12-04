@@ -24,6 +24,7 @@ from tracer.services.clickhouse.v2.id_remap_sql import (
     bounded_survivor_map_subquery,
     literal_survivor_map_subquery,
     resolved_id_expr,
+    seeded_survivor_map_subquery,
     survivor_map_subquery,
 )
 from tracer.services.users_walk_witness import canonical_picked_text_values
@@ -191,6 +192,13 @@ _SEEDED_PAGE_READ_SETTINGS = (
     "SETTINGS optimize_aggregation_in_order = 0, "
     "optimize_distinct_in_order = 0, optimize_read_in_order = 0"
 )
+# The page that seeds its survivor map (TH-10979) filters ``end_user_id_remap
+# FINAL`` on the non-key ``new_id``, which is exact only after the FINAL merge.
+# ClickHouse 25.3 defaults to this value; the statement states it in its own
+# SETTINGS clause. Its readers also send it as query settings: the Users
+# manager in ``_USER_LIST_READ_SETTINGS``, and instant eval (which reads this
+# statement wrapped in ``FROM (...)``) in ``instant_eval_users._READ_SETTINGS``.
+_SEEDED_REMAP_READ_SETTINGS = "SETTINGS optimize_move_to_prewhere_if_final = 0"
 
 
 def _touched_survivor_map_subquery(
@@ -1417,13 +1425,28 @@ class UserListQueryBuilder(BaseQueryBuilder):
             pagination = ""
             total_count_select = "0 AS total_count"
 
+        seed_remap = False
         if self.candidate_end_user_ids:
             eu_map, finite_map_params = self._finite_end_user_map(
                 candidate_param="candidate_end_user_ids"
             )
             self.params.update(finite_map_params)
-        else:
+        elif scalar_witness:
+            # The reverse alias join of the scalar acquisition enumerates every
+            # alias of a resolved user, which is not a lookup keyed on a seeded
+            # id. It keeps the global map until it has its own proof.
             eu_map = survivor_map_subquery("end_user_id_remap")
+        else:
+            # This map is probed only with the raw curated ids and the
+            # latest_end_user_id of every replayed span. eu_remap_seed covers
+            # both, so the seeded map answers every probe as the global map
+            # does, without building the map for the whole remap table.
+            seed_remap = True
+            eu_map = seeded_survivor_map_subquery(
+                "end_user_id_remap",
+                seed_cte="eu_remap_seed",
+                seed_column="seed_end_user_id",
+            )
         resolved_latest_eu = resolved_id_expr("latest_end_user_id", "span_eu_remap")
         scalar_ctes = ""
         candidate_span_filter = (
@@ -1569,6 +1592,34 @@ class UserListQueryBuilder(BaseQueryBuilder):
           )
         """
         )
+        # The seed of the seeded survivor map: every id the map is probed with.
+        # The end_users arm reads every version of the scoped curated rows (a
+        # superset of what filtered_end_users_raw keeps after FINAL). The spans
+        # arm repeats latest_candidate_spans' PREWHERE, the same
+        # replay_identity_filter string, so it reads every user any replayed
+        # span version carries. A larger seed stays exact. The output alias is
+        # not end_user_id, so the null filter reads the column.
+        empty_scope_seed_filter = "AND 0 = 1" if self.empty_scope else ""
+        remap_seed_cte = (
+            f"""
+        eu_remap_seed AS (
+            SELECT eu.end_user_id AS seed_end_user_id
+            FROM end_users AS eu
+            WHERE eu.organization_id = toUUID(%(org_id)s)
+              AND {self._project_predicate("eu")}
+              {empty_scope_seed_filter}
+            UNION ALL
+            SELECT assumeNotNull(end_user_id) AS seed_end_user_id
+            FROM spans
+            PREWHERE {self._project_predicate("spans")}
+              AND toDate(start_time) BETWEEN toDate(%(start_date)s) AND toDate(%(end_date)s)
+              {replay_identity_filter}
+              AND isNotNull(end_user_id)
+              {empty_scope_seed_filter}
+        ),"""
+            if seed_remap
+            else ""
+        )
         usage_ctes = f"""
     {identity_acquisition_cte}
     latest_candidate_spans AS (
@@ -1631,7 +1682,7 @@ class UserListQueryBuilder(BaseQueryBuilder):
         GROUP BY end_user_id
     )
         """
-        ctes = f"""
+        ctes = f"""{remap_seed_cte}
         eu_survivor_map AS ({eu_map}),
         {scalar_ctes}
         {self._curated_user_ctes()},
@@ -1720,6 +1771,9 @@ class UserListQueryBuilder(BaseQueryBuilder):
         """
         if self.candidate_end_user_ids or scalar_witness:
             query = f"{query.rstrip()}\n        {_SEEDED_PAGE_READ_SETTINGS}"
+        else:
+            # The branch _candidate_page_ctes renders eu_remap_seed for.
+            query = f"{query.rstrip()}\n        {_SEEDED_REMAP_READ_SETTINGS}"
         return query, params
 
     def build_relation_filter_user_query(
