@@ -361,13 +361,13 @@ def _environment_build_runtime(
 
 
 def _build_runtime(
-    organization_id: Any, workspace_id: Any, payload: dict[str, Any]
+    organization_id: Any, workspace: Workspace | None, payload: dict[str, Any]
 ) -> Any:
     """The agent version a creation builds, as create finds it; None for any other creation."""
     try:
         return _connected_build_runtime(
-            organization_id, workspace_id, payload
-        ) or _environment_build_runtime(organization_id, workspace_id, payload)
+            organization_id, workspace, payload
+        ) or _environment_build_runtime(organization_id, workspace, payload)
     except (ValueError, ValidationError):
         return None
 
@@ -2898,7 +2898,7 @@ class HostedHarnessProvider:
                 _refuse_unpaired_browser_build(
                     _build_runtime(
                         organization.id,
-                        getattr(request_workspace(request), "id", None),
+                        request_workspace(request),
                         payload,
                     ),
                     payload,
