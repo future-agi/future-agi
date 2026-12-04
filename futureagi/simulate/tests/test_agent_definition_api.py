@@ -941,8 +941,12 @@ class TestConnectMakesACheckedVersion:
         assert "system_prompt" in response.json()["details"]
         assert not AgentDefinition.no_workspace_objects.filter(agent_name=name).exists()
 
-    def test_reconnecting_an_agent_with_no_prompt_adds_the_prompt(self, auth_client):
+    def test_reconnecting_an_agent_with_no_prompt_adds_the_prompt_as_a_new_version(
+        self, auth_client
+    ):
         version = _created_version(_connect_livekit(auth_client, "Front desk old"))
+        _pass_check(version)
+        assert version.status == AgentVersion.StatusChoices.ACTIVE
         agent = version.agent_definition
         AgentDefinition.no_workspace_objects.filter(id=agent.id).update(description="")
         AgentVersion.no_workspace_objects.filter(id=version.id).update(description="")
@@ -970,10 +974,14 @@ class TestConnectMakesACheckedVersion:
             "This agent is already connected; its system prompt was added"
         )
         agent.refresh_from_db()
-        assert agent.description == "Greet callers by name."
+        assert agent.description == ""
+        assert agent.active_version.id == version.id
+        assert agent.active_version.description == ""
         latest = agent.latest_version
         assert latest.id != version.id
+        assert latest.status != AgentVersion.StatusChoices.ACTIVE
         assert latest.description == "Greet callers by name."
+        assert latest.configuration_snapshot["description"] == "Greet callers by name."
         assert (
             _runtime_of(latest).agent_payload["config"]["target_system_prompt"]
             == "Greet callers by name."
@@ -984,6 +992,19 @@ class TestConnectMakesACheckedVersion:
             ).count()
             == 1
         )
+
+        other = _connect_livekit(
+            auth_client,
+            "Front desk old",
+            description="",
+            system_prompt="Different words.",
+        )
+
+        assert other.status_code == status.HTTP_200_OK, other.content
+        assert other.json()["message"] == (
+            "This agent is already connected; its system prompt was left unchanged"
+        )
+        assert agent.versions.count() == 2
 
     def test_reconnecting_an_agent_with_a_prompt_keeps_it_and_says_so(
         self, auth_client

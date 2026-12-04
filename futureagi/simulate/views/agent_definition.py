@@ -196,8 +196,9 @@ def _already_connected(agent, message="This agent is already connected") -> Resp
 
 
 def _stored_prompt(agent) -> str:
-    version = agent.active_version or agent.latest_version
-    return _text(agent.description) or _text(getattr(version, "description", ""))
+    versions = (agent.active_version, agent.latest_version)
+    prompts = [agent.description, *(getattr(v, "description", "") for v in versions)]
+    return next((_text(p) for p in prompts if _text(p)), "")
 
 
 def _reconnected(agent, validated, user) -> Response:
@@ -213,8 +214,6 @@ def _reconnected(agent, validated, user) -> Response:
             "This agent is already connected; its system prompt was left unchanged",
         )
     manual_version(agent, prompt=prompt, user=user)
-    AgentDefinition.no_workspace_objects.filter(id=agent.id).update(description=prompt)
-    agent.refresh_from_db()
     return _already_connected(
         agent, "This agent is already connected; its system prompt was added"
     )
