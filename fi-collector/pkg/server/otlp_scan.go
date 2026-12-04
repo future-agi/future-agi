@@ -191,12 +191,9 @@ const (
 	derivedMetadataMaxKeyLen = 128 // adapter maxMetadataKeyLength
 	derivedMetadataPrefixLen = 9   // len("metadata."), adapter metadataDerivedPrefix
 	// derivedValueJSON is the most bytes a derived value writes. A number is
-	// a float64, which encoding/json writes in 'f' format from 1e-6 up to
-	// 1e21 and in 'e' format outside it, with up to 17 significant digits:
-	// "-0.0000012345678901234567" is 25 bytes ('e' format is at most 24,
-	// "-1.2345678901234567e-308"; numberJSON's 24 is one short of this 'f'
-	// case). A boolean is stored as a uint8, 0 or 1.
-	derivedValueJSON = 25
+	// a float64 and a boolean is stored as a uint8, 0 or 1, so it is at most
+	// numberJSON, the same bound as an explicit number.
+	derivedValueJSON = numberJSON
 	// derivedMemberJSON is a derived entry's JSON beyond its key, as a
 	// member of attrs_number or attrs_bool: "metadata.<key>":<value>, is
 	// 2 quotes, the prefix, a colon, the value and a comma (kvInfo.json's 4).
@@ -351,9 +348,14 @@ func runeEscapedLen(r rune, size int) int64 {
 // and the column is a string, so the whole is escaped again.
 func spanEventJSON(nameLen int64) int64 { return 8*nameLen + 128 }
 
-// Number of JSON bytes for a number, bool or null value: float64 formatting
-// is at most 24 bytes.
-const numberJSON = 24
+// Number of JSON bytes for a number, bool or null value. A number is written
+// as a float64 (attrs_number) or an int64. encoding/json writes a float64 in
+// 'f' format from 1e-6 up to 1e21 and in 'e' format outside it, with up to 17
+// significant digits. The worst case is 'f' format for a negative value in
+// [1e-6, 1e-5): "-0.0000012345678901234567" is a sign, "0.", five zeros and
+// 17 digits, 25 bytes. 'e' format is at most 24 ("-1.2345678901234567e-308"),
+// an int64 at most 20, a bool or null at most 5.
+const numberJSON = 25
 
 // rsAccum gathers one ResourceSpans. Its resource attributes are written into
 // every one of its spans' rows, and they may come before or after the spans.

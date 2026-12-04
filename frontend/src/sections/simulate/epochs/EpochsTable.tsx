@@ -27,6 +27,7 @@ import {
   HandOff,
 } from "src/sections/simulate/environments/workspace/improvements/ImprovementsPanel";
 import {
+  displayState,
   fixName,
   formatCredits,
   originOf,
@@ -39,7 +40,7 @@ const COLUMNS = [
   "Agent",
   "Status",
   "Version",
-  "Hand-off",
+  "Pull request",
   "Result",
   "Cost",
   "Created",
@@ -182,7 +183,7 @@ function EpochRow({
         </Stack>
       </TableCell>
       <TableCell>
-        {fix.state ? <FixStatusChip state={fix.state} /> : dash}
+        {fix.state ? <FixStatusChip state={displayState(fix)} /> : dash}
       </TableCell>
       <TableCell>
         {version ? (

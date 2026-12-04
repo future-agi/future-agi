@@ -12,6 +12,7 @@ import {
   useCodingAgentAttemptsEnabled,
   usedTheRunsLastAttempt,
 } from "src/api/simulate-environments/codingAgent";
+import { isVerifyChange } from "src/api/simulate-environments/verifyChange";
 
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
@@ -23,16 +24,19 @@ import EpochEnding from "./EpochEnding";
 import FinishedDiagnosis from "./FinishedDiagnosis";
 import FixVerdict from "./FixVerdict";
 import FixDecisionDrawer from "./FixDecisionDrawer";
+import KeepAsMustPassBar from "./KeepAsMustPassBar";
 import LaunchFixDialog from "./LaunchFixDialog";
 import RetryButton from "./RetryButton";
 import ShipButton from "./ShipButton";
 import TrialChart from "./TrialChart";
+import VerifyChangeDrawer from "./VerifyChangeDrawer";
 import {
   endingBroke,
   endingLabel,
   endingSentence,
   endingSpent,
   headline,
+  isReadyToShip,
   noSafeNumbers,
   winnerOf,
 } from "./fixRunView";
@@ -42,7 +46,7 @@ import {
 export function FinishedActions({ fix, onReview }) {
   const [deciding, setDeciding] = useState(false);
   const winner = winnerOf(fix);
-  const ready = fix.state === "ready" && !!winner;
+  const ready = isReadyToShip(fix);
   return (
     <>
       {(fix.candidates || []).length > 0 && (
@@ -205,7 +209,23 @@ function AttemptPrimary({ fix }) {
 }
 AttemptPrimary.propTypes = { fix: PropTypes.object.isRequired };
 
-function endingPrimary(fix, onLaunch, canRun) {
+function endingPrimary(fix, onLaunch, onVerify, canRun) {
+  if (isVerifyChange(fix)) {
+    return (
+      <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.run}>
+        <Button
+          size="small"
+          variant="contained"
+          color="primary"
+          disabled={!canRun}
+          startIcon={<Iconify icon="solar:check-circle-linear" width={16} />}
+          onClick={onVerify}
+        >
+          Verify another version
+        </Button>
+      </ViewerLock>
+    );
+  }
   if (isOutsideAttempt(fix)) return <AttemptPrimary fix={fix} />;
   // Retry lives here, never in the header: the ending's one primary.
   if (fix.state === "failed" && fix.retryable) return <RetryButton fix={fix} />;
@@ -299,30 +319,37 @@ function variationEvidence(fix, backTo) {
 export default function FixFinishedView({ fix, tab, onTab, renderTab }) {
   const location = useLocation();
   const [launching, setLaunching] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const { canRun } = useSimulationAccess();
-  const ready = fix.state === "ready" && !!winnerOf(fix);
+  const verify = isVerifyChange(fix);
+  const ready = isReadyToShip(fix);
   const trials = fix.candidates || [];
-  // An attempt's no-safe ending names its next step itself: it has no engine search
-  // to show numbers for, or other cases to try.
-  const noSafe = fix.state === "no_improvement" && !isOutsideAttempt(fix);
+  // An attempt's or verify run's no-safe ending names its next step itself: it
+  // has no engine search to show numbers for, or other cases to try.
+  const noSafe =
+    fix.state === "no_improvement" && !isOutsideAttempt(fix) && !verify;
   const ending = !ready && headline(fix);
-  const tabs = ready
-    ? TABS
-    : TABS.filter((t) => t.id === "trials" || t.id === "cost");
+  const tabs = verify
+    ? TABS.filter((t) => t.id !== "changes")
+    : ready
+      ? TABS
+      : TABS.filter((t) => t.id === "trials" || t.id === "cost");
   const current = tabs.find((t) => t.id === tab) ? tab : "trials";
   // The server's sentences, as the pull request says them.
   const flaky = fix.flaky_protected_text || [];
   const launch = () => setLaunching(true);
+  const openVerify = () => setVerifying(true);
   return (
     <Box data-testid="fix-finished-view" sx={{ px: 3, py: 2.5 }}>
       {ready && <FixVerdict fix={fix} />}
+      {ready && <KeepAsMustPassBar fix={fix} />}
       {ending && (
         <EpochEnding
           label={endingLabel(fix)}
           danger={endingBroke(fix)}
           sentence={endingSentence(fix)}
           spent={endingSpent(fix)}
-          primary={endingPrimary(fix, launch, canRun)}
+          primary={endingPrimary(fix, launch, openVerify, canRun)}
         >
           {noSafe ? (
             <>
@@ -379,12 +406,20 @@ export default function FixFinishedView({ fix, tab, onTab, renderTab }) {
       )}
       {/* Kept mounted and toggled, as on the run page, so the drawer slides
           in and out (MUI skips the transition for a drawer mounted open). */}
-      {ending && fix.source_run_id && (
+      {ending && !verify && fix.source_run_id && (
         <LaunchFixDialog
           open={launching}
           envId={fix.environment_id}
           sourceRunId={fix.source_run_id}
           onClose={() => setLaunching(false)}
+        />
+      )}
+      {verify && (
+        <VerifyChangeDrawer
+          open={verifying}
+          envId={fix.environment_id}
+          initialRunId={fix.source_run_id}
+          onClose={() => setVerifying(false)}
         />
       )}
     </Box>
