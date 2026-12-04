@@ -6,6 +6,7 @@ from rest_framework import serializers
 
 from simulate.serializers.harness_benchmark import (
     HarnessBenchmarkTrialArtifactsSerializer,
+    HarnessBenchmarkVerdictSerializer,
 )
 from simulate.types import WORKER_SUBJECT_PREFIX
 
@@ -215,6 +216,9 @@ class HarnessResultReceiptSerializer(serializers.Serializer):
         required=False, allow_null=True
     )
     benchmark_trial_artifacts = HarnessBenchmarkTrialArtifactsSerializer(
+        required=False, allow_null=True
+    )
+    benchmark_verdict = HarnessBenchmarkVerdictSerializer(
         required=False, allow_null=True
     )
     digest = serializers.RegexField(_SHA256)

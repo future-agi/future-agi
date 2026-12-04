@@ -125313,9 +125313,9 @@ export const simulateApiHarnessBenchmarksImportsRead = async (
   );
 };
 
-export type simulateApiHarnessBenchmarksImportsParityCheckResponse200 = {
+export type simulateApiHarnessBenchmarksImportsParityCheckResponse202 = {
   data: HarnessBenchmarkImportApi;
-  status: 200;
+  status: 202;
 };
 
 export type simulateApiHarnessBenchmarksImportsParityCheckResponse400 = {
@@ -125338,13 +125338,18 @@ export type simulateApiHarnessBenchmarksImportsParityCheckResponse409 = {
   status: 409;
 };
 
+export type simulateApiHarnessBenchmarksImportsParityCheckResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
 export type simulateApiHarnessBenchmarksImportsParityCheckResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+  status: Exclude<HTTPStatusCodes, 202 | 400 | 403 | 404 | 409 | 503>;
 };
 
 export type simulateApiHarnessBenchmarksImportsParityCheckResponseSuccess =
-  simulateApiHarnessBenchmarksImportsParityCheckResponse200 & {
+  simulateApiHarnessBenchmarksImportsParityCheckResponse202 & {
     headers: ApiResponseHeaders;
   };
 export type simulateApiHarnessBenchmarksImportsParityCheckResponseError = (
@@ -125352,6 +125357,7 @@ export type simulateApiHarnessBenchmarksImportsParityCheckResponseError = (
   | simulateApiHarnessBenchmarksImportsParityCheckResponse403
   | simulateApiHarnessBenchmarksImportsParityCheckResponse404
   | simulateApiHarnessBenchmarksImportsParityCheckResponse409
+  | simulateApiHarnessBenchmarksImportsParityCheckResponse503
   | simulateApiHarnessBenchmarksImportsParityCheckResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -125386,9 +125392,9 @@ export const simulateApiHarnessBenchmarksImportsParityCheck = async (
   );
 };
 
-export type simulateApiHarnessBenchmarksImportsParityFixResponse200 = {
+export type simulateApiHarnessBenchmarksImportsParityFixResponse202 = {
   data: HarnessBenchmarkImportApi;
-  status: 200;
+  status: 202;
 };
 
 export type simulateApiHarnessBenchmarksImportsParityFixResponse400 = {
@@ -125411,13 +125417,18 @@ export type simulateApiHarnessBenchmarksImportsParityFixResponse409 = {
   status: 409;
 };
 
+export type simulateApiHarnessBenchmarksImportsParityFixResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
 export type simulateApiHarnessBenchmarksImportsParityFixResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+  status: Exclude<HTTPStatusCodes, 202 | 400 | 403 | 404 | 409 | 503>;
 };
 
 export type simulateApiHarnessBenchmarksImportsParityFixResponseSuccess =
-  simulateApiHarnessBenchmarksImportsParityFixResponse200 & {
+  simulateApiHarnessBenchmarksImportsParityFixResponse202 & {
     headers: ApiResponseHeaders;
   };
 export type simulateApiHarnessBenchmarksImportsParityFixResponseError = (
@@ -125425,6 +125436,7 @@ export type simulateApiHarnessBenchmarksImportsParityFixResponseError = (
   | simulateApiHarnessBenchmarksImportsParityFixResponse403
   | simulateApiHarnessBenchmarksImportsParityFixResponse404
   | simulateApiHarnessBenchmarksImportsParityFixResponse409
+  | simulateApiHarnessBenchmarksImportsParityFixResponse503
   | simulateApiHarnessBenchmarksImportsParityFixResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -125459,9 +125471,9 @@ export const simulateApiHarnessBenchmarksImportsParityFix = async (
   );
 };
 
-export type simulateApiHarnessBenchmarksImportsLockResponse201 = {
+export type simulateApiHarnessBenchmarksImportsLockResponse202 = {
   data: HarnessBenchmarkImportApi;
-  status: 201;
+  status: 202;
 };
 
 export type simulateApiHarnessBenchmarksImportsLockResponse400 = {
@@ -125484,13 +125496,18 @@ export type simulateApiHarnessBenchmarksImportsLockResponse409 = {
   status: 409;
 };
 
+export type simulateApiHarnessBenchmarksImportsLockResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
 export type simulateApiHarnessBenchmarksImportsLockResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 409>;
+  status: Exclude<HTTPStatusCodes, 202 | 400 | 403 | 404 | 409 | 503>;
 };
 
 export type simulateApiHarnessBenchmarksImportsLockResponseSuccess =
-  simulateApiHarnessBenchmarksImportsLockResponse201 & {
+  simulateApiHarnessBenchmarksImportsLockResponse202 & {
     headers: ApiResponseHeaders;
   };
 export type simulateApiHarnessBenchmarksImportsLockResponseError = (
@@ -125498,6 +125515,7 @@ export type simulateApiHarnessBenchmarksImportsLockResponseError = (
   | simulateApiHarnessBenchmarksImportsLockResponse403
   | simulateApiHarnessBenchmarksImportsLockResponse404
   | simulateApiHarnessBenchmarksImportsLockResponse409
+  | simulateApiHarnessBenchmarksImportsLockResponse503
   | simulateApiHarnessBenchmarksImportsLockResponseDefault
 ) & {
   headers: ApiResponseHeaders;

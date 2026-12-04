@@ -304,6 +304,16 @@ const renderDialog = (props = {}) => {
   );
 };
 
+function createDeferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
   beforeEach(() => {
     navigate.mockReset();
@@ -850,29 +860,11 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
     );
   });
 
-  it("renders Pinned reference replay and honest loading copy on ParityCheckStep", () => {
+  it("renders Pinned reference replay and honest E2B loading copy on ParityCheckStep", () => {
     const { rerender } = render(
       <ParityCheckStep
         importDetail={{
-          id: "imp-live",
-          sourceMode: "upstream_checkout",
-          parity: null,
-        }}
-        checking
-        fixing={false}
-        onRerunCheck={vi.fn()}
-        onApplyFix={vi.fn()}
-      />,
-    );
-
-    expect(
-      screen.getByText("Running live upstream world parity check…"),
-    ).toBeInTheDocument();
-
-    rerender(
-      <ParityCheckStep
-        importDetail={{
-          id: "imp-pinned",
+          id: "imp-initial",
           sourceMode: "bundled_fixtures",
           parity: null,
         }}
@@ -883,10 +875,43 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
       />,
     );
 
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.getByText("Queued for E2B sandbox…")).toBeInTheDocument();
+
+    rerender(
+      <ParityCheckStep
+        importDetail={{
+          id: "imp-prov",
+          sourceMode: "upstream_checkout",
+          parityJobStatus: "provisioning",
+          parity: null,
+        }}
+        checking
+        fixing={false}
+        onRerunCheck={vi.fn()}
+        onApplyFix={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Provisioning E2B sandbox…")).toBeInTheDocument();
+
+    rerender(
+      <ParityCheckStep
+        importDetail={{
+          id: "imp-running",
+          sourceMode: "upstream_checkout",
+          parityJobStatus: "running",
+          parity: null,
+        }}
+        checking
+        fixing={false}
+        onRerunCheck={vi.fn()}
+        onApplyFix={vi.fn()}
+      />,
+    );
+
     expect(
-      screen.getByText(
-        "Running pinned reference check against upstream grader…",
-      ),
+      screen.getByText("Running parity in E2B sandbox…"),
     ).toBeInTheDocument();
 
     rerender(
@@ -919,5 +944,516 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
     );
 
     expect(screen.getByText("Pinned reference replay")).toBeInTheDocument();
+  });
+
+  it("polls async E2B parity check (202 checking_parity -> Running parity in E2B sandbox -> parity_passed enables Continue to lock)", async () => {
+    const user = userEvent.setup();
+    const parityPoll = createDeferred();
+    const checkingParity = {
+      ...IMPORT_CREATED,
+      status: "checking_parity",
+      parity_job_id: "job-parity-1",
+      parity_job_status: "running",
+      job_failure: null,
+    };
+    const parityPassedE2b = {
+      ...PARITY_PASSED,
+      parity_job_id: "job-parity-1",
+      parity_job_status: "completed",
+      job_failure: null,
+    };
+
+    axiosGet.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/") {
+        return Promise.resolve({ data: { results: CATALOG } });
+      }
+      if (url === "/simulate/api/harness-benchmarks/imports/imp-1/") {
+        return parityPoll.promise;
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+    axiosPost.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/imports/") {
+        return Promise.resolve({ data: IMPORT_CREATED });
+      }
+      if (
+        url === "/simulate/api/harness-benchmarks/imports/imp-1/parity-check/"
+      ) {
+        return Promise.resolve({ data: checkingParity });
+      }
+      return Promise.reject(new Error(`Unexpected POST ${url}`));
+    });
+
+    renderDialog();
+    await user.click(
+      await screen.findByRole("radio", { name: "Select Terminal-Bench" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Continue to check" }));
+
+    expect(
+      await screen.findByText("Running parity in E2B sandbox…"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled();
+    await waitFor(() => {
+      expect(axiosGet).toHaveBeenCalledWith(
+        "/simulate/api/harness-benchmarks/imports/imp-1/",
+      );
+    });
+
+    parityPoll.resolve({ data: parityPassedE2b });
+
+    expect(await screen.findByText("Matched")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Continue to lock" }),
+    ).toBeEnabled();
+  });
+
+  it("handles async E2B parity job failure with error alert + Retry check button that succeeds on retry", async () => {
+    const user = userEvent.setup();
+    let parityAttempt = 0;
+
+    const checkingParity1 = {
+      ...IMPORT_CREATED,
+      status: "checking_parity",
+      parity_job_id: "job-parity-fail",
+      parity_job_status: "queued",
+      job_failure: null,
+    };
+    const failedParity = {
+      ...IMPORT_CREATED,
+      status: "parity_failed",
+      parity_matched: false,
+      parity: null,
+      parity_job_id: "job-parity-fail",
+      parity_job_status: "failed",
+      job_failure: {
+        code: "e2b_parity_error",
+        message: "E2B sandbox exited with status 137",
+        stage: "checking_parity",
+      },
+    };
+    const checkingParity2 = {
+      ...IMPORT_CREATED,
+      status: "checking_parity",
+      parity_job_id: "job-parity-ok",
+      parity_job_status: "running",
+      job_failure: null,
+    };
+    const passedParity2 = {
+      ...PARITY_PASSED,
+      parity_job_id: "job-parity-ok",
+      parity_job_status: "completed",
+      job_failure: null,
+    };
+
+    axiosGet.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/") {
+        return Promise.resolve({ data: { results: CATALOG } });
+      }
+      if (url === "/simulate/api/harness-benchmarks/imports/imp-1/") {
+        return Promise.resolve({
+          data: parityAttempt === 1 ? failedParity : passedParity2,
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+    axiosPost.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/imports/") {
+        return Promise.resolve({ data: IMPORT_CREATED });
+      }
+      if (
+        url === "/simulate/api/harness-benchmarks/imports/imp-1/parity-check/"
+      ) {
+        parityAttempt += 1;
+        return Promise.resolve({
+          data: parityAttempt === 1 ? checkingParity1 : checkingParity2,
+        });
+      }
+      return Promise.reject(new Error(`Unexpected POST ${url}`));
+    });
+
+    renderDialog();
+    await user.click(
+      await screen.findByRole("radio", { name: "Select Terminal-Bench" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Continue to check" }));
+
+    expect(
+      await screen.findByText("E2B sandbox exited with status 137"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByText("E2B sandbox exited with status 137"),
+    ).toHaveLength(1);
+    expect(
+      screen.getByRole("button", { name: "Continue to lock" }),
+    ).toBeDisabled();
+
+    const retryBtn = screen.getByRole("button", { name: "Retry check" });
+    expect(retryBtn).toBeEnabled();
+    await user.click(retryBtn);
+
+    expect(await screen.findByText("Matched")).toBeInTheDocument();
+    expect(screen.queryByText("E2B sandbox exited with status 137")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Continue to lock" }),
+    ).toBeEnabled();
+    expect(parityAttempt).toBe(2);
+  });
+
+  it("polls async E2B lock release (202 locking -> Sealing locked release in E2B sandbox -> locked closes and navigates)", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const lockPoll = createDeferred();
+
+    const lockingResponse = {
+      ...PARITY_PASSED,
+      status: "locking",
+      lock_job_id: "job-lock-1",
+      lock_job_status: "running",
+      job_failure: null,
+    };
+    const lockedPolled = {
+      ...LOCKED_RESULT,
+      lock_job_id: "job-lock-1",
+      lock_job_status: "completed",
+      job_failure: null,
+    };
+
+    axiosGet.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/") {
+        return Promise.resolve({ data: { results: CATALOG } });
+      }
+      if (url === "/simulate/api/harness-benchmarks/imports/imp-1/") {
+        return lockPoll.promise;
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+    axiosPost.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/imports/") {
+        return Promise.resolve({ data: IMPORT_CREATED });
+      }
+      if (
+        url === "/simulate/api/harness-benchmarks/imports/imp-1/parity-check/"
+      ) {
+        return Promise.resolve({ data: PARITY_PASSED });
+      }
+      if (url === "/simulate/api/harness-benchmarks/imports/imp-1/lock/") {
+        return Promise.resolve({ data: lockingResponse });
+      }
+      return Promise.reject(new Error(`Unexpected POST ${url}`));
+    });
+
+    renderDialog({ onClose });
+    await user.click(
+      await screen.findByRole("radio", { name: "Select Terminal-Bench" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Continue to check" }));
+    expect(await screen.findByText("Matched")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Continue to lock" }));
+
+    expect(await screen.findByText("tbench-0.2.1-sub20")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Lock release" }));
+
+    expect(
+      await screen.findByText("Sealing locked release in E2B sandbox…"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Sealing in E2B…" }),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
+    expect(screen.getByLabelText("Environment name")).toBeDisabled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+
+    lockPoll.resolve({ data: lockedPolled });
+
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith(
+      "/dashboard/simulate/environments/env-tbench-locked-1",
+    );
+  });
+
+  it("handles async E2B lock failure cleanly and allows retrying Lock release", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    let lockAttempt = 0;
+
+    const lockingQueued = {
+      ...PARITY_PASSED,
+      status: "locking",
+      lock_job_id: "job-lock-fail",
+      lock_job_status: "queued",
+      job_failure: null,
+    };
+    const lockFailed = {
+      ...PARITY_PASSED,
+      status: "parity_passed",
+      lock_job_id: "job-lock-fail",
+      lock_job_status: "failed",
+      job_failure: {
+        code: "e2b_seal_failed",
+        message: "E2B sandbox failed while sealing benchmark bundle",
+        stage: "locking",
+      },
+    };
+    const lockingRetry = {
+      ...PARITY_PASSED,
+      status: "locking",
+      lock_job_id: "job-lock-ok",
+      lock_job_status: "running",
+      job_failure: null,
+    };
+    const lockSucceeded = {
+      ...LOCKED_RESULT,
+      lock_job_id: "job-lock-ok",
+      lock_job_status: "completed",
+      job_failure: null,
+    };
+
+    axiosGet.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/") {
+        return Promise.resolve({ data: { results: CATALOG } });
+      }
+      if (url === "/simulate/api/harness-benchmarks/imports/imp-1/") {
+        return Promise.resolve({
+          data: lockAttempt === 1 ? lockFailed : lockSucceeded,
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+    axiosPost.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/imports/") {
+        return Promise.resolve({ data: IMPORT_CREATED });
+      }
+      if (
+        url === "/simulate/api/harness-benchmarks/imports/imp-1/parity-check/"
+      ) {
+        return Promise.resolve({ data: PARITY_PASSED });
+      }
+      if (url === "/simulate/api/harness-benchmarks/imports/imp-1/lock/") {
+        lockAttempt += 1;
+        return Promise.resolve({
+          data: lockAttempt === 1 ? lockingQueued : lockingRetry,
+        });
+      }
+      return Promise.reject(new Error(`Unexpected POST ${url}`));
+    });
+
+    renderDialog({ onClose });
+    await user.click(
+      await screen.findByRole("radio", { name: "Select Terminal-Bench" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Continue to check" }));
+    expect(await screen.findByText("Matched")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Continue to lock" }));
+
+    await user.click(screen.getByRole("button", { name: "Lock release" }));
+
+    expect(
+      await screen.findByText(
+        "E2B sandbox failed while sealing benchmark bundle",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByText("E2B sandbox failed while sealing benchmark bundle"),
+    ).toHaveLength(1);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Environment name")).toBeEnabled();
+
+    const retryLockBtn = screen.getByRole("button", { name: "Lock release" });
+    expect(retryLockBtn).toBeEnabled();
+    await user.click(retryLockBtn);
+
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(navigate).toHaveBeenCalledWith(
+      "/dashboard/simulate/environments/env-tbench-locked-1",
+    );
+    expect(lockAttempt).toBe(2);
+  });
+
+  it("stops polling on GET 500 poll error, keeps modal closable, surfaces error visibly, and recovers on Retry", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    let pollAttempt = 0;
+
+    const checkingParity = {
+      ...IMPORT_CREATED,
+      status: "checking_parity",
+      parity_job_id: "job-parity-500",
+      parity_job_status: "running",
+      job_failure: null,
+    };
+    const parityPassedAfterRetry = {
+      ...PARITY_PASSED,
+      parity_job_id: "job-parity-500",
+      parity_job_status: "completed",
+      job_failure: null,
+    };
+
+    axiosGet.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/") {
+        return Promise.resolve({ data: { results: CATALOG } });
+      }
+      if (url === "/simulate/api/harness-benchmarks/imports/imp-1/") {
+        pollAttempt += 1;
+        if (pollAttempt === 1) {
+          return Promise.reject(new Error("Status poll failed (500)"));
+        }
+        return Promise.resolve({ data: parityPassedAfterRetry });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+    axiosPost.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/imports/") {
+        return Promise.resolve({ data: IMPORT_CREATED });
+      }
+      if (
+        url === "/simulate/api/harness-benchmarks/imports/imp-1/parity-check/"
+      ) {
+        return Promise.resolve({ data: checkingParity });
+      }
+      return Promise.reject(new Error(`Unexpected POST ${url}`));
+    });
+
+    renderDialog({ onClose });
+    await user.click(
+      await screen.findByRole("radio", { name: "Select Terminal-Bench" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Continue to check" }));
+
+    // Poll error stops the spinner and renders visibly rather than trapping the user.
+    expect(
+      await screen.findByText("Status poll failed (500)"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Running parity in E2B sandbox…")).toBeNull();
+
+    // Modal remains closable even after a poll failure.
+    const closeBtn = screen.getByRole("button", { name: "Close" });
+    expect(closeBtn).toBeEnabled();
+    await user.click(closeBtn);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // Clicking Retry re-polls GET /imports/<id>/ and recovers cleanly.
+    const retryBtn = screen.getByRole("button", { name: "Retry" });
+    expect(retryBtn).toBeEnabled();
+    await user.click(retryBtn);
+
+    expect(await screen.findByText("Matched")).toBeInTheDocument();
+    expect(screen.queryByText("Status poll failed (500)")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Continue to lock" }),
+    ).toBeEnabled();
+    expect(pollAttempt).toBe(2);
+  });
+
+  it("completes full E2E polled parity -> polled lock flow without stale cache interference", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const parityPoll = createDeferred();
+    const lockPoll = createDeferred();
+    let phase = "parity";
+
+    const checkingParity = {
+      ...IMPORT_CREATED,
+      status: "checking_parity",
+      parity_job_id: "job-e2e-parity",
+      parity_job_status: "running",
+      job_failure: null,
+    };
+    const parityPassedE2b = {
+      ...PARITY_PASSED,
+      parity_job_id: "job-e2e-parity",
+      parity_job_status: "completed",
+      job_failure: null,
+    };
+    const lockingResponse = {
+      ...parityPassedE2b,
+      status: "locking",
+      lock_job_id: "job-e2e-lock",
+      lock_job_status: "running",
+      job_failure: null,
+    };
+    const lockedPolled = {
+      ...LOCKED_RESULT,
+      parity_job_id: "job-e2e-parity",
+      parity_job_status: "completed",
+      lock_job_id: "job-e2e-lock",
+      lock_job_status: "completed",
+      job_failure: null,
+    };
+
+    axiosGet.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/") {
+        return Promise.resolve({ data: { results: CATALOG } });
+      }
+      if (url === "/simulate/api/harness-benchmarks/imports/imp-1/") {
+        return phase === "parity" ? parityPoll.promise : lockPoll.promise;
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+    axiosPost.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/imports/") {
+        return Promise.resolve({ data: IMPORT_CREATED });
+      }
+      if (
+        url === "/simulate/api/harness-benchmarks/imports/imp-1/parity-check/"
+      ) {
+        return Promise.resolve({ data: checkingParity });
+      }
+      if (url === "/simulate/api/harness-benchmarks/imports/imp-1/lock/") {
+        phase = "lock";
+        return Promise.resolve({ data: lockingResponse });
+      }
+      return Promise.reject(new Error(`Unexpected POST ${url}`));
+    });
+
+    renderDialog({ onClose });
+    await user.click(
+      await screen.findByRole("radio", { name: "Select Terminal-Bench" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Continue to check" }));
+
+    expect(
+      await screen.findByText("Running parity in E2B sandbox…"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close" })).toBeEnabled();
+
+    parityPoll.resolve({ data: parityPassedE2b });
+    expect(await screen.findByText("Matched")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Continue to lock" }));
+    expect(await screen.findByText("tbench-0.2.1-sub20")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Lock release" }));
+
+    // Stale parity_passed cache must not overwrite the 202 locking state.
+    expect(
+      await screen.findByText("Sealing locked release in E2B sandbox…"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Sealing in E2B…" }),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Close" })).toBeEnabled();
+
+    lockPoll.resolve({ data: lockedPolled });
+
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith(
+      "/dashboard/simulate/environments/env-tbench-locked-1",
+    );
   });
 });

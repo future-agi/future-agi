@@ -178,8 +178,38 @@ export const benchmarkImportFromApi = (raw) => {
     lockedRelease: raw.locked_release || null,
     environmentId: raw.environment_id || null,
     supersedesEnvironmentId: raw.supersedes_environment_id || null,
+    parityJobId: raw.parity_job_id || null,
+    parityJobStatus: raw.parity_job_status || null,
+    lockJobId: raw.lock_job_id || null,
+    lockJobStatus: raw.lock_job_status || null,
+    jobFailure: raw.job_failure
+      ? {
+          code: raw.job_failure.code || null,
+          message: raw.job_failure.message || null,
+          stage: raw.job_failure.stage || null,
+        }
+      : null,
   };
 };
+
+export const ACTIVE_BENCHMARK_JOB_STATUSES = new Set([
+  "received",
+  "queued",
+  "admitted",
+  "provisioning",
+  "running",
+  "finalizing",
+  "cleaning_up",
+  "retry_wait",
+]);
+
+export const isBenchmarkParityRunning = (detail) =>
+  detail?.status === "checking_parity" ||
+  ACTIVE_BENCHMARK_JOB_STATUSES.has(detail?.parityJobStatus);
+
+export const isBenchmarkLockRunning = (detail) =>
+  detail?.status === "locking" ||
+  ACTIVE_BENCHMARK_JOB_STATUSES.has(detail?.lockJobStatus);
 
 export const benchmarkReleaseFromApi = (raw) => {
   if (!raw || typeof raw !== "object") return null;

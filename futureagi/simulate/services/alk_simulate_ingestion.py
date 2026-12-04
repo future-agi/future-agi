@@ -99,7 +99,9 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         # Server-owned benchmark grading verdicts and artifacts — callers must
         # never forge official benchmark scores via call_metadata.
         "benchmark_grader",
+        "benchmark_verdict",
         "benchmark_trial_artifacts",
+        "hosted_harness_receipt",
     }
 )
 
@@ -992,6 +994,7 @@ def ingest_alk_sim_result(
                 benchmark_env,
                 call_execution,
                 artifacts=benchmark_artifacts,
+                trusted_runner_receipt=False,
             )
 
     eval_dispatched = False

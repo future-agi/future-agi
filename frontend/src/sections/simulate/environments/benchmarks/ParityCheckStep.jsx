@@ -3,6 +3,7 @@ import {
   Alert,
   Box,
   Button,
+  Chip,
   CircularProgress,
   Stack,
   Typography,
@@ -10,6 +11,8 @@ import {
 import Iconify from "src/components/iconify";
 import {
   BENCHMARK_COPY,
+  benchmarkJobStatusLabelOf,
+  parityProgressCopyOf,
   paritySummaryOf,
   subsetNoticeOf,
   verificationModeLabelOf,
@@ -65,26 +68,56 @@ export default function ParityCheckStep({
   fixing,
   error,
   onRerunCheck,
+  onRetryPoll = null,
   onApplyFix,
 }) {
-  const sourceMode = importDetail?.sourceMode || benchmark?.sourceMode || null;
-  const isLiveUpstreamSource =
-    sourceMode === "upstream_checkout" || sourceMode === "pinned_archive";
+  const parityJobStatus = importDetail?.parityJobStatus || null;
+  const parityJobStatusLabel = benchmarkJobStatusLabelOf(parityJobStatus);
+  const parityProgressMessage = parityProgressCopyOf(parityJobStatus);
 
   if (checking && !importDetail?.parity) {
     return (
-      <Stack
-        alignItems="center"
-        justifyContent="center"
-        spacing={1.5}
-        sx={{ py: 6 }}
-      >
-        <CircularProgress size={24} aria-label="Running score parity check" />
-        <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-          {isLiveUpstreamSource
-            ? "Running live upstream world parity check…"
-            : "Running pinned reference check against upstream grader…"}
-        </Typography>
+      <Stack spacing={2}>
+        {error && (
+          <Alert
+            severity="error"
+            variant="outlined"
+            action={
+              <Button
+                size="small"
+                color="inherit"
+                disabled={fixing}
+                onClick={onRetryPoll || onRerunCheck}
+              >
+                Retry
+              </Button>
+            }
+          >
+            {error}
+          </Alert>
+        )}
+        <Stack
+          alignItems="center"
+          justifyContent="center"
+          spacing={1.5}
+          role="status"
+          aria-live="polite"
+          sx={{ py: 6 }}
+        >
+          <CircularProgress size={24} aria-label="Running score parity check" />
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+              {parityProgressMessage}
+            </Typography>
+            {parityJobStatusLabel && (
+              <Chip
+                size="small"
+                variant="outlined"
+                label={parityJobStatusLabel}
+              />
+            )}
+          </Stack>
+        </Stack>
       </Stack>
     );
   }
@@ -94,6 +127,25 @@ export default function ParityCheckStep({
   const mismatch = parity?.mismatch || null;
   const rows = parity?.rows || [];
   const verificationLabel = verificationModeLabelOf(parity?.verificationMode);
+
+  const lockFailed =
+    importDetail?.lockJobStatus === "failed" ||
+    importDetail?.lockJobStatus === "canceled";
+  const parityJobEndedFailed =
+    parityJobStatus === "failed" || parityJobStatus === "canceled";
+  const isParityJobFailed =
+    !checking &&
+    (parityJobEndedFailed ||
+      (importDetail?.status === "parity_failed" &&
+        !parity &&
+        !lockFailed &&
+        Boolean(importDetail?.jobFailure?.message)));
+  const jobFailureMessage = isParityJobFailed
+    ? importDetail?.jobFailure?.message ||
+      (parityJobStatus === "canceled"
+        ? BENCHMARK_COPY.parityCanceledE2B
+        : BENCHMARK_COPY.parityFailedE2B)
+    : null;
 
   const subsetLine = subsetNoticeOf({
     isSubset: Boolean(importDetail?.isSubset),
@@ -119,8 +171,42 @@ export default function ParityCheckStep({
       </Typography>
 
       {error && (
-        <Alert severity="error" variant="outlined">
+        <Alert
+          severity="error"
+          variant="outlined"
+          action={
+            onRetryPoll ? (
+              <Button
+                size="small"
+                color="inherit"
+                disabled={checking || fixing}
+                onClick={onRetryPoll}
+              >
+                Retry
+              </Button>
+            ) : undefined
+          }
+        >
           {error}
+        </Alert>
+      )}
+
+      {isParityJobFailed && (
+        <Alert
+          severity="error"
+          variant="outlined"
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              disabled={checking || fixing}
+              onClick={onRerunCheck}
+            >
+              Retry check
+            </Button>
+          }
+        >
+          {jobFailureMessage}
         </Alert>
       )}
 
@@ -243,23 +329,57 @@ export default function ParityCheckStep({
         </Alert>
       )}
 
-      {!parity && !checking && importDetail?.id && (
-        <Stack direction="row" justifyContent="flex-end">
-          <Button
-            size="small"
-            variant="outlined"
-            disabled={checking || fixing}
-            onClick={onRerunCheck}
-            startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
-            sx={{ color: "text.primary", borderColor: "divider" }}
-          >
-            Re-run check
-          </Button>
-        </Stack>
-      )}
+      {!parity &&
+        !checking &&
+        !isParityJobFailed &&
+        !onRetryPoll &&
+        importDetail?.id && (
+          <Stack direction="row" justifyContent="flex-end">
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={checking || fixing}
+              onClick={onRerunCheck}
+              startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+              sx={{ color: "text.primary", borderColor: "divider" }}
+            >
+              Re-run check
+            </Button>
+          </Stack>
+        )}
 
       {parity && (
         <Box>
+          {checking && (
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={1.25}
+              role="status"
+              aria-live="polite"
+              sx={{
+                px: 1.5,
+                py: 1,
+                mb: 1.25,
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: "8px",
+                bgcolor: "action.hover",
+              }}
+            >
+              <CircularProgress size={16} aria-label="Running parity check" />
+              <Typography sx={{ typography: "s2", color: "text.primary" }}>
+                {parityProgressMessage}
+              </Typography>
+              {parityJobStatusLabel && (
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  label={parityJobStatusLabel}
+                />
+              )}
+            </Stack>
+          )}
           <Stack
             direction="row"
             alignItems="center"
@@ -383,5 +503,6 @@ ParityCheckStep.propTypes = {
   fixing: PropTypes.bool,
   error: PropTypes.string,
   onRerunCheck: PropTypes.func.isRequired,
+  onRetryPoll: PropTypes.func,
   onApplyFix: PropTypes.func.isRequired,
 };

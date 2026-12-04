@@ -19,8 +19,10 @@ from tfc.utils.base_model import BaseModel
 
 class BenchmarkImportStatus(models.TextChoices):
     CONFIGURED = "configured", "Configured"
+    CHECKING_PARITY = "checking_parity", "Checking parity"
     PARITY_FAILED = "parity_failed", "Parity failed"
     PARITY_PASSED = "parity_passed", "Parity passed"
+    LOCKING = "locking", "Locking"
     LOCKED = "locked", "Locked"
 
 
@@ -124,6 +126,21 @@ class HarnessBenchmarkImport(BaseModel):
     runtime_config = models.JSONField(default=dict)
     parity_report = models.JSONField(null=True, blank=True)
     parity_matched = models.BooleanField(default=False)
+    parity_job = models.ForeignKey(
+        "simulate.HostedHarnessJob",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="benchmark_parity_imports",
+    )
+    lock_job = models.ForeignKey(
+        "simulate.HostedHarnessJob",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="benchmark_lock_imports",
+    )
+    job_failure = models.JSONField(null=True, blank=True)
     locked_environment_release = models.ForeignKey(
         "simulate.HarnessEnvironmentRelease",
         on_delete=models.PROTECT,

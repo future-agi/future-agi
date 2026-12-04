@@ -28529,10 +28529,6 @@ export type HarnessBenchmarkTrialArtifactsApiEnvAssertionResults = {
   [key: string]: boolean;
 };
 
-export type HarnessBenchmarkTrialArtifactsApiEnvAssertionChecksItem = {
-  [key: string]: unknown;
-};
-
 export interface HarnessBenchmarkTrialArtifactsApi {
   final_db?: HarnessBenchmarkTrialArtifactsApiFinalDb;
   /** @maxLength 128 */
@@ -28549,7 +28545,6 @@ export interface HarnessBenchmarkTrialArtifactsApi {
   outputs?: string[];
   assertion_results?: HarnessBenchmarkTrialArtifactsApiAssertionResults;
   env_assertion_results?: HarnessBenchmarkTrialArtifactsApiEnvAssertionResults;
-  env_assertion_checks?: HarnessBenchmarkTrialArtifactsApiEnvAssertionChecksItem[];
   nl_assertions_ungraded?: boolean;
   /** @maxLength 32 */
   grading_status?: string;
@@ -29571,6 +29566,7 @@ export interface HarnessBenchmarkParitySummaryApi {
   fixture_digest?: string;
   source_mode?: string;
   world_runtime?: string;
+  source_digest?: string;
 }
 
 export interface HarnessBenchmarkReleaseMetadataApi {
@@ -38593,6 +38589,87 @@ export interface HarnessFailureApi {
   message: string;
 }
 
+export type HarnessBenchmarkVerdictApiSchemaVersion =
+  (typeof HarnessBenchmarkVerdictApiSchemaVersion)[keyof typeof HarnessBenchmarkVerdictApiSchemaVersion];
+
+export const HarnessBenchmarkVerdictApiSchemaVersion = {
+  "futureagibenchmark-verdictv1": "futureagi.benchmark-verdict.v1",
+} as const;
+
+export type HarnessBenchmarkVerdictApiGradingStatus =
+  (typeof HarnessBenchmarkVerdictApiGradingStatus)[keyof typeof HarnessBenchmarkVerdictApiGradingStatus];
+
+export const HarnessBenchmarkVerdictApiGradingStatus = {
+  graded: "graded",
+  partial: "partial",
+  ungraded: "ungraded",
+} as const;
+
+export type HarnessBenchmarkVerdictApiDetails = { [key: string]: unknown };
+
+export interface HarnessBenchmarkVerdictApi {
+  schema_version?: HarnessBenchmarkVerdictApiSchemaVersion;
+  /** @maxLength 128 */
+  grader_kind: string;
+  /** @maxLength 128 */
+  benchmark_id?: string;
+  /** @maxLength 160 */
+  release_id?: string;
+  /** @maxLength 128 */
+  upstream_revision?: string;
+  /** @maxLength 255 */
+  task_id?: string;
+  passed: boolean;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  reward?: number;
+  timed_out?: boolean;
+  errored?: boolean;
+  /** @maxLength 2000 */
+  reason?: string;
+  grading_status?: HarnessBenchmarkVerdictApiGradingStatus;
+  nl_assertions_ungraded?: boolean;
+  /** @maxLength 64 */
+  world_runtime?: string;
+  /** @maxLength 64 */
+  verification_mode?: string;
+  db_hash_match?: boolean;
+  /** @maxLength 64 */
+  db_hash_algorithm?: string;
+  /** @maxLength 128 */
+  final_db_hash?: string;
+  /** @maxLength 128 */
+  expected_db_hash?: string;
+  /** @maxLength 128 */
+  user_db_hash?: string;
+  /** @maxLength 128 */
+  expected_user_db_hash?: string;
+  actions_matched?: boolean;
+  outputs_matched?: boolean;
+  env_assertions_matched?: boolean;
+  nl_assertions_matched?: boolean;
+  reward_basis?: string[];
+  /**
+   * @minimum 0
+   * @maximum 10000
+   */
+  turns_used?: number;
+  /**
+   * @minimum 1
+   * @maximum 10000
+   */
+  max_turns?: number;
+  /** @maxLength 255 */
+  judge_model_id?: string;
+  /** @maxLength 128 */
+  judge_prompt_digest?: string;
+  /** @maxLength 64 */
+  graded_at?: string;
+  details?: HarnessBenchmarkVerdictApiDetails;
+}
+
 export interface HarnessResultReceiptApi {
   schema_version: HarnessResultReceiptApiSchemaVersion;
   job_id: string;
@@ -38632,6 +38709,7 @@ export interface HarnessResultReceiptApi {
   digest: string;
   benchmark_artifacts?: HarnessBenchmarkTrialArtifactsApi;
   benchmark_trial_artifacts?: HarnessBenchmarkTrialArtifactsApi;
+  benchmark_verdict?: HarnessBenchmarkVerdictApi;
 }
 
 export type HarnessScenarioOperationApiOperation =
@@ -58288,8 +58366,10 @@ export type HarnessBenchmarkImportApiStatus =
 
 export const HarnessBenchmarkImportApiStatus = {
   configured: "configured",
+  checking_parity: "checking_parity",
   parity_failed: "parity_failed",
   parity_passed: "parity_passed",
+  locking: "locking",
   locked: "locked",
 } as const;
 
@@ -58307,6 +58387,42 @@ export type HarnessBenchmarkImportApiTaskSelectionMode =
 export const HarnessBenchmarkImportApiTaskSelectionMode = {
   all: "all",
   subset: "subset",
+} as const;
+
+export type HarnessBenchmarkImportApiParityJobStatus =
+  (typeof HarnessBenchmarkImportApiParityJobStatus)[keyof typeof HarnessBenchmarkImportApiParityJobStatus];
+
+export const HarnessBenchmarkImportApiParityJobStatus = {
+  received: "received",
+  queued: "queued",
+  admitted: "admitted",
+  provisioning: "provisioning",
+  running: "running",
+  finalizing: "finalizing",
+  cleaning_up: "cleaning_up",
+  retry_wait: "retry_wait",
+  parked: "parked",
+  completed: "completed",
+  failed: "failed",
+  canceled: "canceled",
+} as const;
+
+export type HarnessBenchmarkImportApiLockJobStatus =
+  (typeof HarnessBenchmarkImportApiLockJobStatus)[keyof typeof HarnessBenchmarkImportApiLockJobStatus];
+
+export const HarnessBenchmarkImportApiLockJobStatus = {
+  received: "received",
+  queued: "queued",
+  admitted: "admitted",
+  provisioning: "provisioning",
+  running: "running",
+  finalizing: "finalizing",
+  cleaning_up: "cleaning_up",
+  retry_wait: "retry_wait",
+  parked: "parked",
+  completed: "completed",
+  failed: "failed",
+  canceled: "canceled",
 } as const;
 
 export type HarnessBenchmarkParityRowApiUpstream =
@@ -58380,6 +58496,7 @@ export interface HarnessBenchmarkParityReportApi {
   non_deterministic_pinning?: HarnessBenchmarkNonDeterministicPinningApi;
   source_mode?: string;
   world_runtime?: string;
+  source_digest?: string;
 }
 
 export interface HarnessBenchmarkLockedReleaseRefApi {
@@ -58390,6 +58507,15 @@ export interface HarnessBenchmarkLockedReleaseRefApi {
   suite_release_digest?: string;
   environment_id?: string;
   locked_at?: string;
+}
+
+export interface HarnessBenchmarkJobFailureApi {
+  /** @maxLength 128 */
+  code: string;
+  /** @maxLength 2000 */
+  message: string;
+  /** @maxLength 128 */
+  stage?: string;
 }
 
 export interface HarnessBenchmarkImportApi {
@@ -58436,6 +58562,11 @@ export interface HarnessBenchmarkImportApi {
   created_at?: string;
   source_mode?: string;
   world_runtime?: string;
+  parity_job_id?: string;
+  parity_job_status?: HarnessBenchmarkImportApiParityJobStatus;
+  lock_job_id?: string;
+  lock_job_status?: HarnessBenchmarkImportApiLockJobStatus;
+  job_failure?: HarnessBenchmarkJobFailureApi;
 }
 
 export type HarnessBenchmarkImportForbiddenApiType =

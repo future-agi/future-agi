@@ -1130,7 +1130,15 @@ def _apply_receipt_to_call(
     )
 
     benchmark_env = job.environment if job.environment_id else job
-    if is_public_benchmark_environment(benchmark_env):
+    if (
+        is_public_benchmark_environment(benchmark_env)
+        and body.get("status") != "skipped"
+    ):
+        benchmark_verdict = (
+            body.get("benchmark_verdict")
+            if isinstance(body.get("benchmark_verdict"), dict)
+            else None
+        )
         benchmark_artifacts = (
             body.get("benchmark_artifacts")
             if isinstance(body.get("benchmark_artifacts"), dict)
@@ -1143,11 +1151,16 @@ def _apply_receipt_to_call(
         verdict = grade_benchmark_trial(
             benchmark_env,
             call,
+            verdict=benchmark_verdict,
             artifacts=benchmark_artifacts,
             scenario_key=metadata.get(SCENARIO_KEY),
             save=False,
+            trusted_runner_receipt=True,
         )
-        if verdict is not None and body.get("status") in _NEUTRAL_RECEIPT_STATUSES:
+        if verdict is not None and (
+            body.get("status") in _NEUTRAL_RECEIPT_STATUSES
+            or benchmark_verdict is not None
+        ):
             metadata = dict(call.call_metadata or {})
             metadata["harness_outcome_status"] = _authoritative_benchmark_status(
                 verdict

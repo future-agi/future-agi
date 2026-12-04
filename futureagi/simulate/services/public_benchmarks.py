@@ -1,7 +1,8 @@
 """Public benchmarks as locked, immutable environment releases with their own graders.
 
-Uses byte-identical revision-keyed reference trajectory fixtures synced with
-``fi.alk.bench.reference_trajectories`` (zero split-brain partial merges).
+Platform acts as a thin control plane: parity verification, release sealing, and
+world-backed trial grading execute inside isolated E2B sandboxes via ALK
+(``fi.alk.bench.hosted_benchmark_entrypoint`` and ``hosted_entrypoint``).
 
 Locked benchmark releases reuse ``HarnessEnvironmentRelease``, ``HarnessSuiteRelease``,
 ``HostedHarnessJob``, ``HarnessEnvironmentVersion``, ``HarnessSuiteVersion``, and
@@ -13,9 +14,10 @@ from __future__ import annotations
 import math
 import secrets
 import uuid
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from datetime import timedelta
+from typing import Any, Literal
 
 import structlog
 from django.conf import settings
@@ -50,7 +52,6 @@ from simulate.services.harness_releases import (
     HOSTED_AGENT,
     hosted_agent_binding,
     owned_by_organization,
-    upload_release_archive,
 )
 from simulate.services.harness_versioning.release_versions import land_release_pair
 from simulate.services.hosted_harness import (
@@ -80,9 +81,8 @@ from simulate.services.public_benchmark_runtime import (
 from simulate.services.public_benchmark_runtime import (
     SOURCE_MODE_BUNDLED_FIXTURES,
     SUPPORTED_PARITY_FIX_ACTIONS,
-    assert_upstream_revision_matches,
+    benchmark_job_payload,
     grade_benchmark_trial_impl,
-    prepare_sealed_archives,
     safe_task_slug,
 )
 from simulate.services.public_benchmark_runtime import (
@@ -102,36 +102,6 @@ from simulate.services.public_benchmark_runtime import (
 )
 from simulate.services.public_benchmark_runtime import (
     WORLD_RUNTIME_TAU_BENCH as WORLD_RUNTIME_TAU_BENCH,
-)
-from simulate.services.public_benchmark_runtime import (
-    PreparedBenchmarkArchives as _PreparedBenchmarkArchives,
-)
-from simulate.services.public_benchmark_runtime import (
-    assert_upstream_source_digest_unchanged as assert_upstream_source_digest_unchanged,
-)
-from simulate.services.public_benchmark_runtime import (
-    clear_upstream_domain_cache as clear_upstream_domain_cache,
-)
-from simulate.services.public_benchmark_runtime import (
-    configured_upstream_source_path as _configured_upstream_source_path,
-)
-from simulate.services.public_benchmark_runtime import (
-    evaluate_parity as _evaluate_parity,
-)
-from simulate.services.public_benchmark_runtime import (
-    load_platform_upstream_domain as _load_platform_upstream_domain,
-)
-from simulate.services.public_benchmark_runtime import (
-    source_mode_for_spec as _source_mode_for_spec,
-)
-from simulate.services.public_benchmark_runtime import (
-    upstream_task_id as _upstream_task_id,
-)
-from simulate.services.public_benchmark_runtime import (
-    upstream_tasks_by_split as _upstream_tasks_by_split,
-)
-from simulate.services.public_benchmark_runtime import (
-    world_runtime_for_spec as _world_runtime_for_spec,
 )
 
 logger = structlog.get_logger(__name__)
@@ -165,6 +135,8 @@ class BenchmarkRevision:
     label: str
     release_prefix: str
     released_at: str
+    pinned_archive_url: str | None = None
+    expected_sha256: str | None = None
 
     def as_dict(self) -> dict[str, str]:
         return {
@@ -689,19 +661,22 @@ def _org_private_benchmark_specs(organization: Any) -> list[BenchmarkSpec]:
 # --- Task pools & split discipline -------------------------------------------------------------
 
 
-def _test_tasks_for_spec(
-    spec: BenchmarkSpec, *, domain_bundle: Any = None
-) -> list[str]:
+def _default_source_mode(spec: BenchmarkSpec) -> str:
+    if spec.id in ("tau-bench-retail", "tau-bench-airline", "tau2-bench"):
+        return SOURCE_MODE_PINNED_ARCHIVE
+    return SOURCE_MODE_BUNDLED_FIXTURES
+
+
+def _default_world_runtime(spec: BenchmarkSpec) -> str | None:
+    if spec.id in ("tau-bench-retail", "tau-bench-airline"):
+        return WORLD_RUNTIME_TAU_BENCH
+    if spec.id == "tau2-bench":
+        return WORLD_RUNTIME_TAU2_BENCH
+    return None
+
+
+def _test_tasks_for_spec(spec: BenchmarkSpec) -> list[str]:
     """Official held-out test task IDs for ``spec`` (never placed in TRAIN)."""
-    if domain_bundle is not None:
-        by_split = _upstream_tasks_by_split(spec, domain_bundle)
-        upstream_ids = [
-            _upstream_task_id(task)
-            for task in by_split["test"]
-            if _upstream_task_id(task)
-        ]
-        if upstream_ids:
-            return upstream_ids
     seen: set[str] = set()
     ordered: list[str] = []
     for tid in spec.sample_tasks:
@@ -719,37 +694,14 @@ def _test_tasks_for_spec(
     return ordered[: spec.upstream_total_tasks]
 
 
-def _train_tasks_for_spec(
-    spec: BenchmarkSpec, *, domain_bundle: Any = None
-) -> list[str]:
+def _train_tasks_for_spec(spec: BenchmarkSpec) -> list[str]:
     """Official train task IDs for ``spec`` (strictly disjoint from test task IDs)."""
     if spec.test_only:
         return []
-    if domain_bundle is not None:
-        by_split = _upstream_tasks_by_split(spec, domain_bundle)
-        return [
-            _upstream_task_id(task)
-            for task in by_split["train"]
-            if _upstream_task_id(task)
-        ]
     train_total = int(spec.default_splits.get("train", 0))
     if train_total <= 0:
         return []
     return [f"{spec.domain}-train-{index}" for index in range(1, train_total + 1)]
-
-
-def _validation_tasks_for_spec(
-    spec: BenchmarkSpec, *, domain_bundle: Any = None
-) -> list[str]:
-    """Official held-out validation/dev task IDs for ``spec`` when upstream is mounted."""
-    if domain_bundle is None:
-        return []
-    by_split = _upstream_tasks_by_split(spec, domain_bundle)
-    return [
-        _upstream_task_id(task)
-        for task in by_split["validation"]
-        if _upstream_task_id(task)
-    ]
 
 
 def _is_train_task_id(spec: BenchmarkSpec, task_id: str) -> bool:
@@ -821,22 +773,8 @@ def get_benchmark_spec(benchmark_id: str, *, organization: Any = None) -> Benchm
 
 def _catalog_entry_for_spec(spec: BenchmarkSpec) -> dict[str, Any]:
     entry = spec.as_catalog_dict()
-    source, domain_bundle = _load_platform_upstream_domain(spec)
-    entry["source_mode"] = _source_mode_for_spec(spec, source)
-    entry["world_runtime"] = _world_runtime_for_spec(
-        spec, has_upstream=(domain_bundle is not None)
-    )
-    if domain_bundle is not None:
-        train_ids = _train_tasks_for_spec(spec, domain_bundle=domain_bundle)
-        val_ids = _validation_tasks_for_spec(spec, domain_bundle=domain_bundle)
-        test_ids = _test_tasks_for_spec(spec, domain_bundle=domain_bundle)
-        splits: dict[str, int] = {"train": len(train_ids), "test": len(test_ids)}
-        if val_ids:
-            splits["validation"] = len(val_ids)
-        entry["default_splits"] = splits
-        if test_ids:
-            entry["upstream_total_tasks"] = len(test_ids)
-            entry["sample_tasks"] = test_ids[:20]
+    entry["source_mode"] = _default_source_mode(spec)
+    entry["world_runtime"] = _default_world_runtime(spec)
     return entry
 
 
@@ -878,6 +816,8 @@ def get_scoped_benchmark_import(
             "locked_suite_release",
             "environment_job",
             "supersedes_environment",
+            "parity_job",
+            "lock_job",
         )
         .first()
     )
@@ -936,17 +876,38 @@ def serialize_benchmark_import(
         and benchmark_import.locked_environment_release
         else {}
     )
-    has_upstream = _configured_upstream_source_path(spec) is not None
     source_mode = (
         parity.get("source_mode")
         or env_manifest.get("source_mode")
-        or _source_mode_for_spec(spec)
+        or _default_source_mode(spec)
     )
     world_runtime = (
         parity.get("world_runtime")
         or env_manifest.get("world_runtime")
-        or _world_runtime_for_spec(spec, has_upstream=has_upstream)
+        or _default_world_runtime(spec)
     )
+    parity_job = benchmark_import.parity_job if benchmark_import.parity_job_id else None
+    lock_job = benchmark_import.lock_job if benchmark_import.lock_job_id else None
+    job_failure = benchmark_import.job_failure
+    if job_failure is None:
+        for linked_job in (lock_job, parity_job):
+            if (
+                linked_job is not None
+                and linked_job.state
+                in (HostedHarnessJob.State.FAILED, HostedHarnessJob.State.CANCELED)
+                and isinstance(linked_job.failure, Mapping)
+            ):
+                job_failure = {
+                    "code": str(
+                        linked_job.failure.get("code") or "benchmark_job_failed"
+                    ),
+                    "message": str(
+                        linked_job.failure.get("message")
+                        or "Benchmark worker job failed."
+                    ),
+                    "stage": str(linked_job.failure.get("stage") or "running"),
+                }
+                break
     return {
         "id": str(benchmark_import.id),
         "benchmark_id": benchmark_import.benchmark_id,
@@ -984,6 +945,17 @@ def serialize_benchmark_import(
         "runtime_config": dict(benchmark_import.runtime_config or {}),
         "parity": benchmark_import.parity_report,
         "parity_matched": benchmark_import.parity_matched,
+        "parity_job_id": (
+            str(benchmark_import.parity_job_id)
+            if benchmark_import.parity_job_id
+            else None
+        ),
+        "parity_job_status": parity_job.state if parity_job is not None else None,
+        "lock_job_id": (
+            str(benchmark_import.lock_job_id) if benchmark_import.lock_job_id else None
+        ),
+        "lock_job_status": lock_job.state if lock_job is not None else None,
+        "job_failure": job_failure,
         "locked_release": _locked_release_summary(benchmark_import),
         "locked_environment_release_id": (
             str(benchmark_import.locked_environment_release_id)
@@ -1024,14 +996,13 @@ def _resolve_task_selection(
     task_selection_mode: str,
     subset_size: int | None,
     selected_task_ids: list[str] | None,
-    domain_bundle: Any = None,
 ) -> tuple[str, list[str], bool, str, dict[str, int]]:
     """Resolve task IDs and splits while NEVER placing official test/validation tasks into TRAIN."""
-    test_tasks = _test_tasks_for_spec(spec, domain_bundle=domain_bundle)
-    train_tasks = _train_tasks_for_spec(spec, domain_bundle=domain_bundle)
-    val_tasks = _validation_tasks_for_spec(spec, domain_bundle=domain_bundle)
+    test_tasks = _test_tasks_for_spec(spec)
+    train_tasks = _train_tasks_for_spec(spec)
+    val_tasks: list[str] = []
     upstream_test_total = len(test_tasks) if test_tasks else spec.upstream_total_tasks
-    valid_task_set = set(test_tasks) | set(train_tasks) | set(val_tasks)
+    valid_task_set = set(test_tasks) | set(train_tasks)
 
     mode = str(task_selection_mode or BenchmarkTaskSelectionMode.ALL).strip().lower()
     if mode not in (BenchmarkTaskSelectionMode.ALL, BenchmarkTaskSelectionMode.SUBSET):
@@ -1048,8 +1019,6 @@ def _resolve_task_selection(
     ):
         chosen_all = [*train_tasks, *val_tasks, *test_tasks]
         splits: dict[str, int] = {"train": len(train_tasks), "test": len(test_tasks)}
-        if val_tasks:
-            splits["validation"] = len(val_tasks)
         return (
             BenchmarkTaskSelectionMode.ALL,
             chosen_all,
@@ -1059,14 +1028,9 @@ def _resolve_task_selection(
         )
 
     if selected_task_ids:
-        aliases = (
-            dict(getattr(domain_bundle, "task_aliases", None) or {})
-            if domain_bundle is not None
-            else {}
-        )
         deduped = list(
             dict.fromkeys(
-                aliases.get(str(task_id).strip(), str(task_id).strip())
+                str(task_id).strip()
                 for task_id in selected_task_ids
                 if str(task_id).strip()
             )
@@ -1278,27 +1242,15 @@ def create_benchmark_import(
                 status_code=400,
             )
 
-    source, domain_bundle = _load_platform_upstream_domain(spec)
-    if source is not None:
-        assert_upstream_revision_matches(
-            source,
-            requested_revision=revision,
-            benchmark_id=spec.id,
-        )
     resolved_mode, chosen_tasks, is_subset, subset_label, splits = (
         _resolve_task_selection(
             spec,
             task_selection_mode=task_selection_mode,
             subset_size=subset_size,
             selected_task_ids=selected_task_ids,
-            domain_bundle=domain_bundle,
         )
     )
-    upstream_total_tasks = (
-        len(_test_tasks_for_spec(spec, domain_bundle=domain_bundle))
-        if domain_bundle is not None
-        else spec.upstream_total_tasks
-    )
+    upstream_total_tasks = spec.upstream_total_tasks
 
     resolved_repeats = spec.default_repeats if repeats is None else int(repeats)
     if resolved_repeats < 1 or resolved_repeats > 16:
@@ -1342,66 +1294,307 @@ def create_benchmark_import(
     )
 
 
-# --- Runtime config drift & parity verification (delegated to public_benchmark_runtime.parity) --
+# --- E2B parity check & release sealing dispatch (thin control plane) --------------------------
+
+
+def _resolve_dispatch_base_url(endpoint_base_url: str | None) -> str:
+    if endpoint_base_url and str(endpoint_base_url).strip():
+        return str(endpoint_base_url).strip()
+    from simulate.services.hosted_harness_ingress import public_base_url
+
+    return public_base_url(None)
+
+
+_TERMINAL_JOB_STATES = frozenset(
+    {
+        HostedHarnessJob.State.COMPLETED,
+        HostedHarnessJob.State.FAILED,
+        HostedHarnessJob.State.CANCELED,
+    }
+)
+
+
+_ORPHANED_QUEUED_GRACE = timedelta(minutes=5)
+
+
+def _is_job_actively_in_flight(job: HostedHarnessJob | None) -> bool:
+    """True when a linked worker job exists and is actively running or freshly queued."""
+    if job is None or job.state in _TERMINAL_JOB_STATES:
+        return False
+    if (
+        job.state == HostedHarnessJob.State.QUEUED
+        and job.current_attempt_number == 0
+        and job.created_at is not None
+        and (timezone.now() - job.created_at) > _ORPHANED_QUEUED_GRACE
+    ):
+        return False
+    return True
+
+
+def _dispatch_benchmark_worker_job(
+    benchmark_import: HarnessBenchmarkImport,
+    *,
+    action: Literal["parity", "seal"],
+    endpoint_base_url: str | None = None,
+    runtime_config: Mapping[str, Any] | None = None,
+    reset_runtime_to_upstream: bool = False,
+    name: str | None = None,
+) -> HarnessBenchmarkImport:
+    """Create and dispatch an E2B ``HostedHarnessJob`` for parity verification or sealing."""
+    from simulate.temporal.client import start_hosted_harness_gateway_workflow
+
+    base_url = _resolve_dispatch_base_url(endpoint_base_url)
+
+    with transaction.atomic():
+        locked_import = (
+            HarnessBenchmarkImport.no_workspace_objects.select_for_update(of=("self",))
+            .select_related(
+                "organization",
+                "workspace",
+                "parity_job",
+                "lock_job",
+                "locked_environment_release",
+                "locked_suite_release",
+                "environment_job",
+                "supersedes_environment",
+            )
+            .get(id=benchmark_import.id)
+        )
+        spec = get_benchmark_spec(
+            locked_import.benchmark_id,
+            organization=locked_import.organization,
+        )
+        previous_status = locked_import.status
+        previous_runtime_config = dict(locked_import.runtime_config or {})
+        previous_name = locked_import.name
+        previous_parity_job_id = locked_import.parity_job_id
+        previous_lock_job_id = locked_import.lock_job_id
+        if action == "parity":
+            if locked_import.status == BenchmarkImportStatus.LOCKED:
+                raise HostedHarnessError(
+                    "benchmark_import_locked",
+                    "This benchmark import is already locked and immutable.",
+                    status_code=409,
+                )
+            if (
+                locked_import.status == BenchmarkImportStatus.CHECKING_PARITY
+                and _is_job_actively_in_flight(locked_import.parity_job)
+            ):
+                raise HostedHarnessError(
+                    "parity_check_in_progress",
+                    "A parity check is already running for this benchmark import.",
+                    status_code=409,
+                )
+            if (
+                locked_import.status == BenchmarkImportStatus.LOCKING
+                and _is_job_actively_in_flight(locked_import.lock_job)
+            ):
+                raise HostedHarnessError(
+                    "benchmark_lock_in_progress",
+                    "This benchmark import is currently locking.",
+                    status_code=409,
+                )
+            if reset_runtime_to_upstream:
+                locked_import.runtime_config = dict(spec.upstream_runtime_config)
+            elif runtime_config is not None:
+                locked_import.runtime_config = {
+                    **dict(locked_import.runtime_config or {}),
+                    **dict(runtime_config),
+                }
+        else:
+            assert_import_ready_to_lock(locked_import)
+            if name and str(name).strip():
+                locked_import.name = str(name).strip()[:255]
+
+        payload = benchmark_job_payload(
+            locked_import.organization,
+            benchmark_import=locked_import,
+            spec=spec,
+            action=action,
+            name=locked_import.name,
+        )
+        job, _ = create_hosted_job(
+            locked_import.organization,
+            payload,
+            idempotency_key=f"benchmark-{action}:{locked_import.id}:{uuid.uuid4()}",
+            workspace=locked_import.workspace,
+        )
+        if action == "parity":
+            locked_import.parity_job = job
+            locked_import.status = BenchmarkImportStatus.CHECKING_PARITY
+            locked_import.job_failure = None
+            locked_import.save(
+                update_fields=[
+                    "runtime_config",
+                    "parity_job",
+                    "status",
+                    "job_failure",
+                    "updated_at",
+                ]
+            )
+        else:
+            locked_import.lock_job = job
+            locked_import.status = BenchmarkImportStatus.LOCKING
+            locked_import.job_failure = None
+            locked_import.save(
+                update_fields=[
+                    "name",
+                    "lock_job",
+                    "status",
+                    "job_failure",
+                    "updated_at",
+                ]
+            )
+
+    retry_cfg = job.payload["retry"]
+    try:
+        start_hosted_harness_gateway_workflow(
+            str(job.id),
+            base_url,
+            retry_cfg["max_infrastructure_attempts"],
+            retry_cfg["initial_backoff_seconds"],
+            retry_cfg["max_backoff_seconds"],
+        )
+    except HostedHarnessError as exc:
+        _revert_failed_dispatch(
+            locked_import.id,
+            job.id,
+            action=action,
+            previous_status=previous_status,
+            previous_runtime_config=previous_runtime_config,
+            previous_name=previous_name,
+            previous_job_id=(
+                previous_parity_job_id if action == "parity" else previous_lock_job_id
+            ),
+            code=exc.code,
+            message=exc.message,
+            stage="checking_parity" if action == "parity" else "locking",
+        )
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "benchmark_worker_dispatch_failed",
+            import_id=str(locked_import.id),
+            job_id=str(job.id),
+            action=action,
+            error_type=type(exc).__name__,
+        )
+        _revert_failed_dispatch(
+            locked_import.id,
+            job.id,
+            action=action,
+            previous_status=previous_status,
+            previous_runtime_config=previous_runtime_config,
+            previous_name=previous_name,
+            previous_job_id=(
+                previous_parity_job_id if action == "parity" else previous_lock_job_id
+            ),
+            code="benchmark_scheduler_unavailable",
+            message="Hosted harness scheduler is unavailable",
+            stage="checking_parity" if action == "parity" else "locking",
+        )
+        raise HostedHarnessError(
+            "benchmark_scheduler_unavailable",
+            "Hosted harness scheduler is unavailable",
+            status_code=503,
+            retryable=True,
+        ) from exc
+
+    return locked_import
+
+
+def _revert_failed_dispatch(
+    import_id: uuid.UUID,
+    job_id: uuid.UUID,
+    *,
+    action: Literal["parity", "seal"],
+    previous_status: str,
+    previous_runtime_config: dict[str, Any],
+    previous_name: str,
+    previous_job_id: uuid.UUID | None,
+    code: str,
+    message: str,
+    stage: str,
+) -> None:
+    """Roll back an unscheduled dispatch without clobbering an already-running worker job."""
+    now = timezone.now()
+    failure = {
+        "domain": "infrastructure",
+        "stage": stage,
+        "code": code,
+        "message": message,
+    }
+    with transaction.atomic():
+        updated = HostedHarnessJob.no_workspace_objects.filter(
+            id=job_id,
+            state=HostedHarnessJob.State.QUEUED,
+        ).update(
+            state=HostedHarnessJob.State.FAILED,
+            current_stage=HostedHarnessJob.State.FAILED,
+            failure=failure,
+            terminal_at=now,
+            content_updated_at=now,
+            updated_at=now,
+        )
+        if not updated:
+            return
+        restore_fields: dict[str, Any] = {
+            "status": previous_status,
+            "job_failure": {"code": code, "message": message, "stage": stage},
+            "updated_at": now,
+        }
+        if action == "parity":
+            restore_fields["parity_job_id"] = previous_job_id
+            restore_fields["runtime_config"] = previous_runtime_config
+            HarnessBenchmarkImport.no_workspace_objects.filter(
+                id=import_id, parity_job_id=job_id
+            ).update(**restore_fields)
+        else:
+            restore_fields["lock_job_id"] = previous_job_id
+            restore_fields["name"] = previous_name
+            HarnessBenchmarkImport.no_workspace_objects.filter(
+                id=import_id, lock_job_id=job_id
+            ).update(**restore_fields)
 
 
 def run_benchmark_parity_check(
     benchmark_import: HarnessBenchmarkImport,
     *,
     runtime_config: Mapping[str, Any] | None = None,
+    endpoint_base_url: str | None = None,
 ) -> HarnessBenchmarkImport:
-    """Execute real reference-trajectory parity check against the benchmark grader (Step 3)."""
-    if benchmark_import.status == BenchmarkImportStatus.LOCKED:
-        raise HostedHarnessError(
-            "benchmark_import_locked",
-            "This benchmark import is already locked and immutable.",
-            status_code=409,
-        )
-
-    spec = get_benchmark_spec(
-        benchmark_import.benchmark_id,
-        organization=benchmark_import.organization,
+    """Dispatch E2B reference-trajectory parity check for ``benchmark_import`` (Step 3)."""
+    return _dispatch_benchmark_worker_job(
+        benchmark_import,
+        action="parity",
+        endpoint_base_url=endpoint_base_url,
+        runtime_config=runtime_config,
     )
-    merged_runtime = {
-        **dict(benchmark_import.runtime_config or {}),
-        **(dict(runtime_config or {})),
-    }
-    report = _evaluate_parity(
-        spec,
-        upstream_revision=benchmark_import.upstream_revision,
-        runtime_config=merged_runtime,
-        repeats=benchmark_import.repeats,
-    )
-    benchmark_import.runtime_config = merged_runtime
-    benchmark_import.parity_report = report
-    benchmark_import.parity_matched = bool(report["is_matched"])
-    benchmark_import.status = (
-        BenchmarkImportStatus.PARITY_PASSED
-        if report["is_matched"]
-        else BenchmarkImportStatus.PARITY_FAILED
-    )
-    benchmark_import.save(
-        update_fields=[
-            "runtime_config",
-            "parity_report",
-            "parity_matched",
-            "status",
-            "updated_at",
-        ]
-    )
-    return benchmark_import
 
 
 def apply_benchmark_parity_fix(
     benchmark_import: HarnessBenchmarkImport,
     *,
     action: str,
+    endpoint_base_url: str | None = None,
 ) -> HarnessBenchmarkImport:
-    """Apply an explicit runtime-limit / config-match fix (stripping extra keys) and re-run parity."""
+    """Reset runtime_config cleanly to upstream and dispatch a fresh E2B parity check."""
     if benchmark_import.status == BenchmarkImportStatus.LOCKED:
         raise HostedHarnessError(
             "benchmark_import_locked",
             "This benchmark import is already locked and immutable.",
+            status_code=409,
+        )
+    if (
+        benchmark_import.status == BenchmarkImportStatus.CHECKING_PARITY
+        and _is_job_actively_in_flight(benchmark_import.parity_job)
+    ) or (
+        benchmark_import.status == BenchmarkImportStatus.LOCKING
+        and _is_job_actively_in_flight(benchmark_import.lock_job)
+    ):
+        raise HostedHarnessError(
+            "benchmark_job_in_progress",
+            "A benchmark worker job is already in progress for this import.",
             status_code=409,
         )
     if action not in SUPPORTED_PARITY_FIX_ACTIONS:
@@ -1419,33 +1612,39 @@ def apply_benchmark_parity_fix(
             status_code=409,
         )
 
-    spec = get_benchmark_spec(
-        benchmark_import.benchmark_id,
-        organization=benchmark_import.organization,
-    )
-    # Reset cleanly to exact upstream runtime_config (stripping extra non-upstream keys)
-    benchmark_import.runtime_config = dict(spec.upstream_runtime_config)
-    benchmark_import.save(update_fields=["runtime_config", "updated_at"])
-    return run_benchmark_parity_check(benchmark_import)
-
-
-# --- Sealed .tar.gz release archive builder (delegated to public_benchmark_runtime.sealing) ----
-
-
-def _prepare_sealed_archives(
-    benchmark_import: HarnessBenchmarkImport,
-    spec: BenchmarkSpec,
-    report: Mapping[str, Any],
-) -> _PreparedBenchmarkArchives:
-    return prepare_sealed_archives(
+    return _dispatch_benchmark_worker_job(
         benchmark_import,
-        spec,
-        report,
-        is_train_task_id_fn=_is_train_task_id,
-        is_validation_task_id_fn=_is_validation_task_id,
-        test_only_rl_message=TEST_ONLY_RL_MESSAGE,
-        rl_train_split_message=RL_TRAIN_SPLIT_MESSAGE,
+        action="parity",
+        endpoint_base_url=endpoint_base_url,
+        reset_runtime_to_upstream=True,
     )
+
+
+# --- Release finalization & split assignment ---------------------------------------------------
+
+
+def _task_split_map_from_sealed(
+    suite_manifest: Mapping[str, Any],
+    personas: list[dict[str, Any]],
+) -> dict[str, str]:
+    split_map: dict[str, str] = {}
+    for entry in suite_manifest.get("scenarios") or ():
+        if isinstance(entry, Mapping):
+            key = str(entry.get("key") or entry.get("task_id") or "").strip()
+            split = str(entry.get("split") or "").strip().lower()
+            if key and split in ("train", "validation", "test"):
+                split_map[key] = split
+    for persona in personas:
+        if isinstance(persona, Mapping):
+            key = str(persona.get("scenario_key") or persona.get("name") or "").strip()
+            split = str(persona.get("split") or "").strip().lower()
+            if (
+                key
+                and key not in split_map
+                and split in ("train", "validation", "test")
+            ):
+                split_map[key] = split
+    return split_map
 
 
 def _assign_locked_splits(
@@ -1453,13 +1652,20 @@ def _assign_locked_splits(
     scenarios: list[HostedHarnessScenario],
     *,
     locked_version: HarnessLockedVersion,
+    task_splits: Mapping[str, str] | None = None,
 ) -> tuple[int, int]:
     """Assign splits strictly by task pool: official test tasks NEVER enter TRAIN."""
+    split_lookup = dict(task_splits or {})
     per_scenario: list[tuple[HostedHarnessScenario, str]] = []
     train_actual = 0
     test_actual = 0
     for row in scenarios:
-        if not spec.test_only and _is_train_task_id(spec, row.scenario_key):
+        declared = split_lookup.get(row.scenario_key)
+        is_train = not spec.test_only and (
+            declared == "train"
+            or (declared is None and _is_train_task_id(spec, row.scenario_key))
+        )
+        if is_train:
             per_scenario.append((row, TaskSplit.TRAIN))
             train_actual += 1
         else:
@@ -1489,11 +1695,34 @@ def _assign_locked_splits(
     return train_actual, test_actual
 
 
-def _assert_import_ready_to_lock(locked_import: HarnessBenchmarkImport) -> None:
+def assert_import_ready_to_lock(
+    locked_import: HarnessBenchmarkImport,
+    *,
+    allow_locking_status: bool = False,
+) -> None:
     if locked_import.status == BenchmarkImportStatus.LOCKED:
         raise HostedHarnessError(
             "benchmark_import_locked",
             "This benchmark import is already locked and immutable.",
+            status_code=409,
+        )
+    if (
+        locked_import.status == BenchmarkImportStatus.CHECKING_PARITY
+        and _is_job_actively_in_flight(locked_import.parity_job)
+    ):
+        raise HostedHarnessError(
+            "parity_check_in_progress",
+            "Wait for the active parity check to complete before locking.",
+            status_code=409,
+        )
+    if (
+        not allow_locking_status
+        and locked_import.status == BenchmarkImportStatus.LOCKING
+        and _is_job_actively_in_flight(locked_import.lock_job)
+    ):
+        raise HostedHarnessError(
+            "benchmark_lock_in_progress",
+            "A lock job is already running for this benchmark import.",
             status_code=409,
         )
     report = locked_import.parity_report or {}
@@ -1524,373 +1753,377 @@ def lock_benchmark_import(
     *,
     user: Any = None,
     name: str | None = None,
+    endpoint_base_url: str | None = None,
 ) -> HarnessBenchmarkImport:
-    """Lock a parity-verified benchmark import into sealed releases + runnable composition (Step 4).
+    """Dispatch the E2B sealing worker job for a parity-verified benchmark import (Step 4)."""
+    del user
+    return _dispatch_benchmark_worker_job(
+        benchmark_import,
+        action="seal",
+        endpoint_base_url=endpoint_base_url,
+        name=name,
+    )
 
-    Builds and uploads `.tar.gz` release archives BEFORE acquiring the Postgres
-    ``select_for_update`` lock so object-storage I/O never holds a DB transaction open.
+
+def finalize_locked_benchmark_import(
+    locked_import: HarnessBenchmarkImport,
+    *,
+    env_digest: str,
+    env_object_key: str,
+    env_manifest: dict[str, Any],
+    tools_doc: list[dict[str, Any]],
+    policy_doc: dict[str, Any],
+    suite_digest: str,
+    suite_object_key: str,
+    suite_manifest: dict[str, Any],
+    personas: list[dict[str, Any]],
+    task_docs: Mapping[str, tuple[str, str]],
+    selected_tasks: list[str],
+    parity_summary: dict[str, Any],
+    final_name: str | None = None,
+    user: Any = None,
+) -> HarnessBenchmarkImport:
+    """Register sealed E2B benchmark releases and create the locked environment composition.
+
+    Caller holds the DB transaction and row lock on ``locked_import``, and has already
+    verified and uploaded both `.tar.gz` release archives outside the transaction.
     """
-    _assert_import_ready_to_lock(benchmark_import)
-    snapshot = (
-        benchmark_import.updated_at,
-        benchmark_import.upstream_revision,
-        tuple(benchmark_import.selected_task_ids or ()),
-        dict(benchmark_import.runtime_config or {}),
-        benchmark_import.repeats,
-    )
     spec = get_benchmark_spec(
-        benchmark_import.benchmark_id,
-        organization=benchmark_import.organization,
+        locked_import.benchmark_id,
+        organization=locked_import.organization,
     )
-    report = benchmark_import.parity_report or {}
-    prepared = _prepare_sealed_archives(benchmark_import, spec, report)
+    resolved_name = (
+        str(final_name).strip()[:255]
+        if final_name and str(final_name).strip()
+        else locked_import.name
+    )
 
-    # Upload sealed archives outside any DB transaction/row lock (idempotent by content digest)
-    if not HarnessEnvironmentRelease.no_workspace_objects.filter(
-        organization=benchmark_import.organization, digest=prepared.env_digest
-    ).exists():
-        upload_release_archive(prepared.env_object_key, prepared.env_archive)
-    if not HarnessSuiteRelease.no_workspace_objects.filter(
-        organization=benchmark_import.organization, digest=prepared.suite_digest
-    ).exists():
-        upload_release_archive(prepared.suite_object_key, prepared.suite_archive)
-
-    with transaction.atomic():
-        locked_import = (
-            HarnessBenchmarkImport.no_workspace_objects.select_for_update(of=("self",))
-            .select_related("organization", "workspace", "supersedes_environment")
-            .get(id=benchmark_import.id)
-        )
-        _assert_import_ready_to_lock(locked_import)
-        current_snapshot = (
-            locked_import.updated_at,
-            locked_import.upstream_revision,
-            tuple(locked_import.selected_task_ids or ()),
-            dict(locked_import.runtime_config or {}),
-            locked_import.repeats,
-        )
-        if current_snapshot != snapshot:
-            raise HostedHarnessError(
-                "benchmark_import_modified",
-                "Benchmark import changed while locking; please retry.",
-                status_code=409,
-            )
-
-        selected_tasks = list(locked_import.selected_task_ids or [])
-        final_name = (
-            str(name).strip()[:255]
-            if name and str(name).strip()
-            else locked_import.name
-        )
-
-        with owned_by_organization(locked_import.organization):
-            env_release, _ = (
-                HarnessEnvironmentRelease.no_workspace_objects.get_or_create(
-                    organization=locked_import.organization,
-                    digest=prepared.env_digest,
-                    defaults={
-                        "name": locked_import.release_id,
-                        "object_key": prepared.env_object_key,
-                        "manifest": prepared.env_manifest,
-                        "tools": prepared.tools_doc,
-                        "policy": prepared.policy_doc,
-                    },
-                )
-            )
-            suite_release, _ = HarnessSuiteRelease.no_workspace_objects.get_or_create(
-                organization=locked_import.organization,
-                digest=prepared.suite_digest,
-                defaults={
-                    "name": f"{locked_import.release_id}-suite",
-                    "environment": env_release,
-                    "object_key": prepared.suite_object_key,
-                    "manifest": prepared.suite_manifest,
-                    "personas": prepared.personas,
-                },
-            )
-
-        now = timezone.now()
-        agent_config = {
-            "name": final_name,
-            "instructions": (
-                f"Public benchmark runner for {spec.name} ({locked_import.release_id})."
-            ),
-            "model": "vertex_ai/gemini-2.5-flash",
-        }
-        definition = AgentDefinition.no_workspace_objects.create(
-            agent_name=final_name,
-            agent_type="text",
-            inbound=True,
-            description=agent_config["instructions"],
-            model=agent_config["model"],
+    with owned_by_organization(locked_import.organization):
+        env_release, _ = HarnessEnvironmentRelease.no_workspace_objects.get_or_create(
             organization=locked_import.organization,
-            workspace=locked_import.workspace,
-        )
-        agent_version = definition.create_version(
-            description=f"Public benchmark runner ({locked_import.release_id})",
-            commit_message=(
-                f"Locked public benchmark {spec.id}@{locked_import.upstream_revision}"
-            ),
-            status=AgentVersion.StatusChoices.ACTIVE,
-        )
-        binding = hosted_agent_binding(agent_version, agent_config, env_release.digest)
-
-        try:
-            run_test, provisioned_scenarios, _def = provision_alk_sim_run_test(
-                locked_import.organization,
-                workspace=locked_import.workspace,
-                name=final_name,
-                personas=[
-                    {k: v for k, v in persona.items() if k != "scenario_key"}
-                    for persona in prepared.personas
-                ],
-                agent_definition=definition,
-                modality="text",
-            )
-        except ALKSimulateIngestionError as exc:
-            raise HostedHarnessError(
-                "benchmark_provision_failed", str(exc), status_code=500
-            ) from exc
-
-        dataset = (
-            provisioned_scenarios[0].dataset
-            if len(provisioned_scenarios) == 1
-            else None
-        )
-        dataset_rows = (
-            list(dataset.row_set.filter(deleted=False).order_by("order", "id"))
-            if dataset is not None
-            else []
-        )
-        if dataset is None or len(dataset_rows) != len(selected_tasks):
-            raise HostedHarnessError(
-                "scenario_provision_count_mismatch",
-                "Benchmark task rows were not provisioned.",
-                status_code=500,
-            )
-        run_test.agent_version = agent_version
-        run_test.save(update_fields=["agent_version", "updated_at"])
-
-        actual_train_count = sum(
-            1
-            for tid in selected_tasks
-            if not spec.test_only and _is_train_task_id(spec, tid)
-        )
-        actual_val_count = sum(
-            1
-            for tid in selected_tasks
-            if not spec.test_only
-            and not _is_train_task_id(spec, tid)
-            and _is_validation_task_id(spec, tid)
-        )
-        actual_test_count = len(selected_tasks) - actual_train_count - actual_val_count
-        actual_held_out_count = len(selected_tasks) - actual_train_count
-        actual_splits: dict[str, int] = {
-            "train": actual_train_count,
-            "test": actual_test_count,
-        }
-        if actual_val_count > 0:
-            actual_splits["validation"] = actual_val_count
-        actual_test_only = spec.test_only or actual_train_count == 0
-        actual_rl_allowed = not actual_test_only
-        runtime_cfg = dict(locked_import.runtime_config or {})
-        runtime_max_turns = runtime_cfg.get("max_turns")
-        timeout_seconds = int(runtime_cfg.get("timeout_seconds", 180))
-
-        benchmark_metadata = {
-            "source": "public_benchmark",
-            "source_mode": prepared.parity_summary.get("source_mode")
-            or SOURCE_MODE_BUNDLED_FIXTURES,
-            "world_runtime": prepared.parity_summary.get("world_runtime"),
-            "import_id": str(locked_import.id),
-            "benchmark_id": spec.id,
-            "benchmark_name": spec.name,
-            "release_id": locked_import.release_id,
-            "upstream": spec.upstream,
-            "upstream_url": spec.upstream_url,
-            "upstream_revision": locked_import.upstream_revision,
-            "license": spec.license,
-            "grader_kind": spec.grader_kind,
-            "grader_label": spec.grader_label,
-            "metric_name": spec.metric_name,
-            "repeats": locked_import.repeats,
-            "task_count": len(selected_tasks),
-            "upstream_total_tasks": locked_import.upstream_total_tasks,
-            "task_selection_mode": locked_import.task_selection_mode,
-            "is_subset": locked_import.is_subset,
-            "subset_label": locked_import.subset_label or None,
-            "splits": actual_splits,
-            "test_only": actual_test_only,
-            "rl_allowed": actual_rl_allowed,
-            "rl_message": (
-                TEST_ONLY_RL_MESSAGE if actual_test_only else RL_TRAIN_SPLIT_MESSAGE
-            ),
-            "agent_type": spec.agent_type,
-            "is_locked": True,
-            "immutable": True,
-            "runtime_config": runtime_cfg,
-            **spec.determinism_metadata(repeats=locked_import.repeats),
-            "parity": prepared.parity_summary,
-            "environment_release_id": str(env_release.id),
-            "environment_release_digest": env_release.digest,
-            "suite_release_id": str(suite_release.id),
-            "suite_release_digest": suite_release.digest,
-            "supersedes_environment_id": (
-                str(locked_import.supersedes_environment_id)
-                if locked_import.supersedes_environment_id
-                else None
-            ),
-            "locked_at": now.isoformat(),
-            "frozen_summary": _frozen_summary(spec, locked_import),
-        }
-
-        payload = {
-            "source": {
-                "kind": "public_benchmark",
-                "repository": spec.upstream,
-                "ref": locked_import.upstream_revision,
+            digest=env_digest,
+            defaults={
+                "name": locked_import.release_id,
+                "object_key": env_object_key,
+                "manifest": env_manifest,
+                "tools": tools_doc,
+                "policy": policy_doc,
             },
-            "agent": {"connector": HOSTED_AGENT, "config": agent_config},
-            "artifacts": {
-                "level": "full",
-                "max_artifact_bytes": settings.HARNESS_MAX_ARTIFACT_BYTES,
+        )
+        suite_release, _ = HarnessSuiteRelease.no_workspace_objects.get_or_create(
+            organization=locked_import.organization,
+            digest=suite_digest,
+            defaults={
+                "name": f"{locked_import.release_id}-suite",
+                "environment": env_release,
+                "object_key": suite_object_key,
+                "manifest": suite_manifest,
+                "personas": personas,
             },
-            "runtime": {
-                "parallelism": 1,
-                "max_duration_seconds": max(timeout_seconds, 360),
-            },
-            "scenario_count": len(selected_tasks),
-            "seed": secrets.randbits(SEED_BITS),
-            "metadata": {
-                "name": final_name,
-                "domain": spec.domain,
-                "runtime_config": runtime_cfg,
-                "release_composition": {
-                    "environment": [
-                        {
-                            "digest": env_release.digest,
-                            "name": env_release.name,
-                            "object_key": env_release.object_key,
-                        }
-                    ],
-                    "suite": {
-                        "digest": suite_release.digest,
-                        "name": suite_release.name,
-                        "object_key": suite_release.object_key,
-                    },
-                    "binding": binding,
-                    "alignment": None,
-                    "binding_proof": None,
-                    "trajectories": {},
-                },
-                "benchmark_release": benchmark_metadata,
-            },
-        }
+        )
 
-        job, _ = create_hosted_job(
+    now = timezone.now()
+    agent_config = {
+        "name": resolved_name,
+        "instructions": (
+            f"Public benchmark runner for {spec.name} ({locked_import.release_id})."
+        ),
+        "model": "vertex_ai/gemini-2.5-flash",
+    }
+    definition = AgentDefinition.no_workspace_objects.create(
+        agent_name=resolved_name,
+        agent_type="text",
+        inbound=True,
+        description=agent_config["instructions"],
+        model=agent_config["model"],
+        organization=locked_import.organization,
+        workspace=locked_import.workspace,
+    )
+    agent_version = definition.create_version(
+        description=f"Public benchmark runner ({locked_import.release_id})",
+        commit_message=(
+            f"Locked public benchmark {spec.id}@{locked_import.upstream_revision}"
+        ),
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
+    binding = hosted_agent_binding(agent_version, agent_config, env_release.digest)
+
+    try:
+        run_test, provisioned_scenarios, _def = provision_alk_sim_run_test(
             locked_import.organization,
-            payload,
-            idempotency_key=f"benchmark-import:{locked_import.id}",
             workspace=locked_import.workspace,
-            state=HostedHarnessJob.State.COMPLETED,
+            name=resolved_name,
+            personas=[
+                {k: v for k, v in persona.items() if k != "scenario_key"}
+                for persona in personas
+            ],
+            agent_definition=definition,
+            modality="text",
         )
-        job.name = final_name
-        job.run_test = run_test
-        job.current_stage = "completed"
-        job.terminal_at = now
-        job.content_updated_at = now
-        job.save(
-            update_fields=[
-                "name",
-                "run_test",
-                "current_stage",
-                "terminal_at",
-                "content_updated_at",
-                "updated_at",
-            ]
+    except ALKSimulateIngestionError as exc:
+        raise HostedHarnessError(
+            "benchmark_provision_failed", str(exc), status_code=500
+        ) from exc
+
+    dataset = (
+        provisioned_scenarios[0].dataset if len(provisioned_scenarios) == 1 else None
+    )
+    dataset_rows = (
+        list(dataset.row_set.filter(deleted=False).order_by("order", "id"))
+        if dataset is not None
+        else []
+    )
+    if dataset is None or len(dataset_rows) != len(selected_tasks):
+        raise HostedHarnessError(
+            "scenario_provision_count_mismatch",
+            "Benchmark task rows were not provisioned.",
+            status_code=500,
         )
+    run_test.agent_version = agent_version
+    run_test.save(update_fields=["agent_version", "updated_at"])
 
-        scenario_rows = HostedHarnessScenario.no_workspace_objects.bulk_create(
-            [
-                HostedHarnessScenario(
-                    job=job,
-                    scenario_key=task_id,
-                    scenario=provisioned_scenarios[0],
-                    dataset_row=dataset_row,
-                    number=index,
-                    name=task_id,
-                    use_case=spec.domain,
-                    instruction=prepared.task_docs[task_id][0],
-                    tests=prepared.task_docs[task_id][1],
-                    folder=f"scenarios/{safe_task_slug(task_id)}",
-                    max_turns=(
-                        int(runtime_max_turns)
-                        if runtime_max_turns is not None
-                        else None
-                    ),
-                )
-                for index, (task_id, dataset_row) in enumerate(
-                    zip(selected_tasks, dataset_rows, strict=True), start=1
-                )
-            ]
-        )
+    task_splits = _task_split_map_from_sealed(suite_manifest, personas)
+    actual_train_count = 0
+    actual_val_count = 0
+    for tid in selected_tasks:
+        if spec.test_only:
+            continue
+        declared = task_splits.get(tid)
+        if declared == "train" or (declared is None and _is_train_task_id(spec, tid)):
+            actual_train_count += 1
+        elif declared == "validation" or (
+            declared is None and _is_validation_task_id(spec, tid)
+        ):
+            actual_val_count += 1
+    actual_test_count = len(selected_tasks) - actual_train_count - actual_val_count
+    actual_held_out_count = len(selected_tasks) - actual_train_count
+    actual_splits: dict[str, int] = {
+        "train": actual_train_count,
+        "test": actual_test_count,
+    }
+    if actual_val_count > 0:
+        actual_splits["validation"] = actual_val_count
+    actual_test_only = spec.test_only or actual_train_count == 0
+    actual_rl_allowed = not actual_test_only
+    runtime_cfg = dict(locked_import.runtime_config or {})
+    runtime_max_turns = runtime_cfg.get("max_turns")
+    timeout_seconds = int(runtime_cfg.get("timeout_seconds", 180))
 
-        landed = land_release_pair(job)
-        locked_version = HarnessLockedVersion.no_workspace_objects.create(
-            environment=job,
-            environment_version=landed.environment,
-            suite_version=landed.suite,
-            label=locked_import.release_id[:32],
-            locked_at=now,
-            locked_by=user if getattr(user, "is_authenticated", False) else None,
-            train_count=actual_train_count,
-            test_count=actual_held_out_count,
-        )
-        _assign_locked_splits(spec, scenario_rows, locked_version=locked_version)
+    source_mode = (
+        parity_summary.get("source_mode")
+        or env_manifest.get("source_mode")
+        or _default_source_mode(spec)
+    )
+    world_runtime = (
+        parity_summary.get("world_runtime")
+        or env_manifest.get("world_runtime")
+        or _default_world_runtime(spec)
+    )
 
-        locked_import.name = final_name
-        locked_import.splits = actual_splits
-        locked_import.test_only = actual_test_only
-        locked_import.status = BenchmarkImportStatus.LOCKED
-        locked_import.locked_environment_release = env_release
-        locked_import.locked_suite_release = suite_release
-        locked_import.environment_job = job
-        locked_import.locked_at = now
-        locked_import.save(
-            update_fields=[
-                "name",
-                "splits",
-                "test_only",
-                "status",
-                "locked_environment_release",
-                "locked_suite_release",
-                "environment_job",
-                "locked_at",
-                "updated_at",
-            ]
-        )
-        return locked_import
+    benchmark_metadata = {
+        "source": "public_benchmark",
+        "source_mode": source_mode,
+        "world_runtime": world_runtime,
+        "import_id": str(locked_import.id),
+        "benchmark_id": spec.id,
+        "benchmark_name": spec.name,
+        "release_id": locked_import.release_id,
+        "upstream": spec.upstream,
+        "upstream_url": spec.upstream_url,
+        "upstream_revision": locked_import.upstream_revision,
+        "license": spec.license,
+        "grader_kind": spec.grader_kind,
+        "grader_label": spec.grader_label,
+        "metric_name": spec.metric_name,
+        "repeats": locked_import.repeats,
+        "task_count": len(selected_tasks),
+        "upstream_total_tasks": (
+            actual_test_count
+            if not locked_import.is_subset and actual_test_count > 0
+            else locked_import.upstream_total_tasks
+        ),
+        "task_selection_mode": locked_import.task_selection_mode,
+        "is_subset": locked_import.is_subset,
+        "subset_label": locked_import.subset_label or None,
+        "splits": actual_splits,
+        "test_only": actual_test_only,
+        "rl_allowed": actual_rl_allowed,
+        "rl_message": (
+            TEST_ONLY_RL_MESSAGE if actual_test_only else RL_TRAIN_SPLIT_MESSAGE
+        ),
+        "agent_type": spec.agent_type,
+        "is_locked": True,
+        "immutable": True,
+        "runtime_config": runtime_cfg,
+        **spec.determinism_metadata(repeats=locked_import.repeats),
+        "parity": parity_summary,
+        "environment_release_id": str(env_release.id),
+        "environment_release_digest": env_release.digest,
+        "suite_release_id": str(suite_release.id),
+        "suite_release_digest": suite_release.digest,
+        "supersedes_environment_id": (
+            str(locked_import.supersedes_environment_id)
+            if locked_import.supersedes_environment_id
+            else None
+        ),
+        "locked_at": now.isoformat(),
+        "frozen_summary": _frozen_summary(spec, locked_import),
+    }
+
+    payload = {
+        "source": {
+            "kind": "public_benchmark",
+            "repository": spec.upstream,
+            "ref": locked_import.upstream_revision,
+        },
+        "agent": {"connector": HOSTED_AGENT, "config": agent_config},
+        "artifacts": {
+            "level": "full",
+            "max_artifact_bytes": settings.HARNESS_MAX_ARTIFACT_BYTES,
+        },
+        "runtime": {
+            "parallelism": 1,
+            "max_duration_seconds": max(timeout_seconds, 360),
+        },
+        "scenario_count": len(selected_tasks),
+        "seed": secrets.randbits(SEED_BITS),
+        "metadata": {
+            "name": resolved_name,
+            "domain": spec.domain,
+            "runtime_config": runtime_cfg,
+            "release_composition": {
+                "environment": [
+                    {
+                        "digest": env_release.digest,
+                        "name": env_release.name,
+                        "object_key": env_release.object_key,
+                    }
+                ],
+                "suite": {
+                    "digest": suite_release.digest,
+                    "name": suite_release.name,
+                    "object_key": suite_release.object_key,
+                },
+                "binding": binding,
+                "alignment": None,
+                "binding_proof": None,
+                "trajectories": {},
+            },
+            "benchmark_release": benchmark_metadata,
+        },
+    }
+
+    job, _ = create_hosted_job(
+        locked_import.organization,
+        payload,
+        idempotency_key=f"benchmark-import:{locked_import.id}",
+        workspace=locked_import.workspace,
+        state=HostedHarnessJob.State.COMPLETED,
+    )
+    job.name = resolved_name
+    job.run_test = run_test
+    job.current_stage = "completed"
+    job.terminal_at = now
+    job.content_updated_at = now
+    job.save(
+        update_fields=[
+            "name",
+            "run_test",
+            "current_stage",
+            "terminal_at",
+            "content_updated_at",
+            "updated_at",
+        ]
+    )
+
+    scenario_rows = HostedHarnessScenario.no_workspace_objects.bulk_create(
+        [
+            HostedHarnessScenario(
+                job=job,
+                scenario_key=task_id,
+                scenario=provisioned_scenarios[0],
+                dataset_row=dataset_row,
+                number=index,
+                name=task_id,
+                use_case=spec.domain,
+                instruction=task_docs.get(task_id, ("", ""))[0],
+                tests=task_docs.get(task_id, ("", ""))[1],
+                folder=f"scenarios/{safe_task_slug(task_id)}",
+                max_turns=(
+                    int(runtime_max_turns) if runtime_max_turns is not None else None
+                ),
+            )
+            for index, (task_id, dataset_row) in enumerate(
+                zip(selected_tasks, dataset_rows, strict=True), start=1
+            )
+        ]
+    )
+
+    landed = land_release_pair(job)
+    locked_version = HarnessLockedVersion.no_workspace_objects.create(
+        environment=job,
+        environment_version=landed.environment,
+        suite_version=landed.suite,
+        label=locked_import.release_id[:32],
+        locked_at=now,
+        locked_by=user if getattr(user, "is_authenticated", False) else None,
+        train_count=actual_train_count,
+        test_count=actual_held_out_count,
+    )
+    _assign_locked_splits(
+        spec,
+        scenario_rows,
+        locked_version=locked_version,
+        task_splits=task_splits,
+    )
+
+    locked_import.name = resolved_name
+    locked_import.selected_task_ids = list(selected_tasks)
+    locked_import.splits = actual_splits
+    locked_import.test_only = actual_test_only
+    if not locked_import.is_subset and actual_test_count > 0:
+        locked_import.upstream_total_tasks = actual_test_count
+    locked_import.status = BenchmarkImportStatus.LOCKED
+    locked_import.locked_environment_release = env_release
+    locked_import.locked_suite_release = suite_release
+    locked_import.environment_job = job
+    locked_import.locked_at = now
+    locked_import.job_failure = None
+    locked_import.save(
+        update_fields=[
+            "name",
+            "selected_task_ids",
+            "splits",
+            "test_only",
+            "upstream_total_tasks",
+            "status",
+            "locked_environment_release",
+            "locked_suite_release",
+            "environment_job",
+            "locked_at",
+            "job_failure",
+            "updated_at",
+        ]
+    )
+    return locked_import
 
 
-# --- Run-time benchmark grader execution & verdict writer (delegated to public_benchmark_runtime)
+# --- Run-time benchmark verdict validator & writer (delegated to public_benchmark_runtime) ----
 
 
 def grade_benchmark_trial(
     environment_job: HostedHarnessJob | None,
     call_entry: Any,
     *,
+    verdict: Mapping[str, Any] | None = None,
     artifacts: Mapping[str, Any] | None = None,
     scenario_key: str | None = None,
     save: bool = True,
     trusted_runner_receipt: bool = False,
-    nl_judge: Callable[..., Any] | None = None,
 ) -> dict[str, Any] | None:
-    """Execute the locked benchmark's own grader on one trial and persist ``benchmark_grader``.
+    """Validate and store a hosted benchmark trial verdict on ``call_metadata['benchmark_grader']``.
 
-    Delegates to :func:`simulate.services.public_benchmark_runtime.grade_benchmark_trial_impl`
-    which enforces server-side DB hash recomputation, deterministic sealed-world
-    tool-call replay verification, anti-forgery guards on bare hashes and NL
-    assertions, and fail-closed sealed suite archive reads.
+    Platform NEVER runs ALK graders or spawns subprocesses in-process.
     """
     meta = benchmark_release_metadata(environment_job)
     spec = (
@@ -1903,11 +2136,11 @@ def grade_benchmark_trial(
         call_entry,
         meta=meta,
         spec=spec,
+        verdict=verdict,
         artifacts=artifacts,
         scenario_key=scenario_key,
         save=save,
         trusted_runner_receipt=trusted_runner_receipt,
-        nl_judge=nl_judge,
     )
 
 
@@ -2249,17 +2482,14 @@ def compute_run_official_benchmark_score(
         if verdict is None:
             ungraded_trials += 1
             continue
-        if (
-            str(verdict.get("grading_status") or "") == "ungraded"
-            or bool(verdict.get("nl_assertions_ungraded"))
-        ):
-            ungraded_trials += 1
-            if bool(verdict.get("errored")):
-                errored_trials += 1
-            continue
         if bool(verdict.get("errored")):
             errored_trials += 1
             grouped_verdicts.setdefault(key, []).append(False)
+            continue
+        if str(verdict.get("grading_status") or "") == "ungraded" or bool(
+            verdict.get("nl_assertions_ungraded")
+        ):
+            ungraded_trials += 1
             continue
         if not isinstance(verdict.get("passed"), bool):
             ungraded_trials += 1

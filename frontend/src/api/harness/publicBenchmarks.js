@@ -7,9 +7,12 @@ import { myEnvironmentsListKey } from "src/api/simulate-environments/environment
 import { harnessEnvironmentKey } from "src/api/simulate-environments/environment";
 import { environmentVersionsKey } from "src/api/simulate-environments/versions";
 import {
+  ACTIVE_BENCHMARK_JOB_STATUSES,
   benchmarkCatalogEntryFromApi,
   benchmarkImportFromApi,
   benchmarkReleaseFromApi,
+  isBenchmarkLockRunning,
+  isBenchmarkParityRunning,
   officialBenchmarkScoreFromApi,
   parityFromApi,
   upstreamUpdateFromApi,
@@ -18,18 +21,36 @@ import {
 // Public benchmarks imported as locked releases with their own graders (T26).
 
 export {
+  ACTIVE_BENCHMARK_JOB_STATUSES,
   benchmarkCatalogEntryFromApi,
   benchmarkImportFromApi,
   benchmarkReleaseFromApi,
+  isBenchmarkLockRunning,
+  isBenchmarkParityRunning,
   officialBenchmarkScoreFromApi,
   parityFromApi,
   upstreamUpdateFromApi,
 };
 
 export const PUBLIC_BENCHMARKS_KEY = ["harness-public-benchmarks"];
+export const benchmarkImportKey = (importId) => [
+  "harness-public-benchmark-import",
+  importId,
+];
 
 export const listPublicBenchmarks = async () =>
   (await axios.get(apiPath("/simulate/api/harness-benchmarks/"))).data;
+
+export const getBenchmarkImport = async (importId) =>
+  benchmarkImportFromApi(
+    (
+      await axios.get(
+        apiPath("/simulate/api/harness-benchmarks/imports/{import_id}/", {
+          import_id: importId,
+        }),
+      )
+    ).data,
+  );
 
 export const createBenchmarkImport = async (payload) =>
   benchmarkImportFromApi(
@@ -96,6 +117,50 @@ export function usePublicBenchmarks({ enabled = true } = {}) {
   });
 }
 
+export function benchmarkPollIntervalMs(pollCount) {
+  if (pollCount < 10) return 1500;
+  if (pollCount < 30) return 3000;
+  return 5000;
+}
+
+export function useBenchmarkImport(
+  importId,
+  { enabled = true, polling = false } = {},
+) {
+  return useQuery({
+    queryKey: benchmarkImportKey(importId),
+    queryFn: () => getBenchmarkImport(importId),
+    enabled: enabled && Boolean(importId),
+    retry: false,
+    refetchInterval: (query) => {
+      if (!polling) return false;
+      if (query.state.status === "error") return false;
+      return benchmarkPollIntervalMs(query.state.dataUpdateCount ?? 0);
+    },
+    meta: { errorHandled: true },
+  });
+}
+
+export function invalidateBenchmarkLockQueries(
+  queryClient,
+  detail,
+  supersedesEnvironmentId = null,
+) {
+  queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+  queryClient.invalidateQueries({ queryKey: HARNESS_RELEASES_KEY });
+  queryClient.invalidateQueries({ queryKey: PUBLIC_BENCHMARKS_KEY });
+  const supersededId =
+    detail?.supersedesEnvironmentId || supersedesEnvironmentId;
+  if (supersededId) {
+    queryClient.invalidateQueries({
+      queryKey: harnessEnvironmentKey(supersededId),
+    });
+    queryClient.invalidateQueries({
+      queryKey: environmentVersionsKey(supersededId),
+    });
+  }
+}
+
 export function useCreateBenchmarkImport() {
   return useMutation({
     meta: { errorHandled: true },
@@ -123,18 +188,12 @@ export function useLockBenchmarkImport() {
     meta: { errorHandled: true },
     mutationFn: ({ id, name }) => lockBenchmarkImport(id, name ? { name } : {}),
     onSuccess: (detail, variables) => {
-      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
-      queryClient.invalidateQueries({ queryKey: HARNESS_RELEASES_KEY });
-      queryClient.invalidateQueries({ queryKey: PUBLIC_BENCHMARKS_KEY });
-      const supersededId =
-        detail?.supersedesEnvironmentId || variables?.supersedesEnvironmentId;
-      if (supersededId) {
-        queryClient.invalidateQueries({
-          queryKey: harnessEnvironmentKey(supersededId),
-        });
-        queryClient.invalidateQueries({
-          queryKey: environmentVersionsKey(supersededId),
-        });
+      if (detail?.status === "locked") {
+        invalidateBenchmarkLockQueries(
+          queryClient,
+          detail,
+          variables?.supersedesEnvironmentId,
+        );
       }
     },
   });

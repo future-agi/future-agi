@@ -112014,12 +112014,6 @@
                     }
                 ],
                 "responses": {
-                    "200": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/HarnessBenchmarkImport"
-                        }
-                    },
                     "400": {
                         "description": "",
                         "schema": {
@@ -112048,6 +112042,18 @@
                         "description": "Default error response",
                         "schema": {
                             "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessBenchmarkImport"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     }
                 },
@@ -112080,12 +112086,6 @@
                     }
                 ],
                 "responses": {
-                    "200": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/HarnessBenchmarkImport"
-                        }
-                    },
                     "400": {
                         "description": "",
                         "schema": {
@@ -112114,6 +112114,18 @@
                         "description": "Default error response",
                         "schema": {
                             "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessBenchmarkImport"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     }
                 },
@@ -112146,12 +112158,6 @@
                     }
                 ],
                 "responses": {
-                    "201": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/HarnessBenchmarkImport"
-                        }
-                    },
                     "400": {
                         "description": "",
                         "schema": {
@@ -112180,6 +112186,18 @@
                         "description": "Default error response",
                         "schema": {
                             "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessBenchmarkImport"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     }
                 },
@@ -214497,6 +214515,10 @@
                 "benchmark_trial_artifacts": {
                     "$ref": "#/definitions/HarnessBenchmarkTrialArtifacts",
                     "x-nullable": true
+                },
+                "benchmark_verdict": {
+                    "$ref": "#/definitions/HarnessBenchmarkVerdict",
+                    "x-nullable": true
                 }
             }
         },
@@ -260884,6 +260906,10 @@
                 "world_runtime": {
                     "type": "string",
                     "x-nullable": true
+                },
+                "source_digest": {
+                    "type": "string",
+                    "x-nullable": true
                 }
             }
         },
@@ -260995,8 +261021,10 @@
                     "type": "string",
                     "enum": [
                         "configured",
+                        "checking_parity",
                         "parity_failed",
                         "parity_passed",
+                        "locking",
                         "locked"
                     ]
                 },
@@ -261129,6 +261157,56 @@
                 "world_runtime": {
                     "type": "string",
                     "x-nullable": true
+                },
+                "parity_job_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "parity_job_status": {
+                    "type": "string",
+                    "enum": [
+                        "received",
+                        "queued",
+                        "admitted",
+                        "provisioning",
+                        "running",
+                        "finalizing",
+                        "cleaning_up",
+                        "retry_wait",
+                        "parked",
+                        "completed",
+                        "failed",
+                        "canceled"
+                    ],
+                    "x-nullable": true
+                },
+                "lock_job_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "lock_job_status": {
+                    "type": "string",
+                    "enum": [
+                        "received",
+                        "queued",
+                        "admitted",
+                        "provisioning",
+                        "running",
+                        "finalizing",
+                        "cleaning_up",
+                        "retry_wait",
+                        "parked",
+                        "completed",
+                        "failed",
+                        "canceled"
+                    ],
+                    "x-nullable": true
+                },
+                "job_failure": {
+                    "$ref": "#/definitions/HarnessBenchmarkJobFailure",
+                    "x-nullable": true
                 }
             }
         },
@@ -261173,6 +261251,10 @@
                     "x-nullable": true
                 },
                 "world_runtime": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "source_digest": {
                     "type": "string",
                     "x-nullable": true
                 }
@@ -261668,12 +261750,6 @@
                         "type": "boolean"
                     }
                 },
-                "env_assertion_checks": {
-                    "type": "array",
-                    "items": {
-                        "type": "object"
-                    }
-                },
                 "nl_assertions_ungraded": {
                     "type": "boolean"
                 },
@@ -261739,6 +261815,193 @@
                 "error_reason": {
                     "type": "string",
                     "default": ""
+                }
+            }
+        },
+        "HarnessBenchmarkJobFailure": {
+            "type": "object",
+            "required": [
+                "code",
+                "message"
+            ],
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "maxLength": 128
+                },
+                "message": {
+                    "type": "string",
+                    "maxLength": 2000
+                },
+                "stage": {
+                    "type": "string",
+                    "maxLength": 128,
+                    "x-nullable": true
+                }
+            }
+        },
+        "HarnessBenchmarkVerdict": {
+            "type": "object",
+            "required": [
+                "grader_kind",
+                "passed"
+            ],
+            "properties": {
+                "schema_version": {
+                    "type": "string",
+                    "enum": [
+                        "futureagi.benchmark-verdict.v1"
+                    ],
+                    "x-nullable": true
+                },
+                "grader_kind": {
+                    "type": "string",
+                    "maxLength": 128
+                },
+                "benchmark_id": {
+                    "type": "string",
+                    "maxLength": 128,
+                    "x-nullable": true
+                },
+                "release_id": {
+                    "type": "string",
+                    "maxLength": 160,
+                    "x-nullable": true
+                },
+                "upstream_revision": {
+                    "type": "string",
+                    "maxLength": 128,
+                    "x-nullable": true
+                },
+                "task_id": {
+                    "type": "string",
+                    "maxLength": 255,
+                    "x-nullable": true
+                },
+                "passed": {
+                    "type": "boolean"
+                },
+                "reward": {
+                    "type": "number",
+                    "minimum": 0.0,
+                    "maximum": 1.0,
+                    "x-nullable": true
+                },
+                "timed_out": {
+                    "type": "boolean"
+                },
+                "errored": {
+                    "type": "boolean"
+                },
+                "reason": {
+                    "type": "string",
+                    "maxLength": 2000
+                },
+                "grading_status": {
+                    "type": "string",
+                    "enum": [
+                        "graded",
+                        "partial",
+                        "ungraded"
+                    ],
+                    "x-nullable": true
+                },
+                "nl_assertions_ungraded": {
+                    "type": "boolean"
+                },
+                "world_runtime": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "x-nullable": true
+                },
+                "verification_mode": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "x-nullable": true
+                },
+                "db_hash_match": {
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "db_hash_algorithm": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "x-nullable": true
+                },
+                "final_db_hash": {
+                    "type": "string",
+                    "maxLength": 128,
+                    "x-nullable": true
+                },
+                "expected_db_hash": {
+                    "type": "string",
+                    "maxLength": 128,
+                    "x-nullable": true
+                },
+                "user_db_hash": {
+                    "type": "string",
+                    "maxLength": 128,
+                    "x-nullable": true
+                },
+                "expected_user_db_hash": {
+                    "type": "string",
+                    "maxLength": 128,
+                    "x-nullable": true
+                },
+                "actions_matched": {
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "outputs_matched": {
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "env_assertions_matched": {
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "nl_assertions_matched": {
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "reward_basis": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64
+                    },
+                    "x-nullable": true
+                },
+                "turns_used": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10000,
+                    "x-nullable": true
+                },
+                "max_turns": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000,
+                    "x-nullable": true
+                },
+                "judge_model_id": {
+                    "type": "string",
+                    "maxLength": 255,
+                    "x-nullable": true
+                },
+                "judge_prompt_digest": {
+                    "type": "string",
+                    "maxLength": 128,
+                    "x-nullable": true
+                },
+                "graded_at": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "x-nullable": true
+                },
+                "details": {
+                    "type": "object",
+                    "x-nullable": true
                 }
             }
         }

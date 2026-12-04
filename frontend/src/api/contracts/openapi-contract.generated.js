@@ -39752,7 +39752,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         queryParameters: {},
         responses: {
-          201: {
+          202: {
             $ref: "#/definitions/HarnessBenchmarkImport",
           },
           400: {
@@ -39765,6 +39765,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           default: {
@@ -39783,7 +39786,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         queryParameters: {},
         responses: {
-          200: {
+          202: {
             $ref: "#/definitions/HarnessBenchmarkImport",
           },
           400: {
@@ -39796,6 +39799,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           default: {
@@ -39814,7 +39820,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         queryParameters: {},
         responses: {
-          200: {
+          202: {
             $ref: "#/definitions/HarnessBenchmarkImport",
           },
           400: {
@@ -39827,6 +39833,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           default: {
@@ -84114,7 +84123,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         status: {
           type: "string",
-          enum: ["configured", "parity_failed", "parity_passed", "locked"],
+          enum: [
+            "configured",
+            "checking_parity",
+            "parity_failed",
+            "parity_passed",
+            "locking",
+            "locked",
+          ],
         },
         grader_kind: {
           type: "string",
@@ -84238,6 +84254,56 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         world_runtime: {
           type: "string",
+          "x-nullable": true,
+        },
+        parity_job_id: {
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        parity_job_status: {
+          type: "string",
+          enum: [
+            "received",
+            "queued",
+            "admitted",
+            "provisioning",
+            "running",
+            "finalizing",
+            "cleaning_up",
+            "retry_wait",
+            "parked",
+            "completed",
+            "failed",
+            "canceled",
+          ],
+          "x-nullable": true,
+        },
+        lock_job_id: {
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        lock_job_status: {
+          type: "string",
+          enum: [
+            "received",
+            "queued",
+            "admitted",
+            "provisioning",
+            "running",
+            "finalizing",
+            "cleaning_up",
+            "retry_wait",
+            "parked",
+            "completed",
+            "failed",
+            "canceled",
+          ],
+          "x-nullable": true,
+        },
+        job_failure: {
+          $ref: "#/definitions/HarnessBenchmarkJobFailure",
           "x-nullable": true,
         },
       },
@@ -87342,6 +87408,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         benchmark_trial_artifacts: {
           $ref: "#/definitions/HarnessBenchmarkTrialArtifacts",
+          "x-nullable": true,
+        },
+        benchmark_verdict: {
+          $ref: "#/definitions/HarnessBenchmarkVerdict",
           "x-nullable": true,
         },
       },
@@ -118569,12 +118639,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "boolean",
           },
         },
-        env_assertion_checks: {
-          type: "array",
-          items: {
-            type: "object",
-          },
-        },
         nl_assertions_ungraded: {
           type: "boolean",
         },
@@ -134743,6 +134807,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessBenchmarkJobFailure: {
+      type: "object",
+      required: ["code", "message"],
+      properties: {
+        code: {
+          type: "string",
+          maxLength: 128,
+        },
+        message: {
+          type: "string",
+          maxLength: 2000,
+        },
+        stage: {
+          type: "string",
+          maxLength: 128,
+          "x-nullable": true,
+        },
+      },
+    },
     HarnessBenchmarkLockedReleaseRef: {
       type: "object",
       required: ["release_id", "environment_release_id", "suite_release_id"],
@@ -134902,6 +134985,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
         world_runtime: {
+          type: "string",
+          "x-nullable": true,
+        },
+        source_digest: {
           type: "string",
           "x-nullable": true,
         },
@@ -139358,6 +139445,162 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         benchmark_release: {
           $ref: "#/definitions/HarnessBenchmarkReleaseSummary",
+          "x-nullable": true,
+        },
+      },
+    },
+    HarnessBenchmarkVerdict: {
+      type: "object",
+      required: ["grader_kind", "passed"],
+      properties: {
+        schema_version: {
+          type: "string",
+          enum: ["futureagi.benchmark-verdict.v1"],
+          "x-nullable": true,
+        },
+        grader_kind: {
+          type: "string",
+          maxLength: 128,
+        },
+        benchmark_id: {
+          type: "string",
+          maxLength: 128,
+          "x-nullable": true,
+        },
+        release_id: {
+          type: "string",
+          maxLength: 160,
+          "x-nullable": true,
+        },
+        upstream_revision: {
+          type: "string",
+          maxLength: 128,
+          "x-nullable": true,
+        },
+        task_id: {
+          type: "string",
+          maxLength: 255,
+          "x-nullable": true,
+        },
+        passed: {
+          type: "boolean",
+        },
+        reward: {
+          type: "number",
+          minimum: 0,
+          maximum: 1,
+          "x-nullable": true,
+        },
+        timed_out: {
+          type: "boolean",
+        },
+        errored: {
+          type: "boolean",
+        },
+        reason: {
+          type: "string",
+          maxLength: 2000,
+        },
+        grading_status: {
+          type: "string",
+          enum: ["graded", "partial", "ungraded"],
+          "x-nullable": true,
+        },
+        nl_assertions_ungraded: {
+          type: "boolean",
+        },
+        world_runtime: {
+          type: "string",
+          maxLength: 64,
+          "x-nullable": true,
+        },
+        verification_mode: {
+          type: "string",
+          maxLength: 64,
+          "x-nullable": true,
+        },
+        db_hash_match: {
+          type: "boolean",
+          "x-nullable": true,
+        },
+        db_hash_algorithm: {
+          type: "string",
+          maxLength: 64,
+          "x-nullable": true,
+        },
+        final_db_hash: {
+          type: "string",
+          maxLength: 128,
+          "x-nullable": true,
+        },
+        expected_db_hash: {
+          type: "string",
+          maxLength: 128,
+          "x-nullable": true,
+        },
+        user_db_hash: {
+          type: "string",
+          maxLength: 128,
+          "x-nullable": true,
+        },
+        expected_user_db_hash: {
+          type: "string",
+          maxLength: 128,
+          "x-nullable": true,
+        },
+        actions_matched: {
+          type: "boolean",
+          "x-nullable": true,
+        },
+        outputs_matched: {
+          type: "boolean",
+          "x-nullable": true,
+        },
+        env_assertions_matched: {
+          type: "boolean",
+          "x-nullable": true,
+        },
+        nl_assertions_matched: {
+          type: "boolean",
+          "x-nullable": true,
+        },
+        reward_basis: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 64,
+          },
+          "x-nullable": true,
+        },
+        turns_used: {
+          type: "integer",
+          minimum: 0,
+          maximum: 10000,
+          "x-nullable": true,
+        },
+        max_turns: {
+          type: "integer",
+          minimum: 1,
+          maximum: 10000,
+          "x-nullable": true,
+        },
+        judge_model_id: {
+          type: "string",
+          maxLength: 255,
+          "x-nullable": true,
+        },
+        judge_prompt_digest: {
+          type: "string",
+          maxLength: 128,
+          "x-nullable": true,
+        },
+        graded_at: {
+          type: "string",
+          maxLength: 64,
+          "x-nullable": true,
+        },
+        details: {
+          type: "object",
           "x-nullable": true,
         },
       },
@@ -172020,6 +172263,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
         world_runtime: {
+          type: "string",
+          "x-nullable": true,
+        },
+        source_digest: {
           type: "string",
           "x-nullable": true,
         },

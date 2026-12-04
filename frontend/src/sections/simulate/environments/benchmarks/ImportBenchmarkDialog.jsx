@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { Box, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -7,7 +8,12 @@ import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import { paths } from "src/routes/paths";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import {
+  benchmarkImportKey,
+  invalidateBenchmarkLockQueries,
+  isBenchmarkLockRunning,
+  isBenchmarkParityRunning,
   useApplyBenchmarkParityFix,
+  useBenchmarkImport,
   useCreateBenchmarkImport,
   useLockBenchmarkImport,
   usePublicBenchmarks,
@@ -20,6 +26,8 @@ import ParityCheckStep from "./ParityCheckStep";
 import LockReleaseStep from "./LockReleaseStep";
 
 const EMPTY_BENCHMARKS = [];
+const MAX_BENCHMARK_POLL_MS = 15 * 60 * 1000;
+const MAX_BENCHMARK_POLL_ATTEMPTS = 200;
 
 function initialFormFor(benchmark, initialRevision) {
   const rev =
@@ -57,6 +65,7 @@ export default function ImportBenchmarkDialog({
   supersedesEnvironmentId = null,
 }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const catalogQuery = usePublicBenchmarks({ enabled: open });
   const benchmarks = catalogQuery.data ?? EMPTY_BENCHMARKS;
 
@@ -70,17 +79,46 @@ export default function ImportBenchmarkDialog({
   const [form, setForm] = useState(() => initialFormFor(null, null));
   const [importDetail, setImportDetail] = useState(null);
   const [stepError, setStepError] = useState(null);
+  const [pollError, setPollError] = useState(null);
+  const [pollTimedOut, setPollTimedOut] = useState(false);
   const [initializedForOpen, setInitializedForOpen] = useState(false);
+
+  const lockedNavigatedRef = useRef(false);
+  const lastProcessedUpdatedAtRef = useRef(0);
+  const pollStartedAtRef = useRef(null);
+  const pollCountRef = useRef(0);
+
+  const activeImportId = importDetail?.id || null;
+  const isServerParityRunning = isBenchmarkParityRunning(importDetail);
+  const isServerLockRunning = isBenchmarkLockRunning(importDetail);
+  const serverJobActive = isServerParityRunning || isServerLockRunning;
+  const pollingActive =
+    open &&
+    Boolean(activeImportId) &&
+    serverJobActive &&
+    !pollError &&
+    !pollTimedOut;
+
+  const polledImportQuery = useBenchmarkImport(activeImportId, {
+    enabled: pollingActive,
+    polling: pollingActive,
+  });
 
   // Single consolidation point: reset state when closed, or pre-select when
   // opened from an upstream update row once the catalog loads.
   useEffect(() => {
     if (!open) {
+      lockedNavigatedRef.current = false;
+      lastProcessedUpdatedAtRef.current = 0;
+      pollStartedAtRef.current = null;
+      pollCountRef.current = 0;
       setInitializedForOpen(false);
       setStepIndex(0);
       setSelectedBenchmarkId(null);
       setImportDetail(null);
       setStepError(null);
+      setPollError(null);
+      setPollTimedOut(false);
       return;
     }
     if (initializedForOpen) return;
@@ -102,6 +140,119 @@ export default function ImportBenchmarkDialog({
     benchmarks,
   ]);
 
+  const polledImport = polledImportQuery.data;
+  const polledUpdatedAt = polledImportQuery.dataUpdatedAt;
+  useEffect(() => {
+    if (
+      !open ||
+      !polledImport ||
+      !polledUpdatedAt ||
+      polledImport.id !== activeImportId ||
+      polledUpdatedAt === lastProcessedUpdatedAtRef.current
+    ) {
+      return;
+    }
+    lastProcessedUpdatedAtRef.current = polledUpdatedAt;
+    setImportDetail(polledImport);
+    setForm((current) =>
+      !current.environmentName && polledImport.benchmarkName
+        ? { ...current, environmentName: polledImport.benchmarkName }
+        : current,
+    );
+
+    if (polledImport.status === "locked") {
+      if (!lockedNavigatedRef.current) {
+        lockedNavigatedRef.current = true;
+        invalidateBenchmarkLockQueries(
+          queryClient,
+          polledImport,
+          supersedesEnvironmentId,
+        );
+        onClose();
+        if (polledImport.environmentId) {
+          navigate(
+            paths.dashboard.simulate.environments.detail(
+              polledImport.environmentId,
+            ),
+          );
+        }
+      }
+      return;
+    }
+
+    if (
+      isBenchmarkParityRunning(polledImport) ||
+      isBenchmarkLockRunning(polledImport)
+    ) {
+      pollCountRef.current += 1;
+      const startedAt = pollStartedAtRef.current ?? Date.now();
+      pollStartedAtRef.current = startedAt;
+      const elapsedMs = Date.now() - startedAt;
+      if (
+        pollCountRef.current >= MAX_BENCHMARK_POLL_ATTEMPTS ||
+        elapsedMs >= MAX_BENCHMARK_POLL_MS
+      ) {
+        setPollTimedOut(true);
+        setStepError(BENCHMARK_COPY.pollTimeout);
+      }
+    } else {
+      pollCountRef.current = 0;
+      pollStartedAtRef.current = null;
+      setStepError(null);
+    }
+  }, [
+    open,
+    polledImport,
+    polledUpdatedAt,
+    activeImportId,
+    queryClient,
+    supersedesEnvironmentId,
+    onClose,
+    navigate,
+  ]);
+
+  useEffect(() => {
+    if (!open || !polledImportQuery.isError || !polledImportQuery.error) return;
+    const message = errorMessage(polledImportQuery.error);
+    setPollError(message);
+    setStepError(message);
+  }, [open, polledImportQuery.isError, polledImportQuery.error]);
+
+  const syncImportFromMutation = (nextDetail) => {
+    lastProcessedUpdatedAtRef.current = 0;
+    setPollError(null);
+    setPollTimedOut(false);
+    if (
+      nextDetail?.id &&
+      (isBenchmarkParityRunning(nextDetail) ||
+        isBenchmarkLockRunning(nextDetail))
+    ) {
+      pollStartedAtRef.current = Date.now();
+      pollCountRef.current = 0;
+      queryClient.removeQueries({
+        queryKey: benchmarkImportKey(nextDetail.id),
+      });
+    } else {
+      pollStartedAtRef.current = null;
+      pollCountRef.current = 0;
+    }
+    setImportDetail(nextDetail);
+  };
+
+  const handleRetryPoll = () => {
+    lastProcessedUpdatedAtRef.current = 0;
+    pollStartedAtRef.current = Date.now();
+    pollCountRef.current = 0;
+    setPollError(null);
+    setPollTimedOut(false);
+    setStepError(null);
+    if (activeImportId) {
+      queryClient.removeQueries({
+        queryKey: benchmarkImportKey(activeImportId),
+      });
+    }
+  };
+
   const selectedBenchmark =
     benchmarks.find((entry) => entry.id === selectedBenchmarkId) || null;
   const isUpstreamUpdate = Boolean(supersedesEnvironmentId);
@@ -111,6 +262,8 @@ export default function ImportBenchmarkDialog({
     setForm(initialFormFor(entry, null));
     setImportDetail(null);
     setStepError(null);
+    setPollError(null);
+    setPollTimedOut(false);
   };
 
   const updateForm = (patch) => {
@@ -123,6 +276,8 @@ export default function ImportBenchmarkDialog({
       "selectedTaskIds" in patch
     ) {
       setImportDetail(null);
+      setPollError(null);
+      setPollTimedOut(false);
     }
     setStepError(null);
   };
@@ -159,10 +314,10 @@ export default function ImportBenchmarkDialog({
 
     try {
       const created = await createImport.mutateAsync(payload);
-      setImportDetail(created);
+      syncImportFromMutation(created);
       setStepIndex(2);
       const checked = await runParity.mutateAsync(created.id);
-      setImportDetail(checked);
+      syncImportFromMutation(checked);
       if (!form.environmentName && checked?.benchmarkName) {
         setForm((current) => ({
           ...current,
@@ -179,7 +334,7 @@ export default function ImportBenchmarkDialog({
     setStepError(null);
     try {
       const checked = await runParity.mutateAsync(importDetail.id);
-      setImportDetail(checked);
+      syncImportFromMutation(checked);
     } catch (error) {
       setStepError(errorMessage(error));
     }
@@ -193,7 +348,7 @@ export default function ImportBenchmarkDialog({
         id: importDetail.id,
         action,
       });
-      setImportDetail(fixed);
+      syncImportFromMutation(fixed);
     } catch (error) {
       setStepError(errorMessage(error));
     }
@@ -208,28 +363,47 @@ export default function ImportBenchmarkDialog({
         name: form.environmentName.trim() || undefined,
         supersedesEnvironmentId,
       });
-      onClose();
-      if (locked?.environmentId) {
-        navigate(
-          paths.dashboard.simulate.environments.detail(locked.environmentId),
-        );
+      syncImportFromMutation(locked);
+      if (locked?.status === "locked") {
+        if (!lockedNavigatedRef.current) {
+          lockedNavigatedRef.current = true;
+          onClose();
+          if (locked?.environmentId) {
+            navigate(
+              paths.dashboard.simulate.environments.detail(
+                locked.environmentId,
+              ),
+            );
+          }
+        }
       }
     } catch (error) {
       setStepError(errorMessage(error));
     }
   };
 
-  const busy =
+  const mutationPending =
     createImport.isPending ||
     runParity.isPending ||
     applyFix.isPending ||
     lockImport.isPending;
+  const parityPolling = isServerParityRunning && pollingActive;
+  const lockPolling = isServerLockRunning && pollingActive;
+  const parityRunning =
+    createImport.isPending ||
+    runParity.isPending ||
+    applyFix.isPending ||
+    parityPolling;
+  const lockRunning = lockImport.isPending || lockPolling;
+  const busy = parityRunning || lockRunning;
+  const hasPollInterruption = Boolean(pollError || pollTimedOut);
 
   const parityMatched = Boolean(importDetail?.parity?.isMatched);
   // Prevent switching benchmarks during an upstream update import.
   const canGoBack = stepIndex > 0 && !(isUpstreamUpdate && stepIndex === 1);
 
   const handleBack = () => {
+    if (lockRunning) return;
     setStepError(null);
     setStepIndex((current) => Math.max(0, current - 1));
   };
@@ -246,22 +420,22 @@ export default function ImportBenchmarkDialog({
       setStepIndex(1);
     };
   } else if (stepIndex === 1) {
-    primaryLabel =
-      createImport.isPending || runParity.isPending
-        ? "Checking…"
-        : "Continue to check";
+    primaryLabel = parityRunning ? "Checking…" : "Continue to check";
     primaryValid = Boolean(form.revision) && !busy;
     handlePrimary = handleStartCheck;
   } else if (stepIndex === 2) {
-    primaryLabel = "Continue to lock";
+    primaryLabel = parityRunning ? "Checking…" : "Continue to lock";
     primaryValid = parityMatched && !busy;
     handlePrimary = () => {
       setStepError(null);
       setStepIndex(3);
     };
   } else {
-    primaryLabel = lockImport.isPending ? "Locking…" : "Lock release";
-    primaryValid = parityMatched && !lockImport.isPending;
+    primaryLabel = lockRunning ? "Sealing in E2B…" : "Lock release";
+    primaryValid =
+      parityMatched &&
+      !lockRunning &&
+      !(isServerLockRunning && hasPollInterruption);
     handlePrimary = handleLockRelease;
   }
 
@@ -276,12 +450,13 @@ export default function ImportBenchmarkDialog({
         maxWidth: "calc(100vw - 32px)",
         maxHeight: "calc(100vh - 64px)",
       }}
-      isLoading={busy}
+      isLoading={mutationPending}
       isValid={primaryValid}
       actionBtnTitle={primaryLabel}
       onSubmit={handlePrimary}
       cancelBtnTitle={canGoBack ? "Back" : "Cancel"}
       onCancelBtn={canGoBack ? handleBack : onClose}
+      cancelBtnProps={canGoBack && lockRunning ? { disabled: true } : {}}
       actionBtnProps={
         stepIndex === 3
           ? {
@@ -393,10 +568,15 @@ export default function ImportBenchmarkDialog({
           <ParityCheckStep
             importDetail={importDetail}
             benchmark={selectedBenchmark}
-            checking={createImport.isPending || runParity.isPending}
+            checking={parityRunning}
             fixing={applyFix.isPending}
             error={stepError}
             onRerunCheck={handleRerunCheck}
+            onRetryPoll={
+              isServerParityRunning && hasPollInterruption
+                ? handleRetryPoll
+                : null
+            }
             onApplyFix={handleApplyFix}
           />
         )}
@@ -408,6 +588,12 @@ export default function ImportBenchmarkDialog({
             environmentName={form.environmentName}
             onNameChange={(value) => updateForm({ environmentName: value })}
             error={stepError}
+            locking={lockRunning}
+            onRetryPoll={
+              isServerLockRunning && hasPollInterruption
+                ? handleRetryPoll
+                : null
+            }
           />
         )}
       </Box>

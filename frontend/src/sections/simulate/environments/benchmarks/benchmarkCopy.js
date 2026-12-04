@@ -27,6 +27,18 @@ export const BENCHMARK_COPY = {
     "Extra evaluations score this run separately and never change its official benchmark score.",
   upstreamUpdateSummary:
     "Importing creates a new locked release; old scores stay.",
+  parityQueuedE2B: "Queued for E2B sandbox…",
+  parityProvisioningE2B: "Provisioning E2B sandbox…",
+  parityRunningE2B: "Running parity in E2B sandbox…",
+  parityFailedE2B: "Parity check in E2B sandbox failed.",
+  parityCanceledE2B: "Parity check in E2B sandbox was canceled.",
+  lockQueuedE2B: "Queued to seal locked release in E2B sandbox…",
+  lockProvisioningE2B: "Provisioning E2B sandbox to seal locked release…",
+  lockRunningE2B: "Sealing locked release in E2B sandbox…",
+  lockFailedE2B: "Sealing locked release in E2B sandbox failed.",
+  lockCanceledE2B: "Sealing locked release in E2B sandbox was canceled.",
+  pollTimeout:
+    "Timed out waiting for E2B sandbox status. The job may still be running — click Retry to check again.",
 };
 
 export function metricLabelForRepeats(repeats) {
@@ -88,6 +100,51 @@ const WORLD_RUNTIME_LABELS = {
   tau_bench_world: "τ-bench world",
   tau2_bench_world: "τ²-bench world",
 };
+
+const BENCHMARK_JOB_STATUS_LABELS = {
+  received: "Received",
+  queued: "Queued",
+  admitted: "Admitted",
+  provisioning: "Provisioning",
+  running: "Running",
+  finalizing: "Finalizing",
+  cleaning_up: "Cleaning up",
+  retry_wait: "Retrying",
+  completed: "Completed",
+  failed: "Failed",
+  canceled: "Canceled",
+  parked: "Parked",
+};
+
+export function benchmarkJobStatusLabelOf(status) {
+  if (!status) return null;
+  return BENCHMARK_JOB_STATUS_LABELS[status] || null;
+}
+
+export function parityProgressCopyOf(status) {
+  if (
+    !status ||
+    status === "received" ||
+    status === "queued" ||
+    status === "admitted"
+  ) {
+    return BENCHMARK_COPY.parityQueuedE2B;
+  }
+  if (status === "provisioning") {
+    return BENCHMARK_COPY.parityProvisioningE2B;
+  }
+  return BENCHMARK_COPY.parityRunningE2B;
+}
+
+export function lockProgressCopyOf(status) {
+  if (status === "received" || status === "queued" || status === "admitted") {
+    return BENCHMARK_COPY.lockQueuedE2B;
+  }
+  if (status === "provisioning") {
+    return BENCHMARK_COPY.lockProvisioningE2B;
+  }
+  return BENCHMARK_COPY.lockRunningE2B;
+}
 
 // Maps known verification modes to canonical copy and formats unknown non-empty
 // snake_case values into sentence case so novel backend modes remain visible.

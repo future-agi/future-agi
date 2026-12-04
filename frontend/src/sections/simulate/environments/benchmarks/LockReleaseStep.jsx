@@ -1,9 +1,20 @@
 import PropTypes from "prop-types";
-import { Alert, Box, Chip, Stack, TextField, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  CircularProgress,
+  Stack,
+  TextField,
+  Typography,
+} from "@mui/material";
 import {
   BENCHMARK_COPY,
+  benchmarkJobStatusLabelOf,
   formatRepeatsMetric,
   lockedParitySummaryOf,
+  lockProgressCopyOf,
   splitCountsOf,
   subsetNoticeOf,
   verificationModeLabelOf,
@@ -57,6 +68,8 @@ export default function LockReleaseStep({
   environmentName,
   onNameChange,
   error,
+  locking = false,
+  onRetryPoll = null,
 }) {
   const subsetLine = subsetNoticeOf({
     isSubset: Boolean(importDetail?.isSubset),
@@ -70,6 +83,18 @@ export default function LockReleaseStep({
   const verificationLabel = verificationModeLabelOf(
     importDetail?.parity?.verificationMode,
   );
+  const lockJobStatus = importDetail?.lockJobStatus || null;
+  const lockJobStatusLabel = benchmarkJobStatusLabelOf(lockJobStatus);
+  const lockProgressMessage = lockProgressCopyOf(lockJobStatus);
+
+  const isLockJobFailed =
+    !locking && (lockJobStatus === "failed" || lockJobStatus === "canceled");
+  const lockFailureMessage = isLockJobFailed
+    ? importDetail?.jobFailure?.message ||
+      (lockJobStatus === "canceled"
+        ? BENCHMARK_COPY.lockCanceledE2B
+        : BENCHMARK_COPY.lockFailedE2B)
+    : null;
 
   return (
     <Stack spacing={2}>
@@ -78,15 +103,63 @@ export default function LockReleaseStep({
         into an immutable release so every agent score stays comparable.
       </Typography>
 
+      {locking && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1.25}
+          role="status"
+          aria-live="polite"
+          sx={{
+            px: 1.5,
+            py: 1,
+            border: "1px solid",
+            borderColor: "divider",
+            borderRadius: "8px",
+            bgcolor: "action.hover",
+          }}
+        >
+          <CircularProgress size={16} aria-label="Sealing locked release" />
+          <Typography sx={{ typography: "s2", color: "text.primary" }}>
+            {lockProgressMessage}
+          </Typography>
+          {lockJobStatusLabel && (
+            <Chip size="small" variant="outlined" label={lockJobStatusLabel} />
+          )}
+        </Stack>
+      )}
+
       {error && (
-        <Alert severity="error" variant="outlined">
+        <Alert
+          severity="error"
+          variant="outlined"
+          action={
+            onRetryPoll ? (
+              <Button
+                size="small"
+                color="inherit"
+                disabled={locking}
+                onClick={onRetryPoll}
+              >
+                Retry
+              </Button>
+            ) : undefined
+          }
+        >
           {error}
+        </Alert>
+      )}
+
+      {lockFailureMessage && (
+        <Alert severity="error" variant="outlined">
+          {lockFailureMessage}
         </Alert>
       )}
 
       <TextField
         size="small"
         fullWidth
+        disabled={locking}
         label="Environment name"
         placeholder={importDetail?.benchmarkName || "Benchmark release name"}
         value={environmentName}
@@ -214,4 +287,6 @@ LockReleaseStep.propTypes = {
   environmentName: PropTypes.string.isRequired,
   onNameChange: PropTypes.func.isRequired,
   error: PropTypes.string,
+  locking: PropTypes.bool,
+  onRetryPoll: PropTypes.func,
 };

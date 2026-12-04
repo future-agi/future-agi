@@ -22,6 +22,7 @@ from simulate.services.harness_provider import (
     request_workspace,
 )
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness_ingress import public_base_url
 from simulate.services.public_benchmarks import (
     apply_benchmark_parity_fix,
     create_benchmark_import,
@@ -134,10 +135,11 @@ class HarnessBenchmarkViewSet(viewsets.ViewSet):
     @validated_request(
         request_serializer=HarnessBenchmarkParityCheckRequestSerializer,
         responses={
-            200: HarnessBenchmarkImportSerializer,
+            202: HarnessBenchmarkImportSerializer,
             400: ApiTextErrorResponseSerializer,
             404: ApiTextErrorResponseSerializer,
             409: ApiTextErrorResponseSerializer,
+            503: ApiTextErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
@@ -147,7 +149,7 @@ class HarnessBenchmarkViewSet(viewsets.ViewSet):
         url_path=r"imports/(?P<import_id>[^/.]+)/parity-check",
     )
     def parity_check(self, request, import_id=None):
-        """Run pinned reference-trajectory parity check (Step 3)."""
+        """Dispatch E2B reference-trajectory parity check (Step 3)."""
         organization = request_organization(request)
         if organization is None:
             return _no_organization()
@@ -157,17 +159,22 @@ class HarnessBenchmarkViewSet(viewsets.ViewSet):
         updated = run_benchmark_parity_check(
             benchmark_import,
             runtime_config=request.validated_data.get("runtime_config"),
+            endpoint_base_url=public_base_url(request),
         )
-        return Response(serialize_benchmark_import(updated))
+        return Response(
+            serialize_benchmark_import(updated),
+            status=status.HTTP_202_ACCEPTED,
+        )
 
     @viewer_denied("apply a benchmark parity fix")
     @validated_request(
         request_serializer=HarnessBenchmarkParityFixRequestSerializer,
         responses={
-            200: HarnessBenchmarkImportSerializer,
+            202: HarnessBenchmarkImportSerializer,
             400: ApiTextErrorResponseSerializer,
             404: ApiTextErrorResponseSerializer,
             409: ApiTextErrorResponseSerializer,
+            503: ApiTextErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
@@ -177,7 +184,7 @@ class HarnessBenchmarkViewSet(viewsets.ViewSet):
         url_path=r"imports/(?P<import_id>[^/.]+)/parity-fix",
     )
     def parity_fix(self, request, import_id=None):
-        """Apply an explicit runtime-limit/config fix and re-run parity verification."""
+        """Apply an explicit runtime-limit/config fix and dispatch a fresh E2B parity check."""
         organization = request_organization(request)
         if organization is None:
             return _no_organization()
@@ -187,16 +194,22 @@ class HarnessBenchmarkViewSet(viewsets.ViewSet):
         updated = apply_benchmark_parity_fix(
             benchmark_import,
             action=request.validated_data["action"],
+            endpoint_base_url=public_base_url(request),
         )
-        return Response(serialize_benchmark_import(updated))
+        return Response(
+            serialize_benchmark_import(updated),
+            status=status.HTTP_202_ACCEPTED,
+        )
 
     @viewer_denied("lock a benchmark release")
     @validated_request(
         request_serializer=HarnessBenchmarkLockRequestSerializer,
         responses={
-            201: HarnessBenchmarkImportSerializer,
+            202: HarnessBenchmarkImportSerializer,
+            400: ApiTextErrorResponseSerializer,
             404: ApiTextErrorResponseSerializer,
             409: ApiTextErrorResponseSerializer,
+            503: ApiTextErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
@@ -206,19 +219,20 @@ class HarnessBenchmarkViewSet(viewsets.ViewSet):
         url_path=r"imports/(?P<import_id>[^/.]+)/lock",
     )
     def lock(self, request, import_id=None):
-        """Lock a parity-verified benchmark import into an immutable release (Step 4)."""
+        """Dispatch E2B release sealing for a parity-verified benchmark import (Step 4)."""
         organization = request_organization(request)
         if organization is None:
             return _no_organization()
         benchmark_import = get_scoped_benchmark_import(
             organization, request_workspace(request), import_id
         )
-        locked = lock_benchmark_import(
+        locking = lock_benchmark_import(
             benchmark_import,
             user=request.user,
             name=request.validated_data.get("name"),
+            endpoint_base_url=public_base_url(request),
         )
         return Response(
-            serialize_benchmark_import(locked),
-            status=status.HTTP_201_CREATED,
+            serialize_benchmark_import(locking),
+            status=status.HTTP_202_ACCEPTED,
         )
