@@ -80474,7 +80474,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         instructions: {
           title: "Instructions",
           type: "string",
-          minLength: 1,
           "x-nullable": true,
         },
         model: {

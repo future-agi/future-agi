@@ -24827,7 +24827,7 @@ export const ModelHubEvalTemplatesUpdateUpdateBody = zod.object({
     .max(modelHubEvalTemplatesUpdateUpdateBodyNameMax)
     .optional(),
   eval_type: zod.enum(["llm", "code", "agent"]).optional(),
-  instructions: zod.string().min(1).optional(),
+  instructions: zod.string().optional(),
   model: zod.string().min(1).optional(),
   output_type: zod
     .enum(["pass_fail", "percentage", "deterministic"])

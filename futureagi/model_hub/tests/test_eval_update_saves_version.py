@@ -1085,6 +1085,192 @@ class TestNoEditLeavesRowUnchanged:
         assert differing_graded_fields(fresh_row, v1) == []
 
 
+class TestBlankInstructionsWithMessages:
+    """Failing-first tests for blank instructions paired with prompt messages."""
+
+    def test_update_blank_instructions_with_user_turn_prompt_rebuilds_required_keys(
+        self, auth_client
+    ):
+        template_id = _create_template(auth_client, _published_payload("llm"))
+        v1 = _live_versions(template_id)[0]
+        messages = [
+            {"role": "system", "content": ""},
+            {"role": "user", "content": "Grade {{answer}}"},
+        ]
+
+        response = auth_client.put(
+            _update_url(template_id),
+            {
+                "instructions": "",
+                "messages": messages,
+                "template_format": "mustache",
+                "is_draft": True,
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        fresh_row = EvalTemplate.all_objects.get(id=template_id)
+        assert fresh_row.criteria == ""
+        assert fresh_row.config["rule_prompt"] == ""
+        assert fresh_row.config["messages"] == messages
+        assert fresh_row.config["required_keys"] == ["answer"]
+        assert [v.id for v in _live_versions(template_id)] == [v1.id]
+
+    def test_update_blank_instructions_with_user_turn_prompt_non_draft_saves_version(
+        self, auth_client
+    ):
+        template_id = _create_template(auth_client, _published_payload("llm"))
+        v1 = _live_versions(template_id)[0]
+        messages = [
+            {"role": "system", "content": ""},
+            {"role": "user", "content": "Grade {{answer}}"},
+        ]
+
+        response = auth_client.put(
+            _update_url(template_id),
+            {
+                "instructions": "",
+                "messages": messages,
+                "template_format": "mustache",
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        versions = _live_versions(template_id)
+        assert len(versions) == 2
+        assert versions[0].id == v1.id
+        assert versions[0].is_default is False
+        v2 = versions[1]
+        assert v2.is_default is True
+        fresh_row = EvalTemplate.all_objects.get(id=template_id)
+        assert fresh_row.config["required_keys"] == ["answer"]
+        assert v2.config_snapshot["required_keys"] == ["answer"]
+        assert differing_graded_fields(fresh_row, v2) == []
+
+    @pytest.mark.parametrize(
+        "case_name,stored_messages,request_extra",
+        [
+            (
+                "blank-system-message",
+                [{"role": "system", "content": "Old {{response}}"}],
+                {"messages": [{"role": "system", "content": "   "}]},
+            ),
+            (
+                "empty-messages-list",
+                [{"role": "user", "content": "Old {{response}}"}],
+                {"messages": []},
+            ),
+            (
+                "omitted-messages-empty-stored",
+                [],
+                {},
+            ),
+        ],
+    )
+    def test_update_blank_instructions_with_no_non_empty_prompt_returns_400(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        user,
+        case_name,
+        stored_messages,
+        request_extra,
+    ):
+        template = EvalTemplate.no_workspace_objects.create(
+            name=f"blank-prompt-400-{case_name}",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            eval_type="llm",
+            config={
+                "output": "Pass/Fail",
+                "eval_type_id": "CustomPromptEvaluator",
+                "rule_prompt": "Old {{response}}",
+                "messages": stored_messages,
+                "required_keys": ["response"],
+            },
+            eval_tags=["llm"],
+            criteria="Old {{response}}",
+            model="turing_large",
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(template.config),
+            criteria=template.criteria,
+            model=template.model,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        response = auth_client.put(
+            _update_url(template.id),
+            {"instructions": "", "is_draft": True, **request_extra},
+            format="json",
+        )
+        assert response.status_code == 400
+        assert "non-empty message prompt" in str(response.data).lower()
+
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_row.criteria == "Old {{response}}"
+        assert [v.id for v in _live_versions(template.id)] == [v1.id]
+
+    def test_update_explicit_empty_messages_does_not_fall_back_to_stored_messages(
+        self, auth_client
+    ):
+        template_id = _create_template(
+            auth_client,
+            _published_payload(
+                "llm",
+                instructions="Check {{old_sys}}",
+                messages=[
+                    {"role": "system", "content": "Check {{old_sys}}"},
+                    {"role": "user", "content": "Inspect {{old_user}}"},
+                ],
+            ),
+        )
+
+        response = auth_client.put(
+            _update_url(template_id),
+            {
+                "instructions": "Check {{new_var}}",
+                "messages": [],
+                "is_draft": True,
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        fresh_row = EvalTemplate.all_objects.get(id=template_id)
+        assert fresh_row.config["messages"] == []
+        assert fresh_row.config["required_keys"] == ["new_var"]
+
+    def test_update_code_eval_allows_blank_instructions(self, auth_client):
+        template_id = _create_template(auth_client, _published_payload("code"))
+
+        response = auth_client.put(
+            _update_url(template_id),
+            {
+                "instructions": "",
+                "code": "def evaluate(row):\n    return 0.5",
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        fresh_row = EvalTemplate.all_objects.get(id=template_id)
+        assert fresh_row.criteria == "def evaluate(row):\n    return 0.5"
+        versions = _live_versions(template_id)
+        assert len(versions) == 2
+        assert versions[1].is_default is True
+        assert differing_graded_fields(fresh_row, versions[1]) == []
+
+
 class TestSaveAlignsRow:
     """Failing-first tests for Save applying the new version onto the row."""
 
@@ -1986,3 +2172,124 @@ class TestUpdateSavesVersionPins:
         assert len(versions) == 2
         assert versions[1].is_default is True
         assert differing_graded_fields(fresh, versions[1]) == []
+
+    def test_pin_metadata_update_on_decision_model_llm_locks_and_leaves_config_unchanged(
+        self, auth_client
+    ):
+        pytest.importorskip("ee.jev.mapping")
+
+        with patch("tfc.ee_gates._jev_denied_off_cloud", return_value=False):
+            create_resp = auth_client.post(
+                _CREATE_V2_URL,
+                {
+                    "name": "pin-jev-llm-desc-lock",
+                    "eval_type": "llm",
+                    "instructions": "Judge {{input}}",
+                    "model": "jev-latest",
+                    "output_type": "pass_fail",
+                    "jev_mapping": {
+                        "revision": "jev-map-v1",
+                        "question_type": "noul",
+                    },
+                    "is_draft": False,
+                },
+                format="json",
+            )
+            assert create_resp.status_code == 200, create_resp.data
+            template_id = create_resp.data["result"]["id"]
+
+            before_row = EvalTemplate.all_objects.get(id=template_id)
+            before_config = dict(before_row.config)
+            assert "jev_mapping" in before_config
+            v1 = _live_versions(template_id)[0]
+
+            with CaptureQueriesContext(connection) as ctx:
+                response = auth_client.put(
+                    _update_url(template_id),
+                    {"description": "Updated Jev description"},
+                    format="json",
+                )
+
+        assert response.status_code == 200, response.data
+        assert any(
+            "model_hub_evaltemplate" in q["sql"].lower()
+            and "for update" in q["sql"].lower()
+            for q in ctx.captured_queries
+        )
+
+        fresh_row = EvalTemplate.all_objects.get(id=template_id)
+        assert fresh_row.description == "Updated Jev description"
+        assert fresh_row.config == before_config
+        assert differing_graded_fields(fresh_row, v1) == []
+        assert [v.id for v in _live_versions(template_id)] == [v1.id]
+
+    def test_pin_metadata_update_on_decision_model_llm_locks_before_snapshot_oss(
+        self, auth_client, organization, workspace, user
+    ):
+        stored_config = {
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "model": "decision/openrouter/typesafe/jev-1.14",
+            "jev_mapping": {"revision": "jev-map-v1", "question_type": "noul"},
+            "rule_prompt": "Judge {{input}}",
+        }
+        template = EvalTemplate.no_workspace_objects.create(
+            name="pin-decision-llm-lock-oss",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            eval_type="llm",
+            config=dict(stored_config),
+            eval_tags=["llm"],
+            criteria="Judge {{input}}",
+            model="decision/openrouter/typesafe/jev-1.14",
+            visible_ui=True,
+        )
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(stored_config),
+            criteria=template.criteria,
+            model=template.model,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        real_select_for_update = EvalTemplate.no_workspace_objects.select_for_update
+        lock_called = {"done": False}
+
+        def _spy_lock(*args, **kwargs):
+            lock_called["done"] = True
+            return real_select_for_update(*args, **kwargs)
+
+        with CaptureQueriesContext(connection) as ctx:
+            with (
+                patch.object(
+                    EvalTemplate.no_workspace_objects,
+                    "select_for_update",
+                    side_effect=_spy_lock,
+                ),
+                patch(
+                    "model_hub.utils.jev_templates.validate_jev_template_save",
+                    return_value=None,
+                ),
+            ):
+                response = auth_client.put(
+                    _update_url(template.id),
+                    {"description": "Updated OSS decision description"},
+                    format="json",
+                )
+
+        assert response.status_code == 200, response.data
+        assert lock_called["done"] is True
+        assert any(
+            "model_hub_evaltemplate" in q["sql"].lower()
+            and "for update" in q["sql"].lower()
+            for q in ctx.captured_queries
+        )
+
+        fresh_row = EvalTemplate.all_objects.get(id=template.id)
+        assert fresh_row.description == "Updated OSS decision description"
+        assert fresh_row.config == stored_config
+        assert [v.id for v in _live_versions(template.id)] == [v1.id]

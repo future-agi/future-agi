@@ -151108,7 +151108,6 @@
                 "instructions": {
                     "title": "Instructions",
                     "type": "string",
-                    "minLength": 1,
                     "x-nullable": true
                 },
                 "model": {
