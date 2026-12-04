@@ -1012,11 +1012,24 @@ def pair_scenarios(
     # while active-suite reads and new Run selection no longer expose it.
     if prune:
         # An archived row keeps its identity, runs and evidence: it is never pruned.
-        HostedHarnessScenario.no_workspace_objects.filter(job=job).exclude(
-            scenario_key__in=seen
-        ).exclude(archived_at__isnull=False).update(
-            deleted=True, deleted_at=timezone.now()
+        prunable = (
+            HostedHarnessScenario.no_workspace_objects.filter(job=job)
+            .exclude(scenario_key__in=seen)
+            .exclude(archived_at__isnull=False)
         )
+        pruned_keys = list(prunable.values_list("scenario_key", flat=True))
+        if pruned_keys:
+            now = timezone.now()
+            prunable.update(deleted=True, deleted_at=now)
+            from simulate.services.harness_named_suites import (
+                remove_scenarios_from_named_suites,
+            )
+
+            remove_scenarios_from_named_suites(
+                environment=job,
+                scenario_keys=pruned_keys,
+                removed_at=now,
+            )
     return pairs
 
 
@@ -1504,11 +1517,11 @@ def grouped(rows: list[dict[str, Any]], group_by: str) -> list[dict[str, Any]]:
     if group_by == "batch":
         from simulate.selectors.harness_scenario_batches import batch_display_label
 
-        tagged = [
+        batch_tagged = [
             {**row, "group": batch_display_label(row.get("batch"))} for row in rows
         ]
-        tagged.sort(key=_batch_sort_key)
-        return tagged
+        batch_tagged.sort(key=_batch_sort_key)
+        return batch_tagged
     field = (
         GROUP_BY.get(group_by)
         or SCENARIO_LIST_GROUP_BY.get(group_by)

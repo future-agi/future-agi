@@ -74,12 +74,17 @@ def _actor_ref(user: Any) -> HistoryActor | None:
     return HistoryActor(id=str(user.id), name=str(getattr(user, "name", "") or ""))
 
 
-def _cursor_filter(before: datetime | None, before_id: UUID | None) -> Q | None:
+def _cursor_filter(
+    before: datetime | None,
+    before_id: UUID | None,
+    *,
+    field: str = "created_at",
+) -> Q | None:
     if before is None:
         return None
     if before_id is None:
-        return Q(created_at__lt=before)
-    return Q(created_at__lt=before) | Q(created_at=before, id__lt=before_id)
+        return Q(**{f"{field}__lt": before})
+    return Q(**{f"{field}__lt": before}) | Q(**{field: before, "id__lt": before_id})
 
 
 def _suite_entries(
@@ -100,18 +105,19 @@ def _suite_entries(
     )
     if cursor is not None:
         queryset = queryset.filter(cursor)
-    rows = list(queryset.order_by("-created_at", "-id")[:fetch_limit])
+    rows = list(queryset.order_by("-updated_at", "-id")[:fetch_limit])
     entries: list[tuple[datetime, HistoryEntry]] = []
     for version in rows:
         label = _version_label(version.version_number)
         title = version.name or (f"Suite {label}" if label else "Suite version")
+        effective_at = version.updated_at or version.created_at
         entries.append(
             (
-                version.created_at,
+                effective_at,
                 HistoryEntry(
                     id=str(version.id),
                     kind=HistoryKind.SUITE_VERSION,
-                    occurred_at=version.created_at.isoformat(),
+                    occurred_at=effective_at.isoformat(),
                     title=title,
                     summary=version.summary or "",
                     actor=_actor_ref(version.created_by),
@@ -147,20 +153,21 @@ def _environment_entries(
     )
     if cursor is not None:
         queryset = queryset.filter(cursor)
-    rows = list(queryset.order_by("-created_at", "-id")[:fetch_limit])
+    rows = list(queryset.order_by("-updated_at", "-id")[:fetch_limit])
     entries: list[tuple[datetime, HistoryEntry]] = []
     for version in rows:
         label = _version_label(version.version_number)
         title = version.name or (
             f"Environment {label}" if label else "Environment version"
         )
+        effective_at = version.updated_at or version.created_at
         entries.append(
             (
-                version.created_at,
+                effective_at,
                 HistoryEntry(
                     id=str(version.id),
                     kind=HistoryKind.ENVIRONMENT_VERSION,
-                    occurred_at=version.created_at.isoformat(),
+                    occurred_at=effective_at.isoformat(),
                     title=title,
                     summary=version.summary or "",
                     actor=_actor_ref(version.created_by),
@@ -312,15 +319,18 @@ def environment_history(
         wanted.discard(HistoryKind.SUITE_VERSION)
         wanted.discard(HistoryKind.ENVIRONMENT_VERSION)
     cursor = _cursor_filter(before, before_id)
+    version_cursor = _cursor_filter(before, before_id, field="updated_at")
 
     combined: list[tuple[datetime, HistoryEntry]] = []
     if HistoryKind.SUITE_VERSION in wanted:
         combined.extend(
-            _suite_entries(environment, fetch_limit=fetch_limit, cursor=cursor)
+            _suite_entries(environment, fetch_limit=fetch_limit, cursor=version_cursor)
         )
     if HistoryKind.ENVIRONMENT_VERSION in wanted:
         combined.extend(
-            _environment_entries(environment, fetch_limit=fetch_limit, cursor=cursor)
+            _environment_entries(
+                environment, fetch_limit=fetch_limit, cursor=version_cursor
+            )
         )
     if HistoryKind.RUN in wanted:
         combined.extend(

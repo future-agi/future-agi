@@ -29795,6 +29795,60 @@ export interface HarnessEnvironmentListResponseApi {
   status_counts: HarnessEnvironmentStatusCountsApi;
 }
 
+export interface HarnessNamedSuiteMemberRevisionApi {
+  revision: number;
+  digest: string;
+  suite_version_id: string;
+  behind_latest: boolean;
+}
+
+export type HarnessNamedSuiteApiRevs = {
+  [key: string]: HarnessNamedSuiteMemberRevisionApi;
+};
+
+export interface HarnessNamedSuiteApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  version: number;
+  scenario_keys: string[];
+  revs: HarnessNamedSuiteApiRevs;
+  updated_at: string;
+}
+
+export interface HarnessNamedSuiteListResponseApi {
+  suites: HarnessNamedSuiteApi[];
+}
+
+export interface HarnessNamedSuiteCreateApi {
+  /**
+   * @minLength 1
+   * @maxLength 120
+   */
+  name: string;
+  /** @maxLength 500 */
+  description?: string;
+  /** @maxItems 500 */
+  scenario_keys?: string[];
+}
+
+export interface HarnessNamedSuiteUpdateApi {
+  /**
+   * @minLength 1
+   * @maxLength 120
+   */
+  name?: string;
+  /** @maxLength 500 */
+  description?: string;
+  /** @maxItems 500 */
+  add_keys?: string[];
+  /** @maxItems 500 */
+  remove_keys?: string[];
+  /** @maxItems 500 */
+  pin_latest_keys?: string[];
+}
+
 export interface HarnessEnvironmentTagsApi {
   /** Every tag the environment's scenarios carry. */
   tags: string[];
@@ -29830,6 +29884,77 @@ export interface HarnessScenarioTagsApi {
    * @maxItems 20
    */
   tags: string[];
+}
+
+export type HarnessScenarioQualityReviewBulkApiStatus =
+  (typeof HarnessScenarioQualityReviewBulkApiStatus)[keyof typeof HarnessScenarioQualityReviewBulkApiStatus];
+
+export const HarnessScenarioQualityReviewBulkApiStatus = {
+  unreviewed: "unreviewed",
+  looks_good: "looks_good",
+  flagged: "flagged",
+  set_aside: "set_aside",
+} as const;
+
+export interface HarnessScenarioQualityReviewBulkApi {
+  /**
+   * @minItems 1
+   * @maxItems 50
+   */
+  scenario_keys: string[];
+  status: HarnessScenarioQualityReviewBulkApiStatus;
+  /** @maxLength 500 */
+  note?: string;
+}
+
+export type HarnessScenarioQualityReviewApiStatus =
+  (typeof HarnessScenarioQualityReviewApiStatus)[keyof typeof HarnessScenarioQualityReviewApiStatus];
+
+export const HarnessScenarioQualityReviewApiStatus = {
+  unreviewed: "unreviewed",
+  looks_good: "looks_good",
+  flagged: "flagged",
+  set_aside: "set_aside",
+} as const;
+
+export interface HarnessQualityReviewActorApi {
+  /** @minLength 1 */
+  id: string;
+  name: string;
+}
+
+export interface HarnessScenarioQualityReviewApi {
+  status: HarnessScenarioQualityReviewApiStatus;
+  note: string;
+  reviewed_by: HarnessQualityReviewActorApi;
+  reviewed_at: string;
+  stale: boolean;
+}
+
+export interface HarnessScenarioQualityReviewResultApi {
+  /** @minLength 1 */
+  scenario_key: string;
+  quality_review: HarnessScenarioQualityReviewApi;
+}
+
+export interface HarnessScenarioQualityReviewBulkResultApi {
+  reviews: HarnessScenarioQualityReviewResultApi[];
+}
+
+export type HarnessScenarioQualityReviewWriteApiStatus =
+  (typeof HarnessScenarioQualityReviewWriteApiStatus)[keyof typeof HarnessScenarioQualityReviewWriteApiStatus];
+
+export const HarnessScenarioQualityReviewWriteApiStatus = {
+  unreviewed: "unreviewed",
+  looks_good: "looks_good",
+  flagged: "flagged",
+  set_aside: "set_aside",
+} as const;
+
+export interface HarnessScenarioQualityReviewWriteApi {
+  status: HarnessScenarioQualityReviewWriteApiStatus;
+  /** @maxLength 500 */
+  note?: string;
 }
 
 /**
@@ -32887,7 +33012,12 @@ export interface HarnessCapabilitySelectionApi {
   environment_version_id?: string;
   suite_version_id?: string;
   /** @maxItems 1000 */
-  scenario_ids: string[];
+  scenario_ids?: string[];
+  /**
+   * Select the whole suite but these; empty excludes none. Refused with scenario_ids.
+   * @maxItems 1000
+   */
+  exclude_scenario_ids?: string[];
   /**
    * @minimum 1
    * @maximum 20
@@ -36094,6 +36224,11 @@ export interface HarnessRunCreateApi {
    * @maxItems 1000
    */
   scenario_ids?: string[];
+  /**
+   * Run every scenario of the chosen suite version but these, at most 1000; empty excludes none. Refused with scenario_ids or a split.
+   * @maxItems 1000
+   */
+  exclude_scenario_ids?: string[];
   /** Run this split of the locked version of the run's versions; absent or null runs scenario_ids, or every scenario when they are left out. */
   split?: HarnessRunCreateApiSplit;
   /**
@@ -36264,96 +36399,12 @@ export interface HarnessRunReportApi {
   environment_faults: number;
 }
 
-export type HarnessScenarioValidationStatusApiState =
-  (typeof HarnessScenarioValidationStatusApiState)[keyof typeof HarnessScenarioValidationStatusApiState];
-
-export const HarnessScenarioValidationStatusApiState = {
-  validating: "validating",
-  finished: "finished",
-  failed: "failed",
-  unavailable: "unavailable",
-} as const;
-
-export interface HarnessScenarioValidationStatusApi {
-  state: HarnessScenarioValidationStatusApiState;
-  /** @minLength 1 */
-  job_id: string;
-  /** @minLength 1 */
-  deadline_at: string;
-  /** @minLength 1 */
-  finished_at: string;
-  proofs_recorded: boolean;
-  /** @minLength 1 */
-  message: string;
+export interface HarnessScenarioBulkArchiveApi {
   /**
-   * How many of the pair's cases hold a proof made with this agent version on these versions.
-   * @minimum 0
-   */
-  proved: number;
-  /**
-   * How many cases the pair holds, archived ones aside.
-   * @minimum 0
-   */
-  total: number;
-}
-
-export interface HarnessScenarioValidateApi {
-  agent_version_id?: string;
-  environment_version_id?: string;
-  suite_version_id?: string;
-  /** Answer ready without a new job when the newest proving finished after the pair's last change. */
-  if_fresh?: boolean;
-  /**
-   * Prove only these scenario keys; the other cases keep their proofs.
+   * @minItems 1
    * @maxItems 50
    */
-  keys?: string[];
-  /** Prove every case again. Without it, only the cases with no proof of their own on these versions for this agent version are proved, so a validation the window stopped carries on. */
-  reprove_all?: boolean;
-}
-
-export type HarnessScenarioValidateResponseApiState =
-  (typeof HarnessScenarioValidateResponseApiState)[keyof typeof HarnessScenarioValidateResponseApiState];
-
-export const HarnessScenarioValidateResponseApiState = {
-  validating: "validating",
-  ready: "ready",
-  unavailable: "unavailable",
-} as const;
-
-export interface HarnessScenarioValidateResponseApi {
-  state: HarnessScenarioValidateResponseApiState;
-  /** @minLength 1 */
-  job_id?: string;
-  /** @minLength 1 */
-  deadline_at?: string;
-  /** @minLength 1 */
-  finished_at?: string;
-  /** @minLength 1 */
-  message?: string;
-}
-
-export interface HarnessScenarioRunningValidationApi {
-  /**
-   * The default pair's validation still running, the one a Validate press returns; null when none.
-   * @minLength 1
-   */
-  job_id: string;
-  /** The cases it proves; null when it proves every case. */
   scenario_keys: string[];
-  /**
-   * While a validation runs, how many cases it proves; otherwise how many a Validate of the cases not yet proved would prove.
-   * @minimum 0
-   */
-  to_prove: number;
-  /**
-   * Why there is nothing to prove, when there is nothing and no validation runs.
-   * @minLength 1
-   */
-  message: string;
-}
-
-export interface HarnessScenarioArchiveApi {
   /** @maxLength 255 */
   reason?: string;
 }
@@ -36496,6 +36547,168 @@ export interface HarnessScenarioLifecycleResponseApi {
   live?: boolean;
 }
 
+export type HarnessScenarioBulkArchiveSkippedApiCode =
+  (typeof HarnessScenarioBulkArchiveSkippedApiCode)[keyof typeof HarnessScenarioBulkArchiveSkippedApiCode];
+
+export const HarnessScenarioBulkArchiveSkippedApiCode = {
+  scenario_archived: "scenario_archived",
+  scenario_unsaved: "scenario_unsaved",
+  scenario_not_found: "scenario_not_found",
+} as const;
+
+export interface HarnessScenarioBulkArchiveSkippedApi {
+  /** @minLength 1 */
+  scenario_key: string;
+  code: HarnessScenarioBulkArchiveSkippedApiCode;
+  /** @minLength 1 */
+  message: string;
+}
+
+export interface HarnessScenarioBulkArchiveResponseApi {
+  archived: HarnessScenarioLifecycleResponseApi[];
+  skipped: HarnessScenarioBulkArchiveSkippedApi[];
+}
+
+export type HarnessHistoryEntryApiKind =
+  (typeof HarnessHistoryEntryApiKind)[keyof typeof HarnessHistoryEntryApiKind];
+
+export const HarnessHistoryEntryApiKind = {
+  run: "run",
+  suite_version: "suite_version",
+  environment_version: "environment_version",
+  evidence_import: "evidence_import",
+} as const;
+
+export interface HarnessScenarioActorRefApi {
+  /** @minLength 1 */
+  id: string;
+  name: string;
+}
+
+export interface HarnessHistoryEntryApi {
+  id: string;
+  kind: HarnessHistoryEntryApiKind;
+  occurred_at: string;
+  /** @minLength 1 */
+  title: string;
+  summary: string;
+  actor: HarnessScenarioActorRefApi;
+  /** @minLength 1 */
+  origin: string;
+  /** @minLength 1 */
+  version_label: string;
+  /** @minLength 1 */
+  status: string;
+  scenario_count: number;
+  run_id: string;
+  test_execution_id: string;
+  run_number: number;
+  pass_rate: number;
+  /** @minLength 1 */
+  outcome_status: string;
+}
+
+export interface HarnessHistoryResponseApi {
+  results: HarnessHistoryEntryApi[];
+  next_before: string;
+  next_before_id: string;
+  has_more: boolean;
+}
+
+export type HarnessScenarioValidationStatusApiState =
+  (typeof HarnessScenarioValidationStatusApiState)[keyof typeof HarnessScenarioValidationStatusApiState];
+
+export const HarnessScenarioValidationStatusApiState = {
+  validating: "validating",
+  finished: "finished",
+  failed: "failed",
+  unavailable: "unavailable",
+} as const;
+
+export interface HarnessScenarioValidationStatusApi {
+  state: HarnessScenarioValidationStatusApiState;
+  /** @minLength 1 */
+  job_id: string;
+  /** @minLength 1 */
+  deadline_at: string;
+  /** @minLength 1 */
+  finished_at: string;
+  proofs_recorded: boolean;
+  /** @minLength 1 */
+  message: string;
+  /**
+   * How many of the pair's cases hold a proof made with this agent version on these versions.
+   * @minimum 0
+   */
+  proved: number;
+  /**
+   * How many cases the pair holds, archived ones aside.
+   * @minimum 0
+   */
+  total: number;
+}
+
+export interface HarnessScenarioValidateApi {
+  agent_version_id?: string;
+  environment_version_id?: string;
+  suite_version_id?: string;
+  /** Answer ready without a new job when the newest proving finished after the pair's last change. */
+  if_fresh?: boolean;
+  /**
+   * Prove only these scenario keys; the other cases keep their proofs.
+   * @maxItems 50
+   */
+  keys?: string[];
+  /** Prove every case again. Without it, only the cases with no proof of their own on these versions for this agent version are proved, so a validation the window stopped carries on. */
+  reprove_all?: boolean;
+}
+
+export type HarnessScenarioValidateResponseApiState =
+  (typeof HarnessScenarioValidateResponseApiState)[keyof typeof HarnessScenarioValidateResponseApiState];
+
+export const HarnessScenarioValidateResponseApiState = {
+  validating: "validating",
+  ready: "ready",
+  unavailable: "unavailable",
+} as const;
+
+export interface HarnessScenarioValidateResponseApi {
+  state: HarnessScenarioValidateResponseApiState;
+  /** @minLength 1 */
+  job_id?: string;
+  /** @minLength 1 */
+  deadline_at?: string;
+  /** @minLength 1 */
+  finished_at?: string;
+  /** @minLength 1 */
+  message?: string;
+}
+
+export interface HarnessScenarioRunningValidationApi {
+  /**
+   * The default pair's validation still running, the one a Validate press returns; null when none.
+   * @minLength 1
+   */
+  job_id: string;
+  /** The cases it proves; null when it proves every case. */
+  scenario_keys: string[];
+  /**
+   * While a validation runs, how many cases it proves; otherwise how many a Validate of the cases not yet proved would prove.
+   * @minimum 0
+   */
+  to_prove: number;
+  /**
+   * Why there is nothing to prove, when there is nothing and no validation runs.
+   * @minLength 1
+   */
+  message: string;
+}
+
+export interface HarnessScenarioArchiveApi {
+  /** @maxLength 255 */
+  reason?: string;
+}
+
 export type HarnessScenarioRecordsResponseApiRowsItem = {
   [key: string]: string;
 };
@@ -36526,6 +36739,54 @@ export interface HarnessScenarioRevisionsApi {
   /** @minLength 1 */
   scenario_key: string;
   revisions: HarnessScenarioRevisionApi[];
+  truncated: boolean;
+}
+
+export type HarnessScenarioRunDetailApiOutcome =
+  (typeof HarnessScenarioRunDetailApiOutcome)[keyof typeof HarnessScenarioRunDetailApiOutcome];
+
+export const HarnessScenarioRunDetailApiOutcome = {
+  passed: "passed",
+  failed: "failed",
+  flaky: "flaky",
+  inconclusive: "inconclusive",
+} as const;
+
+export interface HarnessScenarioTrialOutcomeApi {
+  /** @minimum 1 */
+  trial_index: number;
+  call_execution_id: string;
+  /** @minLength 1 */
+  outcome: string;
+  comparable: boolean;
+}
+
+export interface HarnessScenarioRunDetailApi {
+  test_execution_id: string;
+  run_number: number;
+  outcome: HarnessScenarioRunDetailApiOutcome;
+  /** @minimum 0 */
+  passed_trials: number;
+  /** @minimum 0 */
+  failed_trials: number;
+  /** @minimum 0 */
+  inconclusive_trials: number;
+  /** @minimum 0 */
+  total_trials: number;
+  suite_version_id: string;
+  /** @minLength 1 */
+  suite_version_label: string;
+  /** @minLength 1 */
+  agent_version_label: string;
+  stale: boolean;
+  completed_at: string;
+  trials: HarnessScenarioTrialOutcomeApi[];
+}
+
+export interface HarnessScenarioRunsResponseApi {
+  /** @minLength 1 */
+  scenario_key: string;
+  runs: HarnessScenarioRunDetailApi[];
   truncated: boolean;
 }
 
@@ -37018,9 +37279,15 @@ export interface HarnessSuiteMemberApi {
   number: number;
   name: string;
   use_case: string;
-  /** @minLength 1 */
-  issue_cluster_id: string;
-  issue_project_id: string;
+  issue_cluster_id: string | null;
+  issue_project_id: string | null;
+}
+
+export interface HarnessSuiteMemberPageApi {
+  items: HarnessSuiteMemberApi[];
+  next: string | null;
+  /** Every match, across all pages. */
+  total: number;
 }
 
 export interface HarnessUnlockVersionApi {
@@ -37758,12 +38025,6 @@ export const HarnessScenarioRowApiProvenanceSource = {
   backfill: "backfill",
 } as const;
 
-export interface HarnessScenarioActorRefApi {
-  /** @minLength 1 */
-  id: string;
-  name: string;
-}
-
 export type HarnessScenarioBatchApiSource =
   (typeof HarnessScenarioBatchApiSource)[keyof typeof HarnessScenarioBatchApiSource];
 
@@ -37805,30 +38066,6 @@ export interface HarnessScenarioNamedSuiteRefApi {
   name: string;
   version: number;
   behind_latest: boolean;
-}
-
-export type HarnessScenarioQualityReviewApiStatus =
-  (typeof HarnessScenarioQualityReviewApiStatus)[keyof typeof HarnessScenarioQualityReviewApiStatus];
-
-export const HarnessScenarioQualityReviewApiStatus = {
-  unreviewed: "unreviewed",
-  looks_good: "looks_good",
-  flagged: "flagged",
-  set_aside: "set_aside",
-} as const;
-
-export interface HarnessQualityReviewActorApi {
-  /** @minLength 1 */
-  id: string;
-  name: string;
-}
-
-export interface HarnessScenarioQualityReviewApi {
-  status: HarnessScenarioQualityReviewApiStatus;
-  note: string;
-  reviewed_by: HarnessQualityReviewActorApi;
-  reviewed_at: string;
-  stale: boolean;
 }
 
 export interface HarnessScenarioRowApi {
@@ -42468,6 +42705,10 @@ export interface RunTestKPIsResponseApi {
   readonly total_calls?: number;
   /** Calls with status completed, counted like every other KPI here: soft-deleted calls included. The run-level add's 202 counts live calls only, so the two can differ for a run with a deleted call (TH-8057). */
   readonly completed_calls?: number;
+  /** Distinct scenarios a hosted environment's run covered (its calls' case keys). Null for a native run, whose scenarios are the run's own. */
+  readonly scenario_count?: number;
+  /** When this run started (not when its run test was made). */
+  readonly started_at?: string;
   readonly avg_score?: number;
   readonly avg_response?: number;
   readonly calls_attempted?: number;
@@ -58742,227 +58983,6 @@ export interface ActivationResponseApi {
   scope: ActivationResponseApiScope;
 }
 
-export interface HarnessNamedSuiteMemberRevisionApi {
-  revision: number;
-  digest: string;
-  suite_version_id: string;
-  behind_latest: boolean;
-}
-
-export type HarnessNamedSuiteApiRevs = {
-  [key: string]: HarnessNamedSuiteMemberRevisionApi;
-};
-
-export interface HarnessNamedSuiteApi {
-  id: string;
-  /** @minLength 1 */
-  name: string;
-  description: string;
-  version: number;
-  scenario_keys: string[];
-  revs: HarnessNamedSuiteApiRevs;
-  updated_at: string;
-}
-
-export interface HarnessNamedSuiteListResponseApi {
-  suites: HarnessNamedSuiteApi[];
-}
-
-export interface HarnessNamedSuiteCreateApi {
-  /**
-   * @minLength 1
-   * @maxLength 120
-   */
-  name: string;
-  /** @maxLength 500 */
-  description?: string;
-  /** @maxItems 500 */
-  scenario_keys?: string[];
-}
-
-export interface HarnessNamedSuiteUpdateApi {
-  /**
-   * @minLength 1
-   * @maxLength 120
-   */
-  name?: string;
-  /** @maxLength 500 */
-  description?: string;
-  /** @maxItems 500 */
-  add_keys?: string[];
-  /** @maxItems 500 */
-  remove_keys?: string[];
-  /** @maxItems 500 */
-  pin_latest_keys?: string[];
-}
-
-export type HarnessScenarioQualityReviewBulkApiStatus =
-  (typeof HarnessScenarioQualityReviewBulkApiStatus)[keyof typeof HarnessScenarioQualityReviewBulkApiStatus];
-
-export const HarnessScenarioQualityReviewBulkApiStatus = {
-  unreviewed: "unreviewed",
-  looks_good: "looks_good",
-  flagged: "flagged",
-  set_aside: "set_aside",
-} as const;
-
-export interface HarnessScenarioQualityReviewBulkApi {
-  /**
-   * @minItems 1
-   * @maxItems 50
-   */
-  scenario_keys: string[];
-  status: HarnessScenarioQualityReviewBulkApiStatus;
-  /** @maxLength 500 */
-  note?: string;
-}
-
-export interface HarnessScenarioQualityReviewResultApi {
-  /** @minLength 1 */
-  scenario_key: string;
-  quality_review: HarnessScenarioQualityReviewApi;
-}
-
-export interface HarnessScenarioQualityReviewBulkResultApi {
-  reviews: HarnessScenarioQualityReviewResultApi[];
-}
-
-export type HarnessScenarioQualityReviewWriteApiStatus =
-  (typeof HarnessScenarioQualityReviewWriteApiStatus)[keyof typeof HarnessScenarioQualityReviewWriteApiStatus];
-
-export const HarnessScenarioQualityReviewWriteApiStatus = {
-  unreviewed: "unreviewed",
-  looks_good: "looks_good",
-  flagged: "flagged",
-  set_aside: "set_aside",
-} as const;
-
-export interface HarnessScenarioQualityReviewWriteApi {
-  status: HarnessScenarioQualityReviewWriteApiStatus;
-  /** @maxLength 500 */
-  note?: string;
-}
-
-export interface HarnessScenarioBulkArchiveApi {
-  /**
-   * @minItems 1
-   * @maxItems 50
-   */
-  scenario_keys: string[];
-  /** @maxLength 255 */
-  reason?: string;
-}
-
-export type HarnessScenarioBulkArchiveSkippedApiCode =
-  (typeof HarnessScenarioBulkArchiveSkippedApiCode)[keyof typeof HarnessScenarioBulkArchiveSkippedApiCode];
-
-export const HarnessScenarioBulkArchiveSkippedApiCode = {
-  scenario_archived: "scenario_archived",
-  scenario_unsaved: "scenario_unsaved",
-  scenario_not_found: "scenario_not_found",
-} as const;
-
-export interface HarnessScenarioBulkArchiveSkippedApi {
-  /** @minLength 1 */
-  scenario_key: string;
-  code: HarnessScenarioBulkArchiveSkippedApiCode;
-  /** @minLength 1 */
-  message: string;
-}
-
-export interface HarnessScenarioBulkArchiveResponseApi {
-  archived: HarnessScenarioLifecycleResponseApi[];
-  skipped: HarnessScenarioBulkArchiveSkippedApi[];
-}
-
-export type HarnessHistoryEntryApiKind =
-  (typeof HarnessHistoryEntryApiKind)[keyof typeof HarnessHistoryEntryApiKind];
-
-export const HarnessHistoryEntryApiKind = {
-  run: "run",
-  suite_version: "suite_version",
-  environment_version: "environment_version",
-  evidence_import: "evidence_import",
-} as const;
-
-export interface HarnessHistoryEntryApi {
-  id: string;
-  kind: HarnessHistoryEntryApiKind;
-  occurred_at: string;
-  /** @minLength 1 */
-  title: string;
-  summary: string;
-  actor: HarnessScenarioActorRefApi;
-  /** @minLength 1 */
-  origin: string;
-  /** @minLength 1 */
-  version_label: string;
-  /** @minLength 1 */
-  status: string;
-  scenario_count: number;
-  run_id: string;
-  test_execution_id: string;
-  run_number: number;
-  pass_rate: number;
-  /** @minLength 1 */
-  outcome_status: string;
-}
-
-export interface HarnessHistoryResponseApi {
-  results: HarnessHistoryEntryApi[];
-  next_before: string;
-  next_before_id: string;
-  has_more: boolean;
-}
-
-export type HarnessScenarioRunDetailApiOutcome =
-  (typeof HarnessScenarioRunDetailApiOutcome)[keyof typeof HarnessScenarioRunDetailApiOutcome];
-
-export const HarnessScenarioRunDetailApiOutcome = {
-  passed: "passed",
-  failed: "failed",
-  flaky: "flaky",
-  inconclusive: "inconclusive",
-} as const;
-
-export interface HarnessScenarioTrialOutcomeApi {
-  /** @minimum 1 */
-  trial_index: number;
-  call_execution_id: string;
-  /** @minLength 1 */
-  outcome: string;
-  comparable: boolean;
-}
-
-export interface HarnessScenarioRunDetailApi {
-  test_execution_id: string;
-  run_number: number;
-  outcome: HarnessScenarioRunDetailApiOutcome;
-  /** @minimum 0 */
-  passed_trials: number;
-  /** @minimum 0 */
-  failed_trials: number;
-  /** @minimum 0 */
-  inconclusive_trials: number;
-  /** @minimum 0 */
-  total_trials: number;
-  suite_version_id: string;
-  /** @minLength 1 */
-  suite_version_label: string;
-  /** @minLength 1 */
-  agent_version_label: string;
-  stale: boolean;
-  completed_at: string;
-  trials: HarnessScenarioTrialOutcomeApi[];
-}
-
-export interface HarnessScenarioRunsResponseApi {
-  /** @minLength 1 */
-  scenario_key: string;
-  runs: HarnessScenarioRunDetailApi[];
-  truncated: boolean;
-}
-
 export type AccountsAwsMarketplaceLaunchSoftwareCreateBody = {
   "x-amzn-marketplace-token": string;
   "x-amzn-marketplace-product-id"?: string;
@@ -62854,6 +62874,11 @@ export type SimulateApiHarnessEnvironmentsCapabilitiesParams = {
    */
   keys?: string[];
   /**
+   * Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.
+   * @maxItems 200
+   */
+  exclude_keys?: string[];
+  /**
    * @minimum 1
    * @maximum 20
    */
@@ -62869,6 +62894,11 @@ export type SimulateApiHarnessEnvironmentsCapabilityCasesParams = {
    * @maxItems 200
    */
   keys?: string[];
+  /**
+   * Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.
+   * @maxItems 200
+   */
+  exclude_keys?: string[];
   /**
    * @minimum 1
    * @maximum 20
@@ -63044,6 +63074,10 @@ export type SimulateApiHarnessEnvironmentsRunPlanParams = {
    */
   scenario_keys?: string;
   /**
+   * The scenarios the run would leave out of the whole suite, comma-separated; absent or blank excludes none. Refused with scenario_keys or a split.
+   */
+  exclude_scenario_keys?: string;
+  /**
    * The split of the locked version the run would run; absent previews the scenarios selected.
    */
   split?: SimulateApiHarnessEnvironmentsRunPlanSplit;
@@ -63061,6 +63095,27 @@ export type SimulateApiHarnessEnvironmentsRunsRunReportParams = {
   baseline?: string;
 };
 
+export type SimulateApiHarnessEnvironmentsScenariosHistoryParams = {
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  before?: string;
+  before_id?: string;
+  kind?: SimulateApiHarnessEnvironmentsScenariosHistoryKindItem[];
+};
+
+export type SimulateApiHarnessEnvironmentsScenariosHistoryKindItem =
+  (typeof SimulateApiHarnessEnvironmentsScenariosHistoryKindItem)[keyof typeof SimulateApiHarnessEnvironmentsScenariosHistoryKindItem];
+
+export const SimulateApiHarnessEnvironmentsScenariosHistoryKindItem = {
+  run: "run",
+  suite_version: "suite_version",
+  environment_version: "environment_version",
+  evidence_import: "evidence_import",
+} as const;
+
 export type SimulateApiHarnessEnvironmentsValidationStatusParams = {
   job_id: string;
 };
@@ -63071,6 +63126,18 @@ export type SimulateApiHarnessEnvironmentsScenarioRecordsParams = {
    * @maxLength 255
    */
   table: string;
+};
+
+export type SimulateApiHarnessEnvironmentsScenarioRunsParams = {
+  /**
+   * @minimum 1
+   * @maximum 25
+   */
+  limit?: number;
+  /**
+   * Optional suite version id to evaluate staleness against; defaults to the environment's active suite.
+   */
+  suite_version_id?: string;
 };
 
 export type SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyOne =
@@ -63102,6 +63169,40 @@ export type SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyT
     /** Repeat this multipart field for each file in the batch. */
     files?: Blob;
   };
+
+export type SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageParams =
+  {
+    /**
+     * Matches the scenario key, name or use case, ignoring case.
+     * @maxLength 200
+     */
+    search?: string;
+    /**
+     * Page size; 50 if unset.
+     * @minimum 1
+     * @maximum 200
+     */
+    limit?: number;
+    /**
+     * The previous page's next.
+     * @minimum 0
+     * @maximum 2147483647
+     */
+    cursor?: number;
+    /**
+     * Only the scenarios a run of this split would run, as the run plan names them for the default environment and agent versions; with other picks, use the run plan's scenario_keys. Absent lists every scenario.
+     */
+    split?: SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageSplit;
+  };
+
+export type SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageSplit =
+  (typeof SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageSplit)[keyof typeof SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageSplit];
+
+export const SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageSplit =
+  {
+    train: "train",
+    test: "test",
+  } as const;
 
 export type SimulateApiHarnessEnvironmentsVersionsVersionDiffParams = {
   against?: string;
@@ -66202,37 +66303,4 @@ export type UsageWorkspaceUsageSummaryListParams = {
    */
   month?: number;
   year?: number;
-};
-
-export type SimulateApiHarnessEnvironmentsScenariosHistoryParams = {
-  /**
-   * @minimum 1
-   * @maximum 100
-   */
-  limit?: number;
-  before?: string;
-  before_id?: string;
-  kind?: SimulateApiHarnessEnvironmentsScenariosHistoryKindItem[];
-};
-
-export type SimulateApiHarnessEnvironmentsScenariosHistoryKindItem =
-  (typeof SimulateApiHarnessEnvironmentsScenariosHistoryKindItem)[keyof typeof SimulateApiHarnessEnvironmentsScenariosHistoryKindItem];
-
-export const SimulateApiHarnessEnvironmentsScenariosHistoryKindItem = {
-  run: "run",
-  suite_version: "suite_version",
-  environment_version: "environment_version",
-  evidence_import: "evidence_import",
-} as const;
-
-export type SimulateApiHarnessEnvironmentsScenarioRunsParams = {
-  /**
-   * @minimum 1
-   * @maximum 25
-   */
-  limit?: number;
-  /**
-   * Optional suite version id to evaluate staleness against; defaults to the environment's active suite.
-   */
-  suite_version_id?: string;
 };

@@ -333,9 +333,11 @@ class HostedHarnessAttempt(BaseModel):
 
 
 class HostedHarnessScenario(BaseModel):
-    # Set only on the unsaved rows a draft lists, never stored: the change the draft makes and what the case cites.
+    # Set only on the unsaved rows a draft lists, never stored: draft overlay metadata.
     draft_change: str | None
     draft_sources: list[Any]
+    draft_must_pass: bool
+    draft_negative_controls: list[dict[str, Any]]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     job = models.ForeignKey(

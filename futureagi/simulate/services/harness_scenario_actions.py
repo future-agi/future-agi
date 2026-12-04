@@ -819,6 +819,15 @@ def archive_scenario(
                 "updated_at",
             ]
         )
+        from simulate.services.harness_named_suites import (
+            remove_scenarios_from_named_suites,
+        )
+
+        remove_scenarios_from_named_suites(
+            environment=locked,
+            scenario_keys=[row.scenario_key],
+            removed_at=now,
+        )
     logger.info(
         "harness_scenario_archived",
         environment_id=str(environment.id),
@@ -937,6 +946,15 @@ def archive_scenarios(
                     "archived_content",
                     "updated_at",
                 ],
+            )
+            from simulate.services.harness_named_suites import (
+                remove_scenarios_from_named_suites,
+            )
+
+            remove_scenarios_from_named_suites(
+                environment=locked,
+                scenario_keys=archived_keys,
+                removed_at=now,
             )
 
     environment.refresh_from_db()

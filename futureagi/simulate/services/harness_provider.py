@@ -13,7 +13,7 @@ import json
 import logging
 import re
 import uuid
-from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
 
 from django.conf import settings
 from django.core import signing
@@ -52,7 +52,10 @@ if TYPE_CHECKING:
 
     from simulate.models import HarnessSuiteVersion
     from simulate.services.harness_actor_rules import ActorRecord
-    from simulate.services.harness_scenario_lifecycle import LifecycleView
+    from simulate.services.harness_scenario_lifecycle import (
+        LifecycleView,
+        NegativeControl,
+    )
     from simulate.services.harness_scenario_sources import SourceView
     from simulate.services.scenario_faults import FaultProblem, FaultTarget
 
@@ -1196,12 +1199,21 @@ def _probe_check(check_id, label, results, skipped_detail, fix_template):
         detail = "; ".join(str(item.get("message") or "") for item in results)
         return _check(check_id, label, "passed", detail)
     aliases = sorted({alias for item in failed for alias in item.get("aliases") or []})
+    # A key the provider could not tell from a bad one is not missing; the report names it as unverified.
+    refused = sorted(
+        {
+            alias
+            for item in failed
+            if not item.get("unverified")
+            for alias in item.get("aliases") or []
+        }
+    )
     return _check(
         check_id,
         label,
         "failed",
         "; ".join(str(item.get("message") or "") for item in failed),
-        missing=aliases,
+        missing=refused,
         fix=fix_template.format(aliases=", ".join(aliases)),
     )
 
@@ -2998,12 +3010,15 @@ class HostedHarnessProvider:
             # Refused before a Run exists: its sandbox could not call back.
             base_url = _public_base_url(request)
             refuse_coding_agent_split(request, split)
-            if coder is not None:
-                # The cases a coding agent may not run are chosen before its first run,
-                # and it runs only the default suite.
+            # The cases a coding agent may not run, chosen before its first run; it runs
+            # only the default suite.
+            hidden = (
                 require_default_suite(
                     environment, request.validated_data.get("suite_version_id")
-                )
+                ).scenario_keys
+                if coder is not None
+                else ()
+            )
             picks = VersionPicks(
                 agent_version_id=request.validated_data.get("agent_version_id"),
                 environment_version_id=request.validated_data.get(
@@ -3011,23 +3026,28 @@ class HostedHarnessProvider:
                 ),
                 suite_version_id=request.validated_data.get("suite_version_id"),
             )
-            if "scenario_ids" in request.validated_data:
-                scenario_keys = list(request.validated_data["scenario_ids"])
+            from simulate.services.hosted_harness import (
+                all_run_keys,
+                exclude_from_suite,
+            )
+
+            def every_key() -> list[str]:
+                return all_run_keys(environment, picks=picks, hidden=hidden)
+
+            named = exclude_from_suite(
+                request.validated_data.get("exclude_scenario_ids"),
+                include=request.validated_data.get("scenario_ids"),
+                split=split,
+                suite=every_key,
+            )
+            if named is not None:
+                scenario_keys = list(named)
             elif split is not None:
                 # A split's scenarios are its lock's: the run resolves them.
                 scenario_keys = []
             else:
-                # Run all: every scenario of the chosen suite, resolved here, then
-                # planned and checked as a list.
-                from simulate.selectors.held_back import held_back
-                from simulate.services.hosted_harness import all_run_keys
-
-                chosen = held_back(environment) if coder is not None else None
-                scenario_keys = all_run_keys(
-                    environment,
-                    picks=picks,
-                    hidden=chosen.scenario_keys if chosen is not None else (),
-                )
+                # Run all: resolved here, then planned and checked as a list.
+                scenario_keys = every_key()
             child, created = create_selected_harness_run(
                 environment,
                 scenario_keys=scenario_keys,
@@ -3647,7 +3667,7 @@ class HostedHarnessProvider:
         # The unsaved scenarios when the environment has them, numbered as Save will.
         drafted = draft_rows(job)
         unfiltered_drafted = drafted
-        queryset = HostedHarnessScenario.no_workspace_objects.filter(
+        queryset: Any = HostedHarnessScenario.no_workspace_objects.filter(
             job=job
         ).select_related("scenario", "call_execution")
         if drafted is not None:
@@ -3779,13 +3799,16 @@ class HostedHarnessProvider:
         door = targets if door_reach(contract) else None
         labels = scenario_labels(job)
 
+        from simulate.models.harness_quality_review import QualityReviewStatus
         from simulate.selectors.harness_named_suites import (
-            current_scenario_revisions,
-            named_suites_by_scenario,
+            latest_scenario_digests,
+            page_named_suite_members,
+            serialize_named_suites_by_scenario,
         )
         from simulate.selectors.harness_quality_review import (
+            page_quality_reviews,
             quality_review_counts,
-            quality_reviews_by_scenario,
+            serialize_quality_reviews_by_scenario,
         )
         from simulate.selectors.harness_scenario_batches import (
             batch_groups_by_scenario,
@@ -3818,27 +3841,43 @@ class HostedHarnessProvider:
             if is_environment and page_keys
             else {}
         )
-        shared_revisions = (
-            current_scenario_revisions(environment=job, scenario_keys=page_keys)
+        page_suite_members = (
+            page_named_suite_members(environment=job, scenario_keys=page_keys)
             if is_environment and page_keys
+            else []
+        )
+        page_reviews = (
+            page_quality_reviews(environment=job, scenario_keys=page_keys)
+            if is_environment and page_keys
+            else []
+        )
+        digest_keys = [
+            *(member.scenario_key for member in page_suite_members),
+            *(
+                review.scenario_key
+                for review in page_reviews
+                if review.status != QualityReviewStatus.UNREVIEWED
+            ),
+        ]
+        shared_digests = (
+            latest_scenario_digests(environment=job, scenario_keys=digest_keys)
+            if is_environment and digest_keys
             else {}
         )
         named_suites = (
-            named_suites_by_scenario(
-                environment=job,
-                scenario_keys=page_keys,
-                current_revisions=shared_revisions,
+            serialize_named_suites_by_scenario(
+                members=page_suite_members,
+                current_digests=shared_digests,
             )
-            if is_environment and page_keys
+            if page_suite_members
             else {}
         )
         quality_reviews = (
-            quality_reviews_by_scenario(
-                environment=job,
-                scenario_keys=page_keys,
-                current_revisions=shared_revisions,
+            serialize_quality_reviews_by_scenario(
+                reviews=page_reviews,
+                current_digests=shared_digests,
             )
-            if is_environment and page_keys
+            if page_reviews
             else {}
         )
         provenance_scope_keys = (
@@ -5508,7 +5547,8 @@ def _with_lifecycle(
             view["must_pass"] = bool(draft_must_pass)
         if draft_negative_controls is not None:
             view["negative_controls"] = [
-                dict(control) for control in draft_negative_controls
+                cast("NegativeControl", dict(control))
+                for control in draft_negative_controls
             ]
         if draft_sources:
             # An unsaved case still shows what it cites, read against the version in view.
@@ -5525,7 +5565,8 @@ def _with_lifecycle(
                 view["must_pass"] = bool(draft_must_pass)
             if draft_negative_controls is not None:
                 view["negative_controls"] = [
-                    dict(control) for control in draft_negative_controls
+                    cast("NegativeControl", dict(control))
+                    for control in draft_negative_controls
                 ]
     return {**row, "lifecycle": view}
 

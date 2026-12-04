@@ -232,9 +232,9 @@ export default function ScenarioTable({
   const widthOf = (h) => widths[h] ?? FIXED_WIDTHS[h] ?? 0;
   const tableWidth = columns.reduce((sum, h) => sum + widthOf(h), 0);
   const numberLeft = locked ? 0 : FIXED_WIDTHS.select;
-  const pinnedLeft = {
-    "#": numberLeft,
-    Scenario: numberLeft + FIXED_WIDTHS["#"],
+  const pinnedLeft = { "#": numberLeft };
+  const pinnedEdgeSx = {
+    boxShadow: (theme) => `1px 0 0 ${theme.palette.divider}`,
   };
   const groupTopOffset =
     typeof stickyTop === "number" ? stickyTop : showHeader ? HEAD_OFFSET : 0;
@@ -301,6 +301,7 @@ export default function ScenarioTable({
                     zIndex: 3,
                     ...(h !== FILLER && { width: widthOf(h) }),
                     ...(pinLeft !== undefined && { left: pinLeft, zIndex: 4 }),
+                    ...(h === "#" && pinnedEdgeSx),
                     ...(isSelect && {
                       "&.MuiTableCell-paddingCheckbox": {
                         width: FIXED_WIDTHS.select,
@@ -525,6 +526,7 @@ export default function ScenarioTable({
                       <TableCell
                         sx={{
                           ...pinnedBodyCellSx("left", pinnedLeft["#"]),
+                          ...pinnedEdgeSx,
                           typography: "s3",
                           color: "text.tertiary",
                           fontVariantNumeric: "tabular-nums",
@@ -536,7 +538,6 @@ export default function ScenarioTable({
 
                       <TableCell
                         sx={{
-                          ...pinnedBodyCellSx("left", pinnedLeft.Scenario),
                           overflow: "hidden",
                           verticalAlign: cellVerticalAlign,
                         }}
@@ -680,7 +681,7 @@ export default function ScenarioTable({
                           verticalAlign: cellVerticalAlign,
                         }}
                       >
-                        <SubTasksCell subTasks={subTasks} />
+                        <SubTasksCell subTasks={subTasks} compact />
                       </TableCell>
 
                       <TableCell

@@ -147,6 +147,7 @@ def record_suite_version_batches(
         return []
 
     environment = suite_version.job
+    effective_at = suite_version.updated_at or suite_version.created_at
     created_batches: list[HarnessScenarioBatch] = []
 
     import_cases = (
@@ -185,7 +186,7 @@ def record_suite_version_batches(
             evidence_import=evidence_import,
             created_by=actor,
             scenario_keys=keys,
-            added_at=suite_version.created_at,
+            added_at=effective_at,
         )
         created_batches.append(batch)
         assigned_keys.update(keys)
@@ -194,7 +195,7 @@ def record_suite_version_batches(
             row.batch = batch
             row.provenance_source = batch.source
             row.added_by = actor
-            row.added_at = suite_version.created_at or batch.created_at
+            row.added_at = effective_at or batch.created_at
 
     remaining_keys = [key for key in introduced_by_key if key not in assigned_keys]
     if remaining_keys:
@@ -209,7 +210,7 @@ def record_suite_version_batches(
             suite_version=suite_version,
             created_by=suite_version.created_by,
             scenario_keys=remaining_keys,
-            added_at=suite_version.created_at,
+            added_at=effective_at,
         )
         created_batches.append(batch)
         for key in remaining_keys:
@@ -217,6 +218,6 @@ def record_suite_version_batches(
             row.batch = batch
             row.provenance_source = batch.source
             row.added_by = suite_version.created_by
-            row.added_at = suite_version.created_at or batch.created_at
+            row.added_at = effective_at or batch.created_at
 
     return created_batches

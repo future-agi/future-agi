@@ -602,3 +602,151 @@ class TestScenarioListNamedSuiteIntegration:
         )
         assert unknown_filter.status_code == 200, unknown_filter.content
         assert unknown_filter.json()["results"] == []
+
+
+def test_archiving_or_dropping_scenario_removes_stale_named_suite_members(
+    user, workspace, storage, settings
+):
+    settings.HARNESS_VERSIONING_ENABLED = True
+    from simulate.services.harness_scenario_actions import (
+        archive_scenario,
+        archive_scenarios,
+        restore_scenario,
+    )
+    from simulate.services.harness_scenarios import pair_scenarios
+    from simulate.services.harness_versioning.versions import record_authoring
+    from simulate.tests import test_harness_versioning_record as record_tests
+    from simulate.tests.test_harness_amend_archive import NAMES, _key
+    from simulate.tests.test_harness_versioning_rollback import _rows
+
+    environment = record_tests._environment(user, workspace, "ns-archive-drop")
+    record_authoring(environment, record_tests._authoring(NAMES), origin="authoring")
+    environment.refresh_from_db()
+    _rows(environment)
+    first, second, third = [_key(name) for name in NAMES]
+
+    suite = suite_services.create_named_suite(
+        environment=environment,
+        name="Release gate",
+        scenario_keys=[first, second, third],
+        user=user,
+    )
+    suite_id = uuid.UUID(suite["id"])
+
+    # Single archive removes `second` from the named suite cleanly.
+    archive_scenario(environment, second, reason="obsolete", user=user)
+    after_single = suite_selectors.get_named_suite(
+        environment=environment, suite_id=suite_id
+    )
+    assert after_single is not None
+    assert after_single["scenario_keys"] == sorted([first, third])
+    assert second not in after_single["revs"]
+
+    # Bulk archive removes `third` from the named suite cleanly.
+    archive_scenarios(environment, [third], reason="bulk obsolete", user=user)
+    after_bulk = suite_selectors.get_named_suite(
+        environment=environment, suite_id=suite_id
+    )
+    assert after_bulk is not None
+    assert after_bulk["scenario_keys"] == [first]
+
+    # Restore `second`, re-add it to the suite, then prune/drop it on Save -> removed cleanly.
+    restore_scenario(environment, second, user=user)
+    suite_services.update_named_suite(
+        environment=environment,
+        suite_id=suite_id,
+        add_keys=[second],
+    )
+    assert suite_selectors.get_named_suite(environment=environment, suite_id=suite_id)[
+        "scenario_keys"
+    ] == sorted([first, second])
+
+    pair_scenarios(
+        environment,
+        [{"name": NAMES[0], "tests": "keep only first"}],
+        prune=True,
+        exact=True,
+    )
+    after_drop = suite_selectors.get_named_suite(
+        environment=environment, suite_id=suite_id
+    )
+    assert after_drop is not None
+    assert after_drop["scenario_keys"] == [first]
+    assert second not in after_drop["revs"]
+
+
+def test_scenario_list_skips_member_digest_queries_without_suites_or_reviews_and_uses_distinct_on(
+    user, workspace
+):
+    scenarios = [
+        {"name": "alpha", "tests": "v1"},
+        {"name": "beta", "tests": "v1"},
+    ]
+    environment = _job(user, workspace, scenarios)
+    index_scenarios(environment, scenarios)
+    first, second = _keys(environment)
+    _add_active_suite_version(
+        environment,
+        1,
+        {
+            first: {"name": "alpha", "tests": "v1"},
+            second: {"name": "beta", "tests": "v1"},
+        },
+        user=user,
+    )
+    v2 = _add_active_suite_version(
+        environment,
+        2,
+        {
+            first: {"name": "alpha", "tests": "v2"},
+            second: {"name": "beta", "tests": "v1"},
+        },
+        user=user,
+    )
+    from simulate.models.harness_scenario_batches import ScenarioSource
+    from simulate.services.harness_scenario_batches import create_scenario_batch
+
+    create_scenario_batch(
+        environment=environment,
+        source=ScenarioSource.DERIVED,
+        label="Initial batch",
+        suite_version=v2,
+        created_by=user,
+        scenario_keys=[first, second],
+    )
+    client = _client(user, environment)
+
+    # With no named suites and no quality reviews, list_scenarios executes 0 member digest queries.
+    with CaptureQueriesContext(connection) as empty_queries:
+        response = client.get(
+            f"/simulate/api/harness-jobs/{environment.id}/scenarios/",
+            {"group_by": ""},
+        )
+    assert response.status_code == 200, response.content
+    empty_member_queries = [
+        q["sql"]
+        for q in empty_queries.captured_queries
+        if "simulate_harness_suite_member" in q["sql"]
+    ]
+    assert empty_member_queries == []
+
+    # With a named suite, list_scenarios uses 1 DISTINCT ON digest query (not full history scan).
+    suite_services.create_named_suite(
+        environment=environment,
+        name="Smoke",
+        scenario_keys=[first],
+        user=user,
+    )
+    with CaptureQueriesContext(connection) as suite_queries:
+        response = client.get(
+            f"/simulate/api/harness-jobs/{environment.id}/scenarios/",
+            {"group_by": ""},
+        )
+    assert response.status_code == 200, response.content
+    suite_member_queries = [
+        q["sql"]
+        for q in suite_queries.captured_queries
+        if "simulate_harness_suite_member" in q["sql"]
+    ]
+    assert len(suite_member_queries) == 1
+    assert "DISTINCT ON" in suite_member_queries[0]

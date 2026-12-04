@@ -98,9 +98,10 @@ def batches_by_scenario(
 
     provenance: dict[str, ScenarioBatchProvenance] = {}
     for row in rows:
-        batch_info = batch_info_from_model(row.batch) if row.batch_id else None
+        batch = row.batch
+        batch_info = batch_info_from_model(batch) if batch is not None else None
         source = (
-            row.provenance_source or (row.batch.source if row.batch_id else "") or None
+            row.provenance_source or (batch.source if batch is not None else "") or None
         )
         added_by = actor_ref(row.added_by) or (
             batch_info["added_by"] if batch_info is not None else None

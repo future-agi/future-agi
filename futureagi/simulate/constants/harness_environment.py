@@ -69,3 +69,8 @@ class BulkArchiveSkipCode(StrEnum):
     SCENARIO_ARCHIVED = "scenario_archived"
     SCENARIO_UNSAVED = "scenario_unsaved"
     SCENARIO_NOT_FOUND = "scenario_not_found"
+
+
+NON_BEHAVIOURAL_SCENARIO_FIELDS: frozenset[str] = frozenset(
+    {"name", "sources", "must_pass"}
+)

@@ -80,22 +80,49 @@ def serialize_quality_review(
     )
 
 
+def page_quality_reviews(
+    *,
+    environment: HostedHarnessJob,
+    scenario_keys: Iterable[str],
+) -> list[HarnessScenarioQualityReview]:
+    """Persisted quality review rows for the requested scenario keys."""
+    wanted = list(dict.fromkeys(str(key) for key in scenario_keys if key))
+    if not wanted:
+        return []
+    return list(
+        HarnessScenarioQualityReview.no_workspace_objects.filter(
+            environment=environment,
+            deleted=False,
+            scenario_key__in=wanted,
+        ).select_related("reviewed_by")
+    )
+
+
+def serialize_quality_reviews_by_scenario(
+    *,
+    reviews: Iterable[HarnessScenarioQualityReview],
+    current_digests: Mapping[str, str],
+) -> dict[str, QualityReviewView]:
+    return {
+        review.scenario_key: serialize_quality_review(
+            review=review,
+            current_digest=current_digests.get(review.scenario_key),
+        )
+        for review in reviews
+    }
+
+
 def quality_reviews_by_scenario(
     *,
     environment: HostedHarnessJob,
     scenario_keys: Iterable[str],
     current_revisions: Mapping[str, ScenarioRevisionSnapshot] | None = None,
+    current_digests: Mapping[str, str] | None = None,
 ) -> dict[str, QualityReviewView]:
     """Persisted quality reviews for each requested scenario key, with staleness."""
-    wanted = list(dict.fromkeys(str(key) for key in scenario_keys if key))
-    if not wanted:
-        return {}
-
-    reviews = list(
-        HarnessScenarioQualityReview.no_workspace_objects.filter(
-            environment=environment,
-            scenario_key__in=wanted,
-        ).select_related("reviewed_by")
+    reviews = page_quality_reviews(
+        environment=environment,
+        scenario_keys=scenario_keys,
     )
     if not reviews:
         return {}
@@ -105,22 +132,22 @@ def quality_reviews_by_scenario(
         for review in reviews
         if review.status != QualityReviewStatus.UNREVIEWED
     ]
-    digests = (
-        {key: snapshot["digest"] for key, snapshot in current_revisions.items()}
-        if current_revisions is not None
-        else latest_scenario_digests(
+    if current_digests is not None:
+        digests = current_digests
+    elif current_revisions is not None:
+        digests = {
+            key: snapshot["digest"] for key, snapshot in current_revisions.items()
+        }
+    else:
+        digests = latest_scenario_digests(
             environment=environment,
             scenario_keys=reviewed_keys,
         )
-    )
 
-    return {
-        review.scenario_key: serialize_quality_review(
-            review=review,
-            current_digest=digests.get(review.scenario_key),
-        )
-        for review in reviews
-    }
+    return serialize_quality_reviews_by_scenario(
+        reviews=reviews,
+        current_digests=digests,
+    )
 
 
 def quality_review_counts(

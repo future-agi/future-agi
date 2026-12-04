@@ -695,7 +695,7 @@
             "get": {
                 "operationId": "accounts_accept-invitation_read",
                 "summary": "Accept an invitation link.",
-                "description": "GET  \u2014 validate the token without consuming it. Returns org info so the\n       frontend can render a \"Set Password\" page.\nPOST \u2014 set the user's password, activate the account, accept the invite,\n       and return JWT tokens for auto-login.",
+                "description": "GET  — validate the token without consuming it. Returns org info so the\n       frontend can render a \"Set Password\" page.\nPOST — set the user's password, activate the account, accept the invite,\n       and return JWT tokens for auto-login.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -748,7 +748,7 @@
             "post": {
                 "operationId": "accounts_accept-invitation_create",
                 "summary": "Accept an invitation link.",
-                "description": "GET  \u2014 validate the token without consuming it. Returns org info so the\n       frontend can render a \"Set Password\" page.\nPOST \u2014 set the user's password, activate the account, accept the invite,\n       and return JWT tokens for auto-login.",
+                "description": "GET  — validate the token without consuming it. Returns org info so the\n       frontend can render a \"Set Password\" page.\nPOST — set the user's password, activate the account, accept the invite,\n       and return JWT tokens for auto-login.",
                 "parameters": [
                     {
                         "name": "data",
@@ -7239,7 +7239,7 @@
             "get": {
                 "operationId": "agent-playground_graphs_read",
                 "summary": "Get graph detail with the active version expanded (or latest draft if no active).",
-                "description": "Returns full nested structure: nodes\u2192ports, edges.",
+                "description": "Returns full nested structure: nodes→ports, edges.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -7614,7 +7614,7 @@
         "/agent-playground/graphs/{id}/versions/{version_id}/": {
             "get": {
                 "operationId": "agent-playground_graphs_versions_read",
-                "description": "Get a specific version with full nested structure (nodes\u2192ports, edges).",
+                "description": "Get a specific version with full nested structure (nodes→ports, edges).",
                 "parameters": [
                     {
                         "name": "page",
@@ -7695,7 +7695,7 @@
             "put": {
                 "operationId": "agent-playground_graphs_versions_update",
                 "summary": "Metadata-only update endpoint (PUT/PATCH).",
-                "description": "Updates commit_message and/or promotes draft \u2192 active.\nContent changes (nodes, ports, edges) are done via granular CRUD or create_version.",
+                "description": "Updates commit_message and/or promotes draft → active.\nContent changes (nodes, ports, edges) are done via granular CRUD or create_version.",
                 "parameters": [
                     {
                         "name": "data",
@@ -7745,7 +7745,7 @@
             "patch": {
                 "operationId": "agent-playground_graphs_versions_partial_update",
                 "summary": "Metadata-only update endpoint (PUT/PATCH).",
-                "description": "Updates commit_message and/or promotes draft \u2192 active.\nContent changes (nodes, ports, edges) are done via granular CRUD or create_version.",
+                "description": "Updates commit_message and/or promotes draft → active.\nContent changes (nodes, ports, edges) are done via granular CRUD or create_version.",
                 "parameters": [
                     {
                         "name": "data",
@@ -10254,7 +10254,7 @@
         "/agentcc/gateways/": {
             "get": {
                 "operationId": "agentcc_gateways_list",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10316,7 +10316,7 @@
         "/agentcc/gateways/{id}/": {
             "get": {
                 "operationId": "agentcc_gateways_read",
-                "description": "Accept any pk and ignore it \u2014 there is only one gateway.",
+                "description": "Accept any pk and ignore it — there is only one gateway.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10354,7 +10354,7 @@
         "/agentcc/gateways/{id}/cancel-batch/": {
             "post": {
                 "operationId": "agentcc_gateways_cancel_batch",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -10409,7 +10409,7 @@
         "/agentcc/gateways/{id}/config/": {
             "get": {
                 "operationId": "agentcc_gateways_config",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10447,7 +10447,7 @@
         "/agentcc/gateways/{id}/get-batch/": {
             "get": {
                 "operationId": "agentcc_gateways_get_batch",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10491,7 +10491,7 @@
         "/agentcc/gateways/{id}/health_check/": {
             "post": {
                 "operationId": "agentcc_gateways_health_check",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -10540,7 +10540,7 @@
         "/agentcc/gateways/{id}/mcp-prompts/": {
             "get": {
                 "operationId": "agentcc_gateways_mcp_prompts",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10572,7 +10572,7 @@
         "/agentcc/gateways/{id}/mcp-resources/": {
             "get": {
                 "operationId": "agentcc_gateways_mcp_resources",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10604,7 +10604,7 @@
         "/agentcc/gateways/{id}/mcp-status/": {
             "get": {
                 "operationId": "agentcc_gateways_mcp_status",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10642,7 +10642,7 @@
         "/agentcc/gateways/{id}/mcp-tools/": {
             "get": {
                 "operationId": "agentcc_gateways_mcp_tools",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10674,7 +10674,7 @@
         "/agentcc/gateways/{id}/providers/": {
             "get": {
                 "operationId": "agentcc_gateways_providers",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10761,7 +10761,7 @@
         "/agentcc/gateways/{id}/remove-budget/": {
             "post": {
                 "operationId": "agentcc_gateways_remove_budget",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -10810,7 +10810,7 @@
         "/agentcc/gateways/{id}/remove-mcp-server/": {
             "post": {
                 "operationId": "agentcc_gateways_remove_mcp_server",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -10920,7 +10920,7 @@
         "/agentcc/gateways/{id}/set-budget/": {
             "post": {
                 "operationId": "agentcc_gateways_set_budget",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -10969,7 +10969,7 @@
         "/agentcc/gateways/{id}/submit-batch/": {
             "post": {
                 "operationId": "agentcc_gateways_submit_batch",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -11018,7 +11018,7 @@
         "/agentcc/gateways/{id}/test-mcp-tool/": {
             "post": {
                 "operationId": "agentcc_gateways_test_mcp_tool",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -11116,7 +11116,7 @@
         "/agentcc/gateways/{id}/toggle-guardrail/": {
             "post": {
                 "operationId": "agentcc_gateways_toggle_guardrail",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -11214,7 +11214,7 @@
         "/agentcc/gateways/{id}/update-guardrail/": {
             "post": {
                 "operationId": "agentcc_gateways_update_guardrail",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -11263,7 +11263,7 @@
         "/agentcc/gateways/{id}/update-mcp-guardrails/": {
             "post": {
                 "operationId": "agentcc_gateways_update_mcp_guardrails",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -11312,7 +11312,7 @@
         "/agentcc/gateways/{id}/update-mcp-server/": {
             "post": {
                 "operationId": "agentcc_gateways_update_mcp_server",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
+                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
                 "parameters": [
                     {
                         "name": "data",
@@ -12310,7 +12310,7 @@
             },
             "put": {
                 "operationId": "agentcc_org-configs_update",
-                "description": "Disabled \u2014 configs are immutable versions. Create a new one instead.",
+                "description": "Disabled — configs are immutable versions. Create a new one instead.",
                 "parameters": [
                     {
                         "name": "data",
@@ -12726,7 +12726,7 @@
         "/agentcc/provider-credentials/{id}/rotate/": {
             "post": {
                 "operationId": "agentcc_provider-credentials_rotate",
-                "description": "Rotate credentials \u2014 accepts new credentials, encrypts, and updates.",
+                "description": "Rotate credentials — accepts new credentials, encrypts, and updates.",
                 "parameters": [
                     {
                         "name": "data",
@@ -13481,7 +13481,7 @@
             },
             "put": {
                 "operationId": "agentcc_routing-policies_update",
-                "description": "Updates are disabled \u2014 create a new version instead.",
+                "description": "Updates are disabled — create a new version instead.",
                 "parameters": [
                     {
                         "name": "data",
@@ -13617,7 +13617,7 @@
         "/agentcc/sessions/": {
             "get": {
                 "operationId": "agentcc_sessions_list",
-                "description": "Session management \u2014 create, list, retrieve sessions with stats.",
+                "description": "Session management — create, list, retrieve sessions with stats.",
                 "parameters": [
                     {
                         "name": "page",
@@ -13679,7 +13679,7 @@
             },
             "post": {
                 "operationId": "agentcc_sessions_create",
-                "description": "Session management \u2014 create, list, retrieve sessions with stats.",
+                "description": "Session management — create, list, retrieve sessions with stats.",
                 "parameters": [
                     {
                         "name": "data",
@@ -13713,7 +13713,7 @@
         "/agentcc/sessions/{id}/": {
             "get": {
                 "operationId": "agentcc_sessions_read",
-                "description": "Session management \u2014 create, list, retrieve sessions with stats.",
+                "description": "Session management — create, list, retrieve sessions with stats.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -13735,7 +13735,7 @@
             },
             "put": {
                 "operationId": "agentcc_sessions_update",
-                "description": "Session management \u2014 create, list, retrieve sessions with stats.",
+                "description": "Session management — create, list, retrieve sessions with stats.",
                 "parameters": [
                     {
                         "name": "data",
@@ -13766,7 +13766,7 @@
             },
             "patch": {
                 "operationId": "agentcc_sessions_partial_update",
-                "description": "Session management \u2014 create, list, retrieve sessions with stats.",
+                "description": "Session management — create, list, retrieve sessions with stats.",
                 "parameters": [
                     {
                         "name": "data",
@@ -13797,7 +13797,7 @@
             },
             "delete": {
                 "operationId": "agentcc_sessions_delete",
-                "description": "Session management \u2014 create, list, retrieve sessions with stats.",
+                "description": "Session management — create, list, retrieve sessions with stats.",
                 "parameters": [],
                 "responses": {
                     "204": {
@@ -15226,7 +15226,7 @@
             "get": {
                 "operationId": "api_setup-checks_list",
                 "summary": "Public infrastructure probe for the OSS first-run setup screen.",
-                "description": "Returns ``{\"status\": \"ok\"|\"issues\", \"mode\": ..., \"setup\":\n\"standalone\"|\"distributed\"|\"helm\", \"collector_http_url\": ...,\n\"account_exists\": true|false, \"checks\": [...]}``. No auth \u2014 it runs\nbefore anyone can sign in. Self-hosted only:\non cloud and EE the route answers 404, so neither the internal service\ntopology nor the outbound probes it triggers are reachable by an\nanonymous caller.",
+                "description": "Returns ``{\"status\": \"ok\"|\"issues\", \"mode\": ..., \"setup\":\n\"standalone\"|\"distributed\"|\"helm\", \"collector_http_url\": ...,\n\"account_exists\": true|false, \"checks\": [...]}``. No auth — it runs\nbefore anyone can sign in. Self-hosted only:\non cloud and EE the route answers 404, so neither the internal service\ntopology nor the outbound probes it triggers are reachable by an\nanonymous caller.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -18331,7 +18331,7 @@
         "/mcp/oauth/authorize/": {
             "get": {
                 "operationId": "mcp_oauth_authorize_list",
-                "description": "GET /mcp/oauth/authorize/ \u2014 Return consent screen data.",
+                "description": "GET /mcp/oauth/authorize/ — Return consent screen data.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -18362,7 +18362,7 @@
         "/mcp/oauth/consent/": {
             "post": {
                 "operationId": "mcp_oauth_consent_create",
-                "description": "POST /mcp/oauth/consent/ \u2014 Process user consent decision.",
+                "description": "POST /mcp/oauth/consent/ — Process user consent decision.",
                 "parameters": [
                     {
                         "name": "data",
@@ -18410,7 +18410,7 @@
         "/mcp/oauth/token/": {
             "post": {
                 "operationId": "mcp_oauth_token_create",
-                "description": "POST /mcp/oauth/token/ \u2014 Exchange code or refresh token for access token.",
+                "description": "POST /mcp/oauth/token/ — Exchange code or refresh token for access token.",
                 "parameters": [
                     {
                         "name": "data",
@@ -19528,7 +19528,7 @@
             "post": {
                 "operationId": "model-hub_annotation-queues_hard_delete",
                 "summary": "Permanently remove a queue + everything attached.",
-                "description": "Hard delete cascades through the FK graph (rules, items,\nassignments, scores) via ``on_delete=CASCADE``. There is no\nrecovery \u2014 callers must pass ``force=true`` AND the queue's\nexact name as ``confirm_name`` so the action can't fire from\na typo'd request.",
+                "description": "Hard delete cascades through the FK graph (rules, items,\nassignments, scores) via ``on_delete=CASCADE``. There is no\nrecovery — callers must pass ``force=true`` AND the queue's\nexact name as ``confirm_name`` so the action can't fire from\na typo'd request.",
                 "parameters": [
                     {
                         "name": "data",
@@ -20117,7 +20117,7 @@
             "post": {
                 "operationId": "model-hub_annotation-queues_automation-rules_evaluate",
                 "summary": "Trigger a manual rule run with a sync-or-async branch.",
-                "description": "Small runs (filter resolves to \u2264 ``RULE_RUN_SYNC_THRESHOLD``) finish\nin the HTTP request and return 200 with the result \u2014 fast feedback\nfor the common case. Large runs (mostly first-ever runs on backlogs\nor rules with wide filters) hand the work to a Temporal activity and\nreturn 202 immediately. The activity emails creator + queue managers\non completion.\n\nThe peek is a cheap dry-run (``[:cap+1]`` LIMIT, no COUNT(*)) \u2014 sub-\n100ms even on 10M+ row trace tables \u2014 so this branch costs little\neven when it ends up taking the sync path.",
+                "description": "Small runs (filter resolves to ≤ ``RULE_RUN_SYNC_THRESHOLD``) finish\nin the HTTP request and return 200 with the result — fast feedback\nfor the common case. Large runs (mostly first-ever runs on backlogs\nor rules with wide filters) hand the work to a Temporal activity and\nreturn 202 immediately. The activity emails creator + queue managers\non completion.\n\nThe peek is a cheap dry-run (``[:cap+1]`` LIMIT, no COUNT(*)) — sub-\n100ms even on 10M+ row trace tables — so this branch costs little\neven when it ends up taking the sync path.",
                 "parameters": [
                     {
                         "name": "data",
@@ -20713,7 +20713,7 @@
             "get": {
                 "operationId": "model-hub_annotation-queues_items_next_item",
                 "summary": "Get the next or previous item in the queue.",
-                "description": "Query params:\n  exclude: comma-separated item IDs to skip\n  before:  item ID \u2014 returns the item immediately before this one in order\n  review_status: optional review status filter (for reviewer queues)\n  exclude_review_status: optional review status to omit (for annotator queues)\n  include_completed: when true, navigation can visit completed items too",
+                "description": "Query params:\n  exclude: comma-separated item IDs to skip\n  before:  item ID — returns the item immediately before this one in order\n  review_status: optional review status filter (for reviewer queues)\n  exclude_review_status: optional review status to omit (for annotator queues)\n  include_completed: when true, navigation can visit completed items too",
                 "parameters": [
                     {
                         "name": "page",
@@ -23603,7 +23603,7 @@
         "/model-hub/cells/{cell_id}/run-error-localizer/": {
             "get": {
                 "operationId": "model-hub_cells_run-error-localizer_list",
-                "description": "Poll endpoint \u2014 returns the current state of the localizer task\nfor a given cell, including the analysis once completed.",
+                "description": "Poll endpoint — returns the current state of the localizer task\nfor a given cell, including the analysis once completed.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -23656,7 +23656,7 @@
             "post": {
                 "operationId": "model-hub_cells_run-error-localizer_create",
                 "summary": "On-demand error localization for a single dataset cell.",
-                "description": "Use case: in the dataset detail drawer, the user opens an eval cell\nthat doesn't have an `error_analysis` block (because the eval was\nrun before error_localization was enabled, or the user wants a\nfresh run). They click \"Run error localization\" and we:\n\n  1. Look up the cell + its UserEvalMetric (column.source_id) +\n     the EvalTemplate.\n  2. Resolve the metric's `mapping` (template_var \u2192 column UUID)\n     against the row's other cells to build `input_data`.\n  3. Pull the eval verdict + reason from `cell.value` /\n     `cell.value_infos`.\n  4. Upsert an `ErrorLocalizerTask(source=DATASET, source_id=cell.id,\n     status=PENDING)` so the existing 30s Temporal schedule picks it\n     up and processes it via `process_single_error_localization`.\n\nReturns the task id + status. The frontend then polls the cell\ndetail / task status endpoint until `error_analysis` lands in\n`cell.value_infos`.\n\nPOST /model-hub/cells/{cell_id}/run-error-localizer/",
+                "description": "Use case: in the dataset detail drawer, the user opens an eval cell\nthat doesn't have an `error_analysis` block (because the eval was\nrun before error_localization was enabled, or the user wants a\nfresh run). They click \"Run error localization\" and we:\n\n  1. Look up the cell + its UserEvalMetric (column.source_id) +\n     the EvalTemplate.\n  2. Resolve the metric's `mapping` (template_var → column UUID)\n     against the row's other cells to build `input_data`.\n  3. Pull the eval verdict + reason from `cell.value` /\n     `cell.value_infos`.\n  4. Upsert an `ErrorLocalizerTask(source=DATASET, source_id=cell.id,\n     status=PENDING)` so the existing 30s Temporal schedule picks it\n     up and processes it via `process_single_error_localization`.\n\nReturns the task id + status. The frontend then polls the cell\ndetail / task status endpoint until `error_analysis` lands in\n`cell.value_infos`.\n\nPOST /model-hub/cells/{cell_id}/run-error-localizer/",
                 "parameters": [
                     {
                         "name": "data",
@@ -33057,7 +33057,7 @@
             },
             "patch": {
                 "operationId": "model-hub_eval-templates_composite_partial_update",
-                "summary": "PATCH \u2014 partial update of a composite eval.",
+                "summary": "PATCH — partial update of a composite eval.",
                 "description": "Supported fields (all optional):\n  name, description, tags,\n  aggregation_enabled, aggregation_function,\n  child_template_ids (replaces the child list),\n  child_weights (map of child_id -> weight).",
                 "parameters": [
                     {
@@ -33132,7 +33132,7 @@
             "post": {
                 "operationId": "model-hub_eval-templates_composite_execute_create",
                 "summary": "POST /model-hub/eval-templates/<template_id>/composite/execute/",
-                "description": "Execute all child evals in a composite and optionally aggregate results.\nThin wrapper around `execute_composite_children_sync` \u2014 the same helper\nthe dataset/experiment `CompositeEvaluationRunner` uses, so aggregation\nsemantics stay consistent across surfaces.",
+                "description": "Execute all child evals in a composite and optionally aggregate results.\nThin wrapper around `execute_composite_children_sync` — the same helper\nthe dataset/experiment `CompositeEvaluationRunner` uses, so aggregation\nsemantics stay consistent across surfaces.",
                 "parameters": [
                     {
                         "name": "data",
@@ -33542,7 +33542,7 @@
             "get": {
                 "operationId": "model-hub_eval-templates_usage_list",
                 "summary": "GET /model-hub/eval-templates/<id>/usage/",
-                "description": "Returns usage stats, chart data, and the paginated usage table.\nQuery params: page (0-based), page_size, period\n(30m|6h|1d|7d|30d|90d|180d|365d), optional start_date/end_date pair\n(overrides period \u2014 sent by the FE for Today / Yesterday / Custom).\n\nThe response is rendered through\n``EvalUsageStatsResponseResultSerializer(instance=...).data`` at the\nboundary so shape drift surfaces here instead of shipping silently.\n\nCounts and lists only successful runs from the usage ledger\n(``APICallLog`` rows with status ``success``), from every source: tasks,\nplayground, composites, datasets and experiments. Errored and skipped runs\nare not usage but stay in the eval logs (task logs, template eval logs);\nan in-flight run counts once it succeeds. ``error_count`` is therefore 0\nand ``pass_rate`` 100 whenever there are runs; both remain for\ncompatibility.",
+                "description": "Returns usage stats, chart data, and the paginated usage table.\nQuery params: page (0-based), page_size, period\n(30m|6h|1d|7d|30d|90d|180d|365d), optional start_date/end_date pair\n(overrides period — sent by the FE for Today / Yesterday / Custom).\n\nThe response is rendered through\n``EvalUsageStatsResponseResultSerializer(instance=...).data`` at the\nboundary so shape drift surfaces here instead of shipping silently.\n\nCounts and lists only successful runs from the usage ledger\n(``APICallLog`` rows with status ``success``), from every source: tasks,\nplayground, composites, datasets and experiments. Errored and skipped runs\nare not usage but stay in the eval logs (task logs, template eval logs);\nan in-flight run counts once it succeeds. ``error_count`` is therefore 0\nand ``pass_rate`` 100 whenever there are runs; both remain for\ncompatibility.",
                 "parameters": [
                     {
                         "name": "page",
@@ -33803,7 +33803,7 @@
             "post": {
                 "operationId": "model-hub_eval-templates_versions_restore_create",
                 "summary": "POST /model-hub/eval-templates/<id>/versions/<version_id>/restore/",
-                "description": "Restore a version by creating a new version with the old version's config.\nDoes NOT modify the old version \u2014 creates a new one on top.",
+                "description": "Restore a version by creating a new version with the old version's config.\nDoes NOT modify the old version — creates a new one on top.",
                 "parameters": [
                     {
                         "name": "data",
@@ -34724,7 +34724,7 @@
             "post": {
                 "operationId": "model-hub_experiments_v2_re-run_create",
                 "summary": "V2 re-run: org-scoped, uses V2 Temporal workflow.",
-                "description": "No manual workflow cancel needed \u2014 Temporal's TERMINATE_IF_RUNNING ID\nreuse policy automatically cancels any running workflow with the same ID.\nCell reset is handled by the workflow itself (cleanup + setup activities).",
+                "description": "No manual workflow cancel needed — Temporal's TERMINATE_IF_RUNNING ID\nreuse policy automatically cancels any running workflow with the same ID.\nCell reset is handled by the workflow itself (cleanup + setup activities).",
                 "parameters": [
                     {
                         "name": "data",
@@ -35026,7 +35026,7 @@
             "put": {
                 "operationId": "model-hub_experiments_v2_update",
                 "summary": "Update a V2 experiment with diff-based selective re-run.",
-                "description": "Editable fields: column_id, prompt_config, user_eval_metrics.\nRe-run triggers (determined by fingerprint diffs, not field presence):\n- prompt_config has new/modified entries \u2192 re-run those configs + ALL dependent evals\n- user_eval_metrics has new/modified entries \u2192 re-run only those evals\n- column_id changed \u2192 delete old base eval columns, re-run base evals\n- If FE sends unchanged data, diffs return empty \u2192 no re-run",
+                "description": "Editable fields: column_id, prompt_config, user_eval_metrics.\nRe-run triggers (determined by fingerprint diffs, not field presence):\n- prompt_config has new/modified entries → re-run those configs + ALL dependent evals\n- user_eval_metrics has new/modified entries → re-run only those evals\n- column_id changed → delete old base eval columns, re-run base evals\n- If FE sends unchanged data, diffs return empty → no re-run",
                 "parameters": [
                     {
                         "name": "data",
@@ -35624,7 +35624,7 @@
         "/model-hub/experiments/v2/{experiment_id}/feedback/submit-feedback/": {
             "post": {
                 "operationId": "model-hub_experiments_v2_feedback_submit-feedback_create",
-                "description": "Submit feedback action \u2014 triggers temporal eval rerun for experiments.",
+                "description": "Submit feedback action — triggers temporal eval rerun for experiments.",
                 "parameters": [
                     {
                         "name": "data",
@@ -38207,7 +38207,7 @@
         "/model-hub/ground-truth/{ground_truth_id}/embed/": {
             "post": {
                 "operationId": "model-hub_ground-truth_embed_create",
-                "description": "POST /model-hub/ground-truth/<id>/embed/ \u2014 trigger embedding generation.",
+                "description": "POST /model-hub/ground-truth/<id>/embed/ — trigger embedding generation.",
                 "parameters": [
                     {
                         "name": "data",
@@ -60283,7 +60283,7 @@
                     {
                         "name": "file_limit",
                         "in": "query",
-                        "description": "Files per manifest page (1\u201325). REST defaults to all files; MCP defaults to 25.",
+                        "description": "Files per manifest page (1–25). REST defaults to all files; MCP defaults to 25.",
                         "required": false,
                         "type": "integer",
                         "maximum": 25,
@@ -72783,7 +72783,7 @@
                     {
                         "name": "budget_credits",
                         "in": "formData",
-                        "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
+                        "description": "The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
                         "required": false,
                         "type": "integer",
                         "maximum": 50000,
@@ -74028,7 +74028,7 @@
         "/simulate/api/alk-simulate/call-executions/{call_execution_id}/status/": {
             "patch": {
                 "operationId": "simulate_api_alk-simulate_call-executions_status",
-                "description": "Non-terminal per-call status ping (currently only ``ongoing``): the\nSDK marks a pre-created PENDING row ONGOING the moment its call starts,\nso the UI shows progress instead of PENDING \u2192 terminal. PENDING-gated in\nthe service, so a late ping never clobbers a result that already landed.",
+                "description": "Non-terminal per-call status ping (currently only ``ongoing``): the\nSDK marks a pre-created PENDING row ONGOING the moment its call starts,\nso the UI shows progress instead of PENDING → terminal. PENDING-gated in\nthe service, so a late ping never clobbers a result that already landed.",
                 "parameters": [
                     {
                         "name": "data",
@@ -74089,7 +74089,7 @@
         "/simulate/api/alk-simulate/run-tests/provision/": {
             "post": {
                 "operationId": "simulate_api_alk-simulate_run-tests_provision_run_test",
-                "description": "Stand up a chat RunTest + scenario-of-record from SDK personas so an\nSDK-first run has somewhere to post \u2014 without the native UI's async\nscenario generation. See ``provision_alk_sim_run_test``.",
+                "description": "Stand up a chat RunTest + scenario-of-record from SDK personas so an\nSDK-first run has somewhere to post — without the native UI's async\nscenario generation. See ``provision_alk_sim_run_test``.",
                 "parameters": [
                     {
                         "name": "data",
@@ -74751,6 +74751,182 @@
             },
             "parameters": []
         },
+        "/simulate/api/harness-environments/{environment_id}/named-suites/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_named_suites_list",
+                "description": "Every active named suite in the environment.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessNamedSuiteListResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "simulate_api_harness-environments_named_suites_create",
+                "description": "Create a versioned named suite pinned at each scenario's current revision.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessNamedSuiteCreate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessNamedSuite"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "environment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{environment_id}/named-suites/{suite_id}/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_named_suites_read",
+                "description": "One active named suite with pinned per-scenario revisions.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessNamedSuite"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "patch": {
+                "operationId": "simulate_api_harness-environments_named_suites_partial_update",
+                "description": "Update suite metadata, add/remove members, or re-pin members to latest revision.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessNamedSuiteUpdate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessNamedSuite"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "simulate_api_harness-environments_named_suites_delete",
+                "description": "Soft-delete a named suite.",
+                "parameters": [],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "204": {
+                        "description": "Deleted"
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "environment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "suite_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/harness-environments/{environment_id}/scenario-tags/": {
             "get": {
                 "operationId": "simulate_api_harness-environments_scenario_tags_list",
@@ -74858,6 +75034,110 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/HarnessScenarioTagsResult"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "environment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "scenario_key",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{environment_id}/scenarios/quality-review/bulk/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_scenario_quality_review_bulk",
+                "description": "Set human spot-check quality review status for up to 50 scenarios at once.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessScenarioQualityReviewBulk"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessScenarioQualityReviewBulkResult"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "environment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{environment_id}/scenarios/{scenario_key}/quality-review/": {
+            "put": {
+                "operationId": "simulate_api_harness-environments_scenario_quality_review_update",
+                "description": "Set human spot-check quality review status for one scenario.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessScenarioQualityReviewWrite"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessScenarioQualityReviewResult"
                         }
                     },
                     "default": {
@@ -75523,6 +75803,19 @@
                         "maxItems": 200
                     },
                     {
+                        "name": "exclude_keys",
+                        "in": "query",
+                        "description": "Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "maxLength": 255,
+                            "minLength": 1
+                        },
+                        "maxItems": 200
+                    },
+                    {
                         "name": "trials",
                         "in": "query",
                         "required": false,
@@ -75624,6 +75917,19 @@
                         "name": "keys",
                         "in": "query",
                         "description": "Scenario keys; more than 200 go in the POST body as scenario_ids.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "maxLength": 255,
+                            "minLength": 1
+                        },
+                        "maxItems": 200
+                    },
+                    {
+                        "name": "exclude_keys",
+                        "in": "query",
+                        "description": "Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.",
                         "required": false,
                         "type": "array",
                         "items": {
@@ -77973,6 +78279,13 @@
                         "type": "string"
                     },
                     {
+                        "name": "exclude_scenario_keys",
+                        "in": "query",
+                        "description": "The scenarios the run would leave out of the whole suite, comma-separated; absent or blank excludes none. Refused with scenario_keys or a split.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
                         "name": "split",
                         "in": "query",
                         "description": "The split of the locked version the run would run; absent previews the scenarios selected.",
@@ -78221,6 +78534,129 @@
                 },
                 {
                     "name": "run_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/scenarios/archive/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_archive_scenarios",
+                "description": "Archive up to 50 scenarios in one request, returning archived rows and per-key skips.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessScenarioBulkArchive"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessScenarioBulkArchiveResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/scenarios/history/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_scenarios_history",
+                "description": "Chronological history combining suite/environment versions, runs and evidence imports.",
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 25,
+                        "maximum": 100,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "before",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "before_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid",
+                        "x-nullable": true
+                    },
+                    {
+                        "name": "kind",
+                        "in": "query",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "enum": [
+                                "run",
+                                "suite_version",
+                                "environment_version",
+                                "evidence_import"
+                            ]
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessHistoryResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
                     "in": "path",
                     "required": true,
                     "type": "string"
@@ -78510,6 +78946,65 @@
                 "tags": [
                     "simulate"
                 ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "key",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/scenarios/{key}/runs/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_scenario_runs",
+                "description": "Bounded per-run trial outcomes for one scenario, newest first.",
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 10,
+                        "maximum": 25,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "suite_version_id",
+                        "in": "query",
+                        "description": "Optional suite version id to evaluate staleness against; defaults to the environment's active suite.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid",
+                        "x-nullable": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessScenarioRunsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": [
@@ -79338,6 +79833,84 @@
                 "tags": [
                     "simulate"
                 ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "version_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/page/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_versions_suite_members_suite_member_page",
+                "description": "One page of a suite version's members matching the search, as\n``suite_members`` lists them; ``total`` counts every match.",
+                "parameters": [
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "description": "Matches the scenario key, name or use case, ignoring case.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 200
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Page size; 50 if unset.",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 200,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "description": "The previous page's next.",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 2147483647,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "split",
+                        "in": "query",
+                        "description": "Only the scenarios a run of this split would run, as the run plan names them for the default environment and agent versions; with other picks, use the run plan's scenario_keys. Absent lists every scenario.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "train",
+                            "test"
+                        ]
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSuiteMemberPage"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": [
@@ -82922,7 +83495,7 @@
             "post": {
                 "operationId": "simulate_api_livekit_webhook_create",
                 "summary": "Receive and process LiveKit server webhooks.",
-                "description": "Handles lifecycle events (room start/finish, participant join/leave,\negress completion). This is the **reliable** path for updating call\nlifecycle and signaling Temporal \u2014 it fires even if the agent worker\ncrashes mid-call.",
+                "description": "Handles lifecycle events (room start/finish, participant join/leave,\negress completion). This is the **reliable** path for updating call\nlifecycle and signaling Temporal — it fires even if the agent worker\ncrashes mid-call.",
                 "parameters": [
                     {
                         "name": "data",
@@ -93667,7 +94240,7 @@
         "/tracer/feed/issues/": {
             "get": {
                 "operationId": "tracer_feed_issues_list",
-                "description": "GET /tracer/feed/issues/ \u2014 paginated cluster list with filters/sort.",
+                "description": "GET /tracer/feed/issues/ — paginated cluster list with filters/sort.",
                 "parameters": [
                     {
                         "name": "project_id",
@@ -93828,7 +94401,7 @@
         "/tracer/feed/issues/stats/": {
             "get": {
                 "operationId": "tracer_feed_issues_stats_list",
-                "description": "GET /tracer/feed/issues/stats/ \u2014 top stats bar totals.",
+                "description": "GET /tracer/feed/issues/stats/ — top stats bar totals.",
                 "parameters": [
                     {
                         "name": "project_id",
@@ -103576,7 +104149,7 @@
             "post": {
                 "operationId": "tracer_trace-session_get_session_graph_data",
                 "summary": "Fetch time-series session metrics for the observe graph.",
-                "description": "Supports the same metric types as the trace graph endpoint:\n- SYSTEM_METRIC: latency, tokens, cost, error_rate, session_count,\n  avg_duration, avg_traces_per_session \u2014 all aggregated at session level\n- EVAL: eval scores averaged across sessions\n- ANNOTATION: annotation scores averaged across sessions\n\nResponse shape matches trace graph: {metric_name, data: [{timestamp, value, primary_traffic}]}",
+                "description": "Supports the same metric types as the trace graph endpoint:\n- SYSTEM_METRIC: latency, tokens, cost, error_rate, session_count,\n  avg_duration, avg_traces_per_session — all aggregated at session level\n- EVAL: eval scores averaged across sessions\n- ANNOTATION: annotation scores averaged across sessions\n\nResponse shape matches trace graph: {metric_name, data: [{timestamp, value, primary_traffic}]}",
                 "parameters": [
                     {
                         "name": "data",
@@ -104099,7 +104672,7 @@
             "get": {
                 "operationId": "tracer_trace-session_eval_logs",
                 "summary": "Session-scoped eval log feed for TracesDrawer's \"Evals\" tab.",
-                "description": "Session-level eval results are walled off from span/trace surfaces\nby ``target_type='session'`` \u2014 this endpoint is the only place\nthey appear.\n\nQuery params:\n    page (int, 0-indexed, default 0)\n    page_size (int, default 25, max 100)",
+                "description": "Session-level eval results are walled off from span/trace surfaces\nby ``target_type='session'`` — this endpoint is the only place\nthey appear.\n\nQuery params:\n    page (int, 0-indexed, default 0)\n    page_size (int, default 25, max 100)",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -105719,7 +106292,7 @@
             "get": {
                 "operationId": "tracer_trace_voice_call_detail",
                 "summary": "Return the heavy / detail-only fields for a single voice call.",
-                "description": "Query params:\n- trace_id or legacy traceId (required) \u2014 UUID of the voice call trace.\n- project_id (optional) \u2014 the project the call was opened from.\n- test_execution_id or call_execution_id (optional) \u2014 a run the caller\n  can read; the hidden simulation project of that run's agent is read\n  in place of the caller's projects.",
+                "description": "Query params:\n- trace_id or legacy traceId (required) — UUID of the voice call trace.\n- project_id (optional) — the project the call was opened from.\n- test_execution_id or call_execution_id (optional) — a run the caller\n  can read; the hidden simulation project of that run's agent is read\n  in place of the caller's projects.",
                 "parameters": [
                     {
                         "name": "test_execution_id",
@@ -105827,7 +106400,7 @@
             "get": {
                 "operationId": "tracer_trace_read",
                 "summary": "Retrieve a trace by its ID.",
-                "description": "Query params:\n- project_id (optional) \u2014 the project the trace was opened from.\n- test_execution_id or call_execution_id (optional) \u2014 a run the caller\n  can read; the hidden simulation project of that run's agent is read\n  in place of the caller's projects.",
+                "description": "Query params:\n- project_id (optional) — the project the trace was opened from.\n- test_execution_id or call_execution_id (optional) — a run the caller\n  can read; the hidden simulation project of that run's agent is read\n  in place of the caller's projects.",
                 "parameters": [
                     {
                         "name": "test_execution_id",
@@ -111527,7 +112100,7 @@
             "post": {
                 "operationId": "usage_v2_stripe-webhook_create",
                 "summary": "Handle Stripe webhook events.",
-                "description": "No auth \u2014 Stripe authenticates via signature header.\nAPIView.as_view() auto-applies csrf_exempt.",
+                "description": "No auth — Stripe authenticates via signature header.\nAPIView.as_view() auto-applies csrf_exempt.",
                 "parameters": [
                     {
                         "name": "data",
@@ -111999,7 +112572,7 @@
             "post": {
                 "operationId": "usage_webhook_create",
                 "summary": "Handle Stripe webhook events.",
-                "description": "No auth \u2014 Stripe authenticates via signature header.\nAPIView.as_view() auto-applies csrf_exempt.",
+                "description": "No auth — Stripe authenticates via signature header.\nAPIView.as_view() auto-applies csrf_exempt.",
                 "parameters": [
                     {
                         "name": "data",
@@ -112515,468 +113088,6 @@
                 ]
             },
             "parameters": []
-        },
-        "/simulate/api/harness-environments/{environment_id}/named-suites/": {
-            "get": {
-                "operationId": "simulate_api_harness-environments_named_suites_list",
-                "description": "Every active named suite in the environment.",
-                "parameters": [],
-                "responses": {
-                    "200": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/HarnessNamedSuiteListResponse"
-                        }
-                    },
-                    "default": {
-                        "description": "Default error response",
-                        "schema": {
-                            "$ref": "#/definitions/ManagementAPIErrorResponse"
-                        }
-                    }
-                },
-                "tags": [
-                    "simulate"
-                ],
-                "x-runtime-response-validation": true
-            },
-            "post": {
-                "operationId": "simulate_api_harness-environments_named_suites_create",
-                "description": "Create a versioned named suite pinned at each scenario's current revision.",
-                "parameters": [
-                    {
-                        "name": "data",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/HarnessNamedSuiteCreate"
-                        }
-                    }
-                ],
-                "responses": {
-                    "403": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/ViewerReadOnlyError"
-                        }
-                    },
-                    "201": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/HarnessNamedSuite"
-                        }
-                    },
-                    "default": {
-                        "description": "Default error response",
-                        "schema": {
-                            "$ref": "#/definitions/ManagementAPIErrorResponse"
-                        }
-                    }
-                },
-                "tags": [
-                    "simulate"
-                ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
-            },
-            "parameters": [
-                {
-                    "name": "environment_id",
-                    "in": "path",
-                    "required": true,
-                    "type": "string"
-                }
-            ]
-        },
-        "/simulate/api/harness-environments/{environment_id}/named-suites/{suite_id}/": {
-            "get": {
-                "operationId": "simulate_api_harness-environments_named_suites_read",
-                "description": "One active named suite with pinned per-scenario revisions.",
-                "parameters": [],
-                "responses": {
-                    "200": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/HarnessNamedSuite"
-                        }
-                    },
-                    "default": {
-                        "description": "Default error response",
-                        "schema": {
-                            "$ref": "#/definitions/ManagementAPIErrorResponse"
-                        }
-                    }
-                },
-                "tags": [
-                    "simulate"
-                ],
-                "x-runtime-response-validation": true
-            },
-            "patch": {
-                "operationId": "simulate_api_harness-environments_named_suites_partial_update",
-                "description": "Update suite metadata, add/remove members, or re-pin members to latest revision.",
-                "parameters": [
-                    {
-                        "name": "data",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/HarnessNamedSuiteUpdate"
-                        }
-                    }
-                ],
-                "responses": {
-                    "403": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/ViewerReadOnlyError"
-                        }
-                    },
-                    "200": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/HarnessNamedSuite"
-                        }
-                    },
-                    "default": {
-                        "description": "Default error response",
-                        "schema": {
-                            "$ref": "#/definitions/ManagementAPIErrorResponse"
-                        }
-                    }
-                },
-                "tags": [
-                    "simulate"
-                ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
-            },
-            "delete": {
-                "operationId": "simulate_api_harness-environments_named_suites_delete",
-                "description": "Soft-delete a named suite.",
-                "parameters": [],
-                "responses": {
-                    "403": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/ViewerReadOnlyError"
-                        }
-                    },
-                    "204": {
-                        "description": "Deleted"
-                    },
-                    "default": {
-                        "description": "Default error response",
-                        "schema": {
-                            "$ref": "#/definitions/ManagementAPIErrorResponse"
-                        }
-                    }
-                },
-                "tags": [
-                    "simulate"
-                ],
-                "x-runtime-response-validation": true
-            },
-            "parameters": [
-                {
-                    "name": "environment_id",
-                    "in": "path",
-                    "required": true,
-                    "type": "string"
-                },
-                {
-                    "name": "suite_id",
-                    "in": "path",
-                    "required": true,
-                    "type": "string"
-                }
-            ]
-        },
-        "/simulate/api/harness-environments/{environment_id}/scenarios/quality-review/bulk/": {
-            "post": {
-                "operationId": "simulate_api_harness-environments_scenario_quality_review_bulk",
-                "description": "Set human spot-check quality review status for up to 50 scenarios at once.",
-                "parameters": [
-                    {
-                        "name": "data",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/HarnessScenarioQualityReviewBulk"
-                        }
-                    }
-                ],
-                "responses": {
-                    "403": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/ViewerReadOnlyError"
-                        }
-                    },
-                    "200": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/HarnessScenarioQualityReviewBulkResult"
-                        }
-                    },
-                    "default": {
-                        "description": "Default error response",
-                        "schema": {
-                            "$ref": "#/definitions/ManagementAPIErrorResponse"
-                        }
-                    }
-                },
-                "tags": [
-                    "simulate"
-                ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
-            },
-            "parameters": [
-                {
-                    "name": "environment_id",
-                    "in": "path",
-                    "required": true,
-                    "type": "string"
-                }
-            ]
-        },
-        "/simulate/api/harness-environments/{environment_id}/scenarios/{scenario_key}/quality-review/": {
-            "put": {
-                "operationId": "simulate_api_harness-environments_scenario_quality_review_update",
-                "description": "Set human spot-check quality review status for one scenario.",
-                "parameters": [
-                    {
-                        "name": "data",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/HarnessScenarioQualityReviewWrite"
-                        }
-                    }
-                ],
-                "responses": {
-                    "403": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/ViewerReadOnlyError"
-                        }
-                    },
-                    "200": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/HarnessScenarioQualityReviewResult"
-                        }
-                    },
-                    "default": {
-                        "description": "Default error response",
-                        "schema": {
-                            "$ref": "#/definitions/ManagementAPIErrorResponse"
-                        }
-                    }
-                },
-                "tags": [
-                    "simulate"
-                ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
-            },
-            "parameters": [
-                {
-                    "name": "environment_id",
-                    "in": "path",
-                    "required": true,
-                    "type": "string"
-                },
-                {
-                    "name": "scenario_key",
-                    "in": "path",
-                    "required": true,
-                    "type": "string"
-                }
-            ]
-        },
-        "/simulate/api/harness-environments/{id}/scenarios/archive/": {
-            "post": {
-                "operationId": "simulate_api_harness-environments_archive_scenarios",
-                "description": "Archive up to 50 scenarios in one request, returning archived rows and per-key skips.",
-                "parameters": [
-                    {
-                        "name": "data",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/HarnessScenarioBulkArchive"
-                        }
-                    }
-                ],
-                "responses": {
-                    "403": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/ViewerReadOnlyError"
-                        }
-                    },
-                    "200": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/HarnessScenarioBulkArchiveResponse"
-                        }
-                    },
-                    "default": {
-                        "description": "Default error response",
-                        "schema": {
-                            "$ref": "#/definitions/ManagementAPIErrorResponse"
-                        }
-                    }
-                },
-                "tags": [
-                    "simulate"
-                ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
-            },
-            "parameters": [
-                {
-                    "name": "id",
-                    "in": "path",
-                    "required": true,
-                    "type": "string"
-                }
-            ]
-        },
-        "/simulate/api/harness-environments/{id}/scenarios/history/": {
-            "get": {
-                "operationId": "simulate_api_harness-environments_scenarios_history",
-                "description": "Chronological history combining suite/environment versions, runs and evidence imports.",
-                "parameters": [
-                    {
-                        "name": "limit",
-                        "in": "query",
-                        "required": false,
-                        "type": "integer",
-                        "default": 25,
-                        "maximum": 100,
-                        "minimum": 1
-                    },
-                    {
-                        "name": "before",
-                        "in": "query",
-                        "required": false,
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    {
-                        "name": "before_id",
-                        "in": "query",
-                        "required": false,
-                        "type": "string",
-                        "format": "uuid",
-                        "x-nullable": true
-                    },
-                    {
-                        "name": "kind",
-                        "in": "query",
-                        "required": false,
-                        "type": "array",
-                        "items": {
-                            "type": "string",
-                            "enum": [
-                                "run",
-                                "suite_version",
-                                "environment_version",
-                                "evidence_import"
-                            ]
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/HarnessHistoryResponse"
-                        }
-                    },
-                    "default": {
-                        "description": "Default error response",
-                        "schema": {
-                            "$ref": "#/definitions/ManagementAPIErrorResponse"
-                        }
-                    }
-                },
-                "tags": [
-                    "simulate"
-                ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
-            },
-            "parameters": [
-                {
-                    "name": "id",
-                    "in": "path",
-                    "required": true,
-                    "type": "string"
-                }
-            ]
-        },
-        "/simulate/api/harness-environments/{id}/scenarios/{key}/runs/": {
-            "get": {
-                "operationId": "simulate_api_harness-environments_scenario_runs",
-                "description": "Bounded per-run trial outcomes for one scenario, newest first.",
-                "parameters": [
-                    {
-                        "name": "limit",
-                        "in": "query",
-                        "required": false,
-                        "type": "integer",
-                        "default": 10,
-                        "maximum": 25,
-                        "minimum": 1
-                    },
-                    {
-                        "name": "suite_version_id",
-                        "in": "query",
-                        "description": "Optional suite version id to evaluate staleness against; defaults to the environment's active suite.",
-                        "required": false,
-                        "type": "string",
-                        "format": "uuid",
-                        "x-nullable": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/HarnessScenarioRunsResponse"
-                        }
-                    },
-                    "default": {
-                        "description": "Default error response",
-                        "schema": {
-                            "$ref": "#/definitions/ManagementAPIErrorResponse"
-                        }
-                    }
-                },
-                "tags": [
-                    "simulate"
-                ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
-            },
-            "parameters": [
-                {
-                    "name": "id",
-                    "in": "path",
-                    "required": true,
-                    "type": "string"
-                },
-                {
-                    "name": "key",
-                    "in": "path",
-                    "required": true,
-                    "type": "string"
-                }
-            ]
         }
     },
     "definitions": {
@@ -122448,7 +122559,7 @@
                 },
                 "sample_rate": {
                     "title": "Sample rate",
-                    "description": "Fraction of traffic to mirror (0.0\u20131.0)",
+                    "description": "Fraction of traffic to mirror (0.0–1.0)",
                     "type": "number"
                 },
                 "status": {
@@ -188830,7 +188941,7 @@
                 },
                 "name": {
                     "title": "Name",
-                    "description": "A transcript's name as the person gave it, redacted; a dataset row's place in the import and its dataset ('Row 2 \u00b7 Support evals'); blank for an Observe source.",
+                    "description": "A transcript's name as the person gave it, redacted; a dataset row's place in the import and its dataset ('Row 2 · Support evals'); blank for an Observe source.",
                     "type": "string"
                 },
                 "status": {
@@ -190616,7 +190727,7 @@
                 },
                 "budget_credits": {
                     "title": "Budget credits",
-                    "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
+                    "description": "The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
                     "type": "integer",
                     "maximum": 50000,
                     "minimum": 1
@@ -195492,6 +195603,177 @@
                 }
             }
         },
+        "HarnessNamedSuiteMemberRevision": {
+            "required": [
+                "revision",
+                "digest",
+                "suite_version_id",
+                "behind_latest"
+            ],
+            "type": "object",
+            "properties": {
+                "revision": {
+                    "title": "Revision",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "digest": {
+                    "title": "Digest",
+                    "type": "string"
+                },
+                "suite_version_id": {
+                    "title": "Suite version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "behind_latest": {
+                    "title": "Behind latest",
+                    "type": "boolean"
+                }
+            }
+        },
+        "HarnessNamedSuite": {
+            "required": [
+                "id",
+                "name",
+                "description",
+                "version",
+                "scenario_keys",
+                "revs",
+                "updated_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "scenario_keys": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "revs": {
+                    "title": "Revs",
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/HarnessNamedSuiteMemberRevision"
+                    }
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "HarnessNamedSuiteListResponse": {
+            "required": [
+                "suites"
+            ],
+            "type": "object",
+            "properties": {
+                "suites": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessNamedSuite"
+                    }
+                }
+            }
+        },
+        "HarnessNamedSuiteCreate": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 120,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 500
+                },
+                "scenario_keys": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 500
+                }
+            }
+        },
+        "HarnessNamedSuiteUpdate": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 120,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 500
+                },
+                "add_keys": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 500
+                },
+                "remove_keys": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 500
+                },
+                "pin_latest_keys": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 500
+                }
+            }
+        },
         "HarnessEnvironmentTags": {
             "required": [
                 "tags"
@@ -195602,6 +195884,152 @@
                         "maxLength": 64
                     },
                     "maxItems": 20
+                }
+            }
+        },
+        "HarnessScenarioQualityReviewBulk": {
+            "required": [
+                "scenario_keys",
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "scenario_keys": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 50,
+                    "minItems": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "unreviewed",
+                        "looks_good",
+                        "flagged",
+                        "set_aside"
+                    ]
+                },
+                "note": {
+                    "title": "Note",
+                    "type": "string",
+                    "maxLength": 500
+                }
+            }
+        },
+        "HarnessQualityReviewActor": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessScenarioQualityReview": {
+            "required": [
+                "status",
+                "note",
+                "reviewed_by",
+                "reviewed_at",
+                "stale"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "unreviewed",
+                        "looks_good",
+                        "flagged",
+                        "set_aside"
+                    ]
+                },
+                "note": {
+                    "title": "Note",
+                    "type": "string"
+                },
+                "reviewed_by": {
+                    "$ref": "#/definitions/HarnessQualityReviewActor"
+                },
+                "reviewed_at": {
+                    "title": "Reviewed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "stale": {
+                    "title": "Stale",
+                    "type": "boolean"
+                }
+            }
+        },
+        "HarnessScenarioQualityReviewResult": {
+            "required": [
+                "scenario_key",
+                "quality_review"
+            ],
+            "type": "object",
+            "properties": {
+                "scenario_key": {
+                    "title": "Scenario key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "quality_review": {
+                    "$ref": "#/definitions/HarnessScenarioQualityReview"
+                }
+            }
+        },
+        "HarnessScenarioQualityReviewBulkResult": {
+            "required": [
+                "reviews"
+            ],
+            "type": "object",
+            "properties": {
+                "reviews": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessScenarioQualityReviewResult"
+                    }
+                }
+            }
+        },
+        "HarnessScenarioQualityReviewWrite": {
+            "required": [
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "unreviewed",
+                        "looks_good",
+                        "flagged",
+                        "set_aside"
+                    ]
+                },
+                "note": {
+                    "title": "Note",
+                    "type": "string",
+                    "maxLength": 500
                 }
             }
         },
@@ -202985,9 +203413,6 @@
             }
         },
         "HarnessCapabilitySelection": {
-            "required": [
-                "scenario_ids"
-            ],
             "type": "object",
             "properties": {
                 "agent_version_id": {
@@ -203006,6 +203431,16 @@
                     "format": "uuid"
                 },
                 "scenario_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 1000
+                },
+                "exclude_scenario_ids": {
+                    "description": "Select the whole suite but these; empty excludes none. Refused with scenario_ids.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -208758,7 +209193,7 @@
                 },
                 "name": {
                     "title": "Name",
-                    "description": "A transcript's name as the person gave it, redacted; a dataset row's place in the import and its dataset ('Row 2 \u00b7 Support evals'); blank for an Observe source.",
+                    "description": "A transcript's name as the person gave it, redacted; a dataset row's place in the import and its dataset ('Row 2 · Support evals'); blank for an Observe source.",
                     "type": "string"
                 },
                 "status": {
@@ -210345,6 +210780,16 @@
                     },
                     "maxItems": 1000
                 },
+                "exclude_scenario_ids": {
+                    "description": "Run every scenario of the chosen suite version but these, at most 1000; empty excludes none. Refused with scenario_ids or a split.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 1000
+                },
                 "split": {
                     "title": "Split",
                     "description": "Run this split of the locked version of the run's versions; absent or null runs scenario_ids, or every scenario when they are left out.",
@@ -210846,199 +211291,22 @@
                 }
             }
         },
-        "HarnessScenarioValidationStatus": {
+        "HarnessScenarioBulkArchive": {
             "required": [
-                "state",
-                "job_id",
-                "deadline_at",
-                "finished_at",
-                "proofs_recorded",
-                "message",
-                "proved",
-                "total"
+                "scenario_keys"
             ],
             "type": "object",
             "properties": {
-                "state": {
-                    "title": "State",
-                    "type": "string",
-                    "enum": [
-                        "validating",
-                        "finished",
-                        "failed",
-                        "unavailable"
-                    ]
-                },
-                "job_id": {
-                    "title": "Job id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "deadline_at": {
-                    "title": "Deadline at",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "finished_at": {
-                    "title": "Finished at",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "proofs_recorded": {
-                    "title": "Proofs recorded",
-                    "type": "boolean"
-                },
-                "message": {
-                    "title": "Message",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "proved": {
-                    "title": "Proved",
-                    "description": "How many of the pair's cases hold a proof made with this agent version on these versions.",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "total": {
-                    "title": "Total",
-                    "description": "How many cases the pair holds, archived ones aside.",
-                    "type": "integer",
-                    "minimum": 0
-                }
-            }
-        },
-        "HarnessScenarioValidate": {
-            "type": "object",
-            "properties": {
-                "agent_version_id": {
-                    "title": "Agent version id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "environment_version_id": {
-                    "title": "Environment version id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "suite_version_id": {
-                    "title": "Suite version id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "if_fresh": {
-                    "title": "If fresh",
-                    "description": "Answer ready without a new job when the newest proving finished after the pair's last change.",
-                    "type": "boolean",
-                    "default": false
-                },
-                "keys": {
-                    "description": "Prove only these scenario keys; the other cases keep their proofs.",
+                "scenario_keys": {
                     "type": "array",
                     "items": {
                         "type": "string",
                         "maxLength": 255,
                         "minLength": 1
                     },
-                    "maxItems": 50
+                    "maxItems": 50,
+                    "minItems": 1
                 },
-                "reprove_all": {
-                    "title": "Reprove all",
-                    "description": "Prove every case again. Without it, only the cases with no proof of their own on these versions for this agent version are proved, so a validation the window stopped carries on.",
-                    "type": "boolean",
-                    "default": false
-                }
-            }
-        },
-        "HarnessScenarioValidateResponse": {
-            "required": [
-                "state"
-            ],
-            "type": "object",
-            "properties": {
-                "state": {
-                    "title": "State",
-                    "type": "string",
-                    "enum": [
-                        "validating",
-                        "ready",
-                        "unavailable"
-                    ]
-                },
-                "job_id": {
-                    "title": "Job id",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "deadline_at": {
-                    "title": "Deadline at",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "finished_at": {
-                    "title": "Finished at",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "message": {
-                    "title": "Message",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                }
-            }
-        },
-        "HarnessScenarioRunningValidation": {
-            "required": [
-                "job_id",
-                "scenario_keys",
-                "to_prove",
-                "message"
-            ],
-            "type": "object",
-            "properties": {
-                "job_id": {
-                    "title": "Job id",
-                    "description": "The default pair's validation still running, the one a Validate press returns; null when none.",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "scenario_keys": {
-                    "description": "The cases it proves; null when it proves every case.",
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    },
-                    "x-nullable": true
-                },
-                "to_prove": {
-                    "title": "To prove",
-                    "description": "While a validation runs, how many cases it proves; otherwise how many a Validate of the cases not yet proved would prove.",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "message": {
-                    "title": "Message",
-                    "description": "Why there is nothing to prove, when there is nothing and no validation runs.",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                }
-            }
-        },
-        "HarnessScenarioArchive": {
-            "type": "object",
-            "properties": {
                 "reason": {
                     "title": "Reason",
                     "type": "string",
@@ -211414,6 +211682,414 @@
                 }
             }
         },
+        "HarnessScenarioBulkArchiveSkipped": {
+            "required": [
+                "scenario_key",
+                "code",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "scenario_key": {
+                    "title": "Scenario key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "enum": [
+                        "scenario_archived",
+                        "scenario_unsaved",
+                        "scenario_not_found"
+                    ]
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "HarnessScenarioBulkArchiveResponse": {
+            "required": [
+                "archived",
+                "skipped"
+            ],
+            "type": "object",
+            "properties": {
+                "archived": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessScenarioLifecycleResponse"
+                    }
+                },
+                "skipped": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessScenarioBulkArchiveSkipped"
+                    }
+                }
+            }
+        },
+        "HarnessScenarioActorRef": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessHistoryEntry": {
+            "required": [
+                "id",
+                "kind",
+                "occurred_at",
+                "title",
+                "summary",
+                "actor",
+                "origin",
+                "version_label",
+                "status",
+                "scenario_count",
+                "run_id",
+                "test_execution_id",
+                "run_number",
+                "pass_rate",
+                "outcome_status"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "run",
+                        "suite_version",
+                        "environment_version",
+                        "evidence_import"
+                    ]
+                },
+                "occurred_at": {
+                    "title": "Occurred at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "summary": {
+                    "title": "Summary",
+                    "type": "string"
+                },
+                "actor": {
+                    "$ref": "#/definitions/HarnessScenarioActorRef"
+                },
+                "origin": {
+                    "title": "Origin",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "version_label": {
+                    "title": "Version label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "scenario_count": {
+                    "title": "Scenario count",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "test_execution_id": {
+                    "title": "Test execution id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "run_number": {
+                    "title": "Run number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "pass_rate": {
+                    "title": "Pass rate",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "outcome_status": {
+                    "title": "Outcome status",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "HarnessHistoryResponse": {
+            "required": [
+                "results",
+                "next_before",
+                "next_before_id",
+                "has_more"
+            ],
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessHistoryEntry"
+                    }
+                },
+                "next_before": {
+                    "title": "Next before",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "next_before_id": {
+                    "title": "Next before id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "has_more": {
+                    "title": "Has more",
+                    "type": "boolean"
+                }
+            }
+        },
+        "HarnessScenarioValidationStatus": {
+            "required": [
+                "state",
+                "job_id",
+                "deadline_at",
+                "finished_at",
+                "proofs_recorded",
+                "message",
+                "proved",
+                "total"
+            ],
+            "type": "object",
+            "properties": {
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "validating",
+                        "finished",
+                        "failed",
+                        "unavailable"
+                    ]
+                },
+                "job_id": {
+                    "title": "Job id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "deadline_at": {
+                    "title": "Deadline at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "finished_at": {
+                    "title": "Finished at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "proofs_recorded": {
+                    "title": "Proofs recorded",
+                    "type": "boolean"
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "proved": {
+                    "title": "Proved",
+                    "description": "How many of the pair's cases hold a proof made with this agent version on these versions.",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "total": {
+                    "title": "Total",
+                    "description": "How many cases the pair holds, archived ones aside.",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "HarnessScenarioValidate": {
+            "type": "object",
+            "properties": {
+                "agent_version_id": {
+                    "title": "Agent version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "environment_version_id": {
+                    "title": "Environment version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "suite_version_id": {
+                    "title": "Suite version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "if_fresh": {
+                    "title": "If fresh",
+                    "description": "Answer ready without a new job when the newest proving finished after the pair's last change.",
+                    "type": "boolean",
+                    "default": false
+                },
+                "keys": {
+                    "description": "Prove only these scenario keys; the other cases keep their proofs.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 50
+                },
+                "reprove_all": {
+                    "title": "Reprove all",
+                    "description": "Prove every case again. Without it, only the cases with no proof of their own on these versions for this agent version are proved, so a validation the window stopped carries on.",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "HarnessScenarioValidateResponse": {
+            "required": [
+                "state"
+            ],
+            "type": "object",
+            "properties": {
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "validating",
+                        "ready",
+                        "unavailable"
+                    ]
+                },
+                "job_id": {
+                    "title": "Job id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "deadline_at": {
+                    "title": "Deadline at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "finished_at": {
+                    "title": "Finished at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "HarnessScenarioRunningValidation": {
+            "required": [
+                "job_id",
+                "scenario_keys",
+                "to_prove",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "job_id": {
+                    "title": "Job id",
+                    "description": "The default pair's validation still running, the one a Validate press returns; null when none.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "scenario_keys": {
+                    "description": "The cases it proves; null when it proves every case.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "x-nullable": true
+                },
+                "to_prove": {
+                    "title": "To prove",
+                    "description": "While a validation runs, how many cases it proves; otherwise how many a Validate of the cases not yet proved would prove.",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "message": {
+                    "title": "Message",
+                    "description": "Why there is nothing to prove, when there is nothing and no validation runs.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "HarnessScenarioArchive": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 255
+                }
+            }
+        },
         "HarnessScenarioRecordsResponse": {
             "required": [
                 "table",
@@ -211509,6 +212185,155 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/HarnessScenarioRevision"
+                    }
+                },
+                "truncated": {
+                    "title": "Truncated",
+                    "type": "boolean"
+                }
+            }
+        },
+        "HarnessScenarioTrialOutcome": {
+            "required": [
+                "trial_index",
+                "call_execution_id",
+                "outcome",
+                "comparable"
+            ],
+            "type": "object",
+            "properties": {
+                "trial_index": {
+                    "title": "Trial index",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "call_execution_id": {
+                    "title": "Call execution id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "outcome": {
+                    "title": "Outcome",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "comparable": {
+                    "title": "Comparable",
+                    "type": "boolean"
+                }
+            }
+        },
+        "HarnessScenarioRunDetail": {
+            "required": [
+                "test_execution_id",
+                "run_number",
+                "outcome",
+                "passed_trials",
+                "failed_trials",
+                "inconclusive_trials",
+                "total_trials",
+                "suite_version_id",
+                "suite_version_label",
+                "agent_version_label",
+                "stale",
+                "completed_at",
+                "trials"
+            ],
+            "type": "object",
+            "properties": {
+                "test_execution_id": {
+                    "title": "Test execution id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_number": {
+                    "title": "Run number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "outcome": {
+                    "title": "Outcome",
+                    "type": "string",
+                    "enum": [
+                        "passed",
+                        "failed",
+                        "flaky",
+                        "inconclusive"
+                    ]
+                },
+                "passed_trials": {
+                    "title": "Passed trials",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "failed_trials": {
+                    "title": "Failed trials",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "inconclusive_trials": {
+                    "title": "Inconclusive trials",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "total_trials": {
+                    "title": "Total trials",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "suite_version_id": {
+                    "title": "Suite version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "suite_version_label": {
+                    "title": "Suite version label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_version_label": {
+                    "title": "Agent version label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "stale": {
+                    "title": "Stale",
+                    "type": "boolean"
+                },
+                "completed_at": {
+                    "title": "Completed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "trials": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessScenarioTrialOutcome"
+                    }
+                }
+            }
+        },
+        "HarnessScenarioRunsResponse": {
+            "required": [
+                "scenario_key",
+                "runs",
+                "truncated"
+            ],
+            "type": "object",
+            "properties": {
+                "scenario_key": {
+                    "title": "Scenario key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessScenarioRunDetail"
                     }
                 },
                 "truncated": {
@@ -212530,6 +213355,34 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                }
+            }
+        },
+        "HarnessSuiteMemberPage": {
+            "required": [
+                "items",
+                "next",
+                "total"
+            ],
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessSuiteMember"
+                    }
+                },
+                "next": {
+                    "title": "Next",
+                    "description": "The cursor for the next page; null on the last.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "total": {
+                    "title": "Total",
+                    "description": "Every match, across all pages.",
+                    "type": "integer"
                 }
             }
         },
@@ -213850,6 +214703,182 @@
                 }
             }
         },
+        "HarnessScenarioRecentRun": {
+            "description": "Up to 3 newest completed runs that executed this scenario.",
+            "required": [
+                "test_execution_id",
+                "run_number",
+                "outcome",
+                "passed_trials",
+                "failed_trials",
+                "inconclusive_trials",
+                "total_trials",
+                "suite_version_id",
+                "suite_version_label",
+                "agent_version_label",
+                "stale",
+                "completed_at"
+            ],
+            "type": "object",
+            "properties": {
+                "test_execution_id": {
+                    "title": "Test execution id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_number": {
+                    "title": "Run number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "outcome": {
+                    "title": "Outcome",
+                    "type": "string",
+                    "enum": [
+                        "passed",
+                        "failed",
+                        "flaky",
+                        "inconclusive"
+                    ]
+                },
+                "passed_trials": {
+                    "title": "Passed trials",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "failed_trials": {
+                    "title": "Failed trials",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "inconclusive_trials": {
+                    "title": "Inconclusive trials",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "total_trials": {
+                    "title": "Total trials",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "suite_version_id": {
+                    "title": "Suite version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "suite_version_label": {
+                    "title": "Suite version label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_version_label": {
+                    "title": "Agent version label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "stale": {
+                    "title": "Stale",
+                    "type": "boolean"
+                },
+                "completed_at": {
+                    "title": "Completed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "HarnessScenarioBatch": {
+            "description": "Persisted provenance batch that added this scenario; null for unbatched legacy rows.",
+            "required": [
+                "id",
+                "label",
+                "source",
+                "version_label",
+                "added_by",
+                "added_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "enum": [
+                        "derived",
+                        "manual",
+                        "chat",
+                        "extend",
+                        "rebuild",
+                        "session",
+                        "call",
+                        "trace",
+                        "transcript",
+                        "dataset",
+                        "epoch",
+                        "release",
+                        "backfill"
+                    ]
+                },
+                "version_label": {
+                    "title": "Version label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "added_by": {
+                    "$ref": "#/definitions/HarnessScenarioActorRef"
+                },
+                "added_at": {
+                    "title": "Added at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessScenarioNamedSuiteRef": {
+            "description": "Versioned named suites that include this scenario.",
+            "required": [
+                "id",
+                "name",
+                "version",
+                "behind_latest"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "behind_latest": {
+                    "title": "Behind latest",
+                    "type": "boolean"
+                }
+            }
+        },
         "HarnessScenarioRow": {
             "required": [
                 "id",
@@ -214236,6 +215265,88 @@
                     "title": "Legacy without control",
                     "description": "Legacy cases running kept as written with no negative control: Validate and rebuild keep them running as written, each with a warning that it has no negative control.",
                     "type": "integer"
+                }
+            }
+        },
+        "HarnessMustPassSummary": {
+            "description": "Rollup of must-pass scenario protection and latest run health on versioned environments.",
+            "required": [
+                "total",
+                "not_protected",
+                "failing_now",
+                "not_proved",
+                "unrun"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "not_protected": {
+                    "title": "Not protected",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "failing_now": {
+                    "title": "Failing now",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "not_proved": {
+                    "title": "Not proved",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "unrun": {
+                    "title": "Unrun",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "HarnessQualityReviewCounts": {
+            "description": "Environment-wide quality review spot-check counts across all filtered scenarios.",
+            "required": [
+                "total",
+                "unreviewed",
+                "looks_good",
+                "flagged",
+                "set_aside",
+                "stale"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "unreviewed": {
+                    "title": "Unreviewed",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "looks_good": {
+                    "title": "Looks good",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "flagged": {
+                    "title": "Flagged",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "set_aside": {
+                    "title": "Set aside",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "stale": {
+                    "title": "Stale",
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },
@@ -224506,6 +225617,20 @@
                     "title": "Completed calls",
                     "description": "Calls with status completed, counted like every other KPI here: soft-deleted calls included. The run-level add's 202 counts live calls only, so the two can differ for a run with a deleted call (TH-8057).",
                     "type": "integer",
+                    "readOnly": true
+                },
+                "scenario_count": {
+                    "title": "Scenario count",
+                    "description": "Distinct scenarios a hosted environment's run covered (its calls' case keys). Null for a native run, whose scenarios are the run's own.",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "description": "When this run started (not when its run test was made).",
+                    "type": "string",
+                    "format": "date-time",
                     "readOnly": true
                 },
                 "avg_score": {
@@ -238711,7 +239836,7 @@
                                 "12m",
                                 "custom"
                             ],
-                            "description": "Which time-window preset the user chose. The frontend resolves it to date_range at save time; this records the intent so a relative window can be re-anchored on the next save. Never read when building a query \u2014 date_range remains authoritative. Absent on tasks predating this field. The enum documents the accepted values; it is not enforced."
+                            "description": "Which time-window preset the user chose. The frontend resolves it to date_range at save time; this records the intent so a relative window can be re-anchored on the next save. Never read when building a query — date_range remains authoritative. Absent on tasks predating this field. The enum documents the accepted values; it is not enforced."
                         },
                         "created_at": {
                             "type": "string",
@@ -239311,7 +240436,7 @@
                                 "12m",
                                 "custom"
                             ],
-                            "description": "Which time-window preset the user chose. The frontend resolves it to date_range at save time; this records the intent so a relative window can be re-anchored on the next save. Never read when building a query \u2014 date_range remains authoritative. Absent on tasks predating this field. The enum documents the accepted values; it is not enforced."
+                            "description": "Which time-window preset the user chose. The frontend resolves it to date_range at save time; this records the intent so a relative window can be re-anchored on the next save. Never read when building a query — date_range remains authoritative. Absent on tasks predating this field. The enum documents the accepted values; it is not enforced."
                         },
                         "created_at": {
                             "type": "string",
@@ -240767,7 +241892,7 @@
                                 "12m",
                                 "custom"
                             ],
-                            "description": "Which time-window preset the user chose. The frontend resolves it to date_range at save time; this records the intent so a relative window can be re-anchored on the next save. Never read when building a query \u2014 date_range remains authoritative. Absent on tasks predating this field. The enum documents the accepted values; it is not enforced."
+                            "description": "Which time-window preset the user chose. The frontend resolves it to date_range at save time; this records the intent so a relative window can be re-anchored on the next save. Never read when building a query — date_range remains authoritative. Absent on tasks predating this field. The enum documents the accepted values; it is not enforced."
                         },
                         "created_at": {
                             "type": "string",
@@ -241223,7 +242348,7 @@
                                 "12m",
                                 "custom"
                             ],
-                            "description": "Which time-window preset the user chose. The frontend resolves it to date_range at save time; this records the intent so a relative window can be re-anchored on the next save. Never read when building a query \u2014 date_range remains authoritative. Absent on tasks predating this field. The enum documents the accepted values; it is not enforced."
+                            "description": "Which time-window preset the user chose. The frontend resolves it to date_range at save time; this records the intent so a relative window can be re-anchored on the next save. Never read when building a query — date_range remains authoritative. Absent on tasks predating this field. The enum documents the accepted values; it is not enforced."
                         },
                         "created_at": {
                             "type": "string",
@@ -262899,961 +264024,6 @@
                         "oss",
                         "enterprise"
                     ]
-                }
-            }
-        },
-        "HarnessHistoryEntry": {
-            "required": [
-                "id",
-                "kind",
-                "occurred_at",
-                "title",
-                "summary",
-                "actor",
-                "origin",
-                "version_label",
-                "status",
-                "scenario_count",
-                "run_id",
-                "test_execution_id",
-                "run_number",
-                "pass_rate",
-                "outcome_status"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "kind": {
-                    "title": "Kind",
-                    "type": "string",
-                    "enum": [
-                        "run",
-                        "suite_version",
-                        "environment_version",
-                        "evidence_import"
-                    ]
-                },
-                "occurred_at": {
-                    "title": "Occurred at",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "title": {
-                    "title": "Title",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "summary": {
-                    "title": "Summary",
-                    "type": "string"
-                },
-                "actor": {
-                    "$ref": "#/definitions/HarnessScenarioActorRef"
-                },
-                "origin": {
-                    "title": "Origin",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "version_label": {
-                    "title": "Version label",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "scenario_count": {
-                    "title": "Scenario count",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "run_id": {
-                    "title": "Run id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "test_execution_id": {
-                    "title": "Test execution id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "run_number": {
-                    "title": "Run number",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "pass_rate": {
-                    "title": "Pass rate",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "outcome_status": {
-                    "title": "Outcome status",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                }
-            }
-        },
-        "HarnessHistoryResponse": {
-            "required": [
-                "results",
-                "next_before",
-                "next_before_id",
-                "has_more"
-            ],
-            "type": "object",
-            "properties": {
-                "results": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/HarnessHistoryEntry"
-                    }
-                },
-                "next_before": {
-                    "title": "Next before",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                },
-                "next_before_id": {
-                    "title": "Next before id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "has_more": {
-                    "title": "Has more",
-                    "type": "boolean"
-                }
-            }
-        },
-        "HarnessMustPassSummary": {
-            "description": "Rollup of must-pass scenario protection and latest run health on versioned environments.",
-            "required": [
-                "total",
-                "not_protected",
-                "failing_now",
-                "not_proved",
-                "unrun"
-            ],
-            "type": "object",
-            "properties": {
-                "total": {
-                    "title": "Total",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "not_protected": {
-                    "title": "Not protected",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "failing_now": {
-                    "title": "Failing now",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "not_proved": {
-                    "title": "Not proved",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "unrun": {
-                    "title": "Unrun",
-                    "type": "integer",
-                    "minimum": 0
-                }
-            }
-        },
-        "HarnessNamedSuite": {
-            "required": [
-                "id",
-                "name",
-                "description",
-                "version",
-                "scenario_keys",
-                "revs",
-                "updated_at"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "description": {
-                    "title": "Description",
-                    "type": "string"
-                },
-                "version": {
-                    "title": "Version",
-                    "type": "integer"
-                },
-                "scenario_keys": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                },
-                "revs": {
-                    "title": "Revs",
-                    "type": "object",
-                    "additionalProperties": {
-                        "$ref": "#/definitions/HarnessNamedSuiteMemberRevision"
-                    }
-                },
-                "updated_at": {
-                    "title": "Updated at",
-                    "type": "string",
-                    "format": "date-time"
-                }
-            }
-        },
-        "HarnessNamedSuiteCreate": {
-            "required": [
-                "name"
-            ],
-            "type": "object",
-            "properties": {
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "maxLength": 120,
-                    "minLength": 1
-                },
-                "description": {
-                    "title": "Description",
-                    "type": "string",
-                    "default": "",
-                    "maxLength": 500
-                },
-                "scenario_keys": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "maxLength": 255,
-                        "minLength": 1
-                    },
-                    "default": [],
-                    "maxItems": 500
-                }
-            }
-        },
-        "HarnessNamedSuiteListResponse": {
-            "required": [
-                "suites"
-            ],
-            "type": "object",
-            "properties": {
-                "suites": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/HarnessNamedSuite"
-                    }
-                }
-            }
-        },
-        "HarnessNamedSuiteMemberRevision": {
-            "required": [
-                "revision",
-                "digest",
-                "suite_version_id",
-                "behind_latest"
-            ],
-            "type": "object",
-            "properties": {
-                "revision": {
-                    "title": "Revision",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "digest": {
-                    "title": "Digest",
-                    "type": "string"
-                },
-                "suite_version_id": {
-                    "title": "Suite version id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "behind_latest": {
-                    "title": "Behind latest",
-                    "type": "boolean"
-                }
-            }
-        },
-        "HarnessNamedSuiteUpdate": {
-            "type": "object",
-            "properties": {
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "maxLength": 120,
-                    "minLength": 1
-                },
-                "description": {
-                    "title": "Description",
-                    "type": "string",
-                    "maxLength": 500
-                },
-                "add_keys": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "maxLength": 255,
-                        "minLength": 1
-                    },
-                    "default": [],
-                    "maxItems": 500
-                },
-                "remove_keys": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "maxLength": 255,
-                        "minLength": 1
-                    },
-                    "default": [],
-                    "maxItems": 500
-                },
-                "pin_latest_keys": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "maxLength": 255,
-                        "minLength": 1
-                    },
-                    "default": [],
-                    "maxItems": 500
-                }
-            }
-        },
-        "HarnessQualityReviewActor": {
-            "required": [
-                "id",
-                "name"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string"
-                }
-            },
-            "x-nullable": true
-        },
-        "HarnessQualityReviewCounts": {
-            "description": "Environment-wide quality review spot-check counts across all filtered scenarios.",
-            "required": [
-                "total",
-                "unreviewed",
-                "looks_good",
-                "flagged",
-                "set_aside",
-                "stale"
-            ],
-            "type": "object",
-            "properties": {
-                "total": {
-                    "title": "Total",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "unreviewed": {
-                    "title": "Unreviewed",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "looks_good": {
-                    "title": "Looks good",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "flagged": {
-                    "title": "Flagged",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "set_aside": {
-                    "title": "Set aside",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "stale": {
-                    "title": "Stale",
-                    "type": "integer",
-                    "minimum": 0
-                }
-            }
-        },
-        "HarnessScenarioActorRef": {
-            "required": [
-                "id",
-                "name"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string"
-                }
-            },
-            "x-nullable": true
-        },
-        "HarnessScenarioBatch": {
-            "description": "Persisted provenance batch that added this scenario; null for unbatched legacy rows.",
-            "required": [
-                "id",
-                "label",
-                "source",
-                "version_label",
-                "added_by",
-                "added_at"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "label": {
-                    "title": "Label",
-                    "type": "string"
-                },
-                "source": {
-                    "title": "Source",
-                    "type": "string",
-                    "enum": [
-                        "derived",
-                        "manual",
-                        "chat",
-                        "extend",
-                        "rebuild",
-                        "session",
-                        "call",
-                        "trace",
-                        "transcript",
-                        "dataset",
-                        "epoch",
-                        "release",
-                        "backfill"
-                    ]
-                },
-                "version_label": {
-                    "title": "Version label",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "added_by": {
-                    "$ref": "#/definitions/HarnessScenarioActorRef"
-                },
-                "added_at": {
-                    "title": "Added at",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                }
-            },
-            "x-nullable": true
-        },
-        "HarnessScenarioBulkArchive": {
-            "required": [
-                "scenario_keys"
-            ],
-            "type": "object",
-            "properties": {
-                "scenario_keys": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "maxLength": 255,
-                        "minLength": 1
-                    },
-                    "maxItems": 50,
-                    "minItems": 1
-                },
-                "reason": {
-                    "title": "Reason",
-                    "type": "string",
-                    "default": "",
-                    "maxLength": 255
-                }
-            }
-        },
-        "HarnessScenarioBulkArchiveResponse": {
-            "required": [
-                "archived",
-                "skipped"
-            ],
-            "type": "object",
-            "properties": {
-                "archived": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/HarnessScenarioLifecycleResponse"
-                    }
-                },
-                "skipped": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/HarnessScenarioBulkArchiveSkipped"
-                    }
-                }
-            }
-        },
-        "HarnessScenarioBulkArchiveSkipped": {
-            "required": [
-                "scenario_key",
-                "code",
-                "message"
-            ],
-            "type": "object",
-            "properties": {
-                "scenario_key": {
-                    "title": "Scenario key",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "code": {
-                    "title": "Code",
-                    "type": "string",
-                    "enum": [
-                        "scenario_archived",
-                        "scenario_unsaved",
-                        "scenario_not_found"
-                    ]
-                },
-                "message": {
-                    "title": "Message",
-                    "type": "string",
-                    "minLength": 1
-                }
-            }
-        },
-        "HarnessScenarioNamedSuiteRef": {
-            "description": "Versioned named suites that include this scenario.",
-            "required": [
-                "id",
-                "name",
-                "version",
-                "behind_latest"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "version": {
-                    "title": "Version",
-                    "type": "integer"
-                },
-                "behind_latest": {
-                    "title": "Behind latest",
-                    "type": "boolean"
-                }
-            }
-        },
-        "HarnessScenarioQualityReview": {
-            "required": [
-                "status",
-                "note",
-                "reviewed_by",
-                "reviewed_at",
-                "stale"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "enum": [
-                        "unreviewed",
-                        "looks_good",
-                        "flagged",
-                        "set_aside"
-                    ]
-                },
-                "note": {
-                    "title": "Note",
-                    "type": "string"
-                },
-                "reviewed_by": {
-                    "$ref": "#/definitions/HarnessQualityReviewActor"
-                },
-                "reviewed_at": {
-                    "title": "Reviewed at",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                },
-                "stale": {
-                    "title": "Stale",
-                    "type": "boolean"
-                }
-            }
-        },
-        "HarnessScenarioQualityReviewBulk": {
-            "required": [
-                "scenario_keys",
-                "status"
-            ],
-            "type": "object",
-            "properties": {
-                "scenario_keys": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "maxLength": 255,
-                        "minLength": 1
-                    },
-                    "maxItems": 50,
-                    "minItems": 1
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "enum": [
-                        "unreviewed",
-                        "looks_good",
-                        "flagged",
-                        "set_aside"
-                    ]
-                },
-                "note": {
-                    "title": "Note",
-                    "type": "string",
-                    "maxLength": 500
-                }
-            }
-        },
-        "HarnessScenarioQualityReviewBulkResult": {
-            "required": [
-                "reviews"
-            ],
-            "type": "object",
-            "properties": {
-                "reviews": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/HarnessScenarioQualityReviewResult"
-                    }
-                }
-            }
-        },
-        "HarnessScenarioQualityReviewResult": {
-            "required": [
-                "scenario_key",
-                "quality_review"
-            ],
-            "type": "object",
-            "properties": {
-                "scenario_key": {
-                    "title": "Scenario key",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "quality_review": {
-                    "$ref": "#/definitions/HarnessScenarioQualityReview"
-                }
-            }
-        },
-        "HarnessScenarioQualityReviewWrite": {
-            "required": [
-                "status"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "enum": [
-                        "unreviewed",
-                        "looks_good",
-                        "flagged",
-                        "set_aside"
-                    ]
-                },
-                "note": {
-                    "title": "Note",
-                    "type": "string",
-                    "maxLength": 500
-                }
-            }
-        },
-        "HarnessScenarioRecentRun": {
-            "description": "Up to 3 newest completed runs that executed this scenario.",
-            "required": [
-                "test_execution_id",
-                "run_number",
-                "outcome",
-                "passed_trials",
-                "failed_trials",
-                "inconclusive_trials",
-                "total_trials",
-                "suite_version_id",
-                "suite_version_label",
-                "agent_version_label",
-                "stale",
-                "completed_at"
-            ],
-            "type": "object",
-            "properties": {
-                "test_execution_id": {
-                    "title": "Test execution id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "run_number": {
-                    "title": "Run number",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "outcome": {
-                    "title": "Outcome",
-                    "type": "string",
-                    "enum": [
-                        "passed",
-                        "failed",
-                        "flaky",
-                        "inconclusive"
-                    ]
-                },
-                "passed_trials": {
-                    "title": "Passed trials",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "failed_trials": {
-                    "title": "Failed trials",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "inconclusive_trials": {
-                    "title": "Inconclusive trials",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "total_trials": {
-                    "title": "Total trials",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "suite_version_id": {
-                    "title": "Suite version id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "suite_version_label": {
-                    "title": "Suite version label",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "agent_version_label": {
-                    "title": "Agent version label",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "stale": {
-                    "title": "Stale",
-                    "type": "boolean"
-                },
-                "completed_at": {
-                    "title": "Completed at",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                }
-            }
-        },
-        "HarnessScenarioRunDetail": {
-            "required": [
-                "test_execution_id",
-                "run_number",
-                "outcome",
-                "passed_trials",
-                "failed_trials",
-                "inconclusive_trials",
-                "total_trials",
-                "suite_version_id",
-                "suite_version_label",
-                "agent_version_label",
-                "stale",
-                "completed_at",
-                "trials"
-            ],
-            "type": "object",
-            "properties": {
-                "test_execution_id": {
-                    "title": "Test execution id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "run_number": {
-                    "title": "Run number",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "outcome": {
-                    "title": "Outcome",
-                    "type": "string",
-                    "enum": [
-                        "passed",
-                        "failed",
-                        "flaky",
-                        "inconclusive"
-                    ]
-                },
-                "passed_trials": {
-                    "title": "Passed trials",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "failed_trials": {
-                    "title": "Failed trials",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "inconclusive_trials": {
-                    "title": "Inconclusive trials",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "total_trials": {
-                    "title": "Total trials",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "suite_version_id": {
-                    "title": "Suite version id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "suite_version_label": {
-                    "title": "Suite version label",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "agent_version_label": {
-                    "title": "Agent version label",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "stale": {
-                    "title": "Stale",
-                    "type": "boolean"
-                },
-                "completed_at": {
-                    "title": "Completed at",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                },
-                "trials": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/HarnessScenarioTrialOutcome"
-                    }
-                }
-            }
-        },
-        "HarnessScenarioRunsResponse": {
-            "required": [
-                "scenario_key",
-                "runs",
-                "truncated"
-            ],
-            "type": "object",
-            "properties": {
-                "scenario_key": {
-                    "title": "Scenario key",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "runs": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/HarnessScenarioRunDetail"
-                    }
-                },
-                "truncated": {
-                    "title": "Truncated",
-                    "type": "boolean"
-                }
-            }
-        },
-        "HarnessScenarioTrialOutcome": {
-            "required": [
-                "trial_index",
-                "call_execution_id",
-                "outcome",
-                "comparable"
-            ],
-            "type": "object",
-            "properties": {
-                "trial_index": {
-                    "title": "Trial index",
-                    "type": "integer",
-                    "minimum": 1
-                },
-                "call_execution_id": {
-                    "title": "Call execution id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "outcome": {
-                    "title": "Outcome",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "comparable": {
-                    "title": "Comparable",
-                    "type": "boolean"
                 }
             }
         }

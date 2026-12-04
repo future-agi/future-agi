@@ -37,6 +37,7 @@ vi.mock("src/utils/axios", async (importOriginal) => {
       get: vi.fn(async () => ({ data: { tags: ["risk=refund"] } })),
       post: vi.fn(async () => ({ data: { changed: 2 } })),
       put: vi.fn(async () => ({ data: {} })),
+      patch: vi.fn(async () => ({ data: {} })),
     },
   };
 });
@@ -332,5 +333,239 @@ describe("ScenariosStep bulk Organise flows", () => {
         expect.objectContaining({ add: [], remove: ["risk=refund"] }),
       ),
     );
+  });
+
+  it("filters archived and unsaved keys before starting a suite run", async () => {
+    const versionedEnv = { ...TEST_ENV, versioning: { enabled: true } };
+    const suite = {
+      id: "suite-runnable",
+      name: "Checkout gate",
+      description: "",
+      version: 1,
+      scenario_keys: [
+        API_ROWS[0].scenario_key,
+        API_ROWS[1].scenario_key,
+        API_ROWS[2].scenario_key,
+        "missing-key",
+      ],
+      revs: {},
+    };
+    vi.mocked(axios.get).mockImplementation(async (url: string) => {
+      if (String(url).includes("/named-suites/")) {
+        return { data: { suites: [suite] } };
+      }
+      if (String(url).includes("/evidence-imports/")) {
+        return { data: [] };
+      }
+      return { data: { tags: [] } };
+    });
+
+    const mixedRows = [
+      API_ROWS[0],
+      {
+        ...API_ROWS[1],
+        lifecycle: { ...API_ROWS[1].lifecycle, state: "archived" },
+      },
+      {
+        ...API_ROWS[2],
+        draft_change: "added",
+      },
+    ];
+    vi.mocked(listScenarios).mockImplementation(
+      async (_jobId: string, params: Record<string, unknown> = {}) => ({
+        ...queryScenarioFixture(params, mixedRows),
+        results: mixedRows,
+        total: mixedRows.length,
+        total_pages: 1,
+      }),
+    );
+
+    const onStartRun = vi.fn();
+    renderWithClient(
+      <ScenariosStep
+        env={versionedEnv}
+        envState={envStateFor(mixedRows)}
+        canRun
+        onStartRun={onStartRun}
+      />,
+    );
+
+    await screen.findByText(API_ROWS[0].name);
+    fireEvent.click(await screen.findByRole("button", { name: /Checkout gate/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Run Checkout gate" }),
+    );
+
+    await waitFor(() =>
+      expect(onStartRun).toHaveBeenCalledWith([API_ROWS[0].scenario_key], 1),
+    );
+  });
+
+  it("shows an info notice and skips onStartRun when a suite has no runnable scenarios", async () => {
+    const versionedEnv = { ...TEST_ENV, versioning: { enabled: true } };
+    const suite = {
+      id: "suite-archived",
+      name: "Archived gate",
+      description: "",
+      version: 1,
+      scenario_keys: [API_ROWS[0].scenario_key],
+      revs: {},
+    };
+    vi.mocked(axios.get).mockImplementation(async (url: string) => {
+      if (String(url).includes("/named-suites/")) {
+        return { data: { suites: [suite] } };
+      }
+      if (String(url).includes("/evidence-imports/")) {
+        return { data: [] };
+      }
+      return { data: { tags: [] } };
+    });
+
+    const archivedOnly = [
+      {
+        ...API_ROWS[0],
+        lifecycle: { ...API_ROWS[0].lifecycle, state: "archived" },
+      },
+    ];
+    vi.mocked(listScenarios).mockImplementation(
+      async (_jobId: string, params: Record<string, unknown> = {}) => ({
+        ...queryScenarioFixture(params, archivedOnly),
+        results: archivedOnly,
+        total: archivedOnly.length,
+        total_pages: 1,
+      }),
+    );
+
+    const onStartRun = vi.fn();
+    renderWithClient(
+      <ScenariosStep
+        env={versionedEnv}
+        envState={envStateFor(archivedOnly)}
+        canRun
+        onStartRun={onStartRun}
+      />,
+    );
+
+    await screen.findByText(API_ROWS[0].name);
+    fireEvent.click(await screen.findByRole("button", { name: /Archived gate/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Run Archived gate" }),
+    );
+
+    await waitFor(() =>
+      expect(enqueueSnackbarMock).toHaveBeenCalledWith(
+        expect.stringContaining("No runnable scenarios in Archived gate"),
+        expect.objectContaining({ variant: "info" }),
+      ),
+    );
+    expect(onStartRun).not.toHaveBeenCalled();
+  });
+
+  it("does not mutate the Regression suite when amendScenarios refuses must-pass promotion", async () => {
+    const versionedEnv = { ...TEST_ENV, versioning: { enabled: true } };
+    vi.mocked(axios.get).mockImplementation(async (url: string) => {
+      if (String(url).includes("/named-suites/")) {
+        return { data: { suites: [] } };
+      }
+      if (String(url).includes("/evidence-imports/")) {
+        return { data: [] };
+      }
+      return { data: { tags: [] } };
+    });
+    vi.mocked(amendScenarios).mockResolvedValue({
+      receipts: API_ROWS.map((row) => ({
+        scenario: row.name,
+        outcome: "refused",
+        why: "Scenario is locked by a sealed release",
+      })),
+    });
+
+    renderWithClient(
+      <ScenariosStep
+        env={versionedEnv}
+        envState={envStateFor(API_ROWS)}
+        canRun
+        onStartRun={vi.fn()}
+      />,
+    );
+
+    await screen.findByText(API_ROWS[0].name);
+    const table = screen.getByRole("table");
+    fireEvent.click(within(table).getAllByRole("checkbox")[1]);
+    fireEvent.click(screen.getByRole("button", { name: "Organise" }));
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Promote to regression" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Promote · 1" }));
+
+    await waitFor(() => expect(amendScenarios).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(enqueueSnackbarMock).toHaveBeenCalledWith(
+        "Scenario is locked by a sealed release",
+        expect.objectContaining({ variant: "warning" }),
+      ),
+    );
+    const suitePosts = vi
+      .mocked(axios.post)
+      .mock.calls.filter(([url]) => String(url).includes("/named-suites/"));
+    expect(suitePosts).toHaveLength(0);
+    expect(axios.patch).not.toHaveBeenCalled();
+  });
+
+  it("aborts promote to regression before amend when merged suite would exceed 500 scenarios", async () => {
+    const versionedEnv = { ...TEST_ENV, versioning: { enabled: true } };
+    const existingKeys = Array.from(
+      { length: 500 },
+      (_unused, index) => `existing-key-${index}`,
+    );
+    vi.mocked(axios.get).mockImplementation(async (url: string) => {
+      if (String(url).includes("/named-suites/")) {
+        return {
+          data: {
+            suites: [
+              {
+                id: "suite-regression",
+                name: "Regression",
+                description: "",
+                version: 1,
+                scenario_keys: existingKeys,
+                revs: {},
+              },
+            ],
+          },
+        };
+      }
+      if (String(url).includes("/evidence-imports/")) {
+        return { data: [] };
+      }
+      return { data: { tags: [] } };
+    });
+
+    renderWithClient(
+      <ScenariosStep
+        env={versionedEnv}
+        envState={envStateFor(API_ROWS)}
+        canRun
+        onStartRun={vi.fn()}
+      />,
+    );
+
+    await screen.findByText(API_ROWS[0].name);
+    const table = screen.getByRole("table");
+    fireEvent.click(within(table).getAllByRole("checkbox")[1]);
+    fireEvent.click(screen.getByRole("button", { name: "Organise" }));
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Promote to regression" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Promote · 1" }));
+
+    await waitFor(() =>
+      expect(enqueueSnackbarMock).toHaveBeenCalledWith(
+        expect.stringContaining("at most 500 scenarios"),
+        expect.objectContaining({ variant: "error" }),
+      ),
+    );
+    expect(amendScenarios).not.toHaveBeenCalled();
+    expect(axios.patch).not.toHaveBeenCalled();
   });
 });

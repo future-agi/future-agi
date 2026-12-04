@@ -196,3 +196,72 @@ def test_with_lifecycle_applies_draft_must_pass_and_negative_controls():
     assert result["lifecycle"]["must_pass"] is True
     assert result["lifecycle"]["negative_controls"] == draft_controls
     assert result["lifecycle"]["negative_controls"][0] is not draft_controls[0]
+
+
+def test_must_pass_toggle_and_save_carries_proof_and_keeps_pins_reviews_and_runs_fresh(
+    user, workspace, storage, auth_client
+):
+    from simulate.models.harness_quality_review import QualityReviewStatus
+    from simulate.selectors.harness_named_suites import get_named_suite
+    from simulate.services import harness_named_suites as named_suite_services
+    from simulate.services import harness_quality_review as quality_services
+
+    environment, keys = _seed_versioned_environment(
+        user, workspace, auth_client, "mp-carry-fresh"
+    )
+    # Give keys[0] a fresh passing run on v1, a pinned named suite, and a Looks good review.
+    _complete_run(
+        environment,
+        {keys[0]: ["passed"], keys[1]: ["passed"]},
+        key="mp-carry-run-1",
+    )
+    suite = named_suite_services.create_named_suite(
+        environment=environment,
+        name="Regression",
+        scenario_keys=[keys[0]],
+        user=user,
+    )
+    quality_services.set_quality_review(
+        environment=environment,
+        scenario_key=keys[0],
+        status=QualityReviewStatus.LOOKS_GOOD,
+        note="Verified v1",
+        user=user,
+    )
+
+    # Toggle must_pass=True on keys[0] and Save (v2).
+    amend_response = _amend(auth_client, environment, NAMES[0], "must_pass", True)
+    assert amend_response["receipts"][0]["outcome"] == "applied"
+    _save(environment, user, key="mp-carry-save-v2")
+    environment.refresh_from_db()
+
+    listing = auth_client.get(f"{JOBS_BASE}/{environment.id}/scenarios/").json()
+    by_key = {row["scenario_key"]: row for row in listing["results"]}
+    assert by_key[keys[0]]["lifecycle"]["state"] == "active"
+    assert by_key[keys[0]]["lifecycle"]["must_pass"] is True
+    assert by_key[keys[0]]["recent_runs"][0]["stale"] is False
+    assert by_key[keys[0]]["quality_review"]["stale"] is False
+    assert by_key[keys[0]]["named_suites"][0]["behind_latest"] is False
+    assert listing["quality_review_counts"]["stale"] == 0
+    assert listing["must_pass_summary"] == {
+        "total": 2,
+        "not_protected": 0,
+        "failing_now": 0,
+        "not_proved": 0,
+        "unrun": 0,
+    }
+    loaded_suite = get_named_suite(environment=environment, suite_id=suite["id"])
+    assert loaded_suite is not None
+    assert loaded_suite["revs"][keys[0]]["behind_latest"] is False
+
+    # A behavioural change (tests) + Save DOES flip suite pin, quality review, and run stale.
+    _amend(auth_client, environment, NAMES[0], "tests", "Updated behavioural check")
+    _save(environment, user, key="mp-carry-save-v3")
+    environment.refresh_from_db()
+
+    after_behav = auth_client.get(f"{JOBS_BASE}/{environment.id}/scenarios/").json()
+    by_key = {row["scenario_key"]: row for row in after_behav["results"]}
+    assert by_key[keys[0]]["recent_runs"][0]["stale"] is True
+    assert by_key[keys[0]]["quality_review"]["stale"] is True
+    assert by_key[keys[0]]["named_suites"][0]["behind_latest"] is True
+    assert after_behav["quality_review_counts"]["stale"] == 1

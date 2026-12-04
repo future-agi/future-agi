@@ -204,15 +204,72 @@ export function ClampCell({ text, lines = 3 }) {
 }
 ClampCell.propTypes = { text: PropTypes.string, lines: PropTypes.number };
 
-// Compact Prototype Sub-goals cell: right-aligned tabular "passed/N" or "–/N"
-// with the full numbered list on hover.
-export function SubTasksCell({ subTasks }) {
+// Sub-goals cell: renders up to `limit` numbered items inline by default (used
+// by TraceTable), or a compact tabular "passed/N" / "–/N" count when `compact`
+// is set (used by ScenarioTable). Full list is always available on hover.
+export function SubTasksCell({ subTasks, limit = 3, compact = false }) {
   const list = normaliseSubTasks(subTasks);
   if (!list.length) {
     return (
-      <Typography sx={{ typography: "s3", color: "text.subtitle" }}>—</Typography>
+      <Typography
+        sx={{
+          typography: compact ? "s3" : "s1",
+          color: "text.subtitle",
+        }}
+      >
+        {compact ? "—" : "-"}
+      </Typography>
     );
   }
+  const fullList = list
+    .map((subTask, index) => `${index + 1}. ${subTask.label}`)
+    .join("\n");
+
+  if (!compact) {
+    return (
+      <TruncTooltip title={fullList}>
+        <Stack spacing={0.375}>
+          {list.slice(0, limit).map((subTask, index) => (
+            <Stack
+              key={subTask.id}
+              direction="row"
+              spacing={0.75}
+              alignItems="flex-start"
+            >
+              <Typography
+                sx={{
+                  typography: "s1",
+                  color: "text.subtitle",
+                  fontVariantNumeric: "tabular-nums",
+                  flexShrink: 0,
+                }}
+              >
+                {index + 1}.
+              </Typography>
+              <Typography
+                noWrap
+                sx={{
+                  typography: "s1",
+                  color: "text.secondary",
+                  minWidth: 0,
+                }}
+              >
+                {subTask.label}
+              </Typography>
+            </Stack>
+          ))}
+          {list.length > limit && (
+            <Typography
+              sx={{ typography: "s3", color: "text.subtitle", pl: 1.75 }}
+            >
+              + {list.length - limit} more
+            </Typography>
+          )}
+        </Stack>
+      </TruncTooltip>
+    );
+  }
+
   const rawItems = Array.isArray(subTasks) ? subTasks : [];
   const gradedItems = rawItems.filter(
     (item) =>
@@ -223,7 +280,6 @@ export function SubTasksCell({ subTasks }) {
   const hasGraded = gradedItems.length > 0;
   const passedCount = gradedItems.filter((item) => item.held).length;
   const isPartial = hasGraded && passedCount < list.length;
-  const fullList = list.map((st, i) => `${i + 1}. ${st.label}`).join("\n");
 
   return (
     <TruncTooltip title={fullList}>
@@ -257,4 +313,8 @@ export function SubTasksCell({ subTasks }) {
     </TruncTooltip>
   );
 }
-SubTasksCell.propTypes = { subTasks: PropTypes.arrayOf(SUB_TASK_SHAPE) };
+SubTasksCell.propTypes = {
+  subTasks: PropTypes.arrayOf(SUB_TASK_SHAPE),
+  limit: PropTypes.number,
+  compact: PropTypes.bool,
+};

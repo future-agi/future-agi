@@ -627,9 +627,10 @@ export default function TagsAndSuitesDrawer({
               <Typography
                 sx={{ typography: "s3", color: "text.tertiary", mt: 1.25 }}
               >
-                A suite is an exact set of scenarios, so every run of it tests
-                the same cases. Deleting a suite keeps its scenarios; runs keep
-                the scenarios they ran.
+                A suite is an exact set of scenarios and tracks when any member
+                changes since it was pinned. Runs execute the current revisions
+                of those scenarios; deleting a suite keeps its scenarios and
+                past runs.
               </Typography>
             </Box>
           )}

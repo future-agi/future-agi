@@ -1081,13 +1081,14 @@ def _carried_proofs(
     proofs they already have.
     """
 
+    from simulate.constants.harness_environment import NON_BEHAVIOURAL_SCENARIO_FIELDS
+
     def proved(content: Mapping[str, Any]) -> dict[str, Any]:
-        # A rename keeps the key and what the proof checked; so does a grounding edit, which only
-        # its own resolution can break.
+        # Rename, grounding citations, and must_pass gating do not alter what the proof checked.
         return {
             field: value
             for field, value in content.items()
-            if field not in ("name", "sources")
+            if field not in NON_BEHAVIOURAL_SCENARIO_FIELDS
         }
 
     wanted = {

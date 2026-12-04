@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from typing import TYPE_CHECKING, TypedDict, TypeVar
+from typing import TYPE_CHECKING, Any, TypedDict, TypeVar
 from uuid import UUID
 
 from django.db.models import QuerySet
 
+from simulate.constants.harness_environment import NON_BEHAVIOURAL_SCENARIO_FIELDS
 from simulate.models.harness_named_suites import (
     MAX_NAMED_SUITES_PER_ENVIRONMENT,
     HarnessNamedSuite,
@@ -53,6 +54,19 @@ class ScenarioNamedSuiteRef(TypedDict):
     behind_latest: bool
 
 
+def scenario_content_digest(content: Mapping[str, Any] | None) -> str:
+    """Canonical digest of a scenario's behavioural content, ignoring non-behavioural fields."""
+    if not isinstance(content, Mapping):
+        return canonical_digest({})
+    return canonical_digest(
+        {
+            field: value
+            for field, value in content.items()
+            if field not in NON_BEHAVIOURAL_SCENARIO_FIELDS
+        }
+    )
+
+
 def current_scenario_revisions(
     *,
     environment: HostedHarnessJob,
@@ -77,8 +91,9 @@ def current_scenario_revisions(
 
     snapshots: dict[str, ScenarioRevisionSnapshot] = {}
     for scenario_key, suite_version_id, content in member_rows:
-        payload = content if isinstance(content, Mapping) else {}
-        digest = canonical_digest(payload)
+        digest = scenario_content_digest(
+            content if isinstance(content, Mapping) else {}
+        )
         existing = snapshots.get(scenario_key)
         if existing is None:
             snapshots[scenario_key] = ScenarioRevisionSnapshot(
@@ -101,7 +116,7 @@ def latest_scenario_digests(
     environment: HostedHarnessJob,
     scenario_keys: Iterable[str],
 ) -> dict[str, str]:
-    """Latest canonical content digest per published scenario key (1 row per key)."""
+    """Latest behavioural content digest per published scenario key (1 row per key)."""
     wanted = list(dict.fromkeys(str(key) for key in scenario_keys if key))
     if not wanted:
         return {}
@@ -124,33 +139,43 @@ def latest_scenario_digests(
         .values_list("scenario_key", "content")
     )
     return {
-        scenario_key: canonical_digest(content if isinstance(content, Mapping) else {})
+        scenario_key: scenario_content_digest(
+            content if isinstance(content, Mapping) else {}
+        )
         for scenario_key, content in latest_rows
     }
 
 
 def _is_behind_latest(
     pinned_digest: str,
-    current_snapshot: ScenarioRevisionSnapshot | None,
+    current_digest: str | None,
 ) -> bool:
-    if current_snapshot is None or not current_snapshot["digest"]:
+    if not current_digest:
         return False
     if not pinned_digest:
         return True
-    return pinned_digest != current_snapshot["digest"]
+    return pinned_digest != current_digest
 
 
 def serialize_named_suite(
     *,
     suite: HarnessNamedSuite,
     members: Iterable[HarnessNamedSuiteMember],
-    current_revisions: Mapping[str, ScenarioRevisionSnapshot],
+    current_revisions: Mapping[str, ScenarioRevisionSnapshot] | None = None,
+    current_digests: Mapping[str, str] | None = None,
 ) -> NamedSuiteItem:
     ordered_members = sorted(members, key=lambda member: member.scenario_key)
     scenario_keys: list[str] = []
     revs: dict[str, NamedSuiteRevisionState] = {}
     for member in ordered_members:
         scenario_keys.append(member.scenario_key)
+        if current_digests is not None:
+            latest_digest = current_digests.get(member.scenario_key)
+        elif current_revisions is not None:
+            snapshot = current_revisions.get(member.scenario_key)
+            latest_digest = snapshot["digest"] if snapshot is not None else None
+        else:
+            latest_digest = None
         revs[member.scenario_key] = NamedSuiteRevisionState(
             revision=member.pinned_revision,
             digest=member.pinned_digest,
@@ -159,10 +184,7 @@ def serialize_named_suite(
                 if member.pinned_suite_version_id
                 else None
             ),
-            behind_latest=_is_behind_latest(
-                member.pinned_digest,
-                current_revisions.get(member.scenario_key),
-            ),
+            behind_latest=_is_behind_latest(member.pinned_digest, latest_digest),
         )
     return NamedSuiteItem(
         id=str(suite.id),
@@ -178,9 +200,10 @@ def serialize_named_suite(
 def list_named_suites(*, environment: HostedHarnessJob) -> list[NamedSuiteItem]:
     """Every active named suite in an environment, newest updated first."""
     suites = list(
-        HarnessNamedSuite.no_workspace_objects.filter(environment=environment).order_by(
-            "-updated_at", "name"
-        )[:MAX_NAMED_SUITES_PER_ENVIRONMENT]
+        HarnessNamedSuite.no_workspace_objects.filter(
+            environment=environment,
+            deleted=False,
+        ).order_by("-updated_at", "name")[:MAX_NAMED_SUITES_PER_ENVIRONMENT]
     )
     if not suites:
         return []
@@ -191,12 +214,13 @@ def list_named_suites(*, environment: HostedHarnessJob) -> list[NamedSuiteItem]:
     }
     all_keys: list[str] = []
     for member in HarnessNamedSuiteMember.no_workspace_objects.filter(
-        named_suite_id__in=suite_ids
+        named_suite_id__in=suite_ids,
+        deleted=False,
     ).order_by("scenario_key"):
         members_by_suite[member.named_suite_id].append(member)
         all_keys.append(member.scenario_key)
 
-    revisions = current_scenario_revisions(
+    digests = latest_scenario_digests(
         environment=environment,
         scenario_keys=all_keys,
     )
@@ -204,7 +228,7 @@ def list_named_suites(*, environment: HostedHarnessJob) -> list[NamedSuiteItem]:
         serialize_named_suite(
             suite=suite,
             members=members_by_suite[suite.id],
-            current_revisions=revisions,
+            current_digests=digests,
         )
         for suite in suites
     ]
@@ -218,57 +242,53 @@ def get_named_suite(
     suite = HarnessNamedSuite.no_workspace_objects.filter(
         environment=environment,
         id=suite_id,
+        deleted=False,
     ).first()
     if suite is None:
         return None
     members = list(
-        HarnessNamedSuiteMember.no_workspace_objects.filter(named_suite=suite).order_by(
-            "scenario_key"
-        )
+        HarnessNamedSuiteMember.no_workspace_objects.filter(
+            named_suite=suite,
+            deleted=False,
+        ).order_by("scenario_key")
     )
-    revisions = current_scenario_revisions(
+    digests = latest_scenario_digests(
         environment=environment,
         scenario_keys=[member.scenario_key for member in members],
     )
     return serialize_named_suite(
         suite=suite,
         members=members,
-        current_revisions=revisions,
+        current_digests=digests,
     )
 
 
-def named_suites_by_scenario(
+def page_named_suite_members(
     *,
     environment: HostedHarnessJob,
     scenario_keys: Iterable[str],
-    current_revisions: Mapping[str, ScenarioRevisionSnapshot] | None = None,
-) -> dict[str, list[ScenarioNamedSuiteRef]]:
-    """Every named suite containing each scenario key, with staleness indicator."""
+) -> list[HarnessNamedSuiteMember]:
+    """Active named-suite membership rows for the requested scenario keys."""
     wanted = list(dict.fromkeys(str(key) for key in scenario_keys if key))
     if not wanted:
-        return {}
-
-    members = list(
+        return []
+    return list(
         HarnessNamedSuiteMember.no_workspace_objects.filter(
             named_suite__environment=environment,
             named_suite__deleted=False,
+            deleted=False,
             scenario_key__in=wanted,
         )
         .select_related("named_suite")
         .order_by("named_suite__name", "named_suite_id")
     )
-    if not members:
-        return {}
 
-    revisions = (
-        current_revisions
-        if current_revisions is not None
-        else current_scenario_revisions(
-            environment=environment,
-            scenario_keys=[member.scenario_key for member in members],
-        )
-    )
 
+def serialize_named_suites_by_scenario(
+    *,
+    members: Iterable[HarnessNamedSuiteMember],
+    current_digests: Mapping[str, str],
+) -> dict[str, list[ScenarioNamedSuiteRef]]:
     by_scenario: dict[str, list[ScenarioNamedSuiteRef]] = {}
     for member in members:
         suite = member.named_suite
@@ -279,11 +299,44 @@ def named_suites_by_scenario(
                 version=suite.version,
                 behind_latest=_is_behind_latest(
                     member.pinned_digest,
-                    revisions.get(member.scenario_key),
+                    current_digests.get(member.scenario_key),
                 ),
             )
         )
     return by_scenario
+
+
+def named_suites_by_scenario(
+    *,
+    environment: HostedHarnessJob,
+    scenario_keys: Iterable[str],
+    current_revisions: Mapping[str, ScenarioRevisionSnapshot] | None = None,
+    current_digests: Mapping[str, str] | None = None,
+) -> dict[str, list[ScenarioNamedSuiteRef]]:
+    """Every named suite containing each scenario key, with staleness indicator."""
+    members = page_named_suite_members(
+        environment=environment,
+        scenario_keys=scenario_keys,
+    )
+    if not members:
+        return {}
+
+    if current_digests is not None:
+        digests = current_digests
+    elif current_revisions is not None:
+        digests = {
+            key: snapshot["digest"] for key, snapshot in current_revisions.items()
+        }
+    else:
+        digests = latest_scenario_digests(
+            environment=environment,
+            scenario_keys=[member.scenario_key for member in members],
+        )
+
+    return serialize_named_suites_by_scenario(
+        members=members,
+        current_digests=digests,
+    )
 
 
 def scenario_keys_for_named_suite(
@@ -300,6 +353,7 @@ def scenario_keys_for_named_suite(
     exists = HarnessNamedSuite.no_workspace_objects.filter(
         environment=environment,
         id=parsed_id,
+        deleted=False,
     ).exists()
     if not exists:
         return None
@@ -307,6 +361,7 @@ def scenario_keys_for_named_suite(
     return set(
         HarnessNamedSuiteMember.no_workspace_objects.filter(
             named_suite_id=parsed_id,
+            deleted=False,
         ).values_list("scenario_key", flat=True)
     )
 

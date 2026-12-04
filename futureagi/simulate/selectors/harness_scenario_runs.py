@@ -31,8 +31,8 @@ from simulate.models import (
     HostedHarnessJob,
     TestExecution,
 )
+from simulate.selectors.harness_named_suites import scenario_content_digest
 from simulate.selectors.runs import user_environment_runs, user_executions
-from simulate.services.canonical_json import canonical_digest
 from simulate.services.harness_scenario_tags import known_keys
 from simulate.services.harness_versioning.read import version_not_found
 from simulate.services.hosted_harness import HostedHarnessError
@@ -259,7 +259,7 @@ def _stale_map(
         scenario_key__in=scenario_keys,
     ).values_list("suite_version_id", "scenario_key", "content")
     for suite_id, key, content in rows:
-        digests[(suite_id, key)] = canonical_digest(
+        digests[(suite_id, key)] = scenario_content_digest(
             content if isinstance(content, dict) else {}
         )
     stale: dict[tuple[UUID, str], bool] = {}
@@ -511,10 +511,10 @@ def scenario_run_history(
 
     details: list[ScenarioRunDetail] = []
     for run in page_runs:
-        exec_id = run.test_execution_id
-        if exec_id is None:
+        run_exec_id = run.test_execution_id
+        if run_exec_id is None:
             continue
-        trials = trials_by_exec.get(exec_id, [])
+        trials = trials_by_exec.get(run_exec_id, [])
         passed = sum(
             1
             for trial in trials
@@ -533,7 +533,7 @@ def scenario_run_history(
         )
         summary = _run_entry(
             run=run,
-            run_number=numbers.get(exec_id),
+            run_number=numbers.get(run_exec_id),
             passed=passed,
             failed=failed,
             inconclusive=inconclusive,

@@ -159,7 +159,8 @@ export default function NeedsReviewMenu({
     });
   }
 
-  for (const importItem of draftImports) {
+  const safeDraftImports = Array.isArray(draftImports) ? draftImports : [];
+  for (const importItem of safeDraftImports) {
     const isStillDrafting =
       importItem.status === DRAFT_IMPORT_STATUS.DRAFTING &&
       !(importItem.drafted_count && importItem.drafted_count > 0);

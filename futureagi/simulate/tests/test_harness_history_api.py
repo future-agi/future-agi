@@ -197,3 +197,60 @@ def test_history_compound_cursor_preserves_same_timestamp_entries_and_excludes_d
     )
     imports = environment_history(environment, kinds=[HistoryKind.EVIDENCE_IMPORT])
     assert imports["results"][0]["scenario_count"] == 1
+
+
+def test_history_orders_activated_suite_version_by_activation_time_not_draft_created_at(
+    user, workspace, storage, auth_client
+):
+    from simulate.models.harness_versioning import HarnessSuiteVersion, VersionStatus
+    from simulate.models.hosted_harness import HostedHarnessJob
+
+    environment = _built(user, workspace, "hist-activation-ts")
+    first = _key(NAMES[0])
+    t_initial = timezone.now() - timedelta(hours=3)
+    t_draft_opened = timezone.now() - timedelta(hours=2)
+    t_run_ran = timezone.now() - timedelta(hours=1)
+
+    HarnessSuiteVersion.no_workspace_objects.filter(job=environment).update(
+        created_at=t_initial, updated_at=t_initial
+    )
+
+    # Open a draft at 10:00 (2h ago).
+    _amend(auth_client, environment, NAMES[0], "tests", "draft opened earlier")
+    draft = HarnessSuiteVersion.no_workspace_objects.get(
+        job=environment, status=VersionStatus.DRAFT
+    )
+    HarnessSuiteVersion.no_workspace_objects.filter(id=draft.id).update(
+        created_at=t_draft_opened, updated_at=t_draft_opened
+    )
+
+    # Run executes at 10:30 (1h ago).
+    run = _complete_run(
+        environment,
+        {first: ["passed"]},
+        key="hist-act-run",
+        completed_at=t_run_ran,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(created_at=t_run_ran)
+
+    # Activate/save the draft now (11:00 — strictly after the 10:30 run).
+    _save(environment, user, key="hist-act-save")
+    environment.refresh_from_db()
+    activated = HarnessSuiteVersion.no_workspace_objects.get(
+        id=environment.suite_version_id
+    )
+    assert activated.created_at == t_draft_opened
+    assert activated.updated_at > t_run_ran
+
+    response = auth_client.get(
+        f"{ENVS_BASE}/{environment.id}/scenarios/history/",
+        {"kind": ["suite_version", "run"]},
+    )
+    assert response.status_code == 200, response.content
+    items = response.json()["results"]
+    activated_index = next(
+        idx for idx, item in enumerate(items) if item["id"] == str(activated.id)
+    )
+    run_index = next(idx for idx, item in enumerate(items) if item["id"] == str(run.id))
+    assert activated_index < run_index
+    assert items[activated_index]["occurred_at"] == activated.updated_at.isoformat()

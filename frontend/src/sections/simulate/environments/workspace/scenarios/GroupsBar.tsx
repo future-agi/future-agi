@@ -56,7 +56,7 @@ function formatCreateHelperText(
 ): string {
   if (selectedCount > 0) {
     const noun = selectedCount === 1 ? "scenario" : "scenarios";
-    return `Starts with the ${selectedCount} selected ${noun}, pinned at their current revisions.`;
+    return `Starts with the ${selectedCount} selected ${noun}, tracking changes against their current revisions.`;
   }
   if (filteredCount > 0) {
     const noun = filteredCount === 1 ? "scenario" : "scenarios";

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -343,3 +344,26 @@ def delete_named_suite(
         suite.deleted = True
         suite.deleted_at = now
         suite.save(update_fields=["deleted", "deleted_at", "updated_at"])
+
+
+def remove_scenarios_from_named_suites(
+    *,
+    environment: HostedHarnessJob,
+    scenario_keys: Iterable[str],
+    removed_at: datetime | None = None,
+) -> int:
+    """Soft-delete active named-suite memberships for archived or dropped scenarios."""
+    keys = list(dict.fromkeys(str(key) for key in scenario_keys if key))
+    if not keys:
+        return 0
+    timestamp = removed_at or timezone.now()
+    return HarnessNamedSuiteMember.no_workspace_objects.filter(
+        named_suite__environment_id=environment.id,
+        named_suite__deleted=False,
+        scenario_key__in=keys,
+        deleted=False,
+    ).update(
+        deleted=True,
+        deleted_at=timestamp,
+        updated_at=timestamp,
+    )

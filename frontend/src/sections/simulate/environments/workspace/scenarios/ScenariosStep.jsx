@@ -115,6 +115,7 @@ const MUST_PASS_FIELD = "must_pass";
 const TAGS_FIELD = "tags";
 const LOCK_TOOLTIP = "Fork this environment to edit.";
 const REGRESSION_SUITE_NAME = "Regression";
+const NAMED_SUITE_KEYS_MAX = 500;
 
 const MUST_PASS_FILTER_VALUE = Object.freeze({
   TRUE: "true",
@@ -284,7 +285,10 @@ export default function ScenariosStep({
   const changeScenarioTags = useChangeScenarioTags(env?.id);
   const evidenceImportsQuery = useEvidenceImports(evidenceEnvId);
   const draftImports = useMemo(
-    () => evidenceImportsQuery.data ?? [],
+    () =>
+      Array.isArray(evidenceImportsQuery.data)
+        ? evidenceImportsQuery.data
+        : [],
     [evidenceImportsQuery.data],
   );
   const setQualityReview = useSetScenarioQualityReview(env?.id ?? null);
@@ -1035,45 +1039,91 @@ export default function ScenariosStep({
     setPendingBulkAction({
       title: `Promote ${count} ${count === 1 ? "scenario" : "scenarios"} to regression?`,
       description:
-        "Marks each scenario as must-pass and pins it to the Regression suite.",
+        "Marks each scenario as must-pass and adds it to the Regression suite.",
       confirmLabel: `Promote · ${count}`,
       command: `promote ${count} selected ${count === 1 ? "scenario" : "scenarios"} to regression`,
       run: async () => {
-        const names = await resolveSelectionNames();
-        const keys = (await resolveSelection(runnableScenarioKey)).filter(
-          Boolean,
+        const selectedRows = await resolveSelection((row) => ({
+          name: row.name,
+          key: runnableScenarioKey(row),
+          dropped: row?.draft_change === "dropped",
+          archived: isArchived(row),
+        }));
+        const promotable = selectedRows.filter(
+          (item) =>
+            Boolean(item.name) &&
+            Boolean(item.key) &&
+            !item.dropped &&
+            !item.archived,
         );
-        if (!names.length) return;
+        if (!promotable.length) {
+          enqueueSnackbar(
+            "Save unsaved scenarios before promoting them to regression.",
+            { variant: "info" },
+          );
+          return;
+        }
+        const regressionSuite = versioningEnabled
+          ? namedSuites.find(
+              (suite) =>
+                suite.name.toLowerCase() ===
+                REGRESSION_SUITE_NAME.toLowerCase(),
+            )
+          : null;
+        const projectedKeys = new Set([
+          ...(regressionSuite?.scenario_keys || []),
+          ...promotable.map((item) => item.key),
+        ]);
+        if (
+          promotable.length > NAMED_SUITE_KEYS_MAX ||
+          (versioningEnabled && projectedKeys.size > NAMED_SUITE_KEYS_MAX)
+        ) {
+          enqueueSnackbar(
+            `Regression suite can hold at most ${NAMED_SUITE_KEYS_MAX} scenarios. Select fewer scenarios and try again.`,
+            { variant: "error" },
+          );
+          return;
+        }
         const data = await amend.mutateAsync({
           rework: false,
-          changes: names.map((scenario) => ({
+          changes: promotable.map((item) => ({
             op: "set_field",
-            scenario,
+            scenario: item.name,
             field: "must_pass",
             value: true,
           })),
         });
-        if (keys.length && versioningEnabled) {
-          const regressionSuite = namedSuites.find(
-            (suite) =>
-              suite.name.toLowerCase() === REGRESSION_SUITE_NAME.toLowerCase(),
-          );
+        const receipts = data?.receipts || [];
+        const refused = receipts.filter(
+          (receipt) => receipt.outcome === "refused",
+        );
+        const refusedNames = new Set(
+          refused.map((receipt) => receipt.scenario).filter(Boolean),
+        );
+        const accepted =
+          refused.length > 0 && refusedNames.size === 0
+            ? []
+            : promotable.filter((item) => !refusedNames.has(item.name));
+        const acceptedKeys = accepted.map((item) => item.key);
+        if (acceptedKeys.length && versioningEnabled) {
           if (regressionSuite) {
             await updateNamedSuite.mutateAsync({
               suiteId: regressionSuite.id,
-              add_keys: keys,
+              add_keys: acceptedKeys,
             });
           } else {
             await createNamedSuite.mutateAsync({
               name: REGRESSION_SUITE_NAME,
-              scenario_keys: keys,
+              scenario_keys: acceptedKeys,
             });
           }
         }
-        sel.clear();
+        if (acceptedKeys.length > 0) {
+          sel.clear();
+        }
         surfaceReceipts(
           data,
-          `Promoted ${names.length} ${names.length === 1 ? "scenario" : "scenarios"} to regression`,
+          `Promoted ${accepted.length} ${accepted.length === 1 ? "scenario" : "scenarios"} to regression`,
         );
       },
     });
@@ -1174,9 +1224,42 @@ export default function ScenariosStep({
     );
   };
 
-  const handleRunSuite = (suite) => {
-    if (!suite.scenario_keys.length || !onStartRun) return;
-    onStartRun(suite.scenario_keys, trials);
+  const handleRunSuite = async (suite) => {
+    if (!suite.scenario_keys.length || !onStartRun || !env?.id) return;
+    let runnableKeys;
+    try {
+      runnableKeys = (
+        await resolveScenarioSelection(env.id, {
+          search: "",
+          filters: { named_suite_id: suite.id },
+          mode: "all",
+          pick: (row) => {
+            const key = runnableScenarioKey(row);
+            if (!key || row?.draft_change === "dropped" || isArchived(row)) {
+              return null;
+            }
+            return key;
+          },
+        })
+      ).filter(Boolean);
+    } catch {
+      enqueueSnackbar("Couldn't start the run. Try again", {
+        variant: "error",
+      });
+      return;
+    }
+    const suiteKeySet = new Set(suite.scenario_keys);
+    const keysToRun = Array.from(
+      new Set(runnableKeys.filter((key) => suiteKeySet.has(key))),
+    );
+    if (!keysToRun.length) {
+      enqueueSnackbar(
+        `No runnable scenarios in ${suite.name}. Restore archived scenarios or save unsaved drafts first.`,
+        { variant: "info" },
+      );
+      return;
+    }
+    onStartRun(keysToRun, trials);
   };
 
   const handleFilterNotProved = () => {

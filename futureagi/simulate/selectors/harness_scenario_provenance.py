@@ -105,10 +105,16 @@ def scenario_provenance_by_key(
             )
             .exclude(suite_version__status=VersionStatus.DRAFT)
             .select_related("suite_version", "suite_version__created_by")
+            .defer(
+                "content",
+                "suite_version__documents",
+                "suite_version__diff",
+                "suite_version__snapshot_diff",
+            )
             .order_by(
                 "scenario_key",
                 "suite_version__version_number",
-                "suite_version__created_at",
+                "suite_version__updated_at",
                 "id",
             )
             .distinct("scenario_key")
@@ -116,17 +122,14 @@ def scenario_provenance_by_key(
         for member in members:
             suite_version = member.suite_version
             normalized_source = source_from_version_origin(suite_version.origin)
+            effective_at = suite_version.updated_at or suite_version.created_at
             found[member.scenario_key] = ScenarioProvenance(
                 batch=None,
                 provenance_source=(
                     normalized_source.value if normalized_source is not None else None
                 ),
                 added_by=actor_ref(suite_version.created_by),
-                added_at=(
-                    suite_version.created_at.isoformat()
-                    if suite_version.created_at
-                    else None
-                ),
+                added_at=effective_at.isoformat() if effective_at else None,
             )
 
     return {key: found.get(key) or _empty() for key in wanted}
