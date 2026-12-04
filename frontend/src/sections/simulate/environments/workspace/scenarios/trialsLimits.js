@@ -6,14 +6,17 @@ export const TRIALS_COPY = {
   range: `${MIN_TRIALS} to ${MAX_TRIALS} repeats`,
   notWhole: `Use a whole number from ${MIN_TRIALS} to ${MAX_TRIALS}`,
   tooMany: `Up to ${MAX_TRIALS} repeats`,
-  tooManyRuns: (scenarios, trials) =>
-    `Up to ${MAX_RUNS} runs at once: ${scenarios} × ${trials} is ${scenarios * trials}`,
+  tooManyRuns: (scenarios, trials, limit = MAX_RUNS) =>
+    `Up to ${limit} runs at once: ${scenarios} × ${trials} is ${scenarios * trials}`,
 };
 
-export const runsProblem = (scenarios, trials) =>
-  scenarios > 0 && scenarios * trials > MAX_RUNS
-    ? TRIALS_COPY.tooManyRuns(scenarios, trials)
+// `limit` is the server's ceiling on calls per run when it says one; MAX_RUNS otherwise.
+export const runsProblem = (scenarios, trials, limit) => {
+  const ceiling = Number.isInteger(limit) ? limit : MAX_RUNS;
+  return scenarios > 0 && scenarios * trials > ceiling
+    ? TRIALS_COPY.tooManyRuns(scenarios, trials, ceiling)
     : null;
+};
 
 export const trialsProblem = (text, scenarioCount = 0) => {
   const typed = String(text ?? "").trim();

@@ -5,6 +5,17 @@ import { useDebounce } from "src/hooks/use-debounce";
 export const KEYS_SETTLE_MS = 400;
 // The most left-out keys a run plan read sends in its address; past it, the picked ones are the shorter list.
 export const MAX_LEFT_OUT = 200;
+// The most named keys the server reads for a run plan (RUN_PLAN_MAX_SCENARIOS).
+const MAX_NAMED = 1000;
+
+// More left out than picked, with every key of the suite known: name the picked ones instead.
+const shorter = (pick, everyKey) =>
+  pick.all && everyKey && pick.keys.size * 2 > everyKey.length
+    ? {
+        all: false,
+        keys: new Set(everyKey.filter((key) => !pick.keys.has(key))),
+      }
+    : pick;
 
 /**
  * The run plan's pick of scenarios: the whole suite but some (`all`), or only some. It starts from the scenarios
@@ -36,15 +47,10 @@ export default function useRunPick({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tableSig stands for both lists
     [tableSig],
   );
-  const current = chosen ?? fromTable;
+  // A pick from the table takes the shorter list too, once every key is known.
+  const current = chosen ?? shorter(fromTable, everyKey);
   const choose = (pick) => {
-    const next =
-      pick.all && everyKey && pick.keys.size * 2 > everyKey.length
-        ? {
-            all: false,
-            keys: new Set(everyKey.filter((key) => !pick.keys.has(key))),
-          }
-        : pick;
+    const next = shorter(pick, everyKey);
     setChosen(next);
     onChange?.(
       next.all ? undefined : [...next.keys],
@@ -54,8 +60,10 @@ export default function useRunPick({
   const lastSuite = useRef(suiteId);
   useEffect(() => {
     if (lastSuite.current === suiteId) return;
+    const before = lastSuite.current;
     lastSuite.current = suiteId;
-    if (current.all && current.keys.size)
+    // The first version to arrive is the one the plan opened on, not a new pick.
+    if (before != null && current.all && current.keys.size)
       choose({ all: true, keys: new Set() });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new scenario version resets the pick
   }, [suiteId]);
@@ -91,6 +99,10 @@ export default function useRunPick({
     askLeftOut,
     setAside: split && !current.all ? current.keys.size : 0,
     tooManyLeftOut: (leftOut?.length ?? 0) > MAX_LEFT_OUT,
+    // The server would refuse a plan read of this pick, so none is asked.
+    refused:
+      (leftOut?.length ?? 0) > MAX_LEFT_OUT ||
+      (runIds?.length ?? 0) > MAX_NAMED,
     isPicked: (key) =>
       Boolean(split) ||
       (current.all ? !current.keys.has(key) : current.keys.has(key)),

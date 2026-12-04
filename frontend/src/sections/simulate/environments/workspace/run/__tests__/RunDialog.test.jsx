@@ -110,6 +110,11 @@ vi.mock("src/api/simulate-environments/versions", async () => {
   };
 });
 
+// The server's run limits; none by default, so the client's own ceiling applies.
+vi.mock("src/hooks/useCapabilities", () => ({
+  useCapabilities: () => ({ data: state.capabilities }),
+}));
+
 // The readiness report is `state.report`, else a report holding only `state.selection`.
 vi.mock("src/api/simulate-environments/readiness", () => ({
   // `state.readinessError` is the server's refusal of the selection.
@@ -221,6 +226,7 @@ describe("RunDialog", () => {
     state.versionsError = undefined;
     state.selection = undefined;
     state.readinessError = undefined;
+    state.capabilities = undefined;
     state.fixRun = null;
   });
 
@@ -1011,6 +1017,14 @@ describe("RunDialog", () => {
       "Up to 200 runs at once: 11 × 20 is 220",
     );
     expect(runButton()).toBeDisabled();
+  });
+
+  it("takes the server's own ceiling on calls per run when it says one", () => {
+    const keys = Array.from({ length: 11 }, (_, i) => `k${i + 1}`);
+    state.members.s3 = members(...keys);
+    state.capabilities = { run_limits: { max_executions_per_run: 1000 } };
+    renderDialog({ scenarioIds: keys, trials: 20 });
+    expect(screen.queryByTestId("run-blocked")).not.toBeInTheDocument();
   });
 
   it("lets a run of exactly 200 start", () => {

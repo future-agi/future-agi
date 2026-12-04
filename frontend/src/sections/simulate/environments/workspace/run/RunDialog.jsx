@@ -30,6 +30,7 @@ import { SplitRow, TrialsRow, VersionPickerRow } from "./PlanPickerRows";
 import RunBlockedLine from "./RunBlockedLine";
 import RunPlanDrawer from "./RunPlanDrawer";
 import RunPlanNote from "./RunPlanNote";
+import { useCapabilities } from "src/hooks/useCapabilities";
 import { runsProblem } from "../scenarios/trialsLimits";
 import useRunPick, { KEYS_SETTLE_MS, MAX_LEFT_OUT } from "./useRunPick";
 import { named } from "../agents/agentVersionStatus";
@@ -165,8 +166,7 @@ export default function RunDialog({
   );
   const runSplit = lockedVersion ? split : null;
   const suiteTotal = suite?.scenarioCount ?? null;
-  // A split's scenarios, from its whole-split plan: readiness reads them by name. The lock's, less those the run
-  // can't play now.
+  // A split's scenarios, from its whole-split plan, which readiness reads by name.
   const splitPlan = useRunPlan(env?.id, picks, {
     enabled: open && versionsReady && Boolean(runSplit),
     split: runSplit,
@@ -185,6 +185,12 @@ export default function RunDialog({
     [members.data],
   );
   const listedTotal = members.data?.pages[0]?.total ?? null;
+  const membersStatus =
+    members.error?.statusCode ?? members.error?.response?.status;
+  const membersRefused = membersStatus >= 400 && membersStatus < 500;
+  // The server's own ceiling on calls per run; 200 when it doesn't say.
+  const { data: capabilities } = useCapabilities();
+  const maxCalls = capabilities?.run_limits?.max_executions_per_run;
   const everyKey =
     listed &&
     !searched &&
@@ -205,8 +211,7 @@ export default function RunDialog({
   });
   const { current, runAll, runIds, leftOut, pickedCount, askKeys, askLeftOut } =
     scenarioPick;
-  // Run-all names no scenarios: the server runs the picked suite whole, or the split's scenarios of it. With
-  // versioning on that is a saved version, whose scenarios say how many run.
+  // Run-all names no scenarios: the server runs the picked saved suite whole, or its split.
   const needsMembers =
     runAll &&
     !runSplit &&
@@ -215,13 +220,14 @@ export default function RunDialog({
   const checklist =
     versioned &&
     Boolean(selected.suite) &&
-    !(members.isError && !members.data) &&
+    // A failed search keeps the list and its search box, so the search can change.
+    !(members.isError && !members.data && !searched) &&
     !splitFailed;
   // A split is asked about once its own scenarios are known; a failed read of them says why on its own.
   const splitSettled = !runSplit || Boolean(splitKeys);
 
   const plan = useRunPlan(env?.id, picks, {
-    enabled: open && versionsReady && splitSettled,
+    enabled: open && versionsReady && splitSettled && !scenarioPick.refused,
     scenarioKeys: askKeys,
     excludeKeys: askLeftOut,
     split: runSplit,
@@ -243,7 +249,12 @@ export default function RunDialog({
     keys: selectionKeys,
     exclude: askLeftOut,
     trials,
-    enabled: open && versioned && versionsReady && selectionSettled,
+    enabled:
+      open &&
+      versioned &&
+      versionsReady &&
+      selectionSettled &&
+      !scenarioPick.refused,
     keepPrevious: true,
   });
   // The last answers stay on screen, dimmed, until the new pick's land; Run waits for them.
@@ -334,14 +345,13 @@ export default function RunDialog({
   } else if (scenarioPick.tooManyLeftOut) {
     blocked = COPY.tooManyLeftOut(MAX_LEFT_OUT);
   }
-  // The server caps every run, a whole suite's too, at its scenarios times the repeats. A run of the whole suite
-  // leaves out the ones nothing can score, as the workspace sends it.
+  // The server caps calls per run; a whole-suite run leaves out what nothing can score, as the workspace sends it.
   const dropped =
     !runIds && !runSplit
       ? unscorableKeys.filter((key) => !leftOut?.includes(key)).length
       : 0;
   if (!blocked && pickedCount)
-    blocked = runsProblem(Math.max(0, pickedCount - dropped), trials);
+    blocked = runsProblem(Math.max(0, pickedCount - dropped), trials, maxCalls);
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
   if (!blocked && plan.data && !plan.data.runnable)
     blocked = COPY.allBlocked(blockedTools.map((entry) => entry.tool));
@@ -797,15 +807,18 @@ export default function RunDialog({
             severity="warning"
             data-testid="run-members-failed"
             action={
-              <Button
-                size="small"
-                color="inherit"
-                onClick={() =>
-                  members.data ? members.fetchNextPage() : members.refetch()
-                }
-              >
-                {COPY.retryPlan}
-              </Button>
+              // A refused read (4xx) fails the same way again; only a server failure is worth retrying.
+              !membersRefused && (
+                <Button
+                  size="small"
+                  color="inherit"
+                  onClick={() =>
+                    members.data ? members.fetchNextPage() : members.refetch()
+                  }
+                >
+                  {COPY.retryPlan}
+                </Button>
+              )
             }
           >
             {COPY.membersError}

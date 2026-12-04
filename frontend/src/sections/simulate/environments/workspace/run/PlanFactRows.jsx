@@ -1,7 +1,6 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
 import {
-  Box,
   Button,
   ButtonBase,
   Chip,
