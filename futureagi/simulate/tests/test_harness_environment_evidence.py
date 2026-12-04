@@ -895,6 +895,32 @@ def test_a_long_unbroken_word_is_scrubbed_in_linear_time():
     )
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "hi x://" + "a:" * 4000,
+        "0://" + "a:" * 4000,
+    ],
+)
+def test_repeated_colons_after_scheme_are_scrubbed_in_linear_time(text):
+    started = time.perf_counter()
+
+    scrubbed = _secret_safe(text)
+
+    assert time.perf_counter() - started < 0.1
+    assert scrubbed == text
+
+
+def test_credential_password_with_colons_is_redacted():
+    assert (
+        _secret_safe("see postgres://user:p:a:s:s@db/app")
+        == "see postgres://[redacted]@db/app"
+    )
+    assert _secret_safe("0://user:p:a:s:s@db/app") == "0://[redacted]@db/app"
+    assert _secret_safe("postgres://user:p:a:s:s@db/app") == "postgres://db/app"
+    assert _secret_safe("hi https://user:secret@host/path") == "hi https://host/path"
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize("normalized", [False, True])
 @pytest.mark.parametrize("version", [1, 2])

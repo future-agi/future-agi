@@ -24,10 +24,8 @@ from django.db.models import (
     Case,
     Count,
     Exists,
-    ExpressionWrapper,
     F,
     Func,
-    IntegerField,
     JSONField,
     OuterRef,
     Prefetch,
@@ -40,7 +38,6 @@ from django.db.models import (
 )
 from django.db.models.fields.json import KT, KeyTransform
 from django.db.models.functions import Cast, Coalesce, Lower, NullIf, Trim
-from django.db.models.lookups import Exact
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
 
@@ -197,7 +194,7 @@ def annotate_for_list(
             ),
         )
         .annotate(
-            **_contract_facts("listed_live_contract", _live_output("contract")),
+            listed_live_contract=_contract_facts(_live_output("contract")),
             listed_live_sub_goal_names=_sub_goal_names(_live_output("sub_goals")),
         )
         .select_related("agent_version", "environment_version")
@@ -217,7 +214,7 @@ def annotate_for_list(
                     kind__in=_ROW_STAGE_KINDS, deleted=False
                 )
                 .annotate(
-                    **_contract_facts("listed", F("data")),
+                    listed_contract=_contract_facts(F("data")),
                     listed_sub_goal_names=_sub_goal_names(F("data")),
                 )
                 .defer("data"),
@@ -228,25 +225,22 @@ def annotate_for_list(
     )
 
 
-def _json_type(document: Any) -> Func:
-    return Func(document, function="jsonb_typeof", output_field=TextField())
-
-
-def _contract_facts(prefix: str, document: Any) -> dict[str, Any]:
-    tools = KeyTransform("tools", document)
-    return {
-        f"{prefix}_type": _json_type(document),
-        f"{prefix}_one_liner": KeyTransform("one_liner", document),
-        f"{prefix}_modality": KeyTransform("modality", document),
-        f"{prefix}_tools": Case(
-            When(
-                Exact(_json_type(tools), Value("array")),
-                then=Func(tools, function="jsonb_array_length"),
-            ),
-            default=None,
-            output_field=IntegerField(),
+def _contract_facts(document: Any) -> Func:
+    return Func(
+        document,
+        template=(
+            "(SELECT CASE WHEN jsonb_typeof(doc) = 'object' "
+            "THEN jsonb_build_object("
+            "'one_liner', doc -> 'one_liner', "
+            "'modality', doc -> 'modality', "
+            "'tools', CASE WHEN jsonb_typeof(doc -> 'tools') = 'array' "
+            "THEN jsonb_array_length(doc -> 'tools') END, "
+            "'empty', doc = '{}'::jsonb"
+            ") END "
+            "FROM (SELECT (%(expressions)s) AS doc OFFSET 0) AS contract)"
         ),
-    }
+        output_field=JSONField(),
+    )
 
 
 def _live_output(kind: str) -> Func:
@@ -275,7 +269,7 @@ def _sub_goal_names(catalogue: Func | F) -> Func:
             "THEN COALESCE((SELECT jsonb_agg(entry -> 'name') "
             "FROM jsonb_array_elements(goals) AS entry "
             "WHERE jsonb_typeof(entry) = 'object'), '[]'::jsonb) END "
-            "FROM (SELECT (%(expressions)s) -> 'sub_goals' AS goals) AS catalogue)"
+            "FROM (SELECT (%(expressions)s) -> 'sub_goals' AS goals OFFSET 0) AS catalogue)"
         ),
         output_field=JSONField(),
     )
@@ -471,21 +465,24 @@ def with_version_contract(
             output_field=JSONField(),
         )
     ).annotate(
-        **_contract_facts("listed_version", F("version_contract")),
-        listed_version_empty=ExpressionWrapper(
-            Q(version_contract={}), output_field=BooleanField()
-        ),
+        listed_version_contract=_contract_facts(F("version_contract")),
     )
 
 
+def _listed_version_facts(job: HostedHarnessJob) -> dict[str, Any] | None:
+    facts = getattr(job, "listed_version_contract", None)
+    if not isinstance(facts, dict) or facts.get("empty", True):
+        return None
+    return facts
+
+
 def _listed_version_contract(job: HostedHarnessJob) -> dict[str, Any] | None:
-    if getattr(job, "listed_version_type", None) != "object" or getattr(
-        job, "listed_version_empty", True
-    ):
+    facts = _listed_version_facts(job)
+    if facts is None:
         return None
     return {
-        "one_liner": getattr(job, "listed_version_one_liner", None),
-        "modality": getattr(job, "listed_version_modality", None),
+        "one_liner": facts.get("one_liner"),
+        "modality": facts.get("modality"),
     }
 
 
@@ -508,28 +505,26 @@ def _named_count(names: Any) -> int | None:
 
 
 def _listed_documents(job: HostedHarnessJob) -> ListedDocuments:
-    contract = _listed_version_contract(job)
-    if contract is not None:
-        tools = getattr(job, "listed_version_tools", None)
-    elif hasattr(job, "listed_live_contract_type"):
+    version_facts = _listed_version_facts(job)
+    if version_facts is not None:
+        contract = {
+            "one_liner": version_facts.get("one_liner"),
+            "modality": version_facts.get("modality"),
+        }
+        tools = version_facts.get("tools")
+    elif hasattr(job, "listed_live_contract"):
         output = _row_output(job, "contract")
-        kind, one_liner, modality, tools = (
-            (
-                getattr(output, "listed_type", None),
-                getattr(output, "listed_one_liner", None),
-                getattr(output, "listed_modality", None),
-                getattr(output, "listed_tools", None),
-            )
+        facts = (
+            getattr(output, "listed_contract", None)
             if output is not None
-            else (
-                getattr(job, "listed_live_contract_type", None),
-                getattr(job, "listed_live_contract_one_liner", None),
-                getattr(job, "listed_live_contract_modality", None),
-                getattr(job, "listed_live_contract_tools", None),
-            )
+            else getattr(job, "listed_live_contract", None)
         )
-        if kind == "object":
-            contract = {"one_liner": one_liner, "modality": modality}
+        if isinstance(facts, dict):
+            contract = {
+                "one_liner": facts.get("one_liner"),
+                "modality": facts.get("modality"),
+            }
+            tools = facts.get("tools")
         else:
             contract, tools = {}, None
     else:
