@@ -5,13 +5,19 @@ that is checked is the address connected to, and each redirect hop is checked
 the same way. A self-hosted install whose Langfuse or PostHog runs on a private
 network can allow private addresses with ``INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS``;
 loopback, link-local and cloud metadata addresses stay refused either way.
+
+HTTPS trust: a connection's own CA certificate replaces the trust store for
+its requests. Otherwise the pinned pool trusts what
+``tfc.utils.ssrf_guard.configured_ca_locations`` names (SSL_CERT_FILE, then
+SSL_CERT_DIR, then certifi), as the other pinned clients do; the Helm chart's
+global.caBundle sets SSL_CERT_FILE. REQUESTS_CA_BUNDLE and CURL_CA_BUNDLE are
+not read here.
 """
 
 import base64
 import http.client
 import json as json_module
 import os
-import re
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
@@ -32,39 +38,9 @@ HOST_URL_NOT_ALLOWED = (
 # Trace detail pages can be large; requests had no limit at all.
 _MAX_BODY_BYTES = 64 * 1024 * 1024
 
-# The deployment-wide CA bundle (the Helm chart's global.caBundle sets all of
-# these to one file). requests read the first two; SSL_CERT_FILE is what the
-# other pinned clients read (tfc.utils.ssrf_httpx.tls_verify).
-_CA_BUNDLE_ENVS = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE")
-
-_PEM_CERTIFICATE = re.compile(
-    r"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+?-----END CERTIFICATE-----"
-)
-
 
 def private_hosts_allowed() -> bool:
     return os.environ.get(ALLOW_PRIVATE_ENV, "").strip().lower() in ("1", "t", "true")
-
-
-def deployment_ca_bundle() -> str | None:
-    """PEM text of the CA bundle file the environment names, or ``None``.
-
-    Only the certificate blocks are kept: the TLS layer takes PEM text as
-    ASCII, and bundles often carry comments that are not. A variable naming
-    no readable file is skipped, and ``None`` leaves the default trust store.
-    """
-    for name in _CA_BUNDLE_ENVS:
-        path = os.environ.get(name, "").strip()
-        if not path or not os.path.isfile(path):
-            continue
-        try:
-            with open(path, encoding="utf-8", errors="replace") as bundle:
-                certificates = _PEM_CERTIFICATE.findall(bundle.read())
-        except OSError:
-            continue
-        if certificates:
-            return "\n".join(certificates) + "\n"
-    return None
 
 
 def check_host_url(url: str) -> None:
@@ -114,12 +90,11 @@ def request(
         send_headers["Authorization"] = f"Basic {token}"
 
     # A connection's own CA replaces the trust store, as the requests path did
-    # with verify=<file>; otherwise the deployment bundle does, as it did with
-    # REQUESTS_CA_BUNDLE.
+    # with verify=<file>. Without one, nothing is passed and the pinned pool
+    # uses ssrf_guard.configured_ca_locations() (the deployment's trust store).
+    trust: dict[str, Any] = {}
     if ca_certificate and ca_certificate.strip():
-        ca_cert_data: str | None = ca_certificate
-    else:
-        ca_cert_data = deployment_ca_bundle()
+        trust["ca_cert_data"] = ca_certificate
 
     body = None
     if json is not None:
@@ -136,7 +111,7 @@ def request(
             follow_redirects=method in ("GET", "HEAD") and body is None,
             allow_private=allow_private,
             body=body,
-            ca_cert_data=ca_cert_data,
+            **trust,
         )
     except HostNotResolved as exc:
         raise requests.exceptions.ConnectionError(str(exc)) from None

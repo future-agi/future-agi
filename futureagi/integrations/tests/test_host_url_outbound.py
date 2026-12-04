@@ -57,9 +57,12 @@ def _private_hosts_not_allowed(monkeypatch):
     monkeypatch.delenv(outbound.ALLOW_PRIVATE_ENV, raising=False)
 
 
+CA_ENVS = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR")
+
+
 @pytest.fixture(autouse=True)
-def _no_deployment_ca_bundle(monkeypatch):
-    for name in ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE"):
+def _no_ca_environment(monkeypatch):
+    for name in CA_ENVS:
         monkeypatch.delenv(name, raising=False)
 
 
@@ -318,21 +321,32 @@ class TestLangfuseRequests:
             assert call.kwargs == {"ca_cert_data": pem}
 
 
-DEPLOYMENT_PEM = "-----BEGIN CERTIFICATE-----\nc3ludGhldGlj\n-----END CERTIFICATE-----"
+# Synthetic PEM blocks: never parsed, since every pool here is a mock.
+CONNECTION_PEM = (
+    "-----BEGIN CERTIFICATE-----\nY29ubmVjdGlvbg==\n-----END CERTIFICATE-----\n"
+)
+DEPLOYMENT_PEM = (
+    "-----BEGIN CERTIFICATE-----\nZGVwbG95bWVudA==\n-----END CERTIFICATE-----\n"
+)
 
 
 @pytest.fixture
 def deployment_bundle(tmp_path):
-    """A bundle file as a chart-mounted CA file might look, comment included."""
+    """A bundle file as a chart-mounted CA file might look."""
     path = tmp_path / "ca-bundle.pem"
-    path.write_text(
-        f"# Issuer: CN=Exämple Root CA\n{DEPLOYMENT_PEM}\n", encoding="utf-8"
-    )
+    path.write_text(DEPLOYMENT_PEM, encoding="utf-8")
     return path
 
 
+def _fetched():
+    return SimpleNamespace(status_code=200, headers={}, final_url=HOST, content=b"{}")
+
+
 @pytest.mark.unit
-class TestDeploymentCaBundle:
+class TestTrustStore:
+    """Only a connection's own CA is passed on; otherwise the pinned pool
+    trusts ssrf_guard.configured_ca_locations()."""
+
     def _validate(self, wire, ca_certificate=None):
         wire.pinned_pool.return_value.request.side_effect = [
             _upstream(200, {"data": []}),
@@ -340,10 +354,24 @@ class TestDeploymentCaBundle:
         ]
         return LangfuseService().validate_credentials(HOST, CREDS, ca_certificate)
 
-    @pytest.mark.parametrize(
-        "variable", ["REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE"]
-    )
-    def test_bundle_from_environment_reaches_the_pool(
+    @pytest.mark.parametrize("ca_certificate", [None, "", "  \n"])
+    def test_without_connection_ca_safe_fetch_gets_no_ca(
+        self, public_answer, ca_certificate
+    ):
+        with patch.object(outbound, "safe_fetch", return_value=_fetched()) as fetch:
+            outbound.request("GET", HOST, timeout=5, ca_certificate=ca_certificate)
+
+        fetch.assert_called_once()
+        assert "ca_cert_data" not in fetch.call_args.kwargs
+
+    def test_connection_ca_is_passed_to_safe_fetch(self, public_answer):
+        with patch.object(outbound, "safe_fetch", return_value=_fetched()) as fetch:
+            outbound.request("GET", HOST, timeout=5, ca_certificate=CONNECTION_PEM)
+
+        assert fetch.call_args.kwargs["ca_cert_data"] == CONNECTION_PEM
+
+    @pytest.mark.parametrize("variable", CA_ENVS)
+    def test_ca_environment_is_not_read_here(
         self, monkeypatch, wire, public_answer, deployment_bundle, variable
     ):
         monkeypatch.setenv(variable, str(deployment_bundle))
@@ -353,39 +381,61 @@ class TestDeploymentCaBundle:
         assert result["valid"] is True
         assert wire.pinned_pool.call_args_list
         for call in wire.pinned_pool.call_args_list:
-            assert call.kwargs == {"ca_cert_data": f"{DEPLOYMENT_PEM}\n"}
+            assert call.kwargs == {}
 
-    def test_connection_ca_takes_precedence(
+    def test_connection_ca_reaches_the_pool(
         self, monkeypatch, wire, public_answer, deployment_bundle
     ):
-        monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(deployment_bundle))
-        pem = "-----BEGIN CERTIFICATE-----\nconnection\n-----END CERTIFICATE-----\n"
+        monkeypatch.setenv("SSL_CERT_FILE", str(deployment_bundle))
 
-        result = self._validate(wire, pem)
+        result = self._validate(wire, CONNECTION_PEM)
 
         assert result["valid"] is True
+        assert wire.pinned_pool.call_args_list
         for call in wire.pinned_pool.call_args_list:
-            assert call.kwargs == {"ca_cert_data": pem}
+            assert call.kwargs == {"ca_cert_data": CONNECTION_PEM}
 
-    def test_missing_file_keeps_the_default_trust_store(
-        self, monkeypatch, wire, public_answer, tmp_path
+
+@pytest.mark.unit
+class TestPinnedPoolTrust:
+    """The real _open_pinned_pool, with only the urllib3 pool class mocked."""
+
+    def _validate(self, ca_certificate=None):
+        with (
+            patch("tfc.utils.ssrf_guard.urllib3.HTTPSConnectionPool") as pool_cls,
+            patch("requests.sessions.Session.request") as plain,
+        ):
+            pool_cls.return_value.request.side_effect = [
+                _upstream(200, {"data": []}),
+                _upstream(200, {"meta": {"totalItems": 0}}),
+            ]
+            result = LangfuseService().validate_credentials(
+                HOST, CREDS, ca_certificate
+            )
+        plain.assert_not_called()
+        assert result["valid"] is True
+        assert pool_cls.call_args_list
+        return pool_cls.call_args_list
+
+    def test_deployment_bundle_comes_from_configured_ca_locations(
+        self, monkeypatch, public_answer, deployment_bundle
     ):
-        monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(tmp_path / "absent.pem"))
+        monkeypatch.setenv("SSL_CERT_FILE", str(deployment_bundle))
+        assert ssrf_guard.configured_ca_locations() == (str(deployment_bundle), None)
 
-        result = self._validate(wire)
+        for call in self._validate():
+            assert call.kwargs["ca_certs"] == str(deployment_bundle)
+            assert call.kwargs["ca_cert_dir"] is None
+            assert "ca_cert_data" not in call.kwargs
 
-        assert result["valid"] is True
-        assert wire.pinned_pool.call_args_list
-        for call in wire.pinned_pool.call_args_list:
-            assert call.kwargs == {}
+    def test_connection_ca_replaces_the_configured_trust_store(
+        self, monkeypatch, public_answer, deployment_bundle
+    ):
+        monkeypatch.setenv("SSL_CERT_FILE", str(deployment_bundle))
 
-    def test_no_bundle_keeps_the_default_trust_store(self, wire, public_answer):
-        result = self._validate(wire)
-
-        assert result["valid"] is True
-        assert wire.pinned_pool.call_args_list
-        for call in wire.pinned_pool.call_args_list:
-            assert call.kwargs == {}
+        for call in self._validate(CONNECTION_PEM):
+            assert call.kwargs["ca_cert_data"] == CONNECTION_PEM
+            assert "ca_certs" not in call.kwargs
 
 
 @pytest.mark.unit
