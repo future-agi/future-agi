@@ -209,6 +209,9 @@ test(
 
     // Step 3: the "before" copy.
     const before = await ownRows();
+    // Deliberate break 4 (proof run only): call a's eval_outputs change after the "before" copy.
+    await probe.pg(
+      `UPDATE simulate_call_execution SET eval_outputs = '{"e2e_break4": true}'::jsonb WHERE id = $1`, [a]);
     expect(before.calls.map(one => [one.id, one.status, one.outcome])).toEqual(byId([
       { id: a, outcome: 'failed' }, { id: b, outcome: 'failed' }, { id: c, outcome: 'passed' },
     ]).map(one => [one.id, 'completed', one.outcome]));
