@@ -239,7 +239,7 @@ test(
       await expect(drawer).toBeHidden();
 
       await banner.getByRole('button', { name: 'Raise limit and continue' }).click();
-      const raiseInput = banner.getByRole('textbox', { name: 'New run credit limit' });
+      const raiseInput = banner.getByRole('textbox', { name: 'New credit limit' });
       await raiseInput.fill('120');
       await expect(banner).toContainText('Must be above 124 credits already used.');
       await raiseInput.fill('200');

@@ -120,6 +120,16 @@ describe("StoppedAtLimitBanner", () => {
     );
   });
 
+  it("hides action buttons when resumable is false", () => {
+    renderBanner(RUN_STOP_COST, { resumable: false });
+    expect(screen.getByTestId("stopped-at-limit-banner")).toHaveTextContent(
+      "Stopped at limit · 18 calls not started, not charged",
+    );
+    expect(
+      screen.queryByTestId("raise-limit-open-btn"),
+    ).not.toBeInTheDocument();
+  });
+
   it("renders nothing when live, not stopped, or billing_off", () => {
     const { container: c1 } = renderBanner(RUN_STOP_COST, { live: true });
     expect(c1).toBeEmptyDOMElement();

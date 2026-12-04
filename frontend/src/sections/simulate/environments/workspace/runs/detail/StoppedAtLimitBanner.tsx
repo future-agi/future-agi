@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import {
   Box,
@@ -72,6 +72,8 @@ export interface StoppedAtLimitBannerProps {
   executionId: string;
   cost: RunCostSummaryApi | null | undefined;
   live?: boolean;
+  /** Whether the run still has unstarted calls that can be resumed. Defaults to true. */
+  resumable?: boolean;
   /** Optional policy ceiling override for unit tests. */
   policyMaxOverride?: number | null;
 }
@@ -85,18 +87,29 @@ export default function StoppedAtLimitBanner({
   executionId,
   cost,
   live = false,
+  resumable = true,
   policyMaxOverride = undefined,
 }: StoppedAtLimitBannerProps) {
   const access = useSimulationAccess();
   const [raising, setRaising] = useState(false);
   const [limitInput, setLimitInput] = useState("");
+  const [limitTouched, setLimitTouched] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const isRunStop = cost?.stopped_by === "run_limit";
   const isOrgStop = cost?.stopped_by === "org_limit";
 
+  useEffect(() => {
+    setRaising(false);
+    setLimitInput("");
+    setLimitTouched(false);
+    setSubmitError(null);
+  }, [executionId]);
+
   const policyQuery = useSimulationRunPolicy({
-    enabled: Boolean(isRunStop && raising && policyMaxOverride === undefined),
+    enabled: Boolean(
+      isRunStop && !live && resumable && policyMaxOverride === undefined,
+    ),
   });
   const policyMax =
     policyMaxOverride !== undefined
@@ -104,6 +117,11 @@ export default function StoppedAtLimitBanner({
       : policyQuery.data?.billing_active
         ? policyQuery.data.max_run_credits
         : null;
+
+  useEffect(() => {
+    if (!raising || limitTouched || !cost) return;
+    setLimitInput(suggestedNewLimit(cost, policyMax));
+  }, [raising, limitTouched, cost, policyMax]);
 
   const resume = useResumeRun(executionId, { suppressToast: isRunStop });
 
@@ -140,6 +158,7 @@ export default function StoppedAtLimitBanner({
 
   const openRaise = () => {
     setSubmitError(null);
+    setLimitTouched(false);
     setLimitInput(suggestedNewLimit(cost, policyMax));
     setRaising(true);
   };
@@ -207,7 +226,7 @@ export default function StoppedAtLimitBanner({
             <Typography sx={{ typography: "s2", fontWeight: 600 }}>
               {headline}
             </Typography>
-            {isOrgStop && (
+            {resumable && isOrgStop && (
               <Typography sx={{ typography: "s3", color: "text.secondary" }}>
                 Your workspace reached its usage allowance. Finished calls are
                 kept and will not be charged again.{" "}
@@ -244,7 +263,7 @@ export default function StoppedAtLimitBanner({
           spacing={1}
           sx={{ flexShrink: 0 }}
         >
-          {isRunStop && !raising && (
+          {resumable && isRunStop && !raising && (
             <ViewerLock
               locked={!access.canRun}
               title={WORKSPACE_COPY.viewer.run}
@@ -263,13 +282,14 @@ export default function StoppedAtLimitBanner({
             </ViewerLock>
           )}
 
-          {isRunStop && raising && (
+          {resumable && isRunStop && raising && (
             <>
               <TextField
                 size="small"
                 value={limitInput}
                 disabled={resume.isPending || spentAtPolicyMax}
                 onChange={(event) => {
+                  setLimitTouched(true);
                   setLimitInput(event.target.value);
                   setSubmitError(null);
                 }}
@@ -336,7 +356,7 @@ export default function StoppedAtLimitBanner({
             </>
           )}
 
-          {isOrgStop && (
+          {resumable && isOrgStop && (
             <ViewerLock
               locked={!access.canRun}
               title={WORKSPACE_COPY.viewer.run}

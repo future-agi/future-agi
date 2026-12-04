@@ -210,6 +210,10 @@ export default function RunDetail({
       `${paths.dashboard.simulate.test}/${testId}/${executionId}/${row.id}`,
     );
 
+  useEffect(() => {
+    setCostDrawerOpen(false);
+  }, [executionId]);
+
   const status = identity?.runState;
   // A fix's check run is not one of the user's runs: it has no run number, and
   // only the fix acts on it, so it offers no Stop, Re-run or Debug failures.
@@ -565,19 +569,25 @@ export default function RunDetail({
             {exporting ? "Exporting…" : "Export"}
           </Button>
         </ViewerLock>
-        {resumeState?.resumable && runCost?.stopped_by !== "run_limit" && (
-          <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
-            <Button
-              variant="outlined"
-              size="small"
-              disabled={!access.canRun || live || resume.isPending}
-              startIcon={<Iconify icon="solar:play-linear" width={15} />}
-              onClick={() => resume.mutate()}
+        {resumeState?.resumable &&
+          (fixRun ||
+            (runCost?.stopped_by !== "run_limit" &&
+              runCost?.stopped_by !== "org_limit")) && (
+            <ViewerLock
+              locked={!access.canRun}
+              title={WORKSPACE_COPY.viewer.run}
             >
-              {resume.isPending ? "Resuming…" : "Resume"}
-            </Button>
-          </ViewerLock>
-        )}
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={!access.canRun || live || resume.isPending}
+                startIcon={<Iconify icon="solar:play-linear" width={15} />}
+                onClick={() => resume.mutate()}
+              >
+                {resume.isPending ? "Resuming…" : "Resume"}
+              </Button>
+            </ViewerLock>
+          )}
         {!!identity && !live && !fixRun && onStartRun && (
           <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
             <RunAgainMenu
@@ -673,6 +683,7 @@ export default function RunDetail({
           executionId={executionId}
           cost={runCost}
           live={live}
+          resumable={Boolean(resumeState?.resumable)}
         />
       )}
 
