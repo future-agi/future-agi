@@ -812,8 +812,20 @@ def test_live_view_endpoints_are_gated_behind_feature_flag(auth_client):
         )
         assert bad_query.status_code == status.HTTP_400_BAD_REQUEST
 
-        stub_response = auth_client.get(
+        not_found_live = auth_client.get(
             f"/simulate/v3/test-executions/{execution_id}/live/"
+        )
+        assert not_found_live.status_code == status.HTTP_404_NOT_FOUND
+        assert not_found_live.json()["code"] == "not_found"
+
+        not_found_events = auth_client.get(
+            f"/simulate/v3/test-executions/{execution_id}/live/events/"
+        )
+        assert not_found_events.status_code == status.HTTP_404_NOT_FOUND
+        assert not_found_events.json()["code"] == "not_found"
+
+        stub_response = auth_client.get(
+            f"/simulate/v3/test-executions/{execution_id}/share/"
         )
         assert stub_response.status_code == status.HTTP_501_NOT_IMPLEMENTED
         assert stub_response.json()["code"] == "not_implemented"
@@ -847,6 +859,6 @@ def test_viewer_is_denied_live_view_mutations(organization, workspace):
         )
         assert post_group.status_code == status.HTTP_403_FORBIDDEN
 
-        # Viewers are allowed to read live views.
+        # Viewers are allowed to read live views (404 for unknown execution, never 403).
         get_live = viewer.get(f"/simulate/v3/test-executions/{execution_id}/live/")
-        assert get_live.status_code == status.HTTP_501_NOT_IMPLEMENTED
+        assert get_live.status_code == status.HTTP_404_NOT_FOUND

@@ -31179,10 +31179,23 @@ export interface HarnessEnvironmentDetailV2Api {
 
 export interface HarnessEnvironmentRenameApi {
   /**
+   * Updated display name for the environment.
    * @minLength 1
    * @maxLength 255
    */
-  name: string;
+  name?: string;
+  /**
+   * Command that starts the agent server (fixes runtime_native_command_missing).
+   * @minLength 1
+   * @maxLength 1000
+   */
+  start_command?: string;
+  /**
+   * Session ID field name used to keep conversation context across turns.
+   * @minLength 1
+   * @maxLength 255
+   */
+  session_id?: string;
 }
 
 export interface HarnessLockRefusalApi {

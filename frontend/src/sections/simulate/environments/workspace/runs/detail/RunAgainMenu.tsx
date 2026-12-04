@@ -1,20 +1,25 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Button,
   Divider,
   ListItemIcon,
   ListItemText,
+  ListSubheader,
   Menu,
   MenuItem,
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 
 import Iconify from "src/components/iconify";
+import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { useRunReliability } from "src/api/simulate-environments/runAnalytics";
 import {
   listMatchingCalls,
   uniqueScenarioKeys,
 } from "src/api/simulate-environments/rerunScenarios";
+
+import RetryInterruptedDialog from "./RetryInterruptedDialog";
+import { RELIABILITY_VERDICT, RUN_AGAIN_COPY } from "./runAgain.constants";
 
 interface ReliabilityRow {
   scenario_key?: string;
@@ -28,6 +33,13 @@ interface ReliabilityData {
   rows?: ReliabilityRow[];
 }
 
+export interface RunResumeSummary {
+  resumable: boolean;
+  finished?: number | null;
+  unfinished?: number | null;
+  history?: Array<{ at: string; by?: string | null; calls?: number }>;
+}
+
 export interface RunAgainMenuProps {
   executionId: string;
   canRun: boolean;
@@ -36,11 +48,15 @@ export interface RunAgainMenuProps {
   trials?: number;
   scenarioIds?: string[];
   statsFailed?: number;
-  onStartRun: (keys: string[] | undefined, trials: number) => void;
+  resume?: RunResumeSummary | null;
+  onReevaluate?: () => void;
+  onStartRun?: (keys: string[] | undefined, trials: number) => void;
+  onStartRunWithCurrentVersions?: (
+    keys: string[] | undefined,
+    trials: number,
+  ) => void;
 }
 
-// Compact "Run again" dropdown on finished non-check runs: puts targeted
-// re-runs (failed, flaky) ahead of re-running the entire suite.
 export default function RunAgainMenu({
   executionId,
   canRun,
@@ -49,10 +65,18 @@ export default function RunAgainMenu({
   trials = 1,
   scenarioIds,
   statsFailed,
+  resume = null,
+  onReevaluate,
   onStartRun,
+  onStartRunWithCurrentVersions,
 }: RunAgainMenuProps) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [resolving, setResolving] = useState(false);
+  const [retryDialogOpen, setRetryDialogOpen] = useState(false);
+
+  const { allowed: liveViewAllowed } = useFeatureAllowed(
+    CAPABILITY.SIMULATE_LIVE_VIEW,
+  );
 
   const { data } = useRunReliability(executionId, {
     enabled: Boolean(executionId),
@@ -63,13 +87,19 @@ export default function RunAgainMenu({
 
   const failedKeys = rows
     ? rows
-        .filter((r) => r.verdict === "failed" && r.scenario_key)
-        .map((r) => r.scenario_key as string)
+        .filter(
+          (row) =>
+            row.verdict === RELIABILITY_VERDICT.FAILED && row.scenario_key,
+        )
+        .map((row) => row.scenario_key as string)
     : [];
   const flakyKeys = rows
     ? rows
-        .filter((r) => r.verdict === "flaky" && r.scenario_key)
-        .map((r) => r.scenario_key as string)
+        .filter(
+          (row) =>
+            row.verdict === RELIABILITY_VERDICT.FLAKY && row.scenario_key,
+        )
+        .map((row) => row.scenario_key as string)
     : [];
 
   const failedCount = rows
@@ -88,23 +118,32 @@ export default function RunAgainMenu({
   const flakyDisabled = untickable || flakyCount === 0;
 
   const failedHint = untickable
-    ? "This run can only be re-run in full"
+    ? RUN_AGAIN_COPY.failedHint.untickable
     : failedCount === 0
-      ? "No failed scenarios in this run"
-      : "Re-run only the scenarios that failed";
+      ? RUN_AGAIN_COPY.failedHint.none
+      : RUN_AGAIN_COPY.failedHint.ready;
 
   const flakyHint = untickable
-    ? "This run can only be re-run in full"
+    ? RUN_AGAIN_COPY.flakyHint.untickable
     : flakyCount === 0
       ? trials < 2
-        ? "Needs repeat trials to detect flaky scenarios"
-        : "No flaky scenarios in this run"
-      : "Re-run scenarios with mixed trial results";
+        ? RUN_AGAIN_COPY.flakyHint.needsTrials
+        : RUN_AGAIN_COPY.flakyHint.none
+      : RUN_AGAIN_COPY.flakyHint.ready;
+
+  const unfinishedCount =
+    resume?.resumable &&
+    typeof resume.unfinished === "number" &&
+    resume.unfinished > 0
+      ? resume.unfinished
+      : 0;
+  const showRetryInterrupted = liveViewAllowed && unfinishedCount > 0;
 
   const close = () => setAnchor(null);
 
   const handleRerunFailed = async () => {
     close();
+    if (!onStartRun) return;
     if (failedKeys.length > 0) {
       onStartRun(failedKeys, trials);
       return;
@@ -116,12 +155,12 @@ export default function RunAgainMenu({
       });
       const keys = uniqueScenarioKeys(calls);
       if (!keys.length) {
-        enqueueSnackbar("No failed scenarios to re-run.", { variant: "info" });
+        enqueueSnackbar(RUN_AGAIN_COPY.noFailedToast, { variant: "info" });
         return;
       }
       onStartRun(keys, trials);
     } catch {
-      enqueueSnackbar("Could not read failed scenarios. Try again.", {
+      enqueueSnackbar(RUN_AGAIN_COPY.failedReadErrorToast, {
         variant: "error",
       });
     } finally {
@@ -131,21 +170,159 @@ export default function RunAgainMenu({
 
   const handleRerunFlaky = () => {
     close();
-    if (!flakyKeys.length) return;
+    if (!onStartRun || !flakyKeys.length) return;
     onStartRun(flakyKeys, trials);
+  };
+
+  const handleReevaluate = () => {
+    close();
+    onReevaluate?.();
   };
 
   const handleRerunAll = () => {
     close();
-    onStartRun(scenarioIds?.length ? scenarioIds : undefined, trials);
+    onStartRun?.(scenarioIds?.length ? scenarioIds : undefined, trials);
   };
 
-  const failedLabel =
-    failedCount != null && failedCount > 0
-      ? `Re-run failed (${failedCount})`
-      : "Re-run failed";
-  const flakyLabel =
-    flakyCount > 0 ? `Re-run flaky (${flakyCount})` : "Re-run flaky";
+  const handleRerunAllCurrentVersions = () => {
+    close();
+    onStartRunWithCurrentVersions?.(
+      scenarioIds?.length ? scenarioIds : undefined,
+      trials,
+    );
+  };
+
+  const handleOpenRetryInterrupted = () => {
+    close();
+    setRetryDialogOpen(true);
+  };
+
+  const failedLabel = RUN_AGAIN_COPY.failedLabel(failedCount);
+  const flakyLabel = RUN_AGAIN_COPY.flakyLabel(flakyCount);
+
+  // Build flat menu items without Fragment wrappers so MUI MenuList focus traversal works cleanly.
+  const menuItems: ReactNode[] = [];
+
+  if (onStartRun) {
+    menuItems.push(
+      <MenuItem
+        key="rerun-failed"
+        disabled={failedDisabled}
+        onClick={handleRerunFailed}
+      >
+        <ListItemIcon>
+          <Iconify icon="solar:close-circle-linear" width={16} />
+        </ListItemIcon>
+        <ListItemText primary={failedLabel} secondary={failedHint} />
+      </MenuItem>,
+      <MenuItem
+        key="rerun-flaky"
+        disabled={flakyDisabled}
+        onClick={handleRerunFlaky}
+      >
+        <ListItemIcon>
+          <Iconify icon="solar:refresh-circle-linear" width={16} />
+        </ListItemIcon>
+        <ListItemText primary={flakyLabel} secondary={flakyHint} />
+      </MenuItem>,
+    );
+  }
+
+  if (liveViewAllowed && onReevaluate) {
+    if (menuItems.length > 0) {
+      menuItems.push(<Divider key="divider-reevaluate" />);
+    }
+    menuItems.push(
+      <MenuItem key="reevaluate" onClick={handleReevaluate}>
+        <ListItemIcon>
+          <Iconify icon="solar:clipboard-check-linear" width={16} />
+        </ListItemIcon>
+        <ListItemText
+          primary={RUN_AGAIN_COPY.reevaluateLabel}
+          secondary={RUN_AGAIN_COPY.reevaluateHint}
+        />
+      </MenuItem>,
+    );
+  }
+
+  if (onStartRun) {
+    if (menuItems.length > 0) {
+      menuItems.push(<Divider key="divider-rerun-all" />);
+    }
+    if (liveViewAllowed) {
+      menuItems.push(
+        <MenuItem key="rerun-all-same" onClick={handleRerunAll}>
+          <ListItemIcon>
+            <Iconify icon="solar:history-linear" width={16} />
+          </ListItemIcon>
+          <ListItemText
+            primary={RUN_AGAIN_COPY.rerunAllSameVersionsLabel}
+            secondary={RUN_AGAIN_COPY.rerunAllSameVersionsHint}
+          />
+        </MenuItem>,
+      );
+      if (onStartRunWithCurrentVersions) {
+        menuItems.push(
+          <MenuItem
+            key="rerun-all-current"
+            onClick={handleRerunAllCurrentVersions}
+          >
+            <ListItemIcon>
+              <Iconify icon="solar:refresh-linear" width={16} />
+            </ListItemIcon>
+            <ListItemText
+              primary={RUN_AGAIN_COPY.rerunAllCurrentVersionsLabel}
+              secondary={RUN_AGAIN_COPY.rerunAllCurrentVersionsHint}
+            />
+          </MenuItem>,
+        );
+      }
+    } else {
+      menuItems.push(
+        <MenuItem key="rerun-all" onClick={handleRerunAll}>
+          <ListItemIcon>
+            <Iconify icon="solar:refresh-linear" width={16} />
+          </ListItemIcon>
+          <ListItemText
+            primary={RUN_AGAIN_COPY.rerunAllLabel}
+            secondary={RUN_AGAIN_COPY.rerunAllHint}
+          />
+        </MenuItem>,
+      );
+    }
+  }
+
+  if (showRetryInterrupted) {
+    if (menuItems.length > 0) {
+      menuItems.push(<Divider key="divider-unfinished" />);
+    }
+    menuItems.push(
+      <ListSubheader
+        key="unfinished-header"
+        disableSticky
+        sx={{
+          bgcolor: "transparent",
+          typography: "s3",
+          fontWeight: 600,
+          color: "text.secondary",
+          lineHeight: 1.5,
+          pt: 0.75,
+          pb: 0.25,
+        }}
+      >
+        {RUN_AGAIN_COPY.unfinishedWorkHeader}
+      </ListSubheader>,
+      <MenuItem key="retry-interrupted" onClick={handleOpenRetryInterrupted}>
+        <ListItemIcon>
+          <Iconify icon="solar:play-linear" width={16} />
+        </ListItemIcon>
+        <ListItemText
+          primary={RUN_AGAIN_COPY.retryInterruptedLabel(unfinishedCount)}
+          secondary={RUN_AGAIN_COPY.retryInterruptedHint}
+        />
+      </MenuItem>,
+    );
+  }
 
   return (
     <>
@@ -157,9 +334,9 @@ export default function RunAgainMenu({
         aria-expanded={Boolean(anchor)}
         startIcon={<Iconify icon="solar:refresh-linear" width={15} />}
         endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={12} />}
-        onClick={(e) => setAnchor(e.currentTarget)}
+        onClick={(event) => setAnchor(event.currentTarget)}
       >
-        Run again
+        {RUN_AGAIN_COPY.buttonLabel}
       </Button>
       <Menu
         anchorEl={anchor}
@@ -168,29 +345,16 @@ export default function RunAgainMenu({
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
       >
-        <MenuItem disabled={failedDisabled} onClick={handleRerunFailed}>
-          <ListItemIcon>
-            <Iconify icon="solar:close-circle-linear" width={16} />
-          </ListItemIcon>
-          <ListItemText primary={failedLabel} secondary={failedHint} />
-        </MenuItem>
-        <MenuItem disabled={flakyDisabled} onClick={handleRerunFlaky}>
-          <ListItemIcon>
-            <Iconify icon="solar:refresh-circle-linear" width={16} />
-          </ListItemIcon>
-          <ListItemText primary={flakyLabel} secondary={flakyHint} />
-        </MenuItem>
-        <Divider />
-        <MenuItem onClick={handleRerunAll}>
-          <ListItemIcon>
-            <Iconify icon="solar:refresh-linear" width={16} />
-          </ListItemIcon>
-          <ListItemText
-            primary="Re-run all"
-            secondary="Run every scenario from this run again"
-          />
-        </MenuItem>
+        {menuItems}
       </Menu>
+      {showRetryInterrupted && (
+        <RetryInterruptedDialog
+          open={retryDialogOpen}
+          executionId={executionId}
+          unfinishedCount={unfinishedCount}
+          onClose={() => setRetryDialogOpen(false)}
+        />
+      )}
     </>
   );
 }
