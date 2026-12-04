@@ -4,6 +4,7 @@
 
 ### Bug Fixes
 
+- **prompts:** Workspace Viewers can open prompt templates that already have a saved version through MCP and Falcon; only opening a template with no version, which creates its first draft, still requires write access.
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
 
 - **annotations:** Open returned disagreed items from the Agreement tab in the appropriate workspace mode, show when the returned list is capped, and offer persistent recovery for unavailable items.
