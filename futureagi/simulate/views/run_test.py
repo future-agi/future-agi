@@ -154,6 +154,7 @@ from simulate.services.call_rerun import (
     clear_call_for_rerun,
     closed_attempt_metadata,
     eval_snapshot,
+    kept_on_eval_rerun,
 )
 from simulate.services.eval_config_edit import (
     EvalConfigEditRefused,
@@ -228,6 +229,7 @@ from simulate.utils.test_execution_utils import (
     reconcile_eval_column_order,
     reconcile_scenario_column_order,
 )
+from simulate.utils.verdicts import pending_placeholder
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.ee_gates import strip_turing_from_config_options
 from tfc.settings import settings as app_settings
@@ -5608,10 +5610,12 @@ class UpdateEvalConfigView(APIView):
                     if not call_execution.eval_outputs:
                         call_execution.eval_outputs = {}
 
-                    # Set placeholder values for the eval config that will be rerun
-                    call_execution.eval_outputs[str(eval_config.id)] = {
-                        "status": "pending"
-                    }
+                    # Set placeholder values for the eval config that will be rerun. A harness result is held
+                    # in its placeholder, so a rerun that ends without a verdict of its own puts it back.
+                    key = str(eval_config.id)
+                    call_execution.eval_outputs[key] = pending_placeholder(
+                        call_execution.eval_outputs.get(key)
+                    )
 
                     call_executions_list.append(call_execution)
 
@@ -6914,7 +6918,9 @@ def _rerun_call_executions(call_executions, rerun_type):
             if rerun_type == "eval_only":
                 _save_eval_snapshot(call_execution)
 
-                call_execution.eval_outputs = {}
+                call_execution.eval_outputs = kept_on_eval_rerun(
+                    call_execution.eval_outputs
+                )
                 call_execution.call_metadata = call_execution.call_metadata or {}
                 call_execution.call_metadata["eval_started"] = False
                 call_execution.call_metadata["eval_completed"] = False
@@ -7042,6 +7048,19 @@ def _latest_repository_harness_execution(run_test):
 _CREDENTIALS_RERUN_REFUSALS = frozenset(
     {"agent_preflight_failed", "credential_blob_too_large", "version_not_runnable"}
 )
+
+
+_RERUN_DISPATCH_FAILED = "Saved harness environment could not be restarted"
+
+
+def _rerun_dispatch_failure_message(dispatch_error: Exception) -> str:
+    """The 400 text for a failed rerun dispatch: a harness error's own message,
+    never the text of any other exception, which stays in the server log."""
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    if isinstance(dispatch_error, HostedHarnessError):
+        return f"{_RERUN_DISPATCH_FAILED}: {dispatch_error.message}"
+    return _RERUN_DISPATCH_FAILED
 
 
 def _dispatch_repository_harness_rerun(
@@ -7305,7 +7324,10 @@ class CallExecutionRerunView(APIView):
                         ),
                     )
                 except Exception as dispatch_error:
-                    from simulate.services.hosted_harness import HostedHarnessError
+                    from simulate.services.hosted_harness import (
+                        HostedHarnessError,
+                        is_harness_refusal,
+                    )
 
                     if (
                         isinstance(dispatch_error, HostedHarnessError)
@@ -7315,13 +7337,22 @@ class CallExecutionRerunView(APIView):
                             dispatch_error.as_dict(),
                             status=dispatch_error.status_code,
                         )
-                    logger.exception(
-                        "repository_harness_rerun_dispatch_failed",
-                        test_execution_id=str(test_execution.id),
-                        harness_job_id=repository_job_id,
-                    )
+                    if is_harness_refusal(dispatch_error):
+                        # A refusal of the request, not a fault: no error event.
+                        logger.warning(
+                            "repository_harness_rerun_dispatch_failed",
+                            test_execution_id=str(test_execution.id),
+                            harness_job_id=repository_job_id,
+                            code=dispatch_error.code,
+                        )
+                    else:
+                        logger.exception(
+                            "repository_harness_rerun_dispatch_failed",
+                            test_execution_id=str(test_execution.id),
+                            harness_job_id=repository_job_id,
+                        )
                     return self._gm.bad_request(
-                        f"Saved harness environment could not be restarted: {dispatch_error}"
+                        _rerun_dispatch_failure_message(dispatch_error)
                     )
                 return Response(
                     {
@@ -7361,8 +7392,11 @@ class CallExecutionRerunView(APIView):
                         # Save eval-only snapshot before clearing
                         self._save_eval_snapshot(call_execution)
 
-                        # Rerun evaluations only - clear eval data and reset status
-                        call_execution.eval_outputs = {}
+                        # Rerun evaluations only - clear the platform evals' data (never the
+                        # harness's own sub-goal results) and reset status
+                        call_execution.eval_outputs = kept_on_eval_rerun(
+                            call_execution.eval_outputs
+                        )
 
                         call_execution.call_metadata = (
                             call_execution.call_metadata or {}
@@ -7681,7 +7715,9 @@ class TestExecutionRerunView(APIView):
                                 call_execution.test_execution.run_test_id
                             )
                         )
-                    call_execution.eval_outputs = {}
+                    call_execution.eval_outputs = kept_on_eval_rerun(
+                        call_execution.eval_outputs
+                    )
                     call_execution.call_metadata = call_execution.call_metadata or {}
                     call_execution.call_metadata["eval_started"] = False
                     call_execution.call_metadata["eval_completed"] = False
@@ -7884,14 +7920,28 @@ class TestExecutionRerunView(APIView):
                             source_execution, environment_values={}
                         )
                     except Exception as dispatch_error:
-                        logger.exception(
-                            "repository_harness_bulk_rerun_dispatch_failed",
-                            test_execution_id=str(source_execution.id),
-                            harness_job_id=_repository_harness_job_id(source_execution),
-                        )
+                        from simulate.services.hosted_harness import is_harness_refusal
+
+                        if is_harness_refusal(dispatch_error):
+                            # A refusal of the request, not a fault: no error event.
+                            logger.warning(
+                                "repository_harness_bulk_rerun_dispatch_failed",
+                                test_execution_id=str(source_execution.id),
+                                harness_job_id=_repository_harness_job_id(
+                                    source_execution
+                                ),
+                                code=dispatch_error.code,
+                            )
+                        else:
+                            logger.exception(
+                                "repository_harness_bulk_rerun_dispatch_failed",
+                                test_execution_id=str(source_execution.id),
+                                harness_job_id=_repository_harness_job_id(
+                                    source_execution
+                                ),
+                            )
                         return self._gm.bad_request(
-                            "Saved harness environment could not be restarted: "
-                            f"{dispatch_error}"
+                            _rerun_dispatch_failure_message(dispatch_error)
                         )
                     execution_ids = [
                         str(execution.id) for execution in repository_executions
