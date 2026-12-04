@@ -1,12 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SnackbarProvider } from "notistack";
 
 import {
-  HELD_BACK_KEYS,
   SOURCE_RUN_ID,
   fixtureBrief,
   outsideAttemptFix,
@@ -98,7 +96,7 @@ beforeEach(() => {
   clipboard.copy.mockClear();
 });
 
-describe("Copy for coding agent on the issue's epoch strip", () => {
+describe("Issue epoch strip never upsells coding agent on paid Epochs (A14)", () => {
   it("is not there while the setting is off", () => {
     caps.codingAgent = false;
     renderStrip();
@@ -108,27 +106,28 @@ describe("Copy for coding agent on the issue's epoch strip", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("waits for the epoch's own read, which names its run", () => {
-    issue.epoch = { ...fullRead(), source_run_id: undefined, summary: true };
+  it("never renders Copy for coding agent on the issue strip even when capability is on and source_run_id is present", () => {
+    caps.codingAgent = true;
     renderStrip();
+    expect(screen.getByTestId("issue-epoch-strip")).toBeInTheDocument();
     expect(
       screen.queryByTestId("issue-copy-for-coding-agent"),
     ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Copy for coding agent/i),
+    ).not.toBeInTheDocument();
+    expect(api.get).not.toHaveBeenCalled();
   });
 
-  it("copies the epoch's run's brief and shows Copied", async () => {
-    const user = userEvent.setup();
+  it("also hides Copy for coding agent on a failed engine Epoch", () => {
+    issue.epoch = {
+      ...structuredClone(fixtureFixRun("fix-failed")),
+      source_run_id: SOURCE_RUN_ID,
+    };
     renderStrip();
-    await user.click(screen.getByTestId("issue-copy-for-coding-agent"));
-    await waitFor(() => expect(clipboard.copy).toHaveBeenCalledTimes(1));
-    expect(api.get).toHaveBeenCalledWith(expect.any(String), {
-      params: { source_run_id: SOURCE_RUN_ID },
-    });
-    const copied = String(clipboard.copy.mock.calls[0][0]);
-    expect(copied.endsWith(fixtureBrief().instructions)).toBe(true);
-    for (const key of HELD_BACK_KEYS) expect(copied).not.toContain(key);
+    expect(screen.getByTestId("issue-epoch-strip")).toBeInTheDocument();
     expect(
-      await screen.findByTestId("issue-copy-for-coding-agent"),
-    ).toHaveTextContent("Copied");
+      screen.queryByTestId("issue-copy-for-coding-agent"),
+    ).not.toBeInTheDocument();
   });
 });

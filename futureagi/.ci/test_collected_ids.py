@@ -1631,6 +1631,57 @@ class PluginProtocolTest(unittest.TestCase):
             timeout=timeout,
         )
 
+    @unittest.skipUnless(
+        (CI.parent / "ee/tests/agentic_eval").is_dir(), "EE suite absent"
+    )
+    def test_agentic_marker_only_selects_tests_in_its_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            suite = root / "agentic_eval"
+            suite.mkdir()
+            shutil.copyfile(
+                CI.parent / "ee/tests/agentic_eval/conftest.py", suite / "conftest.py"
+            )
+            for path in (suite / "test_inside.py", root / "test_outside.py"):
+                path.write_text("def test_example(): pass")
+            for marker, selected in (
+                ("agentic_eval", "agentic_eval/test_inside.py"),
+                ("not metrics and not agentic_eval", "test_outside.py"),
+            ):
+                result = self.pytest_run(root, "--collect-only", "-m", marker)
+                nodes = [
+                    line
+                    for line in result.stdout.splitlines()
+                    if "::test_example" in line
+                ]
+                self.assertEqual(nodes, [f"{selected}::test_example"])
+
+    @unittest.skipUnless(
+        (CI.parent / "ee/tests/agentic_eval").is_dir(), "EE suite absent"
+    )
+    def test_agentic_live_tests_are_marked_live_llm(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            suite = root / "agentic_eval"
+            suite.mkdir()
+            shutil.copyfile(
+                CI.parent / "ee/tests/agentic_eval/conftest.py", suite / "conftest.py"
+            )
+            (suite / "test_probe.py").write_text(
+                "def test_example(): pass\n\ndef test_live_provider_call(): pass\n"
+            )
+            for marker, selected in (
+                ("(not live_llm) and agentic_eval", "test_example"),
+                ("live_llm", "test_live_provider_call"),
+            ):
+                result = self.pytest_run(root, "--collect-only", "-m", marker)
+                nodes = [
+                    line
+                    for line in result.stdout.splitlines()
+                    if "test_probe.py::" in line
+                ]
+                self.assertEqual(nodes, [f"agentic_eval/test_probe.py::{selected}"])
+
     def test_a_test_that_hangs_is_ended_with_a_stack_dump(self):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
@@ -1929,6 +1980,11 @@ class PluginProtocolTest(unittest.TestCase):
 
 
 class WorkflowTest(unittest.TestCase):
+    def test_agentic_eval_is_a_disjoint_suite(self):
+        self.assertIn("not metrics and not agentic_eval", WORKFLOW)
+        self.assertIn('legs agentic_eval "agentic eval" agentic_eval', WORKFLOW)
+        self.assertIn("AGENTIC_EVAL_SPLITS", WORKFLOW)
+
     def test_every_shard_records_its_collection(self):
         shard = WORKFLOW.split("      - name: Run shard\n", 1)[1].split(
             "  saml-multiworker:\n", 1
