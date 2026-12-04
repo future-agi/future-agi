@@ -11,7 +11,7 @@ class Migration(migrations.Migration):
         ("accounts", "0036_merge_platform_emit_and_invite_accepted_by"),
         # 0141 follows 0139_release_backed_versions: a lock's releases are the ones its
         # release-backed versions index.
-        ("simulate", "0141_backfill_hosted_production_projects"),
+        ("simulate", "0142_agent_fix_lifecycle_fields"),
     ]
 
     operations = [
