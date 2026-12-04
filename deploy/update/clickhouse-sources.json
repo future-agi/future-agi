@@ -385,7 +385,7 @@
     {
       "pattern": "fi-collector/pkg/auth/project_version_pg_test.go",
       "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): the test creates the project-version table in a disposable per-test database on the loopback PostgreSQL named by OBS_TEST_PG_DSN; the statements run through pgx there and are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
-      "sha256": "bf7a536528bdffe7d476ba9d79ba1b240cd3372cda4a8ea08a47ab17a3b8fb56"
+      "sha256": "3cd6f0ab1536820d52cded504cbd9b5c338dfaf54f3783da45a0a604b1dfe474"
     },
     {
       "pattern": "fi-collector/pkg/server/observed_direct_integration_test.go",

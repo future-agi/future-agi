@@ -50,7 +50,7 @@ func newVersionAuth(t *testing.T) versionAuth {
 	newProject := func(traceType string) string {
 		id := uuid.NewString()
 		f.exec(`INSERT INTO tracer_project (id, name, organization_id, workspace_id, model_type, trace_type, source, tags, created_at, updated_at, deleted)
- VALUES ($1, $1, $2, $3, 'GenerativeLLM', $4, 'prototype', '[]', now(), now(), false)`, id, org, ws, traceType)
+ VALUES ($1::text::uuid, $1::text, $2, $3, 'GenerativeLLM', $4, 'prototype', '[]', now(), now(), false)`, id, org, ws, traceType)
 		result.SetProject(id, id)
 		result.SetProjectTypesInWorkspace(ws, map[string]string{id: traceType})
 		return id
