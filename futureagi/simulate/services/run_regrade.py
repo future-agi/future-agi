@@ -24,7 +24,6 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.services.eval_result_store import (
-    forget_replacement,
     keep_replaced_verdicts,
     replaced_verdict_rows,
 )
@@ -54,7 +53,6 @@ class Pended:
     previous_eval_completed: dict[Any, Any] = field(default_factory=dict)
     previous_eval_queued: dict[Any, Any] = field(default_factory=dict)
     replacement_id: uuid.UUID = field(default_factory=uuid.uuid4)
-    kept_any: bool = False
 
 
 def pend_evals(
@@ -126,7 +124,6 @@ def pend_evals(
             pended.calls, ["call_metadata", "eval_outputs"]
         )
     keep_replaced_verdicts(replaced_rows)
-    pended.kept_any = bool(replaced_rows)
     return pended
 
 
@@ -594,15 +591,13 @@ def regrade_run_evals(
                     call_execution.eval_outputs.pop(config_id, None)
                 else:
                     call_execution.eval_outputs[config_id] = previous
-        # The verdicts go back on their calls and this request's kept copies
-        # go, together: nothing was replaced.
-        with transaction.atomic():
-            if pended.calls:
-                CallExecution.objects.bulk_update(
-                    pended.calls, ["call_metadata", "eval_outputs"]
-                )
-            if pended.kept_any:
-                forget_replacement(pended.replacement_id)
+        # The verdicts go back on their calls. This request's kept copies stay:
+        # the job may have reached its runner before the error came back, and
+        # would then grade the slots again.
+        if pended.calls:
+            CallExecution.objects.bulk_update(
+                pended.calls, ["call_metadata", "eval_outputs"]
+            )
         failed_test_executions = list(
             TestExecution.objects.filter(id__in=updated_test_executions)
         )

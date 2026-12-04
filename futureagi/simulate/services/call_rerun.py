@@ -227,20 +227,14 @@ def reread_under_lock(call_executions) -> None:
                 setattr(call, field, row[field])
 
 
-def restore_eval_only_rerun_state(
-    call_execution_ids, dispatch_error_message, replacement_id=None
-):
+def restore_eval_only_rerun_state(call_execution_ids, dispatch_error_message):
     """Put calls back from their eval-only snapshots after the rerun's dispatch failed.
 
-    The verdicts the rerun kept as replaced are back on the calls restored
-    from a snapshot, so the rows keeping them (``replacement_id``) go in the
-    same transaction. A call with no snapshot keeps its rows: nothing was
-    put back on it.
+    The rows the rerun kept of the verdicts it replaced stay, even for the
+    calls put back: the job may have reached Temporal before the error came
+    back, and would then grade the calls again.
     """
-    from simulate.services.eval_result_store import forget_replacement
-
     with transaction.atomic():
-        restored = []
         for call_execution in CallExecution.objects.filter(id__in=call_execution_ids):
             snapshot = (
                 CallExecutionSnapshot.objects.filter(
@@ -255,7 +249,6 @@ def restore_eval_only_rerun_state(
                 call_execution.provider_call_data = snapshot.provider_call_data
                 call_execution.overall_score = snapshot.overall_score
                 call_execution.tool_outputs = snapshot.tool_outputs
-                restored.append(call_execution.id)
 
             call_execution.call_metadata = call_execution.call_metadata or {}
             has_eval_outputs = bool(call_execution.eval_outputs)
@@ -273,8 +266,6 @@ def restore_eval_only_rerun_state(
                     "call_metadata",
                 ]
             )
-        if replacement_id is not None and restored:
-            forget_replacement(replacement_id, restored)
 
 
 def eval_snapshot(call_execution: CallExecution) -> CallExecutionSnapshot:

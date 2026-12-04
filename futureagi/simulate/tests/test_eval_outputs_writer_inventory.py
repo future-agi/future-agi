@@ -104,18 +104,18 @@ WRITERS = {
     # --- putting back ---------------------------------------------------------
     "simulate/services/call_rerun.py::restore_eval_only_rerun_state": Filed(
         PUTS_BACK,
-        "a failed eval-only dispatch: the snapshot's slots go back, and the "
-        "request's rows for them are forgotten in the same transaction",
+        "a failed eval-only dispatch: the snapshot's slots go back; the "
+        "request's rows stay, as the job may still run",
     ),
     "simulate/services/run_regrade.py::regrade_run_evals": Filed(
         PUTS_BACK,
-        "a failed run-new-evals dispatch: puts back what pend_evals replaced, "
-        "and forgets the request's rows in the same transaction",
+        "a failed run-new-evals dispatch: puts back what pend_evals replaced; "
+        "the request's rows stay, as the job may still run",
     ),
     "simulate/services/harness_run_evals.py::_clear_queued_stamps": Filed(
         PUTS_BACK,
-        "a failed harness dispatch: puts back what its own placeholder replaced, "
-        "and forgets the rows of the slots it puts back",
+        "a failed harness dispatch: puts back what its own placeholder replaced; "
+        "the request's rows stay, as the job may still run",
     ),
     # --- graders ----------------------------------------------------------------
     f"{_EXECUTOR}::TestExecutor._run_single_simulate_evaluation": Filed(
@@ -562,18 +562,14 @@ def test_only_the_store_makes_a_replaced_verdict_row():
     assert naming <= {store, model}, naming
 
 
-def test_every_put_back_forgets_the_rows_of_what_it_puts_back():
-    clear = _function("simulate/services/harness_run_evals.py", "_clear_queued_stamps")
-    assert {"forget_replacement", "atomic"} <= _names_used(clear)
-
-
-def test_the_eval_only_put_back_forgets_the_rows_in_the_same_place():
-    restore = _function(
-        "simulate/services/call_rerun.py", "restore_eval_only_rerun_state"
+def test_no_code_deletes_a_kept_verdict():
+    # A put-back after a failed dispatch keeps the rows: the job may have
+    # reached its runner anyway. Only the store and the model name the
+    # replaced origin, and the store deletes nothing.
+    store = ast.parse(
+        (FUTUREAGI / "simulate/services/eval_result_store.py").read_text()
     )
-    assert {"forget_replacement", "atomic"} <= _names_used(restore)
-    regrade = _function("simulate/services/run_regrade.py", "regrade_run_evals")
-    assert {"forget_replacement", "atomic"} <= _names_used(regrade)
+    assert "delete" not in _names_used(store)
 
 
 # Whether each caller of the harness queue keeps the slots it sets pending.

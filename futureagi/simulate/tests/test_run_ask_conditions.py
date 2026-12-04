@@ -66,7 +66,7 @@ ANSWER_COLUMNS = {
 REPLACED_VERDICT_COLUMNS = {
     "replacement_id": (
         "eval_result_store.replaced_verdict_rows",
-        "eval_result_store.forget_replacement",
+        "a person: the rows one request kept",
     ),
     "replaced_verdict": ("eval_result_store.replaced_verdict_rows", "person"),
     "replaced_at": ("eval_result_store.replaced_verdict_rows", "person"),

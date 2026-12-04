@@ -261,8 +261,6 @@ def _clear_queued_stamps(
             )
             now = timezone.now()
             to_update: list[CallExecution] = []
-            # The kept rows of each slot put back, by the request that kept them.
-            put_back: dict[Any, list[Any]] = {}
             for call_execution in calls:
                 metadata = _metadata(call_execution)
                 stamps = metadata.get(EVAL_QUEUED_KEY)
@@ -289,10 +287,6 @@ def _clear_queued_stamps(
                     else:
                         outputs[eval_config_id] = before["entry"]
                     call_execution.eval_outputs = outputs
-                    if before.get("replacement_id") is not None:
-                        put_back.setdefault(before["replacement_id"], []).append(
-                            call_execution.id
-                        )
                 call_execution.call_metadata = metadata
                 call_execution.updated_at = now
                 to_update.append(call_execution)
@@ -300,12 +294,6 @@ def _clear_queued_stamps(
                 CallExecution.objects.bulk_update(
                     to_update, ["call_metadata", "eval_outputs", "updated_at"]
                 )
-            if put_back:
-                # Local import: the store imports `scoring_status`, which imports this module.
-                from simulate.services.eval_result_store import forget_replacement
-
-                for replacement_id, call_ids in put_back.items():
-                    forget_replacement(replacement_id, call_ids, eval_config_id)
             if reopened_run_id is not None:
                 # Local import: `scoring_status` imports this module.
                 from simulate.services.scoring_status import (
@@ -681,7 +669,6 @@ def queue_evals_for_finished_calls(
                     "stamp": (metadata.get(EVAL_QUEUED_KEY) or {}).get(
                         config_id, _ABSENT
                     ),
-                    "replacement_id": replacement_id if kept else None,
                 }
                 stamp_eval_queued(metadata, [config_id], now=now)
                 # The call is being graded again: its placeholder and open eval

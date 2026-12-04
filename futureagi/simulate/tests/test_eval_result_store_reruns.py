@@ -234,7 +234,7 @@ def test_a_call_whose_rerun_fails_part_way_keeps_no_row_and_lends_none_to_the_ne
 
 
 @pytest.mark.django_db
-def test_an_eval_only_rerun_whose_dispatch_fails_puts_the_verdicts_back_and_keeps_no_row(
+def test_an_eval_only_rerun_whose_dispatch_fails_puts_the_verdicts_back_and_keeps_its_row(
     auth_client, run_test, eval_template
 ):
     config, _, execution, call = _graded_call(run_test, eval_template)
@@ -252,11 +252,14 @@ def test_an_eval_only_rerun_whose_dispatch_fails_puts_the_verdicts_back_and_keep
     assert response.status_code == 200, response.content
     call.refresh_from_db()
     assert call.eval_outputs[str(config.id)] == VERDICT
-    assert _kept_rows(call) == []
+    # Kept even so, one row per slot put back: the job may have reached
+    # Temporal before the error.
+    kept = {row.question_key: row.replaced_verdict for row in _kept_rows(call)}
+    assert kept == call.eval_outputs
 
 
 @pytest.mark.django_db
-def test_a_bulk_rerun_forgets_only_the_rows_of_the_run_it_put_back(
+def test_a_bulk_rerun_keeps_the_rows_of_the_run_it_put_back(
     auth_client, run_test, eval_template
 ):
     config, _, first_execution, first_call = _graded_call(run_test, eval_template)
@@ -288,7 +291,9 @@ def test_a_bulk_rerun_forgets_only_the_rows_of_the_run_it_put_back(
     assert response.status_code == 200, response.content
     second_call.refresh_from_db()
     assert second_call.eval_outputs[str(config.id)] == dict(VERDICT, output="Failed")
-    assert _kept_rows(second_call) == []
+    assert [row.replaced_verdict for row in _kept_rows(second_call)] == [
+        dict(VERDICT, output="Failed")
+    ]
     first_call.refresh_from_db()
     assert first_call.eval_outputs == {}
     first_rows = _kept_rows(first_call)
@@ -331,7 +336,7 @@ def test_one_bulk_rerun_of_two_runs_keeps_their_verdicts_under_one_replacement(
 
 
 @pytest.mark.django_db
-def test_a_put_back_forgets_only_the_rows_of_calls_it_restored(run_test, eval_template):
+def test_a_put_back_keeps_the_rows_of_calls_it_restored(run_test, eval_template):
     from simulate.services.eval_result_store import ClearedVerdicts
     from simulate.views import run_test as views
 
@@ -346,14 +351,14 @@ def test_a_put_back_forgets_only_the_rows_of_calls_it_restored(run_test, eval_te
     cleared.keep()
 
     restore_eval_only_rerun_state(
-        [str(restored.id), str(no_snapshot.id)],
-        "temporal is down",
-        replacement_id=cleared.replacement_id,
+        [str(restored.id), str(no_snapshot.id)], "temporal is down"
     )
 
     restored.refresh_from_db()
     assert restored.eval_outputs != {}
-    assert _kept_rows(restored) == []
+    # Its three slots are back on it, and the rows keeping them stay too.
+    assert len(_kept_rows(restored)) == 3
+    assert VERDICT in [row.replaced_verdict for row in _kept_rows(restored)]
     # Nothing was put back on this call, so its kept verdict is the only copy.
     no_snapshot.refresh_from_db()
     assert no_snapshot.eval_outputs == {}
@@ -499,35 +504,6 @@ def test_a_call_that_cannot_be_snapshotted_is_left_as_it_was_and_the_others_are_
 
 
 @pytest.mark.django_db
-def test_a_put_back_forgets_its_rows_whatever_workspace_the_request_is_in(
-    run_test, eval_template, user
-):
-    from accounts.models.workspace import Workspace
-    from simulate.services.eval_result_store import (
-        ClearedVerdicts,
-        forget_replacement,
-    )
-    from tfc.middleware.workspace_context import workspace_context
-
-    _, _, _, call = _graded_call(run_test, eval_template)
-    cleared = ClearedVerdicts()
-    cleared.add(call)
-    cleared.keep()
-    assert _kept_rows(call)
-    other = Workspace.objects.create(
-        name="Other",
-        organization=run_test.organization,
-        is_active=True,
-        created_by=user,
-    )
-
-    with workspace_context(other, organization=run_test.organization):
-        forget_replacement(cleared.replacement_id, [call.id])
-
-    assert _kept_rows(call) == []
-
-
-@pytest.mark.django_db
 def test_grading_again_reads_the_calls_under_their_lock(run_test, eval_template):
     from simulate.services.run_regrade import pend_evals
 
@@ -580,9 +556,7 @@ def test_a_rerun_of_two_graded_calls_keeps_each_calls_own_rows_once(
 
 
 @pytest.mark.django_db
-def test_a_harness_put_back_of_one_eval_keeps_the_rows_of_the_other(
-    run_test, eval_template
-):
+def test_a_harness_put_back_keeps_the_rows_of_both_evals(run_test, eval_template):
     from simulate.services.eval_result_store import ClearedVerdicts
     from simulate.services.harness_run_evals import (
         _ABSENT,
@@ -610,9 +584,10 @@ def test_a_harness_put_back_of_one_eval_keeps_the_rows_of_the_other(
         "eval_completed": _ABSENT,
         "eval_started": _ABSENT,
         "stamp": _ABSENT,
-        "replacement_id": cleared.replacement_id,
     }
 
     _clear_queued_stamps([str(call.id)], put_back, {str(call.id): before})
 
-    assert [row.question_key for row in _kept_rows(call)] == [kept]
+    assert sorted(row.question_key for row in _kept_rows(call)) == sorted(
+        [put_back, kept]
+    )

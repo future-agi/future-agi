@@ -386,10 +386,11 @@ def _kept(call, cfg, environment, **fields):
 
 
 @pytest.mark.django_db
-def test_a_failed_dispatch_keeps_no_row_because_the_verdict_is_back_on_the_call(
+def test_a_failed_dispatch_keeps_its_row_in_case_the_job_still_lands(
     env_client, environment, finished_run, workspace, dispatch
 ):
-    dispatch.side_effect = TimeoutError("broker down")
+    # The broker may have taken the job before the error reached us.
+    dispatch.side_effect = TimeoutError("broker did not answer")
     cfg = _mapped_eval(environment)
     call = env_evals._call(
         finished_run,
@@ -414,8 +415,17 @@ def test_a_failed_dispatch_keeps_no_row_because_the_verdict_is_back_on_the_call(
     assert response.status_code == 503, response.content
     call.refresh_from_db()
     assert call.eval_outputs[str(cfg.id)] == VERDICT
-    # Only this request's rows go; an earlier replacement stays.
-    assert [row.id for row in _replaced_rows(call)] == [kept_from_before.id]
+    # The verdict is back on the call, and this request's copy of it stays,
+    # beside the earlier replacement.
+    earlier, kept = _replaced_rows(call)
+    assert earlier.id == kept_from_before.id
+    assert kept.replaced_verdict == VERDICT
+
+    # The job the broker took after all lands and grades the slot again.
+    call.eval_outputs[str(cfg.id)] = dict(VERDICT, output="Failed", reason="again")
+    call.save(update_fields=["eval_outputs"])
+
+    assert VERDICT in [row.replaced_verdict for row in _replaced_rows(call)]
 
 
 @pytest.mark.django_db
@@ -520,11 +530,14 @@ def test_a_row_of_an_unknown_origin_is_refused(environment, finished_run):
 def test_an_ask_row_still_needs_its_ask(environment, finished_run):
     # The table also holds an ask's answers. Widening the check for replaced
     # verdicts keeps the ask's own rule: a replaced verdict's columns do not
-    # stand in for an ask.
+    # stand in for an ask. The row names no replacement, so the only clause
+    # that can refuse it is the one that an ask's row names its ask.
     cfg = _mapped_eval(environment)
     call = env_evals._call(finished_run)
     with pytest.raises(IntegrityError), transaction.atomic():
-        _kept(call, cfg, environment, origin="ask")
+        _kept(
+            call, cfg, environment, origin="ask", replacement_id=None, replaced_at=None
+        )
 
 
 @pytest.mark.django_db

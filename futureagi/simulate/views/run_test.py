@@ -7349,9 +7349,7 @@ class CallExecutionRerunView(APIView):
 
                     if dispatch_error_message:
                         restore_eval_only_rerun_state(
-                            successful_reruns,
-                            dispatch_error_message,
-                            replacement_id=cleared.replacement_id,
+                            successful_reruns, dispatch_error_message
                         )
                         test_execution.status = pre_rerun_status
                         test_execution.picked_up_by_executor = False
@@ -7960,9 +7958,7 @@ class TestExecutionRerunView(APIView):
                     if dispatch_error_message:
                         if eval_only:
                             restore_eval_only_rerun_state(
-                                successful_reruns,
-                                dispatch_error_message,
-                                replacement_id=replacement.id,
+                                successful_reruns, dispatch_error_message
                             )
                             test_execution.status = pre_rerun_status
                         else:

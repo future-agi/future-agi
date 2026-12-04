@@ -3,7 +3,7 @@
 The harness run-evals route never queues a call holding a stored verdict, but
 it does set a failed or skipped grading pending. That result is kept in
 ``SimulateEvalResult`` first, the same way the other routes keep what they replace,
-and a dispatch that fails puts the slot back and forgets its row.
+and a dispatch that fails puts the slot back and keeps its row.
 """
 
 from __future__ import annotations
@@ -102,7 +102,7 @@ def test_run_evals_keeps_a_failed_or_skipped_grading_it_sets_pending(
 
 
 @pytest.mark.django_db
-def test_a_failed_dispatch_puts_the_slot_back_and_forgets_its_row(
+def test_a_failed_dispatch_puts_the_slot_back_and_keeps_its_row(
     env_client,
     environment,
     finished_run,
@@ -142,7 +142,9 @@ def test_a_failed_dispatch_puts_the_slot_back_and_forgets_its_row(
     assert dispatch.call_count == 2
     unreached.refresh_from_db()
     assert unreached.eval_outputs[key] == FAILED
-    assert _kept(unreached) == []
+    # Kept even so: the job may have reached the broker before the error.
+    [unreached_row] = _kept(unreached)
+    assert unreached_row.replaced_verdict == FAILED
     # The call whose job reached the broker is being graded: its row stays.
     reached.refresh_from_db()
     assert reached.eval_outputs[key] == {"status": "pending"}

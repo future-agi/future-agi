@@ -1,9 +1,14 @@
 """Keeping a run's own verdict when grading again replaces it.
 
-Every path that overwrites a call's ``eval_outputs`` slot for an eval that
-already had a verdict first keeps that verdict in ``SimulateEvalResult``, exactly as
-it was stored, as "the run's own score, replaced". ``keep_replaced_verdicts``
-is the one function that writes these rows; rows are never updated after.
+Grading again keeps a call's verdict before it overwrites the call's
+``eval_outputs`` slot for that eval: the regrade of a run's evals, the eval-only
+rerun and the harness queue's run-evals each keep the verdict in
+``SimulateEvalResult``, exactly as it was stored, as "the run's own score,
+replaced". Not every writer of the slot keeps; each one is filed, with its
+reason, in ``simulate/tests/test_eval_outputs_writer_inventory.py``.
+``keep_replaced_verdicts`` is the one function that writes these rows; rows are
+never updated or deleted after, not even when a failed dispatch puts the
+verdict back on the call, since the job may still run.
 
 The state, label or score and reason are read from the stored slot where it
 says them. Nothing is guessed: a shape that says none of the known states is
@@ -247,25 +252,3 @@ class ClearedVerdicts:
         # Taken first, so a failed write never carries rows into the next keep.
         rows, self._rows = self._rows, []
         keep_replaced_verdicts(rows)
-
-
-def forget_replacement(
-    replacement_id: uuid.UUID, call_execution_ids=None, question_key=None
-) -> None:
-    """Delete one request's rows, when its old slots were put back on the calls.
-
-    ``call_execution_ids`` and ``question_key`` limit it to the slots put
-    back, when the request put back only some of them. Only call this inside
-    the transaction that puts the slots back.
-    """
-    # Not the workspace-scoped manager: the rows carry the run's workspace,
-    # which need not be the request's. The request's id already scopes them.
-    rows = SimulateEvalResult._base_manager.filter(
-        origin=SimulateEvalResult.Origin.REPLACED_OWN_SCORE,
-        replacement_id=replacement_id,
-    )
-    if call_execution_ids is not None:
-        rows = rows.filter(call_execution_id__in=list(call_execution_ids))
-    if question_key is not None:
-        rows = rows.filter(question_key=str(question_key))
-    rows.delete()
