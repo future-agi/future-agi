@@ -10,7 +10,7 @@ from agentcc.serializers.contracts import (
     AgentccErrorResponseSerializer,
     OrgConfigBulkResponseSerializer,
 )
-from agentcc.services.config_push import _build_payload
+from agentcc.services.config_push import _build_payload, error_log_fields
 from tfc.routers import uses_db
 from tfc.utils.general_methods import GeneralMethods
 
@@ -51,23 +51,31 @@ class OrgConfigBulkView(APIView):
 
             result = {}
             skipped = []
+            renderer = JSONRenderer()
             for cfg in configs:
                 org_id = str(cfg.organization_id)
                 try:
-                    result[org_id] = _build_payload(org_id, cfg)
+                    payload = _build_payload(org_id, cfg)
+                    # Rendered here as the response renders it, so a payload
+                    # JSON cannot hold (a number that is not finite, say)
+                    # fails this org only, not the response for every org.
+                    renderer.render(payload)
+                    result[org_id] = payload
                 except Exception as e:
                     # One org's payload must not fail the response for every
                     # org. The gateway drops an org that is absent from both
                     # result and unbuilt_org_ids, so naming it here keeps its
                     # last good config. Saves are validated before a version
                     # becomes active, so this path is for a payload that stops
-                    # building for another reason.
+                    # building for another reason. The error's text can repeat
+                    # a value from the payload, a key included, so only its
+                    # class and field locations are logged.
                     skipped.append(org_id)
                     logger.warning(
                         "org_config_bulk_org_skipped",
                         org_id=org_id,
                         version=cfg.version,
-                        error=str(e),
+                        **error_log_fields(e),
                     )
 
             if skipped:
@@ -81,5 +89,7 @@ class OrgConfigBulkView(APIView):
             response.data["unbuilt_org_ids"] = skipped
             return response
         except Exception as e:
-            logger.exception("org_config_bulk_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            logger.warning("org_config_bulk_error", **error_log_fields(e))
+            return self._gm.bad_request(
+                f"Org configs could not be listed ({type(e).__name__})."
+            )

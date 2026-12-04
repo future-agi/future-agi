@@ -68,13 +68,14 @@ from agentcc.serializers.provider_credential import (
     extra_config_type_error,
     holds_saved_credentials,
     masked_value_error,
+    not_finite_error,
     stated_api_path_prefix,
     validated_service_account_json,
 )
 from agentcc.services.config_push import (
     _RULE_TO_REGISTRY,
     error_log_fields,
-    extra_config_secret_fallback,
+    kept_extra_config_secrets,
     push_all_org_configs_activity,
     push_org_config,
     validate_org_config,
@@ -82,7 +83,7 @@ from agentcc.services.config_push import (
 from agentcc.services.credential_manager import (
     CREDENTIAL_FIELD_SPELLINGS,
     SECRET_CREDENTIAL_FIELDS,
-    SECRET_FIELD_SPELLINGS,
+    STORED_CREDENTIAL_FIELDS,
     secret_keys_in,
 )
 from agentcc.services.gateway_client import (
@@ -746,6 +747,11 @@ class AgentccGatewayViewSet(ViewSet):
             if not provider_name or not provider_config:
                 return self._gm.bad_request("name and config are required")
             provider_config = _fold_credential_spellings(provider_config)
+            # JSON has no inf or nan, and a push holding one fails the
+            # gateway's bulk sync, so none is saved (text such as "NaN"
+            # included, which the contract reads as a number).
+            if reason := not_finite_error(provider_config, "config"):
+                return self._gm.bad_request(reason)
             lookup = {
                 "organization": org,
                 "provider_name": provider_name,
@@ -791,8 +797,6 @@ class AgentccGatewayViewSet(ViewSet):
             api_key = provider_config.pop("api_key", None)
             if api_key is not None and not isinstance(api_key, str):
                 return self._gm.bad_request("API key must be a string")
-            if isinstance(api_key, str):
-                api_key = api_key.strip()
             credential_fields = (
                 "api_secret",
                 "access_key",
@@ -814,6 +818,11 @@ class AgentccGatewayViewSet(ViewSet):
             # The push sends each credential to the gateway as stored, and a
             # value of another type fails the whole organization's push.
             if reason := credential_type_error(new_cred_values):
+                return self._gm.bad_request(reason)
+            # A masked value from a read is not a key, in any field. It is
+            # matched as sent: an older mask can end in a space or line break
+            # that trimming takes away.
+            if reason := masked_value_error(new_cred_values):
                 return self._gm.bad_request(reason)
             new_cred_values = {
                 k: v.strip() if isinstance(v, str) else v
@@ -859,9 +868,6 @@ class AgentccGatewayViewSet(ViewSet):
                 "display_name": provider_config.get("display_name", "")
                 or provider_name,
             }
-            # A masked value from a read is not a key, in any field.
-            if reason := masked_value_error(new_cred_values):
-                return self._gm.bad_request(reason)
             # What is left is stored, and read back, in plain text.
             if secret_keys := secret_keys_in(defaults["extra_config"]):
                 return self._gm.bad_request(
@@ -920,6 +926,17 @@ class AgentccGatewayViewSet(ViewSet):
                     if cred is not None and not moves
                     else {}
                 )
+                if sends_secret:
+                    # A new key keeps only credential fields beside it. The
+                    # push leaves out a provider whose credentials hold any
+                    # other name (a setting such as api_path_prefix, which no
+                    # read or move check sees), so a re-key repairs one. A
+                    # save without a key leaves such a row as it is.
+                    credentials = {
+                        key: value
+                        for key, value in credentials.items()
+                        if key in STORED_CREDENTIAL_FIELDS
+                    }
                 credentials.update(new_cred_values)
                 # A save that keeps the destination and sends no key keeps
                 # what an older save left under a secret name in extra_config;
@@ -930,19 +947,12 @@ class AgentccGatewayViewSet(ViewSet):
                 # stays in extra_config as it was. Every other entry the body
                 # leaves out is dropped, as update-provider always did.
                 migrated = {}
-                saved_extra = cred.extra_config if cred is not None else None
-                if not moves and not sends_secret and isinstance(saved_extra, dict):
-                    migrated = extra_config_secret_fallback(saved_extra, credentials)
+                if not moves and not sends_secret and cred is not None:
+                    migrated, kept = kept_extra_config_secrets(
+                        cred.extra_config, credentials
+                    )
                     credentials.update(migrated)
-                    defaults["extra_config"] = {
-                        **{
-                            key: value
-                            for key, value in saved_extra.items()
-                            if key not in SECRET_FIELD_SPELLINGS
-                            and secret_keys_in({key: value})
-                        },
-                        **defaults["extra_config"],
-                    }
+                    defaults["extra_config"] = {**kept, **defaults["extra_config"]}
                 has_credentials = isinstance(credentials.get("api_key"), str) and bool(
                     credentials["api_key"].strip()
                 )

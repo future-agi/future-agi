@@ -1,4 +1,5 @@
 import json
+import uuid
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -11,7 +12,9 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from agentcc.contracts.gateway_admin import ProviderConfig
+from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
+from agentcc.services.config_push import OrgConfigRejected, validate_org_config
 from agentcc.services.credential_manager import mask_key
 from agentcc.services.url_safety import (
     PROVIDER_URL_ERROR,
@@ -2821,11 +2824,16 @@ class TestSecretsOutsideTheEncryptedCredentials:
             "weight": 2,
         }
 
-    def test_a_whole_read_sent_back_with_a_masked_extra_config_secret_is_refused(
+    def test_a_whole_read_sent_back_with_a_masked_extra_config_secret_is_saved(
         self, secondary_org_context, secondary_org_client, pushes
     ):
+        # The placeholder means "keep". The encrypted credentials already
+        # hold an api_key, which the push prefers, so the old one in
+        # extra_config was never sent; it leaves extra_config, and the saved
+        # key stays as it was.
         org_b, _ = secondary_org_context
         cred = self._credential(org_b, extra_config={"apiKey": self.LEGACY_KEY})
+        saved = bytes(cred.encrypted_credentials)
         url = f"/agentcc/provider-credentials/{cred.id}/"
         shown = secondary_org_client.get(url).json()["result"]
 
@@ -2833,12 +2841,13 @@ class TestSecretsOutsideTheEncryptedCredentials:
             url, {**shown, "display_name": "Renamed"}, format="json"
         )
 
-        assert response.status_code == 400, response.json()
-        assert "extra_config cannot hold" in str(response.json())
-        pushes["direct"].assert_not_called()
+        assert response.status_code == 200, response.json()
+        assert self.LEGACY_KEY not in response.content.decode()
+        pushes["direct"].assert_called_once()
         cred.refresh_from_db()
-        assert cred.display_name == "Synthetic"
-        assert cred.extra_config == {"apiKey": self.LEGACY_KEY}
+        assert cred.display_name == "Renamed"
+        assert cred.extra_config == {}
+        assert bytes(cred.encrypted_credentials) == saved
 
     def test_patch_counts_a_key_in_extra_config_as_saved(
         self, secondary_org_context, secondary_org_client, pushes
@@ -3410,12 +3419,13 @@ def _contract_error_holding(key):
 
 @pytest.mark.integration
 @pytest.mark.api
-def test_a_push_the_contract_refuses_logs_and_answers_no_key(
+def test_a_provider_the_contract_refuses_is_left_out_and_logs_no_key(
     secondary_org_context, secondary_org_client, provider_dns
 ):
     # A row saved before credential types were checked holds its key in a
-    # value the contract refuses, so every push of the organization fails
-    # with an error whose text repeats the key.
+    # value the contract refuses, and the contract's error repeats it. That
+    # provider is left out of the push, logged by name and field only; the
+    # organization's other providers still push.
     provider_dns({})
     org_b, _ = secondary_org_context
     key = "sk-synthetic-refused-0012"
@@ -3449,14 +3459,79 @@ def test_a_push_the_contract_refuses_logs_and_answers_no_key(
         )
 
     assert response.status_code == 200, response.json()
-    assert response.json()["result"]["gateway_synced"] is False
-    client.return_value.set_org_config.assert_not_called()
+    assert response.json()["result"]["gateway_synced"] is True
+    client.return_value.set_org_config.assert_called_once()
+    _, payload = client.return_value.set_org_config.call_args.args
+    assert set(payload["providers"]) == {"custom"}
     assert key not in response.content.decode()
     events = {call.args[0]: call.kwargs for call in push_logger.warning.call_args_list}
-    assert events["config_push_error"]["error_type"] == "ValidationError"
-    assert ["api_key"] in events["config_push_error"]["error_locations"]
+    assert events["provider_config_refused"]["provider"] == "legacy"
+    assert events["provider_config_refused"]["fields"] == ["api_key"]
+    assert "config_push_error" not in events
     for logger in (push_logger, view_logger):
         assert key not in str(logger.mock_calls)
+
+
+def _refused_row(org, key):
+    """A row saved before credential types were checked: its key is held in a
+    value the contract refuses, and the contract's error repeats it."""
+    _contract_error_holding(key)
+    return AgentccProviderCredential.no_workspace_objects.create(
+        organization=org,
+        provider_name="legacy",
+        display_name="Legacy",
+        encrypted_credentials=CredentialManager.encrypt({"api_key": {"value": key}}),
+        base_url="https://api.provider.example/v1",
+        api_format="openai",
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_an_org_config_save_with_a_refused_provider_logs_no_key(
+    secondary_org_context, secondary_org_client
+):
+    # validate_org_config builds the push for every org-config save. The row
+    # no longer stops it, and no log line, traceback included, carries the
+    # key.
+    org_b, _ = secondary_org_context
+    key = "sk-synthetic-refused-0014"
+    _refused_row(org_b, key)
+
+    with (
+        patch("agentcc.services.config_push.get_gateway_client"),
+        patch("agentcc.services.config_push.logger") as push_logger,
+        patch("agentcc.views.gateway.logger") as view_logger,
+    ):
+        response = secondary_org_client.post(
+            "/agentcc/gateways/default/update-config/",
+            {"routing": {"strategy": "round_robin"}},
+            format="json",
+        )
+
+    assert response.status_code == 200, response.json()
+    assert key not in response.content.decode()
+    for logger in (push_logger, view_logger):
+        assert key not in str(logger.mock_calls)
+
+
+def test_a_rejected_org_config_carries_no_chained_contract_error():
+    # The contract's error repeats the value it refused; chained, it would be
+    # printed in any traceback a caller logs.
+    config = AgentccOrgConfig(
+        organization_id=uuid.uuid4(),
+        routing={"strategy": {"value": "sk-synthetic-refused-0015"}},
+    )
+    with (
+        patch("agentcc.services.config_push._load_guardrail_policies", return_value=[]),
+        patch("agentcc.services.config_push._assemble_providers", return_value={}),
+        pytest.raises(OrgConfigRejected) as rejected,
+    ):
+        validate_org_config(config)
+
+    assert rejected.value.__cause__ is None
+    assert rejected.value.__suppress_context__ is True
+    assert "sk-synthetic-refused-0015" not in str(rejected.value)
 
 
 @pytest.mark.integration
@@ -3499,3 +3574,495 @@ def test_an_update_provider_error_logs_and_answers_no_key(
     assert events["update_provider_error"]["error_locations"] == [["api_key"]]
     assert key not in str(logger.mock_calls)
     logger.exception.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestEverySaveRouteChecksValuesAlike:
+    """Create, PATCH/PUT, rotate and update-provider check the same things."""
+
+    CREATE_URL = "/agentcc/provider-credentials/"
+    UPDATE_URL = "/agentcc/gateways/default/update-provider/"
+    SAVED_URL = "https://api.provider.example/v1"
+    DECIDER_URL = "https://decider.provider.example"
+    SAVED_KEY = "sk-synthetic-saved-0001"
+    NEW_KEY = "sk-synthetic-next-0002"
+    VERTEX_CONFIG = {"gcp_project": "demo-project", "gcp_location": "us-central1"}
+    VERTEX_URL = (
+        "https://us-central1-aiplatform.googleapis.com/v1beta1"
+        "/projects/demo-project/locations/us-central1"
+    )
+
+    @pytest.fixture(autouse=True)
+    def dns(self, provider_dns):
+        return provider_dns({})
+
+    @pytest.fixture(autouse=True)
+    def pushes(self):
+        with (
+            patch(_PUSH_TARGET, return_value=True) as direct,
+            patch(_GATEWAY_PUSH_TARGET, return_value=True) as gateway,
+        ):
+            yield {"direct": direct, "gateway": gateway}
+
+    def _credential(self, org, credentials=None, **fields):
+        values = {
+            "provider_name": "custom",
+            "display_name": "Synthetic",
+            "encrypted_credentials": CredentialManager.encrypt(
+                {"api_key": self.SAVED_KEY} if credentials is None else credentials
+            ),
+            "base_url": self.SAVED_URL,
+            "api_format": "openai",
+            "models_list": ["model-a"],
+        }
+        values.update(fields)
+        return AgentccProviderCredential.no_workspace_objects.create(
+            organization=org, **values
+        )
+
+    def _keyless(self, org):
+        return self._credential(
+            org,
+            provider_name="custom-systemone",
+            base_url=self.DECIDER_URL,
+            api_format="systemone",
+        )
+
+    def _create(self, client, credentials, **fields):
+        return client.post(
+            self.CREATE_URL,
+            {
+                "provider_name": "custom",
+                "credentials": credentials,
+                "base_url": self.SAVED_URL,
+                **fields,
+            },
+            format="json",
+        )
+
+    def _patch(self, client, cred, body, method="patch"):
+        return getattr(client, method)(
+            f"{self.CREATE_URL}{cred.id}/", body, format="json"
+        )
+
+    def _rotate(self, client, cred, credentials):
+        return client.post(
+            f"{self.CREATE_URL}{cred.id}/rotate/",
+            {"credentials": credentials},
+            format="json",
+        )
+
+    def _update(self, client, name="custom", **config):
+        body = {
+            "base_url": self.SAVED_URL,
+            "api_format": "openai",
+            "models": ["model-b"],
+            **config,
+        }
+        return client.post(
+            self.UPDATE_URL, {"name": name, "config": body}, format="json"
+        )
+
+    def _stored(self, cred):
+        cred.refresh_from_db()
+        return CredentialManager.decrypt(bytes(cred.encrypted_credentials))
+
+    # -- a setting the push takes from the row's own column ----------------
+
+    @pytest.mark.parametrize("method", ["patch", "put"])
+    def test_a_read_sent_back_with_a_column_setting_in_extra_config_is_saved(
+        self, secondary_org_context, secondary_org_client, pushes, method
+    ):
+        # The push sends the row's own timeout over extra_config's, so a
+        # "30s" stored there was never sent and cannot fail a push.
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b, extra_config={"timeout": "30s", "weight": 2})
+        url = f"{self.CREATE_URL}{cred.id}/"
+        shown = secondary_org_client.get(url).json()["result"]
+
+        response = self._patch(
+            secondary_org_client,
+            cred,
+            {**shown, "display_name": "Renamed"},
+            method,
+        )
+
+        assert response.status_code == 200, response.json()
+        cred.refresh_from_db()
+        assert cred.display_name == "Renamed"
+        assert cred.extra_config == {"timeout": "30s", "weight": 2}
+
+    # -- a keyless System One endpoint --------------------------------------
+
+    @pytest.mark.parametrize("route", ["patch", "rotate"])
+    def test_an_empty_key_is_saved_for_a_keyless_endpoint(
+        self, secondary_org_context, secondary_org_client, pushes, route
+    ):
+        # Create lets a Generic System One endpoint go without a key, and so
+        # do PATCH and rotate now.
+        org_b, _ = secondary_org_context
+        cred = self._keyless(org_b)
+
+        if route == "patch":
+            response = self._patch(
+                secondary_org_client, cred, {"credentials": {"api_key": ""}}
+            )
+        else:
+            response = self._rotate(secondary_org_client, cred, {"api_key": ""})
+
+        assert response.status_code == 200, response.json()
+        assert self._stored(cred) == {"api_key": ""}
+
+    @pytest.mark.parametrize("route", ["patch", "rotate"])
+    def test_an_empty_key_is_still_refused_for_a_vendor_endpoint(
+        self, secondary_org_context, secondary_org_client, pushes, route
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(
+            org_b,
+            provider_name="typesafe",
+            base_url="https://api.typesafe.ai",
+            api_format="systemone",
+        )
+
+        if route == "patch":
+            response = self._patch(
+                secondary_org_client, cred, {"credentials": {"api_key": ""}}
+            )
+        else:
+            response = self._rotate(secondary_org_client, cred, {"api_key": ""})
+
+        assert response.status_code == 400, response.json()
+        assert "api_key" in str(response.json())
+        assert self._stored(cred) == {"api_key": self.SAVED_KEY}
+
+    # -- an older mask with a trailing space or line break ------------------
+
+    @pytest.mark.parametrize("route", ["create", "patch", "rotate", "update"])
+    def test_an_older_mask_ending_in_a_line_break_is_refused(
+        self, secondary_org_context, secondary_org_client, pushes, route
+    ):
+        # An older read showed the first and last four characters of a key
+        # saved with a trailing space and line break. Trimmed, the mask has
+        # lost its shape, so it is matched as sent.
+        org_b, _ = secondary_org_context
+        stale = mask_key(self.SAVED_KEY + " \n")
+        assert stale.endswith(" \n")
+        cred = self._credential(org_b) if route != "create" else None
+
+        if route == "create":
+            response = self._create(secondary_org_client, {"api_key": stale})
+        elif route == "patch":
+            response = self._patch(
+                secondary_org_client, cred, {"credentials": {"api_key": stale}}
+            )
+        elif route == "rotate":
+            response = self._rotate(secondary_org_client, cred, {"api_key": stale})
+        else:
+            response = self._update(secondary_org_client, api_key=stale)
+
+        assert response.status_code == 400, response.json()
+        assert "not the masked value" in str(response.json())
+        if cred is None:
+            assert not AgentccProviderCredential.no_workspace_objects.filter(
+                organization=org_b
+            ).exists()
+        else:
+            assert self._stored(cred) == {"api_key": self.SAVED_KEY}
+
+    # -- service-account JSON and URL messages ------------------------------
+
+    @pytest.mark.parametrize(
+        ("service_account", "message"),
+        [
+            ("not-json", "Paste valid Google service-account JSON."),
+            ("x" * 65537, "Paste valid Google service-account JSON (64 KB maximum)."),
+            (
+                '{"type":"service_account"}',
+                "The JSON must be a Google service-account key with a project ID.",
+            ),
+            (
+                json.dumps(
+                    {
+                        "type": "service_account",
+                        "project_id": "demo-project",
+                        "client_email": "synthetic@demo-project.example",
+                        "private_key": "synthetic-not-a-key",
+                        "token_uri": "https://oauth2.googleapis.com/token",
+                    }
+                ),
+                "The service-account private key is invalid.",
+            ),
+        ],
+    )
+    def test_update_provider_names_what_is_wrong_with_a_service_account(
+        self,
+        secondary_org_context,
+        secondary_org_client,
+        pushes,
+        service_account,
+        message,
+    ):
+        org_b, _ = secondary_org_context
+
+        response = self._update(
+            secondary_org_client,
+            name="vertex",
+            service_account_json=service_account,
+            **self.VERTEX_CONFIG,
+        )
+
+        assert response.status_code == 400, response.json()
+        assert response.json()["message"] == message
+        assert "synthetic-not-a-key" not in response.content.decode()
+        pushes["gateway"].assert_not_called()
+        assert not AgentccProviderCredential.no_workspace_objects.filter(
+            organization=org_b
+        ).exists()
+
+    @pytest.mark.parametrize(
+        ("config", "message"),
+        [
+            ({"gcp_project": "X"}, "Enter a valid Google Cloud project ID."),
+            ({"gcp_location": "!"}, "Enter a valid Vertex AI location."),
+        ],
+    )
+    def test_update_provider_names_a_wrong_vertex_project_or_location(
+        self, secondary_org_context, secondary_org_client, pushes, config, message
+    ):
+        response = self._update(
+            secondary_org_client,
+            name="vertex",
+            service_account_json=_service_account_json(),
+            **{**self.VERTEX_CONFIG, **config},
+        )
+
+        assert response.status_code == 400, response.json()
+        assert response.json()["message"] == message
+        pushes["gateway"].assert_not_called()
+
+    def test_update_provider_refuses_a_service_account_outside_vertex(
+        self, secondary_org_context, secondary_org_client, pushes
+    ):
+        response = self._update(
+            secondary_org_client, service_account_json=_service_account_json()
+        )
+
+        assert response.status_code == 400, response.json()
+        assert response.json()["message"] == (
+            "Google service-account credentials can only be used with Vertex AI."
+        )
+        assert "PRIVATE KEY" not in response.content.decode()
+
+    @pytest.mark.parametrize(
+        "base_url",
+        ["ftp://api.provider.example/v1", "http://:8080", "http://bad host/v1"],
+    )
+    def test_update_provider_names_an_invalid_base_url(
+        self, secondary_org_context, secondary_org_client, pushes, base_url
+    ):
+        org_b, _ = secondary_org_context
+
+        response = self._update(
+            secondary_org_client, base_url=base_url, api_key=self.NEW_KEY
+        )
+
+        assert response.status_code == 400, response.json()
+        assert response.json()["message"] == "Enter a valid URL."
+        assert not AgentccProviderCredential.no_workspace_objects.filter(
+            organization=org_b
+        ).exists()
+
+    @pytest.mark.parametrize(
+        ("service_account", "message"),
+        [
+            ("not-json", "Paste valid Google service-account JSON."),
+            (
+                '{"type":"service_account"}',
+                "The JSON must be a Google service-account key with a project ID.",
+            ),
+        ],
+    )
+    def test_create_checks_a_service_account_as_update_provider_does(
+        self,
+        secondary_org_context,
+        secondary_org_client,
+        pushes,
+        service_account,
+        message,
+    ):
+        org_b, _ = secondary_org_context
+
+        response = self._create(
+            secondary_org_client,
+            {"service_account_json": service_account},
+            provider_name="vertex",
+            base_url=self.VERTEX_URL,
+            api_format="gemini",
+        )
+
+        assert response.status_code == 400, response.json()
+        assert message in str(response.json())
+        pushes["direct"].assert_not_called()
+        assert not AgentccProviderCredential.no_workspace_objects.filter(
+            organization=org_b
+        ).exists()
+
+    def test_create_saves_a_valid_service_account(
+        self, secondary_org_context, secondary_org_client, pushes
+    ):
+        org_b, _ = secondary_org_context
+        key = _service_account_json()
+
+        response = self._create(
+            secondary_org_client,
+            {"service_account_json": key},
+            provider_name="vertex",
+            base_url=self.VERTEX_URL,
+            api_format="gemini",
+        )
+
+        assert response.status_code == 201, response.json()
+        assert "PRIVATE KEY" not in response.content.decode()
+        cred = AgentccProviderCredential.no_workspace_objects.get(
+            organization=org_b, provider_name="vertex"
+        )
+        assert self._stored(cred) == {"service_account_json": key}
+
+    # -- numbers that are not finite ---------------------------------------
+
+    NOT_FINITE = [
+        {"weight": "NaN"},
+        {"weight": "1e999"},
+        {"timeout": "inf"},
+        {"maxConcurrent": "-Infinity"},
+        {"conn_pool_size": "nan"},
+    ]
+
+    @pytest.mark.parametrize("extra_config", NOT_FINITE)
+    def test_create_refuses_a_number_that_is_not_finite(
+        self, secondary_org_context, secondary_org_client, pushes, extra_config
+    ):
+        org_b, _ = secondary_org_context
+
+        response = self._create(
+            secondary_org_client,
+            {"api_key": self.NEW_KEY},
+            extra_config=extra_config,
+        )
+
+        assert response.status_code == 400, response.json()
+        assert "not finite" in str(response.json())
+        assert not AgentccProviderCredential.no_workspace_objects.filter(
+            organization=org_b
+        ).exists()
+
+    @pytest.mark.parametrize("method", ["patch", "put"])
+    @pytest.mark.parametrize("extra_config", NOT_FINITE)
+    def test_patch_and_put_refuse_a_number_that_is_not_finite(
+        self, secondary_org_context, secondary_org_client, pushes, extra_config, method
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b)
+
+        response = self._patch(
+            secondary_org_client, cred, {"extra_config": extra_config}, method
+        )
+
+        assert response.status_code == 400, response.json()
+        assert "not finite" in str(response.json())
+        pushes["direct"].assert_not_called()
+        cred.refresh_from_db()
+        assert cred.extra_config == {}
+
+    @pytest.mark.parametrize(
+        "config",
+        [
+            *NOT_FINITE,
+            {"default_timeout": "NaN"},
+            {"max_concurrent": "inf"},
+        ],
+    )
+    def test_update_provider_refuses_a_number_that_is_not_finite(
+        self, secondary_org_context, secondary_org_client, pushes, config
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b)
+
+        response = self._update(secondary_org_client, **config)
+
+        assert response.status_code == 400, response.json()
+        assert "not finite" in response.json()["message"]
+        pushes["gateway"].assert_not_called()
+        cred.refresh_from_db()
+        assert cred.extra_config == {}
+        assert cred.models_list == ["model-a"]
+
+    def test_a_finite_number_given_as_text_is_still_saved(
+        self, secondary_org_context, secondary_org_client, pushes
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b)
+
+        response = self._patch(
+            secondary_org_client, cred, {"extra_config": {"weight": "2.5"}}
+        )
+
+        assert response.status_code == 200, response.json()
+        cred.refresh_from_db()
+        assert cred.extra_config == {"weight": "2.5"}
+
+    # -- only credential fields in the encrypted credentials ---------------
+
+    BAD_CREDENTIAL_NAMES = [
+        {"api_key": NEW_KEY, "weight": "NaN"},
+        {"api_key": NEW_KEY, "weight": "2"},
+        {"api_key": NEW_KEY, "api_path_prefix": "/elsewhere"},
+        {"api_key": NEW_KEY, "base_url": "https://api.next.example"},
+    ]
+
+    @pytest.mark.parametrize("route", ["create", "patch", "rotate"])
+    @pytest.mark.parametrize("credentials", BAD_CREDENTIAL_NAMES)
+    def test_a_setting_sent_in_the_credentials_is_refused(
+        self, secondary_org_context, secondary_org_client, pushes, route, credentials
+    ):
+        # The push would send it over the row's own setting, out of sight of
+        # every read and of the move check, or leave the provider out.
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b) if route != "create" else None
+
+        if route == "create":
+            response = self._create(secondary_org_client, credentials)
+        elif route == "patch":
+            response = self._patch(
+                secondary_org_client, cred, {"credentials": credentials}
+            )
+        else:
+            response = self._rotate(secondary_org_client, cred, credentials)
+
+        assert response.status_code == 400, response.json()
+        assert "can only hold the provider's keys" in str(response.json())
+        assert self.NEW_KEY not in response.content.decode()
+        if cred is None:
+            assert not AgentccProviderCredential.no_workspace_objects.filter(
+                organization=org_b
+            ).exists()
+        else:
+            assert self._stored(cred) == {"api_key": self.SAVED_KEY}
+
+    def test_a_re_key_through_update_provider_drops_a_setting_in_the_credentials(
+        self, secondary_org_context, secondary_org_client, pushes
+    ):
+        # A row saved before names were checked holds a prefix in its
+        # credentials. A new key keeps only credential fields beside it.
+        org_b, _ = secondary_org_context
+        cred = self._credential(
+            org_b,
+            credentials={"api_key": self.SAVED_KEY, "api_path_prefix": "/elsewhere"},
+        )
+
+        response = self._update(secondary_org_client, api_key=self.NEW_KEY)
+
+        assert response.status_code == 200, response.json()
+        assert self._stored(cred) == {"api_key": self.NEW_KEY}

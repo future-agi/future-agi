@@ -18,7 +18,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from agentcc.models.provider_credential import AgentccProviderCredential
-from agentcc.serializers.provider_credential import MASKED_PLACEHOLDER
+from agentcc.serializers.provider_credential import (
+    DEFAULT_API_PATH_PREFIX,
+    MASKED_PLACEHOLDER,
+    normalized_api_path_prefix,
+)
 from agentcc.services.config_push import _assemble_providers
 from integrations.services.credentials import CredentialManager
 
@@ -156,6 +160,32 @@ ROWS = {
         "shown_prefix": "/openai/v1",
         "secrets": [SAVED_KEY],
     },
+    # A System One vendor row with a stated prefix, which the gateway applies
+    # to the format. The dialog shows no prefix field for it.
+    "system_one_prefix": {
+        "provider_name": "typesafe",
+        "credentials": {"api_key": SAVED_KEY},
+        "base_url": "https://api.typesafe.ai",
+        "api_format": "systemone",
+        "extra_config": {"api_path_prefix": "/api"},
+        "shown_credentials": {"api_key": MASKED_PLACEHOLDER},
+        "shown_extra_config": {"api_path_prefix": "/api"},
+        "shown_prefix": "/api",
+        "secrets": [SAVED_KEY],
+    },
+    # An anthropic row with a stated prefix, which the gateway ignores for the
+    # format: it always calls /v1 (anthropic.go).
+    "anthropic_prefix": {
+        "provider_name": "anthropic",
+        "credentials": {"api_key": SAVED_KEY},
+        "base_url": "https://api.anthropic.com",
+        "api_format": "anthropic",
+        "extra_config": {"api_path_prefix": "/api"},
+        "shown_credentials": {"api_key": MASKED_PLACEHOLDER},
+        "shown_extra_config": {"api_path_prefix": "/api"},
+        "shown_prefix": "/api",
+        "secrets": [SAVED_KEY],
+    },
 }
 
 LEGACY = "legacy_extra_config_secret"
@@ -271,6 +301,13 @@ def _dialog_save(name, shown):
         "api_format": api_format,
     }
     if api_format == "openai":  # withApiPathPrefix
+        config["api_path_prefix"] = shown["api_path_prefix"]
+    elif (
+        # keptPathPrefix: any other format's saved prefix goes back as it
+        # was, unless it is the default the config read shows for none.
+        normalized_api_path_prefix(shown["api_path_prefix"])
+        != DEFAULT_API_PATH_PREFIX
+    ):
         config["api_path_prefix"] = shown["api_path_prefix"]
     if name == "vertex":
         match = _VERTEX_SETTINGS.match(shown["base_url"] or "")
@@ -390,15 +427,15 @@ def test_a_read_sent_back_unchanged_keeps_the_row_and_its_config_push(
 
 
 @pytest.mark.parametrize("method", ["patch", "put"])
-def test_an_old_row_read_sent_back_with_its_masked_extra_config_key_is_refused(
+def test_an_old_row_read_sent_back_with_its_masked_extra_config_key_keeps_it(
     auth_client, organization, gateway, method
 ):
     # The read shows the key an older save left in extra_config as the
-    # placeholder, and extra_config refuses any value under a secret name.
-    # Nothing is written or pushed; the row keeps its key and its push.
+    # placeholder, which means "keep". The save moves it into the encrypted
+    # credentials, as update-provider's dialog save does, and the push sends
+    # the same key. It is not a rotation.
     name = ROWS[LEGACY]["provider_name"]
     cred = _seed(organization, LEGACY)
-    saved_bytes = bytes(cred.encrypted_credentials)
     before = _saved(cred)
     push_before = _push_entry_now(organization, name)
     assert push_before["api_key"] == LEGACY_KEY
@@ -408,13 +445,225 @@ def test_an_old_row_read_sent_back_with_its_masked_extra_config_key_is_refused(
 
     response = getattr(auth_client, method)(url, shown, format="json")
 
+    assert response.status_code == 200, response.json()
+    assert LEGACY_KEY not in response.content.decode()
+    assert _saved(cred) == {
+        **before,
+        "credentials": {"api_key": LEGACY_KEY},
+        "extra_config": {},
+    }
+    assert cred.last_rotated_at is None
+    pushed = _pushed(gateway, organization, name)
+    assert pushed == push_before
+    assert pushed["api_key"] == LEGACY_KEY
+
+
+def test_a_partial_extra_config_patch_keeps_the_key_the_push_reads(
+    auth_client, organization, gateway
+):
+    # extra_config replaces the saved one whole. An entry it leaves out under
+    # a secret name is kept: the key the push read from there moves into the
+    # encrypted credentials, so the push still signs in with it.
+    name = ROWS[LEGACY]["provider_name"]
+    cred = _seed(organization, LEGACY)
+    before = _saved(cred)
+    push_before = _push_entry_now(organization, name)
+
+    response = auth_client.patch(
+        f"{CREDENTIALS_URL}{cred.id}/",
+        {"extra_config": {"weight": 2}},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.json()
+    assert _saved(cred) == {
+        **before,
+        "credentials": {"api_key": LEGACY_KEY},
+        "extra_config": {"weight": 2},
+    }
+    assert cred.last_rotated_at is None
+    pushed = _pushed(gateway, organization, name)
+    assert pushed == {**push_before, "weight": 2}
+    assert pushed["api_key"] == LEGACY_KEY
+
+
+def test_a_placeholder_inside_an_extra_config_entry_keeps_the_saved_value(
+    auth_client, organization, gateway
+):
+    # A read masks a secret-named value at any depth. Sent back inside an
+    # entry the request edits, it keeps the saved value there; a secret-named
+    # entry the request leaves out, which the push never sends, stays too.
+    header = "Bearer synthetic-header-0006"
+    other = "synthetic-client-secret-0005"
+    cred = _seed(
+        organization,
+        LEGACY,
+        extra_config={
+            "apiKey": LEGACY_KEY,
+            "headers": {"Authorization": header, "X-Team": "a"},
+            "clientSecret": other,
+        },
+    )
+    url = f"{CREDENTIALS_URL}{cred.id}/"
+    shown = auth_client.get(url).json()["result"]["extra_config"]
+    assert shown["headers"] == {"Authorization": MASKED_PLACEHOLDER, "X-Team": "a"}
+
+    response = auth_client.patch(
+        url,
+        {"extra_config": {"headers": {**shown["headers"], "X-Team": "b"}}},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.json()
+    body = response.content.decode()
+    for secret in (LEGACY_KEY, header, other):
+        assert secret not in body
+    saved = _saved(cred)
+    assert saved["extra_config"] == {
+        "clientSecret": other,
+        "headers": {"Authorization": header, "X-Team": "b"},
+    }
+    assert saved["credentials"] == {"api_key": LEGACY_KEY}
+
+
+@pytest.mark.parametrize(
+    "extra_config",
+    [
+        # A secret sent in plain text is still refused.
+        {"apiKey": "sk-synthetic-plain-0007"},
+        {"headers": {"Authorization": "Bearer synthetic-plain-0007"}},
+    ],
+)
+def test_a_new_secret_in_extra_config_is_still_refused(
+    auth_client, organization, gateway, extra_config
+):
+    cred = _seed(organization, LEGACY)
+    before = _saved(cred)
+
+    response = auth_client.patch(
+        f"{CREDENTIALS_URL}{cred.id}/", {"extra_config": extra_config}, format="json"
+    )
+
     assert response.status_code == 400, response.json()
     assert "extra_config cannot hold" in str(response.json())
-    assert LEGACY_KEY not in response.content.decode()
+    assert "synthetic-plain-0007" not in response.content.decode()
     gateway.set_org_config.assert_not_called()
     assert _saved(cred) == before
-    assert bytes(cred.encrypted_credentials) == saved_bytes
-    assert _push_entry_now(organization, name) == push_before
+
+
+def test_a_placeholder_does_not_carry_a_saved_key_to_a_new_destination(
+    auth_client, organization, gateway
+):
+    # The placeholder keeps the saved key only where it was saved for: a
+    # move with it still needs the key typed again.
+    cred = _seed(organization, LEGACY)
+    before = _saved(cred)
+
+    response = auth_client.patch(
+        f"{CREDENTIALS_URL}{cred.id}/",
+        {
+            "base_url": "https://decider.next.example",
+            "extra_config": {"apiKey": MASKED_PLACEHOLDER},
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400, response.json()
+    assert "Re-enter the API key" in response.json()["message"]
+    gateway.set_org_config.assert_not_called()
+    assert _saved(cred) == before
+
+
+# Secrets an older save left in extra_config that the push reads, beside the
+# encrypted credentials. The push fills a field the credentials lack from them.
+OLD_AWS_PAIR = {
+    "awsAccessKeyId": "synthetic-access-key-0008",
+    "awsSecretAccessKey": "synthetic-aws-secret-0008",
+}
+NEW_KEY = "sk-synthetic-next-0009"
+
+
+def _rotate(client, cred, credentials):
+    return client.post(
+        f"{CREDENTIALS_URL}{cred.id}/rotate/",
+        {"credentials": credentials},
+        format="json",
+    )
+
+
+def _patch_key(client, cred, credentials):
+    return client.patch(
+        f"{CREDENTIALS_URL}{cred.id}/", {"credentials": credentials}, format="json"
+    )
+
+
+def _patch_key_with_read(client, cred, credentials):
+    url = f"{CREDENTIALS_URL}{cred.id}/"
+    shown = client.get(url).json()["result"]
+    return client.patch(
+        url,
+        {"credentials": credentials, "extra_config": shown["extra_config"]},
+        format="json",
+    )
+
+
+@pytest.mark.parametrize("save", [_rotate, _patch_key, _patch_key_with_read])
+def test_new_credentials_drop_the_old_secrets_the_push_reads(
+    auth_client, organization, gateway, save
+):
+    # New credentials replace every saved secret. Left in extra_config, the
+    # old AWS pair would still be pushed beside the new api_key, and a later
+    # save without a key would move it into the encrypted credentials.
+    name = ROWS["no_stored_prefix"]["provider_name"]
+    cred = _seed(
+        organization,
+        "no_stored_prefix",
+        extra_config={**OLD_AWS_PAIR, "weight": 2},
+    )
+    assert _push_entry_now(organization, name)["aws_access_key_id"] == (
+        OLD_AWS_PAIR["awsAccessKeyId"]
+    )
+
+    response = save(auth_client, cred, {"api_key": NEW_KEY})
+
+    assert response.status_code == 200, response.json()
+    saved = _saved(cred)
+    assert saved["credentials"] == {"api_key": NEW_KEY}
+    assert saved["extra_config"] == {"weight": 2}
+    pushed = _pushed(gateway, organization, name)
+    assert pushed["api_key"] == NEW_KEY
+    assert "aws_access_key_id" not in pushed
+    assert "aws_secret_access_key" not in pushed
+
+
+def test_a_save_without_new_credentials_keeps_the_old_secrets_the_push_reads(
+    auth_client, organization, gateway
+):
+    # The other side of the rule above: with no new credentials, the same
+    # secrets are kept, moved into the encrypted credentials.
+    name = ROWS["no_stored_prefix"]["provider_name"]
+    cred = _seed(
+        organization,
+        "no_stored_prefix",
+        extra_config={**OLD_AWS_PAIR, "weight": 2},
+    )
+    push_before = _push_entry_now(organization, name)
+
+    response = auth_client.patch(
+        f"{CREDENTIALS_URL}{cred.id}/",
+        {"extra_config": {"weight": 3}},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.json()
+    saved = _saved(cred)
+    assert saved["credentials"] == {
+        "api_key": SAVED_KEY,
+        "aws_access_key_id": OLD_AWS_PAIR["awsAccessKeyId"],
+        "aws_secret_access_key": OLD_AWS_PAIR["awsSecretAccessKey"],
+    }
+    assert saved["extra_config"] == {"weight": 3}
+    assert _pushed(gateway, organization, name) == {**push_before, "weight": 3}
 
 
 def test_an_old_row_read_sent_back_without_extra_config_keeps_its_key_and_push(
@@ -650,6 +899,116 @@ def test_a_dialog_save_resets_an_extra_config_setting_it_does_not_send(
     assert bytes(cred.encrypted_credentials) == saved_bytes
     pushed = _pushed(gateway, organization, name)
     assert pushed == {k: v for k, v in push_before.items() if k != "weight"}
+
+
+@pytest.mark.parametrize("row", ["system_one_prefix", "anthropic_prefix"])
+def test_a_dialog_save_keeps_a_prefix_the_dialog_does_not_edit(
+    auth_client, organization, gateway, row
+):
+    # The dialog shows no prefix field for these formats and sends the saved
+    # prefix back, so a save that changes nothing keeps the row, its key and
+    # its push.
+    cred, saved_bytes, before, push_before, response = _save_through_the_dialog(
+        auth_client, organization, row
+    )
+
+    assert response.status_code == 200, response.json()
+    assert _saved(cred) == before
+    assert bytes(cred.encrypted_credentials) == saved_bytes
+    assert _pushed(gateway, organization, ROWS[row]["provider_name"]) == push_before
+
+
+def test_a_dialog_save_of_a_keyless_endpoint_with_a_saved_key_and_prefix_keeps_it(
+    auth_client, organization, gateway
+):
+    # A Generic System One endpoint may be keyless, so a move would clear its
+    # key with an empty one. A save that keeps the prefix is no move.
+    cred, saved_bytes, before, push_before, response = _save_through_the_dialog(
+        auth_client,
+        organization,
+        "keyless_system_one",
+        credentials={"api_key": SAVED_KEY},
+        extra_config={"api_path_prefix": "/api"},
+    )
+
+    assert response.status_code == 200, response.json()
+    assert _saved(cred) == before
+    assert before["credentials"] == {"api_key": SAVED_KEY}
+    assert bytes(cred.encrypted_credentials) == saved_bytes
+    name = ROWS["keyless_system_one"]["provider_name"]
+    assert _pushed(gateway, organization, name) == push_before
+
+
+def test_a_save_without_the_prefix_keeps_the_key_where_the_format_ignores_it(
+    auth_client, organization, gateway
+):
+    # A body without the prefix (the dialog before it sent the saved one
+    # back, or any API client) drops it from extra_config. The gateway never
+    # applies a prefix to the anthropic format, so the key is kept.
+    name = ROWS["anthropic_prefix"]["provider_name"]
+    cred = _seed(organization, "anthropic_prefix")
+    saved_bytes = bytes(cred.encrypted_credentials)
+    before = _saved(cred)
+    push_before = _push_entry_now(organization, name)
+    _, shown = _config_entry(auth_client, name)
+    body = _dialog_save(name, shown)
+    del body["config"]["api_path_prefix"]
+
+    response = auth_client.post(UPDATE_PROVIDER_URL, body, format="json")
+
+    assert response.status_code == 200, response.json()
+    assert _saved(cred) == {**before, "extra_config": {}}
+    assert bytes(cred.encrypted_credentials) == saved_bytes
+    pushed = _pushed(gateway, organization, name)
+    assert pushed == {k: v for k, v in push_before.items() if k != "api_path_prefix"}
+    assert pushed["api_key"] == SAVED_KEY
+
+
+def test_a_patch_without_the_prefix_keeps_the_key_where_the_format_ignores_it(
+    auth_client, organization, gateway
+):
+    cred = _seed(organization, "anthropic_prefix")
+    saved_bytes = bytes(cred.encrypted_credentials)
+    before = _saved(cred)
+
+    response = auth_client.patch(
+        f"{CREDENTIALS_URL}{cred.id}/", {"extra_config": {}}, format="json"
+    )
+
+    assert response.status_code == 200, response.json()
+    assert _saved(cred) == {**before, "extra_config": {}}
+    assert bytes(cred.encrypted_credentials) == saved_bytes
+
+
+@pytest.mark.parametrize("route", ["update-provider", "patch"])
+@pytest.mark.parametrize("prefix", [None, "/other"])
+def test_a_prefix_change_where_the_format_applies_it_still_needs_the_key(
+    auth_client, organization, gateway, route, prefix
+):
+    # System One builds its URL with the prefix, so leaving it out (back to
+    # the default) or changing it is a new address for the saved key.
+    name = ROWS["system_one_prefix"]["provider_name"]
+    cred = _seed(organization, "system_one_prefix")
+    before = _saved(cred)
+    extra_config = {} if prefix is None else {"api_path_prefix": prefix}
+
+    if route == "patch":
+        response = auth_client.patch(
+            f"{CREDENTIALS_URL}{cred.id}/",
+            {"extra_config": extra_config},
+            format="json",
+        )
+    else:
+        _, shown = _config_entry(auth_client, name)
+        body = _dialog_save(name, shown)
+        body["config"].pop("api_path_prefix")
+        body["config"].update(extra_config)
+        response = auth_client.post(UPDATE_PROVIDER_URL, body, format="json")
+
+    assert response.status_code == 400, response.json()
+    assert "Re-enter the API key" in response.json()["message"]
+    gateway.set_org_config.assert_not_called()
+    assert _saved(cred) == before
 
 
 # ----------------------------------------------------------------------------

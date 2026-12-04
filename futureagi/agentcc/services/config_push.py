@@ -33,7 +33,10 @@ from agentcc.models import AgentccOrgConfig
 from agentcc.org_config_defaults import normalize_cache_config
 from agentcc.services.credential_manager import (
     CREDENTIAL_FIELD_SPELLINGS,
+    LEGACY_CREDENTIAL_NAMES,
     SECRET_FIELD_SPELLINGS,
+    STORED_CREDENTIAL_FIELDS,
+    secret_keys_in,
 )
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from tfc.temporal.drop_in import temporal_activity
@@ -77,11 +80,7 @@ _RULE_PROVIDER_DEFAULTS = {
     "mcp-security": "mcp_security",
 }
 
-_PROVIDER_CREDENTIAL_ALIASES = {
-    "access_key": "aws_access_key_id",
-    "secret_key": "aws_secret_access_key",
-    "region": "aws_region",
-}
+_PROVIDER_CREDENTIAL_ALIASES = LEGACY_CREDENTIAL_NAMES
 
 
 def _contract_input_names(contract_model):
@@ -458,14 +457,20 @@ def _inject_fi_credentials(checks, org_id):
 
 
 def _normalize_provider_credentials(provider_name, decrypted):
+    """The row's encrypted credentials under the contract's field names.
+
+    Only credential fields are taken. A provider setting stored there (an
+    api_path_prefix or weight, say) would override the row's own setting
+    where no read, move check or listing sees it, so such a row is refused
+    as one with an unknown credential name is.
+    """
     normalized = {}
     unsupported = []
     for key, value in decrypted.items():
         if value in (None, ""):
             continue
-        canonical_key = _PROVIDER_CREDENTIAL_ALIASES.get(key, key)
-        if canonical_key in GatewayProviderConfig.model_fields:
-            normalized[canonical_key] = value
+        if key in STORED_CREDENTIAL_FIELDS:
+            normalized[_PROVIDER_CREDENTIAL_ALIASES.get(key, key)] = value
         else:
             unsupported.append(key)
 
@@ -550,6 +555,74 @@ def extra_config_secret_fallback(extra_config, decrypted):
     return _extra_config_secrets_for(extra_config, held)
 
 
+def kept_extra_config_secrets(extra_config, decrypted):
+    """What a save that keeps the destination and sends no key keeps of the
+    secrets an older save left in a row's ``extra_config``.
+
+    Returns ``(migrated, kept)``. ``migrated`` is each secret the push takes
+    from there, by credential field, for a field ``decrypted`` (the row's
+    decrypted credentials) lacks: it moves into the encrypted credentials and
+    pushes as before. ``kept`` is every other top-level entry holding a
+    secret-named value, which the push never sends: it stays as it was. The
+    secret spellings the push reads are in neither, so they leave
+    extra_config.
+    """
+    if not isinstance(extra_config, dict):
+        return {}, {}
+    migrated = extra_config_secret_fallback(extra_config, decrypted)
+    kept = {
+        key: value
+        for key, value in extra_config.items()
+        if key not in SECRET_FIELD_SPELLINGS and secret_keys_in({key: value})
+    }
+    return migrated, kept
+
+
+class ProviderConfigRefused(ValueError):
+    """The gateway contract refuses a provider's assembled config.
+
+    It carries the provider name and the refused field names only: the
+    contract's own error repeats the refused value, which can be a key.
+    """
+
+    def __init__(self, provider_name, fields):
+        self.provider_name = provider_name
+        self.fields = tuple(sorted(fields))
+        super().__init__(
+            f"The gateway contract refuses provider {provider_name}: "
+            f"{', '.join(self.fields) or 'its config'}"
+        )
+
+
+def _provider_entry(provider_name, raw):
+    """``raw`` as the contract dumps it, or ``ProviderConfigRefused``.
+
+    A number that is not finite (a weight saved as "NaN" or 1e999 before such
+    values were refused) cannot be rendered as JSON, and would fail the
+    gateway's bulk sync. It is left out, so the gateway's default applies.
+    """
+    try:
+        entry = GatewayProviderConfig.model_validate(raw).model_dump(
+            by_alias=True, exclude_none=True
+        )
+    except ValidationError as e:
+        fields = {str(error["loc"][0]) for error in e.errors() if error["loc"]}
+        raise ProviderConfigRefused(provider_name, fields) from None
+    not_finite = sorted(
+        key
+        for key, value in entry.items()
+        if isinstance(value, float) and not math.isfinite(value)
+    )
+    if not_finite:
+        logger.warning(
+            "provider_setting_not_finite_left_out",
+            provider=provider_name,
+            fields=not_finite,
+        )
+        entry = {k: v for k, v in entry.items() if k not in not_finite}
+    return entry
+
+
 def _assemble_providers(org_id):
     """Build providers dict from AgentccProviderCredential rows for an org."""
     from agentcc.models.provider_credential import AgentccProviderCredential
@@ -590,12 +663,21 @@ def _assemble_providers(org_id):
                 "max_concurrent": cred.max_concurrent,
                 "conn_pool_size": cred.conn_pool_size,
             }
-            providers[cred.provider_name] = GatewayProviderConfig.model_validate(
-                raw
-            ).model_dump(by_alias=True, exclude_none=True)
+            providers[cred.provider_name] = _provider_entry(cred.provider_name, raw)
         except UnsupportedProviderCredentialFields as e:
             logger.warning(
                 "provider_credential_unsupported_fields",
+                org_id=str(org_id),
+                provider=cred.provider_name,
+                fields=list(e.fields),
+            )
+            continue
+        except ProviderConfigRefused as e:
+            # One row the contract refuses (one saved before its values were
+            # checked) is left out, as one with an unknown credential name
+            # is, so the organization's other providers still push.
+            logger.warning(
+                "provider_config_refused",
                 org_id=str(org_id),
                 provider=cred.provider_name,
                 fields=list(e.fields),
@@ -1156,9 +1238,11 @@ def validate_org_config(config):
             f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
             for error in e.errors()
         )
+        # Not chained: the contract's error repeats the value it refused, and
+        # a caller's traceback log would carry it.
         raise OrgConfigRejected(
             f"The gateway cannot accept this config. {fields}"
-        ) from e
+        ) from None
 
 
 def push_org_config(org_id, config):

@@ -18,14 +18,21 @@ from agentcc.serializers.provider_credential import (
     changes_destination,
     holds_saved_credentials,
     new_credentials_error,
+    saved_credentials,
     stated_api_path_prefix,
+    with_saved_secrets,
 )
 from agentcc.services.config_push import (
     error_log_fields,
     extra_config_secret_fallback,
+    kept_extra_config_secrets,
     push_org_config,
 )
-from agentcc.services.credential_manager import secret_keys_in, without_secret_keys
+from agentcc.services.credential_manager import (
+    SECRET_FIELD_SPELLINGS,
+    secret_keys_in,
+    without_secret_keys,
+)
 from agentcc.services.url_safety import (
     PROVIDER_PRIVATE_URL_ERROR,
     PROVIDER_URL_ERROR,
@@ -76,6 +83,64 @@ def _join_api_endpoint(base_url, api_path_prefix, path):
     if not prefix or base.endswith(prefix):
         return base + path
     return base + prefix + path
+
+
+def _without_pushed_secrets(extra_config):
+    """``extra_config`` without the secret spellings the push reads, or ``None``.
+
+    ``None`` when it holds none. New credentials replace every saved secret:
+    left in extra_config, one would still be pushed for a field the new
+    credentials lack (an old AWS pair beside a new api_key, say).
+    """
+    if not isinstance(extra_config, dict) or not any(
+        key in SECRET_FIELD_SPELLINGS for key in extra_config
+    ):
+        return None
+    return {k: v for k, v in extra_config.items() if k not in SECRET_FIELD_SPELLINGS}
+
+
+def _resolve_saved_secrets(instance, data, moves):
+    """``data`` with what it keeps of the secrets ``instance`` holds in
+    extra_config, and the credentials to store for a migration (or ``None``).
+
+    A move keeps none of them: a placeholder sent in extra_config is left
+    out, and one not sent is dropped. Otherwise, when extra_config is sent,
+    each placeholder a read showed in it, and each secret-named entry it
+    leaves out, keeps what is saved; the secret spellings the push reads move
+    into the encrypted credentials (update-provider's migration) unless new
+    credentials are sent, which replace them. New credentials sent without
+    extra_config drop those spellings from the saved one.
+    """
+    saved_extra = instance.extra_config
+    if not isinstance(saved_extra, dict):
+        saved_extra = {}
+    new_key = "credentials" in data
+    if moves:
+        if "extra_config" in data:
+            sent = with_saved_secrets(data["extra_config"], None)
+            return {**data, "extra_config": sent}, None
+        if secret_keys_in(saved_extra):
+            return {**data, "extra_config": without_secret_keys(saved_extra)}, None
+        return data, None
+    if "extra_config" not in data:
+        if new_key and (kept := _without_pushed_secrets(saved_extra)) is not None:
+            return {**data, "extra_config": kept}, None
+        return data, None
+    sent = with_saved_secrets(data["extra_config"], saved_extra)
+    sent = {k: v for k, v in sent.items() if k not in SECRET_FIELD_SPELLINGS}
+    decrypted = None if new_key else saved_credentials(instance)
+    migrated, kept = kept_extra_config_secrets(saved_extra, decrypted)
+    if not new_key and decrypted is None:
+        # Unreadable credentials cannot take a migration; what the push reads
+        # from extra_config stays there.
+        migrated = {}
+        kept.update(
+            (k, v) for k, v in saved_extra.items() if k in SECRET_FIELD_SPELLINGS
+        )
+    data = {**data, "extra_config": {**kept, **sent}}
+    if new_key or not migrated:
+        return data, None
+    return data, {**decrypted, **migrated}
 
 
 class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
@@ -236,17 +301,12 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 ):
                     return self._gm.bad_request(REENTER_KEY_FOR_DESTINATION)
                 # A secret an older save left in extra_config is pushed only
-                # for fields the encrypted credentials lack; none of it goes
-                # to the new destination with the new key.
-                if (
-                    moves
-                    and "extra_config" not in data
-                    and secret_keys_in(instance.extra_config)
-                ):
-                    data = {
-                        **data,
-                        "extra_config": without_secret_keys(instance.extra_config),
-                    }
+                # for fields the encrypted credentials lack. None of it goes
+                # to a new destination or stays beside a new key; otherwise a
+                # read sent back, or a partial extra_config, keeps it.
+                data, migrated_credentials = _resolve_saved_secrets(
+                    instance, data, moves
+                )
 
                 safe_fields = {
                     "display_name",
@@ -270,6 +330,12 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                     )
                     instance.last_rotated_at = timezone.now()
                     update_fields += ["encrypted_credentials", "last_rotated_at"]
+                elif migrated_credentials is not None:
+                    # The same key, moved from extra_config: not a rotation.
+                    instance.encrypted_credentials = CredentialManager.encrypt(
+                        migrated_credentials
+                    )
+                    update_fields.append("encrypted_credentials")
                 instance.save(update_fields=update_fields)
 
             synced = self._push_config_to_gateway(instance.organization)
@@ -303,35 +369,41 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             scoped = self.get_object()
             if not isinstance(request.data, dict):
                 return self._gm.bad_request("Request body must be a JSON object")
-            credentials = request.data.get("credentials")
-            if not credentials or not isinstance(credentials, dict):
+            sent = request.data.get("credentials")
+            if not sent or not isinstance(sent, dict):
                 return self._gm.bad_request(
                     "credentials must be a JSON object with at least an 'api_key' field"
                 )
-            # Stored trimmed, as create and PATCH store them: a key pasted
-            # with a line break would be sent with it, and refused.
-            credentials = {
-                key: value.strip() if isinstance(value, str) else value
-                for key, value in credentials.items()
-            }
 
             with transaction.atomic():
-                # Checked on the row as it is now, not as first read.
+                # Checked on the row as it is now, not as first read, and on
+                # the values as sent: an older mask can end in a space or
+                # line break that trimming would take away.
                 instance = self._lock_scoped(scoped)
                 reason = new_credentials_error(
-                    credentials, instance.provider_name, instance.api_format
+                    sent,
+                    instance.provider_name,
+                    instance.api_format,
+                    instance.base_url,
                 )
                 if reason:
                     return self._gm.bad_request(reason)
+                # Stored trimmed, as create and PATCH store them: a key pasted
+                # with a line break would be sent with it, and refused.
+                credentials = {
+                    key: value.strip() if isinstance(value, str) else value
+                    for key, value in sent.items()
+                }
+                update_fields = ["encrypted_credentials", "last_rotated_at"]
+                # The new credentials replace every saved secret, one an
+                # older save left in extra_config included.
+                kept = _without_pushed_secrets(instance.extra_config)
+                if kept is not None:
+                    instance.extra_config = kept
+                    update_fields.append("extra_config")
                 instance.encrypted_credentials = CredentialManager.encrypt(credentials)
                 instance.last_rotated_at = timezone.now()
-                instance.save(
-                    update_fields=[
-                        "encrypted_credentials",
-                        "last_rotated_at",
-                        "updated_at",
-                    ]
-                )
+                instance.save(update_fields=[*update_fields, "updated_at"])
 
             synced = self._push_config_to_gateway(instance.organization)
 

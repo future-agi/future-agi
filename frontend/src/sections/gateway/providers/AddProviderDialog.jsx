@@ -329,14 +329,25 @@ const comparableBaseUrl = (value) => {
   );
 };
 
-// An API path prefix as the backend compares it for a move: none stated is the
-// default segment; otherwise blanks and trailing slashes are dropped and a
-// leading slash added. Empty stays empty: no version segment at all.
-const comparablePathPrefix = (value) => {
+// The formats whose requests the gateway builds with the API path prefix:
+// openai and System One. Every other format ignores it (anthropic always uses
+// /v1), so a prefix cannot move their key.
+const appliesPathPrefix = (apiFormat) =>
+  apiFormat === "openai" || isSystemOneFormat(apiFormat);
+
+// An API path prefix as the gateway applies it: none stated is the default
+// segment; otherwise blanks and trailing slashes are dropped and a leading
+// slash added. Empty stays empty: no version segment at all.
+const normalizedPathPrefix = (value) => {
   if (value === undefined || value === null) return DEFAULT_API_PATH_PREFIX;
   const trimmed = String(value).trim().replace(/\/+$/, "");
   return trimmed && !trimmed.startsWith("/") ? `/${trimmed}` : trimmed;
 };
+
+// An API path prefix as the backend compares it for a move in a format: as
+// applied for a format that applies it, and all alike for any other.
+const comparablePathPrefix = (value, apiFormat) =>
+  appliesPathPrefix(apiFormat) ? normalizedPathPrefix(value) : null;
 
 // Summary labels, in form order so the summary reads like the dialog.
 const FIELD_LABELS = {
@@ -581,13 +592,22 @@ const AddProviderDialog = ({
   const savedVertex = savedFor
     ? vertexSettingsFromUrl(savedFor.baseUrl)
     : null;
-  // Save sends a prefix only for the openai format; with none, the default
-  // segment applies, so leaving the format can move the key too.
-  const sentPathPrefix = apiFormat === "openai" ? apiPathPrefix : undefined;
+  // The prefix field is shown, and edited, for the openai format only. For
+  // any other format a Save that keeps the format sends back the saved
+  // prefix, so it keeps the address; the default the config read shows for a
+  // provider that states none is left unstated, as it was saved.
+  const keptPathPrefix =
+    savedFor !== null &&
+    apiFormat === savedFor.apiFormat &&
+    normalizedPathPrefix(savedFor.apiPathPrefix) !== DEFAULT_API_PATH_PREFIX
+      ? savedFor.apiPathPrefix
+      : undefined;
+  const sentPathPrefix =
+    apiFormat === "openai" ? apiPathPrefix : keptPathPrefix;
   const movesStoredKey =
     savedFor !== null &&
-    (comparablePathPrefix(sentPathPrefix) !==
-      comparablePathPrefix(savedFor.apiPathPrefix) ||
+    (comparablePathPrefix(sentPathPrefix, apiFormat) !==
+      comparablePathPrefix(savedFor.apiPathPrefix, savedFor.apiFormat) ||
       (isVertexAuth
         ? gcpProject.trim() !== savedVertex.project ||
           gcpLocation.trim() !== savedVertex.location
@@ -696,8 +716,8 @@ const AddProviderDialog = ({
     // The stored key is only listed at the prefix it was saved with; a new
     // prefix is listed once a key is typed (the effect above).
     if (
-      comparablePathPrefix(apiPathPrefix) !==
-      comparablePathPrefix(savedDestination.current?.apiPathPrefix)
+      comparablePathPrefix(apiPathPrefix, apiFormat) !==
+      comparablePathPrefix(savedDestination.current?.apiPathPrefix, apiFormat)
     )
       return;
 
@@ -986,6 +1006,11 @@ const AddProviderDialog = ({
       apiFormat,
       apiPathPrefix,
     );
+    // update-provider replaces the saved config whole: a prefix this dialog
+    // does not edit goes back as it was saved.
+    if (apiFormat !== "openai" && keptPathPrefix !== undefined) {
+      config.api_path_prefix = keptPathPrefix;
+    }
     if (isVertexAuth) {
       config.gcp_project = gcpProject.trim();
       config.gcp_location = gcpLocation.trim();

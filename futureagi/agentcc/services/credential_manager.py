@@ -37,6 +37,22 @@ _CONTRACT_CREDENTIAL_FIELDS = (
     "service_account_json",
 )
 
+# Older AWS names a row's encrypted credentials can hold, and the contract
+# field the push sends each as.
+LEGACY_CREDENTIAL_NAMES = {
+    "access_key": "aws_access_key_id",
+    "secret_key": "aws_secret_access_key",
+    "region": "aws_region",
+}
+
+# The names the encrypted credentials may hold: the contract's credential
+# fields and the older AWS names. A config push sends nothing else from them,
+# so any other name (a provider setting such as weight or api_path_prefix
+# included) is refused when credentials are saved.
+STORED_CREDENTIAL_FIELDS = frozenset(_CONTRACT_CREDENTIAL_FIELDS) | frozenset(
+    LEGACY_CREDENTIAL_NAMES
+)
+
 
 def _contract_spellings(field_name):
     alias = ProviderConfig.model_fields[field_name].validation_alias

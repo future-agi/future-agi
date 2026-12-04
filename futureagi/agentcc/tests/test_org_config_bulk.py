@@ -8,6 +8,8 @@ from rest_framework.test import APIClient
 
 from accounts.models import Organization
 from agentcc.models.org_config import AgentccOrgConfig
+from agentcc.models.provider_credential import AgentccProviderCredential
+from integrations.services.credentials import CredentialManager
 
 ADMIN_TOKEN = "agentcc-admin-secret"
 
@@ -121,6 +123,90 @@ class TestOrgConfigBulk:
         assert str(organization.id) not in body["result"]
         assert str(org_b.id) in body["result"]
         assert body["unbuilt_org_ids"] == [str(organization.id)]
+
+    def test_a_payload_json_cannot_hold_fails_only_its_own_org(
+        self, admin_client, organization, db
+    ):
+        # A number that is not finite builds, but JSON has no inf or nan, so
+        # the response would fail to render for every org. It is rendered per
+        # org, and the one that fails is named in unbuilt_org_ids so the
+        # gateway keeps its last good config.
+        _make_active_config(organization)
+        org_b = Organization.objects.create(name="Bulk Sync Healthy Org")
+        _make_active_config(org_b)
+
+        def _payload(org_id, cfg):
+            if org_id == str(organization.id):
+                return {"providers": {"custom": {"weight": float("nan")}}}
+            return {"routing": {}}
+
+        with patch(
+            "agentcc.views.org_config_bulk._build_payload", side_effect=_payload
+        ):
+            response = admin_client.get("/agentcc/org-configs/bulk/")
+
+        assert response.status_code == status.HTTP_200_OK
+        body = response.json()
+        assert body["result"] == {str(org_b.id): {"routing": {}}}
+        assert body["unbuilt_org_ids"] == [str(organization.id)]
+
+    def test_a_skipped_org_logs_no_text_from_its_error(
+        self, admin_client, organization, db
+    ):
+        # A contract error's text repeats the value it refused, a key
+        # included; only the error's class is logged.
+        _make_active_config(organization)
+        key = "sk-synthetic-refused-0016"
+
+        with (
+            patch(
+                "agentcc.views.org_config_bulk._build_payload",
+                side_effect=ValueError(f"input_value={key}"),
+            ),
+            patch("agentcc.views.org_config_bulk.logger") as logger,
+        ):
+            response = admin_client.get("/agentcc/org-configs/bulk/")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["unbuilt_org_ids"] == [str(organization.id)]
+        assert key not in response.content.decode()
+        assert key not in str(logger.mock_calls)
+        events = {call.args[0]: call.kwargs for call in logger.warning.call_args_list}
+        assert events["org_config_bulk_org_skipped"]["error_type"] == "ValueError"
+
+    def test_a_legacy_provider_with_a_weight_that_is_not_finite_still_syncs(
+        self, admin_client, organization, db
+    ):
+        # A row saved before such values were refused holds "NaN" as its
+        # weight. The push leaves the weight out, so the gateway's default
+        # applies, and the org's other providers sync as before.
+        _make_active_config(organization)
+        for name, extra_config in (
+            ("legacy", {"weight": "NaN", "api_path_prefix": "/v1"}),
+            ("healthy", {"weight": 2}),
+        ):
+            AgentccProviderCredential.no_workspace_objects.create(
+                organization=organization,
+                provider_name=name,
+                encrypted_credentials=CredentialManager.encrypt(
+                    {"api_key": f"sk-synthetic-{name}-0017"}
+                ),
+                base_url="https://api.provider.example/v1",
+                api_format="openai",
+                models_list=["model-a"],
+                extra_config=extra_config,
+            )
+
+        response = admin_client.get("/agentcc/org-configs/bulk/")
+
+        assert response.status_code == status.HTTP_200_OK
+        body = response.json()
+        assert body["unbuilt_org_ids"] == []
+        providers = body["result"][str(organization.id)]["providers"]
+        assert set(providers) == {"legacy", "healthy"}
+        assert "weight" not in providers["legacy"]
+        assert providers["legacy"]["api_path_prefix"] == "/v1"
+        assert providers["healthy"]["weight"] == 2
 
     def test_soft_deleted_configs_excluded(self, admin_client, organization, db):
         # Soft-deleted rows are still present in the DB but must be filtered

@@ -380,6 +380,26 @@ describe("AddProviderDialog validation", () => {
     });
   });
 
+  it("keeps the stored key of a format that ignores a saved path prefix", async () => {
+    // The gateway never applies a prefix to the anthropic format, and the
+    // dialog shows no prefix field for it: Save sends the saved one back and
+    // asks for no key.
+    renderEditDialogFor("anthropic", {
+      base_url: "https://api.anthropic.com",
+      api_format: "anthropic",
+      api_path_prefix: "/api",
+      default_timeout: 30,
+      models: ["gpt-4o"],
+    });
+    expect(screen.queryByLabelText("API Path Prefix")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.api_path_prefix).toBe("/api");
+    expect(config).not.toHaveProperty("api_key");
+  });
+
   it("keeps the stored key when the path prefix differs only by slashes", async () => {
     // A provider saved before the field existed reads back as the default.
     renderEditDialog({
@@ -1516,6 +1536,28 @@ describe("AddProviderDialog System One presets", () => {
       api_key: "key-repaired",
     });
     expect(fetchMutate).not.toHaveBeenCalled();
+  });
+
+  it("keeps the saved key and prefix of a System One provider saved unchanged", async () => {
+    // The gateway applies the prefix to System One, but the dialog has no
+    // field for it. Save sends the saved one back, so nothing moves and no
+    // empty key clears the saved one.
+    renderEditDialogFor("custom-systemone", {
+      base_url: "https://decider.example.com",
+      api_format: "systemone",
+      api_path_prefix: "/api",
+      models: ["strands-decider"],
+    });
+    expect(screen.queryByText(/A saved key is not kept/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toEqual({
+      base_url: "https://decider.example.com",
+      api_format: "systemone",
+      api_path_prefix: "/api",
+      models: ["strands-decider"],
+    });
   });
 
   it("clears the saved key when a keyless endpoint moves without one", async () => {

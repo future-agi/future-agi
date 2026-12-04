@@ -1,5 +1,7 @@
 import json
+import math
 import re
+import typing
 from collections.abc import Mapping
 from urllib.parse import urlsplit, urlunsplit
 
@@ -16,6 +18,7 @@ from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.services.credential_manager import (
     SECRET_CREDENTIAL_FIELDS,
     SECRET_FIELD_SPELLINGS,
+    STORED_CREDENTIAL_FIELDS,
     is_secret_name,
     mask_secret_keys,
     secret_keys_in,
@@ -182,28 +185,26 @@ class AgentccProviderCredentialCreateSerializer(serializers.Serializer):
     extra_config = serializers.DictField(required=False, default=dict)
 
     def validate_extra_config(self, value):
-        reason = extra_config_secret_error(value) or extra_config_type_error(value)
+        reason = extra_config_secret_error(value) or extra_config_value_error(value)
         if reason:
             raise serializers.ValidationError(reason)
         return value
 
     def validate(self, attrs):
-        if masked_value_error(attrs["credentials"]):
-            raise serializers.ValidationError({"credentials": MASKED_VALUE_ERROR})
-        if reason := service_account_json_error(attrs["credentials"]):
+        # Checked as sent: the field trims each value, and an older mask can
+        # end in a space or line break that the trimmed value has lost.
+        reason = new_credentials_error(
+            sent_credentials(self.initial_data, attrs),
+            attrs["provider_name"],
+            attrs["api_format"],
+            attrs["base_url"],
+        )
+        if reason:
             raise serializers.ValidationError({"credentials": reason})
-        if allows_keyless_system_one(
-            attrs["provider_name"], attrs["api_format"], attrs["base_url"]
-        ):
-            return attrs
-        if not attrs["credentials"].get("api_key", "").strip():
-            raise serializers.ValidationError(
-                {"credentials": "credentials must contain a non-empty 'api_key' field"}
-            )
         return attrs
 
 
-def _saved_credentials(instance):
+def saved_credentials(instance):
     """The decrypted saved credentials, or ``None`` if they cannot be read."""
     try:
         data = CredentialManager.decrypt(bytes(instance.encrypted_credentials))
@@ -221,7 +222,7 @@ def holds_saved_credentials(instance):
     """
     if secret_keys_in(instance.extra_config):
         return True
-    data = _saved_credentials(instance)
+    data = saved_credentials(instance)
     if data is None:
         return True
     return any(v.strip() if isinstance(v, str) else v for v in data.values())
@@ -265,19 +266,116 @@ _PROVIDER_SETTING_NAMES = (
 )
 
 
+# The provider settings a config push takes from the row's own columns, over
+# whatever extra_config holds under the same names (every spelling): such an
+# extra_config value is never sent, so its type cannot fail a push.
+_PUSH_SET_SETTING_NAMES = frozenset(
+    name
+    for field_name in (
+        "base_url",
+        "api_format",
+        "models",
+        "timeout",
+        "enabled",
+        "max_concurrent",
+        "conn_pool_size",
+    )
+    for name in _contract_names(field_name, ProviderConfig.model_fields[field_name])
+)
+
+
+def _takes_a_number(field):
+    args = typing.get_args(field.annotation) or (field.annotation,)
+    return any(arg in (int, float) for arg in args)
+
+
+# Every name a number is saved under for a provider: the contract's number
+# settings in each spelling (timeout, weight, max_concurrent, conn_pool_size),
+# and the timeout names update-provider reads for the row's own column.
+NUMBER_SETTING_NAMES = frozenset(
+    name
+    for field_name, field in ProviderConfig.model_fields.items()
+    if _takes_a_number(field)
+    for name in _contract_names(field_name, field)
+) | frozenset({"default_timeout", "default_timeout_seconds"})
+
+
+def _is_not_finite(value):
+    """Whether ``value`` is inf, -inf or nan, or text that reads as one."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, float):
+        return not math.isfinite(value)
+    if isinstance(value, str):
+        try:
+            return not math.isfinite(float(value.strip()))
+        except ValueError:
+            return False
+    return False
+
+
+def _not_finite_paths(value, path=""):
+    """The dotted paths in ``value`` holding a number that is not finite.
+
+    A float counts wherever it is; text counts under a name in
+    ``NUMBER_SETTING_NAMES``, since the contract reads "NaN" there as a
+    number.
+    """
+    if isinstance(value, Mapping):
+        items = [
+            (f"{path}.{key}" if path else str(key), key, item)
+            for key, item in value.items()
+        ]
+    elif isinstance(value, list):
+        items = [(f"{path}[{i}]", None, item) for i, item in enumerate(value)]
+    else:
+        return []
+    found = []
+    for where, key, item in items:
+        if isinstance(item, (Mapping, list)):
+            found.extend(_not_finite_paths(item, where))
+        elif _is_not_finite(item) and (
+            isinstance(item, float) or key in NUMBER_SETTING_NAMES
+        ):
+            found.append(where)
+    return found
+
+
+def not_finite_error(config, what):
+    """Why ``config`` cannot be saved for a number in it, or ``None``.
+
+    JSON has no inf or nan. The push would hold one the gateway's bulk sync
+    cannot render, which fails that sync, so one is refused when it is saved.
+    Only the names are repeated, not the values.
+    """
+    paths = _not_finite_paths(config)
+    if not paths:
+        return None
+    return f"{what} has a number that is not finite for {', '.join(paths)}."
+
+
+def extra_config_value_error(extra_config):
+    """Why ``extra_config``'s values cannot be saved, or ``None``."""
+    reason = not_finite_error(extra_config, "extra_config")
+    return reason or extra_config_type_error(extra_config)
+
+
 def extra_config_type_error(extra_config):
     """Why the gateway contract would refuse ``extra_config``, or ``None``.
 
     The push passes each provider setting in extra_config to the gateway, and
     one of the wrong type (an ``api_path_prefix`` of 5, say) fails the push
-    of the whole organization, so it is refused when it is saved.
+    of the whole organization, so it is refused when it is saved. A setting
+    the push takes from the row's own column instead is not checked: a read
+    sent back carries it as stored (a "30s" timeout, say), and it is never
+    sent.
     """
     if not isinstance(extra_config, Mapping):
         return None
     settings = {
         key: value
         for key, value in extra_config.items()
-        if key in _PROVIDER_SETTING_NAMES
+        if key in _PROVIDER_SETTING_NAMES and key not in _PUSH_SET_SETTING_NAMES
     }
     try:
         ProviderConfig.model_validate(settings)
@@ -417,6 +515,18 @@ def normalized_api_path_prefix(prefix):
     return prefix
 
 
+# The API formats whose requests the gateway builds with the API path prefix:
+# openai (openai.go) and System One (systemone.go). Every other format ignores
+# it: anthropic always uses "/v1" (anthropic.go endpoint), and the gemini,
+# cohere, azure, bedrock and speech providers never read it.
+PATH_PREFIX_FORMATS = frozenset({"openai", "systemone"})
+
+
+def applies_api_path_prefix(api_format):
+    """Whether the gateway puts the API path prefix in ``api_format``'s URLs."""
+    return _normalized_api_format(api_format) in PATH_PREFIX_FORMATS
+
+
 def changes_destination(instance, data):
     """Whether saving ``data`` moves ``instance`` to another endpoint.
 
@@ -424,23 +534,24 @@ def changes_destination(instance, data):
     a change to any of the three moves the provider. Only the keys ``data``
     carries are compared, so a partial update that leaves one out does not
     move it. ``extra_config`` replaces the saved one whole, so a prefix it
-    leaves out goes back to the default.
+    leaves out goes back to the default. The prefix is compared only for a
+    format the gateway applies it to; for any other it moves nothing.
     """
     if "base_url" in data:
         new_url = normalized_base_url(data["base_url"])
         if new_url != normalized_base_url(instance.base_url):
             return True
-    if "extra_config" in data:
-        new_prefix = stated_api_path_prefix(data["extra_config"])
-        saved_prefix = stated_api_path_prefix(instance.extra_config)
-        if normalized_api_path_prefix(new_prefix) != normalized_api_path_prefix(
-            saved_prefix
-        ):
+    if "api_format" in data:
+        new_format = _normalized_api_format(data["api_format"])
+        if new_format != _normalized_api_format(instance.api_format):
             return True
-    if "api_format" not in data:
+    if "extra_config" not in data or not applies_api_path_prefix(instance.api_format):
         return False
-    new_format = _normalized_api_format(data["api_format"])
-    return new_format != _normalized_api_format(instance.api_format)
+    new_prefix = stated_api_path_prefix(data["extra_config"])
+    saved_prefix = stated_api_path_prefix(instance.extra_config)
+    return normalized_api_path_prefix(new_prefix) != normalized_api_path_prefix(
+        saved_prefix
+    )
 
 
 def _shown_credentials(instance):
@@ -462,9 +573,10 @@ MASKED_VALUE_ERROR = "Send the full API key, not the masked value."
 def masked_value_error(credentials):
     """``MASKED_VALUE_ERROR`` if any value has a shape a read shows, or ``None``.
 
-    Such a value is a read sent back, not a key, whatever field it is in. It
-    is matched as sent and trimmed, since an older mask can end in a space or
-    line break.
+    Such a value is a read sent back, not a key, whatever field it is in.
+    Pass the values as sent, before any trimming: an older mask can end in a
+    space or line break, and trimmed it no longer has a masked shape. Each is
+    matched as sent and trimmed.
     """
     for value in credentials.values():
         if isinstance(value, str) and (
@@ -489,20 +601,55 @@ def service_account_json_error(credentials):
     return None
 
 
-def new_credentials_error(credentials, provider_name, api_format):
+CREDENTIAL_NAME_ERROR = (
+    "credentials can only hold the provider's keys: "
+    + ", ".join(sorted(STORED_CREDENTIAL_FIELDS))
+    + ". Send provider settings in extra_config."
+)
+
+
+def credential_name_error(credentials):
+    """``CREDENTIAL_NAME_ERROR`` if a name is not a credential field, or ``None``.
+
+    The push sends only credential fields from the encrypted credentials, and
+    leaves out a provider whose credentials hold any other name. A setting
+    such as weight or api_path_prefix stored there would also be out of sight
+    of every read and of the move check.
+    """
+    if any(key not in STORED_CREDENTIAL_FIELDS for key in credentials):
+        return CREDENTIAL_NAME_ERROR
+    return None
+
+
+def sent_credentials(initial_data, attrs):
+    """The ``credentials`` a request sent, before the field trimmed them."""
+    sent = None
+    if isinstance(initial_data, Mapping):
+        sent = initial_data.get("credentials")
+    return sent if isinstance(sent, Mapping) else attrs["credentials"]
+
+
+def new_credentials_error(credentials, provider_name, api_format, base_url=None):
     """Why ``credentials`` cannot be saved as new ones, or ``None``.
 
-    Each value must be a string. No value may have a masked shape, and a
-    service-account JSON must be a valid key. Bedrock and Vertex need one of
-    their own secret fields (or an api_key); every other provider needs a
-    non-empty api_key, so an empty one is refused too.
+    The one check create, PATCH/PUT and rotate make, on the credentials as
+    sent. Each value must be a string, no value may have a masked shape, each
+    name must be a credential field, and a service-account JSON must be a
+    valid key. Bedrock and Vertex need one of their own secret fields (or an
+    api_key). A Generic System One endpoint may be keyless, as create allows
+    (``allows_keyless_system_one`` on its name, format and base URL). Every
+    other provider needs a non-empty api_key, so an empty one is refused.
     """
     if reason := credential_type_error(credentials):
         return reason
     if reason := masked_value_error(credentials):
         return reason
+    if reason := credential_name_error(credentials):
+        return reason
     if reason := service_account_json_error(credentials):
         return reason
+    if allows_keyless_system_one(provider_name or "", api_format, base_url):
+        return None
     if uses_provider_secrets(provider_name, api_format):
         if any(
             isinstance(credentials.get(field), str) and credentials[field].strip()
@@ -517,6 +664,38 @@ def new_credentials_error(credentials, provider_name, api_format):
     if not isinstance(api_key, str) or not api_key.strip():
         return "credentials must contain a non-empty 'api_key' field"
     return None
+
+
+def _is_placeholder(key, value):
+    # What a read shows in place of a secret-named extra_config value.
+    return value == MASKED_PLACEHOLDER and is_secret_name(key)
+
+
+def with_saved_secrets(sent, saved):
+    """``sent`` extra_config with each placeholder put back as ``saved`` has it.
+
+    A read shows each secret-named extra_config value as the placeholder, at
+    any depth, so a read sent back means "keep" by it. Each one is replaced by
+    the value ``saved`` holds at the same place; one with no saved secret
+    there is left out. Pass ``saved=None`` to leave every placeholder out.
+    """
+    if isinstance(sent, Mapping):
+        restored = {}
+        for key, value in sent.items():
+            prior = saved.get(key) if isinstance(saved, Mapping) else None
+            if _is_placeholder(key, value):
+                if secret_keys_in({key: prior}):
+                    restored[key] = prior
+                continue
+            restored[key] = with_saved_secrets(value, prior)
+        return restored
+    if isinstance(sent, list):
+        prior = saved if isinstance(saved, list) and len(saved) == len(sent) else None
+        return [
+            with_saved_secrets(item, prior[index] if prior else None)
+            for index, item in enumerate(sent)
+        ]
+    return sent
 
 
 class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
@@ -570,9 +749,12 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
         return super().to_internal_value(data)
 
     def validate_extra_config(self, value):
-        # A whole read sent back carries the placeholder under a secret-named
-        # key a row saved earlier; that is refused here too, not stored.
-        reason = extra_config_secret_error(value) or extra_config_type_error(value)
+        # A whole read sent back carries the placeholder under each
+        # secret-named key a row saved earlier. It means "keep" (the view puts
+        # the saved value back), so only a secret sent in plain text is
+        # refused.
+        reason = extra_config_secret_error(with_saved_secrets(value, None))
+        reason = reason or extra_config_value_error(value)
         if reason:
             raise serializers.ValidationError(reason)
         return value
@@ -580,15 +762,21 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
     def validate(self, attrs):
         # A masked value a read returned (this one or an older one) is not
         # saved as a key, whatever else the dict carries. Bedrock and Vertex
-        # keys count as a new key, as they do in update-provider.
+        # keys count as a new key, as they do in update-provider. The check is
+        # create's and rotate's, on the credentials as sent.
         if "credentials" in attrs:
             api_format = attrs.get("api_format")
+            base_url = attrs.get("base_url")
             provider_name = None
             if self.instance is not None:
                 provider_name = self.instance.provider_name
                 api_format = attrs.get("api_format", self.instance.api_format)
+                base_url = attrs.get("base_url", self.instance.base_url)
             reason = new_credentials_error(
-                attrs["credentials"], provider_name, api_format
+                sent_credentials(self.initial_data, attrs),
+                provider_name,
+                api_format,
+                base_url,
             )
             if reason:
                 raise serializers.ValidationError({"credentials": reason})
