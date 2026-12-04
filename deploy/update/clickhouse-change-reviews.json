@@ -810,20 +810,6 @@
       }
     },
     {
-      "path": "futureagi/tracer/services/clickhouse/schema.py",
-      "before_sha256": "3d9f37dfa0bf8bb92de2331c4cea6852517fa499a74478f1ba1d210a74d29185",
-      "after_sha256": "6cf050bc0ba40b69819952ec415e5fa4121306b23bd22cdde55020bae202dd0f",
-      "declaration": {
-        "schema_version": 1,
-        "risk_classes": ["clickhouse_change"],
-        "tables": ["clickhouse:simulate_agent_definition"],
-        "mitigation": "Fresh-install DDL for simulate_agent_definition gains the same three nullable columns as cdc_003, so new and upgraded installs converge on one shape. CREATE TABLE IF NOT EXISTS only; no change to existing tables or data.",
-        "review": "https://github.com/future-agi/future-agi/pull/4720#discussion_r4729448272",
-        "reviewer": "nik13",
-        "large_volume_rehearsal": true
-      }
-    },
-    {
       "path": "futureagi/tracer/services/clickhouse/oss_outbox_cdc.py",
       "before_sha256": "88157a90cd2ef1118dc3ace72911828b3653fa4b8b1543fcb54c669f2a7526be",
       "after_sha256": "c04232e70334193b537fbaf0acc77941a272a91d8e142dfba4019ca58d80ee93",
@@ -875,6 +861,97 @@
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/schema.py",
+      "before_sha256": "6cf050bc0ba40b69819952ec415e5fa4121306b23bd22cdde55020bae202dd0f",
+      "after_sha256": "aa5b4e116349bb2adce62f8912a0a47919b735a13ad98f76f1560ad299e7fa32",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:model_hub_cell",
+          "clickhouse:model_hub_column",
+          "clickhouse:model_hub_dataset",
+          "clickhouse:model_hub_promptlabel",
+          "clickhouse:model_hub_prompttemplate",
+          "clickhouse:model_hub_promptversion",
+          "clickhouse:model_hub_row",
+          "clickhouse:model_hub_score",
+          "clickhouse:simulate_agent_definition",
+          "clickhouse:simulate_agent_version",
+          "clickhouse:simulate_call_execution",
+          "clickhouse:simulate_run_test",
+          "clickhouse:simulate_scenarios",
+          "clickhouse:simulate_test_execution",
+          "clickhouse:trace_annotation",
+          "clickhouse:trace_session",
+          "clickhouse:tracer_enduser",
+          "clickhouse:tracer_eval_logger",
+          "clickhouse:tracer_observation_span",
+          "clickhouse:tracer_trace",
+          "clickhouse:usage_apicalllog"
+        ],
+        "mitigation": "Fresh-install DDL only: every PeerDB CDC landing CREATE declares _peerdb_synced_at DateTime64(6) DEFAULT now64(6), so PeerDB normalize (which leaves the column to its default) records the arrival time. CREATE TABLE IF NOT EXISTS: existing tables and stored rows are unchanged; existing clusters get the default only through the operator files.",
+        "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/v2/schema/operator/_041_cdc_synced_at_default_eu.sql",
+      "before_sha256": null,
+      "after_sha256": "9e01bbbeca49330bde50fa6383eef6d6be3c5fabb8ebb7e052018dafdb7befb2",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:tracer_eval_logger",
+          "clickhouse:trace_annotation",
+          "clickhouse:model_hub_score",
+          "clickhouse:model_hub_dataset",
+          "clickhouse:model_hub_column",
+          "clickhouse:model_hub_row",
+          "clickhouse:model_hub_cell",
+          "clickhouse:simulate_test_execution",
+          "clickhouse:simulate_call_execution",
+          "clickhouse:usage_apicalllog",
+          "clickhouse:simulate_scenarios",
+          "clickhouse:simulate_agent_definition",
+          "clickhouse:simulate_agent_version",
+          "clickhouse:simulate_run_test",
+          "clickhouse:model_hub_promptversion",
+          "clickhouse:model_hub_prompttemplate",
+          "clickhouse:model_hub_promptlabel"
+        ],
+        "mitigation": "Operator-run on EU only, by name: ALTER TABLE ... MODIFY COLUMN _peerdb_synced_at DEFAULT now64(6) on the 17 landing tables. Default only: the column type is kept, no part is rewritten (metadata-only; the sidecar test asserts zero mutations), stored rows keep 1970-01-01, and new arrivals get their time. Rollback: MODIFY COLUMN ... REMOVE DEFAULT.",
+        "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/v2/schema/operator/_042_cdc_synced_at_default_us.sql",
+      "before_sha256": null,
+      "after_sha256": "0e31c6000309dc230929f2e14d9f21fa356b1a1743513cb4b05664c156dd5ae8",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:tracer_eval_logger"
+        ],
+        "mitigation": "Operator-run on US only, by name: ALTER TABLE default.tracer_eval_logger MODIFY COLUMN _peerdb_synced_at DEFAULT now64(6). Default only, type kept, no part rewritten; the other US landing tables already have PeerDB DEFAULT now64() and are untouched. Stored rows keep 1970-01-01. Rollback: MODIFY COLUMN ... REMOVE DEFAULT.",
+        "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
     }
+
   ]
 }
