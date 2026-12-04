@@ -1356,23 +1356,6 @@ class ResendInviteAPIView(APIView):
             except User.DoesNotExist:
                 return self._gm.not_found("User not found in organization")
 
-            # This endpoint sends a fresh password, which only suits an
-            # account that has not been activated yet. An active account
-            # keeps its password.
-            if target_user.is_active:
-                return self._gm.bad_request("User has already accepted the invitation")
-
-            # An inactive account may also be one that accepted its invite and
-            # was deactivated later. Only a pending invite (the state the
-            # accept link needs) allows a fresh password.
-            has_pending_invite = OrganizationInvite.objects.filter(
-                organization=organization,
-                target_email__iexact=target_user.email,
-                status=InviteStatus.PENDING,
-            ).exists()
-            if not has_pending_invite:
-                return self._gm.bad_request("User has no pending invitation")
-
             # Get current workspace context
             current_workspace = get_current_workspace()
             # Validate workspace belongs to organization
@@ -1385,6 +1368,28 @@ class ResendInviteAPIView(APIView):
                 # one.
                 logger.info(
                     "invite_email_skipped_deactivated_account",
+                    user_id=str(target_user.id),
+                )
+                return self._sent_response(target_user_id, current_workspace)
+
+            # A fresh password suits only an account still waiting on its
+            # invite: never an active account, and never one without a pending
+            # invitation (the state the accept link needs). Those keep their
+            # password, get no link, and receive the usual answer.
+            if target_user.is_active:
+                logger.info(
+                    "invite_email_skipped_active_account",
+                    user_id=str(target_user.id),
+                )
+                return self._sent_response(target_user_id, current_workspace)
+            has_pending_invite = OrganizationInvite.objects.filter(
+                organization=organization,
+                target_email__iexact=target_user.email,
+                status=InviteStatus.PENDING,
+            ).exists()
+            if not has_pending_invite:
+                logger.info(
+                    "invite_email_skipped_no_pending_invite",
                     user_id=str(target_user.id),
                 )
                 return self._sent_response(target_user_id, current_workspace)

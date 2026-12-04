@@ -690,7 +690,8 @@ class TestResendInviteAPIView:
             format="json",
         )
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_200_OK
+        assert "Invitation email sent successfully" in str(response.json())
         member_user.refresh_from_db()
         assert member_user.check_password("memberpassword123")
         assert sent == []
@@ -725,7 +726,8 @@ class TestResendInviteAPIView:
             format="json",
         )
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_200_OK
+        assert "Invitation email sent successfully" in str(response.json())
         member_user.refresh_from_db()
         assert member_user.check_password("memberpassword123")
         assert sent == []

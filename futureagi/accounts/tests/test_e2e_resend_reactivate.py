@@ -490,8 +490,8 @@ class TestResendInviteFromWorkspaceTab:
         self, owner_client, org, default_ws, second_ws
     ):
         """An already-accepted invite must not be silently reopened by a
-        resend from the legacy endpoint; the resend is refused and the
-        password stays as it was."""
+        resend from the legacy endpoint; it gets the usual answer, but the
+        password stays as it was and no link is sent."""
         _invite_user(
             owner_client,
             ["already_accepted@ws.com"],
@@ -516,7 +516,7 @@ class TestResendInviteFromWorkspaceTab:
             {"user_id": str(invited_user.id)},
             format="json",
         )
-        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert resp.status_code == status.HTTP_200_OK, resp.content
 
         invited_user.refresh_from_db()
         assert invited_user.password == password_hash
