@@ -202,6 +202,13 @@ _CONTENT_KEYS_EXACT = frozenset(
         "gen_ai.evaluation.explanation",
         "gen_ai.guardrail.result",
         "gen_ai.guardrail.modified_output",
+        # Names other conventions use for the attributes above.
+        "llm.tools",
+        "audio.transcript",
+        "retrieval.documents",
+        "reranker.query",
+        "reranker.input_documents",
+        "reranker.output_documents",
     }
 )
 

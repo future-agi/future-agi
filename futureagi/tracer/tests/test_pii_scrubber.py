@@ -1316,6 +1316,17 @@ GENAI_STRUCTURAL_KEYS = (
     "gen_ai.usage.input_tokens",
     "gen_ai.response.id",
 )
+# Names other conventions use for text-bearing attributes covered above.
+GENAI_TEXT_KEY_ALIASES = (
+    "llm.tools",
+    "audio.transcript",
+    "retrieval.documents",
+    "reranker.query",
+    "reranker.input_documents",
+    "reranker.output_documents",
+)
+# Caller ids the analyser does not recognise as a phone number.
+UNRECOGNISED_CALLER_IDS = ("anonymous", "ext 42")
 
 
 class TestGenAiTextKeys:
@@ -1365,6 +1376,15 @@ class TestGenAiTextKeys:
             assert "<EMAIL_ADDRESS>" in stored[key]
             assert "jane.doe@example.com" not in stored[key]
 
+    @pytest.mark.parametrize("alias", GENAI_TEXT_KEY_ALIASES)
+    def test_alias_names_are_stored_as_tokens(self, alias):
+        from tracer.utils.pii_scrubber import _is_content_key
+
+        assert _is_content_key(alias)
+        stored = self._scrubbed({alias: self.RAW})
+
+        assert stored == {alias: self.SCRUBBED}
+
     # A bare number with no separators or context is masked as well.
     @pytest.mark.parametrize("number", [PHONE, "5551234567"])
     def test_call_phone_numbers_are_stored_as_tokens(self, number):
@@ -1372,6 +1392,16 @@ class TestGenAiTextKeys:
 
         assert all(_is_content_key(key) for key in GENAI_PHONE_KEYS)
         stored = self._scrubbed(dict.fromkeys(GENAI_PHONE_KEYS, number))
+
+        assert stored == dict.fromkeys(GENAI_PHONE_KEYS, "<PHONE_NUMBER>")
+
+    @pytest.mark.parametrize("caller_id", UNRECOGNISED_CALLER_IDS)
+    def test_unrecognised_caller_ids_are_stored_as_tokens(self, caller_id):
+        from tracer.utils.pii_scrubber import scrub_pii_in_string
+
+        # A scan leaves the value as sent, so only the phone-number rule masks it.
+        assert scrub_pii_in_string(caller_id, strict=True) == caller_id
+        stored = self._scrubbed(dict.fromkeys(GENAI_PHONE_KEYS, caller_id))
 
         assert stored == dict.fromkeys(GENAI_PHONE_KEYS, "<PHONE_NUMBER>")
 
