@@ -12,6 +12,7 @@ from simulate.models import (
     HostedHarnessReceipt,
     HostedHarnessSecret,
 )
+from simulate.models.harness_versioning import HashKind
 from simulate.serializers.hosted_harness import HarnessCallSerializer
 from simulate.services import rl_runs
 from simulate.services.harness_versioning.locked_versions import lock_version
@@ -44,8 +45,8 @@ def versioning_on(settings):
 def chat_agent(lock):
     """An environment authored from its agent's source and locked, with no sealed release:
     the agent is chat, its code run in our sandbox."""
-    lock.environment_release = lock.suite_release = None
-    lock.save(update_fields=["environment_release", "suite_release"])
+    lock.environment_version.hash_kind = HashKind.TREE_V1
+    lock.environment_version.save(update_fields=["hash_kind"])
     environment = lock.environment
     environment.name = ENV
     payload = dict(environment.payload)
