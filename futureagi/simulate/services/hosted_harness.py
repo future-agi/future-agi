@@ -8,7 +8,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 import structlog
 from django.conf import settings
@@ -160,6 +160,12 @@ class HostedHarnessError(Exception):
         if self.status_code == 429 and retry_after:
             return {"Retry-After": str(int(retry_after))}
         return {}
+
+
+def is_harness_refusal(error: BaseException) -> TypeGuard[HostedHarnessError]:
+    """Whether ``error`` is a hosted harness refusal answered with a 4xx: an outcome
+    of the request, to log below ERROR so it raises no error event."""
+    return isinstance(error, HostedHarnessError) and 400 <= error.status_code < 500
 
 
 class NothingToLaunch(HostedHarnessError):
@@ -1742,8 +1748,32 @@ def _unpinned_agent_version(environment: HostedHarnessJob) -> Any:
     )
 
 
-def not_pickable(piece: str) -> HostedHarnessError:
+# Why a pick was refused, for the server log only: the response never says.
+PICK_OUT_OF_LINEAGE = "out_of_lineage"
+PICK_NOT_PASSED = "not_passed"
+PICK_HELD_BY_OTHER_ENV = "held_by_other_env"
+PICK_DISCARDED = "discarded"
+
+
+def log_pick_refusal(job_id: Any, piece: str, reason: str) -> None:
+    """One line per refused pick. The job id is its only identifier: no version
+    id, name or other detail of the version refused."""
+    logger.info(
+        "harness_pick_refused",
+        job_id=str(job_id),
+        piece=piece,
+        reason=reason,
+    )
+
+
+def not_pickable(
+    piece: str, *, job_id: Any = None, reason: str | None = None
+) -> HostedHarnessError:
     # Every refused pick of a piece reads the same, so its reason is not revealed.
+    # The site that decides the refusal passes ``job_id`` and ``reason`` to log it
+    # once; a site that only re-wraps a refusal already logged passes neither.
+    if reason is not None:
+        log_pick_refusal(job_id, piece, reason)
     return HostedHarnessError(
         "version_not_pickable",
         f"This {piece} version can't be picked for this environment",
@@ -1797,7 +1827,7 @@ def require_active_pick(
         # The model is HarnessSuiteVersion here; mypy checks both models.
         versions = versions.filter(fix_run__isnull=True)  # type: ignore[misc]
     if not versions.exists():
-        raise not_pickable(piece)
+        raise not_pickable(piece, job_id=environment.id, reason=PICK_OUT_OF_LINEAGE)
 
 
 def _check_picks(

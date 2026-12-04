@@ -218,10 +218,12 @@ export interface HarnessEnvironmentSeed {
   scenarioKeys: string[];
   refundKeys: string[];
   lookupKeys: string[];
-  /** With `trial`: the finished run and its one trial. */
+  /** With `trial`: the finished run and its one trial. With `chatCalls`: the finished run of chat calls. */
   runTestId?: string;
   testExecutionId?: string;
   callExecutionId?: string;
+  /** With `chatCalls`: each call's id by its scenario key. */
+  callIds?: Record<string, string>;
   /** With `pendingCheck`: the queued re-check the pairing waits for. */
   pendingCheckJobId?: string;
 }
@@ -264,6 +266,12 @@ export function seedHarnessEnvironment(opts: {
   refundWorkerBudget?: boolean;
   /** What the agent needs from its environment, written into the contract as is: `['browser']` makes a browser agent. */
   environmentNeeds?: string[];
+  /**
+   * A finished run with one completed chat call per item, the n-th on the n-th scenario (refunds first): its
+   * transcript is the customer's line then `reply` (none at all when `reply` is null), and the run's task checks
+   * ended in `outcome`. Not with `trial`.
+   */
+  chatCalls?: { reply: string | null; outcome: 'passed' | 'failed' }[];
 }): HarnessEnvironmentSeed {
   const suffix = seedSuffix();
   return runSeedScript(
@@ -289,6 +297,7 @@ export function seedHarnessEnvironment(opts: {
         workers: opts.workers ?? null,
         refund_worker_budget: opts.refundWorkerBudget ?? false,
         environment_needs: opts.environmentNeeds ?? null,
+        chat_calls: opts.chatCalls ?? null,
       }),
     },
   ) as HarnessEnvironmentSeed;
