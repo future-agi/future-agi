@@ -2186,8 +2186,8 @@ def _agent_refusal_reason(
     for an agent environments share), else a check that has not passed, else a
     legacy or pre-versioning version outside the default's lineage."""
     from simulate.services.harness_versioning.read import (
-        _agent_definition_id,
         agent_in_lineage,
+        environment_agent_definition_id,
     )
     from simulate.services.hosted_harness import (
         PICK_HELD_BY_OTHER_ENV,
@@ -2199,7 +2199,7 @@ def _agent_refusal_reason(
         definition_id = runtime.agent_definition_id if runtime is not None else None
         if (
             definition_id is not None
-            and str(definition_id) == str(_agent_definition_id(environment))
+            and str(definition_id) == str(environment_agent_definition_id(environment))
             and _outside_own_lineage(environment, version_id, definition_id)
         ):
             return PICK_HELD_BY_OTHER_ENV
