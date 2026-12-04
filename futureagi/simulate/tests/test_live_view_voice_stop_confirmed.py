@@ -11,6 +11,7 @@ from simulate.constants.live_view import (
     LiveStageType,
     LiveTrialState,
     LiveTrialVerdict,
+    RunCostState,
 )
 from simulate.models import HostedHarnessJob, RunStopRecord
 from simulate.services.live_listen_cache import get_listen_url
@@ -112,6 +113,8 @@ def test_voice_stop_confirmed_stop_record_finished_only_and_resume_plan(
         assert_cost_contract(
             auth_client,
             result.execution.id,
+            expected_state=RunCostState.PROVISIONAL.value,
+            expected_credits_total=0.0,
             expect_not_in_total_substrings=("vapi",),
         )
         assert_resume_plan_resumable(

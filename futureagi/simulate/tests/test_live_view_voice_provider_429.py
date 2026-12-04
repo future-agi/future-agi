@@ -10,6 +10,7 @@ from simulate.constants.live_view import (
     LiveRunStatus,
     LiveStageType,
     LiveViewEventType,
+    RunCostState,
 )
 from simulate.testing.fake_guest.schema import DelayStep, EventStep
 from simulate.tests.live_view_integration_helpers import (
@@ -108,6 +109,8 @@ def test_voice_provider_429_pause_resume_and_invariants(
         assert_cost_contract(
             auth_client,
             result.execution.id,
+            expected_state=RunCostState.PROVISIONAL.value,
+            expected_credits_total=0.0,
             expect_not_in_total_substrings=("vapi",),
         )
         assert_resume_plan_refused(auth_client, result.execution.id)

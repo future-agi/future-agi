@@ -13,6 +13,7 @@ from simulate.constants.live_view import (
     LiveTrialState,
     LiveTrialSubGoalResult,
     LiveTrialVerdict,
+    RunCostState,
 )
 from simulate.tests.live_view_integration_helpers import (
     assert_cost_contract,
@@ -93,7 +94,12 @@ def test_mcp_tool_log_stage_tool_calls_and_error_row(
     assert trial_2_final["evals"][0]["passed"] is False
 
     with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
-        assert_cost_contract(auth_client, result.execution.id)
+        assert_cost_contract(
+            auth_client,
+            result.execution.id,
+            expected_state=RunCostState.PROVISIONAL.value,
+            expected_credits_total=0.0,
+        )
         assert_resume_plan_refused(auth_client, result.execution.id)
         assert_share_lifecycle(
             auth_client,

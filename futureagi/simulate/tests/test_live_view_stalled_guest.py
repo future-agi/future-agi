@@ -6,7 +6,7 @@ import pytest
 from django.test import override_settings
 from django.utils.dateparse import parse_datetime
 
-from simulate.constants.live_view import LiveRunStatus, LiveViewEventType
+from simulate.constants.live_view import LiveRunStatus, LiveViewEventType, RunCostState
 from simulate.models import HostedHarnessAttempt
 from simulate.selectors.live_run import invalidate_live_run_snapshot
 from simulate.testing.fake_guest.schema import DelayStep, EventStep
@@ -102,6 +102,8 @@ def test_stalled_guest_last_event_at_ignores_poll_writes_and_clears_on_heartbeat
         assert_cost_contract(
             auth_client,
             result.execution.id,
+            expected_state=RunCostState.PROVISIONAL.value,
+            expected_credits_total=0.0,
             expect_not_in_total_substrings=("vapi",),
         )
         assert_resume_plan_refused(auth_client, result.execution.id)

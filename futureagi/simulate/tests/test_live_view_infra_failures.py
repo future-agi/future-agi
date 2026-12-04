@@ -15,6 +15,7 @@ from simulate.constants.live_view import (
     LiveTrialState,
     LiveTrialVerdict,
     LiveViewEventType,
+    RunCostState,
 )
 from simulate.tests.live_view_integration_helpers import (
     assert_cost_contract,
@@ -96,7 +97,12 @@ def test_infra_failures_classified_outside_agent_and_resumable_t16(
     assert trials_by_key[key_3]["verdict"] is None
 
     with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
-        assert_cost_contract(auth_client, result.execution.id)
+        assert_cost_contract(
+            auth_client,
+            result.execution.id,
+            expected_state=RunCostState.PROVISIONAL.value,
+            expected_credits_total=0.0,
+        )
         assert_resume_plan_resumable(
             auth_client,
             result.execution.id,

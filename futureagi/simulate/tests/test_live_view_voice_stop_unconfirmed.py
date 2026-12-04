@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from django.test import override_settings
 
-from simulate.constants.live_view import LiveAgentConnector, LiveRunStatus
+from simulate.constants.live_view import LiveAgentConnector, LiveRunStatus, RunCostState
 from simulate.models import HostedHarnessJob, RunStopRecord
 from simulate.tests.live_view_integration_helpers import (
     assert_cost_contract,
@@ -68,6 +68,8 @@ def test_voice_stop_unconfirmed_never_shows_stopped_and_preserves_unfinished(
         assert_cost_contract(
             auth_client,
             result.execution.id,
+            expected_state=RunCostState.PROVISIONAL.value,
+            expected_credits_total=0.0,
             expect_not_in_total_substrings=("vapi",),
         )
         assert_resume_plan_resumable(

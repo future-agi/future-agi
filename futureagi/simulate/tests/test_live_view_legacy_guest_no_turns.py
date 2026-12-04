@@ -12,6 +12,7 @@ from simulate.constants.live_view import (
     LiveTrialState,
     LiveTrialVerdict,
     LiveViewEventType,
+    RunCostState,
 )
 from simulate.services.canonical_json import canonical_digest
 from simulate.services.hosted_harness_ingestion import ingest_event_batch
@@ -124,7 +125,12 @@ def test_legacy_guest_no_turns_renders_trial_level_live_view_t5(
     )
 
     with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
-        assert_cost_contract(auth_client, result.execution.id)
+        assert_cost_contract(
+            auth_client,
+            result.execution.id,
+            expected_state=RunCostState.PROVISIONAL.value,
+            expected_credits_total=0.0,
+        )
         assert_resume_plan_refused(auth_client, result.execution.id)
         assert_share_lifecycle(
             auth_client,

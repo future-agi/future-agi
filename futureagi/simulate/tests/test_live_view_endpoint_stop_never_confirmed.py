@@ -9,6 +9,7 @@ from simulate.constants.live_view import (
     LiveAgentConnector,
     LiveRunStatus,
     LiveStageType,
+    RunCostState,
 )
 from simulate.models import HostedHarnessJob, RunStopRecord
 from simulate.tests.live_view_integration_helpers import (
@@ -76,7 +77,12 @@ def test_endpoint_stop_never_confirmed_stays_unconfirmed_with_endpoint_kind_t9(
     assert final_run["stop"]["confirmed_at"] is None
 
     with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
-        assert_cost_contract(auth_client, result.execution.id)
+        assert_cost_contract(
+            auth_client,
+            result.execution.id,
+            expected_state=RunCostState.PROVISIONAL.value,
+            expected_credits_total=0.0,
+        )
         assert_resume_plan_resumable(
             auth_client,
             result.execution.id,

@@ -13,6 +13,7 @@ from simulate.constants.live_view import (
     LiveTrialVerdict,
     LiveTurnRole,
     LiveViewEventType,
+    RunCostState,
 )
 from simulate.tests.live_view_integration_helpers import (
     assert_cost_contract,
@@ -124,7 +125,12 @@ def test_multi_agent_handoffs_worker_lanes_handoffs_and_subgoals(
     }
 
     with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
-        assert_cost_contract(auth_client, result.execution.id)
+        assert_cost_contract(
+            auth_client,
+            result.execution.id,
+            expected_state=RunCostState.PROVISIONAL.value,
+            expected_credits_total=0.0,
+        )
         assert_resume_plan_refused(auth_client, result.execution.id)
         assert_share_lifecycle(
             auth_client,

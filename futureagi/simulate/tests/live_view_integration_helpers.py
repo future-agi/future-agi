@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import threading
 import uuid
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
@@ -24,6 +25,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from accounts.models import Organization, User, Workspace
+from accounts.models.workspace import WorkspaceMembership
 from accounts.services.token_service import issue_tokens
 from conftest import WorkspaceAwareAPIClient
 from saml2_auth.tests.ws_helpers import WebsocketCommunicator
@@ -37,6 +39,7 @@ from simulate.constants.live_view import (
 )
 from simulate.models import (
     HostedHarnessAttempt,
+    HostedHarnessCleanupReceipt,
     HostedHarnessEvent,
     HostedHarnessExecution,
     HostedHarnessJob,
@@ -56,6 +59,7 @@ from simulate.serializers.live_view import (
     SharedRunReportResponseSerializer,
 )
 from simulate.services.harness_cancel import cancel_status, stop_history
+from simulate.services.harness_usage import record_harness_usage
 from simulate.services.hosted_harness import (
     create_hosted_job,
     create_selected_harness_run,
@@ -76,9 +80,13 @@ from simulate.testing.fake_guest.schema import (
     AwaitCancelStep,
     CleanupStep,
     DelayStep,
+    HarnessStage,
     ManifestStep,
+    ReceiptSpec,
     ReceiptStep,
     TrialStep,
+    TurnRole,
+    TurnSpec,
 )
 from simulate.testing.fake_guest.transport import TransportResponse
 from simulate.tests.test_harness_provider import _v1_payload
@@ -212,6 +220,124 @@ def assert_no_listen_url_leak(
         allow_listen_url_key=False,
     )
     assert not violations, f"listen_url leak on {surface}: {violations}"
+
+
+_STANDARD_LOG_RECORD_ATTRS = frozenset(
+    logging.LogRecord("", 0, "", 0, "", (), None).__dict__.keys()
+)
+_SENSITIVE_LOG_MARKERS = (_DEFAULT_LISTEN_HOST_MARKER, "livekit_token")
+
+
+class _ApplicationLogCaptureHandler(logging.Handler):
+    """Collect formatted application log records and extra fields for leak assertions."""
+
+    def __init__(self, level: int = logging.DEBUG) -> None:
+        super().__init__(level=level)
+        self.entries: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        parts = [record.getMessage()]
+        if record.exc_text:
+            parts.append(record.exc_text)
+        extras = {
+            key: value
+            for key, value in record.__dict__.items()
+            if key not in _STANDARD_LOG_RECORD_ATTRS
+        }
+        if extras:
+            parts.append(repr(extras))
+        self.entries.append(" ".join(parts))
+
+
+@contextmanager
+def capture_application_logs(level: int = logging.DEBUG) -> Iterator[list[str]]:
+    """Attach a temporary root-logger handler capturing all application logs."""
+    root_logger = logging.getLogger()
+    previous_level = root_logger.level
+    handler = _ApplicationLogCaptureHandler(level=level)
+    root_logger.addHandler(handler)
+    if previous_level == logging.NOTSET or previous_level > level:
+        root_logger.setLevel(level)
+    try:
+        yield handler.entries
+    finally:
+        root_logger.removeHandler(handler)
+        root_logger.setLevel(previous_level)
+
+
+def assert_no_listen_leak_in_logs(
+    log_entries: Sequence[str],
+    *,
+    forbidden_secrets: Sequence[str] = (),
+    surface: str = "application logs",
+) -> None:
+    violations: list[str] = []
+    secrets = tuple(secret for secret in forbidden_secrets if secret)
+    for index, entry in enumerate(log_entries):
+        lowered = entry.lower()
+        for marker in _SENSITIVE_LOG_MARKERS:
+            if marker in lowered:
+                violations.append(f"marker {marker!r} leaked at log[{index}]")
+        for secret in secrets:
+            if secret in entry:
+                violations.append(f"secret leaked at log[{index}]")
+    assert not violations, f"listen secret leak in {surface}: {violations}"
+
+
+def create_cross_org_client(
+    *,
+    name_prefix: str = "other-live-view",
+) -> WorkspaceAwareAPIClient:
+    """Create an authenticated API client belonging to a completely different organization."""
+    suffix = uuid.uuid4().hex[:8]
+    other_org = Organization.objects.create(name=f"{name_prefix}-org-{suffix}")
+    other_user = User.objects.create_user(
+        email=f"{name_prefix}-{suffix}@example.com",
+        password="test-password-123",
+        organization=other_org,
+    )
+    other_workspace = Workspace.no_workspace_objects.create(
+        name=f"{name_prefix}-ws-{suffix}",
+        organization=other_org,
+        created_by=other_user,
+        is_default=True,
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        workspace=other_workspace,
+        user=other_user,
+    )
+    client = WorkspaceAwareAPIClient()
+    client.force_authenticate(user=other_user)
+    client.set_workspace(other_workspace)
+    return client
+
+
+def create_other_workspace_member_client(
+    organization: Organization,
+    *,
+    name_prefix: str = "other-ws-member",
+) -> WorkspaceAwareAPIClient:
+    """Create an authenticated API client in the same org scoped to a different workspace."""
+    suffix = uuid.uuid4().hex[:8]
+    other_user = User.objects.create_user(
+        email=f"{name_prefix}-{suffix}@example.com",
+        password="test-password-123",
+        organization=organization,
+    )
+    other_workspace = Workspace.no_workspace_objects.create(
+        name=f"{name_prefix}-ws-{suffix}",
+        organization=organization,
+        created_by=other_user,
+        is_default=False,
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        workspace=other_workspace,
+        user=other_user,
+    )
+    client = WorkspaceAwareAPIClient()
+    client.force_authenticate(user=other_user)
+    client.set_workspace(other_workspace)
+    return client
 
 
 def assert_snapshot_invariants(
@@ -506,6 +632,8 @@ class SteppingFakeGuestReplayer(FakeGuestReplayer):
         | None = None,
         cancel_event: threading.Event | None = None,
         resume_launched: bool = True,
+        receipt_transcript_overrides: Mapping[int, tuple[TurnSpec, ...]] | None = None,
+        strip_target_cost_trial_refs: Sequence[int] = (),
     ) -> None:
         super().__init__(
             job,
@@ -520,6 +648,71 @@ class SteppingFakeGuestReplayer(FakeGuestReplayer):
             resume_launched=resume_launched,
         )
         self._clock = clock
+        self._receipt_transcript_overrides = dict(receipt_transcript_overrides or {})
+        self._strip_target_cost_trial_refs = frozenset(strip_target_cost_trial_refs)
+
+    def _send_receipt(
+        self,
+        *,
+        trial_ref: int,
+        receipt_spec: ReceiptSpec,
+        call_started_at: datetime,
+        turns: tuple[TurnSpec, ...],
+        upload_transcript: bool,
+        upload_tool_trace: bool,
+        upload_recording: bool,
+        check_cancel: bool = False,
+    ) -> bool:
+        effective_turns = self._receipt_transcript_overrides.get(trial_ref, turns)
+        effective_receipt = receipt_spec
+        if (
+            trial_ref in self._strip_target_cost_trial_refs
+            and receipt_spec.target_metrics is not None
+        ):
+            effective_receipt = replace(
+                receipt_spec,
+                target_metrics=replace(receipt_spec.target_metrics, cost_cents=None),
+            )
+        return super()._send_receipt(
+            trial_ref=trial_ref,
+            receipt_spec=effective_receipt,
+            call_started_at=call_started_at,
+            turns=effective_turns,
+            upload_transcript=upload_transcript,
+            upload_tool_trace=upload_tool_trace,
+            upload_recording=upload_recording,
+            check_cancel=check_cancel,
+        )
+
+    def emit_late_live_turn(
+        self,
+        *,
+        scenario_key: str,
+        turn_index: int,
+        text: str,
+        role: TurnRole = TurnRole.AGENT,
+        participant: str = "Support Agent",
+        start_ms: int = 12000,
+        end_ms: int = 13500,
+    ) -> None:
+        """Emit a late live scenario_turn event on the active attempt."""
+        self._emit_event(
+            HarnessStage.RUNNING,
+            EventType.SCENARIO_TURN,
+            {
+                "scenario_key": scenario_key,
+                "turn": turn_index,
+                "role": str(role),
+                "participant": participant,
+                "start_ms": start_ms,
+                "end_ms": end_ms,
+                "text": text,
+                "truncated": False,
+                "interrupted": False,
+                "tool_calls": [],
+                "handoff": None,
+            },
+        )
 
     def _advance_delay(self, seconds: float) -> None:
         if seconds <= 0:
@@ -605,6 +798,7 @@ class IntegrationRunResult:
     call_ids_by_key: dict[str, str]
     clock: VirtualClock
     step_snapshots: dict[int, dict[str, Any]] = field(default_factory=dict)
+    captured_logs: tuple[str, ...] = ()
 
 
 def trigger_real_stop(job: HostedHarnessJob, cancel_event: threading.Event) -> None:
@@ -662,10 +856,105 @@ async def _drain_ws_frames(
     return frames
 
 
+def seed_sim_plan_pricing(
+    *,
+    organization: Organization | None = None,
+    voice_usd_per_min: str = "0.025",
+    text_usd_per_token: str = "0.00001",
+) -> None:
+    """Seed deterministic PlanPricing tiers for voice minutes and text tokens."""
+    from ee.usage.models.usage import PlanPricing
+
+    PlanPricing.no_workspace_objects.filter(
+        dimension__in=("voice_sim_minutes", "text_sim_tokens"),
+        organization=organization,
+    ).delete()
+    PlanPricing.no_workspace_objects.bulk_create(
+        [
+            PlanPricing(
+                dimension="voice_sim_minutes",
+                tier_start=Decimal("0"),
+                tier_end=None,
+                price_per_unit=Decimal(voice_usd_per_min),
+                display_unit="minutes",
+                organization=organization,
+            ),
+            PlanPricing(
+                dimension="text_sim_tokens",
+                tier_start=Decimal("0"),
+                tier_end=None,
+                price_per_unit=Decimal(text_usd_per_token),
+                display_unit="tokens",
+                organization=organization,
+            ),
+        ]
+    )
+
+
+def build_usage_record(
+    *,
+    action: str,
+    execution_key: str,
+    amount: float,
+    occurred_at: datetime,
+    funding: str = "platform",
+    outcome: str = "completed",
+    failure_domain: str | None = None,
+    record_id: str | None = None,
+) -> dict[str, Any]:
+    record: dict[str, Any] = {
+        "id": record_id or str(uuid.uuid4()),
+        "action": action,
+        "scenario_key": execution_key,
+        "amount": amount,
+        "funding": funding,
+        "occurred_at": occurred_at.isoformat(),
+        "outcome": outcome,
+    }
+    if failure_domain is not None:
+        record["failure_domain"] = failure_domain
+    return record
+
+
+def report_attempt_usage(
+    attempt: HostedHarnessAttempt,
+    records: Sequence[Mapping[str, Any]],
+) -> None:
+    """Record a hosted harness usage snapshot through the real service contract."""
+    record_harness_usage(
+        attempt,
+        {
+            "schema_version": "futureagi.harness-usage.v1",
+            "records": [dict(item) for item in records],
+        },
+        emit=False,
+    )
+    attempt.refresh_from_db()
+
+
+def seal_attempt_cleanup_usage(
+    attempt: HostedHarnessAttempt,
+    *,
+    sealed_at: datetime,
+) -> HostedHarnessCleanupReceipt:
+    """Mark an attempt cleanup receipt as usage-sealed at the given timestamp."""
+    cleanup_receipt = HostedHarnessCleanupReceipt.no_workspace_objects.get(
+        attempt=attempt
+    )
+    details = dict(cleanup_receipt.details or {})
+    details["usage_sealed_at"] = sealed_at.isoformat()
+    cleanup_receipt.details = details
+    cleanup_receipt.save(update_fields=["details", "updated_at"])
+    return cleanup_receipt
+
+
 def assert_cost_contract(
     auth_client: WorkspaceAwareAPIClient,
     execution_id: uuid.UUID | str,
     *,
+    expected_state: str,
+    expected_credits_total: float | None = None,
+    expected_final_reason_substring: str | None = None,
     expect_not_in_total_substrings: Sequence[str] = (),
 ) -> dict[str, Any]:
     response = auth_client.get(run_cost_url(execution_id))
@@ -678,6 +967,24 @@ def assert_cost_contract(
         RunCostState.PROVISIONAL.value,
         RunCostState.FINAL.value,
     }
+    assert payload["state"] == expected_state, (
+        f"Expected cost state {expected_state!r}, got {payload['state']!r} "
+        f"(final_reason={payload.get('final_reason')!r})"
+    )
+    if expected_credits_total is not None:
+        assert Decimal(str(payload["credits_total"])) == Decimal(
+            str(expected_credits_total)
+        ), (
+            f"Expected credits_total={expected_credits_total}, "
+            f"got {payload['credits_total']} (by_action={payload['by_action']})"
+        )
+    if expected_final_reason_substring is not None:
+        final_reason = (payload.get("final_reason") or "").lower()
+        assert expected_final_reason_substring.lower() in final_reason, (
+            f"Expected {expected_final_reason_substring!r} in final_reason: "
+            f"{payload.get('final_reason')!r}"
+        )
+
     credits_sum = sum(
         (Decimal(str(row["credits"])) for row in payload["by_action"]),
         Decimal("0"),
@@ -689,6 +996,11 @@ def assert_cost_contract(
             Decimal("0"),
         )
         assert share_sum == Decimal("1.0000")
+    else:
+        assert all(row["share"] == 0.0 for row in payload["by_action"])
+
+    history_timestamps = [row["at"] for row in payload["history"]]
+    assert history_timestamps == sorted(history_timestamps)
 
     if expect_not_in_total_substrings:
         rendered = json.dumps(payload["not_in_total"]).lower()
@@ -822,6 +1134,8 @@ def run_fake_guest_integration(
     clock: VirtualClock | None = None,
     check_share_blocked_mid_run: bool = True,
     assert_t6_gap_resync: bool = True,
+    receipt_transcript_overrides: Mapping[int, tuple[TurnSpec, ...]] | None = None,
+    strip_target_cost_trial_refs: Sequence[int] = (),
 ) -> IntegrationRunResult:
     """Drive a fake-guest YAML script step-by-step against the full live-view stack."""
     script = load_script(script_name)
@@ -838,6 +1152,7 @@ def run_fake_guest_integration(
     )
 
     with (
+        capture_application_logs() as captured_logs,
         settings_override,
         active_clock.patch_timezone_now(),
         patch("simulate.services.hosted_harness_ingestion.dispatch_worker_read"),
@@ -880,6 +1195,7 @@ def run_fake_guest_integration(
         ws_resync_count = 0
         pre_receipt_trial_evidence: dict[str, list[dict[str, Any]]] = {}
         final_trial_evidence: dict[str, dict[str, Any]] = {}
+        receipted_keys: set[str] = set()
         rest_cursor_value = 0
         snapshot_cursor_value = 0
         current_step_index: int | None = None
@@ -956,6 +1272,7 @@ def run_fake_guest_integration(
             call_id = call_ids_by_key[scenario_key]
             response = auth_client.get(live_trial_url(execution_id, call_id))
             assert response.status_code == status.HTTP_200_OK, response.content
+            assert response["Cache-Control"] == "no-store"
             evidence = cast(dict[str, Any], response.json())
             serializer = LiveTrialEvidenceResponseSerializer(data=evidence)
             assert serializer.is_valid(), serializer.errors
@@ -1009,12 +1326,17 @@ def run_fake_guest_integration(
                                 str(EventType.SCENARIO_GRADING),
                             }
                         ):
-                            _sample_trial_evidence(scenario_key, expect_final=False)
+                            _sample_trial_evidence(
+                                scenario_key,
+                                expect_final=(scenario_key in receipted_keys),
+                            )
                 if on_after_post is not None:
                     on_after_post(path, payload, snapshot)
             elif path.endswith("/results/"):
-                snapshot = _fetch_snapshot("post_results")
                 scenario_key = payload.get("scenario_key")
+                if isinstance(scenario_key, str):
+                    receipted_keys.add(scenario_key)
+                snapshot = _fetch_snapshot("post_results")
                 if isinstance(scenario_key, str) and scenario_key in sampled_keys:
                     _sample_trial_evidence(scenario_key, expect_final=True)
                 if on_after_post is not None:
@@ -1031,6 +1353,8 @@ def run_fake_guest_integration(
             transport=transport,
             on_await_cancel=resolved_cancel_hook,
             cancel_event=threading.Event(),
+            receipt_transcript_overrides=receipt_transcript_overrides,
+            strip_target_cost_trial_refs=strip_target_cost_trial_refs,
         )
         replayer_holder.append(replayer)
 
@@ -1191,6 +1515,14 @@ def run_fake_guest_integration(
             forbidden_urls=transport.observed_listen_urls,
             surface="HostedHarnessEvent DB rows",
         )
+        assert captured_logs, (
+            f"Expected application log capture to record events during {script.name}"
+        )
+        assert_no_listen_leak_in_logs(
+            captured_logs,
+            forbidden_secrets=transport.observed_listen_urls,
+            surface=f"application logs ({script.name})",
+        )
 
         run_job.refresh_from_db()
         execution = TestExecution.no_workspace_objects.get(id=execution_id)
@@ -1213,6 +1545,7 @@ def run_fake_guest_integration(
             call_ids_by_key=call_ids_by_key,
             clock=active_clock,
             step_snapshots=step_snapshots,
+            captured_logs=tuple(captured_logs),
         )
 
 

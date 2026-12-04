@@ -11,6 +11,7 @@ from simulate.constants.live_view import (
     LiveStageType,
     LiveTrialState,
     LiveTrialVerdict,
+    RunCostState,
 )
 from simulate.models import HostedHarnessJob, RunStopRecord
 from simulate.testing.fake_guest.schema import AwaitCancelStep
@@ -105,7 +106,12 @@ def test_sandbox_stop_cleanup_failed_never_shows_stopped(
     assert trials_by_key[key_3]["state"] == LiveTrialState.NOT_STARTED.value
 
     with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
-        assert_cost_contract(auth_client, result.execution.id)
+        assert_cost_contract(
+            auth_client,
+            result.execution.id,
+            expected_state=RunCostState.PROVISIONAL.value,
+            expected_credits_total=0.0,
+        )
         assert_resume_plan_refused(auth_client, result.execution.id)
         assert_share_lifecycle(
             auth_client,
