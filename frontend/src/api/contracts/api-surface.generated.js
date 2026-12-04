@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1426,
+  endpointCount: 1429,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -1098,6 +1098,10 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       ],
       "/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/pull-request/":
         ["post"],
+      "/simulate/api/agent-fix-runs/{id}/continue/": ["post"],
+      "/simulate/api/agent-fix-runs/{id}/disposition/": ["post"],
+      "/simulate/api/agent-fix-runs/{id}/notify/": ["post"],
+      "/simulate/api/agent-fix-runs/{id}/recheck/": ["post"],
       "/simulate/api/agent-fix-runs/{id}/retry/": ["post"],
       "/simulate/api/agent-fix-runs/{id}/stop/": ["post"],
       "/simulate/api/agent-fix-runs/{id}/verdict/": ["get"],
@@ -1390,7 +1394,6 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/personas/workspace/": ["get"],
       "/simulate/api/personas/{id}/": ["delete", "get", "patch", "put"],
       "/simulate/api/personas/{id}/duplicate/": ["post"],
-      "/simulate/api/run-policy/": ["get", "put"],
       "/simulate/api/run-tests/": ["get"],
       "/simulate/api/test-executions/": ["get"],
       "/simulate/call-executions/{call_execution_id}/": ["get", "patch"],
@@ -2877,6 +2880,10 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/pull-request/": [
     "post",
   ],
+  "/simulate/api/agent-fix-runs/{id}/continue/": ["post"],
+  "/simulate/api/agent-fix-runs/{id}/disposition/": ["post"],
+  "/simulate/api/agent-fix-runs/{id}/notify/": ["post"],
+  "/simulate/api/agent-fix-runs/{id}/recheck/": ["post"],
   "/simulate/api/agent-fix-runs/{id}/retry/": ["post"],
   "/simulate/api/agent-fix-runs/{id}/stop/": ["post"],
   "/simulate/api/agent-fix-runs/{id}/verdict/": ["get"],
@@ -3137,7 +3144,6 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/personas/workspace/": ["get"],
   "/simulate/api/personas/{id}/": ["delete", "get", "patch", "put"],
   "/simulate/api/personas/{id}/duplicate/": ["post"],
-  "/simulate/api/run-policy/": ["get", "put"],
   "/simulate/api/run-tests/": ["get"],
   "/simulate/api/test-executions/": ["get"],
   "/simulate/call-executions/{call_execution_id}/": ["get", "patch"],
