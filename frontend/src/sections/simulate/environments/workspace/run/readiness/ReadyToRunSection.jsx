@@ -20,8 +20,8 @@ import Spinner from "./Spinner";
 import useMissingCredentials from "./useMissingCredentials";
 import {
   BLOCKER_FIELD_META,
-  BLOCKER_TO_READINESS_AREA,
-  CHECK_TO_READINESS_AREA,
+  BLOCKER_TO_CHECK_ID,
+  READINESS_LINE_STATUS,
 } from "../liveRunPlan.constants";
 import {
   RunPlanBlockersList,
@@ -160,31 +160,25 @@ export default function ReadyToRunSection({
   };
   const hasPlanAdditions =
     planBlockers.length > 0 || planReadinessLines.length > 0;
-  const planBlockerAreas = new Set(
+  const planBlockerCheckIds = new Set(
     planBlockers
-      .map((blocker) => BLOCKER_TO_READINESS_AREA[blocker.code])
+      .map((blocker) => BLOCKER_TO_CHECK_ID[blocker.code])
       .filter(Boolean),
   );
-  const coveredAreas = new Set([
-    ...view.open.map((line) => line.area),
-    ...view.limits.map((line) => line.area),
-    ...view.ready,
-    ...(view.grading.notGradable > 0 ? ["grading"] : []),
-  ]);
-  const extraPlanReadinessLines = planReadinessLines.filter((line) => {
-    const mappedArea = CHECK_TO_READINESS_AREA[line.check];
-    return !mappedArea || !coveredAreas.has(mappedArea);
-  });
-  const editableBlockerAreas = new Set(
+  const editableBlockerCheckIds = new Set(
     planBlockers
       .filter((blocker) =>
         Boolean(blocker.field && BLOCKER_FIELD_META[blocker.field]),
       )
-      .map((blocker) => BLOCKER_TO_READINESS_AREA[blocker.code])
+      .map((blocker) => BLOCKER_TO_CHECK_ID[blocker.code])
       .filter(Boolean),
   );
   const keepCapabilityLine = (line) =>
-    !(editableBlockerAreas.has(line.area) && line.fix?.type !== "preflight");
+    !(
+      line.rowId &&
+      editableBlockerCheckIds.has(line.rowId) &&
+      line.fix?.type !== "preflight"
+    );
   const visibleOpen = view.open.filter(keepCapabilityLine);
   const visibleGroups = view.groups
     ? Object.fromEntries(
@@ -198,8 +192,43 @@ export default function ReadyToRunSection({
     visibleGroups &&
       Object.values(visibleGroups).some((items) => items.length > 0),
   );
+  const renderedCapabilityCheckIds = new Set([
+    ...visibleOpen.map((line) => line.rowId).filter(Boolean),
+    ...view.limits.map((line) => line.rowId).filter(Boolean),
+  ]);
+  const readyAreaSet = new Set(view.ready);
+  const rowAreaById = new Map();
+  (readiness.data?.areas || []).forEach((area) => {
+    (area.rows || []).forEach((rowId) => {
+      if (rowId && area.id) rowAreaById.set(rowId, area.id);
+    });
+  });
+  const supportedCapabilityCheckIds = new Set(
+    (readiness.data?.rows || [])
+      .filter((row) => {
+        if (!row?.id || row.status !== READINESS_LINE_STATUS.SUPPORTED) {
+          return false;
+        }
+        const areaId = row.area || rowAreaById.get(row.id);
+        return Boolean(areaId && readyAreaSet.has(areaId));
+      })
+      .map((row) => row.id),
+  );
+  const extraPlanReadinessLines = planReadinessLines.filter((line) => {
+    if (editableBlockerCheckIds.has(line.check)) return false;
+    if (renderedCapabilityCheckIds.has(line.check)) return false;
+    if (
+      line.status === READINESS_LINE_STATUS.SUPPORTED &&
+      supportedCapabilityCheckIds.has(line.check)
+    ) {
+      return false;
+    }
+    return true;
+  });
   const openBlockers = visibleOpen.filter(
-    (line) => line.status === "blocked" && !planBlockerAreas.has(line.area),
+    (line) =>
+      line.status === "blocked" &&
+      !(line.rowId && planBlockerCheckIds.has(line.rowId)),
   ).length;
   const blockers = planBlockers.length + openBlockers;
   const readyLabels = view.ready.map(areaLabel);

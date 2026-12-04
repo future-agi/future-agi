@@ -587,7 +587,7 @@ describe("RunDialog live view enhancements (LV-F12)", () => {
         { id: "start_and_message", rows: ["start"] },
         { id: "tool_binding", rows: ["tool_routing"] },
         { id: "reset", rows: ["reset"] },
-        { id: "evidence", rows: ["state"] },
+        { id: "evidence", rows: ["state", "files"] },
       ],
       rows: [
         {
@@ -675,7 +675,115 @@ describe("RunDialog live view enhancements (LV-F12)", () => {
     expect(recheckMutate).toHaveBeenCalledWith({}, expect.any(Object));
   });
 
-  it("displays effective duration and turn execution limits without credit estimate or spend cap (F23/D5)", () => {
+  it("deduplicates by exact check id rather than broad area, preserving message and multiple evidence checks", () => {
+    state.report = {
+      validation: { state: "ready" },
+      areas: [
+        { id: "start_and_message", rows: ["start"] },
+        { id: "evidence", rows: ["state"] },
+      ],
+      rows: [
+        {
+          id: "start",
+          area: "start_and_message",
+          status: "supported",
+          measured: true,
+        },
+        {
+          id: "state",
+          area: "evidence",
+          status: "partial",
+          measured: true,
+          reason: "The world's records are checked.",
+        },
+        {
+          id: "files",
+          area: "evidence",
+          status: "partial",
+          measured: true,
+          reason: "The world's records are checked.",
+        },
+      ],
+    };
+    state.plans["{}"] = {
+      runnable: true,
+      held_back: 0,
+      conversations: 186,
+      readiness_lines: [
+        {
+          check: "start",
+          status: READINESS_LINE_STATUS.SUPPORTED,
+          detail: "Agent starts cleanly.",
+        },
+        {
+          check: "message",
+          status: READINESS_LINE_STATUS.UNAVAILABLE,
+          detail: "A voice check places no call, so replies aren't checked.",
+        },
+        {
+          check: "state",
+          status: READINESS_LINE_STATUS.PARTIAL,
+          detail: "The world's records are checked.",
+        },
+        {
+          check: "audio",
+          status: READINESS_LINE_STATUS.SUPPORTED,
+          detail: "Call recordings are captured.",
+        },
+        {
+          check: "files",
+          status: READINESS_LINE_STATUS.PARTIAL,
+          detail: "Only workspace artifacts are captured.",
+        },
+        {
+          check: "hidden_material",
+          status: READINESS_LINE_STATUS.UNAVAILABLE,
+          detail: "Hidden prompts are visible to the agent.",
+        },
+        {
+          check: "cancel",
+          status: READINESS_LINE_STATUS.UNTESTED,
+          detail: "No run of this agent stopped yet.",
+        },
+      ],
+      blockers: [],
+    };
+
+    renderDialog({ trials: 3 });
+
+    expect(screen.getAllByText(/^Ready to run$/)).toHaveLength(1);
+    // Exact matches already shown in capabilities (start in Also ready, state in limits) are not duplicated.
+    expect(screen.queryByTestId("run-plan-readiness-line-start")).toBeNull();
+    expect(screen.queryByTestId("run-plan-readiness-line-state")).toBeNull();
+    expect(screen.getByText(/Also ready: Starts and replies/)).toBeVisible();
+    expect(screen.getByText(/Evidence the checks need: Partial/)).toBeVisible();
+    // Distinct checks sharing the same broad capability areas remain visible with their own statuses & details.
+    expect(
+      screen.getByTestId("run-plan-readiness-line-message"),
+    ).toHaveTextContent(
+      "One-turn messages: UnavailableA voice check places no call, so replies aren't checked.",
+    );
+    expect(
+      screen.getByTestId("run-plan-readiness-line-audio"),
+    ).toHaveTextContent(
+      "Call recordings: SupportedCall recordings are captured.",
+    );
+    expect(
+      screen.getByTestId("run-plan-readiness-line-files"),
+    ).toHaveTextContent(
+      "Files the agent writes: PartialOnly workspace artifacts are captured.",
+    );
+    expect(
+      screen.getByTestId("run-plan-readiness-line-hidden_material"),
+    ).toHaveTextContent(
+      "Answers hidden from the agent: UnavailableHidden prompts are visible to the agent.",
+    );
+    expect(
+      screen.getByTestId("run-plan-readiness-line-cancel"),
+    ).toHaveTextContent("Run can be stopped: Untested");
+  });
+
+  it("displays separate per-call timeout, turn budget, and job run limit without mislabeling job duration (F23/D5)", () => {
     state.plans["{}"] = {
       runnable: true,
       held_back: 0,
@@ -690,30 +798,32 @@ describe("RunDialog live view enhancements (LV-F12)", () => {
       blockers: [],
     };
 
+    // Voice with explicit voice_call_timeout_seconds + whole-job max_duration_seconds (max_turns: null).
     const { rerender } = renderDialog({
       trials: 3,
       executionLimits: {
-        maxDurationSeconds: 600,
-        maxTurns: 12,
-        agentType: "voice",
+        callTimeoutSeconds: 600,
+        maxTurns: null,
+        jobMaxDurationSeconds: 3600,
       },
     });
 
     const limitsRow = screen.getByTestId("run-plan-limits");
     expect(limitsRow).toHaveTextContent("Limits");
-    expect(limitsRow).toHaveTextContent("10 min a call · 12 turns");
+    expect(limitsRow).toHaveTextContent("10 min a call · 1 hr run limit");
     expect(screen.queryByText(/estimated cost/i)).toBeNull();
     expect(screen.queryByText(/spend cap/i)).toBeNull();
 
+    // Voice without explicit call timeout: never labels job ceiling as per-call.
     rerender(
       <RunDialog
         open
         env={ENV}
         trials={3}
         executionLimits={{
-          maxDurationSeconds: 900,
-          maxTurns: 8,
-          agentType: "chat",
+          callTimeoutSeconds: null,
+          maxTurns: null,
+          jobMaxDurationSeconds: 3600,
         }}
         onClose={vi.fn()}
         onSubmit={vi.fn()}
@@ -721,7 +831,33 @@ describe("RunDialog live view enhancements (LV-F12)", () => {
       />,
     );
     expect(screen.getByTestId("run-plan-limits")).toHaveTextContent(
-      "15 min a conversation · 8 turns",
+      "1 hr run limit",
+    );
+    expect(screen.getByTestId("run-plan-limits")).not.toHaveTextContent(
+      /a call|a conversation/i,
+    );
+
+    // Chat backend shape: max_turns + whole-job max_duration_seconds, never "a conversation".
+    rerender(
+      <RunDialog
+        open
+        env={ENV}
+        trials={3}
+        executionLimits={{
+          callTimeoutSeconds: null,
+          maxTurns: 12,
+          jobMaxDurationSeconds: 3600,
+        }}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+        request={1}
+      />,
+    );
+    expect(screen.getByTestId("run-plan-limits")).toHaveTextContent(
+      "12 turns · 1 hr run limit",
+    );
+    expect(screen.getByTestId("run-plan-limits")).not.toHaveTextContent(
+      /a call|a conversation/i,
     );
   });
 

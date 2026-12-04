@@ -93,6 +93,11 @@ import {
 } from "./run/hasConnectedAgent";
 import NoAgentRunState from "./run/NoAgentRunState";
 import RunSubmitOutcomeBanner from "./run/RunSubmitOutcomeBanner";
+import {
+  clearUnconfirmedSubmission,
+  readUnconfirmedSubmission,
+  writeUnconfirmedSubmission,
+} from "./run/unconfirmedSubmissionStore";
 import useWorkspaceTab, {
   AGENT_VERSIONS_PARAM,
 } from "./helpers/useWorkspaceTab";
@@ -247,7 +252,13 @@ export default function EnvironmentWorkspace() {
     CAPABILITY.SIMULATE_LIVE_VIEW,
   );
   const [runDialog, setRunDialog] = useState(null);
-  const [unconfirmedSubmission, setUnconfirmedSubmission] = useState(null);
+  const submissionEnvId = env?.id || envId;
+  const [unconfirmedSubmission, setUnconfirmedSubmission] = useState(() =>
+    readUnconfirmedSubmission(submissionEnvId),
+  );
+  useEffect(() => {
+    setUnconfirmedSubmission(readUnconfirmedSubmission(submissionEnvId));
+  }, [submissionEnvId]);
   const submitUnconfirmed = liveViewEnabled && Boolean(unconfirmedSubmission);
   const runRequests = useRef(0);
   // Where runs go through the run plan.
@@ -300,14 +311,17 @@ export default function EnvironmentWorkspace() {
       if (liveViewEnabled && isRunSubmitUnconfirmed(run)) {
         const idempotencyKey =
           run.idempotency_key || pendingSubmission.current?.key || null;
-        findSubmittedRunMutation.reset();
-        setUnconfirmedSubmission({
+        const record = {
           code: RUN_SUBMIT_OUTCOME.RUN_SUBMIT_UNCONFIRMED,
           idempotencyKey,
-        });
+        };
+        findSubmittedRunMutation.reset();
+        writeUnconfirmedSubmission(submissionEnvId, record);
+        setUnconfirmedSubmission(record);
         return;
       }
       pendingSubmission.current = null;
+      clearUnconfirmedSubmission(submissionEnvId);
       setUnconfirmedSubmission(null);
       setRunDialog(null);
       refreshAfterRunStart(queryClient, env.id, run.run_test_id);
@@ -351,6 +365,7 @@ export default function EnvironmentWorkspace() {
       getRunByIdempotencyKey(env.id, idempotencyKey),
     onSuccess: (found) => {
       pendingSubmission.current = null;
+      clearUnconfirmedSubmission(submissionEnvId);
       setUnconfirmedSubmission(null);
       setRunDialog(null);
       refreshAfterRunStart(queryClient, env.id, found.run_test_id);
@@ -419,9 +434,10 @@ export default function EnvironmentWorkspace() {
   const executionMatch = useMatch(EXECUTION_PATTERN);
   // Keyed by the re-run's versions and seed, which it reads only when it mounts.
   const executionLimits = {
-    maxDurationSeconds:
+    callTimeoutSeconds:
       evalDetailQuery.data?.settings?.agent?.config
-        ?.voice_call_timeout_seconds ??
+        ?.voice_call_timeout_seconds ?? null,
+    jobMaxDurationSeconds:
       evalDetailQuery.data?.contract?.end_conditions?.max_duration_seconds ??
       env?.endConditions?.max_duration_seconds ??
       null,
@@ -429,8 +445,6 @@ export default function EnvironmentWorkspace() {
       evalDetailQuery.data?.contract?.end_conditions?.max_turns ??
       env?.endConditions?.max_turns ??
       null,
-    agentType:
-      evalDetailQuery.data?.overview?.agent_type ?? env?.agentType ?? "voice",
   };
   const runDialogEl = runDialog && (
     <RunDialog

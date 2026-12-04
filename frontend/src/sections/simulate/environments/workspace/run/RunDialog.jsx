@@ -411,19 +411,19 @@ export default function RunDialog({
     }
   }
 
-  const effectiveMaxDurationSeconds =
-    executionLimits?.maxDurationSeconds ??
+  const effectiveCallTimeoutSeconds =
+    executionLimits?.callTimeoutSeconds ?? null;
+  const effectiveJobMaxDurationSeconds =
+    executionLimits?.jobMaxDurationSeconds ??
     env?.endConditions?.max_duration_seconds ??
     null;
   const effectiveMaxTurns =
     executionLimits?.maxTurns ?? env?.endConditions?.max_turns ?? null;
-  const effectiveAgentType =
-    executionLimits?.agentType ?? env?.agentType ?? "voice";
   const executionLimitsText = liveViewEnabled
     ? formatExecutionLimits({
-        maxDurationSeconds: effectiveMaxDurationSeconds,
+        callTimeoutSeconds: effectiveCallTimeoutSeconds,
         maxTurns: effectiveMaxTurns,
-        agentType: effectiveAgentType,
+        jobMaxDurationSeconds: effectiveJobMaxDurationSeconds,
       })
     : null;
 
@@ -1032,9 +1032,9 @@ RunDialog.propTypes = {
   canEdit: PropTypes.bool,
   liveViewEnabled: PropTypes.bool,
   executionLimits: PropTypes.shape({
-    maxDurationSeconds: PropTypes.number,
+    callTimeoutSeconds: PropTypes.number,
     maxTurns: PropTypes.number,
-    agentType: PropTypes.string,
+    jobMaxDurationSeconds: PropTypes.number,
   }),
   // Only the edge tab shows; the body stays mounted.
   // Changes each time the run plan is asked for.

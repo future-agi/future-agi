@@ -11,9 +11,15 @@ import {
 import userEvent from "@testing-library/user-event";
 import { LIVE_VIEW_FIXTURES } from "src/api/simulate-environments/__mocks__/liveView";
 import {
+  SS_KEY_ORG_ID,
+  SS_KEY_USER_ID,
+  SS_KEY_WORKSPACE_ID,
+} from "src/utils/sessionKeys";
+import {
   READINESS_LINE_STATUS,
   RUN_SUBMIT_OUTCOME,
 } from "../run/liveRunPlan.constants";
+import { resetUnconfirmedSubmissionStore } from "../run/unconfirmedSubmissionStore";
 
 let keySeq = 0;
 let liveViewAllowed = true;
@@ -188,6 +194,11 @@ describe("EnvironmentWorkspace LV-F12 submit outcomes & no-agent run URL", () =>
   beforeEach(() => {
     Element.prototype.scrollIntoView = vi.fn();
     resetEnvironmentsStore();
+    window.sessionStorage.clear();
+    resetUnconfirmedSubmissionStore();
+    window.sessionStorage.setItem(SS_KEY_USER_ID, "user-1");
+    window.sessionStorage.setItem(SS_KEY_ORG_ID, "org-1");
+    window.sessionStorage.setItem(SS_KEY_WORKSPACE_ID, "ws-1");
     keySeq = 0;
     liveViewAllowed = true;
     enqueueSnackbar.mockReset();
@@ -217,7 +228,7 @@ describe("EnvironmentWorkspace LV-F12 submit outcomes & no-agent run URL", () =>
               },
             },
             contract: {
-              end_conditions: { max_duration_seconds: 600, max_turns: 12 },
+              end_conditions: { max_duration_seconds: 3600, max_turns: null },
             },
           },
         });
@@ -319,7 +330,7 @@ describe("EnvironmentWorkspace LV-F12 submit outcomes & no-agent run URL", () =>
       name: "Run 2 scenarios",
     });
     expect(screen.getByTestId("run-plan-limits")).toHaveTextContent(
-      "10 min a call · 12 turns",
+      "10 min a call · 1 hr run limit",
     );
     await waitFor(() => expect(runScenariosBtn).toBeEnabled(), {
       timeout: 5000,
@@ -452,6 +463,188 @@ describe("EnvironmentWorkspace LV-F12 submit outcomes & no-agent run URL", () =>
         "/dashboard/simulate/environments/job-live/runs/rt1/ex-found",
       ),
     );
+  });
+
+  it("persists unresolved 202 submission across workspace remount/reload and isolates by user and workspace", async () => {
+    getHarnessJob.mockResolvedValue(CONNECTED_JOB);
+    axios.post.mockResolvedValueOnce({
+      data: {
+        code: RUN_SUBMIT_OUTCOME.RUN_SUBMIT_UNCONFIRMED,
+        idempotency_key: "key-1",
+      },
+    });
+
+    const baseGet = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url, config) => {
+      if (url.endsWith("/runs/by-idempotency-key/")) {
+        return Promise.resolve({
+          data: {
+            run_test_id: "rt1",
+            test_execution_id: "ex-after-reload",
+            status: "running",
+          },
+        });
+      }
+      return baseGet(url, config);
+    });
+
+    const user = userEvent.setup();
+    const firstMount = renderWorkspace();
+
+    const runSimBtn = await screen.findByRole("button", {
+      name: /Run simulation/,
+    });
+    await waitFor(() => expect(runSimBtn).toBeEnabled(), { timeout: 5000 });
+    await user.click(runSimBtn);
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
+
+    const runScenariosBtn = await screen.findByRole("button", {
+      name: "Run 2 scenarios",
+    });
+    await waitFor(() => expect(runScenariosBtn).toBeEnabled(), {
+      timeout: 5000,
+    });
+    await user.click(runScenariosBtn);
+    await screen.findByTestId("run-submit-unconfirmed");
+
+    // Simulate navigating away or full browser reload (unmount + brand-new QueryClient).
+    firstMount.unmount();
+
+    // Another user or workspace does not see user-1/ws-1's unresolved submission.
+    window.sessionStorage.setItem(SS_KEY_WORKSPACE_ID, "ws-other");
+    const otherWorkspaceMount = renderWorkspace();
+    const otherRunBtn = await screen.findByRole("button", {
+      name: /Run simulation/,
+    });
+    await waitFor(() => expect(otherRunBtn).toBeEnabled(), { timeout: 5000 });
+    expect(screen.queryByTestId("run-submit-unconfirmed")).toBeNull();
+    otherWorkspaceMount.unmount();
+
+    // Returning to the original user/workspace restores the warning banner, Run guard, and original key.
+    window.sessionStorage.setItem(SS_KEY_WORKSPACE_ID, "ws-1");
+    const reloadedMount = renderWorkspace();
+    const restoredBanner = await screen.findByTestId("run-submit-unconfirmed");
+    expect(
+      screen.getByRole("button", { name: /Run simulation/ }),
+    ).toBeDisabled();
+    expect(screen.getByTestId("workspace-panels-stub")).toHaveAttribute(
+      "data-can-run",
+      "false",
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "alternate run selection" }),
+    );
+    expect(axios.post).toHaveBeenCalledTimes(1);
+
+    await user.click(
+      within(restoredBanner).getByRole("button", {
+        name: "Find submitted run",
+      }),
+    );
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(
+        "/simulate/api/harness-environments/job-live/runs/by-idempotency-key/",
+        { params: { key: "key-1" } },
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(
+        "/dashboard/simulate/environments/job-live/runs/rt1/ex-after-reload",
+      ),
+    );
+
+    // Once resolved, remounting the workspace re-enables Run with no stale banner.
+    reloadedMount.unmount();
+    renderWorkspace();
+    const freshRunBtn = await screen.findByRole("button", {
+      name: /Run simulation/,
+    });
+    await waitFor(() => expect(freshRunBtn).toBeEnabled(), { timeout: 5000 });
+    expect(screen.queryByTestId("run-submit-unconfirmed")).toBeNull();
+  });
+
+  it("keeps job duration and per-call timeout separate for backend-shaped chat and voice payloads", async () => {
+    getHarnessJob.mockResolvedValue(CONNECTED_JOB);
+    const baseGet = axios.get.getMockImplementation();
+
+    // Backend chat shape: max_turns + runtime.max_duration_seconds (job ceiling), no call timeout.
+    axios.get.mockImplementation((url, config) => {
+      if (url.endsWith("/harness-environments/job-live/")) {
+        return Promise.resolve({
+          data: {
+            id: "job-live",
+            overview: {
+              id: "job-live",
+              name: "Airline Rebooking Assistant",
+              status: "completed",
+              stage: "completed",
+              agent_type: "chat",
+              scenario_count: 2,
+              agent: { id: "agent-1", name: "Rebooking Agent" },
+              run: { run_test_id: "rt1", test_execution_id: "ex1" },
+            },
+            settings: { agent: { connector: "github", config: {} } },
+            contract: {
+              end_conditions: { max_duration_seconds: 3600, max_turns: 12 },
+            },
+          },
+        });
+      }
+      return baseGet(url, config);
+    });
+
+    const user = userEvent.setup();
+    const chatMount = renderWorkspace();
+    const chatRunBtn = await screen.findByRole("button", {
+      name: /Run simulation/,
+    });
+    await waitFor(() => expect(chatRunBtn).toBeEnabled(), { timeout: 5000 });
+    await user.click(chatRunBtn);
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
+
+    const chatLimits = await screen.findByTestId("run-plan-limits");
+    expect(chatLimits).toHaveTextContent("12 turns · 1 hr run limit");
+    expect(chatLimits).not.toHaveTextContent(/a call|a conversation/i);
+    chatMount.unmount();
+
+    // Backend voice shape without explicit voice_call_timeout_seconds: max_turns is null, job ceiling is 3600s.
+    axios.get.mockImplementation((url, config) => {
+      if (url.endsWith("/harness-environments/job-live/")) {
+        return Promise.resolve({
+          data: {
+            id: "job-live",
+            overview: {
+              id: "job-live",
+              name: "Voice Support Line",
+              status: "completed",
+              stage: "completed",
+              agent_type: "voice",
+              scenario_count: 2,
+              agent: { id: "agent-1", name: "Support Agent" },
+              run: { run_test_id: "rt1", test_execution_id: "ex1" },
+            },
+            settings: { agent: { connector: "vapi", config: {} } },
+            contract: {
+              end_conditions: { max_duration_seconds: 3600, max_turns: null },
+            },
+          },
+        });
+      }
+      return baseGet(url, config);
+    });
+
+    renderWorkspace();
+    const voiceRunBtn = await screen.findByRole("button", {
+      name: /Run simulation/,
+    });
+    await waitFor(() => expect(voiceRunBtn).toBeEnabled(), { timeout: 5000 });
+    await user.click(voiceRunBtn);
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
+
+    const voiceLimits = await screen.findByTestId("run-plan-limits");
+    expect(voiceLimits).toHaveTextContent("1 hr run limit");
+    expect(voiceLimits).not.toHaveTextContent(/a call|a conversation/i);
   });
 
   it("renders no-agent state with Overview link when opening a run URL without a connected agent (F25)", async () => {

@@ -36,33 +36,14 @@ export const READINESS_CHECK_LABEL = Object.freeze({
   grading: "Grading coverage",
 });
 
-// Maps run-plan readiness_lines[].check ids to ReadyToRunSection capability area ids
-// so both sources integrate into one panel without duplicating rows.
-export const CHECK_TO_READINESS_AREA = Object.freeze({
-  start: "start_and_message",
-  message: "start_and_message",
-  continuity: "start_and_message",
-  streaming: "start_and_message",
-  tool_discovery: "tool_binding",
-  tool_routing: "tool_binding",
-  reset: "reset",
-  resume: "reset",
-  cancel: "cancellation",
-  state: "evidence",
-  audio: "evidence",
-  files: "evidence",
-  browser: "evidence",
-  children: "evidence",
-  hidden_material: "evidence",
-  grading: "grading",
-});
-
-export const BLOCKER_TO_READINESS_AREA = Object.freeze({
-  runtime_native_command_missing: "start_and_message",
-  continuity_session_id_missing: "start_and_message",
-  target_runtime_configuration_missing: "start_and_message",
-  engine_unsupported: "start_and_message",
-  runtime_unsupported: "start_and_message",
+// Exact check-id mapping for structured blockers so ReadyToRunSection deduplicates
+// only the matching check row, never unrelated checks in the same broad area.
+export const BLOCKER_TO_CHECK_ID = Object.freeze({
+  runtime_native_command_missing: "start",
+  continuity_session_id_missing: "continuity",
+  target_runtime_configuration_missing: "start",
+  engine_unsupported: "start",
+  runtime_unsupported: "start",
 });
 
 export const READINESS_LINE_STATUS_LABEL = Object.freeze({
@@ -133,32 +114,37 @@ export const formatReadinessDetail = (check, status, detail) => {
   return text.replace(prefixPattern, "").trim();
 };
 
-const formatDurationLimit = (seconds, unitSuffix) => {
+const formatDurationValue = (seconds) => {
   if (!Number.isFinite(seconds) || seconds <= 0) return null;
   const roundedSeconds = Math.round(seconds);
+  if (roundedSeconds >= 3600 && roundedSeconds % 3600 === 0) {
+    const hours = roundedSeconds / 3600;
+    return `${hours} hr`;
+  }
   if (roundedSeconds >= 60 && roundedSeconds % 60 === 0) {
-    return `${roundedSeconds / 60} min ${unitSuffix}`;
+    return `${roundedSeconds / 60} min`;
   }
   if (roundedSeconds >= 60) {
     const minutes = Math.floor(roundedSeconds / 60);
     const remainingSeconds = roundedSeconds % 60;
-    return `${minutes}m ${remainingSeconds}s ${unitSuffix}`;
+    return `${minutes}m ${remainingSeconds}s`;
   }
-  return `${roundedSeconds} sec ${unitSuffix}`;
+  return `${roundedSeconds} sec`;
 };
 
 export const formatExecutionLimits = ({
-  maxDurationSeconds = null,
+  callTimeoutSeconds = null,
   maxTurns = null,
-  agentType = "voice",
+  jobMaxDurationSeconds = null,
 } = {}) => {
   const parts = [];
-  const durationSuffix = agentType === "chat" ? "a conversation" : "a call";
-  const durationText = formatDurationLimit(maxDurationSeconds, durationSuffix);
-  if (durationText) parts.push(durationText);
+  const callDuration = formatDurationValue(callTimeoutSeconds);
+  if (callDuration) parts.push(`${callDuration} a call`);
   if (Number.isFinite(maxTurns) && maxTurns > 0) {
     parts.push(plural(Math.round(maxTurns), "turn", "turns"));
   }
+  const jobDuration = formatDurationValue(jobMaxDurationSeconds);
+  if (jobDuration) parts.push(`${jobDuration} run limit`);
   return parts.length > 0 ? parts.join(" · ") : null;
 };
 
