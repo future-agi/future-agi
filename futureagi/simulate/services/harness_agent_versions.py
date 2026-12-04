@@ -32,11 +32,7 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.models.agent_definition import ProviderCredentials
-from simulate.selectors.agent_environments import (
-    environment_jobs,
-    in_scope,
-    owned_by,
-)
+from simulate.selectors.agent_environments import environment_jobs, owned_by
 from simulate.serializers.harness_job import CONNECTOR_ALIASES, present_provider_aliases
 from simulate.services.harness_credentials import (  # noqa: F401 - re-exported
     ANY_WORKSPACE,
@@ -3112,24 +3108,22 @@ POLICY_PINNED = "pinned"
 def bound_environments(definition_id: Any) -> list[HostedHarnessJob]:
     """The live environments that test this agent, oldest first: a build not yet
     linked to a test included, through the version it was made from, in the agent's
-    own scope as its count and list have it."""
-    found: tuple[Any, Any] | None = (
-        AgentDefinition._base_manager.filter(id=definition_id)
-        .values_list("workspace_id", "organization_id")
+    ``workspace_scope_q``."""
+    definition = (
+        AgentDefinition._base_manager.select_related("workspace")
+        .filter(id=definition_id)
         .first()
     )
-    if found is None:
+    if definition is None:
         return []
-    workspace_id, organization_id = found
-    scope = in_scope(workspace_id)
-    if workspace_id is None:
-        scope |= Q(
-            workspace__is_default=True, workspace__organization_id=organization_id
-        )
+    organization_id = definition.organization_id
+    workspace = scope_workspace(definition.workspace, organization_id)
     return list(
         environment_jobs()
         .filter(owned_by(definition_id))
-        .filter(Q(run_test__isnull=False) | scope)
+        .filter(
+            Q(run_test__isnull=False) | workspace_scope_q(workspace, organization_id)
+        )
         .order_by("created_at")
     )
 
@@ -3836,6 +3830,7 @@ def provider_agent(
     )
     if workspace_id and workspace is None:
         return None
+    workspace = scope_workspace(workspace, organization_id)
     if lock:
         lock_provider_agent(organization_id, workspace, key)
     owned = HarnessAgentVersionRuntime._base_manager.filter(
