@@ -1899,7 +1899,16 @@ def _report(
             {
                 str(alias)
                 for item in probe
-                if not item.get("ok")
+                if not item.get("ok") and not item.get("unverified")
+                for alias in item.get("aliases") or []
+            }
+        ),
+        # Keys the provider could not tell from a bad one: not passed, but not refused either.
+        "unverified": sorted(
+            {
+                str(alias)
+                for item in probe
+                if not item.get("ok") and item.get("unverified")
                 for alias in item.get("aliases") or []
             }
         ),

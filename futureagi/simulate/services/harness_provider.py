@@ -1196,12 +1196,21 @@ def _probe_check(check_id, label, results, skipped_detail, fix_template):
         detail = "; ".join(str(item.get("message") or "") for item in results)
         return _check(check_id, label, "passed", detail)
     aliases = sorted({alias for item in failed for alias in item.get("aliases") or []})
+    # A key the provider could not tell from a bad one is not missing; the report names it as unverified.
+    refused = sorted(
+        {
+            alias
+            for item in failed
+            if not item.get("unverified")
+            for alias in item.get("aliases") or []
+        }
+    )
     return _check(
         check_id,
         label,
         "failed",
         "; ".join(str(item.get("message") or "") for item in failed),
-        missing=aliases,
+        missing=refused,
         fix=fix_template.format(aliases=", ".join(aliases)),
     )
 

@@ -94,6 +94,8 @@ class ProbeResult:
     # labelled by it instead of by the opaque ID the user pasted.
     target_name: str = ""
     retryable: bool = False
+    # Not passed because the provider could not tell this key from a bad one, not because it refused it.
+    unverified: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         result = {
@@ -107,6 +109,8 @@ class ProbeResult:
             result["target_name"] = self.target_name
         if self.retryable:
             result["retryable"] = True
+        if self.unverified:
+            result["unverified"] = True
         return result
 
 
@@ -480,6 +484,7 @@ def _verdict_against_an_invalid_key(
         False,
         f"{spec.label}{at} could not verify {named}: it answers its chat call with HTTP {status} whether or"
         " not the key is valid; check the key and the base URL",
+        unverified=True,
     )
 
 

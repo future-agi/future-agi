@@ -82,6 +82,7 @@ def test_a_base_that_answers_any_key_alike_cannot_verify_it(control):
 
     assert result.ok is False
     assert "could not verify OPENAI_API_KEY" in result.message
+    assert result.as_dict()["unverified"] is True
 
 
 @pytest.mark.usefixtures("compat_dns")
@@ -163,3 +164,32 @@ def test_a_rejected_key_on_the_checked_fallback_still_fails():
         result = probe("openai", BASE)
 
     assert result.ok is False
+
+
+def test_the_stored_report_names_an_unverified_key_apart_from_a_rejected_one():
+    # The drawer must not tell the user a key it could not check was refused.
+    from simulate.services.harness_agent_versions import _report
+    from simulate.services.harness_provider import _probe_check
+
+    probes = [
+        {
+            "aliases": ["OPENAI_API_KEY"],
+            "ok": False,
+            "unverified": True,
+            "message": "could not verify",
+        },
+        {"aliases": ["ANTHROPIC_API_KEY"], "ok": False, "message": "rejected"},
+    ]
+    check = _probe_check(
+        "credentials_valid",
+        "Credentials accepted by provider",
+        probes,
+        "",
+        "Replace {aliases}",
+    )
+    report = _report([check], [], probes, None)
+
+    assert report["invalid"] == ["ANTHROPIC_API_KEY"]
+    assert report["unverified"] == ["OPENAI_API_KEY"]
+    assert report["checks"][0]["status"] == "failed"
+    assert report["checks"][0]["missing"] == ["ANTHROPIC_API_KEY"]
