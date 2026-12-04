@@ -400,7 +400,9 @@ def _request(
             body = json.dumps(kwargs["json"]).encode()
             headers.setdefault("Content-Type", "application/json")
         elif method not in ("GET", "HEAD"):
-            raise ValueError(f"{method} without a JSON body is not sent to a configured base URL.")
+            raise ValueError(
+                f"{method} without a JSON body is not sent to a configured base URL."
+            )
         return safe_fetch(
             url,
             method=method,
@@ -417,6 +419,68 @@ def _request(
     except ValueError as exc:
         # The connection itself failed (``safe_fetch`` reports it so).
         raise requests.ConnectionError(str(exc)) from None
+
+
+# A key no provider issues: what a base answers it with is what it answers any key it does not accept.
+INVALID_PROBE_KEY = "fagi-preflight-invalid-key-0000000000"
+
+
+def _fallback_call(
+    spec: ProviderProbe, values: Mapping[str, str], base_name: str
+) -> Any:
+    assert spec.compatible_fallback is not None
+    fallback = spec.compatible_fallback(values)
+    return _request(
+        fallback.method,
+        fallback.url,
+        base_name=base_name,
+        headers=dict(fallback.headers),
+        json={},
+        timeout=PROBE_TIMEOUT_SECONDS,
+        allow_redirects=False,
+    )
+
+
+def _verdict_against_an_invalid_key(
+    provider: str,
+    spec: ProviderProbe,
+    values: Mapping[str, str],
+    base_name: str,
+    named: str,
+    at: str,
+    status: int,
+) -> ProbeResult:
+    """The real key's chat call was refused as a bad request. Passed only when the same call with a key that
+    cannot be valid is refused as a key error; anything else could not tell a good key from a bad one."""
+    invalid = {**values, **dict.fromkeys(spec.aliases, INVALID_PROBE_KEY)}
+    try:
+        control = _fallback_call(spec, invalid, base_name).status_code
+    except Exception as exc:  # noqa: BLE001 - an unanswered control is no proof
+        logger.warning(
+            "credential_probe_control_failed",
+            provider=provider,
+            error=type(exc).__name__,
+        )
+        control = None
+    if control in spec.rejected_statuses:
+        return ProbeResult(
+            provider,
+            spec.label,
+            spec.aliases,
+            True,
+            f"{spec.label}{at} accepted {named} (it has no model list; checked with a chat call)",
+        )
+    logger.warning(
+        "credential_probe_unverified", provider=provider, status=status, control=control
+    )
+    return ProbeResult(
+        provider,
+        spec.label,
+        spec.aliases,
+        False,
+        f"{spec.label}{at} could not verify {named}: it answers its chat call with HTTP {status} whether or"
+        " not the key is valid; check the key and the base URL",
+    )
 
 
 def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
@@ -488,6 +552,8 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             f"{spec.label} check could not run ({type(exc).__name__}); check {named}",
         )
     compatible_checked = False
+    fallback_failed: str | None = None
+    first_status = response.status_code
     if (
         base_name
         and spec.compatible_fallback is not None
@@ -498,23 +564,15 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
         # The base answered the model list with a request error, not a key error. Ask the call the
         # agent itself makes; an empty body is enough to learn whether the key is accepted.
         try:
-            fallback = spec.compatible_fallback(values)
-            response = _request(
-                fallback.method,
-                fallback.url,
-                base_name=base_name,
-                headers=dict(fallback.headers),
-                json={},
-                timeout=PROBE_TIMEOUT_SECONDS,
-                allow_redirects=False,
-            )
+            response = _fallback_call(spec, values, base_name)
             compatible_checked = True
-        except Exception as exc:  # noqa: BLE001 - keep the first answer's verdict
+        except Exception as exc:  # noqa: BLE001 - reported below, never a pass
             logger.warning(
                 "credential_probe_fallback_failed",
                 provider=provider,
                 error=type(exc).__name__,
             )
+            fallback_failed = type(exc).__name__
     if 300 <= response.status_code < 400:
         return ProbeResult(
             provider,
@@ -551,15 +609,30 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             f"{spec.label}{at} returned HTTP {response.status_code}; try again",
             retryable=True,
         )
-    if compatible_checked and (response.status_code < 400 or response.status_code in {400, 422}):
-        # Authentication passed on the agent's own call; an empty request body is expected to be
-        # refused with a request error, which still says the key was accepted.
+    if compatible_checked and response.status_code < 400:
         return ProbeResult(
             provider,
             spec.label,
             spec.aliases,
             True,
             f"{spec.label}{at} accepted {named} (it has no model list; checked with a chat call)",
+        )
+    if compatible_checked and response.status_code in {400, 422}:
+        # An empty body is refused with a request error whether or not the key is good on some providers.
+        # The same call with a key that cannot be valid tells them apart: only a base that refuses that one
+        # as a key error has said the real key was accepted.
+        return _verdict_against_an_invalid_key(
+            provider, spec, values, base_name, named, at, response.status_code
+        )
+    if fallback_failed is not None:
+        return ProbeResult(
+            provider,
+            spec.label,
+            base_fault,
+            False,
+            f"{spec.label}{at} returned HTTP {first_status} for its model list, and the chat-call check of"
+            f" {named} could not run ({fallback_failed}); check {base_name}",
+            retryable=True,
         )
     if response.status_code >= 400:
         logger.warning(
