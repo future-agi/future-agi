@@ -410,6 +410,7 @@ class FileTests(unittest.TestCase):
     def test_atomic_replacement_returns_opened_complete_inode(self):
         replacement = self.directory / "replacement"
         replacement.write_bytes(b"new complete inode")
+        replacement.chmod(0o644)
         original_read = os.read
         replaced = False
 

@@ -695,6 +695,10 @@ const IGNORED_KEYS = [
   "debug_failures_connected_calls",
   "failing_calls",
   "has_debug_failures_analysis",
+  // Read by the run header's "Scenarios:" count; no card shows it.
+  "scenario_count",
+  // Read by the run header's "Run Start:"; no card shows it.
+  "started_at",
   "avg_response",
   "avg_user_interruption_count",
   "avg_ai_interruption_rate",

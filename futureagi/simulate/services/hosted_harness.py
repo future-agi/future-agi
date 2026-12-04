@@ -8,13 +8,12 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 import structlog
 from django.conf import settings
 from django.db import transaction
-from django.db.models import BooleanField, ExpressionWrapper, JSONField, Q, QuerySet
-from django.db.models.expressions import RawSQL
+from django.db.models import BooleanField, ExpressionWrapper, Q, QuerySet
 from django.utils import timezone
 
 from simulate.models import (
@@ -161,6 +160,12 @@ class HostedHarnessError(Exception):
         if self.status_code == 429 and retry_after:
             return {"Retry-After": str(int(retry_after))}
         return {}
+
+
+def is_harness_refusal(error: BaseException) -> TypeGuard[HostedHarnessError]:
+    """Whether ``error`` is a hosted harness refusal answered with a 4xx: an outcome
+    of the request, to log below ERROR so it raises no error event."""
+    return isinstance(error, HostedHarnessError) and 400 <= error.status_code < 500
 
 
 class NothingToLaunch(HostedHarnessError):
@@ -1451,6 +1456,60 @@ def all_run_keys(
     return [key for key in ordered if key not in left_out]
 
 
+def exclude_from_suite(
+    exclude: list[str] | None,
+    *,
+    include: list[str] | None,
+    split: str | None = None,
+    suite: Callable[[], list[str]],
+) -> list[str] | None:
+    """The scenarios a selection names: ``include`` when nothing is excluded, otherwise
+    every ``suite`` key but ``exclude``, in suite order. An empty exclude is none.
+
+    The run, run plan and readiness all select through here, so they agree.
+
+    Raises:
+        HostedHarnessError: 400 ``scenario_selection_conflict`` with ``include`` or a
+            ``split``; ``scenario_selection_duplicate``, ``scenario_selection_unknown``
+            (a key ``suite`` does not list, a hidden one included) or
+            ``scenario_selection_empty`` when nothing is left.
+    """
+    if not exclude:
+        return include
+    if include is not None:
+        raise HostedHarnessError(
+            "scenario_selection_conflict",
+            "select scenarios or exclude them, not both",
+        )
+    if split is not None:
+        raise HostedHarnessError(
+            "scenario_selection_conflict",
+            "a split runs whole: leave out the excluded scenarios",
+        )
+    if len(exclude) != len(set(exclude)):
+        raise HostedHarnessError(
+            "scenario_selection_duplicate",
+            "excluded scenarios must not contain duplicates",
+        )
+    keys = suite()
+    known = set(keys)
+    missing = [key for key in exclude if key not in known]
+    if missing:
+        raise HostedHarnessError(
+            "scenario_selection_unknown",
+            ", ".join(missing)
+            + (" is" if len(missing) == 1 else " are")
+            + " not in this scenario version",
+        )
+    left_out = set(exclude)
+    selected = [key for key in keys if key not in left_out]
+    if not selected:
+        raise HostedHarnessError(
+            "scenario_selection_empty", "select at least one scenario"
+        )
+    return selected
+
+
 def resolve_run_pins(
     environment: HostedHarnessJob,
     *,
@@ -1646,8 +1705,32 @@ def _unpinned_agent_version(environment: HostedHarnessJob) -> Any:
     )
 
 
-def not_pickable(piece: str) -> HostedHarnessError:
+# Why a pick was refused, for the server log only: the response never says.
+PICK_OUT_OF_LINEAGE = "out_of_lineage"
+PICK_NOT_PASSED = "not_passed"
+PICK_HELD_BY_OTHER_ENV = "held_by_other_env"
+PICK_DISCARDED = "discarded"
+
+
+def log_pick_refusal(job_id: Any, piece: str, reason: str) -> None:
+    """One line per refused pick. The job id is its only identifier: no version
+    id, name or other detail of the version refused."""
+    logger.info(
+        "harness_pick_refused",
+        job_id=str(job_id),
+        piece=piece,
+        reason=reason,
+    )
+
+
+def not_pickable(
+    piece: str, *, job_id: Any = None, reason: str | None = None
+) -> HostedHarnessError:
     # Every refused pick of a piece reads the same, so its reason is not revealed.
+    # The site that decides the refusal passes ``job_id`` and ``reason`` to log it
+    # once; a site that only re-wraps a refusal already logged passes neither.
+    if reason is not None:
+        log_pick_refusal(job_id, piece, reason)
     return HostedHarnessError(
         "version_not_pickable",
         f"This {piece} version can't be picked for this environment",
@@ -1701,7 +1784,7 @@ def require_active_pick(
         # The model is HarnessSuiteVersion here; mypy checks both models.
         versions = versions.filter(fix_run__isnull=True)  # type: ignore[misc]
     if not versions.exists():
-        raise not_pickable(piece)
+        raise not_pickable(piece, job_id=environment.id, reason=PICK_OUT_OF_LINEAGE)
 
 
 def _check_picks(
@@ -3512,10 +3595,8 @@ def provision_job_scenarios(
             else:
                 definition = _bound_definition(job)
                 bound_id = str(definition.id) if definition is not None else None
-                if definition is not None and _build_made_code_agent(job, definition):
-                    # A build made this repository's agent as a text agent before its
-                    # code was read: once that code is authored as voice, it is voice.
-                    _voice_code_agent(job, definition, modality)
+                if definition is not None:
+                    _connected_agent_type(job, definition, modality)
             if guest_id and str(guest_id) != str(bound_id):
                 logger.info(
                     "harness_agent_not_bound",
@@ -3652,8 +3733,9 @@ def provision_job_scenarios(
 
 
 def _bound_definition(job: HostedHarnessJob):
-    """The live agent of the environment's pinned version, in its own workspace."""
+    """The live agent of the environment's pinned version, in the job's scope."""
     from simulate.models import AgentDefinition, AgentVersion
+    from simulate.services.voice_binding import workspace_scope_q
 
     definition_id = (
         AgentVersion._base_manager.filter(id=job.agent_version_id)
@@ -3665,9 +3747,9 @@ def _bound_definition(job: HostedHarnessJob):
     if not definition_id:
         return None
     return AgentDefinition.no_workspace_objects.filter(
+        workspace_scope_q(job.workspace, job.organization_id),
         id=definition_id,
         organization_id=job.organization_id,
-        workspace_id=job.workspace_id,
         deleted=False,
     ).first()
 
@@ -3686,97 +3768,45 @@ def _authored_modality(job: HostedHarnessJob) -> str | None:
     return None
 
 
-def _build_made_code_agent(job: HostedHarnessJob, definition: Any) -> bool:
-    """Whether the job's agent is a repository code agent a build connected and no
-    reading has typed yet: no provider, its version connected from a GitHub or
-    uploaded source, and no stored reading. An agent made or read on the Agents page
-    keeps the type it was given."""
-    from simulate.models import HarnessAgentVersionRuntime
-    from simulate.models.agent_setup import AgentVersionSetup
-    from simulate.services.harness_agent_versions import CONNECTED_OWNER
-
-    if definition.provider or not job.agent_version_id:
-        return False
-    runtime = (
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version_id=job.agent_version_id,
-            agent_definition_id=definition.id,
-        )
-        .only("trigger", "source_kind", "agent_payload")
-        .first()
-    )
-    if runtime is None:
-        return False
-    Runtime = HarnessAgentVersionRuntime
-    if (
-        runtime.trigger != Runtime.Trigger.CONNECT
-        or runtime.source_kind
-        not in (Runtime.SourceKind.GITHUB, Runtime.SourceKind.ARCHIVE)
-        or (runtime.agent_payload or {}).get("definition_owner") != CONNECTED_OWNER
-    ):
-        return False
-    return not AgentVersionSetup.no_workspace_objects.filter(
-        agent_version__agent_definition_id=definition.id,
-        status=AgentVersionSetup.Status.STORED,
-    ).exists()
-
-
-def _voice_code_agent(job: HostedHarnessJob, definition: Any, modality: str) -> None:
-    """A repository's connected code agent is made as a text agent. When the job's
-    code was authored as voice, it becomes a voice agent, with the version the job
-    builds. Only the authored contract decides, never the guest's request, and only
-    one way. A text run on a voice code agent is refused with the reason."""
-    from simulate.models import AgentDefinition, AgentVersion
+def _connected_agent_type(
+    job: HostedHarnessJob, definition: Any, modality: str
+) -> None:
+    """A connected agent runs only calls of its own type. A repository agent whose type
+    is not fixed takes the type its code was authored as; otherwise a run of another
+    type is refused here, saying why."""
+    from simulate.models import AgentDefinition
+    from simulate.services.harness_agent_versions import align_repo_agent_type
 
     Types = AgentDefinition.AgentTypeChoices
-    authored = _authored_modality(job)
-    if definition.agent_type == Types.VOICE and modality == "text":
-        logger.info(
-            "harness_agent_modality_refused",
-            job_id=str(job.id),
-            definition_id=str(definition.id),
-            reason="repository_agent_voice",
-        )
-        raise HostedHarnessError(
-            "scenario_provision_failed",
-            "This agent is a voice agent (its code was authored as voice); a text"
-            " run can't use it",
-        )
-    if authored != "voice" or modality != "voice":
+    wanted = Types.VOICE if modality == "voice" else Types.TEXT
+    if definition.agent_type == wanted:
         return
-    if definition.agent_type != Types.TEXT:
+    if _authored_modality(job) == modality and align_repo_agent_type(
+        definition.id, modality
+    ):
+        definition.agent_type = wanted
         return
-    with transaction.atomic():
-        locked = (
-            AgentDefinition.no_workspace_objects.select_for_update()
-            .filter(id=definition.id)
-            .only("id", "agent_type")
-            .first()
-        )
-        if locked is None or locked.agent_type != Types.TEXT:
-            return
-        AgentDefinition.no_workspace_objects.filter(id=definition.id).update(
-            agent_type=Types.VOICE, updated_at=timezone.now()
-        )
-        if job.agent_version_id:
-            # Only the type key of the snapshot is set; the rest is left as stored.
-            AgentVersion.no_workspace_objects.filter(
-                id=job.agent_version_id, configuration_snapshot__has_key="agent_type"
-            ).update(
-                configuration_snapshot=RawSQL(
-                    "jsonb_set(configuration_snapshot, '{agent_type}', %s::jsonb)",
-                    ('"voice"',),
-                    output_field=JSONField(),
-                )
-            )
+    current = "voice" if definition.agent_type == Types.VOICE else "chat"
+    wanted_name = "voice" if modality == "voice" else "chat"
+    advice = (
+        f" Build the environment from a {wanted_name} agent."
+        if getattr(definition, "provider", None)
+        else " An agent's type is fixed once a document of the other type is stored"
+        " for it or it has run calls. Connect the code as a new agent and build from"
+        " it."
+    )
     logger.info(
-        "harness_agent_type_aligned",
+        "harness_agent_modality_refused",
         job_id=str(job.id),
         definition_id=str(definition.id),
-        from_type=str(Types.TEXT),
-        to_type=str(Types.VOICE),
+        agent_type=str(definition.agent_type),
+        modality=modality,
     )
-    definition.agent_type = Types.VOICE
+    raise HostedHarnessError(
+        "scenario_provision_failed",
+        f"This environment's agent is a {current} agent, so it can't run"
+        f" {wanted_name} calls.{advice}",
+    )
 
 
 def _environment_definition_for(
