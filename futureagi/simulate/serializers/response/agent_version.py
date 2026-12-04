@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 import structlog
 from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
@@ -245,17 +247,23 @@ class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerial
     @swagger_serializer_method(
         serializer_or_field=AgentVersionLibrarySkillSerializer(many=True)
     )
-    def get_library_skills(self, obj) -> list[dict]:
+    def get_library_skills(self, obj) -> list[dict[str, Any]]:
         by_version = self.context.get("library_skills")
         if by_version is not None:
-            return AgentVersionLibrarySkillSerializer(
-                by_version.get(obj.id, []), many=True
-            ).data
+            return cast(
+                list[dict[str, Any]],
+                AgentVersionLibrarySkillSerializer(
+                    by_version.get(obj.id, []), many=True
+                ).data,
+            )
         from simulate.services.agent_skills import resolve_version_skills
 
-        return AgentVersionLibrarySkillSerializer(
-            resolve_version_skills([obj]).get(obj.id, []), many=True
-        ).data
+        return cast(
+            list[dict[str, Any]],
+            AgentVersionLibrarySkillSerializer(
+                resolve_version_skills([obj]).get(obj.id, []), many=True
+            ).data,
+        )
 
 
 class AgentVersionListResponseSerializer(
@@ -326,17 +334,23 @@ class AgentVersionListResponseSerializer(
     @swagger_serializer_method(
         serializer_or_field=AgentVersionLibrarySkillSerializer(many=True)
     )
-    def get_library_skills(self, obj) -> list[dict]:
+    def get_library_skills(self, obj) -> list[dict[str, Any]]:
         by_version = self.context.get("library_skills")
         if by_version is not None:
-            return AgentVersionLibrarySkillSerializer(
-                by_version.get(obj.id, []), many=True
-            ).data
+            return cast(
+                list[dict[str, Any]],
+                AgentVersionLibrarySkillSerializer(
+                    by_version.get(obj.id, []), many=True
+                ).data,
+            )
         from simulate.services.agent_skills import resolve_version_skills
 
-        return AgentVersionLibrarySkillSerializer(
-            resolve_version_skills([obj]).get(obj.id, []), many=True
-        ).data
+        return cast(
+            list[dict[str, Any]],
+            AgentVersionLibrarySkillSerializer(
+                resolve_version_skills([obj]).get(obj.id, []), many=True
+            ).data,
+        )
 
 
 class AgentVersionCreateResponseSerializer(serializers.Serializer):

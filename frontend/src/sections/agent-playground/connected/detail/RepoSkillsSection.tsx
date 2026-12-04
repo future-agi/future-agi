@@ -24,7 +24,10 @@ export default function RepoSkillsSection({
   versionSource,
   canEdit,
 }: RepoSkillsSectionProps) {
-  const tree = useCodeTree(agentId, versionId, { enabled: Boolean(versionId) });
+  const tree = useCodeTree(agentId, versionId, {
+    enabled: Boolean(versionId),
+    retry: false,
+  });
   const [importFolder, setImportFolder] = useState<string | null>(null);
 
   const repoSkills = useMemo(

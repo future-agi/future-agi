@@ -1175,6 +1175,7 @@ from accounts.models.workspace import Workspace
 from model_hub.services.skills_hub.types import Actor
 from model_hub.services.skills_hub.versions import create_skill, publish_files
 from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
+from simulate.services.code_archives import store_commit_archive
 from simulate.services.harness_agent_versions import create_agent_version, make_production
 
 
@@ -1200,6 +1201,33 @@ def main():
         workspace=workspace,
         languages=["en"],
     )
+    import io
+    import tarfile
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for member_name, body_bytes in (
+            ("source/agent.py", b"def run(prompt: str) -> str:\\n    return prompt\\n"),
+            (
+                "source/skills/refund-triage/SKILL.md",
+                (
+                    b"---\\nname: refund-triage\\n"
+                    b"description: Triage refund requests before escalating.\\n"
+                    b"---\\n\\n# Refund triage\\n\\nCheck order age and eligibility.\\n"
+                ),
+            ),
+        ):
+            info = tarfile.TarInfo(name=member_name)
+            info.size = len(body_bytes)
+            tf.addfile(info, io.BytesIO(body_bytes))
+    store_commit_archive(
+        organization_id=organization.id,
+        workspace_id=workspace.id,
+        repository="e2e/skills-agent",
+        commit_sha="f" * 40,
+        body=buf.getvalue(),
+    )
+
     code_version = create_agent_version(
         code_agent,
         parent=None,

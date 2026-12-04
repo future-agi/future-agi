@@ -606,7 +606,11 @@ const nullOn404 = async (request) => {
   }
 };
 
-export function useCodeTree(agentId, versionId, { enabled = true } = {}) {
+export function useCodeTree(
+  agentId,
+  versionId,
+  { enabled = true, retry } = {},
+) {
   return useQuery({
     queryKey: ["agents", "code", "tree", agentId, versionId],
     queryFn: () =>
@@ -614,6 +618,8 @@ export function useCodeTree(agentId, versionId, { enabled = true } = {}) {
         axios.get(endpoints.agentDefinitions.codeTree(agentId, versionId)),
       ),
     enabled: !!agentId && !!versionId && enabled,
+    ...(retry !== undefined ? { retry } : {}),
+    meta: { errorHandled: true },
   });
 }
 

@@ -46,6 +46,13 @@ test(
     await test.step('attach the library skill at production on the code agent Skills tab', async () => {
       await page.goto(skillsTab(seeded.codeAgentId), { waitUntil: 'domcontentloaded' });
       await expect(page.getByText('Activation · Observed')).toBeVisible({ timeout: UI_READY });
+      await expect(page.getByText('refund-triage')).toBeVisible({ timeout: UI_READY });
+      await expect(page.getByText('skills/refund-triage/SKILL.md')).toBeVisible({
+        timeout: UI_READY,
+      });
+      await expect(page.getByRole('button', { name: 'Add to library' })).toBeVisible({
+        timeout: UI_READY,
+      });
 
       await page.getByRole('button', { name: 'Attach skill' }).first().click();
       const dialog = page.getByRole('dialog');
