@@ -28,9 +28,12 @@ import {
   useLogClock,
 } from "../index";
 import {
+  SANDBOX_LOG_POLL_MS,
   downloadSandboxLog,
   mapSandboxLog,
+  mergeSandboxLogPages,
   shouldPollSandboxLog,
+  useRunSandboxLogs,
 } from "src/api/simulate-environments/sandboxLogs";
 
 const mockCopyToClipboard = vi.fn(() => Promise.resolve(true));
@@ -396,12 +399,13 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
     expect(connectMapped.kind).toBe("check");
   });
 
-  it("stops polling immediately on terminal outcomes, live: false, or error", () => {
-    expect(shouldPollSandboxLog(null, true, "pending")).toBe(true);
+  it("polls at 5s while live, backs off on transient error, and stops on terminal states", () => {
+    expect(SANDBOX_LOG_POLL_MS).toBe(5000);
+    expect(shouldPollSandboxLog(null, true, "pending")).toBe(5000);
     expect(shouldPollSandboxLog(null, false, "pending")).toBe(false);
     expect(
       shouldPollSandboxLog({ live: true, outcome: "running" }, false, "success"),
-    ).toBe(true);
+    ).toBe(5000);
     expect(
       shouldPollSandboxLog({ live: false, outcome: "running" }, true, "success"),
     ).toBe(false);
@@ -417,9 +421,89 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
     expect(
       shouldPollSandboxLog({ live: true, outcome: "stopped" }, true, "success"),
     ).toBe(false);
+
+    // Transient error while live backs off (10s -> 15s) instead of stopping permanently.
     expect(
-      shouldPollSandboxLog({ live: true, outcome: "running" }, true, "error"),
+      shouldPollSandboxLog({ live: true, outcome: "running" }, true, "error", 1),
+    ).toBe(10000);
+    expect(
+      shouldPollSandboxLog({ live: true, outcome: "running" }, true, "error", 2),
+    ).toBe(15000);
+    expect(
+      shouldPollSandboxLog({ live: true, outcome: "running" }, true, "error", 4),
+    ).toBe(15000);
+    expect(shouldPollSandboxLog(null, true, "error", 1)).toBe(10000);
+    expect(shouldPollSandboxLog(null, true, "error", 2)).toBe(15000);
+    expect(shouldPollSandboxLog(null, false, "error", 1)).toBe(false);
+    expect(
+      shouldPollSandboxLog({ live: false, outcome: "passed" }, true, "error", 1),
     ).toBe(false);
+  });
+
+  it("renders useRunSandboxLogs cleanly without a QueryClientProvider", () => {
+    const { result } = renderHook(() =>
+      useRunSandboxLogs("exec-no-provider", { enabled: true, live: true }),
+    );
+    expect(result.current.data).toBeUndefined();
+    expect(result.current.hasMore).toBe(false);
+    expect(result.current.loadingMore).toBe(false);
+  });
+
+  it("merges paginated sandbox log pages and clears truncated on the final page", () => {
+    const page1 = makeSampleLog({
+      truncated: true,
+      returnedEntries: 2,
+      totalEntries: 4,
+      nextCursor: "cursor-2",
+      steps: [
+        {
+          id: "run",
+          label: "Run trials",
+          status: "done",
+          lines: [
+            { id: "l-1", t: 1000, level: "info", source: "system", text: "Line 1" },
+            { id: "l-2", t: 2000, level: "info", source: "system", text: "Line 2" },
+          ],
+        },
+      ],
+    });
+    const page2 = makeSampleLog({
+      truncated: false,
+      returnedEntries: 2,
+      totalEntries: 4,
+      nextCursor: null,
+      steps: [
+        {
+          id: "run",
+          label: "Run trials",
+          status: "done",
+          lines: [
+            { id: "l-3", t: 3000, level: "info", source: "system", text: "Line 3" },
+          ],
+        },
+        {
+          id: "cleanup",
+          label: "Clean up",
+          status: "done",
+          lines: [
+            { id: "l-4", t: 4000, level: "info", source: "system", text: "Line 4" },
+          ],
+        },
+      ],
+    });
+
+    const merged = mergeSandboxLogPages(page1, [page2]);
+    expect(merged.steps).toHaveLength(2);
+    expect(merged.steps[0].lines.map((l) => l.id)).toEqual([
+      "l-1",
+      "l-2",
+      "l-3",
+    ]);
+    expect(merged.steps[1].lines.map((l) => l.id)).toEqual(["l-4"]);
+    expect(merged.returnedEntries).toBe(4);
+    expect(merged.totalEntries).toBe(4);
+    expect(merged.nextCursor).toBeNull();
+    expect(merged.truncated).toBe(false);
   });
 
   it("fetches backend text download when truncated, else downloads client text", async () => {
@@ -546,12 +630,16 @@ describe("LogViewer", () => {
     const onDownload = vi.fn();
     render(<LogViewer log={log} onDownload={onDownload} />);
 
-    // Truncation banner visible.
+    // Truncation banner visible with honest download limit copy.
     expect(
       screen.getByText(
-        "Showing the first 7 of 120 lines. Download for the full log.",
+        "Showing 7 of 120 lines. Load more or download (up to 4 MiB / 50k lines).",
       ),
     ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download" })).toHaveAttribute(
+      "title",
+      "Kept 30 days · up to 4 MiB / 50k lines · secrets are hidden",
+    );
 
     // Search auto-expands matching step and hides non-matching ones.
     const searchInput = screen.getByPlaceholderText("Search the log");
@@ -768,6 +856,59 @@ describe("LogViewer", () => {
       );
     });
   });
+
+  it("shows non-blocking retry status banner when error occurs with stale log data", () => {
+    const log = makeSampleLog({ live: true });
+    render(<LogViewer log={log} error={new Error("503 Service Unavailable")} />);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Could not refresh — retrying.",
+    );
+    expect(screen.getByText("Run trials")).toBeInTheDocument();
+  });
+
+  it("renders Load more button when nextCursor and onLoadMore are provided", () => {
+    const onLoadMore = vi.fn();
+    const paginatedLog = makeSampleLog({
+      truncated: true,
+      returnedEntries: 7,
+      totalEntries: 120,
+      nextCursor: "cursor-2",
+    });
+    const { rerender } = render(
+      <LogViewer log={paginatedLog} onLoadMore={onLoadMore} />,
+    );
+    const loadMoreBtn = screen.getByRole("button", { name: "Load more" });
+    expect(loadMoreBtn).toBeEnabled();
+    fireEvent.click(loadMoreBtn);
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <LogViewer log={paginatedLog} onLoadMore={onLoadMore} loadingMore />,
+    );
+    const loadingBtn = screen.getByRole("button", { name: "Loading…" });
+    expect(loadingBtn).toBeDisabled();
+
+    rerender(
+      <LogViewer
+        log={makeSampleLog({ nextCursor: null })}
+        onLoadMore={onLoadMore}
+      />,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Load more" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows honest 4 MiB / 50k lines Download tooltip in compact mode", async () => {
+    const log = makeSampleLog();
+    render(<LogViewer log={log} compact hideFacts />);
+    fireEvent.mouseOver(screen.getByRole("button", { name: "Download" }));
+    expect(
+      await screen.findByText(
+        "Download (up to 4 MiB / 50k lines) · kept 30 days · secrets are hidden",
+      ),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("LogExcerpt", () => {
@@ -817,6 +958,32 @@ describe("LogExcerpt", () => {
 });
 
 describe("LogsDrawer", () => {
+  it("renders null when closed without touching window.matchMedia", () => {
+    const origMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    });
+    try {
+      const { container } = render(
+        <LogsDrawer
+          open={false}
+          onClose={vi.fn()}
+          log={makeSampleLog()}
+          title="Build log"
+        />,
+      );
+      expect(container.firstChild).toBeNull();
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: origMatchMedia,
+      });
+    }
+  });
+
   it("mounts LogViewer only while open and closes on button click", () => {
     const log = makeSampleLog();
     const onClose = vi.fn();

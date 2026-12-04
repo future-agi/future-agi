@@ -6,7 +6,7 @@ import { provisionActor, type TestActor } from '../../lib/provisioning';
 import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 
 // Coverage this flow does not claim, and what covers it instead:
-// - Live 2 s polling cadence, ANSI/secret redaction, zip-bomb defense, multi-trial isolation,
+// - Live 5 s polling cadence, ANSI/secret redaction, zip-bomb defense, multi-trial isolation,
 //   turn_error_markers correlation, coding-agent key refusal (403), and verify-run / soft-delete 404s:
 //   futureagi/simulate/tests/test_sandbox_logs.py.
 // - LogViewer keyboard/search/level/source filter interactions, slowest-step highlighting, and
@@ -204,7 +204,7 @@ test(
         await expect(page.getByText('Stage 1', { exact: true })).toBeVisible({
           timeout: UI_READY,
         });
-        await expect(page.getByText('Completed stage_1')).toBeVisible({
+        await expect(page.locator('[data-line-id]').getByText('Completed stage_1')).toBeVisible({
           timeout: UI_READY,
         });
         await expect(page.getByText(LOAD_ERROR_COPY)).toHaveCount(0);

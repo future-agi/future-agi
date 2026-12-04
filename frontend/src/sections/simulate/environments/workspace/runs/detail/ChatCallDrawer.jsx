@@ -411,6 +411,10 @@ export default function ChatCallDrawer({
                 loading={Boolean(trialLogQuery?.isLoading)}
                 error={trialLogQuery?.error ?? null}
                 onDownload={trialLog ? trialLogQuery?.download : undefined}
+                onLoadMore={
+                  trialLogQuery?.hasMore ? trialLogQuery.loadMore : undefined
+                }
+                loadingMore={Boolean(trialLogQuery?.loadingMore)}
               />
             ) : showChanges && isLoading ? (
               // Loading, not "not recorded".

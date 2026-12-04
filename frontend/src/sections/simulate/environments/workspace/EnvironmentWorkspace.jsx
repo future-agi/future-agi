@@ -1244,6 +1244,10 @@ export default function EnvironmentWorkspace() {
           focusLineId={buildLogsFocusLineId}
           emptyText="No build log recorded for this environment yet."
           onDownload={buildLog ? buildLogsQuery.download : undefined}
+          onLoadMore={
+            buildLogsQuery.hasMore ? buildLogsQuery.loadMore : undefined
+          }
+          loadingMore={Boolean(buildLogsQuery.loadingMore)}
         />
       )}
     </Box>

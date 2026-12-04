@@ -130,6 +130,8 @@ export function PreflightReport({
           focusLineId={focusLineId}
           emptyText="No sandbox log recorded for this check yet."
           onDownload={preflightLog ? logsQuery?.download : undefined}
+          onLoadMore={logsQuery?.hasMore ? logsQuery.loadMore : undefined}
+          loadingMore={Boolean(logsQuery?.loadingMore)}
         />
       )}
     </Stack>

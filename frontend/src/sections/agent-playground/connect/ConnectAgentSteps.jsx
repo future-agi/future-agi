@@ -85,6 +85,8 @@ export function FoundAgents({
       subtitle={logSubtitle}
       emptyText="No sandbox log recorded for this scan yet."
       onDownload={scanLog ? scanLogQuery.download : undefined}
+      onLoadMore={scanLogQuery.hasMore ? scanLogQuery.loadMore : undefined}
+      loadingMore={Boolean(scanLogQuery.loadingMore)}
     />
   ) : null;
   const logsLink = scanId ? (

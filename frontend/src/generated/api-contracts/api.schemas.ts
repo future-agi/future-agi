@@ -20981,6 +20981,22 @@ export interface SkillsMigrationReviewResponseApi {
   result: SkillsContextMigrationReviewApi;
 }
 
+export interface SkillsHubLimitsApi {
+  max_tags: number;
+  max_files: number;
+  max_file_bytes: number;
+  max_version_bytes: number;
+  max_zip_bytes: number;
+  max_unzipped_bytes: number;
+  max_import_skills: number;
+  max_loose_files: number;
+}
+
+export interface SkillsLimitsResponseApi {
+  status: boolean;
+  result: SkillsHubLimitsApi;
+}
+
 export type LoadAgentApiNameSource =
   (typeof LoadAgentApiNameSource)[keyof typeof LoadAgentApiNameSource];
 
@@ -26455,6 +26471,39 @@ export interface SimulateSandboxLogResponseApi {
   /** @minimum 0 */
   next_cursor: number;
   steps: SimulateSandboxLogStepApi[];
+}
+
+export type ApiErrorResponseApiType =
+  (typeof ApiErrorResponseApiType)[keyof typeof ApiErrorResponseApiType];
+
+export const ApiErrorResponseApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type ApiErrorResponseApiDetails = { [key: string]: string[] };
+
+export interface ApiErrorResponseApi {
+  status?: boolean;
+  type?: ApiErrorResponseApiType;
+  code?: string;
+  detail?: string;
+  result?: string;
+  message?: string;
+  error?: string;
+  attr?: string;
+  details?: ApiErrorResponseApiDetails;
 }
 
 export interface AgentVersionProductionResponseApi {
@@ -44819,39 +44868,6 @@ export interface RunTraceApi {
 export interface RunTracesV3ResponseApi {
   project_id: string;
   traces: RunTraceApi[];
-}
-
-export type ApiErrorResponseApiType =
-  (typeof ApiErrorResponseApiType)[keyof typeof ApiErrorResponseApiType];
-
-export const ApiErrorResponseApiType = {
-  validation_error: "validation_error",
-  authentication_error: "authentication_error",
-  payment_required: "payment_required",
-  entitlement_error: "entitlement_error",
-  permission_error: "permission_error",
-  not_found: "not_found",
-  conflict: "conflict",
-  client_error: "client_error",
-  rate_limit: "rate_limit",
-  server_error: "server_error",
-  service_unavailable: "service_unavailable",
-  timeout: "timeout",
-  api_error: "api_error",
-} as const;
-
-export type ApiErrorResponseApiDetails = { [key: string]: string[] };
-
-export interface ApiErrorResponseApi {
-  status?: boolean;
-  type?: ApiErrorResponseApiType;
-  code?: string;
-  detail?: string;
-  result?: string;
-  message?: string;
-  error?: string;
-  attr?: string;
-  details?: ApiErrorResponseApiDetails;
 }
 
 export type RouteTrialApiRoute =

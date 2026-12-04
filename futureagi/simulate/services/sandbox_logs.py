@@ -25,7 +25,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from threading import Lock
-from typing import Any
+from typing import Any, Generic, TypeVar
 from urllib.parse import urlparse
 
 from django.core.exceptions import ObjectDoesNotExist
@@ -60,6 +60,7 @@ MAX_HOSTED_EVENTS = 5000
 MAX_DOWNLOAD_LINES = 50_000
 MAX_DOWNLOAD_BYTES = 4 * 1024 * 1024
 DEFAULT_KEPT_DAYS = 30
+_MAX_STEP_NAME_LENGTH = 160
 
 VALID_LEVELS = frozenset({"debug", "info", "warn", "error"})
 VALID_SOURCES = frozenset({"agent", "system", "world"})
@@ -67,16 +68,62 @@ VALID_HOST_KINDS = frozenset({"sandbox", "platform", "endpoint", "builtin"})
 
 _DIAGNOSTICS_CACHE_MAX_ENTRIES = 64
 _DIAGNOSTICS_CACHE_MAX_BYTES = 32 * 1024 * 1024
-_diagnostics_doc_cache: OrderedDict[tuple[str, str], tuple[dict[str, Any], int]] = (
-    OrderedDict()
+
+_K = TypeVar("_K")
+_V = TypeVar("_V")
+
+
+class _BoundedLRUCache(Generic[_K, _V]):
+    """Thread-safe entry- and byte-bounded LRU cache."""
+
+    def __init__(self, *, max_entries: int, max_bytes: int) -> None:
+        self._max_entries = max_entries
+        self._max_bytes = max_bytes
+        self._items: OrderedDict[_K, tuple[_V, int]] = OrderedDict()
+        self._bytes = 0
+        self._lock = Lock()
+
+    def get(self, key: _K) -> _V | None:
+        with self._lock:
+            cached = self._items.get(key)
+            if cached is None:
+                return None
+            self._items.move_to_end(key)
+            return cached[0]
+
+    def put(self, key: _K, value: _V, item_bytes: int) -> None:
+        if item_bytes > self._max_bytes:
+            return
+        with self._lock:
+            existing = self._items.pop(key, None)
+            if existing is not None:
+                self._bytes = max(0, self._bytes - existing[1])
+            self._items[key] = (value, item_bytes)
+            self._bytes += item_bytes
+            self._items.move_to_end(key)
+            while len(self._items) > self._max_entries or self._bytes > self._max_bytes:
+                _, (_, evicted_bytes) = self._items.popitem(last=False)
+                self._bytes = max(0, self._bytes - evicted_bytes)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+            self._bytes = 0
+
+
+_diagnostics_doc_cache: _BoundedLRUCache[tuple[str, str], dict[str, Any]] = (
+    _BoundedLRUCache(
+        max_entries=_DIAGNOSTICS_CACHE_MAX_ENTRIES,
+        max_bytes=_DIAGNOSTICS_CACHE_MAX_BYTES,
+    )
 )
-_diagnostics_doc_cache_bytes = 0
-_parsed_steps_cache: OrderedDict[
+_parsed_steps_cache: _BoundedLRUCache[
     tuple[str, str, str, str],
-    tuple[tuple[list[dict[str, Any]], bool, list[dict[str, Any]]], int],
-] = OrderedDict()
-_parsed_steps_cache_bytes = 0
-_diagnostics_cache_lock = Lock()
+    tuple[list[dict[str, Any]], bool, list[dict[str, Any]]],
+] = _BoundedLRUCache(
+    max_entries=_DIAGNOSTICS_CACHE_MAX_ENTRIES,
+    max_bytes=_DIAGNOSTICS_CACHE_MAX_BYTES,
+)
 
 _PLATFORM_LABELS: dict[str, str] = {
     "vapi": "Vapi",
@@ -170,12 +217,8 @@ class SandboxLogFilters:
 
 def clear_diagnostics_cache() -> None:
     """Clear the bounded in-process diagnostics document and parsed-step caches."""
-    global _diagnostics_doc_cache_bytes, _parsed_steps_cache_bytes
-    with _diagnostics_cache_lock:
-        _diagnostics_doc_cache.clear()
-        _diagnostics_doc_cache_bytes = 0
-        _parsed_steps_cache.clear()
-        _parsed_steps_cache_bytes = 0
+    _diagnostics_doc_cache.clear()
+    _parsed_steps_cache.clear()
 
 
 def _estimate_doc_bytes(doc: Mapping[str, Any]) -> int:
@@ -217,39 +260,18 @@ def _load_cached_diagnostics(
 ) -> dict[str, Any] | None:
     """Load a diagnostics snapshot from S3 with a thread-safe entry- and byte-bounded
     LRU cache keyed by ``(object_key, sha256)`` so repeated polling avoids re-downloading."""
-    global _diagnostics_doc_cache_bytes
     key = str(object_key or "").strip()
     if not key:
         return None
     digest = str(sha256 or "").strip()
     cache_key = (key, digest) if digest else None
     if cache_key is not None:
-        with _diagnostics_cache_lock:
-            cached = _diagnostics_doc_cache.get(cache_key)
-            if cached is not None:
-                _diagnostics_doc_cache.move_to_end(cache_key)
-                return cached[0]
+        cached = _diagnostics_doc_cache.get(cache_key)
+        if cached is not None:
+            return cached
     loaded = load_sandbox_diagnostics(key)
     if loaded is not None and cache_key is not None:
-        item_bytes = _estimate_doc_bytes(loaded)
-        if item_bytes <= _DIAGNOSTICS_CACHE_MAX_BYTES:
-            with _diagnostics_cache_lock:
-                existing = _diagnostics_doc_cache.pop(cache_key, None)
-                if existing is not None:
-                    _diagnostics_doc_cache_bytes = max(
-                        0, _diagnostics_doc_cache_bytes - existing[1]
-                    )
-                _diagnostics_doc_cache[cache_key] = (loaded, item_bytes)
-                _diagnostics_doc_cache_bytes += item_bytes
-                _diagnostics_doc_cache.move_to_end(cache_key)
-                while (
-                    len(_diagnostics_doc_cache) > _DIAGNOSTICS_CACHE_MAX_ENTRIES
-                    or _diagnostics_doc_cache_bytes > _DIAGNOSTICS_CACHE_MAX_BYTES
-                ):
-                    _, (_, evicted_bytes) = _diagnostics_doc_cache.popitem(last=False)
-                    _diagnostics_doc_cache_bytes = max(
-                        0, _diagnostics_doc_cache_bytes - evicted_bytes
-                    )
+        _diagnostics_doc_cache.put(cache_key, loaded, _estimate_doc_bytes(loaded))
     return loaded
 
 
@@ -263,7 +285,6 @@ def _parsed_diagnostics_steps(
 ) -> tuple[list[dict[str, Any]], bool, list[dict[str, Any]]]:
     """Parse entrypoint + process logs with entry- and byte-bounded LRU caching when
     ``(object_key, sha256)`` identifies an immutable snapshot."""
-    global _parsed_steps_cache_bytes
     if not diagnostics:
         return [], False, []
     key = str(object_key or "").strip()
@@ -272,12 +293,10 @@ def _parsed_diagnostics_steps(
         (key, digest, _iso(origin) or "", default_status) if key and digest else None
     )
     if cache_key is not None:
-        with _diagnostics_cache_lock:
-            cached = _parsed_steps_cache.get(cache_key)
-            if cached is not None:
-                _parsed_steps_cache.move_to_end(cache_key)
-                entry_steps, has_markers, proc_steps = cached[0]
-                return _clone_steps(entry_steps), has_markers, _clone_steps(proc_steps)
+        cached = _parsed_steps_cache.get(cache_key)
+        if cached is not None:
+            entry_steps, has_markers, proc_steps = cached
+            return _clone_steps(entry_steps), has_markers, _clone_steps(proc_steps)
 
     entrypoint_log = str(diagnostics.get("entrypoint_log") or "")
     process_logs = str(diagnostics.get("process_logs") or "")
@@ -287,25 +306,9 @@ def _parsed_diagnostics_steps(
     proc_steps = _parse_process_log_sections(process_logs, origin=origin)
     if cache_key is not None:
         cloned = (_clone_steps(entry_steps), has_markers, _clone_steps(proc_steps))
-        item_bytes = _estimate_steps_bytes(cloned[0], cloned[2])
-        if item_bytes <= _DIAGNOSTICS_CACHE_MAX_BYTES:
-            with _diagnostics_cache_lock:
-                existing = _parsed_steps_cache.pop(cache_key, None)
-                if existing is not None:
-                    _parsed_steps_cache_bytes = max(
-                        0, _parsed_steps_cache_bytes - existing[1]
-                    )
-                _parsed_steps_cache[cache_key] = (cloned, item_bytes)
-                _parsed_steps_cache_bytes += item_bytes
-                _parsed_steps_cache.move_to_end(cache_key)
-                while (
-                    len(_parsed_steps_cache) > _DIAGNOSTICS_CACHE_MAX_ENTRIES
-                    or _parsed_steps_cache_bytes > _DIAGNOSTICS_CACHE_MAX_BYTES
-                ):
-                    _, (_, evicted_bytes) = _parsed_steps_cache.popitem(last=False)
-                    _parsed_steps_cache_bytes = max(
-                        0, _parsed_steps_cache_bytes - evicted_bytes
-                    )
+        _parsed_steps_cache.put(
+            cache_key, cloned, _estimate_steps_bytes(cloned[0], cloned[2])
+        )
     return entry_steps, has_markers, proc_steps
 
 
@@ -505,10 +508,13 @@ def _host_from_runtime(
 def _host_from_job(job: HostedHarnessJob | None) -> dict[str, str] | None:
     if job is None:
         return None
-    payload = job.payload if isinstance(job.payload, Mapping) else {}
-    agent = payload.get("agent") if isinstance(payload.get("agent"), Mapping) else {}
-    source = payload.get("source") if isinstance(payload.get("source"), Mapping) else {}
-    config = agent.get("config") if isinstance(agent.get("config"), Mapping) else {}
+    payload: Mapping[str, Any] = job.payload if isinstance(job.payload, Mapping) else {}
+    raw_agent = payload.get("agent")
+    agent: Mapping[str, Any] = raw_agent if isinstance(raw_agent, Mapping) else {}
+    raw_source = payload.get("source")
+    source: Mapping[str, Any] = raw_source if isinstance(raw_source, Mapping) else {}
+    raw_config = agent.get("config")
+    config: Mapping[str, Any] = raw_config if isinstance(raw_config, Mapping) else {}
     definition: AgentDefinition | None = None
     runtime: HarnessAgentVersionRuntime | None = None
     if job.agent_version_id:
@@ -624,6 +630,7 @@ def _envelope(
     cpu: int | None = None,
     memory_gb: int | None = None,
     disk_gb: int | None = None,
+    kept_days: int = DEFAULT_KEPT_DAYS,
     started_at: datetime | None = None,
     finished_at: datetime | None = None,
     cleaned_at: datetime | None = None,
@@ -647,7 +654,7 @@ def _envelope(
         "cpu": cpu,
         "memory_gb": memory_gb,
         "disk_gb": disk_gb,
-        "kept_days": DEFAULT_KEPT_DAYS,
+        "kept_days": kept_days,
         "total_duration_ms": fin.get("total_duration_ms"),
         "slowest_step_id": fin.get("slowest_step_id"),
         "error_count": int(fin.get("error_count") or 0),
@@ -675,14 +682,38 @@ def _parse_dt(value: Any) -> datetime | None:
     if isinstance(value, datetime):
         return timezone.make_aware(value, UTC) if timezone.is_naive(value) else value
     if isinstance(value, str):
-        parsed = parse_datetime(value.strip().replace(",", "."))
-        if parsed is not None:
-            return (
-                timezone.make_aware(parsed, UTC)
-                if timezone.is_naive(parsed)
-                else parsed
-            )
+        text = value.strip().replace(",", ".")
+        if not text:
+            return None
+        try:
+            parsed = parse_datetime(text)
+        except (ValueError, TypeError):
+            parsed = None
+        if parsed is None:
+            try:
+                parsed = datetime.fromisoformat(text)
+            except (ValueError, TypeError):
+                return None
+        return timezone.make_aware(parsed, UTC) if timezone.is_naive(parsed) else parsed
     return None
+
+
+def _is_expired(
+    ref_dt: datetime | None,
+    *,
+    kept_days: int = DEFAULT_KEPT_DAYS,
+    now: datetime | None = None,
+) -> bool:
+    """Return True when ``ref_dt`` is older than the ``kept_days`` retention window."""
+    if ref_dt is None:
+        return False
+    parsed_ref = _parse_dt(ref_dt)
+    if parsed_ref is None:
+        return False
+    current = _parse_dt(now) if now is not None else timezone.now()
+    if current is None:
+        current = timezone.now()
+    return (current - parsed_ref) > timedelta(days=kept_days)
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -740,6 +771,16 @@ def _slug_id(name: str, fallback: str) -> str:
     return slug[:48] or fallback
 
 
+def _clean_step_name(raw: str, fallback: str = "Step") -> str:
+    """Redact secret patterns and cap parsed step headings to 160 characters."""
+    cleaned = " ".join(redact_log_text(str(raw or "")).split()).strip()
+    if not cleaned:
+        return fallback
+    if len(cleaned) > _MAX_STEP_NAME_LENGTH:
+        return cleaned[: _MAX_STEP_NAME_LENGTH - 1].rstrip() + "…"
+    return cleaned
+
+
 def _make_entry(
     *,
     entry_id: str,
@@ -767,6 +808,7 @@ def _make_entry(
         "trial_key": trial_key or None,
         "turn_index": turn_index,
         "detail": clean_detail,
+        "_redacted": True,
     }
     if abs_dt is not None:
         entry["_abs_dt"] = abs_dt
@@ -789,9 +831,12 @@ def _parse_log_line(
 
     iso_match = _ISO_TS_PREFIX_RE.match(rest)
     if iso_match:
-        raw_ts = iso_match.group("ts")
-        abs_dt = _parse_dt(raw_ts)
-        rest = iso_match.group("rest")
+        candidate_ts = iso_match.group("ts")
+        parsed_dt = _parse_dt(candidate_ts)
+        if parsed_dt is not None:
+            raw_ts = candidate_ts
+            abs_dt = parsed_dt
+            rest = iso_match.group("rest")
     else:
         time_match = _TIME_ONLY_PREFIX_RE.match(rest)
         if time_match:
@@ -905,8 +950,11 @@ def _parse_process_log_sections(
             step_name = "Process logs"
         else:
             basename = path.rsplit("/", 1)[-1] or path
-            step_id = _slug_id(f"{kind}-{basename}", f"proc-{idx}")
-            step_name = f"{'Build' if kind == 'build' else 'Run'}: {basename}"
+            step_name = _clean_step_name(
+                f"{'Build' if kind == 'build' else 'Run'}: {basename}",
+                fallback="Process logs",
+            )
+            step_id = _slug_id(step_name, f"proc-{idx}")
         steps.append(
             {
                 "id": step_id,
@@ -950,7 +998,8 @@ def _parse_entrypoint_steps(
             raw_title = (
                 heading.group(1) or heading.group(2) or heading.group(3) or ""
             ).strip()
-            current_name = _STAGE_TITLES.get(raw_title.lower(), raw_title)
+            mapped_title = _STAGE_TITLES.get(raw_title.lower(), raw_title)
+            current_name = _clean_step_name(mapped_title, fallback="Raw sandbox log")
             current_lines = []
         else:
             current_lines.append(raw_line)
@@ -1145,6 +1194,23 @@ def finalize_steps(
         redacted_entries: list[dict[str, Any]] = []
         for e_idx, entry in enumerate(raw_entries):
             raw_ts_ms = entry.get("ts_ms")
+            already_redacted = bool(entry.get("_redacted"))
+            raw_msg = str(entry.get("message") or "")
+            clean_msg = (
+                raw_msg.strip()
+                if already_redacted
+                else redact_log_text(raw_msg).strip()
+            )
+            raw_detail = entry.get("detail")
+            clean_detail = (
+                (
+                    str(raw_detail).strip()
+                    if already_redacted
+                    else redact_log_text(str(raw_detail)).strip()
+                )
+                if raw_detail
+                else None
+            )
             redacted_entries.append(
                 {
                     "id": str(entry.get("id") or f"{step_id}-{e_idx + 1}"),
@@ -1162,15 +1228,11 @@ def finalize_steps(
                         if entry.get("source") in VALID_SOURCES
                         else "system"
                     ),
-                    "message": redact_log_text(str(entry.get("message") or "")).strip(),
+                    "message": clean_msg,
                     "world": entry.get("world") or None,
                     "trial_key": entry.get("trial_key") or None,
                     "turn_index": entry.get("turn_index"),
-                    "detail": (
-                        redact_log_text(str(entry["detail"])).strip()
-                        if entry.get("detail")
-                        else None
-                    ),
+                    "detail": clean_detail,
                 }
             )
 
@@ -1193,7 +1255,9 @@ def finalize_steps(
         normalized_steps.append(
             {
                 "id": step_id,
-                "name": str(step.get("name") or step_id),
+                "name": _clean_step_name(
+                    str(step.get("name") or step_id), fallback=step_id
+                ),
                 "summary": summary,
                 "status": computed_status,
                 "start_ms": start_ms,
@@ -1296,18 +1360,21 @@ def build_unavailable_sandbox_logs(
     sandbox_id: str = "",
     live: bool = False,
     host: dict[str, str] | None = None,
+    kept_days: int = DEFAULT_KEPT_DAYS,
 ) -> dict[str, Any]:
-    outcome = "running" if live else "stopped"
-    status_line = "Running" if live else "Unavailable"
+    is_live = bool(live)
+    outcome = "running" if is_live else "stopped"
+    status_line = "Running" if is_live else "Unavailable"
     return _envelope(
         scope=scope,
         title=title,
         available=False,
         unavailable_reason=reason,
         sandbox_id=sandbox_id,
-        live=live,
+        live=is_live,
         outcome=outcome,
         status_line=status_line,
+        kept_days=kept_days,
         host=host,
     )
 
@@ -1519,21 +1586,19 @@ def _job_trial_metadata(job: HostedHarnessJob) -> dict[str, dict[str, str]]:
         job=job
     ).select_related("call_execution", "source_scenario", "call_execution__scenario")
     for hh_exec in executions:
-        call = hh_exec.call_execution
-        if call is None:
-            continue
+        exec_call = hh_exec.call_execution
         source_scenario = hh_exec.source_scenario
         title = str(
             (source_scenario.name if source_scenario is not None else "")
-            or getattr(call.scenario, "name", "")
+            or getattr(exec_call.scenario, "name", "")
             or (source_scenario.scenario_key if source_scenario is not None else "")
             or hh_exec.execution_key
-            or f"Trial {str(call.id)[:8]}"
+            or f"Trial {str(exec_call.id)[:8]}"
         )
-        info = {"call_execution_id": str(call.id), "title": title}
+        info = {"call_execution_id": str(exec_call.id), "title": title}
         if hh_exec.execution_key:
             lookup[hh_exec.execution_key] = info
-        lookup[str(call.id)] = info
+        lookup[str(exec_call.id)] = info
         if source_scenario is not None and source_scenario.scenario_key:
             scenario_infos.setdefault(source_scenario.scenario_key, []).append(info)
 
@@ -1547,19 +1612,19 @@ def _job_trial_metadata(job: HostedHarnessJob) -> dict[str, dict[str, str]]:
         job=job, call_execution__isnull=False
     ).select_related("call_execution", "scenario")
     for reg in registrations:
-        call = reg.call_execution
-        if call is None:
+        reg_call: CallExecution | None = reg.call_execution
+        if reg_call is None:
             continue
         title = str(
             reg.name
             or getattr(reg.scenario, "name", "")
             or reg.scenario_key
-            or f"Trial {str(call.id)[:8]}"
+            or f"Trial {str(reg_call.id)[:8]}"
         )
-        info = {"call_execution_id": str(call.id), "title": title}
+        info = {"call_execution_id": str(reg_call.id), "title": title}
         if reg.scenario_key and len(scenario_infos.get(reg.scenario_key, ())) <= 1:
             lookup.setdefault(reg.scenario_key, info)
-        lookup.setdefault(str(call.id), info)
+        lookup.setdefault(str(reg_call.id), info)
 
     return lookup
 
@@ -1759,6 +1824,7 @@ def build_job_sandbox_logs(
     else:
         attempt = attempts_qs.order_by("-attempt_number").first()
 
+    live = job.state in _ACTIVE_JOB_STATES
     if (
         attempt is None
         and not job.stage_outputs
@@ -1770,8 +1836,31 @@ def build_job_sandbox_logs(
             scope=resolved_scope,
             title=title,
             reason="not_started",
+            live=live,
+            host=host,
+        )
+
+    sandbox_runtime = (
+        attempt.sandbox_runtime
+        if attempt is not None and isinstance(attempt.sandbox_runtime, Mapping)
+        else {}
+    )
+    retention_ref = (
+        (attempt.diagnostics_captured_at if attempt is not None else None)
+        or _parse_dt(sandbox_runtime.get("ended_at"))
+        or job.terminal_at
+        or (attempt.created_at if attempt is not None else None)
+        or job.created_at
+    )
+    if not live and _is_expired(retention_ref):
+        return build_unavailable_sandbox_logs(
+            scope=resolved_scope,
+            title=title,
+            reason="expired",
+            sandbox_id=str(getattr(attempt, "provider_ref", "") or ""),
             live=False,
             host=host,
+            kept_days=DEFAULT_KEPT_DAYS,
         )
 
     events = (
@@ -1787,11 +1876,6 @@ def build_job_sandbox_logs(
     diag_sha = attempt.diagnostics_sha256 if attempt is not None else None
     diagnostics = _load_cached_diagnostics(diag_key, diag_sha) if diag_key else None
 
-    sandbox_runtime = (
-        attempt.sandbox_runtime
-        if attempt is not None and isinstance(attempt.sandbox_runtime, Mapping)
-        else {}
-    )
     started_at = (
         _parse_dt(sandbox_runtime.get("started_at"))
         or (attempt.created_at if attempt is not None else None)
@@ -1818,7 +1902,6 @@ def build_job_sandbox_logs(
         diagnostics_sha256=diag_sha,
     )
 
-    live = job.state in _ACTIVE_JOB_STATES
     if not raw_steps:
         reason = "not_started" if attempt is None else "diagnostics_unavailable"
         return build_unavailable_sandbox_logs(
@@ -1992,9 +2075,9 @@ def _agent_turn_windows(
             abs_end = _parse_dt(msg.created_at)
             if abs_end is not None:
                 abs_start = abs_end - timedelta(milliseconds=int(msg.latency_ms))
-                start_ms = _duration_ms_between(call_start, abs_start)
-                end_ms = _duration_ms_between(call_start, abs_end)
-                windows.append((idx, start_ms, end_ms, abs_start, abs_end))
+                msg_start_ms: int | None = _duration_ms_between(call_start, abs_start)
+                msg_end_ms: int | None = _duration_ms_between(call_start, abs_end)
+                windows.append((idx, msg_start_ms, msg_end_ms, abs_start, abs_end))
     return windows
 
 
@@ -2090,6 +2173,44 @@ def build_trial_sandbox_logs(
 
     call_start = _parse_dt(call.started_at)
     call_end = _parse_dt(call.ended_at) or _parse_dt(call.completed_at)
+    live = call.status in {
+        CallExecution.CallStatus.PENDING,
+        CallExecution.CallStatus.REGISTERED,
+        CallExecution.CallStatus.ONGOING,
+        CallExecution.CallStatus.ANALYZING,
+    }
+    attempt: HostedHarnessAttempt | None = None
+    sandbox_runtime: Mapping[str, Any] = {}
+    if job is not None:
+        attempts_qs = HostedHarnessAttempt.no_workspace_objects.filter(job=job)
+        attempt = (
+            attempts_qs.filter(attempt_number=active_filters.attempt).first()
+            if active_filters.attempt is not None
+            else attempts_qs.order_by("-attempt_number").first()
+        )
+        if attempt is not None and isinstance(attempt.sandbox_runtime, Mapping):
+            sandbox_runtime = attempt.sandbox_runtime
+
+    retention_ref = (
+        (attempt.diagnostics_captured_at if attempt is not None else None)
+        or call_end
+        or _parse_dt(sandbox_runtime.get("ended_at"))
+        or (job.terminal_at if job is not None else None)
+        or call_start
+        or _parse_dt(getattr(call, "created_at", None))
+        or (job.created_at if job is not None else None)
+    )
+    if not live and _is_expired(retention_ref):
+        return build_unavailable_sandbox_logs(
+            scope="trial",
+            title=title,
+            reason="expired",
+            sandbox_id=str(getattr(attempt, "provider_ref", "") or ""),
+            live=False,
+            host=host,
+            kept_days=DEFAULT_KEPT_DAYS,
+        )
+
     # Match bare scenario_key ONLY when this job has at most one trial for that scenario;
     # with multiple trials of the same scenario, require execution_key or call.id so
     # sibling trials never cross-contaminate each other's log lines or turn markers.
@@ -2117,12 +2238,6 @@ def build_trial_sandbox_logs(
     job_origin: datetime | None = call_start
 
     if job is not None:
-        attempts_qs = HostedHarnessAttempt.no_workspace_objects.filter(job=job)
-        attempt = (
-            attempts_qs.filter(attempt_number=active_filters.attempt).first()
-            if active_filters.attempt is not None
-            else attempts_qs.order_by("-attempt_number").first()
-        )
         events = (
             list(
                 HostedHarnessEvent.no_workspace_objects.filter(
@@ -2135,11 +2250,6 @@ def build_trial_sandbox_logs(
         diag_key = attempt.diagnostics_object_key if attempt is not None else None
         diag_sha = attempt.diagnostics_sha256 if attempt is not None else None
         diagnostics = _load_cached_diagnostics(diag_key, diag_sha) if diag_key else None
-        sandbox_runtime = (
-            attempt.sandbox_runtime
-            if attempt is not None and isinstance(attempt.sandbox_runtime, Mapping)
-            else {}
-        )
         job_origin = (
             _parse_dt(sandbox_runtime.get("started_at"))
             or (attempt.created_at if attempt is not None else None)
@@ -2280,13 +2390,6 @@ def build_trial_sandbox_logs(
                     )
                 )
 
-    live = call.status in {
-        CallExecution.CallStatus.PENDING,
-        CallExecution.CallStatus.REGISTERED,
-        CallExecution.CallStatus.ONGOING,
-        CallExecution.CallStatus.ANALYZING,
-    }
-
     if not raw_steps:
         return build_unavailable_sandbox_logs(
             scope="trial",
@@ -2376,18 +2479,39 @@ def build_scan_sandbox_logs(
     )
     host = _host_from_scan(scan)
 
+    live = scan.status in {AgentScan.Status.PENDING, AgentScan.Status.RUNNING}
     meta = _ephemeral_meta(scan.report) or _ephemeral_meta(scan.failure)
-    diag_key = str(meta.get("object_key") or "")
-    diag_sha = str(meta.get("sha256") or "") or None
-    diagnostics = _load_cached_diagnostics(diag_key, diag_sha) if diag_key else None
 
     if scan.status == AgentScan.Status.PENDING and not meta and scan.started_at is None:
         return build_unavailable_sandbox_logs(
             scope="scan",
             title=title,
             reason="not_started",
+            live=live,
             host=host,
         )
+
+    retention_ref = (
+        _parse_dt(meta.get("captured_at"))
+        or _parse_dt(meta.get("finished_at"))
+        or _parse_dt(scan.finished_at)
+        or _parse_dt(scan.started_at)
+        or _parse_dt(scan.created_at)
+    )
+    if not live and _is_expired(retention_ref):
+        return build_unavailable_sandbox_logs(
+            scope="scan",
+            title=title,
+            reason="expired",
+            sandbox_id=str(meta.get("sandbox_id") or ""),
+            live=False,
+            host=host,
+            kept_days=DEFAULT_KEPT_DAYS,
+        )
+
+    diag_key = str(meta.get("object_key") or "")
+    diag_sha = str(meta.get("sha256") or "") or None
+    diagnostics = _load_cached_diagnostics(diag_key, diag_sha) if diag_key else None
 
     started_at = (
         _parse_dt((diagnostics or {}).get("started_at"))
@@ -2410,7 +2534,6 @@ def build_scan_sandbox_logs(
     if exit_code is None:
         exit_code = meta.get("exit_code")
 
-    live = scan.status in {AgentScan.Status.PENDING, AgentScan.Status.RUNNING}
     failed = scan.status in {AgentScan.Status.FAILED, AgentScan.Status.ERROR}
     default_status = "running" if live else ("failed" if failed else "done")
 
@@ -2527,9 +2650,8 @@ def build_scan_sandbox_logs(
                 )
             )
         elif scan.status == AgentScan.Status.ERROR:
-            err_obj = (
-                report.get("error") if isinstance(report.get("error"), Mapping) else {}
-            )
+            raw_err = report.get("error")
+            err_obj: Mapping[str, Any] = raw_err if isinstance(raw_err, Mapping) else {}
             ts, ts_ms = _format_ts(finished_at, started_at)
             read_entries.append(
                 _make_entry(
@@ -2648,11 +2770,8 @@ def build_version_preflight_sandbox_logs(
         else {}
     )
     meta = _ephemeral_meta(report)
-    diag_key = str(meta.get("object_key") or "")
-    diag_sha = str(meta.get("sha256") or "") or None
-    diagnostics = _load_cached_diagnostics(diag_key, diag_sha) if diag_key else None
-
     Status = HarnessAgentVersionRuntime.PreflightStatus
+    live = runtime.preflight_status == Status.PENDING
     if (
         runtime.preflight_status == Status.PENDING
         and not meta
@@ -2663,8 +2782,31 @@ def build_version_preflight_sandbox_logs(
             scope="connect",
             title=title,
             reason="not_started",
+            live=live,
             host=host,
         )
+
+    retention_ref = (
+        _parse_dt(meta.get("captured_at"))
+        or _parse_dt(meta.get("finished_at"))
+        or _parse_dt(runtime.preflighted_at)
+        or _parse_dt(runtime.check_started_at)
+        or _parse_dt(runtime.created_at)
+    )
+    if not live and _is_expired(retention_ref):
+        return build_unavailable_sandbox_logs(
+            scope="connect",
+            title=title,
+            reason="expired",
+            sandbox_id=str(meta.get("sandbox_id") or ""),
+            live=False,
+            host=host,
+            kept_days=DEFAULT_KEPT_DAYS,
+        )
+
+    diag_key = str(meta.get("object_key") or "")
+    diag_sha = str(meta.get("sha256") or "") or None
+    diagnostics = _load_cached_diagnostics(diag_key, diag_sha) if diag_key else None
 
     started_at = (
         _parse_dt((diagnostics or {}).get("started_at"))
@@ -2687,7 +2829,6 @@ def build_version_preflight_sandbox_logs(
     if exit_code is None:
         exit_code = meta.get("exit_code")
 
-    live = runtime.preflight_status == Status.PENDING
     stopped = runtime.preflight_status == Status.DISCARDED
     failed = runtime.preflight_status == Status.FAILED
     default_status = "running" if live else ("failed" if failed else "done")
@@ -2952,9 +3093,19 @@ def build_epoch_sandbox_logs(
         requested_attempt=active_filters.attempt,
         current_attempt=fix_run.sandbox_attempt,
     )
-    diag_key = str(meta.get("object_key") or "")
-    diag_sha = str(meta.get("sha256") or "") or None
-    diagnostics = _load_cached_diagnostics(diag_key, diag_sha) if diag_key else None
+    cleaned_at_meta = _parse_dt(meta.get("cleaned_at"))
+    # Bound the post-finish release grace window so an orphaned sandbox_ref (e.g.
+    # crashed workflow before release()) cannot keep a terminal Epoch live forever.
+    fix_finished_at = _parse_dt(fix_run.finished_at)
+    awaiting_release = (
+        bool(fix_run.sandbox_ref)
+        and cleaned_at_meta is None
+        and (
+            fix_finished_at is None
+            or (timezone.now() - fix_finished_at) <= timedelta(seconds=600)
+        )
+    )
+    live = fix_run.state in AgentFixRun.ACTIVE_STATES or awaiting_release
 
     if (
         fix_run.state == AgentFixRun.State.QUEUED
@@ -2965,8 +3116,35 @@ def build_epoch_sandbox_logs(
             scope="epoch",
             title=title,
             reason="not_started",
+            live=fix_run.state in AgentFixRun.ACTIVE_STATES,
             host=host,
         )
+
+    retention_ref = (
+        _parse_dt(meta.get("captured_at"))
+        or _parse_dt(meta.get("finished_at"))
+        or _parse_dt(fix_run.finished_at)
+        or _parse_dt(fix_run.started_at)
+        or _parse_dt(fix_run.created_at)
+    )
+    if not live and _is_expired(retention_ref):
+        return build_unavailable_sandbox_logs(
+            scope="epoch",
+            title=title,
+            reason="expired",
+            sandbox_id=str(
+                meta.get("sandbox_id")
+                or (fix_run.sandbox_ref if active_filters.attempt is None else "")
+                or ""
+            ),
+            live=False,
+            host=host,
+            kept_days=DEFAULT_KEPT_DAYS,
+        )
+
+    diag_key = str(meta.get("object_key") or "")
+    diag_sha = str(meta.get("sha256") or "") or None
+    diagnostics = _load_cached_diagnostics(diag_key, diag_sha) if diag_key else None
 
     started_at = (
         _parse_dt((diagnostics or {}).get("started_at"))
@@ -2979,9 +3157,7 @@ def build_epoch_sandbox_logs(
         or _parse_dt(meta.get("finished_at"))
         or _parse_dt(fix_run.finished_at)
     )
-    cleaned_at = _parse_dt((diagnostics or {}).get("cleaned_at")) or _parse_dt(
-        meta.get("cleaned_at")
-    )
+    cleaned_at = _parse_dt((diagnostics or {}).get("cleaned_at")) or cleaned_at_meta
     sandbox_id = str(
         (diagnostics or {}).get("sandbox_id")
         or meta.get("sandbox_id")
@@ -2992,7 +3168,9 @@ def build_epoch_sandbox_logs(
     if exit_code is None:
         exit_code = meta.get("exit_code")
 
-    live = fix_run.state in AgentFixRun.ACTIVE_STATES
+    live = fix_run.state in AgentFixRun.ACTIVE_STATES or (
+        awaiting_release and cleaned_at is None
+    )
     stopped = fix_run.state == AgentFixRun.State.STOPPED
     failed = fix_run.state == AgentFixRun.State.FAILED
     default_status = "running" if live else ("failed" if failed else "done")
@@ -3294,7 +3472,7 @@ def render_sandbox_log_text(
             ts = str(entry.get("ts") or "")
             level = str(entry.get("level") or "info").upper()
             source = str(entry.get("source") or "system")
-            message = redact_log_text(str(entry.get("message") or ""))
+            message = str(entry.get("message") or "")
             line = (
                 f"{ts} {level:<5} [{source}] {message}"
                 if ts

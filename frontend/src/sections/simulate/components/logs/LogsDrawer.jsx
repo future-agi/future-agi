@@ -16,7 +16,11 @@ export default function LogsDrawer({
   error = null,
   emptyText = null,
   onDownload = null,
+  onLoadMore = null,
+  loadingMore = false,
 }) {
+  if (!open) return null;
+
   return (
     <SideDrawer open={open} onClose={onClose} width={960} hideClose>
       <Stack sx={{ height: "100%" }}>
@@ -46,16 +50,16 @@ export default function LogsDrawer({
           </IconButton>
         </Stack>
         <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>
-          {open && (
-            <LogViewer
-              log={log}
-              focusLineId={focusLineId}
-              loading={loading}
-              error={error}
-              emptyText={emptyText}
-              onDownload={onDownload}
-            />
-          )}
+          <LogViewer
+            log={log}
+            focusLineId={focusLineId}
+            loading={loading}
+            error={error}
+            emptyText={emptyText}
+            onDownload={onDownload}
+            onLoadMore={onLoadMore}
+            loadingMore={loadingMore}
+          />
         </Box>
       </Stack>
     </SideDrawer>
@@ -73,4 +77,6 @@ LogsDrawer.propTypes = {
   error: PropTypes.oneOfType([PropTypes.object, PropTypes.string]),
   emptyText: PropTypes.string,
   onDownload: PropTypes.func,
+  onLoadMore: PropTypes.func,
+  loadingMore: PropTypes.bool,
 };

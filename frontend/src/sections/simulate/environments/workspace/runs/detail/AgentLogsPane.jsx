@@ -21,6 +21,8 @@ export default function AgentLogsPane({
   loading = false,
   error = null,
   onDownload,
+  onLoadMore = null,
+  loadingMore = false,
 }) {
   const host = trialLog?.host || null;
   const note = host ? HOST_NOTE[host.kind]?.(host) : null;
@@ -55,6 +57,8 @@ export default function AgentLogsPane({
         maxHeight="calc(100vh - 260px)"
         emptyText="No lines for this trial yet."
         onDownload={onDownload}
+        onLoadMore={onLoadMore}
+        loadingMore={loadingMore}
       />
     </Stack>
   );
@@ -68,4 +72,6 @@ AgentLogsPane.propTypes = {
   loading: PropTypes.bool,
   error: PropTypes.any,
   onDownload: PropTypes.func,
+  onLoadMore: PropTypes.func,
+  loadingMore: PropTypes.bool,
 };

@@ -1922,6 +1922,8 @@ class _PublicPreflightReportField(serializers.JSONField):
         from simulate.services.harness_agent_versions import public_preflight_report
 
         cleaned = public_preflight_report(value)
+        if cleaned is None:
+            return None
         return super().to_representation(cleaned)
 
 

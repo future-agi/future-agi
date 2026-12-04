@@ -945,9 +945,12 @@ class TestSandboxLogsEndpoints:
         )
         res = auth_client.get(f"/simulate/api/harness-jobs/{queued_job.id}/logs/")
         assert res.status_code == 200
-        assert res.json()["available"] is False
-        assert res.json()["unavailable_reason"] == "not_started"
-        assert res.json()["steps"] == []
+        queued_body = res.json()
+        assert queued_body["available"] is False
+        assert queued_body["unavailable_reason"] == "not_started"
+        assert queued_body["live"] is True
+        assert queued_body["outcome"] == "running"
+        assert queued_body["steps"] == []
 
         # Legacy unstructured log without stage markers or events -> single "Raw sandbox log" step
         attempt = register_attempt(
@@ -1951,6 +1954,10 @@ class TestRound1AuditRegressions:
         refused = refuse_coding_agent_logs(mcp_req)
         assert refused is not None
         assert refused.status_code == 403
+        assert refused.data["status"] is False
+        assert refused.data["type"] == "permission_error"
+        assert refused.data["code"] == "sandbox_logs_forbidden"
+        assert "Coding agents cannot read raw sandbox logs" in refused.data["message"]
 
         full_mcp_req = SimpleNamespace(
             org_api_key=None, mcp_oauth_scopes=frozenset({"epoch", "runs"})
@@ -2264,3 +2271,654 @@ class TestRound1AuditRegressions:
         assert truncated_json["next_cursor"] == 1
         assert [e["id"] for e in truncated_json["steps"][0]["entries"]] == ["a1"]
         assert truncated_json["steps"][1]["entries"] == []
+
+
+# ---------------------------------------------------------------------------
+# 6. PR #5700 CI & Review Regressions
+# ---------------------------------------------------------------------------
+
+
+class TestPR5700ReviewAndCIRegressions:
+    def test_error_responses_use_common_error_envelope(
+        self, organization, workspace, user, auth_client, api_client
+    ):
+        missing_id = uuid.uuid4()
+        for url in (
+            f"/simulate/api/harness-jobs/{missing_id}/logs/",
+            f"/simulate/agents/scan/{missing_id}/logs/",
+            f"/simulate/agent-definitions/{missing_id}/versions/{missing_id}/logs/",
+        ):
+            res = auth_client.get(url)
+            assert res.status_code == 404
+            body = res.json()
+            assert body["status"] is False
+            assert body["type"] == "not_found"
+            assert body["code"] == "not_found"
+            assert isinstance(body["message"], str) and body["message"]
+
+        env_job, _ = create_hosted_job(
+            organization,
+            _payload(),
+            idempotency_key=f"err-env-{uuid.uuid4().hex[:8]}",
+            workspace=workspace,
+        )
+        coder_key = _make_coding_agent_key(user, workspace, env_job)
+        refused = _as_key(
+            api_client, coder_key, f"/simulate/api/harness-jobs/{env_job.id}/logs/"
+        )
+        assert refused.status_code == 403
+        refused_body = refused.json()
+        assert refused_body["status"] is False
+        assert refused_body["type"] == "permission_error"
+        assert refused_body["code"] == "sandbox_logs_forbidden"
+        assert "Coding agents" in refused_body["message"]
+
+    def test_queued_and_pending_not_started_stays_live_across_all_scopes(
+        self, organization, workspace, fake_storage
+    ):
+        from simulate.services.sandbox_logs import (
+            build_scan_sandbox_logs,
+            build_version_preflight_sandbox_logs,
+        )
+
+        # 1. Queued job
+        job, _ = create_hosted_job(
+            organization,
+            _payload(),
+            idempotency_key=f"live-job-{uuid.uuid4().hex[:8]}",
+            workspace=workspace,
+        )
+        job_logs = build_job_sandbox_logs(job, scope="build")
+        assert job_logs["available"] is False
+        assert job_logs["unavailable_reason"] == "not_started"
+        assert job_logs["live"] is True
+        assert job_logs["outcome"] == "running"
+
+        # 2. Pending scan
+        scan = AgentScan.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            source={"kind": "github", "repository": "acme/queued"},
+            status=AgentScan.Status.PENDING,
+        )
+        scan_logs = build_scan_sandbox_logs(scan)
+        assert scan_logs["available"] is False
+        assert scan_logs["unavailable_reason"] == "not_started"
+        assert scan_logs["live"] is True
+        assert scan_logs["outcome"] == "running"
+
+        # 3. Pending version preflight
+        agent = AgentDefinition.objects.create(
+            agent_name="queued-agent",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            organization=organization,
+            workspace=workspace,
+        )
+        version = AgentVersion.objects.create(
+            agent_definition=agent,
+            version_number=1,
+            version_name="v1",
+            configuration_snapshot={},
+            commit_message="test",
+            organization=organization,
+            workspace=workspace,
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=version,
+            agent_definition=agent,
+            organization=organization,
+            workspace=workspace,
+            hash="sha256:" + "c" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
+            source={"repository": "acme/queued"},
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PENDING,
+            preflight_report={},
+            trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+        )
+        version_logs = build_version_preflight_sandbox_logs(version)
+        assert version_logs["available"] is False
+        assert version_logs["unavailable_reason"] == "not_started"
+        assert version_logs["live"] is True
+        assert version_logs["outcome"] == "running"
+
+        # 4. Queued Epoch
+        fix_run = AgentFixRun.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            environment=job,
+            base_agent_version=version,
+            state=AgentFixRun.State.QUEUED,
+            request=FixRequest(
+                target_scenario_keys=["s1"],
+                failing_sub_goals=["g1"],
+                surfaces=[Surface.PROMPT],
+                budget_usd=5,
+                max_minutes=30,
+            ).model_dump(mode="json"),
+        )
+        epoch_logs = build_epoch_sandbox_logs(fix_run)
+        assert epoch_logs["available"] is False
+        assert epoch_logs["unavailable_reason"] == "not_started"
+        assert epoch_logs["live"] is True
+        assert epoch_logs["outcome"] == "running"
+
+    def test_malformed_log_dates_return_200_and_preserve_raw_prefix(
+        self, organization, workspace, auth_client, fake_storage
+    ):
+        job, _ = create_hosted_job(
+            organization,
+            _payload(),
+            idempotency_key=f"bad-dt-{uuid.uuid4().hex[:8]}",
+            workspace=workspace,
+        )
+        attempt = register_attempt(
+            job.id,
+            endpoint_base_url="https://platform.example",
+            provider_ref="sbx-bad-dt",
+        ).attempt
+        diag_key = (
+            f"harness-diagnostics/{organization.id}/{job.id}/{attempt.id}.json.gz"
+        )
+        _put_raw_diagnostics(
+            fake_storage,
+            diag_key,
+            {
+                "sandbox_id": "sbx-bad-dt",
+                "exit_code": 0,
+                "entrypoint_log": "\n".join(
+                    [
+                        "0000-00-00 00:00:00 kernel zero clock line",
+                        "2025-02-30 10:00:00 impossible calendar date",
+                        "2025-01-01T24:00:00 hour out of range",
+                    ]
+                ),
+                "process_logs": "",
+            },
+        )
+        attempt.diagnostics_object_key = diag_key
+        attempt.save(update_fields=["diagnostics_object_key", "updated_at"])
+        job.state = HostedHarnessJob.State.COMPLETED
+        job.terminal_at = timezone.now()
+        job.save(update_fields=["state", "terminal_at", "updated_at"])
+
+        res = auth_client.get(f"/simulate/api/harness-jobs/{job.id}/logs/")
+        assert res.status_code == 200
+        entries = res.json()["steps"][0]["entries"]
+        assert len(entries) == 3
+        for entry, expected_prefix in zip(
+            entries,
+            ("0000-00-00 00:00:00", "2025-02-30 10:00:00", "2025-01-01T24:00:00"),
+            strict=True,
+        ):
+            assert entry["ts"] == ""
+            assert entry["ts_ms"] is None
+            assert entry["message"].startswith(expected_prefix)
+
+    def test_epoch_stays_live_until_release_stamps_cleaned_at(
+        self, organization, workspace, fake_storage
+    ):
+        env, _ = create_hosted_job(
+            organization,
+            _payload(),
+            idempotency_key=f"ep-live-{uuid.uuid4().hex[:8]}",
+            workspace=workspace,
+        )
+        agent_def = AgentDefinition.objects.create(
+            agent_name="ep-live-agent",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            organization=organization,
+            workspace=workspace,
+        )
+        version = AgentVersion.objects.create(
+            agent_definition=agent_def,
+            version_number=1,
+            version_name="v1",
+            configuration_snapshot={},
+            commit_message="test",
+            organization=organization,
+            workspace=workspace,
+        )
+        fix_run = AgentFixRun.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            environment=env,
+            base_agent_version=version,
+            state=AgentFixRun.State.READY,
+            started_at=timezone.now() - timedelta(minutes=2),
+            finished_at=timezone.now(),
+            sandbox_ref="sbx-still-releasing",
+            sandbox_attempt=1,
+            request=FixRequest(
+                target_scenario_keys=["s1"],
+                failing_sub_goals=["g1"],
+                surfaces=[Surface.PROMPT],
+                budget_usd=5,
+                max_minutes=30,
+            ).model_dump(mode="json"),
+        )
+        ep_meta = persist_ephemeral_diagnostics(
+            scope="epoch",
+            organization_id=organization.id,
+            resource_id=f"{fix_run.id}/attempt-1",
+            sandbox_id="sbx-still-releasing",
+            entrypoint_log="2026-12-03T10:00:00Z INFO writing final report",
+            exit_code=0,
+        )
+        fix_run.engine_notes = {"_diagnostics": ep_meta}
+        fix_run.save(update_fields=["engine_notes", "updated_at"])
+
+        # State is READY, but sandbox_ref is still held and cleaned_at is None -> stay live!
+        while_releasing = build_epoch_sandbox_logs(fix_run)
+        assert while_releasing["available"] is True
+        assert while_releasing["live"] is True
+        assert while_releasing["outcome"] == "running"
+
+        # Once release() stamps cleaned_at and clears sandbox_ref -> live flips False!
+        fix_run.engine_notes = {
+            "_diagnostics": {**ep_meta, "cleaned_at": timezone.now().isoformat()}
+        }
+        fix_run.sandbox_ref = ""
+        fix_run.save(update_fields=["engine_notes", "sandbox_ref", "updated_at"])
+        after_release = build_epoch_sandbox_logs(fix_run)
+        assert after_release["available"] is True
+        assert after_release["live"] is False
+        assert after_release["cleaned_at"] is not None
+
+    def test_retention_expiry_returns_expired_without_fetching_s3(
+        self, organization, workspace, fake_storage
+    ):
+        from simulate.services.sandbox_logs import (
+            build_scan_sandbox_logs,
+            build_version_preflight_sandbox_logs,
+        )
+
+        old_dt = timezone.now() - timedelta(days=31)
+
+        # 1. Expired job
+        job, _ = create_hosted_job(
+            organization,
+            _payload(),
+            idempotency_key=f"exp-job-{uuid.uuid4().hex[:8]}",
+            workspace=workspace,
+        )
+        attempt = register_attempt(
+            job.id,
+            endpoint_base_url="https://platform.example",
+            provider_ref="sbx-expired",
+        ).attempt
+        diag_key = (
+            f"harness-diagnostics/{organization.id}/{job.id}/{attempt.id}.json.gz"
+        )
+        _put_raw_diagnostics(
+            fake_storage,
+            diag_key,
+            {"sandbox_id": "sbx-expired", "entrypoint_log": "old log"},
+        )
+        attempt.diagnostics_object_key = diag_key
+        attempt.diagnostics_captured_at = old_dt
+        attempt.save(
+            update_fields=[
+                "diagnostics_object_key",
+                "diagnostics_captured_at",
+                "updated_at",
+            ]
+        )
+        job.state = HostedHarnessJob.State.COMPLETED
+        job.terminal_at = old_dt
+        job.save(update_fields=["state", "terminal_at", "updated_at"])
+
+        before_gets = fake_storage.get_calls
+        exp_job = build_job_sandbox_logs(job, scope="build")
+        assert exp_job["available"] is False
+        assert exp_job["unavailable_reason"] == "expired"
+        assert exp_job["live"] is False
+        assert exp_job["kept_days"] == 30
+        assert fake_storage.get_calls == before_gets
+
+        # 2. Expired scan
+        scan = AgentScan.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            source={"kind": "github", "repository": "acme/old"},
+            status=AgentScan.Status.FOUND,
+            started_at=old_dt - timedelta(seconds=10),
+            finished_at=old_dt,
+            report={
+                "status": "found",
+                "agents": [],
+                "_diagnostics": {
+                    "object_key": diag_key,
+                    "captured_at": old_dt.isoformat(),
+                    "sandbox_id": "sbx-exp-scan",
+                },
+            },
+        )
+        exp_scan = build_scan_sandbox_logs(scan)
+        assert exp_scan["available"] is False
+        assert exp_scan["unavailable_reason"] == "expired"
+        assert fake_storage.get_calls == before_gets
+
+        # 3. Expired version preflight
+        agent = AgentDefinition.objects.create(
+            agent_name="exp-agent",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            organization=organization,
+            workspace=workspace,
+        )
+        version = AgentVersion.objects.create(
+            agent_definition=agent,
+            version_number=1,
+            version_name="v1",
+            configuration_snapshot={},
+            commit_message="test",
+            organization=organization,
+            workspace=workspace,
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=version,
+            agent_definition=agent,
+            organization=organization,
+            workspace=workspace,
+            hash="sha256:" + "e" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
+            source={"repository": "acme/old"},
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+            preflight_report={
+                "_diagnostics": {
+                    "object_key": diag_key,
+                    "captured_at": old_dt.isoformat(),
+                    "sandbox_id": "sbx-exp-ver",
+                }
+            },
+            preflighted_at=old_dt,
+            trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+        )
+        exp_ver = build_version_preflight_sandbox_logs(version)
+        assert exp_ver["available"] is False
+        assert exp_ver["unavailable_reason"] == "expired"
+        assert fake_storage.get_calls == before_gets
+
+        # 4. Expired Epoch
+        fix_run = AgentFixRun.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            environment=job,
+            base_agent_version=version,
+            state=AgentFixRun.State.READY,
+            started_at=old_dt - timedelta(minutes=1),
+            finished_at=old_dt,
+            engine_notes={
+                "_diagnostics": {
+                    "object_key": diag_key,
+                    "captured_at": old_dt.isoformat(),
+                    "cleaned_at": old_dt.isoformat(),
+                    "sandbox_id": "sbx-exp-ep",
+                }
+            },
+            request=FixRequest(
+                target_scenario_keys=["s1"],
+                failing_sub_goals=["g1"],
+                surfaces=[Surface.PROMPT],
+                budget_usd=5,
+                max_minutes=30,
+            ).model_dump(mode="json"),
+        )
+        exp_epoch = build_epoch_sandbox_logs(fix_run)
+        assert exp_epoch["available"] is False
+        assert exp_epoch["unavailable_reason"] == "expired"
+        assert fake_storage.get_calls == before_gets
+
+        # 5. Expired trial
+        run_test = RunTest.objects.create(
+            name="Expired Suite", organization=organization, workspace=workspace
+        )
+        execution = TestExecution.objects.create(
+            run_test=run_test,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+            started_at=old_dt - timedelta(seconds=10),
+            completed_at=old_dt,
+        )
+        scenario = Scenarios.objects.create(
+            name="Expired Scenario",
+            source="test",
+            scenario_type=Scenarios.ScenarioTypes.SCRIPT,
+            organization=organization,
+            workspace=workspace,
+        )
+        call = CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.COMPLETED,
+            started_at=old_dt - timedelta(seconds=10),
+            ended_at=old_dt,
+            completed_at=old_dt,
+        )
+        exp_trial = build_trial_sandbox_logs(call)
+        assert exp_trial["available"] is False
+        assert exp_trial["unavailable_reason"] == "expired"
+        assert fake_storage.get_calls == before_gets
+
+    def test_cross_worker_epoch_token_redaction_without_cache(
+        self, organization, workspace, fake_storage
+    ):
+        env, _ = create_hosted_job(
+            organization,
+            _payload(),
+            idempotency_key=f"tok-env-{uuid.uuid4().hex[:8]}",
+            workspace=workspace,
+        )
+        agent_def = AgentDefinition.objects.create(
+            agent_name="tok-agent",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            organization=organization,
+            workspace=workspace,
+        )
+        version = AgentVersion.objects.create(
+            agent_definition=agent_def,
+            version_number=1,
+            version_name="v1",
+            configuration_snapshot={},
+            commit_message="test",
+            organization=organization,
+            workspace=workspace,
+        )
+        fix_run = AgentFixRun.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            environment=env,
+            base_agent_version=version,
+            state=AgentFixRun.State.RUNNING,
+            started_at=timezone.now(),
+            heartbeat_at=timezone.now(),
+            sandbox_ref="sbx-cross-worker",
+            sandbox_attempt=1,
+            request=FixRequest(
+                target_scenario_keys=["s1"],
+                failing_sub_goals=["g1"],
+                surfaces=[Surface.PROMPT],
+                budget_usd=5,
+                max_minutes=30,
+            ).model_dump(mode="json"),
+        )
+        creds = agent_fix_sandbox.rotate_credentials(str(fix_run.id))
+        assert creds is not None
+        assert creds.token.startswith("fagi_ep_")
+
+        # Simulate a different Temporal worker with empty _redaction_cache.
+        assert (
+            cached_attempt_redaction_values(
+                agent_fix_sandbox._redaction_cache_key(fix_run.id, 1)
+            )
+            is None
+        )
+        raw_trace = f"Traceback: failed request with bare {creds.token} in stderr"
+        scrubbed = redact_log_text(raw_trace)
+        assert creds.token not in scrubbed
+        assert "[REDACTED]" in scrubbed
+
+    def test_look_throttles_running_captures_but_captures_on_stage_change_interval_and_exit(
+        self, organization, workspace, fake_storage, monkeypatch
+    ):
+        env, _ = create_hosted_job(
+            organization,
+            _payload(),
+            idempotency_key=f"throttle-env-{uuid.uuid4().hex[:8]}",
+            workspace=workspace,
+        )
+        agent_def = AgentDefinition.objects.create(
+            agent_name="throttle-agent",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            organization=organization,
+            workspace=workspace,
+        )
+        version = AgentVersion.objects.create(
+            agent_definition=agent_def,
+            version_number=1,
+            version_name="v1",
+            configuration_snapshot={},
+            commit_message="test",
+            organization=organization,
+            workspace=workspace,
+        )
+        now = timezone.now()
+        fix_run = AgentFixRun.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            environment=env,
+            base_agent_version=version,
+            state=AgentFixRun.State.RUNNING,
+            stage="diagnosing",
+            started_at=now,
+            heartbeat_at=now,
+            sandbox_ref="sbx-throttle",
+            sandbox_attempt=1,
+            request=FixRequest(
+                target_scenario_keys=["s1"],
+                failing_sub_goals=["g1"],
+                surfaces=[Surface.PROMPT],
+                budget_usd=5,
+                max_minutes=30,
+            ).model_dump(mode="json"),
+        )
+
+        cmd_state = {"exit_code": None}
+        capture_calls: list[str] = []
+
+        class _FakeProcess:
+            def get_session_command(self, *_a, **_kw):
+                return SimpleNamespace(exit_code=cmd_state["exit_code"])
+
+            def get_session_command_logs(self, *_a, **_kw):
+                capture_calls.append(str(cmd_state["exit_code"]))
+                return SimpleNamespace(output="2026-12-03T10:00:00Z INFO tick")
+
+        fake_sb = SimpleNamespace(id="sbx-throttle", process=_FakeProcess())
+
+        class _FakeProvider:
+            name = "e2b"
+
+            def get(self, *_a, **_kw):
+                return fake_sb
+
+            def renew_ttl(self, *_a, **_kw):
+                return None
+
+        monkeypatch.setattr(agent_fix_sandbox, "_provider", lambda: _FakeProvider())
+
+        # Tick 1 (no existing capture): captures immediately.
+        assert agent_fix_sandbox._look(str(fix_run.id), "cmd-1") == (
+            agent_fix_sandbox.Observation.RUNNING
+        )
+        assert len(capture_calls) == 1
+
+        # Tick 2 (<60s later, same stage/state/attempt): throttled (no S3 capture).
+        assert agent_fix_sandbox._look(str(fix_run.id), "cmd-1") == (
+            agent_fix_sandbox.Observation.RUNNING
+        )
+        assert len(capture_calls) == 1
+
+        # Tick 3 (stage changed within <60s): captures immediately.
+        AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(stage="patching")
+        assert agent_fix_sandbox._look(str(fix_run.id), "cmd-1") == (
+            agent_fix_sandbox.Observation.RUNNING
+        )
+        assert len(capture_calls) == 2
+
+        # Tick 4 (>=60s elapsed since last capture): captures immediately.
+        fix_run.refresh_from_db()
+        stale_ts = (timezone.now() - timedelta(seconds=65)).isoformat()
+        notes = dict(fix_run.engine_notes or {})
+        notes["_diagnostics"] = {**notes["_diagnostics"], "captured_at": stale_ts}
+        notes["_diagnostics_attempts"]["1"] = {
+            **notes["_diagnostics_attempts"]["1"],
+            "captured_at": stale_ts,
+        }
+        AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+            engine_notes=notes
+        )
+        assert agent_fix_sandbox._look(str(fix_run.id), "cmd-1") == (
+            agent_fix_sandbox.Observation.RUNNING
+        )
+        assert len(capture_calls) == 3
+
+        # Tick 5 (exited within <60s): ALWAYS captures immediately.
+        cmd_state["exit_code"] = 1
+        assert agent_fix_sandbox._look(str(fix_run.id), "cmd-1") == (
+            agent_fix_sandbox.Observation.ENGINE_GONE
+        )
+        assert len(capture_calls) == 4
+
+    def test_step_name_redaction_and_160_char_cap(
+        self, organization, workspace, fake_storage
+    ):
+        long_suffix = "a" * 220
+        secret_heading = f"## Deploy Bearer sk-live-1234567890abcdefghij {long_suffix}"
+        job, _ = create_hosted_job(
+            organization,
+            _payload(),
+            idempotency_key=f"step-cap-{uuid.uuid4().hex[:8]}",
+            workspace=workspace,
+        )
+        attempt = register_attempt(
+            job.id,
+            endpoint_base_url="https://platform.example",
+            provider_ref="sbx-step-cap",
+        ).attempt
+        diag_key = (
+            f"harness-diagnostics/{organization.id}/{job.id}/{attempt.id}.json.gz"
+        )
+        _put_raw_diagnostics(
+            fake_storage,
+            diag_key,
+            {
+                "sandbox_id": "sbx-step-cap",
+                "exit_code": 0,
+                "entrypoint_log": f"{secret_heading}\n2026-12-03T10:00:00Z INFO deployed",
+                "process_logs": (
+                    "===== run: /work/sk-proj-1234567890abcdefghijklmnop-"
+                    + ("z" * 200)
+                    + ".log =====\n2026-12-03T10:00:01Z INFO ok"
+                ),
+            },
+        )
+        attempt.diagnostics_object_key = diag_key
+        attempt.save(update_fields=["diagnostics_object_key", "updated_at"])
+        job.state = HostedHarnessJob.State.COMPLETED
+        job.terminal_at = timezone.now()
+        job.save(update_fields=["state", "terminal_at", "updated_at"])
+
+        logs = build_job_sandbox_logs(job, scope="build")
+        assert logs["available"] is True
+        assert len(logs["steps"]) == 2
+        for step in logs["steps"]:
+            assert len(step["name"]) <= 160
+            assert "sk-live-1234567890abcdefghij" not in step["name"]
+            assert "sk-live-1234567890abcdefghij" not in step["id"]
+            assert "sk-proj-1234567890abcdefghijklmnop" not in step["name"]
+            assert "sk-proj-1234567890abcdefghijklmnop" not in step["id"]
+            assert "[REDACTED]" in step["name"]

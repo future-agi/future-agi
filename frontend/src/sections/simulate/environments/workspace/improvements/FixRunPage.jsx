@@ -125,6 +125,8 @@ export default function FixRunPage({ fixId, runTestId }) {
         focusLineId={!live ? firstErrorOf(fixLog)?.line?.id : undefined}
         emptyText="No sandbox log for this Epoch yet."
         onDownload={fixLog ? fixLogQuery.download : undefined}
+        onLoadMore={fixLogQuery.hasMore ? fixLogQuery.loadMore : undefined}
+        loadingMore={Boolean(fixLogQuery.loadingMore)}
       />
     </Box>
   );

@@ -64,7 +64,12 @@ from simulate.views.sandbox_logs import (
     sandbox_log_response,
 )
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
+from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.api_serializers import (
+    ApiErrorResponseSerializer,
+    ApiErrorWithDetailsResponseSerializer,
+    ApiTextErrorResponseSerializer,
+)
 
 
 class HarnessJobViewSet(viewsets.ViewSet):
@@ -448,7 +453,12 @@ class HarnessJobViewSet(viewsets.ViewSet):
 
     @validated_request(
         query_serializer=SandboxLogQuerySerializer,
-        responses={200: SandboxLogResponseSerializer},
+        responses={
+            200: SandboxLogResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+            403: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
     )
     @action(detail=True, methods=["get"], url_path="logs")
     def logs(self, request, pk=None):
@@ -459,7 +469,10 @@ class HarnessJobViewSet(viewsets.ViewSet):
         job = _scoped_job(request, pk)
         if job is None or job.deleted or job.verify_of_id is not None:
             return Response(
-                {"detail": "Hosted harness job not found"},
+                build_error_envelope(
+                    "Hosted harness job not found",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                ),
                 status=status.HTTP_404_NOT_FOUND,
             )
         filters, download = filters_from_request(request)

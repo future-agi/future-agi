@@ -260,6 +260,7 @@ from simulate.views.sandbox_logs import (
 from tfc.utils.api_contracts import ManagementAPIAutoSchema, validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import (
+    ApiErrorResponseSerializer,
     ApiErrorWithDetailsResponseSerializer,
     EmptyRequestSerializer,
 )
@@ -3559,7 +3560,12 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @validated_request(
         query_serializer=SandboxLogQuerySerializer,
-        responses={200: SandboxLogResponseSerializer},
+        responses={
+            200: SandboxLogResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+            403: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
     )
     @action(detail=True, methods=["get"], url_path="logs")
     def logs(self, request, pk=None):

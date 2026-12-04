@@ -284,6 +284,27 @@ describe("RunLogsTab wiring", () => {
       screen.getByText("This run hasn't started a sandbox yet."),
     ).toBeInTheDocument();
   });
+
+  it("wires Load more from useRunSandboxLogs through to LogViewer", async () => {
+    const user = userEvent.setup();
+    const loadMore = vi.fn();
+    logHooks.run.mockReturnValue({
+      data: sampleLog({
+        truncated: true,
+        returnedEntries: 3,
+        totalEntries: 20,
+        nextCursor: "next-1",
+      }),
+      isLoading: false,
+      error: null,
+      hasMore: true,
+      loadingMore: false,
+      loadMore,
+    });
+    render(<RunLogsTab executionId="exec-paged" isRunning={false} />);
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    expect(loadMore).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("AgentLogsPane & turn markers wiring", () => {

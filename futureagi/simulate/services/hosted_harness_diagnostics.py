@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import gzip
 import hashlib
 import io
@@ -75,8 +76,8 @@ _JWT_TOKEN = re.compile(
 )
 _AWS_ACCESS_KEY = re.compile(r"\b(?:AKIA|ASIA|AIDA|AROA)[0-9A-Z]{16}\b")
 _PROVIDER_API_KEY = re.compile(
-    r"\b(?:sk-(?:proj-|live-|test-|ant-)?|pk_(?:live|test)_|rk_(?:live|test)_"
-    r"|gh[pousr]_|glpat-|xox[baprs]-|AIza)[A-Za-z0-9_-]{16,}\b"
+    r"\b(?:fagi_ep_|sk-(?:proj-|live-|test-|ant-)?|pk_(?:live|test)_|rk_(?:live|test)_"
+    r"|gh[pousr]_|glpat-|xox[baprs]-|AIza)[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])"
 )
 _GENERIC_PK_KEY = re.compile(r"\bpk_[A-Za-z0-9_-]{20,}\b")
 _URL_CREDENTIALS = re.compile(
@@ -540,10 +541,8 @@ def load_sandbox_diagnostics(object_key: str) -> dict[str, Any] | None:
             for method in ("close", "release_conn"):
                 closer = getattr(response, method, None)
                 if callable(closer):
-                    try:
+                    with contextlib.suppress(Exception):
                         closer()
-                    except Exception:  # noqa: BLE001 - cleanup must not mask return
-                        pass
 
 
 def persist_ephemeral_diagnostics(

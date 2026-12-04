@@ -190,6 +190,8 @@ export default function AgentReadingState({ agent }) {
       }
       emptyText="No sandbox log recorded for this check yet."
       onDownload={readingLog ? logsQuery.download : undefined}
+      onLoadMore={logsQuery.hasMore ? logsQuery.loadMore : undefined}
+      loadingMore={Boolean(logsQuery.loadingMore)}
     />
   ) : null;
 

@@ -36,8 +36,20 @@ from simulate.services.sandbox_logs import (
 )
 from simulate.views.run_results_v3 import _call_for_request, _execution_for_request
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.api_serializers import (
+    ApiErrorResponseSerializer,
+    ApiErrorWithDetailsResponseSerializer,
+)
 
 _UNSAFE_FILENAME_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _not_found_response(message: str) -> Response:
+    return Response(
+        build_error_envelope(message, status_code=status.HTTP_404_NOT_FOUND),
+        status=status.HTTP_404_NOT_FOUND,
+    )
 
 
 def refuse_coding_agent_logs(request: Any) -> Response | None:
@@ -45,10 +57,11 @@ def refuse_coding_agent_logs(request: Any) -> Response | None:
     sandbox logs (held-back leak prevention)."""
     if coding_agent_reader(request) is not None:
         return Response(
-            {
-                "code": "sandbox_logs_forbidden",
-                "detail": "Coding agents cannot read raw sandbox logs.",
-            },
+            build_error_envelope(
+                "Coding agents cannot read raw sandbox logs.",
+                status_code=status.HTTP_403_FORBIDDEN,
+                code="sandbox_logs_forbidden",
+            ),
             status=status.HTTP_403_FORBIDDEN,
         )
     return None
@@ -119,7 +132,12 @@ class RunSandboxLogsV3View(APIView):
 
     @validated_request(
         query_serializer=SandboxLogQuerySerializer,
-        responses={200: SandboxLogResponseSerializer},
+        responses={
+            200: SandboxLogResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+            403: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
         operation_id="simulate_v3_test_execution_sandbox_logs",
     )
     def get(self, request, test_execution_id, *args, **kwargs):
@@ -132,10 +150,7 @@ class RunSandboxLogsV3View(APIView):
         except ObjectDoesNotExist:
             job = None
         if job is not None and (job.deleted or job.verify_of_id is not None):
-            return Response(
-                {"detail": "Sandbox logs not found"},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return _not_found_response("Sandbox logs not found")
         filters, download = filters_from_request(request)
         if job is None:
             payload = build_unavailable_sandbox_logs(
@@ -164,7 +179,12 @@ class CallSandboxLogsV3View(APIView):
 
     @validated_request(
         query_serializer=SandboxLogQuerySerializer,
-        responses={200: SandboxLogResponseSerializer},
+        responses={
+            200: SandboxLogResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+            403: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
         operation_id="simulate_v3_call_execution_sandbox_logs",
     )
     def get(self, request, call_execution_id, *args, **kwargs):
@@ -174,10 +194,7 @@ class CallSandboxLogsV3View(APIView):
         call = _call_for_request(request, call_execution_id)
         job = resolve_call_job(call)
         if job is not None and (job.deleted or job.verify_of_id is not None):
-            return Response(
-                {"detail": "Sandbox logs not found"},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return _not_found_response("Sandbox logs not found")
         filters, download = filters_from_request(request)
         payload = build_trial_sandbox_logs(call, filters=filters)
         return sandbox_log_response(
@@ -214,7 +231,12 @@ class AgentScanLogsView(APIView):
 
     @validated_request(
         query_serializer=SandboxLogQuerySerializer,
-        responses={200: SandboxLogResponseSerializer},
+        responses={
+            200: SandboxLogResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+            403: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
         operation_id="simulate_agent_scan_logs",
     )
     def get(self, request, scan_id, *args, **kwargs):
@@ -223,9 +245,7 @@ class AgentScanLogsView(APIView):
             return refused
         organization = request_organization(request)
         if organization is None:
-            return Response(
-                {"detail": "Scan not found"}, status=status.HTTP_404_NOT_FOUND
-            )
+            return _not_found_response("Scan not found")
         workspace = _effective_workspace(request)
         scan = AgentScan.no_workspace_objects.filter(
             id=scan_id,
@@ -233,9 +253,7 @@ class AgentScanLogsView(APIView):
             workspace=workspace,
         ).first()
         if scan is None:
-            return Response(
-                {"detail": "Scan not found"}, status=status.HTTP_404_NOT_FOUND
-            )
+            return _not_found_response("Scan not found")
         filters, download = filters_from_request(request)
         payload = build_scan_sandbox_logs(scan, filters=filters)
         return sandbox_log_response(
@@ -253,7 +271,12 @@ class AgentVersionPreflightLogsView(APIView):
 
     @validated_request(
         query_serializer=SandboxLogQuerySerializer,
-        responses={200: SandboxLogResponseSerializer},
+        responses={
+            200: SandboxLogResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+            403: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
         operation_id="simulate_agent_version_preflight_logs",
     )
     def get(self, request, agent_id, version_id, *args, **kwargs):
@@ -262,10 +285,7 @@ class AgentVersionPreflightLogsView(APIView):
             return refused
         organization = request_organization(request)
         if organization is None:
-            return Response(
-                {"detail": "Agent version not found"},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return _not_found_response("Agent version not found")
         workspace = _effective_workspace(request)
         agent = AgentDefinition.no_workspace_objects.filter(
             _agent_workspace_q(workspace),
@@ -274,20 +294,14 @@ class AgentVersionPreflightLogsView(APIView):
             deleted=False,
         ).first()
         if agent is None:
-            return Response(
-                {"detail": "Agent definition not found"},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return _not_found_response("Agent definition not found")
         version = AgentVersion.no_workspace_objects.filter(
             id=version_id,
             agent_definition=agent,
             deleted=False,
         ).first()
         if version is None:
-            return Response(
-                {"detail": "Agent version not found"},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return _not_found_response("Agent version not found")
         filters, download = filters_from_request(request)
         payload = build_version_preflight_sandbox_logs(version, filters=filters)
         return sandbox_log_response(

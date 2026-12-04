@@ -154,6 +154,10 @@ export default function VoiceCallDrawer({
   const trialLogLoading = Boolean(trialLogQuery?.isLoading);
   const trialLogError = trialLogQuery?.error ?? null;
   const downloadTrialLog = trialLogQuery?.download;
+  const loadMoreTrialLog = trialLogQuery?.hasMore
+    ? trialLogQuery.loadMore
+    : undefined;
+  const trialLogLoadingMore = Boolean(trialLogQuery?.loadingMore);
   const errorTurns = useMemo(
     () => (trialLog ? errorTurnsOf(trialLog) : {}),
     [trialLog],
@@ -219,6 +223,8 @@ export default function VoiceCallDrawer({
                   loading={trialLogLoading}
                   error={trialLogError}
                   onDownload={trialLog ? downloadTrialLog : undefined}
+                  onLoadMore={loadMoreTrialLog}
+                  loadingMore={trialLogLoadingMore}
                 />
               ),
             },
@@ -305,6 +311,8 @@ export default function VoiceCallDrawer({
     trialLogLoading,
     trialLogError,
     downloadTrialLog,
+    loadMoreTrialLog,
+    trialLogLoadingMore,
   ]);
 
   if (isError) {

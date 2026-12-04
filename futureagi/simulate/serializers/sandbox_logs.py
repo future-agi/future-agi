@@ -28,7 +28,9 @@ def _parse_csv_enum(raw: str, allowed: frozenset[str], field_name: str) -> list[
 class SandboxLogQuerySerializer(serializers.Serializer):
     attempt = serializers.IntegerField(min_value=1, required=False, allow_null=True)
     level = serializers.CharField(required=False, allow_blank=True, default="")
-    source = serializers.CharField(required=False, allow_blank=True, default="")
+    source = serializers.CharField(  # type: ignore[assignment]  # the API field is named source
+        required=False, allow_blank=True, default=""
+    )
     q = serializers.CharField(
         required=False, allow_blank=True, max_length=200, default=""
     )
@@ -60,7 +62,9 @@ class SandboxLogHostSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(
         choices=["sandbox", "platform", "endpoint", "builtin"]
     )
-    label = serializers.CharField(allow_blank=True)
+    label = serializers.CharField(  # type: ignore[assignment]  # the API field is named label
+        allow_blank=True
+    )
     where = serializers.CharField(allow_blank=True)
 
     class Meta:
@@ -86,7 +90,9 @@ class SandboxLogEntrySerializer(serializers.Serializer):
     ts = serializers.CharField(allow_blank=True)
     ts_ms = serializers.IntegerField(min_value=0, allow_null=True)
     level = serializers.ChoiceField(choices=["debug", "info", "warn", "error"])
-    source = serializers.ChoiceField(choices=["agent", "system", "world"])
+    source = serializers.ChoiceField(  # type: ignore[assignment]  # the API field is named source
+        choices=["agent", "system", "world"]
+    )
     message = serializers.CharField(allow_blank=True)
     world = serializers.CharField(allow_null=True, allow_blank=True)
     trial_key = serializers.CharField(allow_null=True, allow_blank=True)

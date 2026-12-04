@@ -5,7 +5,7 @@ AgentFixWorkflow calls each function as one step; each decides what the platform
 import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -14,6 +14,7 @@ from django.conf import settings
 from django.db import InterfaceError, OperationalError, connection, transaction
 from django.db.models import F, Q
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from simulate.models import AgentFixRun
 from simulate.pydantic_schemas.agent_fix import EngineCapability, EngineModels
@@ -56,6 +57,7 @@ ENGINE_SESSION = "agent-fix-engine"
 # track of deletes itself soon after.
 LEASE_SECONDS = 20 * 60
 _PROVIDER_TIMEOUT_SECONDS = 15
+_RUNNING_DIAGNOSTICS_INTERVAL_SECONDS = 60
 # What a later look can outlive: the sandbox API, the network or the database briefly
 # unavailable. SandboxProviderConfigurationError is a SandboxProviderError but is not.
 _TRANSIENT_WATCH_ERRORS = (
@@ -95,9 +97,9 @@ def launch(fix_run_id: str) -> AgentFixLaunch:
         # The user stopped the run while its sandbox was created; the workflow deletes it.
         return AgentFixLaunch(observation=Observation.STOPPING)
     next_attempt = int(fix_run.sandbox_attempt or 0) + 1
-    # Best-effort exact-token redaction within the launching worker process; if
-    # ``observe``/``release`` runs on a different worker, generic secret patterns
-    # in ``hosted_harness_diagnostics._redact`` still scrub bearer/token outputs.
+    # Best-effort exact-token redaction within the launching worker process; in
+    # addition, the ``fagi_ep_`` prefix lets ``hosted_harness_diagnostics._redact``
+    # scrub bare token echoes on any Temporal worker even with an empty cache.
     cache_attempt_redaction_values(
         _redaction_cache_key(fix_run.id, next_attempt), [credentials.token]
     )
@@ -205,6 +207,40 @@ def _existing_attempt_diagnostics(
     return {}
 
 
+def _should_capture_running_diagnostics(fix_run: AgentFixRun, now: datetime) -> bool:
+    """Throttle periodic ``Observation.RUNNING`` S3 captures to once per minute
+    unless stage, state, or attempt changed since the last capture."""
+    attempt_num = max(1, int(fix_run.sandbox_attempt or 1))
+    existing = _existing_attempt_diagnostics(fix_run, attempt_num)
+    if not existing:
+        return True
+    recorded_attempt = existing.get("attempt")
+    if recorded_attempt is not None and int(recorded_attempt) != attempt_num:
+        return True
+    if "stage" in existing and str(existing.get("stage") or "") != str(
+        fix_run.stage or ""
+    ):
+        return True
+    if "state" in existing and str(existing.get("state") or "") != str(
+        fix_run.state or ""
+    ):
+        return True
+    raw_captured = existing.get("captured_at")
+    if not isinstance(raw_captured, str) or not raw_captured.strip():
+        return True
+    try:
+        captured_at = parse_datetime(raw_captured.strip())
+    except (ValueError, TypeError):
+        captured_at = None
+    if captured_at is None:
+        return True
+    if timezone.is_naive(captured_at):
+        captured_at = timezone.make_aware(captured_at, UTC)
+    return (now - captured_at) >= timedelta(
+        seconds=_RUNNING_DIAGNOSTICS_INTERVAL_SECONDS
+    )
+
+
 def _capture_fix_diagnostics(
     fix_run: AgentFixRun,
     sandbox: Any,
@@ -276,7 +312,12 @@ def _capture_fix_diagnostics(
         secret_values=secret_values,
     )
     if meta is not None:
-        meta_with_attempt = {**meta, "attempt": attempt_num}
+        meta_with_attempt = {
+            **meta,
+            "attempt": attempt_num,
+            "stage": str(fix_run.stage or ""),
+            "state": str(fix_run.state or ""),
+        }
         _save_fix_engine_notes(
             fix_run.id, diagnostics=meta_with_attempt, attempt=attempt_num
         )
@@ -287,7 +328,7 @@ def _capture_fix_diagnostics(
 def rotate_credentials(fix_run_id: str) -> EngineCredentials | None:
     """A new token for the sandbox about to run the engine; the previous sandbox's stops
     working. None when the run is no longer running."""
-    token = secrets.token_urlsafe(32)
+    token = f"fagi_ep_{secrets.token_urlsafe(32)}"
     with transaction.atomic():
         fix_run = AgentFixRun.no_workspace_objects.select_for_update().get(
             id=fix_run_id
@@ -416,20 +457,21 @@ def _look(fix_run_id: str, command_id: str) -> Observation:
             output=raw_output[-_EXIT_OUTPUT_CHARS:],
         )
         return Observation.ENGINE_GONE
-    try:
-        _capture_fix_diagnostics(
-            fix_run,
-            sandbox,
-            command_id=command_id,
-            command_status="running",
-        )
-    except Exception:  # noqa: BLE001 - diagnostics must never fail Epoch observe()
-        logger.warning(
-            "agent_fix_diagnostics_capture_failed",
-            fix_run=str(fix_run.id),
-            phase="running",
-            exc_info=True,
-        )
+    if _should_capture_running_diagnostics(fix_run, now):
+        try:
+            _capture_fix_diagnostics(
+                fix_run,
+                sandbox,
+                command_id=command_id,
+                command_status="running",
+            )
+        except Exception:  # noqa: BLE001 - diagnostics must never fail Epoch observe()
+            logger.warning(
+                "agent_fix_diagnostics_capture_failed",
+                fix_run=str(fix_run.id),
+                phase="running",
+                exc_info=True,
+            )
     provider.renew_ttl(sandbox, LEASE_SECONDS)
     return Observation.RUNNING
 

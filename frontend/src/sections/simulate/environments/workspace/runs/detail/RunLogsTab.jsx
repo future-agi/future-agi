@@ -219,6 +219,8 @@ export default function RunLogsTab({
         maxHeight="calc(100vh - 360px)"
         emptyText={emptyText}
         onDownload={handleDownload}
+        onLoadMore={logQuery?.hasMore ? logQuery.loadMore : undefined}
+        loadingMore={Boolean(logQuery?.loadingMore)}
       />
     </Stack>
   );

@@ -357,7 +357,7 @@ export default function FixFinishedView({
     ),
     live: false,
   });
-  const resolvedLog = fixLog ?? fixLogQuery.data ?? null;
+  const resolvedLog = fixLogQuery.data ?? fixLog ?? null;
   // The server's sentences, as the pull request says them.
   const flaky = fix.flaky_protected_text || [];
   const launch = () => setLaunching(true);
@@ -429,10 +429,12 @@ export default function FixFinishedView({
       ) : current === "logs" ? (
         <LogViewer
           log={resolvedLog}
-          loading={!fixLog && fixLogQuery.isLoading}
-          error={!fixLog ? fixLogQuery.error : null}
+          loading={!resolvedLog && fixLogQuery.isLoading}
+          error={fixLogQuery.error ?? null}
           emptyText="No sandbox log for this Epoch yet."
           onDownload={resolvedLog ? fixLogQuery?.download : undefined}
+          onLoadMore={fixLogQuery?.hasMore ? fixLogQuery.loadMore : undefined}
+          loadingMore={Boolean(fixLogQuery?.loadingMore)}
         />
       ) : (
         renderTab?.(current)

@@ -396,6 +396,8 @@ export default function LogViewer({
   loading = false,
   error = null,
   onDownload = null,
+  onLoadMore = null,
+  loadingMore = false,
 }) {
   const [query, setQuery] = useState("");
   const [level, setLevel] = useState("all");
@@ -701,7 +703,7 @@ export default function LogViewer({
             </span>
           </Tooltip>
           <Tooltip
-            title={`Download · kept ${keptDays} days · secrets are hidden`}
+            title={`Download (up to 4 MiB / 50k lines) · kept ${keptDays} days · secrets are hidden`}
           >
             <IconButton
               size="small"
@@ -765,7 +767,7 @@ export default function LogViewer({
           </Button>
           <Tooltip
             describeChild
-            title={`Kept ${keptDays} days · secrets are hidden`}
+            title={`Kept ${keptDays} days · up to 4 MiB / 50k lines · secrets are hidden`}
           >
             <Button
               size="small"
@@ -805,11 +807,20 @@ export default function LogViewer({
         </Stack>
       )}
 
+      {error && log && (
+        <Typography
+          role="status"
+          sx={{ typography: "s3", color: "status.warning.fg" }}
+        >
+          Could not refresh — retrying.
+        </Typography>
+      )}
+
       {log.truncated && (
         <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
           {log.returnedEntries != null && log.totalEntries != null
-            ? `Showing the first ${log.returnedEntries} of ${log.totalEntries} lines. Download for the full log.`
-            : "This log was truncated for display. Download for the full log."}
+            ? `Showing ${log.returnedEntries} of ${log.totalEntries} lines. Load more or download (up to 4 MiB / 50k lines).`
+            : "Showing the first page of lines. Load more or download (up to 4 MiB / 50k lines)."}
         </Typography>
       )}
 
@@ -1036,6 +1047,27 @@ export default function LogViewer({
             No lines match.
           </Typography>
         )}
+        {log.nextCursor != null && onLoadMore && (
+          <Stack
+            direction="row"
+            justifyContent="center"
+            sx={{
+              p: 1.25,
+              borderTop: steps.length > 0 ? "1px solid" : "none",
+              borderColor: "divider",
+            }}
+          >
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              disabled={loadingMore}
+              onClick={onLoadMore}
+            >
+              {loadingMore ? "Loading…" : "Load more"}
+            </Button>
+          </Stack>
+        )}
       </Box>
     </Stack>
   );
@@ -1051,4 +1083,6 @@ LogViewer.propTypes = {
   loading: PropTypes.bool,
   error: PropTypes.oneOfType([PropTypes.object, PropTypes.string]),
   onDownload: PropTypes.func,
+  onLoadMore: PropTypes.func,
+  loadingMore: PropTypes.bool,
 };

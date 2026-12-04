@@ -1,5 +1,16 @@
-import { useCallback, useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  QueryClient,
+  QueryClientContext,
+  useQuery,
+} from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import {
   LOG_KEPT_DAYS,
@@ -7,7 +18,12 @@ import {
   triggerTextDownload,
 } from "src/sections/simulate/components/logs/sandboxLogUtils";
 
-export const SANDBOX_LOG_POLL_MS = 2000;
+export const SANDBOX_LOG_POLL_MS = 5000;
+export const SANDBOX_LOG_ERROR_BACKOFF_MS = [10_000, 15_000];
+
+const INERT_QUERY_CLIENT = new QueryClient({
+  defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+});
 
 export const TERMINAL_SANDBOX_OUTCOMES = new Set([
   "passed",
@@ -16,13 +32,19 @@ export const TERMINAL_SANDBOX_OUTCOMES = new Set([
   "stopped",
 ]);
 
+function errorBackoffMs(failureCount = 0) {
+  return failureCount >= 2
+    ? SANDBOX_LOG_ERROR_BACKOFF_MS[1]
+    : SANDBOX_LOG_ERROR_BACKOFF_MS[0];
+}
+
 /**
- * Poll only while a sandbox log is genuinely live and non-terminal. Stops
- * immediately once the server marks `live === false`, returns a terminal
- * outcome, or the request errors.
+ * Poll while a sandbox log is live and non-terminal. Returns the poll interval
+ * in ms (5s base, backing off to 10s / 15s on transient errors so a brief
+ * network blip never permanently stops live polling), or `false` once the
+ * server marks `live === false` or returns a terminal outcome.
  */
-export function shouldPollSandboxLog(data, liveProp, status) {
-  if (status === "error") return false;
+export function shouldPollSandboxLog(data, liveProp, status, failureCount = 0) {
   if (data) {
     if (data.live === false) return false;
     if (
@@ -31,9 +53,15 @@ export function shouldPollSandboxLog(data, liveProp, status) {
     ) {
       return false;
     }
-    return Boolean(data.live);
+    if (!data.live) return false;
+    return status === "error"
+      ? errorBackoffMs(failureCount)
+      : SANDBOX_LOG_POLL_MS;
   }
-  return Boolean(liveProp);
+  if (!liveProp) return false;
+  return status === "error"
+    ? errorBackoffMs(failureCount)
+    : SANDBOX_LOG_POLL_MS;
 }
 
 const SCOPE_TO_KIND = {
@@ -240,40 +268,234 @@ export const sandboxLogsKeys = {
   fixRun: (fixId, params) => ["sandbox-logs", "fix-run", fixId, params],
 };
 
+/**
+ * Merge cursor-paginated sandbox log pages into a single LogViewer model.
+ * Continuation entries for an existing step ID are appended in order (with
+ * line-ID deduplication); new step IDs are appended after existing steps.
+ */
+export function mergeSandboxLogPages(baseLog, extraPages) {
+  if (!baseLog || !Array.isArray(extraPages) || extraPages.length === 0) {
+    return baseLog;
+  }
+
+  const mergedSteps = [];
+  const stepById = new Map();
+  const seenLineIds = new Set();
+
+  (baseLog.steps || []).forEach((step) => {
+    const lines = [];
+    (step.lines || []).forEach((line) => {
+      if (line?.id) seenLineIds.add(line.id);
+      lines.push(line);
+    });
+    const cloned = { ...step, lines };
+    mergedSteps.push(cloned);
+    stepById.set(step.id, cloned);
+  });
+
+  let returnedEntries =
+    baseLog.returnedEntries ??
+    mergedSteps.reduce((acc, s) => acc + (s.lines?.length || 0), 0);
+  let totalEntries = baseLog.totalEntries ?? null;
+  let nextCursor = baseLog.nextCursor ?? null;
+  let turnErrorMarkers = baseLog.turnErrorMarkers
+    ? { ...baseLog.turnErrorMarkers }
+    : null;
+  let trialSpans = baseLog.trialSpans ? { ...baseLog.trialSpans } : null;
+
+  extraPages.forEach((page) => {
+    if (!page) return;
+    let pageLineCount = 0;
+    let addedLineCount = 0;
+
+    (page.steps || []).forEach((step) => {
+      const rawLines = step.lines || [];
+      pageLineCount += rawLines.length;
+      const freshLines = rawLines.filter((line) => {
+        if (!line?.id) return true;
+        if (seenLineIds.has(line.id)) return false;
+        seenLineIds.add(line.id);
+        return true;
+      });
+      addedLineCount += freshLines.length;
+
+      const existing = stepById.get(step.id);
+      if (existing) {
+        existing.lines.push(...freshLines);
+        if (step.status) existing.status = step.status;
+        if (step.summary) existing.summary = step.summary;
+        if (step.ms != null) existing.ms = step.ms;
+        if (step.durationSharePct != null) {
+          existing.durationSharePct = step.durationSharePct;
+        }
+        if (step.errorCount != null) existing.errorCount = step.errorCount;
+        if (step.warningCount != null) {
+          existing.warningCount = step.warningCount;
+        }
+      } else {
+        const cloned = { ...step, lines: freshLines };
+        mergedSteps.push(cloned);
+        stepById.set(step.id, cloned);
+      }
+    });
+
+    if (page.returnedEntries != null && addedLineCount === pageLineCount) {
+      returnedEntries += page.returnedEntries;
+    } else {
+      returnedEntries += addedLineCount;
+    }
+    if (page.totalEntries != null) {
+      totalEntries =
+        totalEntries != null
+          ? Math.max(totalEntries, page.totalEntries)
+          : page.totalEntries;
+    }
+    nextCursor = page.nextCursor ?? null;
+
+    if (page.turnErrorMarkers) {
+      turnErrorMarkers = {
+        ...(turnErrorMarkers || {}),
+        ...page.turnErrorMarkers,
+      };
+    }
+    if (page.trialSpans) {
+      trialSpans = {
+        ...(trialSpans || {}),
+        ...page.trialSpans,
+      };
+    }
+  });
+
+  if (baseLog.totalEntries != null) {
+    totalEntries =
+      totalEntries != null
+        ? Math.max(totalEntries, baseLog.totalEntries)
+        : baseLog.totalEntries;
+  }
+  if (
+    nextCursor == null &&
+    totalEntries != null &&
+    totalEntries > returnedEntries
+  ) {
+    nextCursor = returnedEntries;
+  }
+
+  return {
+    ...baseLog,
+    steps: mergedSteps,
+    returnedEntries,
+    totalEntries,
+    nextCursor,
+    truncated: nextCursor != null,
+    turnErrorMarkers,
+    trialSpans,
+  };
+}
+
 function useSandboxLogQuery(
   queryKey,
   resolveUrl,
   { enabled = true, live = false, params = {} } = {},
 ) {
+  const queryClient = useContext(QueryClientContext);
+  const hasQueryClient = Boolean(queryClient);
+
   const resolveUrlRef = useRef(resolveUrl);
   resolveUrlRef.current = resolveUrl;
+  const paramsRef = useRef(params);
+  paramsRef.current = params;
 
-  const query = useQuery({
-    queryKey,
-    queryFn: async () => {
-      const url = resolveUrlRef.current?.();
-      const res = await axios.get(url, { params });
-      return mapSandboxLog(res.data);
+  const [extraPages, setExtraPages] = useState([]);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState(null);
+
+  const queryKeyStr = JSON.stringify(queryKey);
+  const queryKeyRef = useRef(queryKeyStr);
+  queryKeyRef.current = queryKeyStr;
+  const loadingMoreRef = useRef(false);
+
+  useEffect(() => {
+    setExtraPages([]);
+    setLoadMoreError(null);
+    setLoadingMore(false);
+    loadingMoreRef.current = false;
+  }, [queryKeyStr]);
+
+  const query = useQuery(
+    {
+      queryKey,
+      queryFn: async () => {
+        const url = resolveUrlRef.current?.();
+        const res = await axios.get(url, { params: paramsRef.current });
+        return mapSandboxLog(res.data);
+      },
+      enabled: Boolean(enabled && resolveUrl && hasQueryClient),
+      refetchInterval: (q) =>
+        shouldPollSandboxLog(
+          q.state.data,
+          live,
+          q.state.status,
+          q?.state?.fetchFailureCount || 0,
+        ),
+      meta: { errorHandled: true },
     },
-    enabled: Boolean(enabled && resolveUrl),
-    refetchInterval: (q) =>
-      shouldPollSandboxLog(q.state.data, live, q.state.status)
-        ? SANDBOX_LOG_POLL_MS
-        : false,
-    meta: { errorHandled: true },
-  });
+    hasQueryClient ? undefined : INERT_QUERY_CLIENT,
+  );
+
+  const mergedData = useMemo(
+    () => mergeSandboxLogPages(query.data, extraPages),
+    [query.data, extraPages],
+  );
+  const nextCursor = mergedData?.nextCursor ?? null;
+
+  const loadMore = useCallback(async () => {
+    if (nextCursor == null || loadingMoreRef.current) return;
+    const url = resolveUrlRef.current?.();
+    if (!url) return;
+    const requestKey = queryKeyRef.current;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    setLoadMoreError(null);
+    try {
+      const res = await axios.get(url, {
+        params: { ...paramsRef.current, cursor: nextCursor },
+      });
+      if (queryKeyRef.current !== requestKey) return;
+      const page = mapSandboxLog(res.data);
+      if (page) {
+        setExtraPages((prev) => [...prev, page]);
+      }
+    } catch (err) {
+      if (queryKeyRef.current === requestKey) {
+        setLoadMoreError(err);
+      }
+    } finally {
+      if (queryKeyRef.current === requestKey) {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
+    }
+  }, [nextCursor]);
 
   const download = useCallback(
     async (logOverride) => {
-      const targetLog = logOverride ?? query.data;
+      const targetLog = logOverride ?? mergedData;
       if (!targetLog) return;
       const endpointUrl = resolveUrlRef.current?.() ?? null;
       await downloadSandboxLog(endpointUrl, targetLog);
     },
-    [query.data],
+    [mergedData],
   );
 
-  return { ...query, download };
+  return {
+    ...query,
+    data: mergedData,
+    download,
+    loadMore,
+    loadingMore,
+    hasMore: nextCursor != null,
+    loadMoreError,
+  };
 }
 
 export function useRunSandboxLogs(executionId, options = {}) {
