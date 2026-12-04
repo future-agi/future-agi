@@ -313,6 +313,10 @@ const REENTER_AWS_KEYS_FOR_DESTINATION =
   "The provider address changed (new region or API format), so the saved " +
   "keys are not reused. Re-enter the AWS keys to save this change.";
 
+const NEW_AWS_KEY_ID_NEEDS_SECRET =
+  "A new access key ID needs its secret access key. Enter both, or clear " +
+  "the access key ID to keep the saved keys.";
+
 const REENTER_VERTEX_KEY_FOR_DESTINATION =
   "The provider address changed (new project or location), so the saved " +
   "key is not reused. Paste the service-account JSON again to save this change.";
@@ -954,6 +958,16 @@ const AddProviderDialog = ({
       if (movesStoredKey && !awsSecretAccessKey.trim()) {
         newErrors.awsSecretAccessKey = REENTER_AWS_KEYS_FOR_DESTINATION;
       }
+      // A new access key ID never pairs with the saved secret. A secret or
+      // session token alone is kept beside the saved access key ID.
+      if (
+        isEditMode &&
+        awsAccessKeyId.trim() &&
+        !awsSecretAccessKey.trim() &&
+        !newErrors.awsSecretAccessKey
+      ) {
+        newErrors.awsSecretAccessKey = NEW_AWS_KEY_ID_NEEDS_SECRET;
+      }
     } else {
       // Base URL validation — required for providers without a preset URL
       const preset = providerPresetFor(name);
@@ -1034,16 +1048,10 @@ const AddProviderDialog = ({
       if (awsAccessKeyId) config.aws_access_key_id = awsAccessKeyId;
       if (awsSecretAccessKey) config.aws_secret_access_key = awsSecretAccessKey;
       if (awsSessionToken) config.aws_session_token = awsSessionToken;
-      // An edit that types no AWS key and keeps the region leaves the saved
-      // credentials, region included, as they are. Keys typed replace the
-      // saved credentials whole, so the region goes with them.
-      const sendsAwsKeys = Boolean(
-        awsAccessKeyId || awsSecretAccessKey || awsSessionToken,
-      );
-      if (
-        awsRegion &&
-        (!savedFor || sendsAwsKeys || awsRegion !== savedFor.awsRegion)
-      ) {
+      // An edit that keeps the region sends none, so the saved one stays:
+      // update-provider sets what is typed over the saved credentials, and
+      // keeps the saved region beside new keys.
+      if (awsRegion && (!savedFor || awsRegion !== savedFor.awsRegion)) {
         config.aws_region = awsRegion;
       }
     } else if (apiKey.trim()) {

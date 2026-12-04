@@ -6,12 +6,15 @@ from unittest.mock import patch
 
 import pytest
 from rest_framework import status
+from rest_framework.renderers import JSONRenderer
 
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
+    ORG_PAYLOAD_MAX_BYTES,
     OrgConfigRejected,
     push_org_config,
+    rendered_org_payload,
     validate_org_config,
 )
 
@@ -29,6 +32,10 @@ NOT_FINITE_SECTIONS = [
 
 # A model_map that renders larger than the 1 MiB one org may use.
 BIG_MAP = {f"m{i:06d}": "p" * 100 for i in range(12000)}
+
+# About 0.6 MB as UTF-8 and 1.2 MB as rendered: the renderer writes each
+# U+2028 as the six-byte escape.
+LINE_SEPARATOR_MAP = {f"m{i:04d}": " " * 100 for i in range(2000)}
 
 
 @pytest.fixture
@@ -105,6 +112,30 @@ class TestValidateOrgConfig:
 
         assert "1 MiB" in str(rejected.value)
         assert "m000001" not in str(rejected.value)
+
+    def test_a_payload_is_measured_as_the_bytes_the_renderer_writes(self):
+        # JSONRenderer escapes U+2028 and U+2029, six bytes each where UTF-8
+        # takes three, so the size counted must be that of its output.
+        body = {"model_map": {"m ": "a b c"}, "weight": 1.5}
+
+        assert rendered_org_payload(body, max_bytes=None) == JSONRenderer().render(body)
+
+    @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
+    @patch("agentcc.services.config_push._assemble_providers", return_value={})
+    def test_refuses_a_config_whose_rendered_size_is_over_the_limit(
+        self, _providers, _policies
+    ):
+        # Under 1 MiB as UTF-8, over it once each U+2028 is escaped.
+        utf8 = json.dumps(LINE_SEPARATOR_MAP, ensure_ascii=False).encode()
+        assert len(utf8) < ORG_PAYLOAD_MAX_BYTES
+        config = AgentccOrgConfig(
+            organization_id=uuid.uuid4(), model_map=LINE_SEPARATOR_MAP
+        )
+
+        with pytest.raises(OrgConfigRejected) as rejected:
+            validate_org_config(config)
+
+        assert "1 MiB" in str(rejected.value)
 
 
 class TestAPushThatCannotBeSent:

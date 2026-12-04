@@ -487,6 +487,79 @@ def uses_provider_secrets(provider_name, api_format):
     return provider_name in ("bedrock", "vertex") or api_format == "bedrock"
 
 
+# The names the encrypted credentials hold each AWS key under: the
+# contract's field first, then the older name the push also reads.
+AWS_ACCESS_KEY_ID_NAMES = ("aws_access_key_id", "access_key")
+AWS_SECRET_ACCESS_KEY_NAMES = ("aws_secret_access_key", "secret_key")
+AWS_SESSION_TOKEN_NAMES = ("aws_session_token",)
+AWS_KEY_NAMES = (
+    *AWS_ACCESS_KEY_ID_NAMES,
+    *AWS_SECRET_ACCESS_KEY_NAMES,
+    *AWS_SESSION_TOKEN_NAMES,
+)
+
+
+def _filled(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def holds_aws_key_pair(credentials):
+    """Whether ``credentials`` hold both an AWS access key id and its secret.
+
+    The gateway signs Bedrock calls with the pair; a region, or either key
+    alone, signs nothing.
+    """
+    has_id = any(_filled(credentials.get(n)) for n in AWS_ACCESS_KEY_ID_NAMES)
+    has_secret = any(_filled(credentials.get(n)) for n in AWS_SECRET_ACCESS_KEY_NAMES)
+    return has_id and has_secret
+
+
+def sends_new_aws_key_id(credentials):
+    """Whether ``credentials`` carry an AWS access key id with a value."""
+    return any(_filled(credentials.get(n)) for n in AWS_ACCESS_KEY_ID_NAMES)
+
+
+AWS_KEY_ID_WITHOUT_SECRET = (
+    "A new aws_access_key_id needs its aws_secret_access_key: send both. "
+    "aws_secret_access_key is missing."
+)
+
+
+def aws_key_id_error(credentials):
+    """``AWS_KEY_ID_WITHOUT_SECRET`` for a new key id sent alone, or ``None``.
+
+    A new access key id never pairs with the saved secret, so a request that
+    sends one must send its secret too.
+    """
+    if sends_new_aws_key_id(credentials) and not holds_aws_key_pair(credentials):
+        return AWS_KEY_ID_WITHOUT_SECRET
+    return None
+
+
+def aws_key_pair_error(credentials):
+    """Why ``credentials`` cannot replace saved AWS keys, or ``None``.
+
+    For a save that replaces the stored credentials whole (create, PATCH,
+    rotate): any AWS key it sends must come with the pair, or the provider
+    would be left with a key it cannot sign with. A session token goes only
+    beside both. Only the missing field names are repeated.
+    """
+    if not any(name in credentials for name in AWS_KEY_NAMES):
+        return None
+    missing = [
+        names[0]
+        for names in (AWS_ACCESS_KEY_ID_NAMES, AWS_SECRET_ACCESS_KEY_NAMES)
+        if not any(_filled(credentials.get(name)) for name in names)
+    ]
+    if not missing:
+        return None
+    return (
+        "These credentials replace the saved ones, so AWS keys are sent as a "
+        "pair: aws_access_key_id and aws_secret_access_key. Missing: "
+        f"{', '.join(missing)}."
+    )
+
+
 def normalized_base_url(url):
     """``url`` as compared for a destination change.
 
@@ -673,8 +746,10 @@ def new_credentials_error(credentials, provider_name, api_format, base_url=None)
     The one check create, PATCH/PUT and rotate make, on the credentials as
     sent. Each value must be a string with no NUL character, no value may
     have a masked shape, each name must be a credential field, and a
-    service-account JSON must be a valid key. Bedrock and Vertex need one of
-    their own secret fields (or an api_key). A Generic System One endpoint
+    service-account JSON must be a valid key. These replace the saved
+    credentials whole, so AWS keys come as a pair (``aws_key_pair_error``).
+    Bedrock and Vertex need one of their own secret fields (or an api_key).
+    A Generic System One endpoint
     may be keyless, as create allows (``allows_keyless_system_one`` on its
     name, format and base URL). Every other provider needs a non-empty
     api_key, so an empty one is refused.
@@ -688,6 +763,8 @@ def new_credentials_error(credentials, provider_name, api_format, base_url=None)
     if reason := credential_name_error(credentials):
         return reason
     if reason := service_account_json_error(credentials):
+        return reason
+    if reason := aws_key_pair_error(credentials):
         return reason
     if allows_keyless_system_one(provider_name or "", api_format, base_url):
         return None

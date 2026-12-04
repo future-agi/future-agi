@@ -60,17 +60,24 @@ from agentcc.serializers.contracts import (
     GatewayToggleGuardrailRequestSerializer,
 )
 from agentcc.serializers.provider_credential import (
+    AWS_ACCESS_KEY_ID_NAMES,
+    AWS_KEY_NAMES,
+    AWS_SECRET_ACCESS_KEY_NAMES,
+    AWS_SESSION_TOKEN_NAMES,
     REENTER_KEY_FOR_DESTINATION,
     ProviderBaseURLField,
     allows_keyless_system_one,
+    aws_key_id_error,
     changes_destination,
     credential_name_error,
     credential_type_error,
     extra_config_type_error,
+    holds_aws_key_pair,
     holds_saved_credentials,
     masked_value_error,
     not_finite_error,
     nul_character_error,
+    sends_new_aws_key_id,
     stated_api_path_prefix,
     validated_service_account_json,
 )
@@ -86,6 +93,7 @@ from agentcc.services.config_push import (
 from agentcc.services.credential_manager import (
     CREDENTIAL_FIELD_SPELLINGS,
     SECRET_CREDENTIAL_FIELDS,
+    STORED_CREDENTIAL_FIELDS,
     secret_keys_in,
 )
 from agentcc.services.gateway_client import (
@@ -107,6 +115,15 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 
 _GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
+
+# Each AWS credential's names in the encrypted credentials, contract name
+# first.
+_AWS_KEY_SPELLINGS = (
+    AWS_ACCESS_KEY_ID_NAMES,
+    AWS_SECRET_ACCESS_KEY_NAMES,
+    AWS_SESSION_TOKEN_NAMES,
+    ("aws_region", "region"),
+)
 
 
 def _fold_credential_spellings(provider_config):
@@ -833,6 +850,9 @@ class AgentccGatewayViewSet(ViewSet):
             # no gateway provider reads it, and the push would ignore it.
             if reason := credential_name_error(new_cred_values):
                 return self._gm.bad_request(reason)
+            # A new access key id never pairs with the saved secret.
+            if reason := aws_key_id_error(new_cred_values):
+                return self._gm.bad_request(reason)
             new_cred_values = {
                 k: v.strip() if isinstance(v, str) else v
                 for k, v in new_cred_values.items()
@@ -928,30 +948,63 @@ class AgentccGatewayViewSet(ViewSet):
                 if moves and not sends_secret and holds_saved_credentials(cred):
                     return self._gm.bad_request(REENTER_KEY_FOR_DESTINATION)
 
-                # A save that sends no key keeps the stored credentials, and
-                # a region it sends is set beside them. Credentials sent with
-                # a key replace the stored ones whole, as PATCH and rotate
-                # replace them: a saved field the request leaves out (an old
-                # AWS session token beside a new key pair, a stored setting
-                # such as api_path_prefix) does not stay live beside the new
-                # key. An explicit empty key must still pass the same rules
-                # as a new provider.
-                credentials = (
+                # What the request sends is set over what is saved, or
+                # replaces it:
+                # - No key (a region, say): merged over the saved credentials.
+                # - Only an AWS secret or session token, the dialog's "leave
+                #   blank to keep current": merged over the saved AWS keys,
+                #   so the saved access key id (and secret) stay.
+                # - A new AWS access key id, which comes with its secret (see
+                #   above): the saved keys and session token are replaced,
+                #   since a token belongs to the pair it was issued for; the
+                #   saved region and other settings stay.
+                # - Any other key (an api_key, a service-account JSON): the
+                #   saved credentials are replaced whole, as PATCH and rotate
+                #   replace them, so an old AWS pair or a stored setting such
+                #   as api_path_prefix does not stay live beside it.
+                # A move keeps nothing saved. An explicit empty key must still
+                # pass the same rules as a new provider.
+                saved = (
                     CredentialManager.decrypt(bytes(cred.encrypted_credentials))
-                    if cred is not None and not moves and not sends_secret
+                    if cred is not None and not moves
                     else {}
                 )
+                aws_only = all(
+                    field in AWS_KEY_NAMES
+                    for field in new_cred_values
+                    if field in SECRET_CREDENTIAL_FIELDS
+                )
+                merges = not sends_secret or (
+                    aws_only and not sends_new_aws_key_id(new_cred_values)
+                )
+                if merges:
+                    credentials = dict(saved)
+                elif aws_only:
+                    credentials = {
+                        key: value
+                        for key, value in saved.items()
+                        if key in STORED_CREDENTIAL_FIELDS
+                        and key not in SECRET_CREDENTIAL_FIELDS
+                    }
+                else:
+                    credentials = {}
+                for names in _AWS_KEY_SPELLINGS:
+                    # One spelling of a key per row: the one sent replaces a
+                    # saved older one, so the push cannot pick the stale one.
+                    if any(name in new_cred_values for name in names):
+                        for name in names:
+                            credentials.pop(name, None)
                 credentials.update(new_cred_values)
-                # A save that keeps the destination and sends no key keeps
-                # what an older save left under a secret name in extra_config;
-                # the body cannot carry it back, since no read shows it. A key
+                # A save that keeps the destination and merges keeps what an
+                # older save left under a secret name in extra_config; the
+                # body cannot carry it back, since no read shows it. A key
                 # the push takes from there moves into the encrypted
                 # credentials, for a field they lack, and pushes as before.
                 # Any other secret-named entry, which the push never sends,
                 # stays in extra_config as it was. Every other entry the body
                 # leaves out is dropped, as update-provider always did.
                 migrated = {}
-                if not moves and not sends_secret and cred is not None:
+                if not moves and merges and cred is not None:
                     migrated, kept = kept_extra_config_secrets(
                         cred.extra_config, credentials
                     )
@@ -964,9 +1017,14 @@ class AgentccGatewayViewSet(ViewSet):
                     provider_name in ("bedrock", "vertex")
                     or defaults["api_format"] == "bedrock"
                 ):
-                    has_credentials = any(
-                        isinstance(value, str) and value.strip()
-                        for value in credentials.values()
+                    # Something the gateway signs with: an api_key, the AWS
+                    # pair, or a service-account JSON. A region, or one AWS
+                    # key alone, is not.
+                    sa_json = credentials.get("service_account_json")
+                    has_credentials = (
+                        has_credentials
+                        or holds_aws_key_pair(credentials)
+                        or (isinstance(sa_json, str) and bool(sa_json.strip()))
                     )
                 if not has_credentials and not allows_keyless_system_one(
                     provider_name, defaults["api_format"], defaults["base_url"]

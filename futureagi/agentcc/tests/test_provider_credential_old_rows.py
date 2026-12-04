@@ -314,8 +314,8 @@ def _dialog_save(name, shown):
         config["gcp_project"] = match.group(1) if match else ""
         config["gcp_location"] = match.group(2) if match else "us-central1"
     # Bedrock: the region select is filled from the saved base URL, and Save
-    # sends a region only with new AWS keys or a changed region, so an edit
-    # that changes nothing sends none.
+    # sends a region only when it changed, so an edit that changes nothing
+    # sends none.
     if shown["models"]:
         config["models"] = shown["models"]
     timeout = shown["default_timeout"]

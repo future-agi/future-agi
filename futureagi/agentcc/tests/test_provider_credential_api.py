@@ -15,7 +15,11 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from agentcc.contracts.gateway_admin import ProviderConfig
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
-from agentcc.services.config_push import OrgConfigRejected, validate_org_config
+from agentcc.services.config_push import (
+    OrgConfigRejected,
+    _assemble_providers,
+    validate_org_config,
+)
 from agentcc.services.credential_manager import (
     SECRET_CREDENTIAL_FIELDS,
     STORED_CREDENTIAL_FIELDS,
@@ -4312,6 +4316,180 @@ class TestEverySaveRouteChecksValuesAlike:
 
         assert response.status_code == 200, response.json()
         assert self._stored(cred) == {**self.AWS_SAVED, "aws_region": "eu-central-1"}
+
+    # -- partial AWS edits through update-provider --------------------------
+
+    def _bedrock(self, org, credentials=None):
+        return self._credential(
+            org,
+            credentials=self.AWS_SAVED if credentials is None else credentials,
+            provider_name="bedrock",
+            base_url=self.BEDROCK_URL,
+            api_format="bedrock",
+        )
+
+    def _update_bedrock(self, client, **config):
+        return self._update(
+            client,
+            name="bedrock",
+            base_url=self.BEDROCK_URL,
+            api_format="bedrock",
+            **config,
+        )
+
+    def _pushed_bedrock(self, org):
+        return _assemble_providers(str(org.id))["bedrock"]
+
+    def test_a_secret_alone_keeps_the_saved_access_key_id(
+        self, secondary_org_context, secondary_org_client, pushes
+    ):
+        # The dialog's "leave blank to keep current": the secret typed is set
+        # over the saved keys, and the push signs with it and the saved id.
+        org_b, _ = secondary_org_context
+        cred = self._bedrock(org_b)
+        new_secret = "synthetic-aws-secret-0003"
+
+        response = self._update_bedrock(
+            secondary_org_client, aws_secret_access_key=new_secret
+        )
+
+        assert response.status_code == 200, response.json()
+        assert self._stored(cred) == {
+            **self.AWS_SAVED,
+            "aws_secret_access_key": new_secret,
+        }
+        pushed = self._pushed_bedrock(org_b)
+        assert pushed["aws_access_key_id"] == self.AWS_SAVED["aws_access_key_id"]
+        assert pushed["aws_secret_access_key"] == new_secret
+
+    def test_a_session_token_alone_keeps_both_saved_keys(
+        self, secondary_org_context, secondary_org_client, pushes
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._bedrock(org_b)
+
+        response = self._update_bedrock(
+            secondary_org_client, aws_session_token="synthetic-session-0002"
+        )
+
+        assert response.status_code == 200, response.json()
+        assert self._stored(cred) == {
+            **self.AWS_SAVED,
+            "aws_session_token": "synthetic-session-0002",
+        }
+
+    def test_a_secret_alone_replaces_a_saved_older_spelling(
+        self, secondary_org_context, secondary_org_client, pushes
+    ):
+        # One name per key, so the push cannot take the stale secret.
+        org_b, _ = secondary_org_context
+        cred = self._bedrock(
+            org_b, credentials={"access_key": "synthetic-ak", "secret_key": "old"}
+        )
+
+        response = self._update_bedrock(
+            secondary_org_client, aws_secret_access_key="synthetic-new"
+        )
+
+        assert response.status_code == 200, response.json()
+        assert self._stored(cred) == {
+            "access_key": "synthetic-ak",
+            "aws_secret_access_key": "synthetic-new",
+        }
+
+    @pytest.mark.parametrize(
+        "sent",
+        [
+            {"aws_access_key_id": "synthetic-access-key-0002"},
+            {
+                "aws_access_key_id": "synthetic-access-key-0002",
+                "aws_session_token": "synthetic-session-0002",
+            },
+        ],
+    )
+    def test_a_new_access_key_id_without_its_secret_is_refused(
+        self, secondary_org_context, secondary_org_client, pushes, sent
+    ):
+        # A new access key id never pairs with the saved secret.
+        org_b, _ = secondary_org_context
+        cred = self._bedrock(org_b)
+        saved = bytes(cred.encrypted_credentials)
+
+        response = self._update_bedrock(secondary_org_client, **sent)
+
+        assert response.status_code == 400, response.json()
+        assert "aws_secret_access_key is missing" in response.json()["message"]
+        assert "synthetic" not in response.content.decode()
+        pushes["gateway"].assert_not_called()
+        cred.refresh_from_db()
+        assert bytes(cred.encrypted_credentials) == saved
+
+    def test_a_new_pair_keeps_the_saved_region_and_drops_the_old_token(
+        self, secondary_org_context, secondary_org_client, pushes
+    ):
+        org_b, _ = secondary_org_context
+        cred = self._bedrock(org_b)
+        pair = {k: v for k, v in self.AWS_NEW.items() if k != "aws_region"}
+
+        response = self._update_bedrock(secondary_org_client, **pair)
+
+        assert response.status_code == 200, response.json()
+        assert self._stored(cred) == {**pair, "aws_region": "eu-west-1"}
+
+    @pytest.mark.parametrize(
+        "sent",
+        [
+            {"aws_region": "eu-west-1"},
+            {"aws_secret_access_key": "synthetic-aws-secret-0003"},
+            {"aws_session_token": "synthetic-session-0002"},
+        ],
+    )
+    def test_a_new_bedrock_provider_needs_the_aws_pair(
+        self, secondary_org_context, secondary_org_client, pushes, sent
+    ):
+        # A region, or one AWS key, is nothing the gateway can sign with.
+        org_b, _ = secondary_org_context
+
+        response = self._update_bedrock(secondary_org_client, **sent)
+
+        assert response.status_code == 400, response.json()
+        assert "credentials are required" in response.json()["message"]
+        pushes["gateway"].assert_not_called()
+        assert not AgentccProviderCredential.no_workspace_objects.filter(
+            organization=org_b
+        ).exists()
+
+    @pytest.mark.parametrize("route", ["patch", "rotate"])
+    @pytest.mark.parametrize(
+        ("sent", "missing"),
+        [
+            ({"aws_secret_access_key": "synthetic-x"}, "aws_access_key_id"),
+            (
+                {"aws_session_token": "synthetic-x"},
+                "aws_access_key_id, aws_secret_access_key",
+            ),
+            ({"aws_access_key_id": "synthetic-x"}, "aws_secret_access_key"),
+        ],
+    )
+    def test_patch_and_rotate_need_the_aws_pair(
+        self, secondary_org_context, secondary_org_client, pushes, route, sent, missing
+    ):
+        # These replace the saved credentials whole, so one AWS key alone
+        # would leave the provider with nothing to sign with.
+        org_b, _ = secondary_org_context
+        cred = self._bedrock(org_b)
+        body = {**sent, "aws_region": "eu-west-1"}
+
+        if route == "patch":
+            response = self._patch(secondary_org_client, cred, {"credentials": body})
+        else:
+            response = self._rotate(secondary_org_client, cred, body)
+
+        assert response.status_code == 400, response.json()
+        assert f"Missing: {missing}." in str(response.json())
+        assert "synthetic-x" not in response.content.decode()
+        pushes["direct"].assert_not_called()
+        assert self._stored(cred) == self.AWS_SAVED
 
     # -- update-provider allows the credential names the others allow ------
 

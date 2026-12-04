@@ -15,6 +15,7 @@ import structlog
 from django.conf import settings as django_settings
 from pydantic import ValidationError
 from rest_framework.renderers import JSONRenderer
+from rest_framework.settings import api_settings
 from rest_framework.utils import encoders
 
 from agentcc.contracts.gateway_admin import (
@@ -1252,17 +1253,20 @@ class OrgPayloadUnbuildable(ValueError):
 def _json_text(value):
     """``value`` as the JSON text the bulk response renders it as.
 
-    The encoder, separators and character handling of DRF's JSONRenderer,
-    with ``allow_nan=False`` whatever the settings say: JSON has no inf or
-    nan, and the gateway's decoder refuses them.
+    What DRF's JSONRenderer writes, byte for byte: its encoder, and the
+    character handling and separators its settings pick, with U+2028 and
+    U+2029 escaped as it escapes them (six bytes each, not three). With
+    ``allow_nan=False`` whatever the settings say: JSON has no inf or nan,
+    and the gateway's decoder refuses them.
     """
-    return json.dumps(
+    text = json.dumps(
         value,
         cls=encoders.JSONEncoder,
         allow_nan=False,
-        ensure_ascii=False,
-        separators=(",", ":"),
+        ensure_ascii=not api_settings.UNICODE_JSON,
+        separators=(",", ":") if api_settings.COMPACT_JSON else (", ", ": "),
     )
+    return text.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
 
 
 def _non_finite_sections(body):

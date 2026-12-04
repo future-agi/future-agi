@@ -850,8 +850,7 @@ describe("AddProviderDialog validation", () => {
     expect(config).not.toHaveProperty("aws_region");
   });
 
-  it("sends the saved Bedrock region with newly typed AWS keys", async () => {
-    // New keys replace the saved credentials whole, region included.
+  const renderSavedBedrock = () => {
     fetchMutate.mockImplementation(
       deferred((_vars, opts) => opts?.onSuccess?.({ models: [] })),
     );
@@ -861,21 +860,66 @@ describe("AddProviderDialog validation", () => {
       default_timeout: 30,
       models: ["model-a"],
     });
-    fireEvent.change(screen.getByLabelText(/^AWS Access Key ID/), {
-      target: { value: "synthetic-access-id" },
-    });
-    fireEvent.change(screen.getByLabelText(/^AWS Secret Access Key/), {
-      target: { value: "synthetic-secret" },
-    });
+  };
+
+  const typeAwsField = (label, value) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+  it("sends a newly typed AWS key pair without the unchanged region", async () => {
+    // update-provider keeps the saved region beside the new pair.
+    renderSavedBedrock();
+    typeAwsField(/^AWS Access Key ID/, "synthetic-access-id");
+    typeAwsField(/^AWS Secret Access Key/, "synthetic-secret");
     await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
 
     expect(updateMutate).toHaveBeenCalledTimes(1);
-    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config).toMatchObject({
       aws_access_key_id: "synthetic-access-id",
       aws_secret_access_key: "synthetic-secret",
-      aws_region: "eu-west-1",
     });
+    expect(config).not.toHaveProperty("aws_region");
   });
+
+  it("asks for the secret when a new AWS access key ID is typed", async () => {
+    // A new access key ID never pairs with the saved secret.
+    renderSavedBedrock();
+    typeAwsField(/^AWS Access Key ID/, "synthetic-access-id");
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByText(/A new access key ID needs its secret access key/)
+        .length,
+    ).toBeGreaterThan(0);
+  });
+
+  it.each([
+    [/^AWS Secret Access Key/, "aws_secret_access_key"],
+    [/^AWS Session Token/, "aws_session_token"],
+  ])(
+    "sends only the AWS field typed when it is %s",
+    async (label, field) => {
+      // The saved access key ID (and secret) are kept beside it.
+      renderSavedBedrock();
+      typeAwsField(label, "synthetic-value");
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save Changes" }),
+      );
+
+      expect(updateMutate).toHaveBeenCalledTimes(1);
+      const { config } = updateMutate.mock.calls[0][0];
+      expect(config[field]).toBe("synthetic-value");
+      for (const other of [
+        "aws_access_key_id",
+        "aws_secret_access_key",
+        "aws_session_token",
+        "aws_region",
+      ]) {
+        if (other !== field) expect(config).not.toHaveProperty(other);
+      }
+    },
+  );
 
   it("asks for the service-account JSON again before moving Vertex", async () => {
     renderEditDialogFor("vertex", {
