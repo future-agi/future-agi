@@ -23841,7 +23841,6 @@ export const ModelHubEvalPlaygroundCreateBody = zod.object({
   use_working_copy: zod
     .boolean()
     .default(modelHubEvalPlaygroundCreateBodyUseWorkingCopyDefault),
-  version_number: zod.number().min(1).optional(),
 });
 
 export const ModelHubEvalPlaygroundCreateResponse = zod.object({
@@ -25055,6 +25054,7 @@ export const ModelHubEvalTemplatesUsageListResponse = zod.object({
               .describe("String or JSON object."),
             version_id: zod.string().min(1).optional(),
             version_number: zod.number().optional(),
+            working_copy: zod.boolean().optional(),
             children: zod
               .array(zod.string())
               .default(

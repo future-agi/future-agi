@@ -2071,6 +2071,7 @@ class EvalUsageLogItemDetailSerializer(_ExtraFieldsMixin, serializers.Serializer
     model = StringOrObjectField(required=False, allow_null=True)
     version_id = serializers.CharField(required=False, allow_null=True)
     version_number = serializers.IntegerField(required=False, allow_null=True)
+    working_copy = serializers.BooleanField(required=False)
     # composite-only fields
     children = serializers.ListField(required=False, default=list)
     aggregation_function = serializers.CharField(

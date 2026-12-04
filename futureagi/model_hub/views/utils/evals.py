@@ -84,9 +84,6 @@ def run_eval_func(
     **kwargs,
 ):
     use_working_copy = bool(kwargs.get("use_working_copy", False))
-    version_number = kwargs.get("version_number", None)
-    if use_working_copy and version_number is not None:
-        raise ValueError("Cannot specify version_number when use_working_copy=True.")
     if use_working_copy and kwargs.get("resolved_version") is not None:
         raise ValueError("Cannot specify resolved_version when use_working_copy=True.")
     api_call_log_row = None
@@ -184,7 +181,6 @@ def run_eval_func(
             protect=protect,
             organization_id=org.id,
             workspace_id=workspace.id if workspace else None,
-            version_number=version_number,
             use_working_copy=use_working_copy,
         )
         # Ground-truth and feedback examples join the evaluator's message. A caller
@@ -304,19 +300,6 @@ def run_eval_func(
             # show it per row. Callers that already resolved a version (e.g. a
             # pinned composite child) pass it in; otherwise the template default.
             tracked_version = kwargs.get("resolved_version")
-            if not tracked_version and version_number is not None:
-                try:
-                    tracked_version = EvalTemplateVersion.objects.filter(
-                        eval_template=template,
-                        version_number=version_number,
-                        deleted=False,
-                    ).first()
-                except Exception:
-                    logger.warning(
-                        "version_tracking_failed",
-                        template_id=str(template.id),
-                        exc_info=True,
-                    )
             if not tracked_version:
                 try:
                     tracked_version = EvalTemplateVersion.objects.get_default(template)

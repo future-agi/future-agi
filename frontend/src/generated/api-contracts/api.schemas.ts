@@ -11341,8 +11341,6 @@ export interface EvalPlayGroundApi {
   call_id?: string;
   run_test_id?: string;
   use_working_copy?: boolean;
-  /** @minimum 1 */
-  version_number?: number;
 }
 
 export type EvalExecutionResponseResultApiOutput = { [key: string]: unknown };
@@ -12558,6 +12556,7 @@ export interface EvalUsageLogItemDetailApi {
   /** @minLength 1 */
   version_id?: string;
   version_number?: number;
+  working_copy?: boolean;
   children?: string[];
   aggregation_function?: string;
   total_children?: number;

@@ -1,12 +1,11 @@
 """Tests for working-copy evaluation execution and detail unsaved-changes detection.
 
 Test organization:
-- Sections 1-6 are failing-first tests that verify the new working-copy contract
-  end-to-end across engine, runner, playground, and detail endpoints.
-- Section 7 contains live-row regression guards against the unpatched version
-  resolver (while resolve_version currently returns None on DB calls, these
-  guards protect working-copy live-row grading once version resolution returns
-  active versions).
+- Sections 1-7 are failing-first tests that verify the working-copy contract
+  end-to-end across engine, runner, playground, usage, and detail endpoints.
+- Section 8 contains baseline/regression guards (including the default
+  use_working_copy=False control and unpatched-resolver live-row guards that
+  protect working-copy grading once version resolution returns active versions).
 """
 
 import json
@@ -232,47 +231,6 @@ class TestCreateEvalInstanceWorkingCopy:
         )
         assert eval_inst.kwargs["model"] == "turing_small"
         assert eval_inst.kwargs["pass_threshold"] == 0.9
-
-    def test_default_use_working_copy_false_still_calls_resolve_version(
-        self, monkeypatch, organization, workspace, user
-    ):
-        template = _create_llm_template(
-            organization,
-            workspace,
-            criteria="Edited working copy criteria {{input}}",
-            pass_threshold=0.9,
-        )
-        v1 = _create_default_version(
-            template,
-            user,
-            organization,
-            workspace,
-            criteria="Saved V1 criteria {{input}}",
-            model="turing_large",
-            pass_threshold=0.3,
-        )
-
-        resolve_calls = []
-
-        def _spy_resolve(eval_template, version_number=None, org=None):
-            resolve_calls.append((eval_template.id, version_number))
-            return v1
-
-        monkeypatch.setattr(instance_module, "resolve_version", _spy_resolve)
-
-        eval_inst, _criteria = create_eval_instance(
-            eval_class=_CapturingEvaluator,
-            eval_template=template,
-            config={},
-            model="turing_small",
-            organization_id=str(organization.id),
-            workspace_id=str(workspace.id),
-        )
-
-        assert len(resolve_calls) == 1
-        assert eval_inst.kwargs["rule_prompt"] == "Saved V1 criteria {{input}}"
-        assert eval_inst.kwargs["model"] == "turing_large"
-        assert eval_inst.kwargs["pass_threshold"] == 0.3
 
     def test_use_working_copy_with_version_number_raises_value_error(
         self, organization, workspace
@@ -541,28 +499,6 @@ class TestRunEvalFuncWorkingCopy:
         assert stamped["version_id"] == str(v1.id)
         assert stamped["version_number"] == v1.version_number
 
-    def test_run_eval_func_rejects_use_working_copy_with_version_number(
-        self, monkeypatch, organization, workspace, user
-    ):
-        template = _create_llm_template(organization, workspace)
-        _create_default_version(template, user, organization, workspace)
-        captured_configs: list[dict] = []
-        _patch_metering_and_side_effects(monkeypatch, captured_configs)
-
-        with pytest.raises(ValueError, match="version_number"):
-            run_eval_func(
-                {"config": {}, "params": {}},
-                {"input": "hello"},
-                template,
-                organization,
-                model="turing_large",
-                workspace=workspace,
-                use_working_copy=True,
-                version_number=1,
-            )
-
-        assert captured_configs == []
-
     def test_run_eval_func_rejects_use_working_copy_with_resolved_version(
         self, monkeypatch, organization, workspace, user
     ):
@@ -584,53 +520,6 @@ class TestRunEvalFuncWorkingCopy:
             )
 
         assert captured_configs == []
-
-    def test_playground_explicit_version_number_without_working_copy_stamps_that_version(
-        self, monkeypatch, organization, workspace, user
-    ):
-        template = _create_llm_template(organization, workspace)
-        v1 = _create_default_version(
-            template,
-            user,
-            organization,
-            workspace,
-            criteria="V1 criteria {{input}}",
-        )
-        _create_default_version(
-            template,
-            user,
-            organization,
-            workspace,
-            criteria="V2 default criteria {{input}}",
-        )
-        captured_configs: list[dict] = []
-        _patch_metering_and_side_effects(monkeypatch, captured_configs)
-        monkeypatch.setattr(
-            evals_module,
-            "CustomPromptEvaluator",
-            _CapturingEvaluator,
-            raising=False,
-        )
-        monkeypatch.setattr(
-            "evaluations.engine.registry.get_eval_class",
-            lambda _eval_id: _CapturingEvaluator,
-        )
-
-        result = run_eval_func(
-            {"config": {}, "params": {}},
-            {"input": "hello"},
-            template,
-            organization,
-            model="turing_large",
-            workspace=workspace,
-            source="eval_playground",
-            version_number=1,
-        )
-
-        assert result["ran_working_copy"] is False
-        assert captured_configs[0]["version_id"] == str(v1.id)
-        assert captured_configs[0]["version_number"] == 1
-        assert captured_configs[0].get("working_copy") is not True
 
 
 # =============================================================================
@@ -728,7 +617,7 @@ class TestEvalPlaygroundAPIWorkingCopy:
         assert captured_configs[0]["version_id"] == str(v1.id)
         assert captured_configs[0]["version_number"] == v1.version_number
 
-    def test_playground_post_refuses_use_working_copy_with_version_number_400(
+    def test_playground_post_rejects_version_number_as_unknown_field(
         self, auth_client, monkeypatch, organization, workspace, user
     ):
         template = _create_llm_template(organization, workspace)
@@ -745,14 +634,13 @@ class TestEvalPlaygroundAPIWorkingCopy:
                 "model": "turing_large",
                 "mapping": {"input": "hello"},
                 "config": {},
-                "use_working_copy": True,
                 "version_number": 1,
             },
             format="json",
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "cannot specify" in json.dumps(response.data).lower()
+        assert "version_number" in json.dumps(response.data)
 
 
 # =============================================================================
@@ -1086,20 +974,159 @@ class TestEvalTemplateDetailHasUnsavedChanges:
 
 
 # =============================================================================
-# 7. Live-row resolver guards (unpatched resolve_version against real DB rows)
+# 7. Failing-first: EvalUsageStatsView surfaces working_copy runs
 # =============================================================================
 
 
 @pytest.mark.django_db
-class TestWorkingCopyLiveRowResolverGuards:
-    """Guards that verify create_eval_instance(use_working_copy=True) builds
-    from the live EvalTemplate row across LLM and Code templates when a
-    different default EvalTemplateVersion exists in the database.
+class TestEvalUsageStatsWorkingCopy:
+    def test_usage_logs_label_working_copy_runs_distinct_from_versions_and_untracked(
+        self, auth_client, monkeypatch, settings, organization, workspace, user
+    ):
+        from model_hub.models.choices import SourceChoices
+        from model_hub.views import separate_evals as separate_evals_module
 
-    NOTE: While resolve_version() returns None on DB calls, these assertions
-    pass against the live row as soon as the use_working_copy parameter exists.
-    They act as regression guards once version resolution returns active rows.
+        api_call_log_model = separate_evals_module.APICallLog
+        if api_call_log_model is None:
+            pytest.skip("APICallLog unavailable without usage app")
+
+        monkeypatch.setattr(settings, "EVAL_USAGE_CLICKHOUSE_ENABLED", False)
+        template = _create_llm_template(
+            organization, workspace, name="usage-working-copy-eval"
+        )
+        v1 = _create_default_version(template, user, organization, workspace)
+
+        working_log = api_call_log_model.objects.create(
+            organization=organization,
+            workspace=workspace,
+            status=APICallStatusChoices.SUCCESS.value,
+            cost=0,
+            source=SourceChoices.EVAL_PLAYGROUND.value,
+            source_id=str(template.id),
+            config=json.dumps(
+                {
+                    "working_copy": True,
+                    "version_id": None,
+                    "version_number": None,
+                    "mappings": {"input": "draft run"},
+                    "output": {"output": "Passed", "reason": "ok"},
+                }
+            ),
+        )
+        versioned_log = api_call_log_model.objects.create(
+            organization=organization,
+            workspace=workspace,
+            status=APICallStatusChoices.SUCCESS.value,
+            cost=0,
+            source=SourceChoices.EVAL_PLAYGROUND.value,
+            source_id=str(template.id),
+            config=json.dumps(
+                {
+                    "version_id": str(v1.id),
+                    "version_number": 1,
+                    "mappings": {"input": "saved run"},
+                    "output": {"output": "Passed", "reason": "ok"},
+                }
+            ),
+        )
+        untracked_log = api_call_log_model.objects.create(
+            organization=organization,
+            workspace=workspace,
+            status=APICallStatusChoices.SUCCESS.value,
+            cost=0,
+            source=SourceChoices.EVAL_PLAYGROUND.value,
+            source_id=str(template.id),
+            config=json.dumps(
+                {
+                    "mappings": {"input": "legacy run"},
+                    "output": {"output": "Passed", "reason": "ok"},
+                }
+            ),
+        )
+
+        response = auth_client.get(
+            f"/model-hub/eval-templates/{template.id}/usage/",
+            {"period": "30d", "page": 0, "page_size": 25},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        rows_by_id = {row["row_id"]: row for row in response.data["result"]["table"]}
+
+        wc_row = rows_by_id[str(working_log.log_id)]
+        assert wc_row["version"]["cell_value"] == "Working copy"
+        assert wc_row["detail"]["working_copy"] is True
+        assert wc_row["detail"]["version_id"] is None
+        assert wc_row["detail"]["version_number"] is None
+
+        v1_row = rows_by_id[str(versioned_log.log_id)]
+        assert v1_row["version"]["cell_value"] == "1"
+        assert v1_row["detail"]["working_copy"] is False
+        assert v1_row["detail"]["version_number"] == 1
+
+        legacy_row = rows_by_id[str(untracked_log.log_id)]
+        assert legacy_row["version"]["cell_value"] is None
+        assert legacy_row["detail"]["working_copy"] is False
+
+
+# =============================================================================
+# 8. Regression guards (baseline behavior & unpatched-resolver live-row guards)
+# =============================================================================
+
+
+@pytest.mark.django_db
+class TestWorkingCopyRegressionGuards:
+    """Regression guards that either verify pre-existing default behavior
+    (passing on the base commit) or guard live-row grading when resolve_version
+    is unpatched.
+
+    - test_guard_default_use_working_copy_false_calls_resolve_version:
+      baseline control verifying default callers still invoke resolve_version.
+    - test_guard_llm_working_copy_reads_live_row_fields &
+      test_guard_code_working_copy_reads_live_row_code:
+      while resolve_version() returns None on DB calls, these assertions pass
+      against the live row once use_working_copy exists; they guard live-row
+      grading once version resolution returns active rows.
     """
+
+    def test_guard_default_use_working_copy_false_calls_resolve_version(
+        self, monkeypatch, organization, workspace, user
+    ):
+        template = _create_llm_template(
+            organization,
+            workspace,
+            criteria="Edited working copy criteria {{input}}",
+            pass_threshold=0.9,
+        )
+        v1 = _create_default_version(
+            template,
+            user,
+            organization,
+            workspace,
+            criteria="Saved V1 criteria {{input}}",
+            model="turing_large",
+            pass_threshold=0.3,
+        )
+
+        resolve_calls = []
+
+        def _spy_resolve(eval_template, version_number=None, org=None):
+            resolve_calls.append((eval_template.id, version_number))
+            return v1
+
+        monkeypatch.setattr(instance_module, "resolve_version", _spy_resolve)
+
+        eval_inst, _criteria = create_eval_instance(
+            eval_class=_CapturingEvaluator,
+            eval_template=template,
+            config={},
+            model="turing_small",
+            organization_id=str(organization.id),
+            workspace_id=str(workspace.id),
+        )
+
+        assert len(resolve_calls) == 1
+        assert eval_inst.kwargs["rule_prompt"] == "Saved V1 criteria {{input}}"
+        assert eval_inst.kwargs["model"] == "turing_large"
+        assert eval_inst.kwargs["pass_threshold"] == 0.3
 
     def test_guard_llm_working_copy_reads_live_row_fields(
         self, organization, workspace, user

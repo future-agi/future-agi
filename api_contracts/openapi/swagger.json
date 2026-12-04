@@ -148725,12 +148725,6 @@
                     "title": "Use working copy",
                     "type": "boolean",
                     "default": false
-                },
-                "version_number": {
-                    "title": "Version number",
-                    "type": "integer",
-                    "minimum": 1,
-                    "x-nullable": true
                 }
             }
         },
@@ -151499,6 +151493,10 @@
                     "title": "Version number",
                     "type": "integer",
                     "x-nullable": true
+                },
+                "working_copy": {
+                    "title": "Working copy",
+                    "type": "boolean"
                 },
                 "children": {
                     "type": "array",

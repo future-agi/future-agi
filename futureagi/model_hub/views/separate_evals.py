@@ -6390,6 +6390,9 @@ class EvalUsageStatsView(APIView):
                 "kb_id",
                 "row_context",
                 "result",
+                "working_copy",
+                "version_id",
+                "version_number",
             }
 
             for log in logs_page:
@@ -6505,8 +6508,13 @@ class EvalUsageStatsView(APIView):
                 # stamped at execution time (null for pre-tracking rows).
                 # Stringified deliberately: the contract types this cell as
                 # a nullable string, not a string/number union.
+                is_working_copy = bool(
+                    isinstance(config, dict) and config.get("working_copy")
+                )
                 if template.owner == OwnerChoices.SYSTEM.value:
                     version_value = ""
+                elif is_working_copy:
+                    version_value = "Working copy"
                 else:
                     version_number = (
                         config.get("version_number")
@@ -6562,6 +6570,7 @@ class EvalUsageStatsView(APIView):
                             if isinstance(config, dict)
                             else None
                         ),
+                        "working_copy": is_working_copy,
                     },
                 }
 
@@ -7115,7 +7124,6 @@ class EvalPlayGroundAPIView(APIView):
                 mapping_paths = runtime_config.get("mapping_paths", {}) or {}
             template_id = validated_data.get("template_id", None)
             use_working_copy = validated_data.get("use_working_copy", False)
-            version_number = validated_data.get("version_number")
             input_data_types = validated_data.get("input_data_types", {})
             if not input_data_types and isinstance(runtime_config, dict):
                 input_data_types = runtime_config.get("input_data_types", {})
@@ -7509,7 +7517,6 @@ class EvalPlayGroundAPIView(APIView):
                     session_context=session_context,
                     call_context=call_context,
                     use_working_copy=use_working_copy,
-                    version_number=version_number,
                 )
 
                 return self._gm.success_response(

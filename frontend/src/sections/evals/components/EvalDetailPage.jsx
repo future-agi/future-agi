@@ -306,6 +306,9 @@ const EvalDetailPage = () => {
 
   // Version viewing state
   const [viewingVersion, setViewingVersion] = useState(null);
+  const isViewingNonDefaultVersion = Boolean(
+    viewingVersion && !(viewingVersion.is_default ?? viewingVersion.isDefault),
+  );
 
   useEffect(() => {
     if (!viewingVersion || !versionsData?.versions) return;
@@ -1100,6 +1103,9 @@ const EvalDetailPage = () => {
 
   // Test evaluation — auto-saves current config before running
   const handleTestEvaluation = useCallback(async () => {
+    if (isViewingNonDefaultVersion) {
+      return;
+    }
     if (jevTestBlocked) {
       enqueueSnackbar(jevError || "Not included in your plan", {
         variant: "error",
@@ -1227,6 +1233,7 @@ const EvalDetailPage = () => {
     compositeChildren,
     compositeChildWeights,
     viewingVersion,
+    isViewingNonDefaultVersion,
     setSearchParams,
   ]);
 
@@ -2147,10 +2154,12 @@ const EvalDetailPage = () => {
 
                   <Tooltip
                     title={
-                      variableTooltip ||
-                      (!isPlaygroundReady && !isTesting
-                        ? "Map all required keys before running"
-                        : "")
+                      isViewingNonDefaultVersion
+                        ? "Open the working copy or restore this version to run a test."
+                        : variableTooltip ||
+                          (!isPlaygroundReady && !isTesting
+                            ? "Map all required keys before running"
+                            : "")
                     }
                     placement="top"
                   >
@@ -2160,6 +2169,7 @@ const EvalDetailPage = () => {
                         size="small"
                         onClick={handleTestEvaluation}
                         disabled={
+                          isViewingNonDefaultVersion ||
                           jevTestBlocked ||
                           isTesting ||
                           !isPlaygroundReady ||

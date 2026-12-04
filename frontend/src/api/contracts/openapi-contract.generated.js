@@ -79253,12 +79253,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           default: false,
         },
-        version_number: {
-          title: "Version number",
-          type: "integer",
-          minimum: 1,
-          "x-nullable": true,
-        },
       },
     },
     EvalPlayGroundFeedback: {
@@ -189842,6 +189836,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Version number",
           type: "integer",
           "x-nullable": true,
+        },
+        working_copy: {
+          title: "Working copy",
+          type: "boolean",
         },
         children: {
           type: "array",

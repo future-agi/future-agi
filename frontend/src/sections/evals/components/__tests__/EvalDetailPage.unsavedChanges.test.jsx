@@ -275,13 +275,28 @@ describe("EvalDetailPage unsaved changes and working copy", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("disables Test Evaluation with a hint on a non-default historical ?v=N view", async () => {
+    mocks.data.has_unsaved_changes = true;
+    window.history.replaceState({}, "", "/?v=1");
+    render(<EvalDetailPage />);
+
+    const testButton = screen.getByRole("button", { name: "Test Evaluation" });
+    expect(testButton).toBeDisabled();
+    await userEvent.hover(testButton.parentElement);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Open the working copy or restore this version to run a test.",
+    );
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.run).not.toHaveBeenCalled();
+  });
+
   it("clears ?v= query param when Test Evaluation persists a working copy", async () => {
     window.history.replaceState({}, "", "/?v=2");
     render(<EvalDetailPage />);
 
-    await userEvent.click(
-      screen.getByRole("button", { name: "Test Evaluation" }),
-    );
+    const testButton = screen.getByRole("button", { name: "Test Evaluation" });
+    expect(testButton).not.toBeDisabled();
+    await userEvent.click(testButton);
     await waitFor(() => expect(mocks.update).toHaveBeenCalled());
     await waitFor(() => expect(mocks.run).toHaveBeenCalled());
     expect(new URLSearchParams(window.location.search).has("v")).toBe(false);

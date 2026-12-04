@@ -1285,6 +1285,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     onReadyChange={handleSourceReadyChange}
                     isComposite={isComposite}
                     compositeAdhocConfig={compositeAdhocConfig}
+                    useWorkingCopy={!isComposite}
                     sourceColumns={
                       source === "workbench" ? sourceColumns : null
                     }
@@ -1304,6 +1305,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     initialRowType={sourceRowType}
                     isComposite={isComposite}
                     compositeAdhocConfig={compositeAdhocConfig}
+                    useWorkingCopy={!isComposite}
                     localFilters={localApiFilters}
                     allowCustomFieldPath
                   />
@@ -1321,6 +1323,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     onRowTypeChange={handleSourceRowTypeChange}
                     isComposite={isComposite}
                     compositeAdhocConfig={compositeAdhocConfig}
+                    useWorkingCopy={!isComposite}
                   />
                 )}
                 {(source === "simulation" ||
@@ -1338,6 +1341,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     initialRunTestId={testId}
                     initialExecutionId={executionId}
                     compositeAdhocConfig={compositeAdhocConfig}
+                    useWorkingCopy={!isComposite}
                   />
                 )}
                 {/* Fallback: no source context (standalone composite create page) */}
