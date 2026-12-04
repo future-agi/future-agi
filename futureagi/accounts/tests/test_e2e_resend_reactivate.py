@@ -490,7 +490,8 @@ class TestResendInviteFromWorkspaceTab:
         self, owner_client, org, default_ws, second_ws
     ):
         """An already-accepted invite must not be silently reopened by a
-        resend from the legacy endpoint."""
+        resend from the legacy endpoint; it gets the usual answer, but the
+        password stays as it was and no link is sent."""
         _invite_user(
             owner_client,
             ["already_accepted@ws.com"],
@@ -508,13 +509,17 @@ class TestResendInviteFromWorkspaceTab:
         invite.save(update_fields=["status", "created_at"])
 
         invited_user = User.objects.get(email="already_accepted@ws.com")
+        password_hash = invited_user.password
 
         resp = owner_client.post(
             LEGACY_USER_RESEND_URL,
             {"user_id": str(invited_user.id)},
             format="json",
         )
-        assert resp.status_code == status.HTTP_200_OK
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+
+        invited_user.refresh_from_db()
+        assert invited_user.password == password_hash
 
         invite.refresh_from_db()
         assert invite.status == InviteStatus.ACCEPTED
