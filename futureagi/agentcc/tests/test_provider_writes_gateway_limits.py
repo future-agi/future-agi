@@ -642,6 +642,29 @@ class TestTextThatIsNotValidUtf8:
         assert cred.is_active is False
         assert _stored(cred) == {"api_key": NEW_KEY}
 
+    def test_an_active_row_the_push_leaves_out_can_still_be_rekeyed(
+        self, auth_client, organization
+    ):
+        # A setting saved before the checks makes the push leave this row
+        # out; replacing its key must still work while it stays on.
+        cred = _credential(
+            organization,
+            provider_name="legacy",
+            extra_config={"api_path_prefix": 5},
+        )
+
+        with patch(PUSH, return_value=True):
+            rotated = auth_client.post(
+                f"{CREDENTIALS_URL}{cred.id}/rotate/",
+                {"credentials": {"api_key": NEW_KEY}},
+                format="json",
+            )
+
+        assert rotated.status_code == 200, rotated.json()
+        cred.refresh_from_db()
+        assert cred.is_active is True
+        assert _stored(cred) == {"api_key": NEW_KEY}
+
 
 # -- sync warnings say what happened ----------------------------------------
 

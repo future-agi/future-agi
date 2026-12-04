@@ -1730,9 +1730,11 @@ def provider_write_error(org_id, before, cred=None, *, key_only=False):
     organization's payload is then measured as the gateway would receive it,
     and a write that takes it over the per-org limit is refused
     (``provider_change_error``). The caller rolls the write back on a
-    message.
+    message. A key-only write (rotate) skips the row check: the new key is
+    checked on its own before it is saved, and any other value the push
+    leaves out was there before, so replacing the key stays possible.
     """
-    if cred is not None and (reason := provider_row_error(cred)):
+    if cred is not None and not key_only and (reason := provider_row_error(cred)):
         return reason
     after = measure_org_payload(org_id)
     return provider_change_error(before, after, key_only=key_only)
