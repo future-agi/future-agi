@@ -21,6 +21,10 @@ from simulate.selectors.live_events import (
     scoped_live_events_execution,
 )
 from simulate.selectors.live_run import get_live_run_snapshot, scoped_live_execution
+from simulate.selectors.run_cost import (
+    get_run_cost,
+    get_scoped_execution_for_cost,
+)
 from simulate.selectors.run_resume import ResumeRefused, resume_plan
 from simulate.selectors.runs import user_runs
 from simulate.serializers.harness_job import HARNESS_OPERATION_KEY
@@ -306,7 +310,9 @@ class RunCostView(APIView):
         gate = _check_live_view_gate(request)
         if gate is not None:
             return gate
-        return _not_implemented_response()
+        execution = get_scoped_execution_for_cost(request, test_execution_id)
+        serializer = RunCostResponseSerializer(get_run_cost(execution))
+        return Response(serializer.data, status=status.HTTP_200_OK)
 
 
 class RunShareView(APIView):

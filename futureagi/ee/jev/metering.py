@@ -20,13 +20,16 @@ def usage_event_id(cell_or_run_id, attempt):
     return str(uuid.uuid5(_EVENT_ID_NAMESPACE, f"jev:{cell_or_run_id}:{attempt}"))
 
 
-def build_usage_events(evaluator, *, org_id, cell_or_run_id, amount):
+def build_usage_events(
+    evaluator, *, org_id, cell_or_run_id, amount, extra_properties=None
+):
     """One event per attempt the client made: a 429 then a success is two
     events. Only the successful attempt carries ``amount`` and token units (the
     client keeps none for a failed one), so the others are zero-amount records
     of the attempt and its outcome. Count runs by the ``outcome == "success"``
     events, not by events."""
     actual = evaluator.last_jev or {}
+    extra = dict(extra_properties) if extra_properties else {}
     events = []
     for record in evaluator.client.attempts:
         attempt = record["attempt"]
@@ -39,6 +42,7 @@ def build_usage_events(evaluator, *, org_id, cell_or_run_id, amount):
                 event_type=BillingEventType.JEV_EVALUATOR.value,
                 amount=amount if success else 0,
                 properties={
+                    **extra,
                     "provider": getattr(evaluator, "connection", JEV_PROVIDER),
                     "service": JEV_SERVICE,
                     "requested_model": evaluator._model,
@@ -65,14 +69,18 @@ def credits_per_answer():
     return billing_config.calculate_ai_credits(billing_config.get_eval_per_run_fee())
 
 
-def emit_usage_events(evaluator, *, org_id, cell_or_run_id):
+def emit_usage_events(evaluator, *, org_id, cell_or_run_id, extra_properties=None):
     """Emit a completed run's events at the flat per-run eval fee in credits, and return
     the credits they bill."""
     from ee.usage.services.emitter import emit
 
     amount = credits_per_answer()
     events = build_usage_events(
-        evaluator, org_id=org_id, cell_or_run_id=cell_or_run_id, amount=amount
+        evaluator,
+        org_id=org_id,
+        cell_or_run_id=cell_or_run_id,
+        amount=amount,
+        extra_properties=extra_properties,
     )
     for event in events:
         emit(event)
