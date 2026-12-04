@@ -936,3 +936,37 @@ def _checkpoint() -> bytes:
     from simulate.tests.test_harness_compositions import _targz
 
     return _targz({"design.json": b"{}"})
+
+
+@pytest.mark.django_db
+def test_copy_launch_fences_the_design_to_its_registered_attempt(submit, monkeypatch):
+    from simulate.services.harness_capacity import SandboxCapacity
+    from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+    from simulate.tests.test_hosted_harness_gateway import _Daytona
+
+    monkeypatch.setattr(harness_releases, "_download", lambda key: b"archive")
+    monkeypatch.setattr(
+        "simulate.services.harness_capacity.configured_capacity",
+        lambda *args, **kwargs: SandboxCapacity("selected", 6, 12288, 20, 1),
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {},
+    )
+    monkeypatch.setattr(
+        "simulate.tasks.hosted_harness_conversation.schedule_conversation_runtime",
+        lambda *args: None,
+    )
+    assert submit().status_code == 202
+    job = HostedHarnessJob.no_workspace_objects.get(id=submit.started[0])
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = _Daytona()
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+
+    attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    dispatched = json.loads(gateway.client.sandbox.fs.uploads["/work/job.json"])
+    assert dispatched["metadata"]["design"]["attempt_id"] == str(attempt.id)
+    job.refresh_from_db()
+    assert "attempt_id" not in job.payload["metadata"]["design"]

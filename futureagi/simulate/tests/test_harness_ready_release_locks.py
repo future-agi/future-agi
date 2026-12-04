@@ -486,6 +486,53 @@ def _canonical_document():
     }
 
 
+@pytest.mark.parametrize("blocked_split", ["train", "test", "all", "none"])
+def test_agent_coverage_cannot_move_cases_between_published_splits(
+    package, organization, workspace, settings, blocked_split
+):
+    from simulate.services.harness_versioning.locked_versions import select_split
+
+    settings.HARNESS_VERSIONING_ENABLED = True
+    _, suite = package(split_document=_canonical_document())
+    source = lock_release(suite, require_declared=True)
+    job = compositions._hosted(organization, workspace, suite)
+    before = dict(source.document["splits"])
+    blocked = {
+        key
+        for key, split in before.items()
+        if blocked_split == "all" or split == blocked_split
+    }
+    job.payload["metadata"]["release_composition"]["alignment"] = {
+        "unscorable": [
+            {"scenario_key": key, "reason": "Required tool unavailable"}
+            for key in blocked
+        ]
+    }
+    job.save(update_fields=["payload"])
+    for split in ("train", "test"):
+        expected = {
+            key
+            for key, assigned in before.items()
+            if assigned == split and key not in blocked
+        }
+        if expected:
+            assert set(select_split(job, None, split, None).scenario_keys) == expected
+        else:
+            with pytest.raises(HostedHarnessError) as refused:
+                select_split(job, None, split, None)
+            assert refused.value.code == "split_empty"
+    source.refresh_from_db()
+    assert source.document["splits"] == before
+    assert (
+        dict(
+            HarnessTaskSplit.objects.filter(scenario__job=job).values_list(
+                "scenario__scenario_key", "split"
+            )
+        )
+        == before
+    )
+
+
 def test_new_publication_requires_the_canonical_alk_document(package):
     _, suite = package()
     with pytest.raises(HostedHarnessError, match="canonical ALK splits.json"):

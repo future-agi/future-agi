@@ -3541,6 +3541,14 @@ class HostedHarnessGateway:
             dispatch_payload["metadata"] = design.guest_metadata(
                 dispatch_payload["metadata"], attempt.id
             )
+        elif customization is not None:
+            # Copies run the same design controller, which fences its ready and
+            # finished markers to this attempt (including resumed copies).
+            metadata = dispatch_payload["metadata"]
+            dispatch_payload["metadata"] = {
+                **metadata,
+                "design": {**metadata["design"], "attempt_id": str(attempt.id)},
+            }
         self._delete_superseded_sandboxes(job.id, attempt.attempt_number)
         dispatch_runtime = dict(dispatch_payload["runtime"])
         dispatch_runtime["parallelism"] = capability.admitted_parallelism
