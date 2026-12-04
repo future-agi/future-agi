@@ -150356,6 +150356,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
         regrade_available: {
           $ref: "#/definitions/RunRegradeAvailable",
         },
+        scenarios_total: {
+          title: "Scenarios total",
+          type: "integer",
+        },
+        scenarios_passed: {
+          title: "Scenarios passed",
+          type: "integer",
+        },
+        scenarios_flaky: {
+          title: "Scenarios flaky",
+          type: "integer",
+        },
+        scenarios_failed: {
+          title: "Scenarios failed",
+          type: "integer",
+        },
+        scenarios_running: {
+          title: "Scenarios running",
+          type: "integer",
+        },
+        scenarios_not_scored: {
+          title: "Scenarios not scored",
+          type: "integer",
+        },
+        scenario_pass_rate: {
+          title: "Scenario pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
       },
     },
     RunGroup: {
@@ -150434,6 +150463,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         result_counts: {
           $ref: "#/definitions/ScenarioResultCounts",
         },
+        matched_result_counts: {
+          $ref: "#/definitions/ScenarioResultCounts",
+        },
       },
     },
     RunScenarioRow: {
@@ -150449,6 +150481,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "trials",
         "metrics",
         "cause",
+        "csat",
+        "csat_status",
+        "csat_scored",
+        "evaluations",
       ],
       type: "object",
       properties: {
@@ -150498,16 +150534,41 @@ export const OPENAPI_CONTRACT = Object.freeze({
         cause: {
           title: "Cause",
           description:
-            "The first failed trial's failure code or reason, else the first trial's that did not pass; null when every trial passed.",
+            "Why the first failed trial failed, else the first trial that did not pass, in the reader's words; null when every trial passed.",
           type: "string",
           minLength: 1,
           "x-nullable": true,
+        },
+        csat: {
+          title: "Csat",
+          description: "The mean CSAT of the scored trials.",
+          type: "number",
+          "x-nullable": true,
+        },
+        csat_status: {
+          title: "Csat status",
+          description: "pending while any trial's CSAT is.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        csat_scored: {
+          title: "Csat scored",
+          description: "Trials with a CSAT.",
+          type: "integer",
+        },
+        evaluations: {
+          description: "Each eval over the scenario's trials.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/ScenarioEvaluation",
+          },
         },
       },
     },
     ScenarioResultCounts: {
       description:
-        "rows=scenarios: the group's scenarios by result, under every filter but result.",
+        "rows=scenarios: the group's scenarios by result, under every filter but result, as the top-level result_counts.",
       required: ["passed", "flaky", "failed", "running", "not_scored"],
       type: "object",
       properties: {
@@ -180429,6 +180490,85 @@ export const OPENAPI_CONTRACT = Object.freeze({
         evaluations: {
           title: "Evaluations",
           type: "object",
+        },
+      },
+    },
+    ScenarioEvaluation: {
+      description: "Each eval over the scenario's trials.",
+      required: [
+        "id",
+        "name",
+        "type",
+        "required",
+        "passed",
+        "failed",
+        "scored",
+        "total",
+        "score_mean",
+        "status",
+        "values",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+        },
+        required: {
+          title: "Required",
+          type: "boolean",
+        },
+        passed: {
+          title: "Passed",
+          description: "Trials that passed it.",
+          type: "integer",
+        },
+        failed: {
+          title: "Failed",
+          description: "Trials that failed it.",
+          type: "integer",
+        },
+        scored: {
+          title: "Scored",
+          description: "Trials it scored.",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          description: "The scenario's trials.",
+          type: "integer",
+        },
+        score_mean: {
+          title: "Score mean",
+          description: "The mean score, 0-1, of the scored trials.",
+          type: "number",
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          description: "pending while any trial's is.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        values: {
+          title: "Values",
+          description:
+            "Trials by choice picked, for an eval with no pass or fail.",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
         },
       },
     },

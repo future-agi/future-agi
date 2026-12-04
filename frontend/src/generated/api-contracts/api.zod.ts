@@ -74741,6 +74741,13 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
           .describe(
             "Re-gradable eval edits or tool-call evaluation turned on since this run was graded; null when unchanged or not re-gradable.",
           ),
+        scenarios_total: zod.number().optional(),
+        scenarios_passed: zod.number().optional(),
+        scenarios_flaky: zod.number().optional(),
+        scenarios_failed: zod.number().optional(),
+        scenarios_running: zod.number().optional(),
+        scenarios_not_scored: zod.number().optional(),
+        scenario_pass_rate: zod.number().optional(),
       }),
       is_baseline: zod.boolean(),
       comparability: zod
@@ -75074,7 +75081,19 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
               })
               .optional()
               .describe(
-                "rows=scenarios: the group's scenarios by result, under every filter but result.",
+                "rows=scenarios: the group's scenarios by result, under every filter but result, as the top-level result_counts.",
+              ),
+            matched_result_counts: zod
+              .object({
+                passed: zod.number(),
+                flaky: zod.number(),
+                failed: zod.number(),
+                running: zod.number(),
+                not_scored: zod.number(),
+              })
+              .optional()
+              .describe(
+                "rows=scenarios: the group's scenarios by result, under every filter but result, as the top-level result_counts.",
               ),
           }),
         )
@@ -106321,6 +106340,13 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
       .describe(
         "Re-gradable eval edits or tool-call evaluation turned on since this run was graded; null when unchanged or not re-gradable.",
       ),
+    scenarios_total: zod.number().optional(),
+    scenarios_passed: zod.number().optional(),
+    scenarios_flaky: zod.number().optional(),
+    scenarios_failed: zod.number().optional(),
+    scenarios_running: zod.number().optional(),
+    scenarios_not_scored: zod.number().optional(),
+    scenario_pass_rate: zod.number().optional(),
   }),
   summary: zod.object({
     total: zod.number(),
@@ -106607,8 +106633,42 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
             .string()
             .min(1)
             .describe(
-              "The first failed trial's failure code or reason, else the first trial's that did not pass; null when every trial passed.",
+              "Why the first failed trial failed, else the first trial that did not pass, in the reader's words; null when every trial passed.",
             ),
+          csat: zod.number().describe("The mean CSAT of the scored trials."),
+          csat_status: zod
+            .string()
+            .min(1)
+            .describe("pending while any trial's CSAT is."),
+          csat_scored: zod.number().describe("Trials with a CSAT."),
+          evaluations: zod
+            .array(
+              zod
+                .object({
+                  id: zod.string().min(1),
+                  name: zod.string().min(1),
+                  type: zod.string(),
+                  required: zod.boolean(),
+                  passed: zod.number().describe("Trials that passed it."),
+                  failed: zod.number().describe("Trials that failed it."),
+                  scored: zod.number().describe("Trials it scored."),
+                  total: zod.number().describe("The scenario's trials."),
+                  score_mean: zod
+                    .number()
+                    .describe("The mean score, 0-1, of the scored trials."),
+                  status: zod
+                    .string()
+                    .min(1)
+                    .describe("pending while any trial's is."),
+                  values: zod
+                    .record(zod.string(), zod.number())
+                    .describe(
+                      "Trials by choice picked, for an eval with no pass or fail.",
+                    ),
+                })
+                .describe("Each eval over the scenario's trials."),
+            )
+            .describe("Each eval over the scenario's trials."),
         })
         .describe("rows=scenarios: the page's scenarios."),
     )
@@ -106624,7 +106684,7 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
     })
     .optional()
     .describe(
-      "rows=scenarios: the group's scenarios by result, under every filter but result.",
+      "rows=scenarios: the group's scenarios by result, under every filter but result, as the top-level result_counts.",
     ),
   groups: zod.array(
     zod.object({
@@ -106719,7 +106779,19 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
         })
         .optional()
         .describe(
-          "rows=scenarios: the group's scenarios by result, under every filter but result.",
+          "rows=scenarios: the group's scenarios by result, under every filter but result, as the top-level result_counts.",
+        ),
+      matched_result_counts: zod
+        .object({
+          passed: zod.number(),
+          flaky: zod.number(),
+          failed: zod.number(),
+          running: zod.number(),
+          not_scored: zod.number(),
+        })
+        .optional()
+        .describe(
+          "rows=scenarios: the group's scenarios by result, under every filter but result, as the top-level result_counts.",
         ),
     }),
   ),

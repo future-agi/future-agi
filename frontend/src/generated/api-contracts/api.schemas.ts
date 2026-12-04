@@ -33565,6 +33565,13 @@ export interface RunExecutionApi {
   fix_run?: RunFixRunApi;
   must_pass_failed?: string[];
   regrade_available?: RunRegradeAvailableApi;
+  scenarios_total?: number;
+  scenarios_passed?: number;
+  scenarios_flaky?: number;
+  scenarios_failed?: number;
+  scenarios_running?: number;
+  scenarios_not_scored?: number;
+  scenario_pass_rate?: number;
 }
 
 export type HarnessCompareRunComparabilityApiReasonsItem =
@@ -33717,7 +33724,7 @@ export interface GroupAggregatesApi {
 }
 
 /**
- * rows=scenarios: the group's scenarios by result, under every filter but result.
+ * rows=scenarios: the group's scenarios by result, under every filter but result, as the top-level result_counts.
  */
 export interface ScenarioResultCountsApi {
   passed: number;
@@ -33745,6 +33752,7 @@ export interface RunGroupApi {
   /** rows=scenarios: the page's scenarios in this group. */
   scenario_keys?: string[];
   result_counts?: ScenarioResultCountsApi;
+  matched_result_counts?: ScenarioResultCountsApi;
 }
 
 /**
@@ -44978,6 +44986,40 @@ export interface ScenarioMetricsApi {
 }
 
 /**
+ * Trials by choice picked, for an eval with no pass or fail.
+ */
+export type ScenarioEvaluationApiValues = { [key: string]: number };
+
+/**
+ * Each eval over the scenario's trials.
+ */
+export interface ScenarioEvaluationApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  type: string;
+  required: boolean;
+  /** Trials that passed it. */
+  passed: number;
+  /** Trials that failed it. */
+  failed: number;
+  /** Trials it scored. */
+  scored: number;
+  /** The scenario's trials. */
+  total: number;
+  /** The mean score, 0-1, of the scored trials. */
+  score_mean: number;
+  /**
+   * pending while any trial's is.
+   * @minLength 1
+   */
+  status: string;
+  /** Trials by choice picked, for an eval with no pass or fail. */
+  values: ScenarioEvaluationApiValues;
+}
+
+/**
  * rows=scenarios: the page's scenarios.
  */
 export interface RunScenarioRowApi {
@@ -44994,10 +45036,21 @@ export interface RunScenarioRowApi {
   trials: SimulateRunV3TrialApi[];
   metrics: ScenarioMetricsApi;
   /**
-   * The first failed trial's failure code or reason, else the first trial's that did not pass; null when every trial passed.
+   * Why the first failed trial failed, else the first trial that did not pass, in the reader's words; null when every trial passed.
    * @minLength 1
    */
   cause: string;
+  /** The mean CSAT of the scored trials. */
+  csat: number;
+  /**
+   * pending while any trial's CSAT is.
+   * @minLength 1
+   */
+  csat_status: string;
+  /** Trials with a CSAT. */
+  csat_scored: number;
+  /** Each eval over the scenario's trials. */
+  evaluations: ScenarioEvaluationApi[];
 }
 
 export interface RunCallsV3ResponseApi {
