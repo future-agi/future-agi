@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid as _uuid
+from collections.abc import Coroutine
 from typing import Any, Awaitable, Callable, Optional
 
 import structlog
@@ -210,7 +211,7 @@ async def run_cluster_rca(
     context_info: Optional[dict],
     user_message: str,
     send_callback: SendCallback,
-    workspace_check: Optional[Callable[[], Awaitable[bool]]] = None,
+    workspace_check: Callable[[], Coroutine[Any, Any, bool]] | None = None,
 ) -> Optional[dict]:
     """Run the cluster-RCA agent and stream it over Falcon's socket.
 
@@ -361,9 +362,9 @@ async def run_cluster_rca(
         if workspace_check is None:
             return True
         try:
-            allowed = asyncio.run_coroutine_threadsafe(
-                workspace_check(), loop
-            ).result(timeout=_WORKSPACE_CHECK_TIMEOUT_S)
+            allowed = asyncio.run_coroutine_threadsafe(workspace_check(), loop).result(
+                timeout=_WORKSPACE_CHECK_TIMEOUT_S
+            )
         except Exception:
             logger.exception(
                 "cluster_rca_bridge_workspace_check_failed", cluster_id=cluster_uuid

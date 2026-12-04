@@ -3,7 +3,8 @@ import json
 import re
 import traceback
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable, Coroutine
+from typing import Any
 
 import structlog
 from channels.db import database_sync_to_async
@@ -58,7 +59,7 @@ class AgentLoop:
         self,
         tool_context: ToolContext,
         conversation,
-        workspace_check: Callable[[], Awaitable[bool]] | None = None,
+        workspace_check: Callable[[], Coroutine[Any, Any, bool]] | None = None,
     ):
         self.tool_context = tool_context
         self.conversation = conversation
