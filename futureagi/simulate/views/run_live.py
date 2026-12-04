@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import cast
 
 from rest_framework import status
 from rest_framework.exceptions import PermissionDenied
@@ -12,6 +13,7 @@ from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
 from accounts.models.workspace import Workspace
+from simulate.models import TestExecution
 from simulate.selectors.live_events import (
     InvalidLiveEventsCursorError,
     list_live_run_events,
@@ -19,6 +21,8 @@ from simulate.selectors.live_events import (
     scoped_live_events_execution,
 )
 from simulate.selectors.live_run import get_live_run_snapshot, scoped_live_execution
+from simulate.selectors.run_resume import ResumeRefused, resume_plan
+from simulate.selectors.runs import user_runs
 from simulate.serializers.harness_job import HARNESS_OPERATION_KEY
 from simulate.serializers.live_view import (
     LiveRunEventsQuerySerializer,
@@ -37,6 +41,7 @@ from simulate.serializers.live_view import (
 )
 from simulate.services.harness_provider import request_workspace
 from simulate.services.live_view_flag import live_view_enabled
+from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
@@ -232,6 +237,24 @@ class RunResumePlanView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @staticmethod
+    def _scoped_execution(request, test_execution_id) -> TestExecution | None:
+        organization = _request_organization(request)
+        if organization is None:
+            return None
+        return cast(
+            TestExecution | None,
+            TestExecution.no_workspace_objects.filter(
+                user_runs("hosted_harness_job__"),
+                run_test_workspace_filter(request, "run_test"),
+                id=test_execution_id,
+                run_test__organization=organization,
+                run_test__deleted=False,
+            )
+            .select_related("run_test")
+            .first(),
+        )
+
     @validated_request(
         responses={
             200: RunResumePlanResponseSerializer,
@@ -244,7 +267,30 @@ class RunResumePlanView(APIView):
         gate = _check_live_view_gate(request)
         if gate is not None:
             return gate
-        return _not_implemented_response()
+        test_execution = self._scoped_execution(request, test_execution_id)
+        if test_execution is None:
+            return Response(
+                build_error_envelope(
+                    "Test execution not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    code="not_found",
+                ),
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        plan = resume_plan(test_execution)
+        if isinstance(plan, ResumeRefused):
+            return Response(
+                build_error_envelope(
+                    plan.message,
+                    status_code=status.HTTP_409_CONFLICT,
+                    code=plan.code,
+                ),
+                status=status.HTTP_409_CONFLICT,
+            )
+        return Response(
+            RunResumePlanResponseSerializer(plan).data,
+            status=status.HTTP_200_OK,
+        )
 
 
 class RunCostView(APIView):
