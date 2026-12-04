@@ -496,6 +496,18 @@ describe("AgentDetailLayout", () => {
     expect(currentLocation.search).toBe("?v=v1-id");
   });
 
+  it("drops tab-local filters and keeps only ?v= when leaving the Epochs tab", async () => {
+    serve(HOSTED);
+    renderAt(
+      `${base(HOSTED)}/epochs?v=v1-id&environment=env-1&status=ready&search=flight&page=2`,
+    );
+    await screen.findByTestId("tab-epochs");
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    await screen.findByTestId("tab-overview");
+    expect(currentLocation.pathname).toBe(`${base(HOSTED)}/overview`);
+    expect(currentLocation.search).toBe("?v=v1-id");
+  });
+
   it("switches tabs by path", async () => {
     serve(HOSTED);
     renderAt(`${base(HOSTED)}/overview`);

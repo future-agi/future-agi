@@ -560,12 +560,6 @@ export default function NewEpochDrawer({
       </Stack>
     );
     action = primary("Build environment", () => setBuilding(true));
-  } else if (!environment) {
-    body = (
-      <Note testId="new-epoch-not-editable">
-        {`${agent.name} runs outside Future AGI, so an epoch can't change it yet. Epoch changes agents uploaded to Future AGI or connected from GitHub. Debug failures on a finished run still gives a diagnosis.`}
-      </Note>
-    );
   } else if (!sourceRunId) {
     body = (
       <Note testId="new-epoch-no-run">

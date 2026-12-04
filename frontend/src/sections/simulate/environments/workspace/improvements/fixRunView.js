@@ -34,14 +34,42 @@ export const STATE_LABEL = {
 };
 
 // Where an epoch's page was opened from, as the opener's link states it
-// (`state={{ backTo }}`, the key run pages read too): the workspace Epochs page,
+// (`state={{ back }}` or `state={{ backTo }}`): the workspace Epochs page,
 // with the filters its URL holds. An epoch opened from an environment's tab, or
 // from a typed URL, carries none, and goes back to the environment's tab.
 export function epochsBackHref(state) {
-  const backTo = state?.backTo;
-  if (typeof backTo !== "string") return null;
-  return backTo.startsWith("/") && !backTo.startsWith("//") ? backTo : null;
+  const raw = state?.back ?? state?.backTo;
+  let href = null;
+  if (typeof raw === "string") {
+    href = raw;
+  } else if (raw && typeof raw === "object") {
+    if (typeof raw.to === "string") href = raw.to;
+    else if (typeof raw.pathname === "string")
+      href = `${raw.pathname}${typeof raw.search === "string" ? raw.search : ""}`;
+  }
+  if (typeof href !== "string") return null;
+  return href.startsWith("/") &&
+    !href.startsWith("//") &&
+    !/[\\\r\n]/.test(href)
+    ? href
+    : null;
 }
+
+export const isRecheck = (fix) =>
+  Boolean(fix?.request?.recheck?.source_fix_run_id);
+
+export function formatTimeRemaining(seconds) {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return null;
+  if (seconds < 60) return "Under a minute left";
+  const mins = Math.max(1, Math.round(seconds / 60));
+  return `About ${formatMinutes(mins)} left`;
+}
+
+export const dispositionLabel = (fix) => {
+  if (fix?.closed_as === "superseded") return "Superseded";
+  if (fix?.closed_as === "dismissed") return "Dismissed";
+  return null;
+};
 
 export const ALL_STATUSES = "all";
 const LIVE_STATES = [...FIX_LIVE_STATES];
@@ -134,12 +162,38 @@ const verifyStages = (fix) => {
   }));
 };
 
+const RECHECK_STAGE_LABEL = {
+  reproduce: "Preparing change",
+  search: "Measuring current version",
+  verify: "Checking change",
+};
+const recheckStages = (fix) => {
+  const reused = Boolean(fix?.request?.recheck?.reused_baseline_run_id);
+  const ids = reused
+    ? ["reproduce", "verify"]
+    : ["reproduce", "search", "verify"];
+  return ids.map((id) => ({ id, label: RECHECK_STAGE_LABEL[id] }));
+};
+
 // The engine has no diagnose step: it diagnoses as its search starts, and names
 // that stage Diagnose. A search reads as diagnosing only while the engine says
 // so and nothing it found has arrived, so one that skipped its diagnosis reads
 // as the search. The issue job's summary of an epoch carries no stage, so it
 // reads as the search. An attempt or verify run never diagnoses.
 export function stageOf(fix) {
+  if (isRecheck(fix)) {
+    if (fix.stage === "recheck_prepare") return "reproduce";
+    if (
+      !fix.request?.recheck?.reused_baseline_run_id &&
+      !(fix.candidates || []).some((c) => (c.check_runs || []).length > 0)
+    ) {
+      const hasDoneBase = (fix.check_runs || []).some(
+        (r) => r.label === "recheck-baseline" && r.state === "completed",
+      );
+      if (!hasDoneBase) return "search";
+    }
+    return "verify";
+  }
   if (
     fix.step !== "search" ||
     fix.summary ||
@@ -156,11 +210,13 @@ export function stageOf(fix) {
 
 // The stage a running epoch is in, beside its status.
 export const stageLabel = (fix) =>
-  (isVerifyChange(fix)
-    ? verifyStageLabels(fix)
-    : isOutsideAttempt(fix)
-      ? attemptStageLabels(fix)
-      : STAGE_LABEL)[stageOf(fix)] || null;
+  (isRecheck(fix)
+    ? RECHECK_STAGE_LABEL
+    : isVerifyChange(fix)
+      ? verifyStageLabels(fix)
+      : isOutsideAttempt(fix)
+        ? attemptStageLabels(fix)
+        : STAGE_LABEL)[stageOf(fix)] || null;
 
 export const pct = (x) => Math.round(x * 100);
 export const pts = (rate) => Math.round((rate[1] - rate[0]) * 100);
@@ -210,6 +266,14 @@ export function identityLine(fix) {
 // Where an epoch came from, in words: its Error Feed issue by title, or the run it
 // started from. `kind` says what to link; a deleted one has nothing to link.
 export function originOf(fix) {
+  if (isRecheck(fix)) {
+    const spec = fix.request.recheck;
+    const label =
+      spec.source_fix_run_number != null
+        ? `Re-check of Epoch ${spec.source_fix_run_number}`
+        : "Re-check of earlier epoch";
+    return { kind: "epoch", epochId: spec.source_fix_run_id, label };
+  }
   if (isVerifyChange(fix)) {
     const baselineNum = fix.baseline_run?.number ?? fix.source_run_number;
     if (!fix.source_run_id) return { kind: null, label: "Baseline deleted" };
@@ -243,19 +307,41 @@ export function originOf(fix) {
 export const winnerOf = (fix) =>
   [...(fix.candidates || [])].reverse().find((c) => c.outcome === "winner");
 
-// A regular Epoch is ready to ship when its state is "ready" with a winner.
-// A verify-change chain keeps an earlier attempt's winner shippable even if a
+export const finalistOf = (fix) =>
+  [...(fix.candidates || [])].reverse().find((c) => c.outcome === "finalist");
+
+// A regular Epoch is ready to ship when it finished with a verified winner
+// (including out_of_budget when a winner was already proven before the cap hit).
+// A Verify a change chain keeps an earlier attempt's winner shippable even if a
 // later attempt ended in no_improvement / failed / stopped.
 export const isReadyToShip = (fix) =>
   Boolean(winnerOf(fix)) &&
   (fix.state === "ready" ||
+    (fix.state === "out_of_budget" && !isOutsideAttempt(fix)) ||
     (isVerifyChange(fix) && !FIX_LIVE_STATES.has(fix.state)));
 
-export const displayState = (fix) => (isReadyToShip(fix) ? "ready" : fix.state);
+export const displayState = (fix) =>
+  fix.state === "out_of_budget"
+    ? "out_of_budget"
+    : isReadyToShip(fix)
+      ? "ready"
+      : fix.state;
 
 export const isShipped = (fix, candidate) =>
   !!candidate &&
   candidate.agent_version_id === fix.environment?.default_agent_version_id;
+
+export const isStaleForShip = (fix) => {
+  const winner = winnerOf(fix);
+  return Boolean(
+    fix?.agent_moved_on &&
+      isReadyToShip(fix) &&
+      !fix.closed_as &&
+      winner &&
+      !winner.pull_request_url &&
+      !isShipped(fix, winner),
+  );
+};
 
 const triedText = (fix) => {
   const n = (fix.candidates || []).length;
@@ -332,13 +418,30 @@ export function endingText(fix) {
   const code = fix.failure?.code;
   if (fix.state === "not_reproduced")
     return "The chosen scenarios did not fail often enough on the current version to fix. Check that they still show the failure, then run a new epoch.";
-  if (fix.state === "out_of_budget")
-    return `Stopped at the budget ${whenEnded(fix)}. Nothing changed. Run a new epoch with a larger budget.`;
+  if (fix.state === "out_of_budget") {
+    const stopped = fix.report?.stopped_at_budget;
+    const progress = stopped
+      ? `after trying ${stopped.tried} of ${stopped.of} candidates`
+      : whenEnded(fix);
+    const finalist = finalistOf(fix);
+    if (finalist) {
+      return `Stopped at the budget ${progress}. Candidate ${finalist.attempt} passed its screens, but was not verified on held-back and must-pass scenarios before the budget ran out. ${fix.continuable ? "Raise the budget to finish checking it." : "Run a new epoch with a larger budget to verify it."}`;
+    }
+    if (fix.continuable) {
+      return `Stopped at the budget ${progress}. Nothing changed. Raise the budget to continue this epoch, or run a new epoch.`;
+    }
+    return `Stopped at the budget ${progress}. Nothing changed. Run a new epoch with a larger budget.`;
+  }
   if (fix.state === "stopped")
     return `You stopped this epoch ${whenEnded(fix)}. Nothing changed.`;
   if (fix.state === "too_few_cases")
     return "The run had too few failing scenarios to fix. Pick more failing scenarios, or let the epoch write variations of them.";
   if (fix.state !== "failed") return null;
+  if (code === "fix_patch_conflict") {
+    const files = fix.failure?.conflicting_files || [];
+    const suffix = files.length ? ` (${files.slice(0, 5).join(", ")})` : "";
+    return `The saved change conflicts with the current agent version${suffix} and cannot apply cleanly. Start a new epoch from the current version.`;
+  }
   if (code === "fix_deadline")
     return `This epoch ran out of its time limit ${whenEnded(fix)}. Nothing changed. Run a new epoch with a longer time limit.`;
   // A failed epoch can be retried once; after that, the next one starts from the run. A
@@ -1102,9 +1205,32 @@ function verifyLines(id, fix, state) {
   ];
 }
 
+function recheckLines(id, fix, state) {
+  const done = state === "done";
+  const spec = fix.request?.recheck || {};
+  const targetVer =
+    spec.target_version_number != null
+      ? `v${spec.target_version_number}`
+      : "the current version";
+  if (id === "reproduce") {
+    return [
+      `${done ? "Applied" : "Applying"} the saved change onto ${targetVer}`,
+    ];
+  }
+  if (id === "search") {
+    return [
+      `${done ? "Measured" : "Measuring"} ${targetVer} baseline on the epoch's scenarios`,
+    ];
+  }
+  return [
+    `${done ? "Checked" : "Checking"} the rebased change on target, held-back, and must-pass scenarios`,
+  ];
+}
+
 function stepLines(id, fix, state) {
   const { plan } = fix;
   const candidates = fix.candidates || [];
+  if (isRecheck(fix)) return recheckLines(id, fix, state);
   if (isVerifyChange(fix)) return verifyLines(id, fix, state);
   if (isOutsideAttempt(fix)) return attemptLines(id, fix, state);
   if (id === "variations") return variationLines(fix);
@@ -1138,7 +1264,7 @@ function stepLines(id, fix, state) {
     ? `, including the ${plan.protected} you marked must-pass`
     : "";
   const held = plan.held_back
-    ? `${plan.held_back} held-back scenarios it never saw and `
+    ? `${plan.held_back} held-back ${plan.held_back === 1 ? "scenario" : "scenarios"} it never saw and `
     : "";
   return [
     `${state === "done" ? "Checked" : "Checks"} the best candidate on ${held}${plan.must_pass} must-pass scenarios${kept}`,
@@ -1150,7 +1276,8 @@ function stepLines(id, fix, state) {
 // it interrupts.
 export function stepRows(fix) {
   let stages = hasVariations(fix) ? [VARIATIONS_STAGE, ...STAGES] : STAGES;
-  if (isVerifyChange(fix)) stages = verifyStages(fix);
+  if (isRecheck(fix)) stages = recheckStages(fix);
+  else if (isVerifyChange(fix)) stages = verifyStages(fix);
   else if (isOutsideAttempt(fix)) stages = attemptStages(fix);
   const current = stages.findIndex((s) => s.id === stageOf(fix));
   const finished = fix.step === "done";

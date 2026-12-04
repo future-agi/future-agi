@@ -50,7 +50,15 @@ const BOOKING = agent("agent-booking", "Booking agent", 2);
 const FRESH = agent("agent-fresh", "Fresh agent", 0);
 // Past the first page of every agent: found only by its name.
 const RETURNS = agent("agent-returns", "Returns agent", 1);
-const AGENTS = [BOOKING, FRESH, RETURNS];
+const HOSTED_ZERO: Agent = {
+  id: "agent-vapi-zero",
+  name: "Voice Receptionist",
+  modality: "voice",
+  direction: null,
+  source: "vapi",
+  environmentCount: 0,
+};
+const AGENTS = [BOOKING, FRESH, RETURNS, HOSTED_ZERO];
 const FIRST_PAGE = 2;
 
 // The agent list as the server answers one search, with or without an environment.
@@ -703,6 +711,29 @@ describe("NewEpochDrawer", () => {
     expect(screen.queryByRole("combobox", { name: "Agent" })).toBeNull();
     expect(screen.getByTestId("new-epoch-not-editable")).toHaveTextContent(
       "Guest Booking Line runs outside Future AGI, so an epoch can't change it yet.",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Build environment" }),
+    ).toBeNull();
+    expect(runEpoch()).toBeDisabled();
+  });
+
+  it("disables Run Epoch for a 0-environment hosted agent chosen from the workspace picker", async () => {
+    const user = userEvent.setup();
+    show();
+    await user.click(screen.getByRole("combobox", { name: "Agent" }));
+    await user.type(
+      screen.getByRole("combobox", { name: "Agent" }),
+      HOSTED_ZERO.name,
+    );
+    await user.click(
+      await screen.findByRole("option", { name: new RegExp(HOSTED_ZERO.name) }),
+    );
+
+    expect(
+      await screen.findByTestId("new-epoch-not-editable"),
+    ).toHaveTextContent(
+      "Voice Receptionist runs outside Future AGI, so an epoch can't change it yet.",
     );
     expect(
       screen.queryByRole("button", { name: "Build environment" }),

@@ -19,6 +19,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from structlog.testing import capture_logs
 
 from accounts.models import Organization, Workspace
 from conftest import WorkspaceAwareAPIClient
@@ -58,7 +59,7 @@ from simulate.services.harness_environment import (
     environment_run_counts,
     run_summaries,
 )
-from simulate.services.hosted_harness import hash_secret
+from simulate.services.hosted_harness import HostedHarnessError, hash_secret
 from simulate.services.hosted_harness_gateway import _source_object_key
 from simulate.services.preview_pagination import _read_revision_state
 from simulate.services.run_results_v3_queries import (
@@ -1909,13 +1910,10 @@ class TestUserApi:
         other_ws = Workspace.objects.create(
             name="Other workspace", organization=user.organization, created_by=user
         )
-        elsewhere = _environment(user, workspace, "fix-other-ws", storage)
+        elsewhere = _environment(user, other_ws, "fix-other-ws", storage)
         _proved_on(elsewhere, elsewhere.environment_version)
         other_agent = elsewhere.agent_version.agent_definition
         _fix_run(_run(elsewhere, key="other-ws-run"), state=AgentFixRun.State.READY)
-        HostedHarnessJob.no_workspace_objects.filter(id=elsewhere.id).update(
-            workspace=other_ws
-        )
 
         # Cross-workspace agent leaks no epochs or environments.
         cross = auth_client.get(
@@ -1952,20 +1950,26 @@ class TestUserApi:
     ):
         from simulate.tests.test_harness_affected_scenarios import _proved_on
 
-        def queries():
+        agent_a = source_run.agent_version.agent_definition
+
+        def queries(**query):
             with CaptureQueriesContext(connection) as captured:
-                response = auth_client.get(f"{BASE}/")
+                response = auth_client.get(f"{BASE}/", query)
             assert response.status_code == 200, response.content
             return len(captured.captured_queries)
 
         _fix_run(source_run, state=AgentFixRun.State.READY)
         one = queries()
+        one_for_agent = queries(agent_definition_id=str(agent_a.id))
         for index in range(2):
-            job = _environment(user, workspace, f"more-env-{index}", storage)
+            job = _environment(
+                user, workspace, f"more-env-{index}", storage, definition=agent_a
+            )
             _proved_on(job, job.environment_version)
             _fix_run(_run(job, key=f"more-{index}"), state=AgentFixRun.State.READY)
 
         assert queries() == one
+        assert queries(agent_definition_id=str(agent_a.id)) == one_for_agent
 
     def test_fixes_list_in_pages_with_their_total(
         self, auth_client, environment, source_run
@@ -2081,6 +2085,7 @@ class TestUserApi:
             read.pop("eval_grading")
             read.pop("flaky_protected_text")
             read.pop("scenario_names")
+            read.pop("recheck_preview")
             for candidate in read["candidates"]:
                 candidate.pop("wording")
             assert listed["results"] == [read]
@@ -3897,6 +3902,85 @@ class TestCheckRunsStayOutOfTheUsersRuns:
 
         assert response.status_code == 200, response.content
         assert set(grade.call_args.args[1]) == _ids(runs.first, runs.latest)
+
+
+def _dispatch_failure(kind):
+    if kind == "refusal":
+        return HostedHarnessError(
+            "github_not_connected", "Synthetic refusal", status_code=422
+        )
+    if kind == "outage":
+        return HostedHarnessError(
+            "synthetic_outage", "Synthetic outage", status_code=502
+        )
+    return ValueError("synthetic internal detail")
+
+
+class TestRerunDispatchFailures:
+    """A saved environment's rerun the harness refuses with a 4xx logs a warning, so
+    it raises no error event; a 5xx or any other failure logs an error with its
+    traceback. The 400 carries a harness error's message and no other text."""
+
+    @pytest.fixture
+    def run(self, source_run):
+        _done(source_run)
+        return source_run
+
+    @pytest.mark.parametrize(
+        ("path", "event"),
+        [
+            (
+                "/simulate/test-executions/{execution}/rerun-calls/",
+                "repository_harness_rerun_dispatch_failed",
+            ),
+            (
+                "/simulate/run-tests/{run_test}/rerun-test-executions/",
+                "repository_harness_bulk_rerun_dispatch_failed",
+            ),
+        ],
+        ids=["calls", "executions"],
+    )
+    @pytest.mark.parametrize(
+        ("kind", "level", "echoed"),
+        [
+            ("refusal", "warning", "Synthetic refusal"),
+            ("outage", "error", "Synthetic outage"),
+            ("other", "error", None),
+        ],
+    )
+    def test_a_failed_dispatch_is_logged_at_its_level(
+        self, auth_client, environment, run, path, event, kind, level, echoed
+    ):
+        error = _dispatch_failure(kind)
+        url = path.format(
+            execution=run.test_execution_id, run_test=environment.run_test_id
+        )
+
+        with (
+            patch(
+                "simulate.views.run_test._dispatch_repository_harness_rerun",
+                side_effect=error,
+            ) as dispatch,
+            capture_logs() as logs,
+        ):
+            response = auth_client.post(
+                url, {"rerun_type": "call_and_eval", "select_all": True}, format="json"
+            )
+
+        dispatch.assert_called_once()
+        assert response.status_code == 400, response.content
+        [entry] = [one for one in logs if one["event"] == event]
+        assert entry["log_level"] == level
+        if kind == "refusal":
+            assert entry["code"] == "github_not_connected"
+            assert not entry.get("exc_info")
+        else:
+            assert entry["exc_info"]
+        body = response.content.decode()
+        assert "Saved harness environment could not be restarted" in body
+        if echoed is not None:
+            assert echoed in body
+        assert "synthetic internal detail" not in body
 
 
 def _ids(*runs):

@@ -28,6 +28,10 @@ const errorText = (error) =>
 export default function AgentDetailLayout() {
   const navigate = useNavigate();
   const { search } = useLocation();
+  const tabSearch = useMemo(() => {
+    const v = new URLSearchParams(search).get("v");
+    return v ? `?v=${encodeURIComponent(v)}` : "";
+  }, [search]);
   const { agentId, agent, query, versionId, selectVersion } = useAgentRoute();
   const { allowed: epochsAllowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
   const visibleTabs = useMemo(
@@ -90,7 +94,7 @@ export default function AgentDetailLayout() {
             agent={agent}
             onBack={back}
             onOpenEnvironments={() =>
-              navigate(`${agentDetailPath(agentId, "environments")}${search}`)
+              navigate(`${agentDetailPath(agentId, "environments")}${tabSearch}`)
             }
             action={
               versionId ? (
@@ -118,7 +122,7 @@ export default function AgentDetailLayout() {
             sx={{ boxShadow: "none" }}
             value={visibleTabs.some((t) => t.id === tab) ? tab : false}
             onChange={(_, v) =>
-              navigate(`${agentDetailPath(agentId, v)}${search}`)
+              navigate(`${agentDetailPath(agentId, v)}${tabSearch}`)
             }
             variant="scrollable"
             scrollButtons={false}

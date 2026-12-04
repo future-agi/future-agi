@@ -218,10 +218,12 @@ export interface HarnessEnvironmentSeed {
   scenarioKeys: string[];
   refundKeys: string[];
   lookupKeys: string[];
-  /** With `trial`: the finished run and its one trial. */
+  /** With `trial`: the finished run and its one trial. With `chatCalls`: the finished run of chat calls. */
   runTestId?: string;
   testExecutionId?: string;
   callExecutionId?: string;
+  /** With `chatCalls`: each call's id by its scenario key. */
+  callIds?: Record<string, string>;
   /** With `pendingCheck`: the queued re-check the pairing waits for. */
   pendingCheckJobId?: string;
 }
@@ -262,6 +264,12 @@ export function seedHarnessEnvironment(opts: {
   workers?: 'sealed' | 'not_fronted' | 'old_seal';
   // Each refund case gives the refund worker a budget, so the case relies on that worker.
   refundWorkerBudget?: boolean;
+  /**
+   * A finished run with one completed chat call per item, the n-th on the n-th scenario (refunds first): its
+   * transcript is the customer's line then `reply` (none at all when `reply` is null), and the run's task checks
+   * ended in `outcome`. Not with `trial`.
+   */
+  chatCalls?: { reply: string | null; outcome: 'passed' | 'failed' }[];
 }): HarnessEnvironmentSeed {
   const suffix = seedSuffix();
   return runSeedScript(
@@ -286,6 +294,7 @@ export function seedHarnessEnvironment(opts: {
         tool_detail: opts.toolDetail ?? false,
         workers: opts.workers ?? null,
         refund_worker_budget: opts.refundWorkerBudget ?? false,
+        chat_calls: opts.chatCalls ?? null,
       }),
     },
   ) as HarnessEnvironmentSeed;
@@ -1166,7 +1175,6 @@ export interface AgentEpochsJourneySeed {
   envBName: string;
   epochAId: string;
   epochBId: string;
-  sourceRunExecutionId: string;
   otherAgentId: string;
   otherEpochId: string;
   otherEnvName: string;
@@ -1378,7 +1386,7 @@ def _finished_run(org, ws, agent, version, env_job, run_test, suffix, tag):
     return execution, run_job, keys
 
 
-def _github_agent(org, ws, name, repo, sha_char):
+def _github_agent(org, ws, name, repo, sha_prefix):
     agent = AgentDefinition.objects.create(
         agent_name=name,
         agent_type=AgentDefinition.AgentTypeChoices.TEXT,
@@ -1396,7 +1404,7 @@ def _github_agent(org, ws, name, repo, sha_char):
             "kind": "github",
             "repository": repo,
             "ref": "main",
-            "commit_sha": sha_char * 40,
+            "commit_sha": (sha_prefix * 5)[:40],
             "visibility": "public",
         },
         prompt="You help travelers rebook flights accurately.",
@@ -1420,7 +1428,7 @@ def main():
 
     # 1. Primary GitHub code agent with 2 environments and 2 epochs
     code_agent, code_v1 = _github_agent(
-        org, ws, f"Order Rebooking Assistant {suffix}", "acme/rebooking-assistant", "a"
+        org, ws, "Order Rebooking Assistant", "acme/rebooking-assistant", "c4f82e1a"
     )
     cand_v2 = create_agent_version(
         code_agent,
@@ -1430,7 +1438,7 @@ def main():
             "kind": "github",
             "repository": "acme/rebooking-assistant",
             "ref": "main",
-            "commit_sha": "b" * 40,
+            "commit_sha": ("9b3d40e2" * 5)[:40],
             "visibility": "public",
         },
         prompt="You help travelers rebook flights accurately and state fee rules clearly.",
@@ -1443,10 +1451,10 @@ def main():
     )
 
     rt_a = RunTest.objects.create(
-        name=f"Flight Rebooking {suffix}", agent_definition=code_agent, organization=org, workspace=ws
+        name="Flight Rebooking", agent_definition=code_agent, organization=org, workspace=ws
     )
     env_a = _make_job(
-        org, ws, rt_a, f"Flight Rebooking {suffix}",
+        org, ws, rt_a, "Flight Rebooking",
         {"source": {"kind": "github"}, "agent": {"type": "text"}},
         agent_version=code_v1,
     )
@@ -1456,13 +1464,13 @@ def main():
         created_at=now - timedelta(hours=4),
     )
     env_a.refresh_from_db()
-    exec_a, run_a, keys_a = _finished_run(org, ws, code_agent, code_v1, env_a, rt_a, suffix, "a")
+    _, run_a, keys_a = _finished_run(org, ws, code_agent, code_v1, env_a, rt_a, suffix, "a")
 
     rt_b = RunTest.objects.create(
-        name=f"Baggage Claims {suffix}", agent_definition=code_agent, organization=org, workspace=ws
+        name="Baggage Claims", agent_definition=code_agent, organization=org, workspace=ws
     )
     env_b = _make_job(
-        org, ws, rt_b, f"Baggage Claims {suffix}",
+        org, ws, rt_b, "Baggage Claims",
         {"source": {"kind": "github"}, "agent": {"type": "text"}},
         agent_version=code_v1,
     )
@@ -1552,13 +1560,13 @@ def main():
 
     # 2. Other code agent in same workspace with its own epoch (must NOT leak into code_agent)
     other_agent, other_v1 = _github_agent(
-        org, ws, f"Other Billing Bot {suffix}", "acme/billing-bot", "c"
+        org, ws, "Other Billing Bot", "acme/billing-bot", "7a1e55f0"
     )
     rt_o = RunTest.objects.create(
-        name=f"Other Billing Env {suffix}", agent_definition=other_agent, organization=org, workspace=ws
+        name="Other Billing Env", agent_definition=other_agent, organization=org, workspace=ws
     )
     env_o = _make_job(
-        org, ws, rt_o, f"Other Billing Env {suffix}",
+        org, ws, rt_o, "Other Billing Env",
         {"source": {"kind": "github"}, "agent": {"type": "text"}},
         agent_version=other_v1,
     )
@@ -1593,7 +1601,7 @@ def main():
 
     # 3. Hosted Vapi agent with zero epochs (proves hosted empty state + disabled Run Epoch)
     hosted_agent = AgentDefinition.objects.create(
-        agent_name=f"Customer Support Line {suffix}",
+        agent_name="Customer Support Line",
         agent_type=AgentDefinition.AgentTypeChoices.VOICE,
         contact_number="+14155550199",
         inbound=True,
@@ -1624,7 +1632,6 @@ def main():
         "envBName": env_b.name,
         "epochAId": str(epoch_a.id),
         "epochBId": str(epoch_b.id),
-        "sourceRunExecutionId": str(exec_a.id),
         "otherAgentId": str(other_agent.id),
         "otherEpochId": str(epoch_o.id),
         "otherEnvName": env_o.name,

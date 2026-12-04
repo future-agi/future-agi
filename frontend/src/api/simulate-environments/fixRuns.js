@@ -360,6 +360,98 @@ export function useRetryFixRun(fix) {
   });
 }
 
+export async function toggleNotifyFixRun(fixId, enabled) {
+  const body = enabled == null ? {} : { enabled: Boolean(enabled) };
+  const res = await axios.post(endpoints.agentFixRuns.notify(fixId), body);
+  return res.data;
+}
+
+export function useToggleNotifyFixRun(fix) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: (enabled) => toggleNotifyFixRun(fix.id, enabled),
+    onSuccess: (data) => {
+      if (data && typeof data.notify_me === "boolean") {
+        queryClient.setQueryData(fixRunKey(fix.id), (prev) =>
+          prev ? { ...prev, notify_me: data.notify_me } : prev,
+        );
+      }
+      refreshFix(queryClient, fix);
+    },
+  });
+}
+
+export async function continueFixRun(
+  fixId,
+  { budgetCredits, notifyMe = false },
+) {
+  const body = {
+    budget_credits: budgetCredits,
+    ...(notifyMe ? { notify_me: true } : {}),
+  };
+  const res = await axios.post(endpoints.agentFixRuns.continueRun(fixId), body);
+  return res.data;
+}
+
+export function useContinueFixRun(fix) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: (opts) => continueFixRun(fix.id, opts),
+    onSuccess: () => refreshFix(queryClient, fix),
+  });
+}
+
+export async function recheckFixRun(fixId, { notifyMe = false } = {}) {
+  const body = notifyMe ? { notify_me: true } : {};
+  const res = await axios.post(endpoints.agentFixRuns.recheck(fixId), body);
+  return res.data;
+}
+
+export function useRecheckFixRun(fix) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: (opts) => recheckFixRun(fix.id, opts),
+    onSuccess: () => refreshFix(queryClient, fix),
+  });
+}
+
+export async function setFixRunDisposition(fixId, closedAs) {
+  const res = await axios.post(endpoints.agentFixRuns.disposition(fixId), {
+    closed_as: closedAs ?? null,
+  });
+  return res.data;
+}
+
+export function useSetFixRunDisposition(fix) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: (closedAs) => setFixRunDisposition(fix.id, closedAs),
+    onSuccess: (updated) => {
+      if (updated?.id) {
+        queryClient.setQueryData(fixRunKey(updated.id), (prev) =>
+          prev
+            ? {
+                ...prev,
+                closed_as: updated.closed_as ?? null,
+                closed_at: updated.closed_at ?? null,
+                closed_by: updated.closed_by ?? null,
+                continuable:
+                  typeof updated.continuable === "boolean"
+                    ? updated.continuable
+                    : prev.continuable,
+              }
+            : prev,
+        );
+      }
+      refreshFix(queryClient, fix);
+    },
+  });
+}
+
 export function useShipCandidate(fix) {
   const queryClient = useQueryClient();
   return useMutation({

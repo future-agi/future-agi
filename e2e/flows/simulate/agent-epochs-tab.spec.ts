@@ -38,8 +38,8 @@ test('SIM-E2E-066: a developer views an agent\'s scoped Epochs tab, opens New ep
     ],
   }),
 }, async ({ page, actor }, testInfo) => {
-  // 6 browser/API steps × 60s + 60s headroom = 420s
-  test.setTimeout(420_000);
+  // 5 browser/API steps × 60s + 60s headroom = 360s
+  test.setTimeout(360_000);
 
   const seed = seedAgentEpochsJourney({
     organizationId: actor.organizationId,
@@ -118,7 +118,10 @@ test('SIM-E2E-066: a developer views an agent\'s scoped Epochs tab, opens New ep
     await expect(drawer).toBeVisible({ timeout: UI_READY });
     await expect(drawer.getByRole('combobox', { name: 'Agent' })).toHaveCount(0);
     await expect(drawer.getByTestId('new-epoch-preset-agent')).toContainText(seed.codeAgentName, { timeout: UI_READY });
-    await expect(drawer.getByText(new RegExp(`runs in ${seed.envAName}`))).toBeVisible({ timeout: UI_READY });
+    await expect(drawer.getByTestId('new-epoch-preset-agent')).toContainText(
+      `runs in ${seed.envAName}`,
+      { timeout: UI_READY },
+    );
     await expect(drawer.getByRole('button', { name: 'Choose cases' })).toBeVisible({ timeout: UI_READY });
     await expect(drawer.getByRole('button', { name: 'Run Epoch', exact: true })).toBeEnabled({ timeout: UI_READY });
     await drawer.getByRole('button', { name: 'Cancel' }).click();
