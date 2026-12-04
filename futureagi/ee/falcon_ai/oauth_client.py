@@ -61,17 +61,23 @@ def same_origin(first_url: str, second_url: str) -> bool:
     return same
 
 
-def clear_authorization(connector) -> list[str]:
+def clear_authorization(connector, keep_header_value: bool = False) -> list[str]:
     """Drop the connector's OAuth registration, tokens and pending consent,
     and mark it unverified. Returns the changed field names (not saved).
 
     The next authorization discovers and registers with the authorization
-    server of the connector's current URL.
+    server of the connector's current URL. A stored header value (an API key
+    or bearer token) was given for the old origin too, so it is dropped as
+    well, unless the same change supplies a new one (``keep_header_value``).
     """
     for field, empty in _AUTHORIZATION_FIELDS.items():
         setattr(connector, field, empty() if callable(empty) else empty)
     connector.is_verified = False
-    return [*_AUTHORIZATION_FIELDS, "is_verified"]
+    changed = [*_AUTHORIZATION_FIELDS, "is_verified"]
+    if not keep_header_value:
+        connector.auth_header_value = ""
+        changed.append("auth_header_value")
+    return changed
 
 
 # Endpoints taken from the server's metadata. The authorization endpoint is

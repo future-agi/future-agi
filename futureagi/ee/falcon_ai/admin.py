@@ -117,5 +117,7 @@ class MCPConnectorAdmin(admin.ModelAdmin):
     def save_model(self, request, obj, form, change):
         previous_url = form.initial.get("server_url") if change else None
         if previous_url and not same_origin(previous_url, obj.server_url):
-            clear_authorization(obj)
+            clear_authorization(
+                obj, keep_header_value="auth_header_value" in form.changed_data
+            )
         super().save_model(request, obj, form, change)

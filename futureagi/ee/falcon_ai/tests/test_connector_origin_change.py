@@ -11,6 +11,7 @@ import pytest
 from django.contrib import admin
 from django.utils import timezone
 
+from agentcc.services.credential_manager import decrypt_token, encrypt_token
 from ee.falcon_ai import outbound
 from ee.falcon_ai.admin import MCPConnectorAdmin
 from ee.falcon_ai.models import MCPConnector
@@ -221,7 +222,9 @@ class TestAdminEdit:
     def test_admin_origin_change_drops_authorization(self, user, workspace):
         connector = _authorized_connector(user, workspace)
         connector.server_url = URL_B
-        form = SimpleNamespace(initial={"server_url": URL_A})
+        form = SimpleNamespace(
+            initial={"server_url": URL_A}, changed_data=["server_url"]
+        )
 
         MCPConnectorAdmin(MCPConnector, admin.site).save_model(
             None, connector, form, True
@@ -236,7 +239,7 @@ class TestAdminEdit:
     def test_admin_name_change_keeps_authorization(self, user, workspace):
         connector = _authorized_connector(user, workspace)
         connector.name = "Docs renamed"
-        form = SimpleNamespace(initial={"server_url": URL_A})
+        form = SimpleNamespace(initial={"server_url": URL_A}, changed_data=["name"])
 
         MCPConnectorAdmin(MCPConnector, admin.site).save_model(
             None, connector, form, True
@@ -245,6 +248,107 @@ class TestAdminEdit:
         connector.refresh_from_db()
         assert connector.is_verified is True
         assert connector.oauth_access_token == _encode_token(TOKEN_A)
+
+    def test_admin_origin_change_drops_the_header_value(self, user, workspace):
+        connector = _header_connector(user, workspace, "api_key")
+        connector.server_url = URL_B
+        form = SimpleNamespace(
+            initial={"server_url": URL_A}, changed_data=["server_url"]
+        )
+
+        MCPConnectorAdmin(MCPConnector, admin.site).save_model(
+            None, connector, form, True
+        )
+
+        connector.refresh_from_db()
+        assert connector.auth_header_value == ""
+
+    def test_admin_origin_change_keeps_a_header_value_given_with_it(
+        self, user, workspace
+    ):
+        connector = _header_connector(user, workspace, "api_key")
+        connector.server_url = URL_B
+        connector.auth_header_value = encrypt_token("beta-header-secret")
+        form = SimpleNamespace(
+            initial={"server_url": URL_A},
+            changed_data=["server_url", "auth_header_value"],
+        )
+
+        MCPConnectorAdmin(MCPConnector, admin.site).save_model(
+            None, connector, form, True
+        )
+
+        connector.refresh_from_db()
+        assert decrypt_token(connector.auth_header_value) == "beta-header-secret"
+
+
+HEADER_SECRET_A = "alpha-header-secret"
+
+
+def _header_connector(user, workspace, auth_type):
+    return MCPConnector.objects.create(
+        organization=user.organization,
+        workspace=workspace,
+        name="Search",
+        server_url=URL_A,
+        auth_type=auth_type,
+        auth_header_name="X-Api-Key" if auth_type == "api_key" else "",
+        auth_header_value=encrypt_token(HEADER_SECRET_A),
+        is_verified=True,
+        created_by=user,
+    )
+
+
+@pytest.mark.django_db
+class TestHeaderCredentialOnOriginChange:
+    @pytest.mark.parametrize("auth_type", ["api_key", "bearer"])
+    def test_new_origin_gets_no_stored_header_value(
+        self, auth_client, user, workspace, servers, auth_type
+    ):
+        connector = _header_connector(user, workspace, auth_type)
+
+        resp = auth_client.patch(
+            _detail(connector), {"server_url": URL_B}, format="json"
+        )
+        assert resp.status_code == 200
+        connector.refresh_from_db()
+        assert connector.auth_header_value == ""
+
+        auth_client.post(f"{_detail(connector)}test/", {}, format="json")
+
+        to_b = servers.to(HOST_B)
+        assert to_b
+        for request in to_b:
+            assert HEADER_SECRET_A not in " ".join(request.headers.values())
+        assert servers.to(HOST_A) == []
+
+    def test_a_header_value_sent_with_the_new_origin_is_kept(
+        self, auth_client, user, workspace, servers
+    ):
+        connector = _header_connector(user, workspace, "api_key")
+
+        resp = auth_client.patch(
+            _detail(connector),
+            {"server_url": URL_B, "auth_header_value": "beta-header-secret"},
+            format="json",
+        )
+
+        assert resp.status_code == 200
+        connector.refresh_from_db()
+        assert decrypt_token(connector.auth_header_value) == "beta-header-secret"
+
+    def test_same_origin_keeps_the_header_value(
+        self, auth_client, user, workspace, servers
+    ):
+        connector = _header_connector(user, workspace, "api_key")
+
+        resp = auth_client.patch(
+            _detail(connector), {"server_url": f"https://{HOST_A}/v2"}, format="json"
+        )
+
+        assert resp.status_code == 200
+        connector.refresh_from_db()
+        assert decrypt_token(connector.auth_header_value) == HEADER_SECRET_A
 
 
 @pytest.mark.parametrize(

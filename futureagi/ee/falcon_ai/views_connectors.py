@@ -191,7 +191,12 @@ class MCPConnectorDetailView(APIView):
         # Authorization and verification belong to the server at the old
         # origin; a new origin starts unauthorized.
         if not same_origin(previous_url, connector.server_url):
-            update_fields.extend(clear_authorization(connector))
+            update_fields.extend(
+                clear_authorization(
+                    connector,
+                    keep_header_value="auth_header_value" in request.validated_data,
+                )
+            )
 
         if update_fields:
             update_fields.append("updated_at")
