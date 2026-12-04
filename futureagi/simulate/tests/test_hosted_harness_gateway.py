@@ -539,6 +539,80 @@ def test_provider_egress_includes_vapi_and_retell_call_hosts():
     }
 
 
+def test_agentcc_probe_and_egress_use_default_cloud_gateway():
+    from simulate.services.harness_credential_probes import (
+        AGENTCC_DEFAULT_HOST,
+        PROVIDER_PROBES,
+    )
+
+    request = PROVIDER_PROBES["agentcc"].build({"AGENTCC_API_KEY": " sk-agentcc-123 "})
+    assert request.method == "GET"
+    assert request.url == f"https://{AGENTCC_DEFAULT_HOST}/v1/models"
+    assert request.headers["Authorization"] == "Bearer sk-agentcc-123"
+    assert _provider_egress_domains({"AGENTCC_API_KEY": "sk-agentcc-123"}) == {
+        AGENTCC_DEFAULT_HOST,
+    }
+
+
+@pytest.mark.parametrize(
+    "base",
+    [
+        "https://gateway.example.com",
+        "https://gateway.example.com/v1",
+    ],
+)
+def test_agentcc_probe_and_egress_honor_public_custom_base(base):
+    from simulate.services.harness_credential_probes import PROVIDER_PROBES
+
+    with patch(
+        "agentcc.services.url_safety.socket.getaddrinfo",
+        return_value=[
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", 0))
+        ],
+    ):
+        request = PROVIDER_PROBES["agentcc"].build(
+            {"AGENTCC_API_KEY": "sk-agentcc-123", "AGENTCC_BASE_URL": base}
+        )
+        assert request.url == "https://gateway.example.com/v1/models"
+        assert _provider_egress_domains(
+            {"AGENTCC_API_KEY": "sk-agentcc-123", "AGENTCC_BASE_URL": base}
+        ) == {"gateway.example.com"}
+
+
+@pytest.mark.parametrize(
+    ("base", "resolved_ip"),
+    [
+        ("http://10.0.0.5:8080", "10.0.0.5"),
+        ("https://internal-gateway.corp", "10.0.0.5"),
+    ],
+)
+def test_agentcc_egress_fails_closed_for_private_base(base, resolved_ip):
+    """A private literal or hostname resolving to a private IP must not open cloud gateway egress."""
+    with patch(
+        "agentcc.services.url_safety.socket.getaddrinfo",
+        return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", (resolved_ip, 0))],
+    ):
+        assert (
+            _provider_egress_domains(
+                {"AGENTCC_API_KEY": "sk-agentcc-123", "AGENTCC_BASE_URL": base}
+            )
+            == set()
+        )
+
+
+def test_agentcc_preflight_readiness_marks_detected_key_missing():
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    readiness = _connector_credential_readiness(
+        {
+            "source": {"kind": "archive", "archive_artifact_id": "src-1"},
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        },
+        source_api_keys=["AGENTCC_API_KEY"],
+    )
+    assert "AGENTCC_API_KEY" in readiness["missing"]
+
+
 def test_webrtc_cidrs_apply_only_to_voice_connectors(settings):
     settings.ALK_HOSTED_WEBRTC_EGRESS_CIDRS = [
         "143.223.88.0/21",
