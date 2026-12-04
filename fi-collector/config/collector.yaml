@@ -83,6 +83,10 @@ auth:
   # unset). Only Future AGI Cloud drains it, so the self-hosted compose files
   # and Helm chart set USAGE_EVENTS_ENABLED=false; anywhere else it only grows.
   # usage_events: true
+  # Distinct project versions one request resolves
+  # (FI_MAX_PROJECT_VERSION_KEYS); resources past it, in key order, stay
+  # unversioned. Unset, 0 or below: 256.
+  # max_project_version_keys: 256
 
 # Observed attributes remain disabled unless enabled. FI_OBSERVED_CATALOG_MODE=kafka
 # publishes them for the separate fi-property-catalog-consumer, which owns index

@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	chexp "github.com/future-agi/future-agi/fi-collector/exporter/clickhouse25exporter"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 )
@@ -129,34 +132,37 @@ func TestPostgresProjectVersionConcurrentNewNameCreatesOneRow(t *testing.T) {
 	}
 }
 
-// countingVersionResolver counts the version lookups and creates that reach PostgreSQL.
-type countingVersionResolver struct {
-	*PGResolver
-	mu             sync.Mutex
-	finds, creates map[projectVersionKey]int
+// queryCounter counts the statements sent on a pool.
+type queryCounter struct{ n atomic.Int64 }
+
+func (c *queryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	c.n.Add(1)
+	return ctx
 }
 
-func (r *countingVersionResolver) FindProjectVersion(ctx context.Context, org, ws, project, id, name string) (string, error) {
-	r.mu.Lock()
-	r.finds[projectVersionKey{project: project, id: id, name: name}]++
-	r.mu.Unlock()
-	return r.PGResolver.FindProjectVersion(ctx, org, ws, project, id, name)
+func (c *queryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// countQueries moves v's resolver to its own pool on the same database,
+// whose statements are counted.
+func countQueries(t *testing.T, v versionAuth) *queryCounter {
+	t.Helper()
+	cfg := v.f.pool.Config()
+	counter := &queryCounter{}
+	cfg.ConnConfig.Tracer = counter
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	v.a.pg = routingResolver(pool, columnsPresent)
+	return counter
 }
 
-func (r *countingVersionResolver) GetOrCreateProjectVersion(ctx context.Context, org, ws, project, id, name string) (string, error) {
-	r.mu.Lock()
-	r.creates[projectVersionKey{project: project, id: id, name: name}]++
-	r.mu.Unlock()
-	return r.PGResolver.GetOrCreateProjectVersion(ctx, org, ws, project, id, name)
-}
-
-// One request with many resources over a few versions looks each version up
-// once and creates only the new ones. An existing version is found while
-// another transaction holds the project row lock.
+// One request with many resources over a few versions creates only the new
+// ones, and stamps each resource with its own version. An existing version is
+// found while another transaction holds the project row lock.
 func TestPostgresProjectVersionResolvesEachKeyOncePerRequest(t *testing.T) {
 	v := newVersionAuth(t)
-	counting := &countingVersionResolver{PGResolver: v.a.pg, finds: map[projectVersionKey]int{}, creates: map[projectVersionKey]int{}}
-	v.a.projects = counting
 	project := v.newProject("experiment")
 	existing := uuid.NewString()
 	v.f.exec(`INSERT INTO tracer_project_version (id, project_id, name, version, created_at, updated_at, deleted)
@@ -171,17 +177,6 @@ func TestPostgresProjectVersionResolvesEachKeyOncePerRequest(t *testing.T) {
 	}
 	if dropped, err := StampResourceAttrs(ctx, v.a, v.key, td, v.result); err != nil || dropped != 0 {
 		t.Fatalf("stamp: dropped %d, err %v", dropped, err)
-	}
-	if len(counting.finds) != len(names) {
-		t.Errorf("%d distinct keys looked up, want %d", len(counting.finds), len(names))
-	}
-	for k, n := range counting.finds {
-		if n != 1 {
-			t.Errorf("%+v looked up %d times, want once", k, n)
-		}
-	}
-	if len(counting.creates) != 2 || counting.creates[projectVersionKey{project: project, name: "existing"}] != 0 {
-		t.Errorf("creates = %v, want one each for a and b only", counting.creates)
 	}
 	if n := v.f.count(`SELECT count(*) FROM tracer_project_version`); n != 3 {
 		t.Fatalf("%d version rows, want 3", n)
@@ -254,6 +249,122 @@ func TestPostgresProjectVersionCapsNewVersionsPerRequest(t *testing.T) {
 		if getStrAttr(td.ResourceSpans().At(i).Resource().Attributes(), "fi.project_version_id") == "" {
 			t.Fatalf("resource %d left unversioned", i)
 		}
+	}
+}
+
+// existingVersions inserts n live versions of project, named prefix-NNN, and
+// returns their ids by name. Each is created a second after the one before.
+func existingVersions(v versionAuth, project, prefix string, n int) map[string]string {
+	ids := make(map[string]string, n)
+	for i := 0; i < n; i++ {
+		id, name := uuid.NewString(), fmt.Sprintf("%s-%03d", prefix, i)
+		v.f.exec(`INSERT INTO tracer_project_version (id, project_id, name, version, created_at, updated_at, deleted)
+ VALUES ($1, $2, $3, $4, timestamptz '2026-01-01' + $5::int * interval '1 second', now(), false)`, id, project, name, fmt.Sprintf("v%d", i+1), i)
+		ids[name] = id
+	}
+	return ids
+}
+
+// Existing versions are read in a bounded number of statements per project,
+// whatever the number of keys: here two projects, 200 and 50 keys, by name and
+// by id, take two statements each and no transaction.
+func TestPostgresProjectVersionBatchedLookupIsBoundedPerProject(t *testing.T) {
+	v := newVersionAuth(t)
+	first, second := v.newProject("experiment"), v.newProject("experiment")
+	byName := existingVersions(v, first, "first", 200)
+	for name, id := range existingVersions(v, second, "second", 50) {
+		byName[name] = id
+	}
+	td := ptrace.NewTraces()
+	want := make([]string, 0, len(byName))
+	i := 0
+	for name, id := range byName {
+		project := first
+		if name[0] == 's' {
+			project = second
+		}
+		if i%2 == 0 {
+			versionResource(td, project, "", name)
+		} else {
+			versionResource(td, project, id, "") // by id
+		}
+		want = append(want, id)
+		i++
+	}
+	counter := countQueries(t, v)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if dropped, err := StampResourceAttrs(ctx, v.a, v.key, td, v.result); err != nil || dropped != 0 {
+		t.Fatalf("stamp: dropped %d, err %v", dropped, err)
+	}
+	if n := counter.n.Load(); n > 4 {
+		t.Errorf("%d statements for 250 existing versions in 2 projects, want at most 2 per project", n)
+	}
+	for i, id := range want {
+		if got := getStrAttr(td.ResourceSpans().At(i).Resource().Attributes(), "fi.project_version_id"); got != id {
+			t.Fatalf("resource %d stamped %q, want %s", i, got, id)
+		}
+	}
+	if n := v.f.count(`SELECT count(*) FROM tracer_project_version`); n != 250 {
+		t.Fatalf("%d version rows, want the 250 existing", n)
+	}
+}
+
+// Keys past the per-request cap, in key order, cost no statement and stay
+// unversioned; the rest are versioned and the request is accepted.
+func TestPostgresProjectVersionKeysPastTheCapCostNoRead(t *testing.T) {
+	v := newVersionAuth(t)
+	p1, p2 := v.newProject("experiment"), v.newProject("experiment")
+	if p2 < p1 {
+		p1, p2 = p2, p1 // p1 sorts first, so p2's keys fall past the cap
+	}
+	ids := existingVersions(v, p1, "kept", 10)
+	existingVersions(v, p2, "past", 10)
+	v.a.cfg.MaxProjectVersionKeys = 10
+	td := ptrace.NewTraces()
+	for i := 0; i < 10; i++ {
+		versionResource(td, p2, "", fmt.Sprintf("past-%03d", i))
+		versionResource(td, p1, "", fmt.Sprintf("kept-%03d", i))
+	}
+	counter := countQueries(t, v)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if dropped, err := StampResourceAttrs(ctx, v.a, v.key, td, v.result); err != nil || dropped != 0 {
+		t.Fatalf("stamp: dropped %d, err %v; want the request accepted", dropped, err)
+	}
+	if n := counter.n.Load(); n != 2 {
+		t.Errorf("%d statements, want the 2 of the first project only", n)
+	}
+	for i := 0; i < td.ResourceSpans().Len(); i++ {
+		attrs := td.ResourceSpans().At(i).Resource().Attributes()
+		name, got := getStrAttr(attrs, "project_version_name"), getStrAttr(attrs, "fi.project_version_id")
+		if got != ids[name] { // "" for the keys past the cap
+			t.Errorf("%s stamped %q, want %q", name, got, ids[name])
+		}
+	}
+}
+
+// A project whose newest version cannot be numbered leaves a new name
+// unversioned, without a transaction or a row.
+func TestPostgresProjectVersionUnnumberableStaysUnversioned(t *testing.T) {
+	v := newVersionAuth(t)
+	project := v.newProject("experiment")
+	v.f.exec(`INSERT INTO tracer_project_version (id, project_id, name, version, created_at, updated_at, deleted)
+ VALUES ($1, $2, 'odd', 'abcdefghij', now(), now(), false)`, uuid.NewString(), project)
+	counter := countQueries(t, v)
+	td := ptrace.NewTraces()
+	attrs := versionResource(td, project, "", "next")
+	if _, err := StampResourceAttrs(context.Background(), v.a, v.key, td, v.result); err != nil {
+		t.Fatalf("stamp: %v", err)
+	}
+	if got := getStrAttr(attrs, "fi.project_version_id"); got != "" {
+		t.Fatalf("stamped %q, want unversioned", got)
+	}
+	if n := counter.n.Load(); n != 2 {
+		t.Errorf("%d statements, want the 2 reads and no transaction", n)
+	}
+	if n := v.f.count(`SELECT count(*) FROM tracer_project_version`); n != 1 {
+		t.Fatalf("%d version rows, want only the original", n)
 	}
 }
 

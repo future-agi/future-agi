@@ -459,6 +459,13 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 		}
 		c.Auth.UsageEventsMaxLen = n
 	}
+	if v := strings.TrimSpace(os.Getenv("FI_MAX_PROJECT_VERSION_KEYS")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("FI_MAX_PROJECT_VERSION_KEYS must be an integer")
+		}
+		c.Auth.MaxProjectVersionKeys = n // 0 or below means the default
+	}
 	if (c.Catalog.Mode != "" && c.Catalog.Mode != "disabled") || (c.PropertyCatalog.Mode != "" && c.PropertyCatalog.Mode != "disabled") {
 		return fmt.Errorf("legacy catalog YAML mode is obsolete; configure observed_catalog")
 	}
