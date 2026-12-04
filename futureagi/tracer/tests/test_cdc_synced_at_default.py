@@ -31,8 +31,8 @@ from tracer.services.clickhouse.v2.apply_schema_rewriter import (
 )
 
 SCHEMA_DIR = Path(schema.__file__).resolve().parent / "v2" / "schema"
-EU_FILE = "_041_cdc_synced_at_default_eu.sql"
-US_FILE = "_042_cdc_synced_at_default_us.sql"
+EU_FILE = "operator/_041_cdc_synced_at_default_eu.sql"
+US_FILE = "operator/_042_cdc_synced_at_default_us.sql"
 DEFAULT_COLUMN = "_peerdb_synced_at DateTime64(6) DEFAULT now64(6),"
 
 # The landing tables PeerDB mirrors on hosted clusters (one mirror each).
@@ -99,11 +99,16 @@ def test_operator_file_sets_only_the_default(filename, tables):
 
 
 def test_operator_files_stay_out_of_the_full_schema_glob():
-    names = {schema_file.path.name for schema_file in discover_files(SCHEMA_DIR, None)}
+    applied = {f.path.resolve() for f in discover_files(SCHEMA_DIR, None)}
+    # ClickHouse init (docker-entrypoint-initdb.d) runs the top-level files of
+    # the mounted schema directory, so the operator files must not be there.
+    top_level = {p.name for p in SCHEMA_DIR.glob("*.sql")}
 
-    assert EU_FILE not in names
-    assert US_FILE not in names
-    assert [f.path.name for f in discover_files(SCHEMA_DIR, [US_FILE])] == [US_FILE]
+    for name in (EU_FILE, US_FILE):
+        assert (SCHEMA_DIR / name).resolve() not in applied
+        assert Path(name).name not in top_level
+    (named,) = discover_files(SCHEMA_DIR, [US_FILE])
+    assert named.path.resolve() == (SCHEMA_DIR / US_FILE).resolve()
 
 
 def test_replicated_rewrite_adds_the_cluster_after_the_table():

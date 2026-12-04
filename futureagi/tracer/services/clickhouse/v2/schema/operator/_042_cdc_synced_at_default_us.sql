@@ -7,9 +7,11 @@
 -- have no default, so every row lands with 1970-01-01 and readers that window
 -- on arrival time (continuous eval candidates, lag checks) never match.
 --
--- Operator-run only: the leading underscore keeps this file out of the full
--- schema glob (fresh databases and CI have no landing tables). Apply it once,
--- by name, with ch25_apply_schema --files, on the region it is written for.
+-- Operator-run only. It lives in operator/, outside the directory that the
+-- full schema glob and ClickHouse init mounts read (fresh databases and CI have
+-- no landing tables), and its leading underscore keeps it out of the glob too.
+-- Apply it once, by name, on the region it is written for:
+--   ch25_apply_schema --files operator/<this file>
 --
 -- Each statement changes the column default only. The column type stays as
 -- it is on the server, no stored row is rewritten, and rows that already
