@@ -115,6 +115,27 @@ class VerifyChangeSpec(BaseModel):
     number: int = Field(default=1, ge=1, le=OUTSIDE_ATTEMPTS_MAX)
 
 
+class RecheckSpec(BaseModel):
+    """Re-checking an earlier Epoch's winning patch on the environment's newer
+    agent version without a coding sandbox."""
+
+    source_fix_run_id: UUID
+    source_fix_run_number: int | None = None
+    source_candidate_id: UUID
+    target_agent_version_id: UUID
+    target_version_number: int | None = None
+    reused_baseline_run_id: UUID | None = None
+    rebased_candidate_version_id: UUID | None = None
+    rebased_base_commit: str = ""
+
+
+class StoppedAtBudget(BaseModel):
+    """Progress recorded when an Epoch stopped at its credit budget."""
+
+    tried: int = Field(ge=0)
+    of: int = Field(ge=0)
+
+
 class FixRequest(BaseModel):
     """What the user asked for. Stored on the run as it was asked."""
 
@@ -170,8 +191,13 @@ class FixRequest(BaseModel):
     outside_candidate: OutsideCandidate | None = None
     # Set when the run verifies a user-selected agent version without an authoring sandbox.
     verify_change: VerifyChangeSpec | None = None
+    # Set when the run re-checks a previous winner's patch on a newer agent version.
+    recheck: RecheckSpec | None = None
     # Optional user-edited diagnosis text carried from an Error Feed issue into the Epoch.
     diagnosis_override: str | None = None
+    # When continued after out_of_budget: previous budget and new total lineage budget (USD).
+    continued_from_budget_usd: float | None = Field(default=None, gt=0)
+    lineage_budget_usd: float | None = Field(default=None, gt=0)
 
 
 class InventoryScenario(BaseModel):
@@ -420,6 +446,8 @@ class EngineReport(BaseModel):
     # The user reads last_error in the failure message: the engine sends one of its
     # fixed sentences (lastErrorOf, workers/agent-fix/util.mjs), never its own text.
     last_error: str | None = None
+    # Set when the engine stopped at its budget cap, naming how many candidates ran.
+    stopped_at_budget: StoppedAtBudget | None = None
 
 
 class EngineModels(BaseModel):
