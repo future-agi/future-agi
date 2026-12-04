@@ -11,6 +11,7 @@ import {
 } from "../../stageRegistry.constants";
 import CallPlayer from "../../stages/CallPlayer";
 import ThreadView from "../../stages/ThreadView";
+import LiveParticipantsWrapper from "../LiveParticipantsWrapper";
 import { buildCallTimeline } from "../../stages/callTimeline";
 import {
   LIVE_TOOL_CALL_STATUS,
@@ -710,5 +711,311 @@ describe("Multi-agent and multi-channel ThreadView", () => {
       screen.queryByTestId("turn-coordinator-badge"),
     ).not.toBeInTheDocument();
     expect(screen.queryByTestId("turn-worker-badge")).not.toBeInTheDocument();
+  });
+
+  it("preserves exact sourceTurnIndex through LiveParticipantsWrapper for equal-timestamp turns in CallPlayer and ThreadView, and keeps jump nonces monotonic across trial switches", () => {
+    const equalStartTurnsA = [
+      {
+        scenario_key: "wrapped-equal__a",
+        turn: 0,
+        role: LIVE_TURN_ROLE.CALLER,
+        participant: "Margaret Whitaker",
+        start_ms: 0,
+        end_ms: 2000,
+        text: "Refund my damaged order and rush a replacement.",
+        tool_calls: [],
+        handoff: null,
+      },
+      {
+        scenario_key: "wrapped-equal__a",
+        turn: 1,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Front desk",
+        start_ms: 4200,
+        end_ms: 5200,
+        text: "Coordinator routing to Billing now.",
+        tool_calls: [],
+        handoff: { from: "Front desk", to: "Billing" },
+      },
+      {
+        scenario_key: "wrapped-equal__a",
+        turn: 2,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Billing",
+        start_ms: 4200,
+        end_ms: 7000,
+        text: "Billing approved refund and delegated to Shipping.",
+        tool_calls: [],
+        handoff: { from: "Billing", to: "Shipping" },
+      },
+      {
+        scenario_key: "wrapped-equal__a",
+        turn: 3,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Shipping",
+        start_ms: 7500,
+        end_ms: 10000,
+        text: "Overnight replacement dispatched.",
+        tool_calls: [],
+        handoff: null,
+      },
+      {
+        scenario_key: "wrapped-equal__a",
+        turn: 4,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Front desk",
+        start_ms: 10500,
+        end_ms: 12500,
+        text: "Both refund and replacement are complete.",
+        tool_calls: [],
+        handoff: { from: "Shipping", to: "Front desk" },
+      },
+    ];
+
+    const equalStartTurnsB = [
+      {
+        scenario_key: "wrapped-equal__b",
+        turn: 0,
+        role: LIVE_TURN_ROLE.CALLER,
+        participant: "Jordan Rivera",
+        start_ms: 0,
+        end_ms: 1800,
+        text: "Please cancel duplicate invoice and notify dispatch.",
+        tool_calls: [],
+        handoff: null,
+      },
+      {
+        scenario_key: "wrapped-equal__b",
+        turn: 1,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Front desk",
+        start_ms: 3000,
+        end_ms: 4200,
+        text: "Coordinator engaging Billing for Trial B.",
+        tool_calls: [],
+        handoff: { from: "Front desk", to: "Billing" },
+      },
+      {
+        scenario_key: "wrapped-equal__b",
+        turn: 2,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Billing",
+        start_ms: 3000,
+        end_ms: 6000,
+        text: "Trial B Billing cancelled invoice and handed off to Shipping.",
+        tool_calls: [],
+        handoff: { from: "Billing", to: "Shipping" },
+      },
+      {
+        scenario_key: "wrapped-equal__b",
+        turn: 3,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Shipping",
+        start_ms: 6500,
+        end_ms: 9000,
+        text: "Trial B dispatch hold confirmed.",
+        tool_calls: [],
+        handoff: { from: "Shipping", to: "Front desk" },
+      },
+    ];
+
+    const callRun = {
+      agent: {
+        type_stage: LIVE_STAGE_TYPE.CALL,
+        connector: LIVE_AGENT_CONNECTOR.VAPI,
+        provider: LIVE_AGENT_CONNECTOR.VAPI,
+        multi_agent: true,
+      },
+    };
+    const trialA = {
+      call_execution_id: "wrapped-trial-a",
+      scenario_key: "wrapped-equal__a",
+      persona_label: "Margaret Whitaker",
+      state: LIVE_TRIAL_STATE.DONE,
+      verdict: LIVE_TRIAL_VERDICT.PASSED,
+    };
+    const evidenceA = {
+      turns: equalStartTurnsA,
+      recording: {
+        combined_url: "https://cdn.example.com/wrapped-a.mp3",
+        customer_url: null,
+        assistant_url: null,
+        duration_ms: 14000,
+      },
+      listen: { available: false, url: null, reason: "call_ended" },
+      final: true,
+    };
+    const trialB = {
+      call_execution_id: "wrapped-trial-b",
+      scenario_key: "wrapped-equal__b",
+      persona_label: "Jordan Rivera",
+      state: LIVE_TRIAL_STATE.DONE,
+      verdict: LIVE_TRIAL_VERDICT.PASSED,
+    };
+    const evidenceB = {
+      turns: equalStartTurnsB,
+      recording: {
+        combined_url: "https://cdn.example.com/wrapped-b.mp3",
+        customer_url: null,
+        assistant_url: null,
+        duration_ms: 12000,
+      },
+      listen: { available: false, url: null, reason: "call_ended" },
+      final: true,
+    };
+
+    // 1. Wrapped CallPlayer: equal-timestamp turn 1 vs turn 2 + trial switch jump.
+    const { rerender, unmount } = render(
+      <LiveParticipantsWrapper
+        run={callRun}
+        trial={trialA}
+        evidence={evidenceA}
+        isLive={false}
+        stageType={LIVE_STAGE_TYPE.CALL}
+        defaultSequenceOpen
+      >
+        <CallPlayer
+          run={callRun}
+          trial={trialA}
+          evidence={evidenceA}
+          isLive={false}
+        />
+      </LiveParticipantsWrapper>,
+    );
+
+    fireEvent.click(screen.getByTestId("mock-init-multitrack"));
+    const callSeqPanelA = screen.getByTestId(
+      "live-participants-sequence-panel",
+    );
+    fireEvent.click(callSeqPanelA.querySelector('[data-row="3"]'));
+    fireEvent.click(
+      within(callSeqPanelA).getByRole("button", {
+        name: /Show in transcript/,
+      }),
+    );
+
+    expect(mockSetTime).toHaveBeenLastCalledWith(4.2);
+    expect(screen.getByTestId("call-active-utterance")).toHaveTextContent(
+      "Billing approved refund and delegated to Shipping.",
+    );
+
+    // Switch to Trial B without unmounting and perform its first sequence jump.
+    rerender(
+      <LiveParticipantsWrapper
+        run={callRun}
+        trial={trialB}
+        evidence={evidenceB}
+        isLive={false}
+        stageType={LIVE_STAGE_TYPE.CALL}
+        defaultSequenceOpen
+      >
+        <CallPlayer
+          run={callRun}
+          trial={trialB}
+          evidence={evidenceB}
+          isLive={false}
+        />
+      </LiveParticipantsWrapper>,
+    );
+
+    fireEvent.click(screen.getByTestId("mock-init-multitrack"));
+    const callSeqPanelB = screen.getByTestId(
+      "live-participants-sequence-panel",
+    );
+    fireEvent.click(callSeqPanelB.querySelector('[data-row="3"]'));
+    fireEvent.click(
+      within(callSeqPanelB).getByRole("button", {
+        name: /Show in transcript/,
+      }),
+    );
+
+    expect(mockSetTime).toHaveBeenLastCalledWith(3);
+    expect(screen.getByTestId("call-active-utterance")).toHaveTextContent(
+      "Trial B Billing cancelled invoice and handed off to Shipping.",
+    );
+    unmount();
+
+    // 2. Wrapped ThreadView: equal-timestamp turn 1 vs turn 2 + trial switch jump.
+    const chatRun = {
+      agent: {
+        type_stage: LIVE_STAGE_TYPE.CHAT,
+        connector: LIVE_AGENT_CONNECTOR.GITHUB,
+        multi_agent: true,
+      },
+    };
+    const chatRender = render(
+      <LiveParticipantsWrapper
+        run={chatRun}
+        trial={trialA}
+        evidence={{ turns: equalStartTurnsA, final: true }}
+        isLive={false}
+        stageType={LIVE_STAGE_TYPE.CHAT}
+        defaultSequenceOpen
+      >
+        <ThreadView
+          run={chatRun}
+          trial={trialA}
+          evidence={{ turns: equalStartTurnsA, final: true }}
+          isLive={false}
+        />
+      </LiveParticipantsWrapper>,
+    );
+
+    const chatSeqPanelA = screen.getByTestId(
+      "live-participants-sequence-panel",
+    );
+    fireEvent.click(chatSeqPanelA.querySelector('[data-row="3"]'));
+    fireEvent.click(
+      within(chatSeqPanelA).getByRole("button", {
+        name: /Show in transcript/,
+      }),
+    );
+
+    expect(screen.getByTestId("thread-turn-2")).toHaveAttribute(
+      "data-flag-focused",
+      "true",
+    );
+    expect(screen.getByTestId("thread-turn-1")).not.toHaveAttribute(
+      "data-flag-focused",
+      "true",
+    );
+
+    // Switch to Trial B without unmounting and perform its first sequence jump.
+    chatRender.rerender(
+      <LiveParticipantsWrapper
+        run={chatRun}
+        trial={trialB}
+        evidence={{ turns: equalStartTurnsB, final: true }}
+        isLive={false}
+        stageType={LIVE_STAGE_TYPE.CHAT}
+        defaultSequenceOpen
+      >
+        <ThreadView
+          run={chatRun}
+          trial={trialB}
+          evidence={{ turns: equalStartTurnsB, final: true }}
+          isLive={false}
+        />
+      </LiveParticipantsWrapper>,
+    );
+
+    const chatSeqPanelB = screen.getByTestId(
+      "live-participants-sequence-panel",
+    );
+    fireEvent.click(chatSeqPanelB.querySelector('[data-row="3"]'));
+    fireEvent.click(
+      within(chatSeqPanelB).getByRole("button", {
+        name: /Show in transcript/,
+      }),
+    );
+
+    expect(screen.getByTestId("thread-turn-2")).toHaveAttribute(
+      "data-flag-focused",
+      "true",
+    );
+    expect(screen.getByTestId("thread-turn-1")).not.toHaveAttribute(
+      "data-flag-focused",
+      "true",
+    );
   });
 });

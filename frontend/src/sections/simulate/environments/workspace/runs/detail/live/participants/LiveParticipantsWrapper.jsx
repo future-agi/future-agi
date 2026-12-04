@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Box } from "@mui/material";
 
 import { LIVE_STAGE_TYPE } from "../stageRegistry.constants";
@@ -20,6 +20,7 @@ export function LiveParticipantsWrapper({
 }) {
   const [selectedParticipantId, setSelectedParticipantId] = useState(null);
   const [jumpTarget, setJumpTarget] = useState(null);
+  const jumpNonceRef = useRef(0);
 
   const trialKey = trial?.call_execution_id || trial?.scenario_key || "";
   useEffect(() => {
@@ -41,11 +42,16 @@ export function LiveParticipantsWrapper({
 
   const handleJumpToTurn = useCallback((stepLocation) => {
     setSelectedParticipantId(null);
-    setJumpTarget((previous) => ({
+    jumpNonceRef.current += 1;
+    setJumpTarget({
       turn: stepLocation?.turn ?? null,
       at: stepLocation?.at ?? null,
-      nonce: (previous?.nonce ?? 0) + 1,
-    }));
+      sourceTurnIndex:
+        typeof stepLocation?.sourceTurnIndex === "number"
+          ? stepLocation.sourceTurnIndex
+          : null,
+      nonce: jumpNonceRef.current,
+    });
   }, []);
 
   const contextValue = useMemo(
