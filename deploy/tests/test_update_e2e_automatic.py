@@ -20,7 +20,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from deploy.tests.update_e2e import harness as e2e
 from deploy.tests.update_e2e.real_automatic import (
-    CRON_PERIOD_SECONDS, FAULT_SEAM, PRE_COLD_SOURCE_OBSERVATIONS, SETUP_PROBE_TIMEOUT_SECONDS,
+    BIN_UPDATE_SECONDS, CRON_PERIOD_SECONDS, FAULT_SEAM, PRE_COLD_SOURCE_OBSERVATIONS, SETUP_PROBE_TIMEOUT_SECONDS,
     acceptance_policy, acceptance_reserve_seconds, policy_cli_arguments,
     pending_migration_names, read_attempt_ledger, read_event_records, scheduler_wait_budget,
     replacement_tolerant, scheduler_history, setup_timeout_seconds,
@@ -33,6 +33,10 @@ from deploy.update.enrollment import AUTOMATIC_UPDATE_DISCLOSURE
 from deploy.update.host_facts import selected_store
 from deploy.update.scheduler_install import inspect_activation
 from deploy.update.enrollment import load_setup_configuration
+
+# The success-path scheduler history sample runs before deactivation. It is
+# taken only while the deactivation budget plus this margin still fits.
+SUCCESS_HISTORY_RESERVE_SECONDS = BIN_UPDATE_SECONDS + 300
 
 
 @unittest.skipUnless(os.environ.get("FUTURE_AGI_UPDATE_E2E") == "1", "real E2E opt-in required")
@@ -47,12 +51,25 @@ class AutomaticLifecycleE2E(unittest.TestCase):
         else:
             self.assertEqual(inputs['mode'], 'upgrade')
             self.assertEqual(len(versions), 2)
+        # acceptance.py --scenario runs one upgrade scenario per runner. Without
+        # it, `scenarios` is absent and every scenario of the mode runs. Check
+        # the selection before hours of qualification, and never run zero.
+        default = ('forward', 'restore') if inputs['mode'] == 'upgrade' else ('forward',)
+        selected = inputs.get('scenarios', list(default))
+        self.assertIsInstance(selected, list, 'scenarios must be a list')
+        self.assertTrue(selected, 'scenarios must not be empty')
+        self.assertTrue(all(isinstance(name, str) for name in selected), 'scenarios must be names')
+        self.assertEqual(len(set(selected)), len(selected), 'scenarios must not repeat')
+        self.assertLessEqual(set(selected), set(default), 'unknown scenario for this mode')
+        # In default order: forward (restore=False) before restore (restore=True).
+        restore_flags = tuple(name == 'restore' for name in default if name in selected)
+        self.assertTrue(restore_flags)
         h = e2e.Harness(base=Path(inputs['base']))  # DO NOT call fake-image start().
         with h.automatic_publisher(lane='product', versions=versions, retained_layout=versions[0],
                 candidates={v: inputs['candidates'][v] for v in versions},
                 deployment_dirs=inputs['deployment_dirs'], run_id=inputs['run_id'],
                 deadline=inputs['deadline_monotonic'],
-                acceptance_reserve_seconds=acceptance_reserve_seconds(inputs['mode'])) as publisher:
+                acceptance_reserve_seconds=acceptance_reserve_seconds(inputs['mode'], [name for name in default if name in selected])) as publisher:
             # Qualify the immutable graph ONCE, without any enrolled installation.
             # Repeating full product qualification between cases used up the job
             # deadline without testing any additional installed-scheduler path.
@@ -61,7 +78,7 @@ class AutomaticLifecycleE2E(unittest.TestCase):
             transitions = {target: publisher.transition(source, target)
                            for source, target in zip(versions, versions[1:])}
             policy = acceptance_policy(list(transitions.values()))
-            for restore in ((False, True) if inputs['mode'] == 'upgrade' else (False,)):
+            for restore in restore_flags:
                 cleaned_up = False
                 with self.subTest(scenario='failure-after-migration-restore' if restore else 'forward'):
                     # The preceding case must fully deactivate/clean up before
@@ -299,6 +316,25 @@ class AutomaticLifecycleE2E(unittest.TestCase):
                 witness_counts={label: len(rows) for label, rows in checkout._witness_generations.items()},
                 witness_gaps=checkout.corpus.get('witness_gaps', []),
                 witnesses_intact=True, product_acceptance=True))
+            # One best-effort history sample on success too, after every wait and
+            # while the installation is still active (finish_acceptance below
+            # deactivates it). A diagnostic can never turn a passing run red,
+            # and it is skipped when it could take time deactivation needs.
+            try:
+                if deadline-time.monotonic() >= SUCCESS_HISTORY_RESERVE_SECONDS:
+                    try:
+                        activation = inspect_activation(store, configuration.policy, **configuration.scheduler_options)
+                    except Exception:
+                        activation = None
+                    try:
+                        containers = checkout.containers()
+                    except Exception:
+                        containers = ()
+                    history = scheduler_history(store, destination, containers, activation=activation)
+                    history['sample'] = 'after_success'
+                    checkout.record('scheduler-history.json', history)
+            except Exception:
+                pass
         except BaseException as error:
             failure = error
             if store is not None and configuration is not None and row is not None:

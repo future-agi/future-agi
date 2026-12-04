@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
@@ -27,7 +27,9 @@ from simulate.services.harness_run_evals import (
     EVAL_QUEUED_KEY,
     parse_stamp,
 )
+from simulate.services.run_results_v3_scoring import HARNESS_ERROR
 from simulate.utils.processing_outcomes import build_skipped_eval_output_payload
+from simulate.utils.verdicts import is_harness_result, store_eval_row
 
 logger = structlog.get_logger(__name__)
 
@@ -73,16 +75,26 @@ REASON_EVAL_TIMED_OUT_NOT_STARTED = (
 REASON_EVAL_EXPIRED = "Scoring did not finish."
 REASON_EVAL_RUN_CANCELLED = "Not scored: the run was cancelled."
 REASON_EVAL_NO_RESULT = "The evaluator returned no result."
+REASON_EVAL_CALL_ERRORED = "Not run: the call errored."
 REASON_CSAT_TIMED_OUT_RUNNING = "CSAT timed out: no result within 10 minutes."
 REASON_CSAT_TIMED_OUT_NOT_STARTED = (
     "CSAT timed out: scoring did not start within 30 minutes."
 )
 REASON_CSAT_EXPIRED = "CSAT did not finish."
 REASON_CSAT_NO_EVIDENCE = "Nothing to score: the call has no transcript or recording."
+REASON_CSAT_NOT_CONNECTED = "Nothing to score: the call did not connect."
 REASON_CSAT_RUN_CANCELLED = "Not scored: the run was cancelled."
+REASON_CSAT_CALL_ERRORED = "Not scored: the call errored."
 REASON_CSAT_FAILED = "CSAT could not be scored."
 REASON_CSAT_SKIPPED = "CSAT was not scored."
-CSAT_SKIPPED_REASONS = frozenset({REASON_CSAT_NO_EVIDENCE, REASON_CSAT_RUN_CANCELLED})
+CSAT_SKIPPED_REASONS = frozenset(
+    {
+        REASON_CSAT_NO_EVIDENCE,
+        REASON_CSAT_NOT_CONNECTED,
+        REASON_CSAT_RUN_CANCELLED,
+        REASON_CSAT_CALL_ERRORED,
+    }
+)
 CSAT_TIMED_OUT_REASONS = frozenset(
     {
         REASON_CSAT_TIMED_OUT_RUNNING,
@@ -110,6 +122,12 @@ SUMMARY_REBUILD_DELAY_SECONDS = 300
 # one more job instead of counting on a job that may already have read the
 # calls.
 SUMMARY_REBUILD_MARKER_SECONDS = SUMMARY_REBUILD_DELAY_SECONDS - 30
+
+
+def call_errored(call: CallExecution) -> bool:
+    metadata = call.call_metadata if isinstance(call.call_metadata, dict) else {}
+    outcome = str(metadata.get("harness_outcome_status") or "").strip().lower()
+    return outcome in HARNESS_ERROR
 
 
 def summary_rebuild_marker_key(test_execution_id: Any) -> str:
@@ -432,6 +450,7 @@ SWEEP_COUNT_KEYS = (
     "timed_out",
     "skipped_cancelled",
     "closed",
+    "restored",
     "settled",
     "errors",
 )
@@ -468,6 +487,7 @@ def close_due_scoring(
     )
     meta = dict(call.call_metadata) if isinstance(call.call_metadata, dict) else {}
     outputs = dict(call.eval_outputs) if isinstance(call.eval_outputs, dict) else {}
+    restored: set[str] = set()
     for eval_id, (status, reason, _code) in due.evals.items():
         stored = outputs.get(eval_id)
         name = (
@@ -485,7 +505,10 @@ def close_due_scoring(
                 "name": name,
                 "status": "timed_out",
             }
-        outputs[eval_id] = {**entry, "timestamp": now.isoformat()}
+        # A regrade's placeholder may hold a harness result: it comes back instead of the timeout.
+        store_eval_row(outputs, eval_id, {**entry, "timestamp": now.isoformat()})
+        if is_harness_result(outputs.get(eval_id)):
+            restored.add(eval_id)
     closed = meta.get(EVAL_COMPLETED_KEY) is not True and due.eval_side
     if closed:
         meta[EVAL_COMPLETED_KEY] = True
@@ -503,14 +526,28 @@ def close_due_scoring(
     # `updated_at` too, as every other scoring write does: the calls list is
     # ordered by it.
     call.save(update_fields=["call_metadata", "eval_outputs", "updated_at"])
-    codes = {code for *_rest, code in due.evals.values()}
+    # A harness result put back is neither a timeout nor a skip: it is logged and counted on its own.
+    closed_evals = {
+        eval_id: due.evals[eval_id] for eval_id in due.evals if eval_id not in restored
+    }
+    codes = {code for *_rest, code in closed_evals.values()}
     if due.csat:
         codes.add(due.csat[2])
-    _log_closed(call, due)
+    _log_closed(call, replace(due, evals=closed_evals))
+    if restored:
+        logger.info(
+            "simulate_scoring_harness_result_restored",
+            component="evals",
+            eval_count=len(restored),
+            call_execution_id=str(call.id),
+            test_execution_id=str(call.test_execution_id),
+        )
     if "run_cancelled" in codes:
         return "skipped_cancelled"
     if codes & {"job_timeout", "start_timeout"}:
         return "timed_out"
+    if restored:
+        return "restored"
     return "closed"
 
 
