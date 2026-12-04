@@ -15,7 +15,6 @@ from model_hub.models.evals_metric import (  # noqa: E402
     EvalTemplate,
     EvalTemplateVersion,
 )
-from tfc.constants.roles import OrganizationRoles  # noqa: E402
 
 pytestmark = [pytest.mark.requires_ee, pytest.mark.django_db]
 
@@ -52,13 +51,10 @@ def test_today_the_decision_branch_builds_from_the_row_not_a_differing_default_v
         email="decision-branch-today@example.invalid",
         name="Decision branch today tester",
         organization=org,
-        organization_role=OrganizationRoles.OWNER,
     )
     ws = Workspace.objects.create(
         name="Decision branch today workspace",
         organization=org,
-        is_default=True,
-        is_active=True,
         created_by=user,
     )
     jev_row_only = EvalTemplate.objects.create(
@@ -86,8 +82,6 @@ def test_today_the_decision_branch_builds_from_the_row_not_a_differing_default_v
             "rule_prompt": "VERSION instructions about {{input}}",
             "model": "jev-1.13.0",
         },
-        organization=org,
-        workspace=ws,
     )
 
     def build(template):

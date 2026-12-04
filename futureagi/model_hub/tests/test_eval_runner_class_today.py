@@ -14,7 +14,6 @@ from model_hub.models.evals_metric import (
     UserEvalMetric,
 )
 from model_hub.views.eval_runner import EvaluationRunner
-from tfc.constants.roles import OrganizationRoles
 
 pytestmark = pytest.mark.django_db
 
@@ -25,13 +24,10 @@ def test_today_the_dataset_runner_takes_the_evaluator_class_from_the_default_ver
         email="runner-class-today@example.invalid",
         name="Runner class today tester",
         organization=org,
-        organization_role=OrganizationRoles.OWNER,
     )
     ws = Workspace.objects.create(
         name="Runner class today workspace",
         organization=org,
-        is_default=True,
-        is_active=True,
         created_by=user,
     )
     dataset = Dataset.objects.create(
@@ -50,8 +46,6 @@ def test_today_the_dataset_runner_takes_the_evaluator_class_from_the_default_ver
         version_number=1,
         is_default=True,
         config_snapshot={"eval_type_id": "ContainsValidLink"},
-        organization=org,
-        workspace=ws,
     )
     metric = UserEvalMetric.objects.create(
         name="Runner class today metric",

@@ -11,7 +11,6 @@ from accounts.models.workspace import Workspace
 from evaluations.engine.instance import create_eval_instance
 from evaluations.engine.runner import EvalRequest, run_eval
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
-from tfc.constants.roles import OrganizationRoles
 
 pytestmark = pytest.mark.django_db
 
@@ -50,13 +49,10 @@ def templates():
         email="what-runs-today@example.invalid",
         name="What runs today tester",
         organization=org,
-        organization_role=OrganizationRoles.OWNER,
     )
     ws = Workspace.objects.create(
         name="What runs today workspace",
         organization=org,
-        is_default=True,
-        is_active=True,
         created_by=user,
     )
     row_only = EvalTemplate.objects.create(
@@ -88,8 +84,6 @@ def templates():
             "rule_prompt": "VERSION instructions about {{input}}",
             "model": "gpt-4o",
         },
-        organization=org,
-        workspace=ws,
     )
     return SimpleNamespace(
         org=org,
@@ -101,14 +95,14 @@ def templates():
 
 def build(template, org, ws, model="gpt-4o-mini"):
     cls = Mock()
-    create_eval_instance(
+    _, criteria = create_eval_instance(
         cls,
         template,
         model=model,
         organization_id=str(org.id),
         workspace_id=str(ws.id),
     )
-    return cls.call_args.kwargs
+    return cls.call_args.kwargs, criteria
 
 
 def build_through_run_eval(template, org, ws):
@@ -125,37 +119,42 @@ def build_through_run_eval(template, org, ws):
                     workspace_id=str(ws.id),
                 )
             )
-    return cls.call_args.kwargs
+    return cls.call_args.kwargs, cls.return_value.run.call_args.kwargs
 
 
 def test_today_create_eval_instance_builds_from_the_row_not_a_differing_default_version(
     templates,
 ):
-    with_kwargs = build(templates.with_version, templates.org, templates.ws)
+    with_kwargs, with_criteria = build(
+        templates.with_version, templates.org, templates.ws
+    )
+    row_kwargs, row_criteria = build(templates.row_only, templates.org, templates.ws)
     assert with_kwargs["rule_prompt"] == "ROW instructions about {{input}}"
     assert with_kwargs["model"] == "gpt-4o-mini"
-    assert with_kwargs == build(templates.row_only, templates.org, templates.ws)
+    assert with_criteria is None
+    assert row_criteria is None
+    assert with_kwargs == row_kwargs
 
 
 def test_today_run_eval_builds_from_the_row_not_a_differing_default_version(
     templates,
 ):
-    with_kwargs = build_through_run_eval(
+    with_kwargs, with_run_kwargs = build_through_run_eval(
         templates.with_version, templates.org, templates.ws
     )
-    assert with_kwargs["rule_prompt"] == "ROW instructions about {{input}}"
-    assert with_kwargs == build_through_run_eval(
+    row_kwargs, row_run_kwargs = build_through_run_eval(
         templates.row_only, templates.org, templates.ws
     )
+    assert with_kwargs["rule_prompt"] == "ROW instructions about {{input}}"
+    assert with_kwargs == row_kwargs
+    assert with_run_kwargs == row_run_kwargs
 
 
 def test_today_a_bindings_model_is_the_model_built_with(templates):
-    assert (
-        build(
-            templates.with_version,
-            templates.org,
-            templates.ws,
-            model="gpt-4.1-mini",
-        )["model"]
-        == "gpt-4.1-mini"
+    kwargs, _ = build(
+        templates.with_version,
+        templates.org,
+        templates.ws,
+        model="gpt-4.1-mini",
     )
+    assert kwargs["model"] == "gpt-4.1-mini"
