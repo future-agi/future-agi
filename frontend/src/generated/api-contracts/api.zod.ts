@@ -88594,8 +88594,10 @@ export const SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQu
       .enum(["train", "test"])
       .optional()
       .describe(
-        "Only the scenarios a run of this split would run, as the run plan names them for the default environment and agent versions; with other picks, use the run plan's scenario_keys. Absent lists every scenario.",
+        "Only the scenarios a run of this split would run, as the run plan names them: send the run plan's environment_version_id and agent_version_id picks, absent for the defaults. Absent lists every scenario.",
       ),
+    agent_version_id: zod.string().uuid().optional(),
+    environment_version_id: zod.string().uuid().optional(),
   });
 
 export const SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageResponse =
@@ -100940,6 +100942,34 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
           .nullish()
           .describe(
             "The locked version the run of a split ran under; null without a split.",
+          ),
+        unfinished: zod
+          .object({
+            count: zod.number().min(1).optional(),
+            total: zod.number().min(1).optional(),
+            reasons: zod
+              .array(
+                zod.object({
+                  reason: zod
+                    .enum([
+                      "stopped",
+                      "timed_out",
+                      "usage_limit",
+                      "platform_error",
+                      "could_not_start",
+                      "not_started",
+                      "other",
+                    ])
+                    .optional(),
+                  count: zod.number().min(1).optional(),
+                }),
+              )
+              .optional(),
+            resumable: zod.boolean().optional(),
+          })
+          .nullish()
+          .describe(
+            "Calls of a settled run that did not finish (the resume and billing rule), by reason; null while the run is live, for a run with none, and for a run without per-call allocations.",
           ),
       }),
     )
