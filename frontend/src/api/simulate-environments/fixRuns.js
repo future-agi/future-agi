@@ -11,6 +11,7 @@ import axios, { endpoints } from "src/utils/axios";
 
 import { fetchRunCalls, mapCallRow } from "./runCalls";
 import { isDesignEnvId } from "./designEnvironment";
+import { environmentVersionsKey } from "./versions";
 
 // Fix my agent v0 (agent-fix-runs).
 export const FIX_LIVE_STATES = new Set(["queued", "running", "stopping"]);
@@ -259,17 +260,25 @@ export async function stopFixRun(fixId) {
   return res.data;
 }
 
-export async function shipCandidate(fix, candidateId) {
-  if (fix.agent?.kind === "github") {
+export async function shipCandidate(fix, candidateId, options = {}) {
+  const body = options?.overrideReason
+    ? { override_reason: options.overrideReason }
+    : {};
+  // Verify-a-change checks a version the user already created (no diff patch), so
+  // shipping always activates that version as the environment's default.
+  const verifyChange = Boolean(
+    fix.request?.verify_change?.candidate_agent_version_id,
+  );
+  if (!verifyChange && fix.agent?.kind === "github") {
     const res = await axios.post(
       endpoints.agentFixRuns.pullRequest(fix.id, candidateId),
-      {},
+      body,
     );
     return { kind: "pull_request", url: res.data?.pull_request_url };
   }
   const res = await axios.post(
     endpoints.agentFixRuns.makeDefault(fix.id, candidateId),
-    {},
+    body,
   );
   const outcome = res.data?.outcome;
   // `validating`: it becomes the default once its pairing passes a check.
@@ -322,8 +331,26 @@ export function useShipCandidate(fix) {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: (candidateId) => shipCandidate(fix, candidateId),
-    onSuccess: () => refreshFix(queryClient, fix),
+    mutationFn: (arg) =>
+      typeof arg === "string"
+        ? shipCandidate(fix, arg)
+        : shipCandidate(fix, arg.candidateId, {
+            overrideReason: arg.overrideReason,
+          }),
+    onSuccess: () => {
+      refreshFix(queryClient, fix);
+      if (fix.environment_id) {
+        queryClient.invalidateQueries({
+          queryKey: ["agent-fix-verify-options", fix.environment_id],
+        });
+        queryClient.invalidateQueries({
+          queryKey: environmentVersionsKey(fix.environment_id),
+        });
+        queryClient.invalidateQueries({
+          queryKey: ["harness-environment", fix.environment_id],
+        });
+      }
+    },
   });
 }
 
@@ -353,11 +380,32 @@ export async function fetchCheckRunTasks(testExecutionId) {
 }
 
 // The fix's own check runs are the agent before the change; labels are for
-// display only, so every one of them counts as the baseline.
+// display only, so every one of them counts as the baseline. Sandbox-free
+// verify-change runs have no base check run of their own and compare directly
+// against the baseline run (baseline_run / source_run_id).
 export function checkRunsForScenarios(fix, candidateId) {
   const candidate = (fix.candidates || []).find((c) => c.id === candidateId);
+  const baseRuns = fix.check_runs || [];
+  const isVerify = Boolean(
+    fix.request?.verify_change?.candidate_agent_version_id,
+  );
+  const baselineExecId = fix.baseline_run?.id || fix.source_run_id || null;
+  const before =
+    baseRuns.length > 0
+      ? baseRuns
+      : isVerify && baselineExecId
+        ? [
+            {
+              id: baselineExecId,
+              label: "baseline",
+              state: "completed",
+              run_id: fix.baseline_run?.run_id ?? null,
+              test_execution_id: baselineExecId,
+            },
+          ]
+        : [];
   return {
-    before: fix.check_runs || [],
+    before,
     after: candidate?.check_runs || [],
   };
 }

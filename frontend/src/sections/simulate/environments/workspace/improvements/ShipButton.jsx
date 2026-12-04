@@ -11,13 +11,20 @@ import {
   patchFileName,
   useShipCandidate,
 } from "src/api/simulate-environments/fixRuns";
+import { isVerifyChange } from "src/api/simulate-environments/verifyChange";
 
 import { downloadText } from "./downloadText";
-import ShipConfirmDialog from "./ShipConfirmDialog";
-import { gradingNote, isShipped, shipLabel, winnerOf } from "./fixRunView";
+import ShipCandidateDrawer from "./ShipCandidateDrawer";
+import {
+  gradingNote,
+  isReadyToShip,
+  isShipped,
+  shipLabel,
+  winnerOf,
+} from "./fixRunView";
 
 const shipHint = (fix, winner) =>
-  fix.agent?.kind === "github"
+  !isVerifyChange(fix) && fix.agent?.kind === "github"
     ? `Opens a pull request with Candidate ${winner.attempt}'s change on the agent's repository`
     : `Makes Candidate ${winner.attempt}'s version the environment's default`;
 
@@ -31,7 +38,7 @@ export default function ShipButton({ fix }) {
   const [offerPatch, setOfferPatch] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  if (fix.state !== "ready" || !winner) return null;
+  if (!isReadyToShip(fix) || !winner) return null;
 
   if (winner.pull_request_url) {
     return (
@@ -71,10 +78,12 @@ export default function ShipButton({ fix }) {
       </Button>
     );
   }
-  const shipWinner = async () => {
+  const shipWinner = async (overrideReason) => {
     setBusy(true);
     try {
-      const shipped = await ship.mutateAsync(winner.id);
+      const shipped = await ship.mutateAsync(
+        overrideReason ? { candidateId: winner.id, overrideReason } : winner.id,
+      );
       setConfirming(false);
       if (shipped?.kind === "validating") {
         enqueueSnackbar(
@@ -120,7 +129,7 @@ export default function ShipButton({ fix }) {
           </Box>
         </CustomTooltip>
       </Stack>
-      <ShipConfirmDialog
+      <ShipCandidateDrawer
         fix={fix}
         winner={winner}
         open={confirming}

@@ -653,6 +653,12 @@ jobs:
       # touch agentcc-gateway/ would otherwise run them against a released
       # :latest that predates that behavior.
       BUILD_GATEWAY: "true"
+      # The shared bake step builds the frontend with the Insights hub
+      # (docker-bake.hcl), so its flows run in the ordinary legs. Hand-off links
+      # still open the Observe pages with the flag on, so existing flows keep
+      # their URLs. Production keeps the Dockerfile default (off). The bake
+      # reads e2e-cache.yml's frontend-insights-hub layer cache for this build.
+      VITE_INSIGHTS_HUB: "on"
       E2E_LAST_SHARD: ${{ matrix.shard == matrix.total }}
       E2E_QUARANTINE_TODAY: ${{ needs.changes.outputs.today }}
       # In a run that restores this stack's saved database, shard 2 boots
