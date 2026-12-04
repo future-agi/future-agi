@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Features
+
+- **auth:** New `GET /health/auth/` for uptime checks of sign-in and sign-up. It needs no credentials or reCAPTCHA, reads no user and makes no database writes. It answers 200 with `auth-stack-ok` when the cache, the database and token encryption all respond, and 503 when any of them is down.
+
 ### Bug Fixes
 
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.

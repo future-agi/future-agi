@@ -33,6 +33,7 @@ from tfc.utils.api_schema_access import APISchemaAccess
 from tfc.views.deployment import DeploymentInfoView
 from tfc.views.health import (
     AuthenticatedHealthView,
+    AuthStackHealthView,
     HealthCheckView,
     LangfuseCompatTracesView,
 )
@@ -145,6 +146,7 @@ urlpatterns = [
     path("saml2_auth/", include("saml2_auth.urls")),
     path("call-websocket/", CallWebsocketView.as_view(), name="call-websocket"),
     path("health/", HealthCheckView.as_view(), name="health-check"),
+    path("health/auth/", AuthStackHealthView.as_view(), name="health-auth"),
     path(
         "api/health/clickhouse/",
         ClickHouseHealthView.as_view(),
