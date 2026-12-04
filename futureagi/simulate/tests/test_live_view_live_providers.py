@@ -13,6 +13,7 @@ from typing import Any
 import jwt
 import pytest
 import yaml
+from django.utils import timezone
 from websockets.exceptions import WebSocketException
 
 from simulate.constants.live_view import (
@@ -1867,8 +1868,6 @@ class TestLiveProviderLaneRunnerFailureDetection:
     @pytest.mark.django_db
     def test_t17_django_orm_raw_event_inspector_checks_persisted_rows(self) -> None:
         from accounts.models import Organization
-        from django.utils import timezone
-
         from simulate.models import (
             HostedHarnessAttempt,
             HostedHarnessEvent,
