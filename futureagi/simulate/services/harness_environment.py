@@ -1960,10 +1960,8 @@ def _agent(job: HostedHarnessJob) -> dict[str, Any] | None:
         definition = job.agent_version.agent_definition
     if definition is None:
         return None
-    version = (
-        job.agent_version
-        or (unpinned_agent_version(job) if run_test is not None else None)
-        or definition.active_version
+    version = job.agent_version or (
+        unpinned_agent_version(job) if run_test is not None else None
     )
     if version is not None and version.agent_definition_id != definition.id:
         version = definition.active_version

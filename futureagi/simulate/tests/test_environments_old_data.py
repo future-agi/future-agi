@@ -235,6 +235,28 @@ def test_with_versioning_the_list_overview_and_count_name_the_same_unheld_versio
 
 
 @pytest.mark.django_db
+def test_with_versioning_an_agent_with_every_version_held_names_none_anywhere(
+    auth_client, organization, workspace, settings
+):
+    """Versioning on, every version has a credential set of its own: the run has no
+    version to take, and the overview card does not name the active one either."""
+    settings.HARNESS_VERSIONING_ENABLED = True
+    agent = _agent(organization, workspace, "Northwind")
+    versions = _versions(agent, 2)
+    for version in versions:
+        _runtime(version)
+    environment = _environment(agent, 1)
+
+    rows = {row["id"]: row for row in _get(auth_client, workspace)["results"]}
+    counts = version_list_context(versions)["environments_count"]
+
+    assert unpinned_agent_version(environment) is None
+    assert rows[str(environment.id)]["agent_version"] is None
+    assert overview_agent(environment)["active_version"] is None
+    assert counts == {}
+
+
+@pytest.mark.django_db
 def test_list_query_count_does_not_grow_with_environments_following_their_agent(
     auth_client, organization, workspace, django_assert_num_queries
 ):
