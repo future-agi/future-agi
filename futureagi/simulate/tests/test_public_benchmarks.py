@@ -2042,9 +2042,18 @@ class TestRound1ReviewRegressions:
         non_bench_job = HostedHarnessJob.no_workspace_objects.create(
             organization=organization,
             workspace=workspace,
+            run_id=uuid.uuid4(),
             name="Non-benchmark prebuilt copy",
+            idempotency_key=f"non-bench-{uuid.uuid4().hex[:8]}",
+            request_digest="sha256:" + "0" * 64,
+            schema_version="2026-04-01",
             payload={"source": {"kind": "provider"}, "metadata": {}},
             state=HostedHarnessJob.State.COMPLETED,
+            seed=1,
+            scenario_count=1,
+            artifact_level="summary",
+            max_artifact_bytes=1024,
+            deadline_at=timezone.now() + timedelta(hours=1),
         )
         # Non-benchmark environment with no version yet still preserves origin/dev `{}` behavior
         assert piece_files(non_bench_job, "environment", None) == {}
