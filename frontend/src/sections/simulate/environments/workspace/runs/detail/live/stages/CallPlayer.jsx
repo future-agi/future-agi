@@ -35,6 +35,13 @@ import {
   LIVE_TURN_ROLE,
   NORMAL_ENDED_REASON_CODES,
 } from "./callPlayer.constants";
+import { useLiveParticipantsHost } from "../participants/LiveParticipantsContext";
+import LiveParticipantsStrip from "../participants/LiveParticipantsStrip";
+import { LIVE_PARTICIPANT_STRIP_VARIANT } from "../participants/participants.constants";
+import {
+  findTurnIndexForSequenceStep,
+  orderLiveTurns,
+} from "../participants/participants.utils";
 import {
   buildCallTimeline,
   buildTurnBars,
@@ -482,8 +489,10 @@ export default function CallPlayer({
   isLoading = false,
   embedded = false,
   after = null,
+  participants = null,
 }) {
   const theme = useTheme();
+  const participantsHost = useLiveParticipantsHost();
   const trialKey =
     trial?.call_execution_id || trial?.scenario_key || "live-call-default";
 
@@ -497,6 +506,7 @@ export default function CallPlayer({
   const agentName = run?.versions?.agent_label
     ? CALL_PLAYER_COPY.versionedAgentLabel(run.versions.agent_label)
     : CALL_PLAYER_COPY.defaultAgentLabel;
+  const resolvedParticipants = participants ?? run?.participants ?? null;
 
   const timeline = useMemo(
     () =>
@@ -504,8 +514,15 @@ export default function CallPlayer({
         callerName,
         agentName,
         recordingDurationMs: evidence?.recording?.duration_ms ?? null,
+        participants: resolvedParticipants,
       }),
-    [evidence?.turns, callerName, agentName, evidence?.recording?.duration_ms],
+    [
+      evidence?.turns,
+      callerName,
+      agentName,
+      evidence?.recording?.duration_ms,
+      resolvedParticipants,
+    ],
   );
 
   const [playheadSeconds, setPlayheadSeconds] = useState(0);
@@ -852,13 +869,17 @@ export default function CallPlayer({
         setPlayheadSeconds(currentTime);
       }
     };
+    const handleAudioInteraction = (currentTime) => {
+      setFocusedTurnId(null);
+      handleTimeUpdate(currentTime);
+    };
     const unsubscribeAudioProcess = primaryWave.on(
       "audioprocess",
       handleTimeUpdate,
     );
     const unsubscribeInteraction = primaryWave.on(
       "interaction",
-      handleTimeUpdate,
+      handleAudioInteraction,
     );
     wavesurferCleanupRef.current = () => {
       if (typeof unsubscribeAudioProcess === "function") {
@@ -901,12 +922,19 @@ export default function CallPlayer({
 
   const handleSelectMarker = useCallback(
     (marker) => {
+      const isHandoffMarker =
+        marker.kind === CALL_MARKER_KIND.HANDOFF ||
+        marker.kind === CALL_MARKER_KIND.RETURN;
       setActiveMarkerId(marker.id);
       setFocusedTurnId(marker.turnId || null);
       if (!isCallLive) {
-        seekToSeconds(
-          Math.max(0, marker.at - CALL_TIMELINE_LAYOUT.FLAG_SEEK_LEAD_SECONDS),
-        );
+        const seekTarget = isHandoffMarker
+          ? marker.at
+          : Math.max(
+              0,
+              marker.at - CALL_TIMELINE_LAYOUT.FLAG_SEEK_LEAD_SECONDS,
+            );
+        seekToSeconds(seekTarget);
       }
       if (marker.turnId) {
         const targetNode = turnElementRefs.current.get(marker.turnId);
@@ -915,6 +943,35 @@ export default function CallPlayer({
     },
     [isCallLive, seekToSeconds],
   );
+
+  const handleJumpToTurn = useCallback(
+    (stepLocation) => {
+      const orderedRawTurns = orderLiveTurns(evidence?.turns);
+      const targetIndex = findTurnIndexForSequenceStep(
+        orderedRawTurns,
+        stepLocation,
+      );
+      const targetTurn = targetIndex >= 0 ? timeline.turns[targetIndex] : null;
+      if (!targetTurn) return;
+      setFocusedTurnId(targetTurn.id);
+      setActiveMarkerId(null);
+      if (!isCallLive) {
+        seekToSeconds(targetTurn.start);
+      }
+      if (!embedded) {
+        setShowTranscript(true);
+      }
+    },
+    [evidence?.turns, timeline.turns, isCallLive, seekToSeconds, embedded],
+  );
+
+  const lastHandledJumpNonceRef = useRef(0);
+  useEffect(() => {
+    const jump = participantsHost.jumpTarget;
+    if (!jump || jump.nonce === lastHandledJumpNonceRef.current) return;
+    lastHandledJumpNonceRef.current = jump.nonce;
+    handleJumpToTurn(jump);
+  }, [participantsHost.jumpTarget, handleJumpToTurn]);
 
   const handleNextFlag = useCallback(() => {
     const flags = timeline.navigableFlags;
@@ -949,12 +1006,12 @@ export default function CallPlayer({
 
   const headSeconds = isCallLive ? timeline.total : playheadSeconds;
   const activeTurn = useMemo(() => {
-    if (focusedTurnId && isCallLive) {
+    if (focusedTurnId) {
       const focused = timeline.turns.find((turn) => turn.id === focusedTurnId);
       if (focused) return focused;
     }
     return findActiveTurnAtTime(timeline.turns, headSeconds);
-  }, [focusedTurnId, isCallLive, timeline.turns, headSeconds]);
+  }, [focusedTurnId, timeline.turns, headSeconds]);
 
   const spanSeconds = isCallLive
     ? Math.max(timeline.total, CALL_TIMELINE_LAYOUT.LIVE_MIN_SPAN_SECONDS)
@@ -1043,6 +1100,18 @@ export default function CallPlayer({
             {fallbackNote}
           </Typography>
         </Box>
+      )}
+
+      {!embedded && !participantsHost.hosted && (
+        <LiveParticipantsStrip
+          run={run}
+          trial={trial}
+          evidence={evidence}
+          isLive={isCallLive}
+          participants={resolvedParticipants}
+          variant={LIVE_PARTICIPANT_STRIP_VARIANT.COMPACT}
+          onJumpToTurn={handleJumpToTurn}
+        />
       )}
 
       <Box
@@ -1189,7 +1258,11 @@ export default function CallPlayer({
           >
             {laneRows.map((lane) =>
               lane.role === LIVE_TURN_ROLE.WORKER ? (
-                <g key={lane.id} data-lane-role={lane.role}>
+                <g
+                  key={lane.id}
+                  data-lane-role={lane.role}
+                  data-lane-name={lane.label}
+                >
                   <rect
                     x="0"
                     y={lane.y}
@@ -1198,22 +1271,24 @@ export default function CallPlayer({
                     rx="4"
                     fill={alpha(theme.palette.text.secondary, 0.05)}
                   />
-                  <rect
-                    x={toX(lane.worker.start)}
-                    y={lane.cy - CALL_TIMELINE_LAYOUT.WORKER_BAR_HEIGHT / 2}
-                    width={Math.max(
-                      4,
-                      toX(lane.worker.end) - toX(lane.worker.start),
-                    )}
-                    height={CALL_TIMELINE_LAYOUT.WORKER_BAR_HEIGHT}
-                    rx="4"
-                    fill={alpha(
-                      lane.worker.hasError
-                        ? theme.palette.error.main
-                        : theme.palette.primary.main,
-                      lane.worker.hasError ? 0.24 : 0.3,
-                    )}
-                  />
+                  {lane.worker.start != null && lane.worker.end != null && (
+                    <rect
+                      x={toX(lane.worker.start)}
+                      y={lane.cy - CALL_TIMELINE_LAYOUT.WORKER_BAR_HEIGHT / 2}
+                      width={Math.max(
+                        4,
+                        toX(lane.worker.end) - toX(lane.worker.start),
+                      )}
+                      height={CALL_TIMELINE_LAYOUT.WORKER_BAR_HEIGHT}
+                      rx="4"
+                      fill={alpha(
+                        lane.worker.hasError
+                          ? theme.palette.error.main
+                          : theme.palette.primary.main,
+                        lane.worker.hasError ? 0.24 : 0.3,
+                      )}
+                    />
+                  )}
                   {lane.worker.ticks.map((tick) => (
                     <circle
                       key={tick.id}
@@ -1354,15 +1429,36 @@ export default function CallPlayer({
                 const direction = downward ? 1 : -1;
                 const arrowColor = markerColors[marker.kind];
                 const lineX = toX(marker.at) + offsetX;
+                const isSelected = activeMarkerId === marker.id;
                 return (
-                  <g key={marker.id}>
+                  <g
+                    key={marker.id}
+                    data-testid="call-handoff-arrow"
+                    data-handoff-kind={marker.kind}
+                    data-active={isSelected ? "true" : "false"}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={marker.label}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      handleSelectMarker(marker);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        handleSelectMarker(marker);
+                      }
+                    }}
+                    style={{ cursor: "pointer" }}
+                  >
                     <line
                       x1={lineX}
                       x2={lineX}
                       y1={yStart}
                       y2={yTip - direction * 4}
                       stroke={arrowColor}
-                      strokeWidth="1.5"
+                      strokeWidth={isSelected ? "2.25" : "1.5"}
                       strokeDasharray={
                         marker.kind === CALL_MARKER_KIND.RETURN
                           ? "3 3"
@@ -1601,10 +1697,15 @@ export default function CallPlayer({
                 <Stack spacing={0.25}>
                   {timeline.markers.map((marker) => {
                     const isSelected = activeMarkerId === marker.id;
-                    const showPreview =
-                      Boolean(marker.textPreview) &&
-                      (marker.kind === CALL_MARKER_KIND.PAUSE ||
-                        marker.kind === CALL_MARKER_KIND.CUTIN);
+                    const previewText =
+                      marker.kind === CALL_MARKER_KIND.HANDOFF ||
+                      marker.kind === CALL_MARKER_KIND.RETURN
+                        ? marker.reason || ""
+                        : marker.kind === CALL_MARKER_KIND.PAUSE ||
+                            marker.kind === CALL_MARKER_KIND.CUTIN
+                          ? marker.textPreview || ""
+                          : "";
+                    const showPreview = Boolean(previewText);
                     return (
                       <Stack
                         key={marker.id}
@@ -1674,7 +1775,7 @@ export default function CallPlayer({
                               minWidth: 0,
                             }}
                           >
-                            {marker.textPreview}
+                            {previewText}
                           </Typography>
                         )}
                       </Stack>
@@ -1707,6 +1808,7 @@ CallPlayer.propTypes = {
   isLoading: PropTypes.bool,
   embedded: PropTypes.bool,
   after: PropTypes.node,
+  participants: PropTypes.arrayOf(PropTypes.object),
 };
 
 registerStage(LIVE_STAGE_TYPE.CALL, CallPlayer);

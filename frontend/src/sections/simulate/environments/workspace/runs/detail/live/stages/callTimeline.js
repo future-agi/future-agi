@@ -86,9 +86,15 @@ export const buildTurnBars = (
 
 export const buildCallTimeline = (
   rawTurns = [],
-  { callerName = "", agentName = "", recordingDurationMs = null } = {},
+  {
+    callerName = "",
+    agentName = "",
+    recordingDurationMs = null,
+    participants = null,
+  } = {},
 ) => {
   const sourceTurns = Array.isArray(rawTurns) ? rawTurns : [];
+  const declaredParticipants = Array.isArray(participants) ? participants : [];
   const orderedSourceTurns = [...sourceTurns].sort((left, right) => {
     const leftTurn = Number.isFinite(left?.turn) ? left.turn : 0;
     const rightTurn = Number.isFinite(right?.turn) ? right.turn : 0;
@@ -105,6 +111,53 @@ export const buildCallTimeline = (
 
   let inferredCallerName = "";
   let inferredAgentName = "";
+
+  const ensureWorkerEntry = (rawWorkerName, channel = "") => {
+    const displayName =
+      normalizeLabel(rawWorkerName) || CALL_PLAYER_COPY.defaultWorkerLabel;
+    const workerKey = toLowerKey(displayName);
+    const existing = workerMap.get(workerKey);
+    if (existing) {
+      if (!existing.channel && normalizeLabel(channel)) {
+        existing.channel = normalizeLabel(channel);
+      }
+      return existing;
+    }
+    const entry = {
+      id: CALL_LANE_ID.worker(displayName),
+      name: displayName,
+      channel: normalizeLabel(channel),
+      start: null,
+      end: null,
+      hasError: false,
+      returned: false,
+      turnCount: 0,
+      handoffCount: 0,
+      ticks: [],
+    };
+    workerMap.set(workerKey, entry);
+    return entry;
+  };
+
+  declaredParticipants.forEach((participant) => {
+    const declaredRole = toLowerKey(participant?.role);
+    const declaredName = normalizeLabel(participant?.name);
+    if (!declaredName) return;
+    if (declaredRole === LIVE_TURN_ROLE.WORKER) {
+      ensureWorkerEntry(declaredName, participant?.channel);
+    } else if (
+      (declaredRole === "coordinator" ||
+        declaredRole === LIVE_TURN_ROLE.AGENT) &&
+      !inferredAgentName
+    ) {
+      inferredAgentName = declaredName;
+    } else if (
+      (declaredRole === LIVE_TURN_ROLE.CALLER || declaredRole === "customer") &&
+      !inferredCallerName
+    ) {
+      inferredCallerName = declaredName;
+    }
+  });
 
   orderedSourceTurns.forEach((rawTurn, arrayIndex) => {
     const role = normalizeRole(rawTurn?.role);
@@ -151,9 +204,9 @@ export const buildCallTimeline = (
       (toolCall) => toolCall?.status === LIVE_TOOL_CALL_STATUS.ERROR,
     );
 
-    const workerName =
+    const workerEntry =
       role === LIVE_TURN_ROLE.WORKER
-        ? participant || CALL_PLAYER_COPY.defaultWorkerLabel
+        ? ensureWorkerEntry(participant, rawTurn?.channel)
         : null;
 
     const laneId =
@@ -162,7 +215,7 @@ export const buildCallTimeline = (
         : role === LIVE_TURN_ROLE.AGENT
           ? CALL_LANE_ID.AGENT
           : role === LIVE_TURN_ROLE.WORKER
-            ? CALL_LANE_ID.worker(workerName)
+            ? workerEntry.id
             : CALL_LANE_ID.SYSTEM;
 
     const normalizedTurn = {
@@ -188,6 +241,7 @@ export const buildCallTimeline = (
           ? {
               from: normalizeLabel(rawTurn.handoff.from),
               to: normalizeLabel(rawTurn.handoff.to),
+              reason: normalizeLabel(rawTurn.handoff.reason) || null,
             }
           : null,
     };
@@ -295,23 +349,18 @@ export const buildCallTimeline = (
       });
     });
 
-    if (role === LIVE_TURN_ROLE.WORKER) {
-      const existingWorker = workerMap.get(workerName);
-      if (existingWorker) {
-        existingWorker.start = Math.min(existingWorker.start, startSeconds);
-        existingWorker.end = Math.max(existingWorker.end, displayEndSeconds);
-        existingWorker.hasError = existingWorker.hasError || hasErrorToolCall;
-        existingWorker.ticks.push(...workerTicks);
-      } else {
-        workerMap.set(workerName, {
-          id: laneId,
-          name: workerName,
-          start: startSeconds,
-          end: displayEndSeconds,
-          hasError: hasErrorToolCall,
-          ticks: [...workerTicks],
-        });
-      }
+    if (workerEntry) {
+      workerEntry.start =
+        workerEntry.start == null
+          ? startSeconds
+          : Math.min(workerEntry.start, startSeconds);
+      workerEntry.end =
+        workerEntry.end == null
+          ? displayEndSeconds
+          : Math.max(workerEntry.end, displayEndSeconds);
+      workerEntry.hasError = workerEntry.hasError || hasErrorToolCall;
+      workerEntry.turnCount += 1;
+      workerEntry.ticks.push(...workerTicks);
     }
 
     turns.push(normalizedTurn);
@@ -327,10 +376,133 @@ export const buildCallTimeline = (
     normalizeLabel(agentName) ||
     CALL_PLAYER_COPY.defaultAgentLabel;
 
+  const isCallerParticipant = (participantName) => {
+    const normalizedKey = toLowerKey(participantName);
+    return (
+      normalizedKey === toLowerKey(resolvedCallerLabel) ||
+      normalizedKey === LIVE_TURN_ROLE.CALLER ||
+      normalizedKey === "customer"
+    );
+  };
+
+  const isAgentParticipant = (participantName) => {
+    const normalizedKey = toLowerKey(participantName);
+    if (!normalizedKey) return false;
+    return (
+      normalizedKey === toLowerKey(resolvedAgentLabel) ||
+      normalizedKey === LIVE_TURN_ROLE.AGENT ||
+      normalizedKey.includes("coordinator") ||
+      normalizedKey.includes("front desk")
+    );
+  };
+
+  // Ensure workers targeted by a hand-off get a dedicated lane under the
+  // coordinator immediately, even before their own worker turn arrives.
+  turns.forEach((turn) => {
+    if (!turn.handoff) return;
+    [turn.handoff.from, turn.handoff.to].forEach((participantName) => {
+      const key = toLowerKey(participantName);
+      if (
+        !key ||
+        workerMap.has(key) ||
+        isCallerParticipant(participantName) ||
+        isAgentParticipant(participantName) ||
+        key === LIVE_TURN_ROLE.SYSTEM
+      ) {
+        return;
+      }
+      ensureWorkerEntry(participantName);
+    });
+  });
+
   const workers = Array.from(workerMap.values());
+  const workerByLaneId = new Map(workers.map((worker) => [worker.id, worker]));
   const hasSystemTurns = turns.some(
     (turn) => turn.role === LIVE_TURN_ROLE.SYSTEM,
   );
+
+  const resolveParticipantLaneId = (participantName) => {
+    const normalizedKey = toLowerKey(participantName);
+    if (!normalizedKey) return null;
+    const matchedWorker = workerMap.get(normalizedKey);
+    if (matchedWorker) return matchedWorker.id;
+    if (isCallerParticipant(participantName)) {
+      return CALL_LANE_ID.CALLER;
+    }
+    if (isAgentParticipant(participantName)) {
+      return CALL_LANE_ID.AGENT;
+    }
+    if (hasSystemTurns && normalizedKey === LIVE_TURN_ROLE.SYSTEM) {
+      return CALL_LANE_ID.SYSTEM;
+    }
+    return CALL_LANE_ID.AGENT;
+  };
+
+  turns.forEach((turn) => {
+    if (!turn.handoff) return;
+    const fromLaneId = resolveParticipantLaneId(turn.handoff.from);
+    const toLaneId = resolveParticipantLaneId(turn.handoff.to);
+    const isReturnToCoordinator =
+      fromLaneId !== CALL_LANE_ID.AGENT && toLaneId === CALL_LANE_ID.AGENT;
+
+    const fromWorker = workerByLaneId.get(fromLaneId);
+    const toWorker = workerByLaneId.get(toLaneId);
+
+    if (toWorker) {
+      toWorker.handoffCount += 1;
+      toWorker.start =
+        toWorker.start == null
+          ? turn.start
+          : Math.min(toWorker.start, turn.start);
+      toWorker.end =
+        toWorker.end == null
+          ? Math.max(
+              turn.start + CALL_TIMELINE_LAYOUT.MIN_TURN_DISPLAY_SECONDS,
+              maxEndSeconds,
+            )
+          : Math.max(
+              toWorker.end,
+              turn.start + CALL_TIMELINE_LAYOUT.MIN_TURN_DISPLAY_SECONDS,
+            );
+    }
+
+    if (fromWorker) {
+      fromWorker.handoffCount += 1;
+      if (isReturnToCoordinator) {
+        fromWorker.returned = true;
+      }
+      fromWorker.start =
+        fromWorker.start == null
+          ? Math.max(
+              0,
+              turn.start - CALL_TIMELINE_LAYOUT.MIN_TURN_DISPLAY_SECONDS,
+            )
+          : Math.min(fromWorker.start, turn.start);
+      fromWorker.end =
+        fromWorker.end == null
+          ? turn.start
+          : Math.max(fromWorker.end, turn.start);
+    }
+
+    markers.push({
+      id: `${turn.id}-handoff`,
+      kind: isReturnToCoordinator
+        ? CALL_MARKER_KIND.RETURN
+        : CALL_MARKER_KIND.HANDOFF,
+      at: turn.start,
+      turnIndex: turn.index,
+      turnId: turn.id,
+      fromLaneId,
+      toLaneId,
+      from: turn.handoff.from,
+      to: turn.handoff.to,
+      reason: turn.handoff.reason,
+      label: CALL_PLAYER_COPY.handoffMarkerLabel(
+        turn.handoff.from,
+        turn.handoff.to,
+      ),
+    });
+  });
 
   const lanes = [
     {
@@ -363,59 +535,6 @@ export const buildCallTimeline = (
         ]
       : []),
   ];
-
-  const resolveParticipantLaneId = (participantName) => {
-    const normalizedKey = toLowerKey(participantName);
-    if (!normalizedKey) return null;
-    const matchedWorker = workers.find(
-      (worker) => toLowerKey(worker.name) === normalizedKey,
-    );
-    if (matchedWorker) return matchedWorker.id;
-    if (
-      normalizedKey === toLowerKey(resolvedCallerLabel) ||
-      normalizedKey === LIVE_TURN_ROLE.CALLER
-    ) {
-      return CALL_LANE_ID.CALLER;
-    }
-    if (
-      normalizedKey === toLowerKey(resolvedAgentLabel) ||
-      normalizedKey === LIVE_TURN_ROLE.AGENT ||
-      normalizedKey.includes("coordinator") ||
-      normalizedKey.includes("front desk")
-    ) {
-      return CALL_LANE_ID.AGENT;
-    }
-    if (hasSystemTurns && normalizedKey === LIVE_TURN_ROLE.SYSTEM) {
-      return CALL_LANE_ID.SYSTEM;
-    }
-    return CALL_LANE_ID.AGENT;
-  };
-
-  turns.forEach((turn) => {
-    if (!turn.handoff) return;
-    const fromLaneId = resolveParticipantLaneId(turn.handoff.from);
-    const toLaneId = resolveParticipantLaneId(turn.handoff.to);
-    const isReturnToCoordinator =
-      fromLaneId !== CALL_LANE_ID.AGENT && toLaneId === CALL_LANE_ID.AGENT;
-
-    markers.push({
-      id: `${turn.id}-handoff`,
-      kind: isReturnToCoordinator
-        ? CALL_MARKER_KIND.RETURN
-        : CALL_MARKER_KIND.HANDOFF,
-      at: turn.start,
-      turnIndex: turn.index,
-      turnId: turn.id,
-      fromLaneId,
-      toLaneId,
-      from: turn.handoff.from,
-      to: turn.handoff.to,
-      label: CALL_PLAYER_COPY.handoffMarkerLabel(
-        turn.handoff.from,
-        turn.handoff.to,
-      ),
-    });
-  });
 
   markers.sort((left, right) => {
     if (left.at !== right.at) return left.at - right.at;

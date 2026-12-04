@@ -1,0 +1,431 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "src/utils/test-utils";
+
+import {
+  LIVE_TRIAL_STATE,
+  LIVE_TRIAL_VERDICT,
+} from "src/api/simulate-environments/liveRun.constants";
+import {
+  LIVE_AGENT_CONNECTOR,
+  LIVE_STAGE_TYPE,
+} from "../../stageRegistry.constants";
+import CallPlayer from "../../stages/CallPlayer";
+import ThreadView from "../../stages/ThreadView";
+import { buildCallTimeline } from "../../stages/callTimeline";
+import {
+  LIVE_TOOL_CALL_STATUS,
+  LIVE_TURN_ROLE,
+} from "../participants.constants";
+
+const mockSetTime = vi.fn();
+
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+
+vi.mock(
+  "src/sections/simulate/environments/components/usePrefersReducedMotion",
+  () => ({
+    default: () => true,
+  }),
+);
+
+vi.mock(
+  "src/components/multi-track-audio-player/MultiTrackAudioPlayer",
+  () => ({
+    default: function MockAudioPlayer(props) {
+      return (
+        <button
+          type="button"
+          data-testid="mock-init-multitrack"
+          onClick={() =>
+            props.onInstance?.({
+              multitrack: { setTime: mockSetTime },
+              wavesurfers: [{ on: vi.fn(() => vi.fn()) }],
+            })
+          }
+        >
+          Init audio
+        </button>
+      );
+    },
+    MemoizedBarsIcon: () => null,
+  }),
+);
+
+vi.mock("src/hooks/use-stereo-channels", () => ({
+  default: () => ({
+    assistantUrl: "",
+    customerUrl: "",
+    assistantPeaks: null,
+    customerPeaks: null,
+    loading: false,
+    error: null,
+  }),
+}));
+
+const MULTI_WORKER_VOICE_TURNS = [
+  {
+    scenario_key: "multi-voice__t1",
+    turn: 0,
+    role: LIVE_TURN_ROLE.CALLER,
+    participant: "Margaret Whitaker",
+    start_ms: 0,
+    end_ms: 3400,
+    text: "Can you check order 1042 and upgrade shipping?",
+    truncated: false,
+    interrupted: false,
+    tool_calls: [],
+    handoff: null,
+  },
+  {
+    scenario_key: "multi-voice__t1",
+    turn: 1,
+    role: LIVE_TURN_ROLE.AGENT,
+    participant: "Front desk",
+    start_ms: 4000,
+    end_ms: 9200,
+    text: "Let me check with Escalations and Shipping specialist.",
+    truncated: false,
+    interrupted: false,
+    tool_calls: [
+      {
+        id: "tc_order",
+        name: "lookup_order",
+        status: LIVE_TOOL_CALL_STATUS.OK,
+        latency_ms: 110,
+        args_preview: '{"order_id":"1042"}',
+        result_preview: '{"eligible":true}',
+      },
+    ],
+    handoff: {
+      from: "Front desk",
+      to: "Escalations",
+      reason: "Waiver check",
+    },
+  },
+  {
+    scenario_key: "multi-voice__t1",
+    turn: 2,
+    role: LIVE_TURN_ROLE.WORKER,
+    participant: "Escalations",
+    start_ms: 10000,
+    end_ms: 16000,
+    text: "Waiver approved on order 1042.",
+    truncated: false,
+    interrupted: false,
+    tool_calls: [
+      {
+        id: "tc_waiver",
+        name: "approve_waiver",
+        status: LIVE_TOOL_CALL_STATUS.OK,
+        latency_ms: 85,
+        args_preview: '{"order_id":"1042"}',
+        result_preview: '{"approved":true}',
+      },
+    ],
+    handoff: null,
+  },
+  {
+    scenario_key: "multi-voice__t1",
+    turn: 3,
+    role: LIVE_TURN_ROLE.WORKER,
+    participant: "Shipping specialist",
+    start_ms: 16500,
+    end_ms: 22500,
+    text: "Shipment upgraded to overnight air.",
+    truncated: false,
+    interrupted: false,
+    tool_calls: [
+      {
+        id: "tc_ship",
+        name: "shipment_status",
+        status: LIVE_TOOL_CALL_STATUS.OK,
+        latency_ms: 55,
+        args_preview: '{"order_id":"1042"}',
+        result_preview: '{"tier":"overnight"}',
+      },
+    ],
+    handoff: {
+      from: "Front desk",
+      to: "Shipping specialist",
+      reason: "Courier upgrade",
+    },
+  },
+  {
+    scenario_key: "multi-voice__t1",
+    turn: 4,
+    role: LIVE_TURN_ROLE.AGENT,
+    participant: "Front desk",
+    start_ms: 23000,
+    end_ms: 27000,
+    text: "Escalations approved your waiver and Shipping upgraded you to overnight.",
+    truncated: false,
+    interrupted: false,
+    tool_calls: [],
+    handoff: {
+      from: "Escalations",
+      to: "Front desk",
+    },
+  },
+  {
+    scenario_key: "multi-voice__t1",
+    turn: 5,
+    role: LIVE_TURN_ROLE.AGENT,
+    participant: "Front desk",
+    start_ms: 31000,
+    end_ms: 35000,
+    text: "Tracking confirmation is on its way.",
+    truncated: false,
+    interrupted: false,
+    tool_calls: [],
+    handoff: {
+      from: "Shipping specialist",
+      to: "Front desk",
+    },
+  },
+];
+
+beforeEach(() => {
+  mockSetTime.mockClear();
+  Element.prototype.scrollIntoView = vi.fn();
+  Element.prototype.scrollTo = vi.fn();
+});
+
+describe("Multi-agent CallPlayer worker lanes and hand-off Moments", () => {
+  it("orders dedicated worker lanes under the coordinator and creates worker lanes on early hand-off", () => {
+    const earlyHandoffTimeline = buildCallTimeline([
+      MULTI_WORKER_VOICE_TURNS[0],
+      MULTI_WORKER_VOICE_TURNS[1],
+    ]);
+
+    expect(
+      earlyHandoffTimeline.lanes.map((lane) => `${lane.role}:${lane.label}`),
+    ).toEqual([
+      "caller:Margaret Whitaker",
+      "agent:Front desk",
+      "worker:Escalations",
+    ]);
+    expect(earlyHandoffTimeline.workers[0].start).toBe(4);
+    expect(earlyHandoffTimeline.workers[0].end).toBeGreaterThanOrEqual(4.35);
+  });
+
+  it("renders distinct worker lanes, hand-off arrows, clickable Moments jumping to hand-off timestamp, and expandable SequenceDiagram", () => {
+    const run = {
+      agent: {
+        type_stage: LIVE_STAGE_TYPE.CALL,
+        connector: LIVE_AGENT_CONNECTOR.VAPI,
+        provider: LIVE_AGENT_CONNECTOR.VAPI,
+        multi_agent: true,
+      },
+      versions: { agent_label: "v4" },
+      listen_live: { available: false, reason: "call_ended" },
+    };
+    const trial = {
+      call_execution_id: "call-multi-voice-1",
+      scenario_key: "multi-voice__t1",
+      persona_label: "Margaret Whitaker",
+      state: LIVE_TRIAL_STATE.DONE,
+      verdict: LIVE_TRIAL_VERDICT.PASSED,
+      ended_reason: {
+        code: "simulator-ended-call",
+        domain: "simulator",
+        text: "Caller ended the call",
+      },
+    };
+    const evidence = {
+      turns: MULTI_WORKER_VOICE_TURNS,
+      recording: {
+        combined_url: "https://storage.example/recordings/multi-voice.mp4",
+        stereo_url: null,
+        customer_url: null,
+        assistant_url: null,
+        duration_ms: 38000,
+      },
+      listen: { available: false, url: null, reason: "call_ended" },
+      final: true,
+    };
+
+    const { container } = render(
+      <CallPlayer run={run} trial={trial} evidence={evidence} isLive={false} />,
+    );
+
+    const laneNodes = Array.from(
+      container.querySelectorAll("[data-lane-role]"),
+    );
+    expect(
+      laneNodes.map((node) => node.getAttribute("data-lane-role")),
+    ).toEqual(["caller", "agent", "worker", "worker"]);
+    expect(
+      laneNodes
+        .filter((node) => node.getAttribute("data-lane-role") === "worker")
+        .map((node) => node.getAttribute("data-lane-name")),
+    ).toEqual(["Escalations", "Shipping specialist"]);
+
+    const handoffArrows = screen.getAllByTestId("call-handoff-arrow");
+    expect(handoffArrows).toHaveLength(4);
+
+    fireEvent.click(screen.getByTestId("mock-init-multitrack"));
+
+    const momentsPanel = screen.getByTestId("call-moments-panel");
+    const shippingMoment = within(momentsPanel)
+      .getByText("Front desk → Shipping specialist")
+      .closest('[data-testid="call-moment-handoff"]');
+    expect(shippingMoment).toBeTruthy();
+    expect(shippingMoment).toHaveTextContent("Courier upgrade");
+
+    fireEvent.click(shippingMoment);
+    expect(shippingMoment).toHaveAttribute("data-active", "true");
+    expect(mockSetTime).toHaveBeenLastCalledWith(16.5);
+    expect(screen.getByTestId("call-active-utterance")).toHaveTextContent(
+      "Shipment upgraded to overnight air.",
+    );
+    expect(screen.getByTestId("call-player-time")).toHaveTextContent(
+      "0:16 / 0:38",
+    );
+
+    // Compact participants strip is visible with expandable SequenceDiagram.
+    expect(screen.getByTestId("live-participants-strip")).toHaveAttribute(
+      "data-variant",
+      "compact",
+    );
+    fireEvent.click(screen.getByTestId("participants-toggle-sequence"));
+    expect(
+      screen.getByTestId("live-participants-sequence-panel"),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps single-agent voice calls free of participants strip and worker lanes", () => {
+    const { container } = render(
+      <CallPlayer
+        run={{
+          agent: {
+            type_stage: LIVE_STAGE_TYPE.CALL,
+            connector: LIVE_AGENT_CONNECTOR.VAPI,
+            provider: LIVE_AGENT_CONNECTOR.VAPI,
+            multi_agent: false,
+          },
+        }}
+        trial={{
+          call_execution_id: "call-single-1",
+          persona_label: "Margaret Whitaker",
+          state: LIVE_TRIAL_STATE.RUNNING,
+        }}
+        evidence={{
+          turns: [
+            MULTI_WORKER_VOICE_TURNS[0],
+            { ...MULTI_WORKER_VOICE_TURNS[1], handoff: null },
+          ],
+          recording: null,
+          listen: { available: false, url: null, reason: "not_connected" },
+          final: false,
+        }}
+        isLive
+      />,
+    );
+
+    expect(
+      screen.queryByTestId("live-participants-strip"),
+    ).not.toBeInTheDocument();
+    expect(container.querySelector('[data-lane-role="worker"]')).toBeNull();
+  });
+});
+
+describe("Multi-agent and multi-channel ThreadView", () => {
+  it("renders coordinator/worker badges, multi-channel participants strip, and hand-off divider with optional reason", () => {
+    const multiChannelRun = {
+      agent: {
+        type_stage: LIVE_STAGE_TYPE.CHAT,
+        connector: LIVE_AGENT_CONNECTOR.GITHUB,
+        multi_agent: true,
+      },
+      participants: [
+        {
+          id: "coord",
+          name: "Front desk",
+          role: "coordinator",
+          channel: "voice",
+        },
+        { id: "esc", name: "Escalations", role: "worker", channel: "chat" },
+      ],
+    };
+
+    render(
+      <ThreadView
+        run={multiChannelRun}
+        trial={{
+          call_execution_id: "chat-mc-1",
+          persona_label: "Margaret Whitaker",
+          state: LIVE_TRIAL_STATE.DONE,
+          verdict: LIVE_TRIAL_VERDICT.PASSED,
+        }}
+        evidence={{
+          turns: [
+            { ...MULTI_WORKER_VOICE_TURNS[0], channel: "voice" },
+            { ...MULTI_WORKER_VOICE_TURNS[1], channel: "voice" },
+            {
+              ...MULTI_WORKER_VOICE_TURNS[2],
+              channel: "chat",
+              handoff: {
+                from: "Front desk",
+                to: "Escalations",
+                reason: "Policy override needed",
+              },
+            },
+          ],
+          final: true,
+        }}
+        isLive={false}
+      />,
+    );
+
+    expect(screen.getByTestId("live-participants-strip")).toBeInTheDocument();
+    expect(screen.getByTestId("turn-coordinator-badge")).toHaveTextContent(
+      "Coordinator",
+    );
+    expect(screen.getByTestId("turn-worker-badge")).toHaveTextContent(
+      "Escalations · Worker",
+    );
+    expect(screen.getAllByTestId("turn-channel-badge").length).toBeGreaterThan(
+      0,
+    );
+
+    const dividers = screen.getAllByTestId("turn-handoff-divider");
+    expect(dividers[1]).toHaveTextContent(
+      "Handed off from Front desk to Escalations · Policy override needed",
+    );
+  });
+
+  it("keeps single-agent ThreadView free of participants strip and multi-agent badges", () => {
+    render(
+      <ThreadView
+        run={{
+          agent: {
+            type_stage: LIVE_STAGE_TYPE.CHAT,
+            connector: LIVE_AGENT_CONNECTOR.GITHUB,
+            multi_agent: false,
+          },
+        }}
+        trial={{
+          call_execution_id: "chat-single-1",
+          persona_label: "Margaret Whitaker",
+          state: LIVE_TRIAL_STATE.RUNNING,
+        }}
+        evidence={{
+          turns: [
+            MULTI_WORKER_VOICE_TURNS[0],
+            { ...MULTI_WORKER_VOICE_TURNS[1], handoff: null },
+          ],
+          final: false,
+        }}
+        isLive
+      />,
+    );
+
+    expect(
+      screen.queryByTestId("live-participants-strip"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("turn-coordinator-badge"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("turn-worker-badge")).not.toBeInTheDocument();
+  });
+});

@@ -67,8 +67,12 @@ export const THREAD_VIEW_COPY = Object.freeze({
   toolEmptyResultPlaceholder: "No result preview",
   truncatedNotice: "Truncated to stay within live payload limits",
   interruptedLabel: "Interrupted",
-  handoffLabel: (fromParticipant, toParticipant) =>
-    `Handed off from ${fromParticipant} to ${toParticipant}`,
+  coordinatorBadge: "Coordinator",
+  workerBadge: "Worker",
+  handoffLabel: (fromParticipant, toParticipant, reason = null) => {
+    const baseLabel = `Handed off from ${fromParticipant} to ${toParticipant}`;
+    return reason ? `${baseLabel} · ${reason}` : baseLabel;
+  },
   emptyLiveTitle: "Waiting for the first message…",
   emptyLiveBody: "Turns and tool calls appear here as the conversation runs.",
   emptySettledTitle: "No messages captured for this conversation.",

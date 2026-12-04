@@ -14,6 +14,7 @@ import {
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge/StatusBadge";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import {
   ToolCallCard,
@@ -34,6 +35,7 @@ import {
   THREAD_VIEW_COPY,
   TOOL_CALL_STATUS_DOT_COLOR,
 } from "./live/stages/threadView.constants";
+import { formatChannelLabel } from "./live/participants/participants.utils";
 import {
   formatToolArgsSummary,
   parsePreviewValue,
@@ -345,7 +347,11 @@ function HandoffDivider({ handoff }) {
       >
         <Iconify icon="solar:transfer-horizontal-linear" width={13} />
         <Typography sx={{ typography: "s3", color: "inherit" }}>
-          {THREAD_VIEW_COPY.handoffLabel(handoff.from, handoff.to)}
+          {THREAD_VIEW_COPY.handoffLabel(
+            handoff.from,
+            handoff.to,
+            handoff.reason,
+          )}
         </Typography>
       </Stack>
       <Box sx={{ flex: 1, borderTop: "1px dashed", borderColor: "divider" }} />
@@ -356,6 +362,7 @@ HandoffDivider.propTypes = {
   handoff: PropTypes.shape({
     from: PropTypes.string,
     to: PropTypes.string,
+    reason: PropTypes.string,
   }),
 };
 
@@ -480,6 +487,12 @@ function ThreadTurnRow({
         ? "status.info.bg"
         : "background.paper";
 
+  const speakerKey = (turn.speakerName || "").trim().toLowerCase();
+  const handoffFromKey = (turn.handoff?.from || "").trim().toLowerCase();
+  const isOutgoingHandoff = Boolean(
+    turn.handoff && speakerKey && handoffFromKey === speakerKey,
+  );
+
   return (
     <Stack
       ref={rowRef}
@@ -498,7 +511,9 @@ function ThreadTurnRow({
           }),
       }}
     >
-      {turn.handoff && <HandoffDivider handoff={turn.handoff} />}
+      {turn.handoff && !isOutgoingHandoff && (
+        <HandoffDivider handoff={turn.handoff} />
+      )}
       {!hasText && flagged && <FailedHereMarker />}
       {toolCalls.map((toolCall, toolCallIndex) => (
         <ExpandableToolCall
@@ -543,23 +558,54 @@ function ThreadTurnRow({
               alignItems="center"
               spacing={0.75}
               flexWrap="wrap"
+              useFlexGap
             >
-              {isWorker && (
-                <Iconify
-                  icon="solar:users-group-rounded-linear"
-                  width={12}
-                  sx={{ color: speakerColor, flexShrink: 0 }}
+              {isWorker ? (
+                <StatusBadge
+                  role="info"
+                  size="sm"
+                  dot={false}
+                  icon={
+                    <Iconify
+                      icon="solar:users-group-rounded-linear"
+                      width={12}
+                    />
+                  }
+                  label={speakerLabel}
+                  data-testid="turn-worker-badge"
+                />
+              ) : (
+                <>
+                  <Typography
+                    sx={{
+                      typography: "s3",
+                      fontWeight: 600,
+                      color: speakerColor,
+                    }}
+                  >
+                    {speakerLabel}
+                  </Typography>
+                  {isMultiAgent && isAgent && (
+                    <StatusBadge
+                      role="discovery"
+                      size="sm"
+                      dot={false}
+                      label={THREAD_VIEW_COPY.coordinatorBadge}
+                      data-testid="turn-coordinator-badge"
+                    />
+                  )}
+                </>
+              )}
+              {turn.channel && (
+                <StatusBadge
+                  role="neutral"
+                  variant="badge"
+                  size="sm"
+                  dot={false}
+                  label={formatChannelLabel(turn.channel)}
+                  data-testid="turn-channel-badge"
                 />
               )}
-              <Typography
-                sx={{
-                  typography: "s3",
-                  fontWeight: 600,
-                  color: speakerColor,
-                }}
-              >
-                {speakerLabel}
-              </Typography>
               {turn.interrupted && (
                 <Typography
                   sx={{
@@ -588,6 +634,9 @@ function ThreadTurnRow({
             {turn.truncated && <TruncatedNotice />}
           </Box>
         </Stack>
+      )}
+      {turn.handoff && isOutgoingHandoff && (
+        <HandoffDivider handoff={turn.handoff} />
       )}
     </Stack>
   );
@@ -965,6 +1014,7 @@ ChatTranscriptPane.propTypes = {
       handoff: PropTypes.shape({
         from: PropTypes.string,
         to: PropTypes.string,
+        reason: PropTypes.string,
       }),
       toolCalls: PropTypes.any,
       toolLabel: PropTypes.string,

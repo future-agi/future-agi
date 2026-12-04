@@ -132,7 +132,14 @@ export function mapLiveTurnsToTranscript(orderedTurns) {
     text: turn.text ?? "",
     truncated: Boolean(turn.truncated),
     interrupted: Boolean(turn.interrupted),
-    handoff: turn.handoff ?? null,
+    channel: turn.channel || null,
+    handoff: turn.handoff
+      ? {
+          from: turn.handoff.from,
+          to: turn.handoff.to,
+          reason: turn.handoff.reason || null,
+        }
+      : null,
     toolCalls: Array.isArray(turn.tool_calls) ? turn.tool_calls : [],
   }));
 }

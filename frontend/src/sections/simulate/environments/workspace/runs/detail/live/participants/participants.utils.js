@@ -1,0 +1,917 @@
+import {
+  FINAL_LIVE_TRIAL_STATES,
+  LIVE_TRIAL_VERDICT,
+} from "src/api/simulate-environments/liveRun.constants";
+import { COORDINATOR_ID } from "../../participants/participantsFromRecord";
+import { SEQUENCE_COPY } from "../../participants/sequence.constants";
+import { sequenceOf } from "../../participants/sequenceOf";
+import {
+  LIVE_PARTICIPANT_CHANNEL_ICONS,
+  LIVE_PARTICIPANT_CHANNEL_LABELS,
+  LIVE_PARTICIPANT_ROLE,
+  LIVE_PARTICIPANT_STATE,
+  LIVE_PARTICIPANTS_COPY,
+  LIVE_TOOL_CALL_STATUS,
+  LIVE_TURN_ROLE,
+} from "./participants.constants";
+
+const normalizeLabel = (value) =>
+  typeof value === "string" ? value.trim() : "";
+
+export const normalizeParticipantKey = (value) =>
+  normalizeLabel(value).toLowerCase();
+
+const slugifyWorkerKey = (value) =>
+  normalizeParticipantKey(value)
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "") || "worker";
+
+const workerNodeIdFor = (name) => `worker:${slugifyWorkerKey(name)}`;
+
+const toSafeSeconds = (milliseconds) => {
+  if (typeof milliseconds !== "number" || !Number.isFinite(milliseconds)) {
+    return null;
+  }
+  return Math.max(0, milliseconds / 1000);
+};
+
+const parseToolPreview = (preview) => {
+  if (preview == null) return null;
+  if (typeof preview !== "string") return preview;
+  const trimmed = preview.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return trimmed;
+    }
+  }
+  return trimmed;
+};
+
+export function getParticipantInitials(name) {
+  const words = normalizeLabel(name).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return "";
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return words
+    .slice(0, 2)
+    .map((word) => word[0].toUpperCase())
+    .join("");
+}
+
+export function formatChannelLabel(channel) {
+  const normalized = normalizeParticipantKey(channel);
+  if (!normalized) return "";
+  if (
+    Object.prototype.hasOwnProperty.call(
+      LIVE_PARTICIPANT_CHANNEL_LABELS,
+      normalized,
+    )
+  ) {
+    return LIVE_PARTICIPANT_CHANNEL_LABELS[normalized];
+  }
+  const spaced = normalized.replace(/[_-]+/g, " ");
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+export function getChannelIcon(channel) {
+  const normalized = normalizeParticipantKey(channel);
+  if (
+    normalized &&
+    Object.prototype.hasOwnProperty.call(
+      LIVE_PARTICIPANT_CHANNEL_ICONS,
+      normalized,
+    )
+  ) {
+    return LIVE_PARTICIPANT_CHANNEL_ICONS[normalized];
+  }
+  return "solar:chat-round-dots-linear";
+}
+
+export function extractTurnHandoff(turn) {
+  const handoff = turn?.handoff;
+  if (!handoff || typeof handoff !== "object") return null;
+  const from = normalizeLabel(handoff.from);
+  const to = normalizeLabel(handoff.to);
+  if (!from || !to) return null;
+  const reason = normalizeLabel(handoff.reason) || null;
+  return { from, to, reason };
+}
+
+export function orderLiveTurns(rawTurns) {
+  if (!Array.isArray(rawTurns) || rawTurns.length === 0) return [];
+  return rawTurns
+    .map((turn, originalIndex) => ({ turn, originalIndex }))
+    .sort((left, right) => {
+      const leftTurn = Number.isFinite(left.turn?.turn)
+        ? left.turn.turn
+        : left.originalIndex;
+      const rightTurn = Number.isFinite(right.turn?.turn)
+        ? right.turn.turn
+        : right.originalIndex;
+      if (leftTurn !== rightTurn) return leftTurn - rightTurn;
+      const leftStart = Number.isFinite(left.turn?.start_ms)
+        ? left.turn.start_ms
+        : left.originalIndex;
+      const rightStart = Number.isFinite(right.turn?.start_ms)
+        ? right.turn.start_ms
+        : right.originalIndex;
+      if (leftStart !== rightStart) return leftStart - rightStart;
+      return left.originalIndex - right.originalIndex;
+    })
+    .map((entry) => entry.turn);
+}
+
+function resolveDeclaredParticipants(run, participantsProp) {
+  if (Array.isArray(participantsProp)) return participantsProp;
+  if (Array.isArray(run?.participants)) return run.participants;
+  return [];
+}
+
+function normalizeDeclaredRole(role) {
+  const key = normalizeParticipantKey(role);
+  if (
+    key === LIVE_PARTICIPANT_ROLE.CALLER ||
+    key === "customer" ||
+    key === "user"
+  ) {
+    return LIVE_PARTICIPANT_ROLE.CALLER;
+  }
+  if (
+    key === LIVE_PARTICIPANT_ROLE.COORDINATOR ||
+    key === LIVE_TURN_ROLE.AGENT ||
+    key === "assistant"
+  ) {
+    return LIVE_PARTICIPANT_ROLE.COORDINATOR;
+  }
+  if (key === LIVE_PARTICIPANT_ROLE.WORKER || key === "participant") {
+    return LIVE_PARTICIPANT_ROLE.WORKER;
+  }
+  return null;
+}
+
+function inferDefaultStageChannel(run) {
+  const typeStage = normalizeParticipantKey(run?.agent?.type_stage);
+  if (typeStage === "call") return "voice";
+  if (typeStage === "chat") return "chat";
+  if (typeStage === "tool_log") return "mcp";
+  return "";
+}
+
+export function deriveLiveParticipantsModel({
+  run = null,
+  trial = null,
+  evidence = null,
+  isLive = undefined,
+  participants = null,
+} = {}) {
+  const orderedTurns = orderLiveTurns(evidence?.turns);
+  const declared = resolveDeclaredParticipants(run, participants);
+
+  const isTrialFinal =
+    Boolean(evidence?.final) ||
+    (trial?.state != null && FINAL_LIVE_TRIAL_STATES.has(trial.state));
+  const effectiveIsLive =
+    typeof isLive === "boolean" ? isLive && !isTrialFinal : !isTrialFinal;
+  const trialFailed = trial?.verdict === LIVE_TRIAL_VERDICT.FAILED;
+
+  const declaredCaller = declared.find(
+    (entry) =>
+      normalizeDeclaredRole(entry?.role) === LIVE_PARTICIPANT_ROLE.CALLER,
+  );
+  const declaredCoordinator = declared.find(
+    (entry) =>
+      normalizeDeclaredRole(entry?.role) === LIVE_PARTICIPANT_ROLE.COORDINATOR,
+  );
+  const declaredWorkers = declared.filter(
+    (entry) =>
+      normalizeDeclaredRole(entry?.role) === LIVE_PARTICIPANT_ROLE.WORKER,
+  );
+
+  const firstCallerTurn = orderedTurns.find(
+    (turn) =>
+      turn?.role === LIVE_TURN_ROLE.CALLER && normalizeLabel(turn?.participant),
+  );
+  const firstAgentTurn = orderedTurns.find(
+    (turn) =>
+      turn?.role === LIVE_TURN_ROLE.AGENT && normalizeLabel(turn?.participant),
+  );
+
+  const callerName =
+    normalizeLabel(trial?.persona_label) ||
+    normalizeLabel(declaredCaller?.name) ||
+    normalizeLabel(firstCallerTurn?.participant) ||
+    LIVE_PARTICIPANTS_COPY.defaultCallerName;
+
+  const coordinatorName =
+    normalizeLabel(declaredCoordinator?.name) ||
+    normalizeLabel(firstAgentTurn?.participant) ||
+    LIVE_PARTICIPANTS_COPY.defaultCoordinatorName;
+
+  const defaultChannel = inferDefaultStageChannel(run);
+  const callerKey = normalizeParticipantKey(callerName);
+  const coordinatorKey = normalizeParticipantKey(coordinatorName);
+
+  const isCallerName = (name) => {
+    const key = normalizeParticipantKey(name);
+    return (
+      Boolean(key) &&
+      (key === callerKey ||
+        key === LIVE_TURN_ROLE.CALLER ||
+        key === "customer" ||
+        key === "user")
+    );
+  };
+
+  const isCoordinatorName = (name) => {
+    const key = normalizeParticipantKey(name);
+    if (!key) return false;
+    if (
+      key === coordinatorKey ||
+      key === LIVE_TURN_ROLE.AGENT ||
+      key === LIVE_PARTICIPANT_ROLE.COORDINATOR
+    ) {
+      return true;
+    }
+    if (
+      coordinatorKey === LIVE_PARTICIPANT_ROLE.COORDINATOR &&
+      (key.includes("coordinator") || key.includes("front desk"))
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  const workerByKey = new Map();
+  const ensureWorker = (name, declaredEntry = null) => {
+    const displayName =
+      normalizeLabel(name) || LIVE_PARTICIPANTS_COPY.defaultWorkerName;
+    const key = normalizeParticipantKey(displayName);
+    const existing = workerByKey.get(key);
+    if (existing) {
+      if (!existing.channel && normalizeLabel(declaredEntry?.channel)) {
+        existing.channel = normalizeLabel(declaredEntry.channel);
+      }
+      return existing;
+    }
+    const node = {
+      id: workerNodeIdFor(displayName),
+      name: displayName,
+      initials: getParticipantInitials(displayName),
+      role: LIVE_PARTICIPANT_ROLE.WORKER,
+      channel: normalizeLabel(declaredEntry?.channel) || "",
+      declared: Boolean(declaredEntry),
+      turnCount: 0,
+      handoffInCount: 0,
+      handoffOutCount: 0,
+      handoffCount: 0,
+      toolCallCount: 0,
+      errorCount: 0,
+      returned: false,
+      lastTurnIndex: -1,
+      state: LIVE_PARTICIPANT_STATE.IDLE,
+      isActive: false,
+    };
+    workerByKey.set(key, node);
+    return node;
+  };
+
+  declaredWorkers.forEach((entry) => {
+    if (normalizeLabel(entry?.name)) {
+      ensureWorker(entry.name, entry);
+    }
+  });
+
+  orderedTurns.forEach((turn) => {
+    if (turn?.role === LIVE_TURN_ROLE.WORKER) {
+      const workerName =
+        normalizeLabel(turn?.participant) ||
+        LIVE_PARTICIPANTS_COPY.defaultWorkerName;
+      const worker = ensureWorker(workerName);
+      if (!worker.channel && normalizeLabel(turn?.channel)) {
+        worker.channel = normalizeLabel(turn.channel);
+      }
+    }
+    const handoff = extractTurnHandoff(turn);
+    if (handoff) {
+      if (!isCallerName(handoff.from) && !isCoordinatorName(handoff.from)) {
+        ensureWorker(handoff.from);
+      }
+      if (!isCallerName(handoff.to) && !isCoordinatorName(handoff.to)) {
+        ensureWorker(handoff.to);
+      }
+    }
+  });
+
+  const callerNode = {
+    id: LIVE_PARTICIPANT_ROLE.CALLER,
+    name: callerName,
+    initials: getParticipantInitials(callerName),
+    role: LIVE_PARTICIPANT_ROLE.CALLER,
+    channel: normalizeLabel(declaredCaller?.channel) || "",
+    declared: Boolean(declaredCaller),
+    turnCount: 0,
+    handoffInCount: 0,
+    handoffOutCount: 0,
+    handoffCount: 0,
+    toolCallCount: 0,
+    errorCount: 0,
+    lastTurnIndex: -1,
+    state: LIVE_PARTICIPANT_STATE.IDLE,
+    isActive: false,
+  };
+
+  const coordinatorNode = {
+    id: COORDINATOR_ID,
+    name: coordinatorName,
+    initials: getParticipantInitials(coordinatorName),
+    role: LIVE_PARTICIPANT_ROLE.COORDINATOR,
+    channel: normalizeLabel(declaredCoordinator?.channel) || "",
+    declared: Boolean(declaredCoordinator),
+    turnCount: 0,
+    handoffInCount: 0,
+    handoffOutCount: 0,
+    handoffCount: 0,
+    toolCallCount: 0,
+    errorCount: 0,
+    lastTurnIndex: -1,
+    state: LIVE_PARTICIPANT_STATE.IDLE,
+    isActive: false,
+  };
+
+  const resolveNodeByName = (name) => {
+    const key = normalizeParticipantKey(name);
+    if (!key) return null;
+    if (workerByKey.has(key)) return workerByKey.get(key);
+    if (isCallerName(name)) return callerNode;
+    if (isCoordinatorName(name)) return coordinatorNode;
+    return coordinatorNode;
+  };
+
+  const handoffs = [];
+  let activeNodeId = null;
+  let waitingNodeId = null;
+
+  orderedTurns.forEach((turn, arrayIndex) => {
+    const toolCalls = Array.isArray(turn?.tool_calls) ? turn.tool_calls : [];
+    const errorToolCount = toolCalls.filter(
+      (toolCall) => toolCall?.status === LIVE_TOOL_CALL_STATUS.ERROR,
+    ).length;
+
+    let speakerNode = null;
+    if (turn?.role === LIVE_TURN_ROLE.CALLER) {
+      speakerNode = callerNode;
+    } else if (turn?.role === LIVE_TURN_ROLE.AGENT) {
+      speakerNode = coordinatorNode;
+    } else if (turn?.role === LIVE_TURN_ROLE.WORKER) {
+      speakerNode = ensureWorker(turn?.participant);
+    }
+
+    if (speakerNode) {
+      speakerNode.turnCount += 1;
+      speakerNode.toolCallCount += toolCalls.length;
+      speakerNode.errorCount += errorToolCount;
+      speakerNode.lastTurnIndex = arrayIndex;
+      if (!speakerNode.channel && normalizeLabel(turn?.channel)) {
+        speakerNode.channel = normalizeLabel(turn.channel);
+      }
+      activeNodeId = speakerNode.id;
+      waitingNodeId = null;
+    }
+
+    const handoff = extractTurnHandoff(turn);
+    if (handoff) {
+      const fromNode = resolveNodeByName(handoff.from);
+      const toNode = resolveNodeByName(handoff.to);
+      if (fromNode && toNode && fromNode.id !== toNode.id) {
+        fromNode.handoffOutCount += 1;
+        fromNode.handoffCount += 1;
+        toNode.handoffInCount += 1;
+        toNode.handoffCount += 1;
+
+        const isReturn =
+          fromNode.role === LIVE_PARTICIPANT_ROLE.WORKER &&
+          toNode.role === LIVE_PARTICIPANT_ROLE.COORDINATOR;
+        if (isReturn) {
+          fromNode.returned = true;
+        } else if (toNode.role === LIVE_PARTICIPANT_ROLE.WORKER) {
+          toNode.returned = false;
+        }
+
+        handoffs.push({
+          id: `handoff-${turn?.turn ?? arrayIndex}-${arrayIndex}`,
+          index: handoffs.length,
+          turnIndex: arrayIndex,
+          turnNumber: Number.isFinite(turn?.turn) ? turn.turn : arrayIndex,
+          at: toSafeSeconds(turn?.start_ms) ?? 0,
+          fromId: fromNode.id,
+          toId: toNode.id,
+          fromName: fromNode.name,
+          toName: toNode.name,
+          reason: handoff.reason,
+          isReturn,
+          isError: errorToolCount > 0,
+        });
+
+        activeNodeId = toNode.id;
+        waitingNodeId = isReturn ? null : fromNode.id;
+      }
+    }
+  });
+
+  const workers = Array.from(workerByKey.values());
+  const nodes = [callerNode, coordinatorNode, ...workers];
+
+  nodes.forEach((node) => {
+    const hasUnrecoveredError =
+      node.errorCount > 0 && (trialFailed || effectiveIsLive);
+
+    if (effectiveIsLive) {
+      if (node.id === activeNodeId) {
+        node.isActive = true;
+        node.state = hasUnrecoveredError
+          ? LIVE_PARTICIPANT_STATE.ERROR
+          : node.role === LIVE_PARTICIPANT_ROLE.WORKER
+            ? LIVE_PARTICIPANT_STATE.WORKING
+            : LIVE_PARTICIPANT_STATE.SPEAKING;
+      } else if (node.id === waitingNodeId) {
+        node.state = LIVE_PARTICIPANT_STATE.WAITING;
+      } else if (hasUnrecoveredError) {
+        node.state = LIVE_PARTICIPANT_STATE.ERROR;
+      } else if (
+        node.role === LIVE_PARTICIPANT_ROLE.WORKER &&
+        (node.returned || node.turnCount > 0)
+      ) {
+        node.state = LIVE_PARTICIPANT_STATE.DONE;
+      } else {
+        node.state = LIVE_PARTICIPANT_STATE.IDLE;
+      }
+    } else if (node.role === LIVE_PARTICIPANT_ROLE.WORKER) {
+      if (hasUnrecoveredError) {
+        node.state = LIVE_PARTICIPANT_STATE.ERROR;
+      } else if (node.turnCount > 0 || node.handoffCount > 0) {
+        node.state = LIVE_PARTICIPANT_STATE.DONE;
+      } else {
+        node.state = LIVE_PARTICIPANT_STATE.IDLE;
+      }
+    } else {
+      node.state = LIVE_PARTICIPANT_STATE.IDLE;
+    }
+  });
+
+  const rawChannels = nodes
+    .map((node) => normalizeParticipantKey(node.channel))
+    .filter(Boolean);
+  const uniqueChannels = Array.from(new Set(rawChannels));
+  const channels =
+    uniqueChannels.length > 0
+      ? uniqueChannels
+      : defaultChannel
+        ? [defaultChannel]
+        : [];
+  const hasMultipleChannels = uniqueChannels.length > 1;
+
+  const agentParticipantCount = 1 + workers.length;
+  const shouldShow = agentParticipantCount > 1 || handoffs.length > 0;
+
+  return {
+    shouldShow,
+    isLive: effectiveIsLive,
+    agentParticipantCount,
+    caller: callerNode,
+    coordinator: coordinatorNode,
+    workers,
+    nodes,
+    handoffs,
+    activeNodeId: effectiveIsLive ? activeNodeId : null,
+    channels,
+    hasMultipleChannels,
+  };
+}
+
+export function turnMatchesParticipant(turn, participantId, model) {
+  if (!participantId || !model) return true;
+  if (!turn) return false;
+
+  const role = turn.originalRole || turn.role;
+  if (
+    participantId === LIVE_PARTICIPANT_ROLE.CALLER &&
+    (role === LIVE_TURN_ROLE.CALLER || role === "customer")
+  ) {
+    return true;
+  }
+  if (participantId === COORDINATOR_ID && role === LIVE_TURN_ROLE.AGENT) {
+    return true;
+  }
+  if (role === LIVE_TURN_ROLE.WORKER) {
+    const workerId = workerNodeIdFor(
+      turn.speakerName ||
+        turn.participant ||
+        LIVE_PARTICIPANTS_COPY.defaultWorkerName,
+    );
+    if (workerId === participantId) return true;
+  }
+
+  const handoff = extractTurnHandoff(turn);
+  if (handoff) {
+    const matchedNode = model.nodes.find((node) => node.id === participantId);
+    if (matchedNode) {
+      const targetKey = normalizeParticipantKey(matchedNode.name);
+      if (
+        normalizeParticipantKey(handoff.from) === targetKey ||
+        normalizeParticipantKey(handoff.to) === targetKey
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function mapToolCallsForSequence(toolCalls, parentKey, baseSeconds, turnKey) {
+  if (!Array.isArray(toolCalls) || toolCalls.length === 0) return [];
+  return toolCalls.map((toolCall, toolIndex) => {
+    const callKey = toolCall?.id
+      ? `${turnKey}-${toolCall.id}`
+      : `${turnKey}-tool-${toolIndex}`;
+    return {
+      id: callKey,
+      key: callKey,
+      name: normalizeLabel(toolCall?.name) || "tool",
+      at: baseSeconds != null ? baseSeconds + (toolIndex + 1) * 0.01 : null,
+      durationMs:
+        typeof toolCall?.latency_ms === "number" &&
+        Number.isFinite(toolCall.latency_ms)
+          ? toolCall.latency_ms
+          : null,
+      input: parseToolPreview(toolCall?.args_preview),
+      output: parseToolPreview(toolCall?.result_preview),
+      inputOmitted: false,
+      outputOmitted: false,
+      failed: toolCall?.status === LIVE_TOOL_CALL_STATUS.ERROR,
+      refused: false,
+      reason: null,
+      spanId: null,
+      traceId: null,
+      parentKey,
+    };
+  });
+}
+
+function stripInFlightLiveNoReply(seq, openRoundNumber) {
+  if (!seq || openRoundNumber == null) return seq;
+  const openStep = seq.steps.find(
+    (step) =>
+      step.kind === "message" &&
+      step.turn === openRoundNumber &&
+      step.answer?.kind === "none" &&
+      step.answer?.label === SEQUENCE_COPY.noReply,
+  );
+  if (!openStep) return seq;
+
+  const updatedSteps = seq.steps.map((step) =>
+    step.n === openStep.n ? { ...step, answer: null } : step,
+  );
+  const updatedRows = seq.rows.filter(
+    (row) => !(row.n === openStep.n && row.type === "none"),
+  );
+  const updatedProblems = seq.problems.filter(
+    (problem) => problem.n !== openStep.n,
+  );
+
+  const byN = Object.fromEntries(updatedSteps.map((step) => [step.n, step]));
+  const updatedChain = new Set();
+  updatedProblems.forEach(({ n }) => {
+    let cursor = byN[n];
+    while (cursor && !updatedChain.has(cursor.n)) {
+      updatedChain.add(cursor.n);
+      cursor = cursor.parent != null ? byN[cursor.parent] : null;
+    }
+  });
+
+  const updatedTurnGroups = (seq.turnGroups || []).map((group) => {
+    if (group.turn !== openRoundNumber) return group;
+    const hasOtherBadStep = group.steps.some((stepNumber) => {
+      const step = byN[stepNumber];
+      return Boolean(step && (step.bad || step.answer?.bad));
+    });
+    return { ...group, bad: hasOtherBadStep };
+  });
+
+  return {
+    ...seq,
+    steps: updatedSteps,
+    rows: updatedRows,
+    problems: updatedProblems,
+    chain: updatedChain,
+    turnGroups: updatedTurnGroups,
+  };
+}
+
+export function buildLiveSequenceModel({
+  run = null,
+  trial = null,
+  evidence = null,
+  isLive = undefined,
+  participants = null,
+} = {}) {
+  const model = deriveLiveParticipantsModel({
+    run,
+    trial,
+    evidence,
+    isLive,
+    participants,
+  });
+  if (!model.shouldShow) return null;
+
+  const orderedTurns = orderLiveTurns(evidence?.turns);
+  if (orderedTurns.length === 0) return null;
+
+  const declaredWorkerKeys = new Set(
+    model.workers
+      .filter((worker) => worker.declared)
+      .map((worker) => normalizeParticipantKey(worker.name)),
+  );
+  const hasDeclaredList = declaredWorkerKeys.size > 0;
+  const workerKeySet = new Set(
+    model.workers.map((worker) => normalizeParticipantKey(worker.name)),
+  );
+
+  const rounds = [];
+  let currentRound = null;
+  const openWorkerBlocks = new Map();
+  let handoffCounter = 0;
+
+  const ensureRound = (startSeconds) => {
+    if (!currentRound) {
+      currentRound = {
+        n: rounds.length + 1,
+        at: startSeconds ?? 0,
+        request: null,
+        reply: null,
+        replyAt: null,
+        workers: [],
+        own: [],
+        untied: [],
+      };
+      rounds.push(currentRound);
+    }
+    return currentRound;
+  };
+
+  const openOrCreateWorkerBlock = (
+    round,
+    workerName,
+    { parentId = null, parentKey = null, delegatedAt = null, task = null } = {},
+  ) => {
+    const key = normalizeParticipantKey(workerName);
+    const existing = openWorkerBlocks.get(key);
+    if (existing && existing._roundN === round.n) {
+      if (task && !existing.task) existing.task = task;
+      return existing;
+    }
+    handoffCounter += 1;
+    const blockKey = `live-handoff-${round.n}-${handoffCounter}`;
+    const block = {
+      id: workerNodeIdFor(workerName),
+      key: blockKey,
+      name: workerName,
+      undeclared: hasDeclaredList && !declaredWorkerKeys.has(key),
+      state: "unknown",
+      parentKey,
+      transfer: false,
+      unknownParent: false,
+      parentId,
+      delegatedAt,
+      endedAt: null,
+      task,
+      taskShown: null,
+      result: null,
+      resultShown: null,
+      recorded: true,
+      endState: null,
+      usage: null,
+      spanId: null,
+      traceId: null,
+      calls: [],
+      _roundN: round.n,
+    };
+    round.workers.push(block);
+    openWorkerBlocks.set(key, block);
+    return block;
+  };
+
+  orderedTurns.forEach((turn, arrayIndex) => {
+    const startSeconds = toSafeSeconds(turn?.start_ms);
+    const endSeconds = toSafeSeconds(turn?.end_ms);
+    const text = normalizeLabel(turn?.text);
+    const handoff = extractTurnHandoff(turn);
+    const turnKey = `live-turn-${turn?.turn ?? arrayIndex}-${arrayIndex}`;
+
+    if (turn?.role === LIVE_TURN_ROLE.CALLER) {
+      openWorkerBlocks.clear();
+      currentRound = {
+        n: rounds.length + 1,
+        at: startSeconds ?? 0,
+        request: text || null,
+        reply: null,
+        replyAt: null,
+        workers: [],
+        own: [],
+        untied: [],
+      };
+      rounds.push(currentRound);
+      return;
+    }
+
+    const round = ensureRound(startSeconds);
+
+    if (turn?.role === LIVE_TURN_ROLE.AGENT) {
+      const ownCalls = mapToolCallsForSequence(
+        turn?.tool_calls,
+        null,
+        startSeconds ?? round.at,
+        turnKey,
+      );
+      round.own.push(...ownCalls);
+
+      if (handoff) {
+        const fromKey = normalizeParticipantKey(handoff.from);
+        const toKey = normalizeParticipantKey(handoff.to);
+        const fromIsWorker = workerKeySet.has(fromKey);
+        const toIsWorker = workerKeySet.has(toKey);
+
+        if (!fromIsWorker && toIsWorker) {
+          openOrCreateWorkerBlock(round, handoff.to, {
+            delegatedAt: startSeconds ?? round.at,
+            task:
+              handoff.reason ||
+              text ||
+              LIVE_PARTICIPANTS_COPY.handoffArrowLabel(
+                handoff.from,
+                handoff.to,
+              ),
+          });
+        } else if (fromIsWorker && !toIsWorker) {
+          const openBlock = openWorkerBlocks.get(fromKey);
+          if (openBlock) {
+            if (openBlock.endedAt == null) {
+              openBlock.endedAt = startSeconds ?? endSeconds;
+            }
+            const hasFailedCall = openBlock.calls.some((call) => call.failed);
+            openBlock.state = hasFailedCall ? "failed" : "done";
+            if (!openBlock.result && handoff.reason) {
+              openBlock.result = handoff.reason;
+            }
+            openWorkerBlocks.delete(fromKey);
+          }
+        }
+      }
+
+      if (text) {
+        round.reply = text;
+        round.replyAt = endSeconds ?? startSeconds ?? round.at;
+      }
+      return;
+    }
+
+    if (turn?.role === LIVE_TURN_ROLE.WORKER) {
+      const workerName =
+        normalizeLabel(turn?.participant) ||
+        LIVE_PARTICIPANTS_COPY.defaultWorkerName;
+      const workerKey = normalizeParticipantKey(workerName);
+
+      let parentId = null;
+      let parentKey = null;
+      let taskText = null;
+      if (handoff) {
+        const fromKey = normalizeParticipantKey(handoff.from);
+        if (workerKeySet.has(fromKey) && fromKey !== workerKey) {
+          const parentBlock = openWorkerBlocks.get(fromKey);
+          parentId = workerNodeIdFor(handoff.from);
+          parentKey = parentBlock?.key ?? null;
+        }
+        taskText =
+          handoff.reason ||
+          LIVE_PARTICIPANTS_COPY.handoffArrowLabel(handoff.from, handoff.to);
+      }
+
+      const block = openOrCreateWorkerBlock(round, workerName, {
+        parentId,
+        parentKey,
+        delegatedAt: startSeconds ?? round.at,
+        task:
+          taskText || round.request || LIVE_PARTICIPANTS_COPY.defaultWorkerName,
+      });
+
+      const workerCalls = mapToolCallsForSequence(
+        turn?.tool_calls,
+        block.key,
+        startSeconds ?? block.delegatedAt ?? round.at,
+        turnKey,
+      );
+      block.calls.push(...workerCalls);
+
+      if (text) {
+        block.result = block.result ? `${block.result}\n${text}` : text;
+      }
+
+      const hasFailedCall = block.calls.some((call) => call.failed);
+      if (endSeconds != null) {
+        block.endedAt = Math.max(block.endedAt ?? endSeconds, endSeconds);
+      } else if (text && block.endedAt == null) {
+        block.endedAt = startSeconds;
+      }
+
+      if (hasFailedCall) {
+        block.state = "failed";
+      } else if (block.result || !model.isLive) {
+        block.state = "done";
+      }
+    }
+  });
+
+  rounds.forEach((round) => {
+    round.workers.forEach((block) => {
+      delete block._roundN;
+      if (!model.isLive && block.state === "unknown") {
+        const hasFailedCall = block.calls.some((call) => call.failed);
+        block.state = hasFailedCall
+          ? "failed"
+          : block.result
+            ? "done"
+            : "timeout";
+      }
+    });
+  });
+
+  const seq = sequenceOf(
+    {
+      coordinator: {
+        id: COORDINATOR_ID,
+        name: model.coordinator.name,
+      },
+      turns: rounds,
+    },
+    { callerName: model.caller.name },
+  );
+
+  if (!seq || seq.steps.length === 0) return null;
+
+  const lastRound = rounds[rounds.length - 1];
+  if (model.isLive && lastRound?.request && !lastRound.reply) {
+    return stripInFlightLiveNoReply(seq, lastRound.n);
+  }
+
+  return seq;
+}
+
+export function findTurnIndexForSequenceStep(orderedTurns, stepLocation) {
+  if (
+    !Array.isArray(orderedTurns) ||
+    orderedTurns.length === 0 ||
+    !stepLocation
+  ) {
+    return -1;
+  }
+
+  const targetAt =
+    typeof stepLocation.at === "number" && Number.isFinite(stepLocation.at)
+      ? stepLocation.at
+      : null;
+
+  if (targetAt != null) {
+    let bestIndex = -1;
+    let bestDelta = Infinity;
+    orderedTurns.forEach((turn, index) => {
+      const startSeconds = toSafeSeconds(turn?.start_ms);
+      if (startSeconds == null) return;
+      const delta = Math.abs(startSeconds - targetAt);
+      if (delta < bestDelta) {
+        bestDelta = delta;
+        bestIndex = index;
+      }
+    });
+    if (bestIndex >= 0 && bestDelta <= 1.0) {
+      return bestIndex;
+    }
+  }
+
+  const targetRound =
+    typeof stepLocation.turn === "number" && Number.isFinite(stepLocation.turn)
+      ? stepLocation.turn
+      : null;
+  if (targetRound != null && targetRound >= 1) {
+    let seenCallerTurns = 0;
+    for (let index = 0; index < orderedTurns.length; index += 1) {
+      if (orderedTurns[index]?.role === LIVE_TURN_ROLE.CALLER) {
+        seenCallerTurns += 1;
+        if (seenCallerTurns === targetRound) return index;
+      }
+    }
+  }
+
+  return 0;
+}
