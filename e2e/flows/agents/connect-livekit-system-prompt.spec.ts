@@ -29,11 +29,11 @@ interface CreatedAgent {
 }
 
 test(
-  'AGENT-E2E-008: connecting a LiveKit agent asks for its system prompt and saves the agent with it',
+  'AGENT-E2E-009: connecting a LiveKit agent asks for its system prompt and saves the agent with it',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'AGENT-E2E-008',
+      id: 'AGENT-E2E-009',
       area: 'agents',
       userGoal: 'A developer connects a LiveKit agent, gives its system prompt, and the agent is saved with that prompt',
       steps: [
