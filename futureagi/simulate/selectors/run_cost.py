@@ -620,7 +620,7 @@ def run_cost_summaries(
         and native_has_usage_refusal(execution)
     ]
     if refused_native_ids:
-        rows = (
+        call_rows = (
             CallExecution.no_workspace_objects.filter(
                 test_execution_id__in=refused_native_ids,
                 deleted=False,
@@ -630,7 +630,7 @@ def run_cost_summaries(
             .annotate(total=Count("id"))
         )
         native_not_started = {
-            row["test_execution_id"]: int(row["total"]) for row in rows
+            row["test_execution_id"]: int(row["total"]) for row in call_rows
         }
 
     out: dict[UUID, dict[str, Any] | None] = {}
