@@ -83,7 +83,8 @@ func New(name string, cfg map[string]interface{}) *FutureAGIGuardrail {
 // (the organization's fail_open setting decides) and never sends the
 // gateway's own keys. Requests go through netguard: a base_url that is or
 // resolves to a loopback, link-local or metadata address (or a private one,
-// unless allowPrivate) is refused before anything is sent, redirects included.
+// unless allowPrivate) is refused before anything is sent. No request follows
+// a redirect, so the keys reach only base_url's host.
 //
 // The one exception is the platform's own evaluation API. The control plane
 // fills an organization's check with its own base URL, which on a self-hosted
@@ -157,7 +158,8 @@ func originKey(u *url.URL) (string, bool) {
 
 // newGuardrail builds the guardrail from cfg. operator says cfg is the
 // operator's own config, which may read the environment. transport, when not
-// nil, carries every request the guardrail makes.
+// nil, carries every request the guardrail makes. No request follows a
+// redirect.
 func newGuardrail(name string, cfg map[string]interface{}, operator bool, transport http.RoundTripper) *FutureAGIGuardrail {
 	g := &FutureAGIGuardrail{
 		name:      name,
@@ -165,7 +167,7 @@ func newGuardrail(name string, cfg map[string]interface{}, operator bool, transp
 		callType:  "protect",
 		maxTokens: 10,
 		retry:     0,
-		client:    &http.Client{Timeout: 15 * time.Second, Transport: transport},
+		client:    &http.Client{Timeout: 15 * time.Second, Transport: transport, CheckRedirect: netguard.RefuseRedirect},
 	}
 	value := func(s string) string { return s }
 	if operator {

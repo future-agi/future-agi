@@ -224,6 +224,8 @@ export interface HarnessEnvironmentSeed {
   callExecutionId?: string;
   /** With `chatCalls`: each call's id by its scenario key. */
   callIds?: Record<string, string>;
+  /** With `pendingCheck`: the queued re-check the pairing waits for. */
+  pendingCheckJobId?: string;
 }
 
 /**
@@ -233,7 +235,8 @@ export interface HarnessEnvironmentSeed {
  * certified). Uncertified, the pairing has no bundle and its first check is a
  * validation. `productionOnly` names a tool the contract says reaches production.
  * `failedCheck` names an action an uncertified pairing's last validation failed on,
- * leaving its bundle failed by that check.
+ * leaving its bundle failed by that check. `pendingCheck` starts a re-check of an
+ * uncertified pairing whose workflow never starts, so the pairing stays validating.
  * Refund scenarios use `lookup_order` and `issue_refund`; lookups use only
  * `lookup_order`. See e2e/lib/harness_environment_seed.py.
  */
@@ -245,6 +248,7 @@ export function seedHarnessEnvironment(opts: {
   certified?: boolean;
   productionOnly?: 'lookup_order' | 'issue_refund';
   failedCheck?: 'lookup_order' | 'issue_refund';
+  pendingCheck?: boolean;
   /** The default pair's proofs by key; without it every case is proved. A key left out has no proof. */
   proofs?: Record<string, Record<string, unknown>>;
   /** Keys archived with their content kept. */
@@ -282,6 +286,7 @@ export function seedHarnessEnvironment(opts: {
         certified: opts.certified ?? true,
         production_only: opts.productionOnly ?? null,
         failed_check: opts.failedCheck ?? null,
+        pending_check: opts.pendingCheck ?? false,
         proofs: opts.proofs ?? null,
         archived: opts.archived ?? [],
         actors: opts.actors ?? false,
