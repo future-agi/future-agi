@@ -6451,6 +6451,10 @@ _NEWLY_DENIED_CHILD_ENV = [
     "CHANNEL_SOMETHING",
 ]
 
+# Django settings that hold backend logins under names the child-env denylist
+# does not match. A manager:"setting" secret_env ref may not name them.
+_UNLISTED_SETTING_NAMES = ["DATABASES", "CLICKHOUSE", "CACHES"]
+
 
 def _chat_job(target_secret_refs):
     return {
@@ -6879,6 +6883,152 @@ class TestHostedChatTargetKey:
         assert lease_calls == []
         assert release_calls == []
         _assert_no_partial_state(state, exec_calls)
+
+    @pytest.mark.parametrize("setting_name", _UNLISTED_SETTING_NAMES)
+    def test_unlisted_setting_ref_is_refused_before_the_child_starts(
+        self, monkeypatch, tmp_path, setting_name
+    ):
+        from temporalio.exceptions import ApplicationError
+
+        job = _chat_job({})
+        job["metadata"]["secret_env"] = [
+            {"key": "SIM_VALUE", "manager": "setting", "setting": setting_name}
+        ]
+        exec_calls: list = []
+        state = _watch_run_state(monkeypatch, tmp_path)
+
+        with pytest.raises(ApplicationError) as excinfo:
+            _run_chat_job(monkeypatch, state.runs, job, exec_calls)
+
+        assert excinfo.value.type == "secret_env_source_refused"
+        assert excinfo.value.non_retryable
+        _assert_no_partial_state(state, exec_calls)
+
+    @pytest.mark.parametrize("setting_name", _UNLISTED_SETTING_NAMES)
+    def test_unlisted_setting_ref_is_never_read(self, monkeypatch, setting_name):
+        import asyncio
+
+        from temporalio.exceptions import ApplicationError
+
+        from simulate.temporal.activities import hosted_runner as hr
+
+        read_names: list[str] = []
+
+        class _RecordingSettings:
+            def __getattr__(self, name):
+                read_names.append(name)
+                return {"USER": "synthetic-user", "PASSWORD": "synthetic-value"}
+
+        monkeypatch.setattr(hr, "settings", _RecordingSettings())
+        job = {
+            "metadata": {
+                "secret_env": [
+                    {"key": "SIM_VALUE", "manager": "setting", "setting": setting_name}
+                ]
+            }
+        }
+
+        with pytest.raises(ApplicationError) as excinfo:
+            asyncio.run(hr._resolve_voice_secret_env(job))
+
+        assert excinfo.value.type == "secret_env_source_refused"
+        assert excinfo.value.non_retryable
+        assert "synthetic-value" not in str(excinfo.value)
+        assert read_names == []
+
+    @pytest.mark.parametrize("setting_name", _UNLISTED_SETTING_NAMES)
+    def test_customer_key_setting_ref_is_never_read(self, monkeypatch, setting_name):
+        import asyncio
+
+        from temporalio.exceptions import ApplicationError
+
+        from simulate.temporal.activities import hosted_runner as hr
+
+        read_names: list[str] = []
+
+        class _RecordingSettings:
+            def __getattr__(self, name):
+                read_names.append(name)
+                return {"USER": "synthetic-user", "PASSWORD": "synthetic-value"}
+
+        monkeypatch.setattr(hr, "settings", _RecordingSettings())
+        job = {
+            "metadata": {
+                "secret_env": [
+                    {
+                        "key": "RETELL_API_KEY",
+                        "manager": "setting",
+                        "setting": setting_name,
+                    }
+                ]
+            }
+        }
+
+        with pytest.raises(ApplicationError) as excinfo:
+            asyncio.run(hr._resolve_voice_secret_env(job))
+
+        assert excinfo.value.type == "provider_credentials_missing"
+        assert excinfo.value.non_retryable
+        assert "synthetic-value" not in str(excinfo.value)
+        assert read_names == []
+
+    def test_listed_setting_ref_still_resolves(self, monkeypatch, settings):
+        import asyncio
+
+        from simulate.temporal.activities.hosted_runner import (
+            _resolve_voice_secret_env,
+        )
+
+        settings.LIVEKIT_API_KEY = "synthetic-setting-value"
+        monkeypatch.delenv("LIVEKIT_API_KEY", raising=False)
+        job = {
+            "metadata": {
+                "secret_env": [
+                    {
+                        "key": "LIVEKIT_API_KEY",
+                        "manager": "setting",
+                        "setting": "LIVEKIT_API_KEY",
+                    }
+                ]
+            }
+        }
+
+        resolved = asyncio.run(_resolve_voice_secret_env(job))
+
+        assert resolved == {"LIVEKIT_API_KEY": "synthetic-setting-value"}
+
+    def test_listed_setting_with_non_string_value_is_refused(
+        self, monkeypatch, settings
+    ):
+        import asyncio
+
+        from temporalio.exceptions import ApplicationError
+
+        from simulate.temporal.activities.hosted_runner import (
+            _resolve_voice_secret_env,
+        )
+
+        settings.LIVEKIT_API_SECRET = {"nested": "synthetic-value"}
+        monkeypatch.setenv("LIVEKIT_API_SECRET", "synthetic-env-value")
+        job = {
+            "metadata": {
+                "secret_env": [
+                    {
+                        "key": "LIVEKIT_API_SECRET",
+                        "manager": "setting",
+                        "setting": "LIVEKIT_API_SECRET",
+                    }
+                ]
+            }
+        }
+
+        with pytest.raises(ApplicationError) as excinfo:
+            asyncio.run(_resolve_voice_secret_env(job))
+
+        assert excinfo.value.type == "secret_env_source_refused"
+        assert excinfo.value.non_retryable
+        assert "synthetic-value" not in str(excinfo.value)
+        assert "synthetic-env-value" not in str(excinfo.value)
 
     def test_target_ref_without_job_organization_is_refused(self, monkeypatch):
         import asyncio

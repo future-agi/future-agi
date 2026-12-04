@@ -596,8 +596,11 @@ def _refuse_denied_secret_env_sources(job: dict[str, Any]) -> None:
     manager (env passthrough, setting, or one added later) reads the worker's
     own environment or settings, so a ref whose key, source or setting is a
     denied name or prefix would hand the child exactly what
-    _child_environment strips. The whole list is checked before any ref
-    resolves, and the named value is never read.
+    _child_environment strips. A setting ref must also name a setting on
+    _SECRET_ENV_SETTING_NAMES, because other settings (DATABASES, CACHES,
+    CLICKHOUSE, ...) hold backend logins under names no denylist covers. The
+    whole list is checked before any ref resolves, and the named value is
+    never read.
     """
     for ref in (job.get("metadata") or {}).get("secret_env") or []:
         if ref.get("manager") == "provider_credentials":
@@ -611,6 +614,34 @@ def _refuse_denied_secret_env_sources(job: dict[str, Any]) -> None:
                     type="secret_env_source_refused",
                     non_retryable=True,
                 )
+        if ref.get("manager") == "setting":
+            _refuse_unlisted_secret_env_setting(ref)
+
+
+# The backend emits no manager:"setting" secret_env refs. The only settings
+# such a ref may read are the system LiveKit runtime credentials, which the job
+# builder already passes to the child as env refs
+# (simulate.services.hosted_runner._voice_livekit_runtime). Exact names only.
+_SECRET_ENV_SETTING_NAMES = frozenset({"LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"})
+
+
+def _refuse_unlisted_secret_env_setting(ref: dict[str, Any]) -> None:
+    """Refuse a manager:"setting" ref whose setting is not on the allowlist.
+
+    A ref for a customer provider key is left to the customer-key rule in
+    _resolve_voice_secret_env, which refuses it before any setting is read.
+    """
+    if str(ref.get("key") or "") in _customer_provider_env_keys():
+        return
+    name = ref.get("setting")
+    if isinstance(name, str) and name in _SECRET_ENV_SETTING_NAMES:
+        return
+    label = repr(name) if isinstance(name, str) else type(name).__name__
+    raise ApplicationError(
+        f"secret_env ref setting {label} is not a setting the child may receive",
+        type="secret_env_source_refused",
+        non_retryable=True,
+    )
 
 
 async def _resolve_target_secret_env(job: dict[str, Any]) -> dict[str, str]:
@@ -710,9 +741,18 @@ async def _resolve_voice_secret_env(job: dict[str, Any]) -> dict[str, str]:
             if manager == "provider_credentials":
                 value = _resolve_provider_credential(ref, cache)
             elif manager == "setting":
-                value = getattr(
-                    settings, ref.get("setting", ""), None
-                ) or os.environ.get(str(ref.get("setting", "")))
+                # _refuse_denied_secret_env_sources already limited the name
+                # to _SECRET_ENV_SETTING_NAMES.
+                setting_name = str(ref.get("setting", ""))
+                setting_value = getattr(settings, setting_name, None)
+                if setting_value is not None and not isinstance(setting_value, str):
+                    raise ApplicationError(
+                        f"setting {setting_name!r} for secret_env key {key!r} "
+                        "is not a string",
+                        type="secret_env_source_refused",
+                        non_retryable=True,
+                    )
+                value = setting_value or os.environ.get(setting_name)
             else:  # env passthrough
                 source = str(ref.get("source") or key)
                 value = os.environ.get(source)
