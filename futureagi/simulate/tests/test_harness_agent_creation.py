@@ -40,6 +40,7 @@ from simulate.services.harness_agent_versions import (
     CreationCheck,
     SubmittedCredentials,
     agent_version_secret_ref,
+    align_repo_agent_type,
     create_agent_version,
     ensure_environment_agent,
     submitted_credentials,
@@ -1558,6 +1559,25 @@ class TestOneAgentPerRepository:
         assert "Connect the code as a new agent" in refused.value.message
         definition = AgentDefinition.no_workspace_objects.get(id=definition_id)
         assert definition.agent_type == "text"
+
+    @pytest.mark.parametrize("snapshot", [{}, {"name": "legacy"}])
+    def test_alignment_types_a_version_whose_snapshot_has_no_type(
+        self, client, user, workspace, gates, snapshot
+    ):
+        job = _job(_post(client, workspace, _repo(values=VALUES)))
+        definition_id = job.agent_version.agent_definition_id
+        AgentVersion.no_workspace_objects.filter(id=job.agent_version_id).update(
+            configuration_snapshot=snapshot
+        )
+
+        assert align_repo_agent_type(definition_id, "voice") is True
+
+        version = AgentVersion.no_workspace_objects.get(id=job.agent_version_id)
+        assert version.configuration_snapshot == {**snapshot, "agent_type": "voice"}
+        assert (
+            AgentDefinition.no_workspace_objects.get(id=definition_id).agent_type
+            == "voice"
+        )
 
     @pytest.mark.parametrize("frozen_connector", [None, "livekit"])
     def test_a_repository_agent_authored_as_voice_provisions_as_voice(

@@ -4077,7 +4077,10 @@ def set_agent_type(
     )
     if version_ids is not None:
         versions = versions.filter(id__in=list(version_ids))
-    versions.exclude(configuration_snapshot__agent_type=str(agent_type)).update(
+    versions.filter(
+        ~Q(configuration_snapshot__agent_type=str(agent_type))
+        | Q(configuration_snapshot__agent_type__isnull=True)
+    ).update(
         configuration_snapshot=RawSQL(
             "jsonb_set(COALESCE(configuration_snapshot, '{}'::jsonb),"
             " '{agent_type}', %s::jsonb)",
