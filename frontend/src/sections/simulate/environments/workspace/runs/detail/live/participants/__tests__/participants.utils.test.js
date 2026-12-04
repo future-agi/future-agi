@@ -1115,5 +1115,101 @@ describe("participants.utils", () => {
     );
     expect(waitingBilling.state).toBe(LIVE_PARTICIPANT_STATE.WAITING);
     expect(activeShipping.state).toBe(LIVE_PARTICIPANT_STATE.WORKING);
+
+    // 5. Worker returns while a tool is still pending, then a later text-empty worker turn
+    // settles that tool to ok: settles the original delegation without spawning a 2nd one
+    // and transitions Billing cleanly to Done.
+    const returnWhilePendingTurns = [
+      callerAckTurns[0],
+      callerAckTurns[1],
+      {
+        scenario_key: "post-return-settle__t1",
+        turn: 2,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Billing",
+        start_ms: 3200,
+        end_ms: 4800,
+        text: "Submitted invoice lookup.",
+        tool_calls: [
+          {
+            id: "invoice",
+            name: "lookup_invoice",
+            status: LIVE_TOOL_CALL_STATUS.PENDING,
+          },
+        ],
+        handoff: null,
+      },
+      {
+        scenario_key: "post-return-settle__t1",
+        turn: 3,
+        role: LIVE_TURN_ROLE.AGENT,
+        participant: "Front desk",
+        start_ms: 5000,
+        end_ms: 6000,
+        text: "Waiting on Billing's invoice lookup to finish.",
+        tool_calls: [],
+        handoff: { from: "Billing", to: "Front desk" },
+      },
+    ];
+
+    const pendingAfterReturnModel = deriveLiveParticipantsModel({
+      run: liveRun,
+      trial: liveTrial,
+      evidence: { turns: returnWhilePendingTurns, final: false },
+      isLive: true,
+    });
+    expect(
+      pendingAfterReturnModel.workers.find((w) => w.name === "Billing").state,
+    ).toBe(LIVE_PARTICIPANT_STATE.WORKING);
+
+    const settledAfterReturnTurns = [
+      ...returnWhilePendingTurns,
+      {
+        scenario_key: "post-return-settle__t1",
+        turn: 4,
+        role: LIVE_TURN_ROLE.WORKER,
+        participant: "Billing",
+        start_ms: 6200,
+        end_ms: 6800,
+        text: "",
+        tool_calls: [
+          {
+            id: "invoice",
+            name: "lookup_invoice",
+            status: LIVE_TOOL_CALL_STATUS.OK,
+          },
+        ],
+        handoff: null,
+      },
+    ];
+
+    const settledAfterReturnModel = deriveLiveParticipantsModel({
+      run: liveRun,
+      trial: liveTrial,
+      evidence: { turns: settledAfterReturnTurns, final: false },
+      isLive: true,
+    });
+    const settledBilling = settledAfterReturnModel.workers.find(
+      (worker) => worker.name === "Billing",
+    );
+    expect(settledBilling.returned).toBe(true);
+    expect(settledBilling.state).toBe(LIVE_PARTICIPANT_STATE.DONE);
+
+    const settledAfterReturnSeq = buildLiveSequenceModel({
+      run: liveRun,
+      trial: liveTrial,
+      evidence: { turns: settledAfterReturnTurns, final: false },
+      isLive: true,
+    });
+    const settledHandoffs = settledAfterReturnSeq.steps.filter(
+      (step) => step.kind === "handoff",
+    );
+    expect(settledHandoffs).toHaveLength(1);
+    expect(settledHandoffs[0].to).toBe("worker:billing");
+    expect(settledHandoffs[0].answer?.kind).toBe("answer");
+    expect(settledHandoffs[0].answer?.full).toBe("Submitted invoice lookup.");
+    expect(settledHandoffs[0].answer?.at).toBe(6.8);
+    expect(settledHandoffs[0].dur).toBeCloseTo(5.2, 2);
+    expect(settledAfterReturnSeq.problems).toEqual([]);
   });
 });

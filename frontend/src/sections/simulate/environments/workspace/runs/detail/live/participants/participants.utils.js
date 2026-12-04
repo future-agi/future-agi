@@ -380,7 +380,23 @@ export function deriveLiveParticipantsModel({
       speakerNode = ensureWorker(turn?.participant);
     }
 
+    const handoff = extractTurnHandoff(turn);
+
     if (speakerNode) {
+      const existingStatusMap = toolStatusesByNode.get(speakerNode.id);
+      const isSettlingExistingToolOnly =
+        speakerNode.role === LIVE_PARTICIPANT_ROLE.WORKER &&
+        speakerNode.returned &&
+        !openDelegations.has(speakerNode.id) &&
+        !normalizeLabel(turn?.text) &&
+        !handoff &&
+        toolCalls.length > 0 &&
+        Boolean(existingStatusMap) &&
+        toolCalls.every(
+          (toolCall) =>
+            toolCall?.id != null && existingStatusMap.has(String(toolCall.id)),
+        );
+
       speakerNode.turnCount += 1;
       speakerNode.toolCallCount += toolCalls.length;
       speakerNode.errorCount += errorToolCount;
@@ -389,27 +405,30 @@ export function deriveLiveParticipantsModel({
         speakerNode.channel = normalizeLabel(turn.channel);
       }
       if (toolCalls.length > 0) {
-        let statusMap = toolStatusesByNode.get(speakerNode.id);
+        let statusMap = existingStatusMap;
         if (!statusMap) {
           statusMap = new Map();
           toolStatusesByNode.set(speakerNode.id, statusMap);
         }
         toolCalls.forEach((toolCall, toolIndex) => {
-          const key = toolCall?.id || `${arrayIndex}-${toolIndex}`;
+          const key =
+            toolCall?.id != null
+              ? String(toolCall.id)
+              : `${arrayIndex}-${toolIndex}`;
           statusMap.set(key, toolCall?.status || LIVE_TOOL_CALL_STATUS.OK);
         });
       }
-      if (
-        speakerNode.role === LIVE_PARTICIPANT_ROLE.WORKER &&
-        !openDelegations.has(speakerNode.id)
-      ) {
-        speakerNode.returned = false;
-        openDelegations.set(speakerNode.id, coordinatorNode.id);
+      if (!isSettlingExistingToolOnly) {
+        if (
+          speakerNode.role === LIVE_PARTICIPANT_ROLE.WORKER &&
+          !openDelegations.has(speakerNode.id)
+        ) {
+          speakerNode.returned = false;
+          openDelegations.set(speakerNode.id, coordinatorNode.id);
+        }
+        activeNodeId = speakerNode.id;
       }
-      activeNodeId = speakerNode.id;
     }
-
-    const handoff = extractTurnHandoff(turn);
     if (handoff) {
       const fromNode = resolveNodeByName(handoff.from);
       const toNode = resolveNodeByName(handoff.to);
@@ -696,6 +715,7 @@ export function buildLiveSequenceModel({
   const openWorkerBlocks = new Map();
   const blocksByKey = new Map();
   const lastBlockByWorkerKey = new Map();
+  const blockByWorkerToolId = new Map();
   const sourceTurnIndexByKey = new Map();
   let handoffCounter = 0;
 
@@ -928,19 +948,59 @@ export function buildLiveSequenceModel({
     }
   };
 
+  const findPriorBlockForToolUpdate = (
+    workerKey,
+    rawToolCalls,
+    text,
+    handoff,
+  ) => {
+    if (handoff || rawToolCalls.length === 0) return null;
+    const matchedBlocks = new Set();
+    for (let idx = 0; idx < rawToolCalls.length; idx += 1) {
+      const rawId = rawToolCalls[idx]?.id;
+      if (rawId == null) return null;
+      const ownerBlock = blockByWorkerToolId.get(
+        `${workerKey}::${String(rawId)}`,
+      );
+      if (!ownerBlock) return null;
+      matchedBlocks.add(ownerBlock);
+    }
+    if (matchedBlocks.size !== 1) return null;
+    const [candidateBlock] = matchedBlocks;
+    const hasMatchingPendingTool = rawToolCalls.some(
+      (toolCall) =>
+        candidateBlock._toolStatuses.get(String(toolCall.id)) ===
+        LIVE_TOOL_CALL_STATUS.PENDING,
+    );
+    return !text || hasMatchingPendingTool ? candidateBlock : null;
+  };
+
   const recordWorkerTurnActivity = (
     round,
     turn,
     workerName,
-    { startSeconds, endSeconds, text, turnKey, sourceTurnIndex },
-  ) => {
-    const block = getOrCreateBlockForSpeakingWorker(round, workerName, {
-      delegatedAt: startSeconds ?? round.at,
-      task: round.request || LIVE_PARTICIPANTS_COPY.defaultWorkerName,
+    {
+      startSeconds,
+      endSeconds,
+      text,
+      turnKey,
       sourceTurnIndex,
-    });
-
+      handoff = null,
+    },
+  ) => {
+    const workerKey = normalizeParticipantKey(workerName);
     const rawToolCalls = Array.isArray(turn?.tool_calls) ? turn.tool_calls : [];
+    const priorToolBlock = !openWorkerBlocks.has(workerKey)
+      ? findPriorBlockForToolUpdate(workerKey, rawToolCalls, text, handoff)
+      : null;
+    const block =
+      priorToolBlock ||
+      getOrCreateBlockForSpeakingWorker(round, workerName, {
+        delegatedAt: startSeconds ?? round.at,
+        task: round.request || LIVE_PARTICIPANTS_COPY.defaultWorkerName,
+        sourceTurnIndex,
+      });
+
     const workerCalls = mapToolCallsForSequence(
       rawToolCalls,
       block.key,
@@ -949,13 +1009,14 @@ export function buildLiveSequenceModel({
     );
     workerCalls.forEach((call, callIndex) => {
       const rawTool = rawToolCalls[callIndex];
-      const rawToolId = rawTool?.id ? String(rawTool.id) : null;
+      const rawToolId = rawTool?.id != null ? String(rawTool.id) : null;
       const statusKey = rawToolId || call.id;
       block._toolStatuses.set(
         statusKey,
         rawTool?.status || LIVE_TOOL_CALL_STATUS.OK,
       );
       if (rawToolId) {
+        blockByWorkerToolId.set(`${workerKey}::${rawToolId}`, block);
         const existingIndex = block.calls.findIndex(
           (candidate) => candidate._rawToolId === rawToolId,
         );
@@ -979,13 +1040,17 @@ export function buildLiveSequenceModel({
       block._progressText.push(text);
     }
 
-    if (endSeconds != null) {
+    const turnObservedEnd =
+      endSeconds != null
+        ? endSeconds
+        : text || priorToolBlock
+          ? startSeconds
+          : null;
+    if (turnObservedEnd != null) {
       block._observedEnd = Math.max(
-        block._observedEnd ?? endSeconds,
-        endSeconds,
+        block._observedEnd ?? turnObservedEnd,
+        turnObservedEnd,
       );
-    } else if (text && block._observedEnd == null) {
-      block._observedEnd = startSeconds;
     }
 
     return block;
@@ -1065,6 +1130,7 @@ export function buildLiveSequenceModel({
           text,
           turnKey,
           sourceTurnIndex: arrayIndex,
+          handoff,
         });
         return;
       }
@@ -1075,6 +1141,7 @@ export function buildLiveSequenceModel({
         text,
         turnKey,
         sourceTurnIndex: arrayIndex,
+        handoff,
       });
 
       if (handoff) {
