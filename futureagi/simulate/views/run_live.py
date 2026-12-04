@@ -221,6 +221,9 @@ class SharedRunReportView(APIView):
         field_inspectors=[NullableLiveViewRefInspector],
     )
     def get(self, request, token, *args, **kwargs):
+        # Runtime implementation resolves organization from the share token's TestExecution
+        # before evaluating live_view_enabled(org=execution.organization) so org-allowlist
+        # rollout works on unauthenticated share links.
         gate = _check_live_view_gate(request, check_org=False)
         if gate is not None:
             return gate
