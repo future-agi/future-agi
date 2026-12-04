@@ -16,12 +16,12 @@ from __future__ import annotations
 
 import gzip
 import json
-import logging
 import tarfile
 import zlib
 from collections.abc import Mapping
 from typing import Any
 
+import structlog
 from django.core.cache import cache
 from minio.error import S3Error
 
@@ -31,7 +31,7 @@ from simulate.services.harness_versioning import archives, assembly, versions
 from simulate.services.harness_versioning.versions import SEALED_MANIFEST
 from simulate.services.hosted_harness import HostedHarnessError
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 _RUNTIME_KIND_CACHE = "rl_built_runtime_kind:v1:"
 _RUNTIME_KIND_SECONDS = 7 * 24 * 60 * 60
@@ -99,7 +99,7 @@ def _runtime_kind(key: str) -> str | None:
     except Exception as exc:
         if not _not_a_bundle(exc):
             raise
-        logger.warning("rl built bundle unreadable key=%s", key, exc_info=True)
+        logger.warning("rl_built_bundle_unreadable", key=key, exc_info=True)
         return None
     cache.set(_RUNTIME_KIND_CACHE + key, kind, _RUNTIME_KIND_SECONDS)
     return kind
@@ -124,7 +124,7 @@ def refusal(lock: HarnessLockedVersion) -> HostedHarnessError | None:
         if not assembly.is_transient(exc):
             raise
         logger.warning(
-            "rl built bundle store unavailable lock=%s", lock.id, exc_info=True
+            "rl_built_bundle_store_unavailable", lock_id=str(lock.id), exc_info=True
         )
         return HostedHarnessError(
             "environment_unavailable",
