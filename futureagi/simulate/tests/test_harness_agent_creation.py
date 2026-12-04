@@ -1498,6 +1498,86 @@ class TestOneAgentPerRepository:
         present = {check["id"]: check["status"] for check in response.json()["checks"]}
         assert present["credentials_present"] == "passed"
 
+    def test_preflight_names_the_connected_agents_rejected_keys_from_its_check(
+        self, client, user, workspace, gates
+    ):
+        connected = _connected_from_agents_page(user, workspace)
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=connected.version.id
+        ).update(preflight_report={"rejected": ["OPENAI_API_KEY", "VAPI_API_KEY"]})
+
+        with patch(STORED_PROBES) as probes:
+            response = client.post(
+                PREFLIGHT_URL,
+                _repo(values={"VAPI_API_KEY": "val-vapi-1"}),
+                format="json",
+                HTTP_X_WORKSPACE_ID=str(workspace.id),
+            )
+
+        probes.assert_not_called()
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert body["ready_to_submit"] is False
+        assert body["rejected"] == ["OPENAI_API_KEY"]
+        assert body["agent_definition_id"] == str(connected.definition.id)
+        keys = next(
+            check for check in body["checks"] if check["id"] == "connected_agent_keys"
+        )
+        assert keys["status"] == "failed"
+        assert keys["missing"] == ["OPENAI_API_KEY"]
+
+    def test_an_adaptation_keeps_the_version_it_adapts(self, user, workspace):
+        _connected_from_agents_page(user, workspace)
+        body = _repo()
+        scope = (user.organization.id, workspace.id)
+
+        reused = service.reused_agent_runtime(*scope, body)
+        body["metadata"]["adaptation"] = {"agent_version_id": str(uuid.uuid4())}
+        adapted = service.reused_agent_runtime(*scope, body)
+
+        assert reused is not None
+        assert adapted is None
+
+
+STORED_PROBES = "simulate.services.harness_agent_versions._probe_values"
+
+
+class TestPreflightRejectedNames:
+    def test_every_key_a_provider_refused_is_named_once(self, client, workspace, gates):
+        from simulate.services.harness_credential_probes import ProbeResult
+
+        gates.scan.return_value = ([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 3)
+        gates.probe.return_value = [
+            ProbeResult(
+                "vapi_target",
+                "Vapi assistant",
+                ("VAPI_API_KEY",),
+                False,
+                "Vapi assistant lookup rejected VAPI_API_KEY (HTTP 401)",
+                rejected=True,
+            ).as_dict(),
+            ProbeResult(
+                "openai",
+                "OpenAI",
+                ("OPENAI_API_KEY",),
+                False,
+                "Couldn't reach OpenAI (ConnectTimeout); try again",
+                retryable=True,
+            ).as_dict(),
+        ]
+
+        response = client.post(
+            PREFLIGHT_URL,
+            _vapi(),
+            format="json",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert body["rejected"] == ["VAPI_API_KEY"]
+        assert body["credential_files"] == ["GOOGLE_APPLICATION_CREDENTIALS_JSON"]
+
 
 def _agents_page_vapi(auth_client, **overrides):
     from simulate.tests.test_agent_definition_api import _connect_vapi

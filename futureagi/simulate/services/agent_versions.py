@@ -1127,6 +1127,7 @@ def build_preflight(
     from simulate.models import CodeArchive
     from simulate.services.harness_agent_versions import (
         VERSION_UNOWNED,
+        stored_rejections,
         values_to_warn_of,
         version_build_refusal,
         version_credential_names,
@@ -1212,11 +1213,7 @@ def build_preflight(
             else f"{len(names)} credential names come from the version"
         ),
     )
-    rejected = (
-        rejected_value_names(stored_version_values(version.id))
-        if runtime is not None
-        else []
-    )
+    rejected = stored_rejections(runtime)
     if rejected:
         check(
             "keys",

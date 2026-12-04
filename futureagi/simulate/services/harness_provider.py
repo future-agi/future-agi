@@ -48,9 +48,9 @@ from simulate.services.hosted_harness_conversation import serialize_conversation
 from tfc.utils.api_errors import build_error_envelope
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable, Mapping
 
-    from simulate.models import HarnessSuiteVersion
+    from simulate.models import HarnessAgentVersionRuntime, HarnessSuiteVersion
     from simulate.services.harness_actor_rules import ActorRecord
     from simulate.services.harness_scenario_lifecycle import LifecycleView
     from simulate.services.harness_scenario_sources import SourceView
@@ -1385,36 +1385,14 @@ def _preflight_checks(
     return checks
 
 
-def _check_connected_agent_keys(runtime, payload, checks, credentials):
-    from simulate.services.harness_agent_versions import (
-        stored_value_probes,
-        version_definition_id,
-    )
+def _check_connected_agent_keys(
+    runtime: HarnessAgentVersionRuntime | None,
+    payload: Mapping[str, Any],
+    checks: list[dict[str, Any]],
+) -> list[str]:
+    from simulate.services.harness_agent_versions import stored_rejections
 
-    if runtime is None:
-        return None
-    report = credentials["report"]
-    probed = [
-        alias
-        for item in report.get("probe") or []
-        for alias in item.get("aliases") or []
-    ]
-    extra = [
-        result.as_dict()
-        for result in stored_value_probes(
-            runtime, payload.get("credential_values"), skip=probed
-        )
-    ]
-    if extra:
-        report["probe"] = [*(report.get("probe") or []), *extra]
-    rejected = sorted(
-        {
-            alias
-            for item in extra
-            if item.get("rejected")
-            for alias in item.get("aliases") or []
-        }
-    )
+    rejected = stored_rejections(runtime, skip=payload.get("credential_values") or {})
     if rejected:
         checks.append(
             _check(
@@ -1428,7 +1406,18 @@ def _check_connected_agent_keys(runtime, payload, checks, credentials):
                 fix="Paste new values; they are saved to the agent as a new version",
             )
         )
-    return version_definition_id(runtime)
+    return rejected
+
+
+def _rejected_names(probe: list[Mapping[str, Any]], *more: Iterable[str]) -> list[str]:
+    return sorted(
+        {
+            str(alias)
+            for item in probe
+            if item.get("rejected")
+            for alias in item.get("aliases") or []
+        }.union(*more)
+    )
 
 
 def run_preflight_checks(
@@ -2850,7 +2839,10 @@ class HostedHarnessProvider:
             _validate_known_hosted_egress(payload, base_url)
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
-        from simulate.services.harness_agent_versions import reused_agent_runtime
+        from simulate.services.harness_agent_versions import (
+            reused_agent_runtime,
+            version_definition_id,
+        )
         from simulate.services.hosted_harness import clamp_parallelism
 
         connected_runtime = reused_agent_runtime(
@@ -2864,13 +2856,18 @@ class HostedHarnessProvider:
             payload,
         )
         runtime = payload["runtime"]
-        checks, credentials, _probe, source_error, _analysis = run_preflight_checks(
+        checks, credentials, probe, source_error, analysis = run_preflight_checks(
             request_organization(request),
             payload,
             workspace_id=getattr(request_workspace(request), "id", None),
         )
-        connected_agent_id = _check_connected_agent_keys(
-            connected_runtime, payload, checks, credentials
+        rejected = _rejected_names(
+            probe, _check_connected_agent_keys(connected_runtime, payload, checks)
+        )
+        connected_agent_id = (
+            version_definition_id(connected_runtime)
+            if connected_runtime is not None
+            else None
         )
         failed = any(check["status"] == "failed" for check in checks)
         runtime_name, runtime_digest = sandbox_runtime_reference()
@@ -2919,6 +2916,8 @@ class HostedHarnessProvider:
             "state": "failed" if failed else "connected",
             "checks": checks,
             "credentials": credentials["report"],
+            "rejected": rejected,
+            "credential_files": sorted(str(name) for name in analysis[1]),
             "parallelism_enabled": not denied_at_2
             and parallel_capacity.parallelism > 1,
             "effective_parallelism": admitted,

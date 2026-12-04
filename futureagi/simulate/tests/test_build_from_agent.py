@@ -676,26 +676,44 @@ def _dead_key(values):
     ]
 
 
-def test_build_preflight_blocks_on_a_stored_key_the_provider_rejects(
+def test_build_preflight_blocks_on_the_keys_its_check_found_rejected(
     auth_client, agent, production
 ):
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=production
+    ).update(preflight_report={"rejected": ["ANTHROPIC_API_KEY"]})
+
+    with patch(PROBES) as probes:
+        bodies = [
+            auth_client.get(
+                f"/simulate/agent-definitions/{agent.id}/build-preflight/"
+            ).json()
+            for _ in range(3)
+        ]
+
+    probes.assert_not_called()
+    for body in bodies:
+        assert body["ok"] is False
+        assert body["invalid"] == ["ANTHROPIC_API_KEY"]
+        keys = next(one for one in body["checks"] if one["name"] == "keys")
+        assert keys["status"] == "blocked"
+
+
+def test_build_preflight_never_calls_the_providers(auth_client, agent, production):
     with (
         patch(
-            "simulate.services.agent_versions.stored_version_values",
+            "simulate.services.harness_agent_versions.stored_version_values",
             return_value=DEAD_KEY,
         ),
-        patch(PROBES, side_effect=_dead_key),
+        patch(PROBES, side_effect=_dead_key) as probes,
     ):
         body = auth_client.get(
             f"/simulate/agent-definitions/{agent.id}/build-preflight/"
         ).json()
 
-    assert body["ok"] is False
-    assert body["invalid"] == ["ANTHROPIC_API_KEY"]
-    keys = next(one for one in body["checks"] if one["name"] == "keys")
-    assert keys["status"] == "blocked"
-    assert keys["message"].startswith("The provider rejected ANTHROPIC_API_KEY")
-    assert "Paste new values" in keys["message"]
+    probes.assert_not_called()
+    assert body["ok"] is True, body
+    assert body["invalid"] == []
 
 
 def test_a_build_from_an_agent_with_a_rejected_key_is_refused_before_any_job(

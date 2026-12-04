@@ -2010,28 +2010,19 @@ def rejected_value_names(
     return sorted(rejected)
 
 
-def stored_value_probes(
-    runtime: HarnessAgentVersionRuntime | None,
-    submitted: Mapping[str, str] | None = None,
-    *,
-    skip: Iterable[str] = (),
-) -> list[Any]:
+def stored_rejections(
+    runtime: HarnessAgentVersionRuntime | None, *, skip: Iterable[str] = ()
+) -> list[str]:
     if runtime is None:
         return []
-    values = {
-        str(name).upper(): str(value)
-        for name, value in {
-            **stored_version_values(runtime.agent_version_id),
-            **(submitted or {}),
-        }.items()
-        if value
-    }
     skipped = {str(name).upper() for name in skip}
-    return [
-        result
-        for result in _probe_values(values)
-        if not skipped.intersection(result.aliases)
-    ]
+    return sorted(
+        {
+            str(name)
+            for name in (runtime.preflight_report or {}).get("rejected") or []
+            if str(name).upper() not in skipped
+        }
+    )
 
 
 def version_definition_id(runtime: HarnessAgentVersionRuntime) -> str | None:
