@@ -492,6 +492,10 @@ const InsightsHubPage = lazyWithRetry(
 const InsightsHubPickProject = lazyWithRetry(
   () => import("src/sections/insights-hub/PickProject"),
 );
+// The change explainer under the hub's Reports (behind the whyExplainer flag).
+const WhyPage = lazyWithRetry(
+  () => import("src/sections/insights-hub/why/WhyPage"),
+);
 const AnnotationLabelsPage = lazyWithRetry(
   () => import("src/pages/dashboard/annotations/labels"),
 );
@@ -629,10 +633,13 @@ const DashboardRoutes = () => {
   );
 };
 
+// `whyExplainer`: whether the change explainer route is registered. The
+// Router passes useWhyExplainerRoute(); with it false (the default) the
+// explainer's URLs reach the 404, as before the page existed.
 export const dashboardRoutes = (
   user,
   workspaceRole,
-  { isCloud = false } = {},
+  { isCloud = false, whyExplainer = false } = {},
 ) => {
   const userOrgRole = user?.organization_role;
   const userDefaultWsRole = user?.default_workspace_role;
@@ -1572,6 +1579,20 @@ export const dashboardRoutes = (
                 </CapabilityGate>
               ),
             },
+            // A saved change explanation, a page of Reports in the same
+            // Insights gate.
+            ...(whyExplainer
+              ? [
+                  {
+                    path: `${HUB_TABS.REPORTS}/why/:explanationId`,
+                    element: (
+                      <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                        <WhyPage />
+                      </CapabilityGate>
+                    ),
+                  },
+                ]
+              : []),
           ],
         },
       ],

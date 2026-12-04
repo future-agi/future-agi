@@ -108,6 +108,10 @@ const hubTree = (url) => (
               }
             />
             <Route path="reports" element={<ReportsTab />} />
+            <Route
+              path="reports/why/:explanationId"
+              element={<Tab name="why" />}
+            />
           </Route>
         </Routes>
         <LocationProbe />
@@ -279,6 +283,33 @@ describe("InsightsHubPage", () => {
     renderHub(`/dashboard/insights/p1/reports?state=${preview}`);
     expect(screen.getByText(text)).toBeInTheDocument();
     expect(state.mounted).toEqual([]);
+  });
+
+  it("keeps Reports open for a page below it, which previews its own states", () => {
+    renderHub("/dashboard/insights/p1/reports/why/e1?state=error");
+    expect(location()).toBe("/dashboard/insights/p1/reports/why/e1?state=error");
+    expect(screen.getByText("why page")).toBeInTheDocument();
+    expect(screen.queryByText("Could not load this project")).toBeNull();
+    expect(eventCalls(Events.insightsHubViewed)).toEqual([
+      [Events.insightsHubViewed, { project_id: "p1", tab: "reports" }],
+    ]);
+  });
+
+  it("goes back to Reports when its tab is clicked on a page below it", () => {
+    renderHub("/dashboard/insights/p1/reports/why/e1");
+    expect(screen.getByText("why page")).toBeInTheDocument();
+    fireEvent.click(within(tabRow()).getByRole("button", { name: "Reports" }));
+    expect(location()).toBe("/dashboard/insights/p1/reports");
+    expect(screen.getByText("reports page")).toBeInTheDocument();
+    // Still the same tab: no tab change is recorded.
+    expect(eventCalls(Events.insightsHubTabChanged)).toEqual([]);
+  });
+
+  it("opens Ask for a voice project's link to a page below Reports", () => {
+    state.details.p1 = loaded("simulator");
+    renderHub("/dashboard/insights/p1/reports/why/e1");
+    expect(location()).toBe("/dashboard/insights/p1/ask");
+    expect(state.mounted).toEqual(["ask"]);
   });
 
   it("switches tabs by path and records the change once", () => {

@@ -15,6 +15,20 @@ import posthog from "posthog-js";
 
 let pending = false;
 let stopWatching = null;
+const listeners = new Set();
+
+// Tells subscribers when the latch turns on or off.
+function setPending(value) {
+  if (pending === value) return;
+  pending = value;
+  listeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+      // One subscriber's failure must not stop the others.
+    }
+  });
+}
 
 function unsubscribe() {
   const stop = stopWatching;
@@ -38,27 +52,27 @@ export function currentOrganizationGroup() {
 /** Call after posthog.group() has switched the organization. */
 export function markOrganizationFlagsPending() {
   unsubscribe();
-  pending = true;
   let subscribing = true;
+  let armed = false;
   const onFlags = () => {
     // The answer PostHog already held, replayed during subscribe.
     if (subscribing) return;
-    pending = false;
     unsubscribe();
+    setPending(false);
   };
   try {
     const stop = posthog.onFeatureFlags?.(onFlags);
     if (typeof stop === "function") {
       stopWatching = stop;
-    } else {
-      // Nothing can clear the latch, so do not hold gates on it.
-      pending = false;
+      armed = true;
     }
+    // Otherwise nothing can clear the latch, so do not hold gates on it.
   } catch {
-    pending = false;
+    armed = false;
   } finally {
     subscribing = false;
   }
+  setPending(armed);
 }
 
 /** True from an organization switch until the next flags answer. */
@@ -66,8 +80,19 @@ export function organizationFlagsPending() {
   return pending;
 }
 
+/**
+ * Calls `listener` whenever organizationFlagsPending() changes; returns the
+ * unsubscribe function (the useSyncExternalStore shape).
+ */
+export function subscribeOrganizationFlagsPending(listener) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 /** Sign-out, and tests. */
 export function clearOrganizationFlagsPending() {
-  pending = false;
   unsubscribe();
+  setPending(false);
 }

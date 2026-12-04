@@ -18,6 +18,7 @@ import {
 import SOSLoginPage from "src/pages/SOSLoginPage";
 import { paths } from "src/routes/paths";
 import { isValidationDone } from "src/sections/oss-first-run/ossFlowState";
+import { useWhyExplainerRoute } from "src/sections/insights-hub/why/whyExplainerFlag";
 
 const OAuthConsent = lazyWithRetry(() => import("src/pages/mcp/OAuthConsent"));
 const SharedView = lazyWithRetry(() => import("src/pages/shared/SharedView"));
@@ -37,10 +38,14 @@ export default function Router() {
     isCloud,
   } = useDeploymentMode();
   const postLoginPath = usePostLoginPath();
+  // The change explainer route exists only while its flag is on (or its
+  // PostHog answer is still on the way).
+  const whyExplainer = useWhyExplainerRoute();
 
   const dashboardRoutesArray = useMemo(
-    () => dashboardRoutes(user, currentWorkspaceRole, { isCloud }),
-    [user, currentWorkspaceRole, isCloud],
+    () =>
+      dashboardRoutes(user, currentWorkspaceRole, { isCloud, whyExplainer }),
+    [user, currentWorkspaceRole, isCloud, whyExplainer],
   );
   registerPreloadRoutes(dashboardRoutesArray);
 
