@@ -128,8 +128,14 @@ export function useRunCostDetail(
     live?: boolean;
   } = {},
 ) {
+  const resolvedForExecutionRef = useRef<string | null | undefined>(
+    executionId,
+  );
   const resolvedJobIdRef = useRef<string | null>(harnessJobId);
-  if (harnessJobId && resolvedJobIdRef.current !== harnessJobId) {
+  if (resolvedForExecutionRef.current !== executionId) {
+    resolvedForExecutionRef.current = executionId;
+    resolvedJobIdRef.current = harnessJobId;
+  } else if (harnessJobId && resolvedJobIdRef.current !== harnessJobId) {
     resolvedJobIdRef.current = harnessJobId;
   }
 

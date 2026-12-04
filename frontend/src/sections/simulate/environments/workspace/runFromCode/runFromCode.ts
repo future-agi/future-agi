@@ -109,15 +109,16 @@ export function cliSteps({
     {
       title: "Preview and estimate cost",
       body: "Prints what would run and the list-rate credit estimate from earlier runs of this environment. Nothing runs.",
-      cmd: `fagi sim run --env ${envId} --trials ${trials} --dry-run`,
+      cmd: `fagi sim run --env ${envId} --suite <suite-version-id> --trials ${trials} --dry-run`,
+      hint: `Find a suite version ID with: fagi sim suites list --env ${envId}`,
     },
     {
       title: "Run this environment",
       body:
         maxCredits != null
-          ? "Runs every scenario against the default versions and stops admitting new calls at the credit limit."
-          : "Runs every scenario against the default versions and prints the run's ID. Pass --max-credits N to cap a run at list rates.",
-      cmd: `fagi sim run --env ${envId} --trials ${trials}${maxCreditsFlag} --wait`,
+          ? "Runs every scenario in that suite version against the default agent and environment versions and stops admitting new calls at the credit limit."
+          : "Runs every scenario in that suite version against the default agent and environment versions and prints the run's ID. Pass --max-credits N to cap a run at list rates.",
+      cmd: `fagi sim run --env ${envId} --suite <suite-version-id> --trials ${trials}${maxCreditsFlag} --wait`,
       hint:
         maxCredits != null
           ? "--max-credits cannot exceed the workspace maximum set in Settings → Usage Summary."

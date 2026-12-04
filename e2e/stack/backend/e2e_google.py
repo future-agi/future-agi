@@ -46,8 +46,8 @@ class CloudBillingFixtureUsageView(APIView):
                     "plan": "payg",
                     "billing_period_start": "2026-12-01",
                     "billing_period_end": "2026-12-31",
-                    "total_with_platform": 12.4,
-                    "total_estimated_cost": 12.4,
+                    "total_with_platform": 0.76,
+                    "total_estimated_cost": 0.76,
                     "platform_fee": 0,
                     "dimensions": [
                         {

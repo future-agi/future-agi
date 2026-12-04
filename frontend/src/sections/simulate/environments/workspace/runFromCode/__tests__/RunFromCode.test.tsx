@@ -128,31 +128,41 @@ describe("Run from code", () => {
       expect(within(panel).queryByRole("button", { name: left })).toBeNull();
   });
 
-  it("shows CLI dry-run estimate and includes --max-credits when a limit is configured", async () => {
+  it("shows CLI dry-run estimate with required --suite and includes --max-credits when a limit is configured", async () => {
     policyState.data.max_run_credits = 1300;
     renderMenu();
     const { panel } = await openPanel();
     expect(
       within(panel).getByText(
-        "fagi sim run --env 6f1c2a90-env --trials 3 --dry-run",
+        "fagi sim run --env 6f1c2a90-env --suite <suite-version-id> --trials 3 --dry-run",
       ),
     ).toBeVisible();
     expect(
       within(panel).getByText(
-        "fagi sim run --env 6f1c2a90-env --trials 3 --max-credits 1300 --wait",
+        "Find a suite version ID with: fagi sim suites list --env 6f1c2a90-env",
+      ),
+    ).toBeVisible();
+    expect(
+      within(panel).getByText(
+        "fagi sim run --env 6f1c2a90-env --suite <suite-version-id> --trials 3 --max-credits 1300 --wait",
       ),
     ).toBeVisible();
     expect(within(panel).queryByText(/--estimate/)).toBeNull();
   });
 
-  it("omits --max-credits when no limit is set", () => {
+  it("omits --max-credits when no limit is set and always requires --suite", () => {
     const steps = cliSteps({
       envId: "env-1",
       trials: 2,
       epochs: false,
       maxCredits: null,
     });
-    expect(steps[2].cmd).toBe("fagi sim run --env env-1 --trials 2 --wait");
+    expect(steps[1].cmd).toBe(
+      "fagi sim run --env env-1 --suite <suite-version-id> --trials 2 --dry-run",
+    );
+    expect(steps[2].cmd).toBe(
+      "fagi sim run --env env-1 --suite <suite-version-id> --trials 2 --wait",
+    );
     const withCap = cliSteps({
       envId: "env-1",
       trials: 2,
@@ -160,7 +170,7 @@ describe("Run from code", () => {
       maxCredits: 500,
     });
     expect(withCap[2].cmd).toBe(
-      "fagi sim run --env env-1 --trials 2 --max-credits 500 --wait",
+      "fagi sim run --env env-1 --suite <suite-version-id> --trials 2 --max-credits 500 --wait",
     );
     expect(
       pythonBlocks({
