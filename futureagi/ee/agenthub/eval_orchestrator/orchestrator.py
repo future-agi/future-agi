@@ -83,7 +83,7 @@ class EvalConfig:
 
     # Caller scope. When set, data reads are limited to this organization and
     # workspace instead of the organization the source belongs to.
-    organization_id: Optional[str] = None
+    organization_id: str | None = None
     workspace: Any = None  # accounts.models.Workspace
 
 

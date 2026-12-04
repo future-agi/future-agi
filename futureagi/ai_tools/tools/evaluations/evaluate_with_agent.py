@@ -1,4 +1,4 @@
-from typing import Any, List, Optional
+from typing import Any, Optional
 
 import structlog
 from django.conf import settings
@@ -29,7 +29,7 @@ class EvaluateWithAgentInput(PydanticBaseModel):
             "The agent will formalize vague criteria automatically."
         )
     )
-    choices: Optional[List[str]] = Field(
+    choices: list[str] | None = Field(
         default=None,
         description=(
             "Labels for the evaluation result. "
