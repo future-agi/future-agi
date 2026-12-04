@@ -3298,6 +3298,8 @@ def validate_cancellation_reason(reason: str) -> None:
 
 
 def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob:
+    from simulate.services.live_listen_cache import clear_job_listen_urls
+
     validate_cancellation_reason(reason)
     with transaction.atomic():
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
@@ -3333,29 +3335,30 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                     *(["payload"] if closed_review else []),
                 ]
             )
-            return locked
-        locked.cancel_requested_at = timezone.now()
-        locked.cancel_reason = reason
-        locked.cancel_confirmed_at = None
-        locked.cancel_confirmed_by = ""
-        locked.state = HostedHarnessJob.State.CLEANING_UP
-        # State and stage are both part of the public read model. Leaving the
-        # previous authoring stage here makes a successful cancel request look
-        # like it did nothing until remote sandbox cleanup finishes.
-        locked.current_stage = HostedHarnessJob.State.CLEANING_UP
-        locked.save(
-            update_fields=[
-                "cancel_requested_at",
-                "cancel_reason",
-                "cancel_confirmed_at",
-                "cancel_confirmed_by",
-                "state",
-                "current_stage",
-                "updated_at",
-                *(["payload"] if closed_review else []),
-            ]
-        )
-        return locked
+        else:
+            locked.cancel_requested_at = timezone.now()
+            locked.cancel_reason = reason
+            locked.cancel_confirmed_at = None
+            locked.cancel_confirmed_by = ""
+            locked.state = HostedHarnessJob.State.CLEANING_UP
+            # State and stage are both part of the public read model. Leaving the
+            # previous authoring stage here makes a successful cancel request look
+            # like it did nothing until remote sandbox cleanup finishes.
+            locked.current_stage = HostedHarnessJob.State.CLEANING_UP
+            locked.save(
+                update_fields=[
+                    "cancel_requested_at",
+                    "cancel_reason",
+                    "cancel_confirmed_at",
+                    "cancel_confirmed_by",
+                    "state",
+                    "current_stage",
+                    "updated_at",
+                    *(["payload"] if closed_review else []),
+                ]
+            )
+    clear_job_listen_urls(locked)
+    return locked
 
 
 def _is_bare_uuid(value: str) -> bool:
