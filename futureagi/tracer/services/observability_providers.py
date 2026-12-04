@@ -200,7 +200,7 @@ def _retell_pre_binding_target(agent: AgentDefinition, row) -> str:
     snapshot does. Only a definition-level key (its own row, or the plain field)
     takes the definition's id, which can since have moved to another agent."""
     if row is not None and row.assistant_id:
-        return row.assistant_id
+        return str(row.assistant_id)
     owner = row.agent_version if row is not None and row.agent_version_id else None
     if owner is None:
         return agent.assistant_id or ""
@@ -728,14 +728,14 @@ class ObservabilityService:
             # So only a version never checked, or checked only as legacy, is read
             # as one this version replaced. A version carrying a binding marker
             # is skipped too: its key is never read as a pre-binding one.
-            earlier = rows.filter(
+            earlier_rows = rows.filter(
                 Q(agent_version__harness_runtime__isnull=True)
                 | Q(agent_version__harness_runtime__preflight_status=Preflight.LEGACY),
                 agent_version__agent_definition=agent,
                 agent_version__status="archived",
                 agent_version__version_number__lt=version.version_number,
             ).exclude(agent_version__configuration_snapshot__has_key=MARKER)
-            earlier = earlier.order_by("-agent_version__version_number").first()
+            earlier = earlier_rows.order_by("-agent_version__version_number").first()
             chosen = rows.filter(agent_version=version).first() or earlier
         if chosen is None:
             # The definition's own row only: a row a version also owns (a newer
