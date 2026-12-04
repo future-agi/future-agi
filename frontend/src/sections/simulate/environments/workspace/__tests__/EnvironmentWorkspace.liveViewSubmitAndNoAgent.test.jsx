@@ -1055,6 +1055,125 @@ describe("EnvironmentWorkspace LV-F12 submit outcomes & no-agent run URL", () =>
     expect(screen.getByTestId("environments-list")).toBeVisible();
   });
 
+  it("does not clear a newer 202 submission B when a stale delayed lookup for key A resolves", async () => {
+    getHarnessJob.mockResolvedValue(CONNECTED_JOB);
+    writeUnconfirmedSubmission("job-live", {
+      code: RUN_SUBMIT_OUTCOME.RUN_SUBMIT_UNCONFIRMED,
+      idempotencyKey: "key-a-stale",
+    });
+
+    const baseGet = axios.get.getMockImplementation();
+    let resolveStaleLookupA;
+    let lookupACount = 0;
+    axios.get.mockImplementation((url, config) => {
+      if (
+        url.endsWith("/harness-environments/job-live/runs/by-idempotency-key/")
+      ) {
+        lookupACount += 1;
+        if (lookupACount === 1) {
+          return new Promise((resolve) => {
+            resolveStaleLookupA = resolve;
+          });
+        }
+        return Promise.resolve({
+          data: {
+            run_test_id: "rt-a-resolved",
+            test_execution_id: "ex-a-resolved",
+            status: "running",
+          },
+        });
+      }
+      return baseGet(url, config);
+    });
+
+    axios.post.mockImplementation((url) => {
+      if (url.endsWith("/harness-environments/job-live/run/")) {
+        return Promise.resolve({
+          status: 202,
+          data: {
+            code: RUN_SUBMIT_OUTCOME.RUN_SUBMIT_UNCONFIRMED,
+            idempotency_key: "key-b-newer",
+          },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    const user = userEvent.setup();
+    renderWorkspace("/dashboard/simulate/environments/job-live");
+
+    // Start lookup A in Instance 1 (stays pending).
+    const firstBanner = await screen.findByTestId("run-submit-unconfirmed");
+    await user.click(
+      within(firstBanner).getByRole("button", { name: "Find submitted run" }),
+    );
+    await waitFor(() => expect(resolveStaleLookupA).toBeTypeOf("function"));
+
+    // Unmount Instance 1 and remount Instance 2 on the same environment.
+    await user.click(screen.getByRole("button", { name: "leave workspace" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("environments-list")).toBeVisible(),
+    );
+    await user.click(screen.getByRole("button", { name: "switch to env A" }));
+
+    // Resolve key A in Instance 2, return to workspace, and submit newer run B (202).
+    const secondBanner = await screen.findByTestId("run-submit-unconfirmed");
+    await user.click(
+      within(secondBanner).getByRole("button", { name: "Find submitted run" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(
+        "/dashboard/simulate/environments/job-live/runs/rt-a-resolved/ex-a-resolved",
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "switch to env A" }));
+
+    const runBtn = await screen.findByRole("button", {
+      name: /Run simulation/,
+    });
+    await waitFor(() => expect(runBtn).toBeEnabled(), { timeout: 5000 });
+    await user.click(runBtn);
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
+    await user.click(
+      await screen.findByRole("button", { name: "Run 2 scenarios" }),
+    );
+
+    await screen.findByTestId("run-submit-unconfirmed");
+    expect(readUnconfirmedSubmission("job-live")).toEqual({
+      code: RUN_SUBMIT_OUTCOME.RUN_SUBMIT_UNCONFIRMED,
+      idempotencyKey: "key-b-newer",
+    });
+    expect(axios.post).toHaveBeenCalledTimes(1);
+
+    // Now resolve the stale delayed lookup for key A.
+    resolveStaleLookupA({
+      data: {
+        run_test_id: "rt-a-stale",
+        test_execution_id: "ex-a-stale",
+        status: "running",
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    // Submission B's 202 record, banner, route, and duplicate-submit guard remain intact.
+    expect(readUnconfirmedSubmission("job-live")).toEqual({
+      code: RUN_SUBMIT_OUTCOME.RUN_SUBMIT_UNCONFIRMED,
+      idempotencyKey: "key-b-newer",
+    });
+    expect(screen.getByTestId("run-submit-unconfirmed")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: /Run simulation/ }),
+    ).toBeDisabled();
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/dashboard/simulate/environments/job-live",
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "alternate run selection" }),
+    );
+    expect(axios.post).toHaveBeenCalledTimes(1);
+  });
+
   it("renders no-agent state with Overview link when opening a run URL without a connected agent (F25)", async () => {
     getHarnessJob.mockResolvedValue(NO_AGENT_JOB);
     renderWorkspace(

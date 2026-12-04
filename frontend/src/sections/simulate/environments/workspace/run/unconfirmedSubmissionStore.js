@@ -146,8 +146,18 @@ export const writeUnconfirmedSubmission = (envId, submission, scope = null) => {
   notifyListeners();
 };
 
-export const clearUnconfirmedSubmission = (envId, scope = null) => {
-  if (!envId) return;
+export const clearUnconfirmedSubmission = (
+  envId,
+  scope = null,
+  { expectedKey = null } = {},
+) => {
+  if (!envId) return false;
+  if (expectedKey != null) {
+    const current = readUnconfirmedSubmission(envId, scope);
+    if (!current || current.idempotencyKey !== expectedKey) {
+      return false;
+    }
+  }
   const key = unconfirmedSubmissionStorageKey(envId, scope);
   memoryStore.delete(key);
   memoryOnlyKeys.delete(key);
@@ -160,6 +170,7 @@ export const clearUnconfirmedSubmission = (envId, scope = null) => {
     }
   }
   notifyListeners();
+  return true;
 };
 
 export const markSubmissionInFlight = (envId, token, scope = null) => {

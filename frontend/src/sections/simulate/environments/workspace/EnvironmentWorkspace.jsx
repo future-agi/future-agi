@@ -388,7 +388,9 @@ export default function EnvironmentWorkspace() {
             unconfirmedRecord: record,
           };
         }
-        clearUnconfirmedSubmission(dispatchEnvId, targetScope);
+        clearUnconfirmedSubmission(dispatchEnvId, targetScope, {
+          expectedKey: idempotencyKey,
+        });
         clearSubmissionInFlight(dispatchEnvId, dispatchToken, targetScope);
         return { run, idempotencyKey, unconfirmedRecord: null };
       } catch (err) {
@@ -471,15 +473,20 @@ export default function EnvironmentWorkspace() {
     meta: { errorHandled: true },
     mutationFn: async ({ idempotencyKey, targetEnvId, targetScope }) => {
       const found = await getRunByIdempotencyKey(targetEnvId, idempotencyKey);
-      clearUnconfirmedSubmission(targetEnvId, targetScope);
-      return found;
+      const cleared = clearUnconfirmedSubmission(targetEnvId, targetScope, {
+        expectedKey: idempotencyKey,
+      });
+      return { found, cleared };
     },
-    onSuccess: (found, { idempotencyKey, targetEnvId, targetScope }) => {
+    onSuccess: (
+      { found, cleared },
+      { idempotencyKey, targetEnvId, targetScope },
+    ) => {
       if (pendingSubmission.current?.key === idempotencyKey) {
         pendingSubmission.current = null;
       }
       refreshAfterRunStart(queryClient, targetEnvId, found.run_test_id);
-      if (isCurrentSubmissionTarget(targetEnvId, targetScope)) {
+      if (cleared && isCurrentSubmissionTarget(targetEnvId, targetScope)) {
         setRunDialog(null);
         navigate(
           paths.dashboard.simulate.environments.execution(
