@@ -249,6 +249,14 @@ def _data_type(sql_type: str) -> str:
     return "string"
 
 
+def _require_no_unsaved_scenario_edits(owner: HostedHarnessJob) -> None:
+    """The scenario generation of an Environment import refuses unsaved scenario edits
+    (``_suite_bundle``), so the import is refused for them up front."""
+    from simulate.services import harness_source_generation
+
+    harness_source_generation.require_no_unsaved_scenario_edits(owner)
+
+
 def _owner_basis(
     owner: HostedHarnessJob, kind: str, scope: dict, *, records=True
 ) -> tuple[dict, dict | None]:
@@ -799,6 +807,7 @@ def _stage_review(
 def prepare_environment_review(
     owner, captured, expected_draft, target_table=None
 ) -> dict:
+    _require_no_unsaved_scenario_edits(owner)
     basis, schema = _environment_basis(
         owner,
         expected_draft,
@@ -831,6 +840,7 @@ def create_review(
     kind = scope["kind"]
     if kind == Owner.ENVIRONMENT:
         sources.require_world_snapshot(owner)
+        _require_no_unsaved_scenario_edits(owner)
     if not document_ids and not knowledge_base:
         raise HostedHarnessError(
             "source_selection_empty",
@@ -1213,6 +1223,9 @@ def reprepare_review(
             raise _conflict()
         if staged.get("repair_request") == repair_request:
             return public_review(row)
+        if row.owner_kind == Owner.ENVIRONMENT:
+            # Before the source processor reads the sources again.
+            _require_no_unsaved_scenario_edits(row.owner)
         if (
             (
                 row.state != State.NEEDS_REPAIR
@@ -1378,7 +1391,7 @@ def _accept(
             if row.owner_kind == Owner.ENVIRONMENT:
                 from simulate.services.harness_source_generation import reserve
 
-                reserve(row, request.user)
+                reserve(row, request.user, refuse_unsaved_edits=True)
             if _build_selection(row.owner, row.owner_kind):
                 from simulate.services.harness_designs import schedule_reviewed_design
 
@@ -1398,6 +1411,9 @@ def _accept(
     ):
         raise _conflict()
     owner = row.owner
+    if row.owner_kind == Owner.ENVIRONMENT:
+        # Before the acceptance is recorded, so no job is queued and nothing is spent.
+        _require_no_unsaved_scenario_edits(owner)
     _required_basis(row, owner)
     if row.owner_kind == Owner.BUILD_JOB and design_review_waiting(owner):
         raise _conflict("Approve these sources with the design on its review page.")

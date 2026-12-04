@@ -330,13 +330,10 @@ def _versions(
     split: str | None = None,
     locked_version: HarnessLockedVersion | None = None,
 ) -> dict[str, Any]:
-    """The run's versions, with the split it runs and the locked version it records."""
-    if pins is None:
-        return dict(_NO_VERSIONS)
-    return {
-        **version_refs(
-            pins.agent_version, pins.environment_version, pins.suite_version
-        ),
+    """The run's versions, with the split it runs and the locked version it records.
+    A run without pins (one of an environment started from a prebuilt one) still
+    records its split and lock."""
+    recorded = {
         "split": split,
         "locked_version": (
             locked_version_ref(
@@ -345,6 +342,14 @@ def _versions(
             if locked_version is not None
             else None
         ),
+    }
+    if pins is None:
+        return {**_NO_VERSIONS, **recorded}
+    return {
+        **version_refs(
+            pins.agent_version, pins.environment_version, pins.suite_version
+        ),
+        **recorded,
     }
 
 

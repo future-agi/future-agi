@@ -365,7 +365,7 @@
     {
       "pattern": "fi-collector/test/standalone/seed.sql",
       "reason": "Only the standalone development Compose service mounts this seed, as a PostgreSQL init script for the collector's authentication and project lookup. It does not run against ClickHouse or in the root deployment.",
-      "sha256": "38c11c74bcde3785807a41421732216cb7f7e794651cb3ccb74b89e2668fa8fb"
+      "sha256": "d9af60c4b9e489bf289c5aaf6ef88362c0144163b0f34f8135e711f2167cccf0"
     },
     {
       "pattern": "fi-collector/pkg/auth/billingmode_pg_test.go",
@@ -374,8 +374,13 @@
     },
     {
       "pattern": "fi-collector/pkg/auth/pgresolver_test.go",
-      "reason": "Inspected testing.T disposable PostgreSQL resolver fixtures, not a shipping entrypoint.",
-      "sha256": "674edfe923e198209e909f1579bde79d0af4028dc98c9d38a594b1f4d6e69afd"
+      "reason": "Inspected testing.T disposable PostgreSQL resolver fixtures, not a shipping entrypoint. The routing schema also creates the nullable agent-definition source links and a minimal observability-provider table in that disposable database.",
+      "sha256": "380296074028267689938d1834932767fd27a7957da94b2c0d978e1211a77b9b"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/pii_settings_pg_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): each subtest gets a disposable database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. The ALTER TABLE ... DROP COLUMN and DROP TABLE statements run there through pgx to prove the PII setting read falls back when a link column or table is missing; they are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
+      "sha256": "cf223922d2adee0986181592b24d9bc20c9330ad407775297949e729b1d265a7"
     },
     {
       "pattern": "fi-collector/pkg/server/observed_direct_integration_test.go",
@@ -444,8 +449,8 @@
     },
     {
       "pattern": "futureagi/tfc/utils/error_codes.py",
-      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry do not execute SQL. No removed ClickHouse operation.",
-      "sha256": "97868116b0d0c3faad9c8d9209f2bf51133f9f10a084ebfd1c24572c28e471db"
+      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS message do not execute SQL. No removed ClickHouse operation.",
+      "sha256": "89bbfd727eb75d7c7f901a77e1657426b476d867246efbb8f7cda377b2dd0c6a"
     },
     {
       "pattern": "fi-collector/pkg/ingestbench/bench_test.go",

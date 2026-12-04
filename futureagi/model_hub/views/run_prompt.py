@@ -15,6 +15,7 @@ from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import close_old_connections
 from django.db.models import Q
 from django.http import Http404
+from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from jinja2.sandbox import SandboxedEnvironment
 from rest_framework import viewsets
@@ -2551,6 +2552,29 @@ class LiteLLMModelListView(APIView):
 
     @validated_request(
         query_serializer=ModelListQuerySerializer,
+        # DRF pagination reads the raw query string and owns page validation.
+        manual_parameters=[
+            openapi.Parameter(
+                ExtendedPageNumberPagination.page_query_param,
+                openapi.IN_QUERY,
+                description="1-based page number. The URL also accepts `last`.",
+                type=openapi.TYPE_INTEGER,
+                required=False,
+                minimum=1,
+                default=1,
+            ),
+            openapi.Parameter(
+                ExtendedPageNumberPagination.page_size_query_param,
+                openapi.IN_QUERY,
+                description=(
+                    "Number of results per page. Invalid or non-positive values "
+                    "use the default page size of 10."
+                ),
+                type=openapi.TYPE_INTEGER,
+                required=False,
+                minimum=1,
+            ),
+        ],
         responses={
             200: ModelListResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,

@@ -27,7 +27,6 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
 
-from django.conf import settings
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
@@ -233,11 +232,11 @@ def design_source_basis(job, target_table, captured):
 
 
 def design_base_url(request) -> str:
-    """Where the gateway workflow reaches the platform, as seen from this request."""
-    return (
-        getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-        or request.build_absolute_uri("/")
-    ).rstrip("/")
+    """Where the gateway workflow reaches the platform: the configured public URL,
+    never the request's Host."""
+    from simulate.services.hosted_harness_ingress import _public_base_url
+
+    return _public_base_url(request)
 
 
 def schedule_reviewed_design(job, base_url):

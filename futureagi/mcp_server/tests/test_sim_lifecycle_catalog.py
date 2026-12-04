@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 from django.urls import resolve
+from rest_framework.response import Response
 
 from mcp_server.generated_registry import GeneratedToolRegistry
 from simulate.services import harness_scenario_actions
@@ -365,3 +366,60 @@ def test_an_id_that_is_not_a_uuid_is_a_missing_job_on_rest_and_through_mcp(auth_
 
     assert rest.status_code == 404, rest.content
     assert tool.status_code == 404, tool.content
+
+
+ENVIRONMENT_ID = str(uuid4())
+VERSION_ID = str(uuid4())
+PIECE_TOOLS = [
+    (
+        "set_environment_default_version",
+        {"piece": "agent", "version_id": VERSION_ID, "expected_default_id": None},
+        "move_default",
+        {"piece": "agent", "version_id": VERSION_ID},
+    ),
+    (
+        "get_environment_version_diff",
+        {"piece": "environment", "version_id": VERSION_ID},
+        "version_diff",
+        {"piece": "environment", "version_id": VERSION_ID},
+    ),
+    (
+        "discard_environment_draft",
+        {"piece": "suite"},
+        "discard_draft",
+        {"piece": "suite"},
+    ),
+]
+
+
+@pytest.mark.django_db
+def test_tools_with_a_piece_in_their_route_are_listed(auth_client):
+    response = auth_client.get("/mcp/internal/tools/")
+
+    assert response.status_code == 200, response.content
+    listed = {tool["name"] for tool in response.data["result"]["tools"]}
+    assert {name for name, *_ in PIECE_TOOLS} <= listed
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("tool_name,params,action,route_kwargs", PIECE_TOOLS)
+def test_tools_with_a_piece_in_their_route_reach_their_view(
+    auth_client, monkeypatch, tool_name, params, action, route_kwargs
+):
+    reached = []
+
+    def handler(self, request, pk=None, **kwargs):
+        reached.append({"pk": pk, **kwargs})
+        return Response({"action": action})
+
+    monkeypatch.setattr(HarnessEnvironmentViewSet, action, handler)
+
+    response = auth_client.post(
+        "/mcp/internal/tool-call/",
+        {"tool_name": tool_name, "params": {"id": ENVIRONMENT_ID, **params}},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.content
+    assert response.data["result"]["data"] == {"action": action}
+    assert reached == [{"pk": ENVIRONMENT_ID, **route_kwargs}]

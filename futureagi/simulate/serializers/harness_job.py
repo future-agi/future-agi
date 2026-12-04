@@ -28,7 +28,7 @@ from tfc.utils.serializer_fields import JsonValueField
 HARNESS_OPERATION_KEY = openapi.Parameter(
     "Idempotency-Key",
     openapi.IN_HEADER,
-    description="One key per build or run; reuse only for the same operation. MCP callers supply a UUID.",
+    description="A fresh UUID per build or run; reuse it only to repeat the same operation.",
     type=openapi.TYPE_STRING,
     required=True,
 )
@@ -124,6 +124,20 @@ class RunVersionLabelSerializer(serializers.Serializer):
 
     id = serializers.UUIDField(read_only=True)
     label = serializers.CharField(read_only=True, allow_null=True)
+    git_ref = serializers.CharField(
+        read_only=True, required=False, allow_null=True, default=None
+    )
+    commit_sha = serializers.CharField(
+        read_only=True, required=False, allow_null=True, default=None
+    )
+
+    def to_representation(self, instance: Any) -> dict[str, Any]:
+        data: dict[str, Any] = super().to_representation(instance)
+        if data.get("git_ref") is None:
+            data.pop("git_ref", None)
+        if data.get("commit_sha") is None:
+            data.pop("commit_sha", None)
+        return data
 
 
 class RunLockedVersionLabelSerializer(serializers.Serializer):
@@ -768,6 +782,17 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "source_review",
             "source_review_id",
             "design_review",
+            "design_edits",
+            "suggested_evals",
+            # Written only by the build; they name stored archives and its seed.
+            "authoring_object_key",
+            "sealed_bundle_object_key",
+            "authoring_revision",
+            "assembly",
+            "seeded_contract",
+            # Written by builds and default moves; they name each pair's kept archive.
+            "default_pairs",
+            "default_pair_sealed",
         }
         if reserved.intersection(value):
             raise serializers.ValidationError(
