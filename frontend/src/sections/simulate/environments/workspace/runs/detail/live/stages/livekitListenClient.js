@@ -1,6 +1,7 @@
 import { Room, RoomEvent, Track } from "livekit-client";
 
 const DEFAULT_VOLUME = 1;
+const ALLOWED_LIVEKIT_PROTOCOLS = new Set(["ws:", "wss:"]);
 
 function clampVolume(value) {
   if (typeof value !== "number" || !Number.isFinite(value)) {
@@ -13,9 +14,40 @@ function isAudioTrack(track) {
   return Boolean(track && track.kind === Track.Kind.Audio);
 }
 
+function isNonAudioPublication(publication) {
+  if (!publication) return false;
+  if (publication.kind != null) {
+    return publication.kind !== Track.Kind.Audio;
+  }
+  if (publication.track?.kind != null) {
+    return publication.track.kind !== Track.Kind.Audio;
+  }
+  return false;
+}
+
+export function isValidLivekitUrl(rawUrl) {
+  if (typeof rawUrl !== "string") return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (!ALLOWED_LIVEKIT_PROTOCOLS.has(parsed.protocol)) {
+    return false;
+  }
+  if (parsed.username || parsed.password || !parsed.hostname) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Read-only LiveKit room audio subscriber for Listen Live.
  * Never requests microphone access, never publishes local tracks,
+ * unsubscribes non-audio remote publications, surfaces playback/autoplay failures,
  * and never logs or retains the LiveKit URL or JWT token on the handle.
  */
 export function createLivekitListenClient({
@@ -55,54 +87,18 @@ export function createLivekitListenClient({
     }
   }
 
-  function attachAudioTrack(track) {
+  function unsubscribeNonAudioPublication(publication) {
     if (
-      disposed ||
-      !isAudioTrack(track) ||
-      attachedElementsByTrack.has(track)
+      !isNonAudioPublication(publication) ||
+      typeof publication.setSubscribed !== "function"
     ) {
       return;
     }
-
-    let element = null;
-    if (
-      typeof document !== "undefined" &&
-      typeof document.createElement === "function"
-    ) {
-      const audioElement = document.createElement("audio");
-      audioElement.autoplay = true;
-      audioElement.playsInline = true;
-      audioElement.style.display = "none";
-      audioElement.setAttribute("data-livekit-listen-audio", "true");
-      element =
-        typeof track.attach === "function"
-          ? track.attach(audioElement) ?? audioElement
-          : audioElement;
-    } else if (typeof track.attach === "function") {
-      element = track.attach();
+    try {
+      publication.setSubscribed(false);
+    } catch {
+      // Ignore unsubscribe errors on ended publications.
     }
-
-    if (!element) return;
-
-    applyAudioSettings(track, element);
-
-    const mountTarget =
-      container ?? (typeof document !== "undefined" ? document.body : null);
-    if (
-      mountTarget &&
-      !element.parentNode &&
-      typeof mountTarget.appendChild === "function"
-    ) {
-      mountTarget.appendChild(element);
-    }
-
-    if (typeof element.play === "function") {
-      Promise.resolve(element.play()).catch(() => {
-        // Autoplay restrictions are handled via room.startAudio().
-      });
-    }
-
-    attachedElementsByTrack.set(track, element);
   }
 
   function detachAudioTrack(track) {
@@ -140,8 +136,114 @@ export function createLivekitListenClient({
     }
   }
 
-  function handleTrackSubscribed(track) {
-    attachAudioTrack(track);
+  function disconnectRoomSafely(targetRoom) {
+    if (!targetRoom || typeof targetRoom.disconnect !== "function") return;
+    try {
+      Promise.resolve(targetRoom.disconnect(true)).catch(() => {
+        // Ignore disconnect teardown errors without logging credentials.
+      });
+    } catch {
+      // Ignore synchronous disconnect errors.
+    }
+  }
+
+  function failSession(targetRoom = room) {
+    if (room === targetRoom) {
+      room = null;
+    }
+    connected = false;
+    detachRoomListeners(targetRoom);
+    detachAllTracks();
+    disconnectRoomSafely(targetRoom);
+    if (disposed || intentionalStop) {
+      return;
+    }
+    disposed = true;
+    onError?.();
+  }
+
+  function attachAudioTrack(track, { surfaceAsyncError = true } = {}) {
+    if (
+      disposed ||
+      !isAudioTrack(track) ||
+      attachedElementsByTrack.has(track)
+    ) {
+      return null;
+    }
+
+    let element = null;
+    if (
+      typeof document !== "undefined" &&
+      typeof document.createElement === "function"
+    ) {
+      const audioElement = document.createElement("audio");
+      audioElement.autoplay = true;
+      audioElement.playsInline = true;
+      audioElement.style.display = "none";
+      audioElement.setAttribute("data-livekit-listen-audio", "true");
+      element =
+        typeof track.attach === "function"
+          ? track.attach(audioElement) ?? audioElement
+          : audioElement;
+    } else if (typeof track.attach === "function") {
+      element = track.attach();
+    }
+
+    if (!element) return null;
+
+    applyAudioSettings(track, element);
+
+    const mountTarget =
+      container ?? (typeof document !== "undefined" ? document.body : null);
+    if (
+      mountTarget &&
+      !element.parentNode &&
+      typeof mountTarget.appendChild === "function"
+    ) {
+      mountTarget.appendChild(element);
+    }
+
+    attachedElementsByTrack.set(track, element);
+
+    if (typeof element.play !== "function") {
+      return null;
+    }
+
+    let playPromise;
+    try {
+      playPromise = Promise.resolve(element.play());
+    } catch {
+      playPromise = Promise.reject(new Error("Audio playback failed"));
+    }
+
+    if (surfaceAsyncError) {
+      playPromise.catch(() => {
+        if (
+          disposed ||
+          intentionalStop ||
+          attachedElementsByTrack.get(track) !== element
+        ) {
+          return;
+        }
+        failSession(room);
+      });
+    }
+
+    return playPromise;
+  }
+
+  function handleTrackPublished(publication) {
+    if (disposed) return;
+    unsubscribeNonAudioPublication(publication);
+  }
+
+  function handleTrackSubscribed(track, publication) {
+    if (disposed) return;
+    if (!isAudioTrack(track)) {
+      unsubscribeNonAudioPublication(publication);
+      return;
+    }
+    attachAudioTrack(track, { surfaceAsyncError: true });
   }
 
   function handleTrackUnsubscribed(track) {
@@ -163,41 +265,53 @@ export function createLivekitListenClient({
 
   function detachRoomListeners(targetRoom) {
     if (!targetRoom || typeof targetRoom.off !== "function") return;
+    targetRoom.off(RoomEvent.TrackPublished, handleTrackPublished);
     targetRoom.off(RoomEvent.TrackSubscribed, handleTrackSubscribed);
     targetRoom.off(RoomEvent.TrackUnsubscribed, handleTrackUnsubscribed);
     targetRoom.off(RoomEvent.Disconnected, handleDisconnected);
   }
 
-  function attachExistingAudioTracks(targetRoom) {
+  function syncExistingParticipants(targetRoom) {
     const remoteParticipants = targetRoom?.remoteParticipants;
     if (
       !remoteParticipants ||
       typeof remoteParticipants.values !== "function"
     ) {
-      return;
+      return [];
     }
+    const playPromises = [];
     for (const participant of remoteParticipants.values()) {
-      const publications = participant?.audioTrackPublications;
-      if (!publications || typeof publications.values !== "function") {
-        continue;
-      }
-      for (const publication of publications.values()) {
-        if (publication?.track) {
-          attachAudioTrack(publication.track);
+      const seenPublications = new Set();
+      const publicationMaps = [
+        participant?.trackPublications,
+        participant?.audioTrackPublications,
+        participant?.videoTrackPublications,
+      ];
+      for (const publicationMap of publicationMaps) {
+        if (!publicationMap || typeof publicationMap.values !== "function") {
+          continue;
+        }
+        for (const publication of publicationMap.values()) {
+          if (!publication || seenPublications.has(publication)) {
+            continue;
+          }
+          seenPublications.add(publication);
+          if (isNonAudioPublication(publication)) {
+            unsubscribeNonAudioPublication(publication);
+            continue;
+          }
+          if (publication.track && isAudioTrack(publication.track)) {
+            const playPromise = attachAudioTrack(publication.track, {
+              surfaceAsyncError: false,
+            });
+            if (playPromise) {
+              playPromises.push(playPromise);
+            }
+          }
         }
       }
     }
-  }
-
-  function disconnectRoomSafely(targetRoom) {
-    if (!targetRoom || typeof targetRoom.disconnect !== "function") return;
-    try {
-      Promise.resolve(targetRoom.disconnect(true)).catch(() => {
-        // Ignore disconnect teardown errors without logging credentials.
-      });
-    } catch {
-      // Ignore synchronous disconnect errors.
-    }
+    return playPromises;
   }
 
   function stop() {
@@ -218,7 +332,7 @@ export function createLivekitListenClient({
       typeof livekitUrl === "string" ? livekitUrl.trim() : "";
     const normalizedToken =
       typeof livekitToken === "string" ? livekitToken.trim() : "";
-    if (!normalizedUrl || !normalizedToken) {
+    if (!isValidLivekitUrl(normalizedUrl) || !normalizedToken) {
       disposed = true;
       onError?.();
       return false;
@@ -235,6 +349,7 @@ export function createLivekitListenClient({
 
     room = nextRoom;
     if (typeof nextRoom.on === "function") {
+      nextRoom.on(RoomEvent.TrackPublished, handleTrackPublished);
       nextRoom.on(RoomEvent.TrackSubscribed, handleTrackSubscribed);
       nextRoom.on(RoomEvent.TrackUnsubscribed, handleTrackUnsubscribed);
       nextRoom.on(RoomEvent.Disconnected, handleDisconnected);
@@ -245,16 +360,7 @@ export function createLivekitListenClient({
         autoSubscribe: true,
       });
     } catch {
-      if (room === nextRoom) {
-        room = null;
-      }
-      detachRoomListeners(nextRoom);
-      detachAllTracks();
-      disconnectRoomSafely(nextRoom);
-      if (!disposed && !intentionalStop) {
-        disposed = true;
-        onError?.();
-      }
+      failSession(nextRoom);
       return false;
     }
 
@@ -269,7 +375,8 @@ export function createLivekitListenClient({
       try {
         await nextRoom.startAudio();
       } catch {
-        // Playback resumes when browser policy permits audio.
+        failSession(nextRoom);
+        return false;
       }
     }
 
@@ -280,7 +387,23 @@ export function createLivekitListenClient({
       return false;
     }
 
-    attachExistingAudioTracks(nextRoom);
+    const existingPlayPromises = syncExistingParticipants(nextRoom);
+    if (existingPlayPromises.length > 0) {
+      try {
+        await Promise.all(existingPlayPromises);
+      } catch {
+        failSession(nextRoom);
+        return false;
+      }
+    }
+
+    if (disposed || intentionalStop || room !== nextRoom) {
+      detachRoomListeners(nextRoom);
+      detachAllTracks();
+      disconnectRoomSafely(nextRoom);
+      return false;
+    }
+
     connected = true;
     onConnected?.();
     return true;

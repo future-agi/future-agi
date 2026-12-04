@@ -53,6 +53,7 @@ const livekitState = vi.hoisted(() => ({
 
 vi.mock("livekit-client", () => {
   const MockRoomEvent = {
+    TrackPublished: "trackPublished",
     TrackSubscribed: "trackSubscribed",
     TrackUnsubscribed: "trackUnsubscribed",
     Disconnected: "disconnected",

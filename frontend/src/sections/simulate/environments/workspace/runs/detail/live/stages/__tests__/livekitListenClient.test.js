@@ -5,6 +5,7 @@ const mockRooms = vi.hoisted(() => []);
 
 vi.mock("livekit-client", () => {
   const MockRoomEvent = {
+    TrackPublished: "trackPublished",
     TrackSubscribed: "trackSubscribed",
     TrackUnsubscribed: "trackUnsubscribed",
     Disconnected: "disconnected",
@@ -60,14 +61,19 @@ vi.mock("livekit-client", () => {
   };
 });
 
-import { createLivekitListenClient } from "../livekitListenClient";
+import {
+  createLivekitListenClient,
+  isValidLivekitUrl,
+} from "../livekitListenClient";
 
-function createFakeTrack(kind = Track.Kind.Audio) {
+function createFakeTrack(kind = Track.Kind.Audio, { playError = null } = {}) {
   return {
     kind,
     attach: vi.fn((element) => {
       const mediaElement = element ?? document.createElement("audio");
-      mediaElement.play = vi.fn(() => Promise.resolve());
+      mediaElement.play = vi.fn(() =>
+        playError ? Promise.reject(playError) : Promise.resolve(),
+      );
       mediaElement.pause = vi.fn();
       return mediaElement;
     }),
@@ -85,10 +91,23 @@ describe("createLivekitListenClient", () => {
     vi.restoreAllMocks();
   });
 
-  it("connects read-only with autoSubscribe, attaches existing and subscribed audio tracks, and ignores video tracks", async () => {
+  it("connects read-only with autoSubscribe, attaches existing and subscribed audio tracks, and unsubscribes non-audio publications", async () => {
     const existingAudioTrack = createFakeTrack(Track.Kind.Audio);
     const dynamicAudioTrack = createFakeTrack(Track.Kind.Audio);
-    const remoteVideoTrack = createFakeTrack(Track.Kind.Video);
+    const existingVideoPub = {
+      kind: Track.Kind.Video,
+      setSubscribed: vi.fn(),
+    };
+    const publishedVideoPub = {
+      kind: Track.Kind.Video,
+      setSubscribed: vi.fn(),
+    };
+    const subscribedVideoTrack = createFakeTrack(Track.Kind.Video);
+    const subscribedVideoPub = {
+      kind: Track.Kind.Video,
+      track: subscribedVideoTrack,
+      setSubscribed: vi.fn(),
+    };
     const onConnected = vi.fn();
     const consoleSpies = [
       vi.spyOn(console, "log").mockImplementation(() => {}),
@@ -106,8 +125,18 @@ describe("createLivekitListenClient", () => {
     expect(mockRooms).toHaveLength(1);
     const room = mockRooms[0];
     room.remoteParticipants.set("agent-1", {
+      trackPublications: new Map([
+        [
+          "pub-existing-audio",
+          { kind: Track.Kind.Audio, track: existingAudioTrack },
+        ],
+        ["pub-existing-video", existingVideoPub],
+      ]),
       audioTrackPublications: new Map([
-        ["pub-existing", { track: existingAudioTrack }],
+        [
+          "pub-existing-audio",
+          { kind: Track.Kind.Audio, track: existingAudioTrack },
+        ],
       ]),
     });
 
@@ -121,6 +150,7 @@ describe("createLivekitListenClient", () => {
     expect(room.enableCameraAndMicrophone).not.toHaveBeenCalled();
     expect(room.localParticipant.setMicrophoneEnabled).not.toHaveBeenCalled();
     expect(room.localParticipant.publishTrack).not.toHaveBeenCalled();
+    expect(existingVideoPub.setSubscribed).toHaveBeenCalledWith(false);
     expect(onConnected).toHaveBeenCalledTimes(1);
     expect(client.getState()).toMatchObject({
       connected: true,
@@ -129,11 +159,22 @@ describe("createLivekitListenClient", () => {
       attachedTrackCount: 1,
     });
 
-    room.emit(RoomEvent.TrackSubscribed, remoteVideoTrack);
-    expect(remoteVideoTrack.attach).not.toHaveBeenCalled();
+    room.emit(RoomEvent.TrackPublished, publishedVideoPub);
+    expect(publishedVideoPub.setSubscribed).toHaveBeenCalledWith(false);
+
+    room.emit(
+      RoomEvent.TrackSubscribed,
+      subscribedVideoTrack,
+      subscribedVideoPub,
+    );
+    expect(subscribedVideoTrack.attach).not.toHaveBeenCalled();
+    expect(subscribedVideoPub.setSubscribed).toHaveBeenCalledWith(false);
     expect(client.getState().attachedTrackCount).toBe(1);
 
-    room.emit(RoomEvent.TrackSubscribed, dynamicAudioTrack);
+    room.emit(RoomEvent.TrackSubscribed, dynamicAudioTrack, {
+      kind: Track.Kind.Audio,
+      setSubscribed: vi.fn(),
+    });
     expect(dynamicAudioTrack.attach).toHaveBeenCalledTimes(1);
     expect(client.getState().attachedTrackCount).toBe(2);
 
@@ -152,13 +193,11 @@ describe("createLivekitListenClient", () => {
       expect(node.outerHTML).not.toContain(secretToken);
     });
 
-    // Credentials are never exposed on the handle or logged.
     const serializedHandle = JSON.stringify(client);
     expect(serializedHandle).not.toContain(secretUrl);
     expect(serializedHandle).not.toContain(secretToken);
     consoleSpies.forEach((spy) => expect(spy).not.toHaveBeenCalled());
 
-    // Detaching one track cleans up its element while keeping the other.
     room.emit(RoomEvent.TrackUnsubscribed, dynamicAudioTrack);
     expect(dynamicAudioTrack.detach).toHaveBeenCalledTimes(1);
     expect(client.getState().attachedTrackCount).toBe(1);
@@ -169,6 +208,123 @@ describe("createLivekitListenClient", () => {
     client.stop();
     expect(existingAudioTrack.detach).toHaveBeenCalledTimes(1);
     expect(room.disconnect).toHaveBeenCalledWith(true);
+    expect(
+      document.querySelectorAll("[data-livekit-listen-audio]"),
+    ).toHaveLength(0);
+  });
+
+  it("rejects non-ws/wss, credentialed, and malformed LiveKit URLs before creating a Room", async () => {
+    const invalidUrls = [
+      "https://livekit.example",
+      "http://localhost:7880",
+      "ftp://livekit.example",
+      "not-a-valid-url",
+      "wss://user:pass@livekit.example",
+      "ws://user@livekit.example",
+      "",
+    ];
+
+    for (const badUrl of invalidUrls) {
+      expect(isValidLivekitUrl(badUrl)).toBe(false);
+      const createRoom = vi.fn();
+      const onError = vi.fn();
+      const onConnected = vi.fn();
+      const client = createLivekitListenClient({
+        createRoom,
+        onError,
+        onConnected,
+      });
+      const ok = await client.connect(badUrl, "secret-jwt-token");
+      expect(ok).toBe(false);
+      expect(createRoom).not.toHaveBeenCalled();
+      expect(onConnected).not.toHaveBeenCalled();
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(onError).toHaveBeenCalledWith();
+    }
+
+    expect(isValidLivekitUrl("ws://localhost:7880")).toBe(true);
+    expect(isValidLivekitUrl("wss://livekit.example")).toBe(true);
+  });
+
+  it("disconnects and surfaces onError when room.startAudio() or audio element play() is blocked", async () => {
+    // 1. room.startAudio() rejects -> disconnects cleanly, invokes onError, never invokes onConnected.
+    const startAudioError = vi.fn();
+    const startAudioConnected = vi.fn();
+    const startAudioRoom = {
+      on: vi.fn(),
+      off: vi.fn(),
+      remoteParticipants: new Map(),
+      connect: vi.fn(async () => {}),
+      startAudio: vi.fn(async () => {
+        throw new Error("NotAllowedError");
+      }),
+      disconnect: vi.fn(async () => {}),
+    };
+    const startAudioClient = createLivekitListenClient({
+      onConnected: startAudioConnected,
+      onError: startAudioError,
+      createRoom: () => startAudioRoom,
+    });
+    expect(
+      await startAudioClient.connect("wss://lk.example", "token-autoplay"),
+    ).toBe(false);
+    expect(startAudioConnected).not.toHaveBeenCalled();
+    expect(startAudioError).toHaveBeenCalledTimes(1);
+    expect(startAudioRoom.disconnect).toHaveBeenCalledWith(true);
+
+    // 2. Existing remote audio track element.play() rejects during connect -> disconnects cleanly and surfaces onError.
+    const existingPlayError = vi.fn();
+    const existingPlayConnected = vi.fn();
+    const blockedExistingTrack = createFakeTrack(Track.Kind.Audio, {
+      playError: new Error("NotAllowedError"),
+    });
+    const existingPlayClient = createLivekitListenClient({
+      onConnected: existingPlayConnected,
+      onError: existingPlayError,
+    });
+    const existingConnectPromise = existingPlayClient.connect(
+      "wss://lk.example",
+      "token-existing-play",
+    );
+    const existingRoom = mockRooms[0];
+    existingRoom.remoteParticipants.set("agent-1", {
+      audioTrackPublications: new Map([
+        [
+          "pub-blocked",
+          { kind: Track.Kind.Audio, track: blockedExistingTrack },
+        ],
+      ]),
+    });
+    expect(await existingConnectPromise).toBe(false);
+    expect(existingPlayConnected).not.toHaveBeenCalled();
+    expect(existingPlayError).toHaveBeenCalledTimes(1);
+    expect(blockedExistingTrack.detach).toHaveBeenCalledTimes(1);
+    expect(existingRoom.disconnect).toHaveBeenCalledWith(true);
+    expect(
+      document.querySelectorAll("[data-livekit-listen-audio]"),
+    ).toHaveLength(0);
+
+    // 3. Dynamically subscribed audio track element.play() rejects after connect -> disconnects cleanly and surfaces onError.
+    const dynamicPlayError = vi.fn();
+    const dynamicPlayClient = createLivekitListenClient({
+      onError: dynamicPlayError,
+    });
+    expect(
+      await dynamicPlayClient.connect("wss://lk.example", "token-dynamic-play"),
+    ).toBe(true);
+    const dynamicRoom = mockRooms[1];
+    const blockedDynamicTrack = createFakeTrack(Track.Kind.Audio, {
+      playError: new Error("NotAllowedError"),
+    });
+    dynamicRoom.emit(RoomEvent.TrackSubscribed, blockedDynamicTrack, {
+      kind: Track.Kind.Audio,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(dynamicPlayError).toHaveBeenCalledTimes(1);
+    expect(blockedDynamicTrack.detach).toHaveBeenCalledTimes(1);
+    expect(dynamicRoom.disconnect).toHaveBeenCalledWith(true);
+    expect(dynamicPlayClient.getState().connected).toBe(false);
     expect(
       document.querySelectorAll("[data-livekit-listen-audio]"),
     ).toHaveLength(0);
@@ -193,7 +349,6 @@ describe("createLivekitListenClient", () => {
     expect(firstElement.volume).toBe(0);
     expect(firstTrack.setVolume).toHaveBeenLastCalledWith(0);
 
-    // Tracks subscribed while muted inherit muted state immediately.
     room.emit(RoomEvent.TrackSubscribed, secondTrack);
     const secondElement = secondTrack.attach.mock.results[0].value;
     expect(secondElement.muted).toBe(true);
@@ -260,7 +415,7 @@ describe("createLivekitListenClient", () => {
     expect(mockRooms[0].disconnect).toHaveBeenCalledWith(true);
   });
 
-  it("invokes onDisconnected on unexpected RoomEvent.Disconnected and onError on connect rejection or missing credentials", async () => {
+  it("invokes onDisconnected on unexpected RoomEvent.Disconnected and onError on connect rejection or missing token", async () => {
     const onDisconnected = vi.fn();
     const audioTrack = createFakeTrack(Track.Kind.Audio);
 
@@ -276,7 +431,6 @@ describe("createLivekitListenClient", () => {
       document.querySelectorAll("[data-livekit-listen-audio]"),
     ).toHaveLength(0);
 
-    // Connect rejection calls onError without logging credentials.
     const rejectError = vi.fn();
     const rejectingClient = createLivekitListenClient({
       onError: rejectError,
@@ -297,7 +451,9 @@ describe("createLivekitListenClient", () => {
     const missingCredsClient = createLivekitListenClient({
       onError: missingCredsError,
     });
-    expect(await missingCredsClient.connect("", "")).toBe(false);
+    expect(await missingCredsClient.connect("wss://lk.example", "")).toBe(
+      false,
+    );
     expect(missingCredsError).toHaveBeenCalledTimes(1);
   });
 });
