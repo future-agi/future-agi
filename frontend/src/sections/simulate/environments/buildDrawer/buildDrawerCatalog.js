@@ -383,5 +383,10 @@ export function searchCatalog(items, query) {
 export function connectItemsFor(modality, items = CATALOG_ITEMS) {
   if (!modality) return items;
   const channel = modality === "voice" ? "voice" : "chat";
-  return items.filter((it) => !it.channels || it.channels.includes(channel));
+  // A way whose preset has no connector for the channel (Vapi chat) can't bring one.
+  return items.filter(
+    (it) =>
+      (!it.channels || it.channels.includes(channel)) &&
+      it.setup?.preset?.[channel] !== null,
+  );
 }

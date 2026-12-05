@@ -29281,7 +29281,10 @@ export interface HarnessAgentApi {
 }
 
 export interface HarnessReleaseAgentRequestApi {
-  suite_id: string;
+  /** The ready environment's suite. Optional with environment_id. */
+  suite_id?: string;
+  /** Connect the agent onto this finished Build from scratch environment instead of making a new one; it is adapted to the suite that environment runs, and replaces an agent connected before. */
+  environment_id?: string;
   agent_version_id: string;
   agent?: HarnessAgentApi;
   credential_values?: HarnessReleaseAgentRequestApiCredentialValues;
@@ -30688,6 +30691,35 @@ export interface HarnessEnvironmentAgentApi {
   active_version: string;
 }
 
+export type HarnessEnvironmentConnectApiState =
+  (typeof HarnessEnvironmentConnectApiState)[keyof typeof HarnessEnvironmentConnectApiState];
+
+export const HarnessEnvironmentConnectApiState = {
+  checking: "checking",
+  awaiting_approval: "awaiting_approval",
+  building: "building",
+  ready: "ready",
+  failed: "failed",
+} as const;
+
+export interface HarnessEnvironmentConnectAgentApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  version_id: string;
+  /** @minLength 1 */
+  version: string;
+}
+
+export type HarnessEnvironmentConnectApiFailure = { [key: string]: unknown };
+
+export interface HarnessEnvironmentConnectApi {
+  job_id: string;
+  state: HarnessEnvironmentConnectApiState;
+  agent: HarnessEnvironmentConnectAgentApi;
+  failure: HarnessEnvironmentConnectApiFailure;
+}
+
 export type HarnessEnvironmentOverviewApiBenchmarkRelease = {
   [key: string]: string;
 };
@@ -30727,6 +30759,7 @@ export interface HarnessEnvironmentOverviewApi {
   evaluations_count: number;
   run: HarnessEnvironmentRunLinkApi;
   agent: HarnessEnvironmentAgentApi;
+  connect: HarnessEnvironmentConnectApi;
 }
 
 export interface HarnessEnvironmentOriginApi {
