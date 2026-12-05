@@ -167,10 +167,12 @@ def test_a_failed_row_save_on_a_single_call_returns_the_answer_not_stored(
     error_logs = [e for e in logs if e.get("log_level") == "error"]
     assert error_logs
     assert any(
-        str(eval_template.id) in json.dumps(e, default=str)
-        or eval_template.name in json.dumps(e, default=str)
+        str(eval_template.id) in json.dumps(e, default=str) and "user_id" in e
         for e in error_logs
     )
+    for e in error_logs:
+        assert eval_template.name not in json.dumps(e, default=str)
+        assert "eval_template_name" not in e
 
 
 def test_a_failed_row_save_in_a_batch_goes_on(
@@ -687,3 +689,72 @@ def test_post_charge_save_failure_works_without_enterprise_billing(
     from sdk.utils.evaluations import SKIPPED_STEP_KEY, SKIPPED_STEP_NOT_STORED
 
     assert entry[SKIPPED_STEP_KEY] == SKIPPED_STEP_NOT_STORED
+
+
+def test_error_localisation_succeeding_links_row_without_marker(
+    sdk_client, eval_template, billing, engine
+):
+    from sdk.utils.evaluations import SKIPPED_STEP_KEY
+
+    single_resp = _post(sdk_client, eval_template, "single-el", error_localizer=True)
+    assert single_resp.status_code == 200, single_resp.data
+    single_entry = _entries(single_resp)[0]
+    assert SKIPPED_STEP_KEY not in single_entry
+    assert single_entry["eval_id"] is not None
+    single_row = Evaluation.objects.get(id=single_entry["eval_id"])
+    assert single_row.error_localizer_id is not None
+    assert ErrorLocalizerTask.objects.filter(id=single_row.error_localizer_id).exists()
+
+    batch_resp = _post(
+        sdk_client, eval_template, ["batch-a", "batch-b"], error_localizer=True
+    )
+    assert batch_resp.status_code == 200, batch_resp.data
+    batch_entries = _entries(batch_resp)
+    assert len(batch_entries) == 2
+    for entry in batch_entries:
+        assert SKIPPED_STEP_KEY not in entry
+        assert entry["eval_id"] is not None
+        row = Evaluation.objects.get(id=entry["eval_id"])
+        assert row.error_localizer_id is not None
+        assert ErrorLocalizerTask.objects.filter(id=row.error_localizer_id).exists()
+
+
+def test_a_failed_error_localisation_link_save_keeps_eval_id_and_sets_marker(
+    sdk_client, eval_template, billing, engine
+):
+    secret = "secret-detail-link-save-7777"
+    real_save = Evaluation.save
+
+    def fail_link_save(self, *args, **kwargs):
+        if not kwargs.get("force_insert") and self.error_localizer_id is not None:
+            raise RuntimeError(secret)
+        return real_save(self, *args, **kwargs)
+
+    with (
+        capture_logs() as logs,
+        patch.object(Evaluation, "save", autospec=True, side_effect=fail_link_save),
+    ):
+        response = _post(
+            sdk_client, eval_template, SENSITIVE_INPUT, error_localizer=True
+        )
+
+    assert response.status_code == 200, response.data
+    assert secret not in json.dumps(response.data, default=str)
+    entry = _entries(response)[0]
+    assert entry["output"] == 1.0
+    assert entry["eval_id"] is not None
+    saved = Evaluation.objects.get(id=entry["eval_id"])
+    assert saved.error_localizer_id is None
+
+    from sdk.utils.evaluations import (
+        SKIPPED_STEP_ERROR_LOCALIZATION_NOT_STARTED,
+        SKIPPED_STEP_KEY,
+        SKIPPED_STEP_VALUES,
+    )
+
+    assert entry[SKIPPED_STEP_KEY] == SKIPPED_STEP_ERROR_LOCALIZATION_NOT_STARTED
+    assert entry[SKIPPED_STEP_KEY] in SKIPPED_STEP_VALUES
+    assert billing.charged == [SENSITIVE_INPUT]
+    _assert_no_input_in_logs(logs)
+    error_logs = [e for e in logs if e.get("log_level") == "error"]
+    assert any(str(saved.id) in json.dumps(e, default=str) for e in error_logs)
