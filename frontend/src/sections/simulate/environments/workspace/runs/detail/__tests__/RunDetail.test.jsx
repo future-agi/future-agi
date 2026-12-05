@@ -1655,6 +1655,21 @@ describe("RunDetail", () => {
     stubTickable = true;
   });
 
+  it("opens ticked calls of a split run on All scenarios, the split still offered", async () => {
+    const user = userEvent.setup();
+    const onStartRun = vi.fn();
+    useRunDetail.mockReturnValue({
+      identity: { ...IDENTITY, split: "test" },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail({ onStartRun });
+
+    await user.click(screen.getByRole("button", { name: "rerun ticked" }));
+    expect(onStartRun.mock.calls[0][0]).toEqual(["scenario-a"]);
+    expect(onStartRun.mock.calls[0][2].initialPicks.split).toBeUndefined();
+  });
+
   it("hides Run Epoch in Debug failures for hosted non-code agents and shows the diagnosis-only note", async () => {
     eligibleDebugRun();
     const user = userEvent.setup();

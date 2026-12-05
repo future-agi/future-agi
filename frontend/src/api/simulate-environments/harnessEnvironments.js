@@ -77,13 +77,17 @@ export const runHarnessEnvironment = async (
   picks,
   seed,
   split,
+  excludeIds = null,
 ) =>
   (
     await axios.post(
       environmentRunPath(id),
       {
-        // None for a run of them all: the server runs the whole suite, or the split.
+        // None for a run of them all: the server runs the whole suite (less excludeIds), or the split.
         ...(scenarioIds ? { scenario_ids: scenarioIds } : {}),
+        ...(!scenarioIds && excludeIds?.length
+          ? { exclude_scenario_ids: excludeIds }
+          : {}),
         trials,
         ...(split ? { split } : {}),
         ...versionPickFields(picks),

@@ -1,5 +1,10 @@
 import { useEffect, useRef } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { patchHarnessEnvironmentBlockerField } from "./harnessEnvironments";
@@ -37,22 +42,29 @@ const stillChecking = (report) =>
   (report?.rows || []).some((row) => row.reason_code === "preflight_pending");
 
 // Under the run plan's key, so saves and default moves read it again too.
-const readinessKey = (envId, picks, keys, trials) => [
+const readinessKey = (envId, picks, keys, trials, exclude) => [
   ...runPlanKey(envId, picks),
   "readiness",
   keys ?? null,
   trials,
+  exclude?.length ? exclude : null,
 ];
 
-// The whole suite is a GET; a named selection goes in a POST body, so any number of keys fits.
-export const getReadiness = async (envId, picks, keys = null, trials = 1) => {
+// The whole suite is a GET; a named selection, or the whole suite but some (`exclude`), goes in a POST body, so any
+// number of keys fits.
+export const getReadiness = async (
+  envId,
+  picks,
+  keys = null,
+  trials = 1,
+  exclude = null,
+) => {
   const fields = versionPickFields(picks);
-  const { data } = keys
-    ? await axios.post(capabilitiesPath(envId), {
-        ...fields,
-        scenario_ids: keys,
-        trials,
-      })
+  let body = null;
+  if (keys) body = { scenario_ids: keys };
+  else if (exclude?.length) body = { exclude_scenario_ids: exclude };
+  const { data } = body
+    ? await axios.post(capabilitiesPath(envId), { ...fields, ...body, trials })
     : await axios.get(capabilitiesPath(envId), {
         params: { ...fields, trials },
       });
@@ -62,11 +74,19 @@ export const getReadiness = async (envId, picks, keys = null, trials = 1) => {
 export function useReadiness(
   envId,
   picks,
-  { keys = null, trials = 1, enabled = true } = {},
+  {
+    keys = null,
+    exclude = null,
+    trials = 1,
+    enabled = true,
+    keepPrevious = false,
+  } = {},
 ) {
   return useQuery({
-    queryKey: readinessKey(envId, picks, keys, trials),
-    queryFn: () => getReadiness(envId, picks, keys, trials),
+    queryKey: readinessKey(envId, picks, keys, trials, exclude),
+    // The run plan keeps the last report on screen while a changed pick of scenarios is read.
+    placeholderData: keepPrevious ? keepPreviousData : undefined,
+    queryFn: () => getReadiness(envId, picks, keys, trials, exclude),
     enabled: Boolean(envId) && enabled,
     retry: retryServerFailures,
     refetchInterval: (query) =>
@@ -115,16 +135,17 @@ export const usePatchRunPlanBlocker = (envId) => {
 };
 
 // The first page (50) of the selected scenarios, each with the rows that hold it back (`by`), narrowed to one row
-// when given. `keys` is the selection a run would send; none means the whole suite. `trials` changes what holds
-// a case (repeats need World resets), so it goes too.
+// when given. `keys` is the selection a run would send; none means the whole suite, less `exclude` when given.
+// `trials` changes what holds a case (repeats need World resets), so it goes too.
 export const getReadinessCases = async (
   envId,
   picks,
-  { keys, row, trials = 1 },
+  { keys, exclude, row, trials = 1 },
 ) => {
   const params = { ...versionPickFields(picks), trials };
   if (row) params.row = row;
   if (keys) params.keys = keys;
+  else if (exclude?.length) params.exclude_keys = exclude;
   const page = (
     await axios.get(casesPath(envId), {
       params,
@@ -140,6 +161,7 @@ export function useReadinessCases(
   {
     picks = {},
     keys = null,
+    exclude = null,
     row = null,
     trials = 1,
     report = null,
@@ -148,9 +170,22 @@ export function useReadinessCases(
 ) {
   return useQuery({
     // `report` (when the report was worked out) ties the names to the counts beside them.
-    queryKey: [...runPlanKey(envId, picks), "cases", keys, row, trials, report],
-    queryFn: () => getReadinessCases(envId, picks, { keys, row, trials }),
-    enabled: Boolean(envId) && enabled && (keys?.length ?? 0) <= MAX_CASE_KEYS,
+    queryKey: [
+      ...runPlanKey(envId, picks),
+      "cases",
+      keys,
+      exclude?.length ? exclude : null,
+      row,
+      trials,
+      report,
+    ],
+    queryFn: () =>
+      getReadinessCases(envId, picks, { keys, exclude, row, trials }),
+    enabled:
+      Boolean(envId) &&
+      enabled &&
+      (keys?.length ?? 0) <= MAX_CASE_KEYS &&
+      (exclude?.length ?? 0) <= MAX_CASE_KEYS,
     retry: retryServerFailures,
     meta: { errorHandled: true },
   });

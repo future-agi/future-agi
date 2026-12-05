@@ -115,6 +115,19 @@ vi.mock("src/api/simulate-environments/versions", async () => {
       isLoading: false,
       isError: false,
     })),
+    useSuiteMembersPage: vi.fn((envId, id) => {
+      const items = state.members[id];
+      if (!items) return { isLoading: false, isError: false };
+      return {
+        data: { pages: [{ items, total: items.length }] },
+        isLoading: false,
+        isError: false,
+        hasNextPage: false,
+        isFetchingNextPage: false,
+        fetchNextPage: vi.fn(),
+        refetch: vi.fn(),
+      };
+    }),
   };
 });
 
@@ -317,9 +330,6 @@ describe("RunDialog live view enhancements (LV-F12)", () => {
       screen.getByRole("heading", { name: "Run 62 scenarios" }),
     ).toBeVisible();
     expect(
-      screen.getByText("Runs all 62 scenarios in v1. 3 repeats each."),
-    ).toBeVisible();
-    expect(
       screen.getByRole("button", { name: "Run 62 scenarios" }),
     ).toBeEnabled();
 
@@ -364,9 +374,6 @@ describe("RunDialog live view enhancements (LV-F12)", () => {
     expect(screen.getByTestId("run-plan-conversations")).toHaveTextContent(
       "3 × 6 scenarios = 18 conversations",
     );
-    expect(
-      screen.getByText("Selected: all 10 scenarios in v1. 3 repeats each."),
-    ).toBeVisible();
     expect(screen.queryByText(/Runs all 10 scenarios/)).toBeNull();
     expect(
       screen.getByRole("button", { name: "Run 6 scenarios" }),
@@ -394,9 +401,6 @@ describe("RunDialog live view enhancements (LV-F12)", () => {
 
     renderDialog({ trials: 3 });
 
-    expect(
-      screen.getByText("Selected: all 62 scenarios in v1. 3 repeats each."),
-    ).toBeVisible();
     expect(screen.queryByText(/Runs all 62 scenarios/)).toBeNull();
     const runBtn = screen.getByRole("button", { name: "Run 0 scenarios" });
     expect(runBtn).toBeDisabled();
@@ -479,7 +483,9 @@ describe("RunDialog live view enhancements (LV-F12)", () => {
 
     const { onOpenAgentVersions } = renderDialog({ trials: 1 });
 
-    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(
+      within(screen.getByTestId("run-plan-checks")).queryByRole("textbox"),
+    ).toBeNull();
     expect(
       screen.getByRole("button", { name: "Run 0 scenarios" }),
     ).toBeDisabled();
@@ -571,11 +577,13 @@ describe("RunDialog live view enhancements (LV-F12)", () => {
       />,
     );
     await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Run 62 scenarios" }),
-      ).toBeDisabled(),
+      expect(screen.getByTestId("run-submit")).toBeDisabled(),
     );
-    expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled();
+    expect(
+      within(screen.getByTestId("ready-to-run")).getByRole("button", {
+        name: "Checking…",
+      }),
+    ).toBeDisabled();
 
     state.recheckPending = false;
     state.recheckError = { detail: "Pair check temporarily throttled." };
