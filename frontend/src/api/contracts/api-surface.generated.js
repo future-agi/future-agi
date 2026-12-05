@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1436,
+  endpointCount: 1437,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -65,6 +65,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/accounts/password-reset-initiate/": ["post"],
       "/accounts/resend-invitation-emails/": ["post"],
       "/accounts/signup/": ["post"],
+      "/accounts/sos/exchange/": ["post"],
       "/accounts/team/users/": ["delete", "get", "post"],
       "/accounts/team/users/{member_id}/": ["delete", "get", "post"],
       "/accounts/token/": ["post"],
@@ -1920,6 +1921,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/accounts/password-reset-initiate/": ["post"],
   "/accounts/resend-invitation-emails/": ["post"],
   "/accounts/signup/": ["post"],
+  "/accounts/sos/exchange/": ["post"],
   "/accounts/team/users/": ["delete", "get", "post"],
   "/accounts/team/users/{member_id}/": ["delete", "get", "post"],
   "/accounts/token/": ["post"],

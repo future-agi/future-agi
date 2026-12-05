@@ -1764,6 +1764,7 @@ import type {
   SlackInstallApi,
   SlackInstallResponseApi,
   SnoozeRequestApi,
+  SosHandoffExchangeRequestApi,
   SourceBranchesResponseApi,
   SourceRepositoriesResponseApi,
   SpanAttributeDetailResponseApi,
@@ -7105,6 +7106,83 @@ export const accountsSignupCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(signupRequestApi),
+    },
+  );
+};
+
+export type accountsSosExchangeCreateResponse200 = {
+  data: AccountsTokenPairResponseApi;
+  status: 200;
+};
+
+export type accountsSosExchangeCreateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsSosExchangeCreateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsSosExchangeCreateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsSosExchangeCreateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsSosExchangeCreateResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsSosExchangeCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsSosExchangeCreateResponseSuccess =
+  accountsSosExchangeCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsSosExchangeCreateResponseError = (
+  | accountsSosExchangeCreateResponse400
+  | accountsSosExchangeCreateResponse401
+  | accountsSosExchangeCreateResponse403
+  | accountsSosExchangeCreateResponse404
+  | accountsSosExchangeCreateResponse500
+  | accountsSosExchangeCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsSosExchangeCreateResponse =
+  | accountsSosExchangeCreateResponseSuccess
+  | accountsSosExchangeCreateResponseError;
+
+export const getAccountsSosExchangeCreateUrl = () => {
+  return `/accounts/sos/exchange/`;
+};
+
+/**
+ * POST /accounts/sos/exchange/ - Exchange a support hand-off code for the
+session's tokens. Each code works once, for a few minutes after it is made.
+ */
+export const accountsSosExchangeCreate = async (
+  sosHandoffExchangeRequestApi: SosHandoffExchangeRequestApi,
+  options?: RequestInit,
+): Promise<accountsSosExchangeCreateResponse> => {
+  return apiMutator<accountsSosExchangeCreateResponse>(
+    getAccountsSosExchangeCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(sosHandoffExchangeRequestApi),
     },
   );
 };
