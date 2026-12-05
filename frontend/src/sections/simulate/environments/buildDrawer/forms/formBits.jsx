@@ -30,7 +30,6 @@ import RefusedValuesForm from "./RefusedValuesForm";
 import {
   BTN_SX,
   INPUT_SX,
-  OUTLINED_BTN_SX,
   ROW_BOX_SX,
   T12,
   chipSx,
@@ -621,10 +620,11 @@ export function PreflightRow({
         </Typography>
         <Button
           size="small"
-          variant="outlined"
+          variant="contained"
+          color="primary"
           disabled={!canRun || running}
           onClick={onRun}
-          sx={OUTLINED_BTN_SX}
+          sx={{ ...BTN_SX, flexShrink: 0 }}
         >
           Run preflight
         </Button>
