@@ -81,6 +81,11 @@ class EvalConfig:
     kb_id: Optional[str] = None  # connected KB id, or None
     available_resources: Optional[dict] = None  # from gather_available_resources()
 
+    # Caller scope. When set, data reads are limited to this organization and
+    # workspace instead of the organization the source belongs to.
+    organization_id: str | None = None
+    workspace: Any = None  # accounts.models.Workspace
+
 
 class InputResolver:
     """
@@ -509,12 +514,27 @@ class EvalOrchestrator:
         else:
             return {"error": f"Unknown target_type: {target_type}"}
 
+    def _scope_to_caller(self, qs: Any, owner: str) -> Any:
+        """Limit ``qs`` to the caller's organization and workspace.
+
+        ``owner`` is the lookup path to the owning dataset or project.
+        """
+        org_id = self._org_id
+        if org_id:
+            qs = qs.filter(**{f"{owner}__organization_id": org_id})
+        workspace = self.eval_config.workspace
+        if workspace is not None:
+            from model_hub.utils.workspace_scope import workspace_filter
+
+            qs = qs.filter(
+                workspace_filter(workspace, field_name=f"{owner}__workspace")
+            )
+        return qs
+
     def _inspect_span(self, span_id: str, depth: str) -> dict:
         from tracer.models.observation_span import ObservationSpan
 
-        qs = ObservationSpan.objects.all()
-        if self._org_id:
-            qs = qs.filter(project__organization_id=self._org_id)
+        qs = self._scope_to_caller(ObservationSpan.objects.all(), "project")
         span = qs.get(id=span_id)
         if depth == "overview":
             return {
@@ -534,9 +554,7 @@ class EvalOrchestrator:
         from tracer.models.trace import Trace
         from tracer.models.observation_span import ObservationSpan
 
-        qs = Trace.objects.all()
-        if self._org_id:
-            qs = qs.filter(project__organization_id=self._org_id)
+        qs = self._scope_to_caller(Trace.objects.all(), "project")
         trace = qs.get(id=trace_id)
         spans = ObservationSpan.objects.filter(trace_id=trace_id).order_by(
             "start_time", "created_at"
@@ -562,9 +580,7 @@ class EvalOrchestrator:
         from tracer.models.trace import Trace
         from tracer.models.observation_span import ObservationSpan
 
-        qs = TraceSession.objects.all()
-        if self._org_id:
-            qs = qs.filter(project__organization_id=self._org_id)
+        qs = self._scope_to_caller(TraceSession.objects.all(), "project")
         session = qs.get(id=session_id)
         traces = Trace.objects.filter(session_id=session_id)
 
@@ -604,9 +620,7 @@ class EvalOrchestrator:
     def _inspect_dataset_row(self, row_id: str, depth: str) -> dict:
         from model_hub.models.develop_dataset import Row, Cell
 
-        qs = Row.objects.all()
-        if self._org_id:
-            qs = qs.filter(dataset__organization_id=self._org_id)
+        qs = self._scope_to_caller(Row.objects.all(), "dataset")
         row = qs.get(id=row_id)
         cells = Cell.objects.filter(row=row).select_related("column")
         result_cells = {}
@@ -623,9 +637,9 @@ class EvalOrchestrator:
     def _inspect_cell(self, cell_id: str) -> dict:
         from model_hub.models.develop_dataset import Cell
 
-        qs = Cell.objects.select_related("column", "row")
-        if self._org_id:
-            qs = qs.filter(dataset__organization_id=self._org_id)
+        qs = self._scope_to_caller(
+            Cell.objects.select_related("column", "row"), "row__dataset"
+        )
         cell = qs.get(id=cell_id)
         data_type = getattr(cell.column, "data_type", "text")
         # Auto-detect media for run_eval fallback
@@ -863,10 +877,13 @@ class EvalOrchestrator:
 
     def _resolve_organization_id(self) -> Optional[str]:
         """
-        Derive organization_id from the source object rather than requiring
-        the caller to pass it in — mirrors how eval_runner derives it from
-        the dataset/row rather than expecting it as an explicit argument.
+        Use the caller's organization when the config carries one. Otherwise
+        derive organization_id from the source object — mirrors how
+        eval_runner derives it from the dataset/row.
         """
+        if self.eval_config.organization_id:
+            return str(self.eval_config.organization_id)
+
         scope = self.eval_config.input_scope
         source_id = self.eval_config.source_id
         try:
