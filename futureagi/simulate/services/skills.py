@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any, TypedDict
+from uuid import UUID
 
 import structlog
 import yaml
@@ -177,7 +178,7 @@ def scoped_agent(organization, workspace, agent_definition_id) -> AgentDefinitio
 
 
 def agent_version_of(
-    agent: AgentDefinition, agent_version_id: object | None
+    agent: AgentDefinition, agent_version_id: UUID | str | None
 ) -> AgentVersion | None:
     versions = AgentVersion.no_workspace_objects.filter(
         agent_definition=agent, deleted=False
@@ -657,12 +658,15 @@ def _versioned(version: AgentVersion, item: FoundItem) -> AgentSkillVersion:
         .order_by("-version_number")
         .first()
     )
-    number = next_version_number(
-        (latest.version_number, latest.files_hash) if latest is not None else None,
-        item.files_hash,
-    )
-    if number is None:
-        return latest
+    if latest is not None:
+        number = next_version_number(
+            (latest.version_number, latest.files_hash),
+            item.files_hash,
+        )
+        if number is None:
+            return latest
+    else:
+        number = 1
     return AgentSkillVersion.no_workspace_objects.create(
         organization_id=version.organization_id,
         workspace_id=version.workspace_id,
@@ -680,7 +684,7 @@ def _versioned(version: AgentVersion, item: FoundItem) -> AgentSkillVersion:
     )
 
 
-def scan_agent_version(agent_version_id: object) -> AgentVersionSkillScan | None:
+def scan_agent_version(agent_version_id: UUID) -> AgentVersionSkillScan | None:
     existing = AgentVersionSkillScan.no_workspace_objects.filter(
         agent_version_id=agent_version_id
     ).first()
@@ -737,7 +741,7 @@ def scan_agent_version(agent_version_id: object) -> AgentVersionSkillScan | None
     return scan
 
 
-def scan_after_commit(agent_version_id: object) -> None:
+def scan_after_commit(agent_version_id: UUID) -> None:
     if skills_enabled():
         transaction.on_commit(lambda: scan_agent_version(agent_version_id), robust=True)
 
@@ -793,7 +797,7 @@ def _source_kind(version: AgentVersion) -> str | None:
     )
 
 
-def dispatch_skills(agent_version_id: object | None) -> list[dict[str, object]]:
+def dispatch_skills(agent_version_id: UUID | None) -> list[dict[str, object]]:
     if not skills_enabled() or agent_version_id is None:
         return []
     scan = AgentVersionSkillScan.no_workspace_objects.filter(
@@ -867,7 +871,10 @@ def usage_sql() -> str:
 def _spans_usage(
     runs: list[HostedHarnessJob], call_ids: list[str]
 ) -> dict[str, tuple[int, list[str]]] | None:
-    source = run_traces_source(runs[0].test_execution)
+    test_execution = runs[0].test_execution
+    if test_execution is None:
+        return {}
+    source = run_traces_source(test_execution)
     if source is None:
         return {}
     params = {
@@ -1019,7 +1026,7 @@ def agent_version_skills(
 
 
 def skill_files(
-    version: AgentVersion, skill_version_id: object
+    version: AgentVersion, skill_version_id: UUID | str
 ) -> list[dict[str, str]]:
     scan = _scan_of(version)
     item = (
@@ -1027,7 +1034,7 @@ def skill_files(
         if scan is not None
         else None
     )
-    if item is None:
+    if scan is None or item is None:
         raise HostedHarnessError(
             "agent_skill_not_found",
             "this skill is not in this agent version",
@@ -1036,7 +1043,9 @@ def skill_files(
     prefix = f"{_SOURCE_ROOT}{item.path}"
     try:
         with tarfile.open(
-            fileobj=io.BytesIO(get_archive(scan.source_key)), mode="r:gz"
+            name=None,
+            mode="r:gz",
+            fileobj=io.BytesIO(get_archive(scan.source_key)),
         ) as tar:
             if item.kind == SkillKind.CONTEXT:
                 wanted = {item.path: tar.getmember(prefix)}
@@ -1060,7 +1069,7 @@ def skill_files(
 
 
 def call_skills(
-    execution: TestExecution, call_execution_id: object
+    execution: TestExecution, call_execution_id: UUID | str
 ) -> dict[str, object] | None:
     if not skills_enabled():
         return None
@@ -1072,7 +1081,7 @@ def call_skills(
         .first()
     )
     scan = _scan_of(run.agent_version) if run is not None else None
-    if scan is None:
+    if run is None or scan is None:
         return {"state": "not_scanned", "items": []}
     call = CallExecution.no_workspace_objects.filter(
         id=call_execution_id, test_execution=execution

@@ -142894,13 +142894,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         target_metrics: {
           $ref: "#/definitions/HarnessTargetMetrics",
         },
+        skill_usage: {
+          $ref: "#/definitions/HarnessSkillUsage",
+        },
         duplicate_commits: {
           title: "Duplicate commits",
           type: "integer",
           minimum: 0,
-        },
-        skill_usage: {
-          $ref: "#/definitions/HarnessSkillUsage",
         },
       },
       "x-nullable": true,

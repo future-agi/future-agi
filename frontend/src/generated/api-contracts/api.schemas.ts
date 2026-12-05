@@ -28837,6 +28837,112 @@ export interface AgentPromptOptimiserTrialScenariosResponseApi {
   result: AgentPromptOptimiserTrialScenariosResultApi;
 }
 
+export type AgentSkillsApiStatus =
+  (typeof AgentSkillsApiStatus)[keyof typeof AgentSkillsApiStatus];
+
+export const AgentSkillsApiStatus = {
+  scanned: "scanned",
+  source_missing: "source_missing",
+  too_large: "too_large",
+  no_version: "no_version",
+  unsupported_source: "unsupported_source",
+  not_scanned: "not_scanned",
+} as const;
+
+export interface AgentSkillVersionRefApi {
+  id: string;
+  version_number: number;
+}
+
+export type AgentSkillUsageApiState =
+  (typeof AgentSkillUsageApiState)[keyof typeof AgentSkillUsageApiState];
+
+export const AgentSkillUsageApiState = {
+  instrumented: "instrumented",
+  not_instrumented: "not_instrumented",
+  no_calls: "no_calls",
+  unavailable: "unavailable",
+} as const;
+
+export interface AgentSkillUsageApi {
+  state: AgentSkillUsageApiState;
+  calls: number;
+}
+
+export type AgentContextApiRuntime =
+  (typeof AgentContextApiRuntime)[keyof typeof AgentContextApiRuntime];
+
+export const AgentContextApiRuntime = {
+  claude: "claude",
+  codex: "codex",
+  generic: "generic",
+} as const;
+
+export interface AgentContextFileApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  path: string;
+  version_number: number;
+  readable: boolean;
+  problem: string;
+  position: number;
+  /** @minLength 1 */
+  rule: string;
+  on_demand: boolean;
+  folder: string;
+  imported_from: string;
+}
+
+export interface AgentContextApi {
+  runtime: AgentContextApiRuntime;
+  capped: boolean;
+  files: AgentContextFileApi[];
+}
+
+export type AgentSkillItemApiKind =
+  (typeof AgentSkillItemApiKind)[keyof typeof AgentSkillItemApiKind];
+
+export const AgentSkillItemApiKind = {
+  skill: "skill",
+  context: "context",
+} as const;
+
+export interface AgentSkillItemApi {
+  id: string;
+  kind: AgentSkillItemApiKind;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  path: string;
+  description: string;
+  version_number: number;
+  readable: boolean;
+  problem: string;
+  observed_calls: number;
+}
+
+export interface AgentSkillsApi {
+  agent_version: AgentSkillVersionRefApi;
+  /** @minLength 1 */
+  source_kind?: string;
+  status: AgentSkillsApiStatus;
+  usage?: AgentSkillUsageApi;
+  context?: AgentContextApi;
+  items: AgentSkillItemApi[];
+}
+
+export interface AgentSkillFileApi {
+  /** @minLength 1 */
+  path: string;
+  content: string;
+}
+
+export interface AgentSkillFilesApi {
+  files: AgentSkillFileApi[];
+}
+
 export interface ALKSimulateRecordingUploadResultApi {
   /**
    * @minLength 1
@@ -39762,9 +39868,9 @@ export interface HarnessCallApi {
   stop_reason?: string;
   script_completed?: boolean;
   target_metrics?: HarnessTargetMetricsApi;
+  skill_usage?: HarnessSkillUsageApi;
   /** @minimum 0 */
   duplicate_commits?: number;
-  skill_usage?: HarnessSkillUsageApi;
 }
 
 export type HarnessFailureApiDomain =
@@ -59836,112 +59942,6 @@ export interface ActivationResponseApi {
   scope: ActivationResponseApiScope;
 }
 
-export type AgentSkillsApiStatus =
-  (typeof AgentSkillsApiStatus)[keyof typeof AgentSkillsApiStatus];
-
-export const AgentSkillsApiStatus = {
-  scanned: "scanned",
-  source_missing: "source_missing",
-  too_large: "too_large",
-  no_version: "no_version",
-  unsupported_source: "unsupported_source",
-  not_scanned: "not_scanned",
-} as const;
-
-export interface AgentSkillVersionRefApi {
-  id: string;
-  version_number: number;
-}
-
-export type AgentSkillUsageApiState =
-  (typeof AgentSkillUsageApiState)[keyof typeof AgentSkillUsageApiState];
-
-export const AgentSkillUsageApiState = {
-  instrumented: "instrumented",
-  not_instrumented: "not_instrumented",
-  no_calls: "no_calls",
-  unavailable: "unavailable",
-} as const;
-
-export interface AgentSkillUsageApi {
-  state: AgentSkillUsageApiState;
-  calls: number;
-}
-
-export type AgentContextApiRuntime =
-  (typeof AgentContextApiRuntime)[keyof typeof AgentContextApiRuntime];
-
-export const AgentContextApiRuntime = {
-  claude: "claude",
-  codex: "codex",
-  generic: "generic",
-} as const;
-
-export interface AgentContextFileApi {
-  id: string;
-  /** @minLength 1 */
-  name: string;
-  /** @minLength 1 */
-  path: string;
-  version_number: number;
-  readable: boolean;
-  problem: string;
-  position: number;
-  /** @minLength 1 */
-  rule: string;
-  on_demand: boolean;
-  folder: string;
-  imported_from: string;
-}
-
-export interface AgentContextApi {
-  runtime: AgentContextApiRuntime;
-  capped: boolean;
-  files: AgentContextFileApi[];
-}
-
-export type AgentSkillItemApiKind =
-  (typeof AgentSkillItemApiKind)[keyof typeof AgentSkillItemApiKind];
-
-export const AgentSkillItemApiKind = {
-  skill: "skill",
-  context: "context",
-} as const;
-
-export interface AgentSkillItemApi {
-  id: string;
-  kind: AgentSkillItemApiKind;
-  /** @minLength 1 */
-  name: string;
-  /** @minLength 1 */
-  path: string;
-  description: string;
-  version_number: number;
-  readable: boolean;
-  problem: string;
-  observed_calls: number;
-}
-
-export interface AgentSkillsApi {
-  agent_version: AgentSkillVersionRefApi;
-  /** @minLength 1 */
-  source_kind?: string;
-  status: AgentSkillsApiStatus;
-  usage?: AgentSkillUsageApi;
-  context?: AgentContextApi;
-  items: AgentSkillItemApi[];
-}
-
-export interface AgentSkillFileApi {
-  /** @minLength 1 */
-  path: string;
-  content: string;
-}
-
-export interface AgentSkillFilesApi {
-  files: AgentSkillFileApi[];
-}
-
 export type AccountsAwsMarketplaceLaunchSoftwareCreateBody = {
   "x-amzn-marketplace-token": string;
   "x-amzn-marketplace-product-id"?: string;
@@ -63728,6 +63728,16 @@ export type SimulateApiAgentPromptOptimiserList200 = {
   results: AgentPromptOptimiserRunListApi[];
 };
 
+export type SimulateApiAgentSkillsListParams = {
+  agent_definition_id: string;
+  agent_version_id?: string;
+};
+
+export type SimulateApiAgentSkillsFilesParams = {
+  agent_definition_id: string;
+  agent_version_id?: string;
+};
+
 export type SimulateApiAlkSimulateCallExecutionsRecordingUploadBody = {
   file: Blob;
   filename?: string;
@@ -67268,14 +67278,4 @@ export type UsageWorkspaceUsageSummaryListParams = {
    */
   month?: number;
   year?: number;
-};
-
-export type SimulateApiAgentSkillsListParams = {
-  agent_definition_id: string;
-  agent_version_id?: string;
-};
-
-export type SimulateApiAgentSkillsFilesParams = {
-  agent_definition_id: string;
-  agent_version_id?: string;
 };

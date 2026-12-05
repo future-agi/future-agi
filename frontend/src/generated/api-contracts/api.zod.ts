@@ -64197,6 +64197,90 @@ export const SimulateApiAgentPromptOptimiserTrialTrialScenariosResponse =
     }),
   });
 
+export const SimulateApiAgentSkillsListQueryParams = zod.object({
+  agent_definition_id: zod.string().uuid(),
+  agent_version_id: zod.string().uuid().optional(),
+});
+
+export const SimulateApiAgentSkillsListResponse = zod.object({
+  agent_version: zod.object({
+    id: zod.string().uuid(),
+    version_number: zod.number(),
+  }),
+  source_kind: zod.string().min(1).optional(),
+  status: zod.enum([
+    "scanned",
+    "source_missing",
+    "too_large",
+    "no_version",
+    "unsupported_source",
+    "not_scanned",
+  ]),
+  usage: zod
+    .object({
+      state: zod.enum([
+        "instrumented",
+        "not_instrumented",
+        "no_calls",
+        "unavailable",
+      ]),
+      calls: zod.number(),
+    })
+    .optional(),
+  context: zod
+    .object({
+      runtime: zod.enum(["claude", "codex", "generic"]),
+      capped: zod.boolean(),
+      files: zod.array(
+        zod.object({
+          id: zod.string().uuid(),
+          name: zod.string().min(1),
+          path: zod.string().min(1),
+          version_number: zod.number(),
+          readable: zod.boolean(),
+          problem: zod.string(),
+          position: zod.number(),
+          rule: zod.string().min(1),
+          on_demand: zod.boolean(),
+          folder: zod.string(),
+          imported_from: zod.string(),
+        }),
+      ),
+    })
+    .optional(),
+  items: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      kind: zod.enum(["skill", "context"]),
+      name: zod.string().min(1),
+      path: zod.string().min(1),
+      description: zod.string(),
+      version_number: zod.number(),
+      readable: zod.boolean(),
+      problem: zod.string(),
+      observed_calls: zod.number(),
+    }),
+  ),
+});
+
+export const SimulateApiAgentSkillsFilesParams = zod.object({
+  id: zod.string(),
+});
+
+export const SimulateApiAgentSkillsFilesQueryParams = zod.object({
+  agent_definition_id: zod.string().uuid(),
+  agent_version_id: zod.string().uuid().optional(),
+});
+
+export const SimulateApiAgentSkillsFilesResponse = zod.object({
+  files: zod.array(
+    zod.object({
+      path: zod.string().min(1),
+      content: zod.string(),
+    }),
+  ),
+});
+
 /**
  * Accept a multipart audio upload and hand it to the shared voice
 storage helper (``upload_audio_to_s3``). Matches the pattern the
@@ -93546,11 +93630,11 @@ export const simulateApiHarnessAttemptsResultsBodyCallTargetMetricsProviderCallI
 
 export const simulateApiHarnessAttemptsResultsBodyCallTargetMetricsProviderEndReasonMax = 255;
 
-export const simulateApiHarnessAttemptsResultsBodyCallDuplicateCommitsMin = 0;
-
 export const simulateApiHarnessAttemptsResultsBodyCallSkillUsageObservedItemMax = 64;
 
 export const simulateApiHarnessAttemptsResultsBodyCallSkillUsageSourceMax = 32;
+
+export const simulateApiHarnessAttemptsResultsBodyCallDuplicateCommitsMin = 0;
 
 export const simulateApiHarnessAttemptsResultsBodyFailureStageMax = 64;
 
@@ -93746,10 +93830,6 @@ export const SimulateApiHarnessAttemptsResultsBody = zod.object({
           .optional(),
       })
       .optional(),
-    duplicate_commits: zod
-      .number()
-      .min(simulateApiHarnessAttemptsResultsBodyCallDuplicateCommitsMin)
-      .optional(),
     skill_usage: zod
       .object({
         instrumented: zod.boolean(),
@@ -93767,6 +93847,10 @@ export const SimulateApiHarnessAttemptsResultsBody = zod.object({
           .max(simulateApiHarnessAttemptsResultsBodyCallSkillUsageSourceMax)
           .optional(),
       })
+      .optional(),
+    duplicate_commits: zod
+      .number()
+      .min(simulateApiHarnessAttemptsResultsBodyCallDuplicateCommitsMin)
       .optional(),
   }),
   failure: zod.object({
@@ -149986,88 +150070,4 @@ export const V1SelfHostedActivationsCreateResponse = zod.object({
   allowed_services: zod.array(zod.string().min(1)),
   allowed_models: zod.array(zod.string().min(1)),
   scope: zod.enum(["oss", "enterprise"]),
-});
-
-export const SimulateApiAgentSkillsListQueryParams = zod.object({
-  agent_definition_id: zod.string().uuid(),
-  agent_version_id: zod.string().uuid().optional(),
-});
-
-export const SimulateApiAgentSkillsListResponse = zod.object({
-  agent_version: zod.object({
-    id: zod.string().uuid(),
-    version_number: zod.number(),
-  }),
-  source_kind: zod.string().min(1).optional(),
-  status: zod.enum([
-    "scanned",
-    "source_missing",
-    "too_large",
-    "no_version",
-    "unsupported_source",
-    "not_scanned",
-  ]),
-  usage: zod
-    .object({
-      state: zod.enum([
-        "instrumented",
-        "not_instrumented",
-        "no_calls",
-        "unavailable",
-      ]),
-      calls: zod.number(),
-    })
-    .optional(),
-  context: zod
-    .object({
-      runtime: zod.enum(["claude", "codex", "generic"]),
-      capped: zod.boolean(),
-      files: zod.array(
-        zod.object({
-          id: zod.string().uuid(),
-          name: zod.string().min(1),
-          path: zod.string().min(1),
-          version_number: zod.number(),
-          readable: zod.boolean(),
-          problem: zod.string(),
-          position: zod.number(),
-          rule: zod.string().min(1),
-          on_demand: zod.boolean(),
-          folder: zod.string(),
-          imported_from: zod.string(),
-        }),
-      ),
-    })
-    .optional(),
-  items: zod.array(
-    zod.object({
-      id: zod.string().uuid(),
-      kind: zod.enum(["skill", "context"]),
-      name: zod.string().min(1),
-      path: zod.string().min(1),
-      description: zod.string(),
-      version_number: zod.number(),
-      readable: zod.boolean(),
-      problem: zod.string(),
-      observed_calls: zod.number(),
-    }),
-  ),
-});
-
-export const SimulateApiAgentSkillsFilesParams = zod.object({
-  id: zod.string(),
-});
-
-export const SimulateApiAgentSkillsFilesQueryParams = zod.object({
-  agent_definition_id: zod.string().uuid(),
-  agent_version_id: zod.string().uuid().optional(),
-});
-
-export const SimulateApiAgentSkillsFilesResponse = zod.object({
-  files: zod.array(
-    zod.object({
-      path: zod.string().min(1),
-      content: zod.string(),
-    }),
-  ),
 });

@@ -82947,6 +82947,124 @@ export const simulateApiAgentPromptOptimiserTrialTrialScenarios = async (
   );
 };
 
+export type simulateApiAgentSkillsListResponse200 = {
+  data: AgentSkillsApi;
+  status: 200;
+};
+
+export type simulateApiAgentSkillsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiAgentSkillsListResponseSuccess =
+  simulateApiAgentSkillsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiAgentSkillsListResponseError =
+  simulateApiAgentSkillsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiAgentSkillsListResponse =
+  | simulateApiAgentSkillsListResponseSuccess
+  | simulateApiAgentSkillsListResponseError;
+
+export const getSimulateApiAgentSkillsListUrl = (
+  params: SimulateApiAgentSkillsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/agent-skills/?${stringifiedParams}`
+    : `/simulate/api/agent-skills/`;
+};
+
+export const simulateApiAgentSkillsList = async (
+  params: SimulateApiAgentSkillsListParams,
+  options?: RequestInit,
+): Promise<simulateApiAgentSkillsListResponse> => {
+  return apiMutator<simulateApiAgentSkillsListResponse>(
+    getSimulateApiAgentSkillsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiAgentSkillsFilesResponse200 = {
+  data: AgentSkillFilesApi;
+  status: 200;
+};
+
+export type simulateApiAgentSkillsFilesResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiAgentSkillsFilesResponseSuccess =
+  simulateApiAgentSkillsFilesResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiAgentSkillsFilesResponseError =
+  simulateApiAgentSkillsFilesResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiAgentSkillsFilesResponse =
+  | simulateApiAgentSkillsFilesResponseSuccess
+  | simulateApiAgentSkillsFilesResponseError;
+
+export const getSimulateApiAgentSkillsFilesUrl = (
+  id: string,
+  params: SimulateApiAgentSkillsFilesParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/agent-skills/${id}/files/?${stringifiedParams}`
+    : `/simulate/api/agent-skills/${id}/files/`;
+};
+
+export const simulateApiAgentSkillsFiles = async (
+  id: string,
+  params: SimulateApiAgentSkillsFilesParams,
+  options?: RequestInit,
+): Promise<simulateApiAgentSkillsFilesResponse> => {
+  return apiMutator<simulateApiAgentSkillsFilesResponse>(
+    getSimulateApiAgentSkillsFilesUrl(id, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponse200 = {
   data: ALKSimulateRecordingUploadResponseApi;
   status: 200;
@@ -127115,124 +127233,6 @@ export const v1SelfHostedActivationsCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(activationRequestApi),
-    },
-  );
-};
-
-export type simulateApiAgentSkillsListResponse200 = {
-  data: AgentSkillsApi;
-  status: 200;
-};
-
-export type simulateApiAgentSkillsListResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
-};
-
-export type simulateApiAgentSkillsListResponseSuccess =
-  simulateApiAgentSkillsListResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type simulateApiAgentSkillsListResponseError =
-  simulateApiAgentSkillsListResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
-
-export type simulateApiAgentSkillsListResponse =
-  | simulateApiAgentSkillsListResponseSuccess
-  | simulateApiAgentSkillsListResponseError;
-
-export const getSimulateApiAgentSkillsListUrl = (
-  params: SimulateApiAgentSkillsListParams,
-) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-    if (Array.isArray(value)) {
-      value
-        .filter((item) => item !== undefined && item !== null)
-        .forEach((item) => normalizedParams.append(key, item.toString()));
-    } else if (value !== undefined && value !== null) {
-      normalizedParams.append(key, value.toString());
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0
-    ? `/simulate/api/agent-skills/?${stringifiedParams}`
-    : `/simulate/api/agent-skills/`;
-};
-
-export const simulateApiAgentSkillsList = async (
-  params: SimulateApiAgentSkillsListParams,
-  options?: RequestInit,
-): Promise<simulateApiAgentSkillsListResponse> => {
-  return apiMutator<simulateApiAgentSkillsListResponse>(
-    getSimulateApiAgentSkillsListUrl(params),
-    {
-      ...options,
-      method: "GET",
-    },
-  );
-};
-
-export type simulateApiAgentSkillsFilesResponse200 = {
-  data: AgentSkillFilesApi;
-  status: 200;
-};
-
-export type simulateApiAgentSkillsFilesResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
-};
-
-export type simulateApiAgentSkillsFilesResponseSuccess =
-  simulateApiAgentSkillsFilesResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type simulateApiAgentSkillsFilesResponseError =
-  simulateApiAgentSkillsFilesResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
-
-export type simulateApiAgentSkillsFilesResponse =
-  | simulateApiAgentSkillsFilesResponseSuccess
-  | simulateApiAgentSkillsFilesResponseError;
-
-export const getSimulateApiAgentSkillsFilesUrl = (
-  id: string,
-  params: SimulateApiAgentSkillsFilesParams,
-) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-    if (Array.isArray(value)) {
-      value
-        .filter((item) => item !== undefined && item !== null)
-        .forEach((item) => normalizedParams.append(key, item.toString()));
-    } else if (value !== undefined && value !== null) {
-      normalizedParams.append(key, value.toString());
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0
-    ? `/simulate/api/agent-skills/${id}/files/?${stringifiedParams}`
-    : `/simulate/api/agent-skills/${id}/files/`;
-};
-
-export const simulateApiAgentSkillsFiles = async (
-  id: string,
-  params: SimulateApiAgentSkillsFilesParams,
-  options?: RequestInit,
-): Promise<simulateApiAgentSkillsFilesResponse> => {
-  return apiMutator<simulateApiAgentSkillsFilesResponse>(
-    getSimulateApiAgentSkillsFilesUrl(id, params),
-    {
-      ...options,
-      method: "GET",
     },
   );
 };

@@ -63,7 +63,9 @@ class AgentSkillsSerializer(serializers.Serializer):
     source_kind = serializers.CharField(allow_null=True, required=False)
     status = serializers.ChoiceField(choices=SKILLS_STATUSES)
     usage = AgentSkillUsageSerializer(required=False)
-    context = AgentContextSerializer(required=False)
+    context = AgentContextSerializer(  # type: ignore[assignment]  # declared field; not Field.context
+        required=False
+    )
     items = AgentSkillItemSerializer(many=True)
 
 

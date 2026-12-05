@@ -74053,6 +74053,97 @@
                 }
             ]
         },
+        "/simulate/api/agent-skills/": {
+            "get": {
+                "operationId": "simulate_api_agent-skills_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "agent_definition_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "agent_version_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentSkills"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/agent-skills/{id}/files/": {
+            "get": {
+                "operationId": "simulate_api_agent-skills_files",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "agent_definition_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "agent_version_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentSkillFiles"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/alk-simulate/call-executions/{call_execution_id}/recording/": {
             "post": {
                 "operationId": "simulate_api_alk-simulate_call-executions_recording_upload",
@@ -113626,97 +113717,6 @@
                 ]
             },
             "parameters": []
-        },
-        "/simulate/api/agent-skills/": {
-            "get": {
-                "operationId": "simulate_api_agent-skills_list",
-                "description": "",
-                "parameters": [
-                    {
-                        "name": "agent_definition_id",
-                        "in": "query",
-                        "required": true,
-                        "type": "string",
-                        "format": "uuid"
-                    },
-                    {
-                        "name": "agent_version_id",
-                        "in": "query",
-                        "required": false,
-                        "type": "string",
-                        "format": "uuid"
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/AgentSkills"
-                        }
-                    },
-                    "default": {
-                        "description": "Default error response",
-                        "schema": {
-                            "$ref": "#/definitions/ManagementAPIErrorResponse"
-                        }
-                    }
-                },
-                "tags": [
-                    "simulate"
-                ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
-            },
-            "parameters": []
-        },
-        "/simulate/api/agent-skills/{id}/files/": {
-            "get": {
-                "operationId": "simulate_api_agent-skills_files",
-                "description": "",
-                "parameters": [
-                    {
-                        "name": "agent_definition_id",
-                        "in": "query",
-                        "required": true,
-                        "type": "string",
-                        "format": "uuid"
-                    },
-                    {
-                        "name": "agent_version_id",
-                        "in": "query",
-                        "required": false,
-                        "type": "string",
-                        "format": "uuid"
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/AgentSkillFiles"
-                        }
-                    },
-                    "default": {
-                        "description": "Default error response",
-                        "schema": {
-                            "$ref": "#/definitions/ManagementAPIErrorResponse"
-                        }
-                    }
-                },
-                "tags": [
-                    "simulate"
-                ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
-            },
-            "parameters": [
-                {
-                    "name": "id",
-                    "in": "path",
-                    "required": true,
-                    "type": "string"
-                }
-            ]
         }
     },
     "definitions": {
@@ -194073,6 +194073,278 @@
                 }
             }
         },
+        "AgentSkillVersionRef": {
+            "required": [
+                "id",
+                "version_number"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "version_number": {
+                    "title": "Version number",
+                    "type": "integer"
+                }
+            },
+            "x-nullable": true
+        },
+        "AgentSkillUsage": {
+            "required": [
+                "state",
+                "calls"
+            ],
+            "type": "object",
+            "properties": {
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "instrumented",
+                        "not_instrumented",
+                        "no_calls",
+                        "unavailable"
+                    ]
+                },
+                "calls": {
+                    "title": "Calls",
+                    "type": "integer"
+                }
+            }
+        },
+        "AgentContextFile": {
+            "required": [
+                "id",
+                "name",
+                "path",
+                "version_number",
+                "readable",
+                "problem",
+                "position",
+                "rule",
+                "on_demand",
+                "folder",
+                "imported_from"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version_number": {
+                    "title": "Version number",
+                    "type": "integer"
+                },
+                "readable": {
+                    "title": "Readable",
+                    "type": "boolean"
+                },
+                "problem": {
+                    "title": "Problem",
+                    "type": "string"
+                },
+                "position": {
+                    "title": "Position",
+                    "type": "integer"
+                },
+                "rule": {
+                    "title": "Rule",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "on_demand": {
+                    "title": "On demand",
+                    "type": "boolean"
+                },
+                "folder": {
+                    "title": "Folder",
+                    "type": "string"
+                },
+                "imported_from": {
+                    "title": "Imported from",
+                    "type": "string"
+                }
+            }
+        },
+        "AgentContext": {
+            "required": [
+                "runtime",
+                "capped",
+                "files"
+            ],
+            "type": "object",
+            "properties": {
+                "runtime": {
+                    "title": "Runtime",
+                    "type": "string",
+                    "enum": [
+                        "claude",
+                        "codex",
+                        "generic"
+                    ]
+                },
+                "capped": {
+                    "title": "Capped",
+                    "type": "boolean"
+                },
+                "files": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentContextFile"
+                    }
+                }
+            }
+        },
+        "AgentSkillItem": {
+            "required": [
+                "id",
+                "kind",
+                "name",
+                "path",
+                "description",
+                "version_number",
+                "readable",
+                "problem",
+                "observed_calls"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "skill",
+                        "context"
+                    ]
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "version_number": {
+                    "title": "Version number",
+                    "type": "integer"
+                },
+                "readable": {
+                    "title": "Readable",
+                    "type": "boolean"
+                },
+                "problem": {
+                    "title": "Problem",
+                    "type": "string"
+                },
+                "observed_calls": {
+                    "title": "Observed calls",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
+        "AgentSkills": {
+            "required": [
+                "agent_version",
+                "status",
+                "items"
+            ],
+            "type": "object",
+            "properties": {
+                "agent_version": {
+                    "$ref": "#/definitions/AgentSkillVersionRef"
+                },
+                "source_kind": {
+                    "title": "Source kind",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "scanned",
+                        "source_missing",
+                        "too_large",
+                        "no_version",
+                        "unsupported_source",
+                        "not_scanned"
+                    ]
+                },
+                "usage": {
+                    "$ref": "#/definitions/AgentSkillUsage"
+                },
+                "context": {
+                    "$ref": "#/definitions/AgentContext"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentSkillItem"
+                    }
+                }
+            }
+        },
+        "AgentSkillFile": {
+            "required": [
+                "path",
+                "content"
+            ],
+            "type": "object",
+            "properties": {
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "content": {
+                    "title": "Content",
+                    "type": "string"
+                }
+            }
+        },
+        "AgentSkillFiles": {
+            "required": [
+                "files"
+            ],
+            "type": "object",
+            "properties": {
+                "files": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentSkillFile"
+                    }
+                }
+            }
+        },
         "ALKSimulateRecordingUploadResult": {
             "required": [
                 "recording_url",
@@ -219701,6 +219973,35 @@
             },
             "x-nullable": true
         },
+        "HarnessSkillUsage": {
+            "required": [
+                "instrumented",
+                "observed"
+            ],
+            "type": "object",
+            "properties": {
+                "instrumented": {
+                    "title": "Instrumented",
+                    "type": "boolean"
+                },
+                "observed": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    "x-nullable": true
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "maxLength": 32,
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessCall": {
             "required": [
                 "started_at",
@@ -219760,13 +220061,13 @@
                 "target_metrics": {
                     "$ref": "#/definitions/HarnessTargetMetrics"
                 },
+                "skill_usage": {
+                    "$ref": "#/definitions/HarnessSkillUsage"
+                },
                 "duplicate_commits": {
                     "title": "Duplicate commits",
                     "type": "integer",
                     "minimum": 0
-                },
-                "skill_usage": {
-                    "$ref": "#/definitions/HarnessSkillUsage"
                 }
             },
             "x-nullable": true
@@ -234652,6 +234953,72 @@
                     "x-nullable": true
                 }
             }
+        },
+        "CallSkillItem": {
+            "required": [
+                "name",
+                "path",
+                "kind",
+                "version_number",
+                "observed"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "skill",
+                        "context"
+                    ]
+                },
+                "version_number": {
+                    "title": "Version number",
+                    "type": "integer"
+                },
+                "observed": {
+                    "title": "Observed",
+                    "type": "boolean",
+                    "x-nullable": true
+                }
+            }
+        },
+        "CallSkills": {
+            "required": [
+                "state",
+                "items"
+            ],
+            "type": "object",
+            "properties": {
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "instrumented",
+                        "not_instrumented",
+                        "no_calls",
+                        "unavailable",
+                        "not_scanned"
+                    ]
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CallSkillItem"
+                    }
+                }
+            },
+            "x-nullable": true
         },
         "RunTracesV3Response": {
             "required": [
@@ -266825,373 +267192,6 @@
                     ]
                 }
             }
-        },
-        "AgentSkillVersionRef": {
-            "required": [
-                "id",
-                "version_number"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "version_number": {
-                    "title": "Version number",
-                    "type": "integer"
-                }
-            },
-            "x-nullable": true
-        },
-        "AgentSkillUsage": {
-            "required": [
-                "state",
-                "calls"
-            ],
-            "type": "object",
-            "properties": {
-                "state": {
-                    "title": "State",
-                    "type": "string",
-                    "enum": [
-                        "instrumented",
-                        "not_instrumented",
-                        "no_calls",
-                        "unavailable"
-                    ]
-                },
-                "calls": {
-                    "title": "Calls",
-                    "type": "integer"
-                }
-            }
-        },
-        "AgentContextFile": {
-            "required": [
-                "id",
-                "name",
-                "path",
-                "version_number",
-                "readable",
-                "problem",
-                "position",
-                "rule",
-                "on_demand",
-                "folder",
-                "imported_from"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "path": {
-                    "title": "Path",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "version_number": {
-                    "title": "Version number",
-                    "type": "integer"
-                },
-                "readable": {
-                    "title": "Readable",
-                    "type": "boolean"
-                },
-                "problem": {
-                    "title": "Problem",
-                    "type": "string"
-                },
-                "position": {
-                    "title": "Position",
-                    "type": "integer"
-                },
-                "rule": {
-                    "title": "Rule",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "on_demand": {
-                    "title": "On demand",
-                    "type": "boolean"
-                },
-                "folder": {
-                    "title": "Folder",
-                    "type": "string"
-                },
-                "imported_from": {
-                    "title": "Imported from",
-                    "type": "string"
-                }
-            }
-        },
-        "AgentContext": {
-            "required": [
-                "runtime",
-                "capped",
-                "files"
-            ],
-            "type": "object",
-            "properties": {
-                "runtime": {
-                    "title": "Runtime",
-                    "type": "string",
-                    "enum": [
-                        "claude",
-                        "codex",
-                        "generic"
-                    ]
-                },
-                "capped": {
-                    "title": "Capped",
-                    "type": "boolean"
-                },
-                "files": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/AgentContextFile"
-                    }
-                }
-            }
-        },
-        "AgentSkillItem": {
-            "required": [
-                "id",
-                "kind",
-                "name",
-                "path",
-                "description",
-                "version_number",
-                "readable",
-                "problem",
-                "observed_calls"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "kind": {
-                    "title": "Kind",
-                    "type": "string",
-                    "enum": [
-                        "skill",
-                        "context"
-                    ]
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "path": {
-                    "title": "Path",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "description": {
-                    "title": "Description",
-                    "type": "string"
-                },
-                "version_number": {
-                    "title": "Version number",
-                    "type": "integer"
-                },
-                "readable": {
-                    "title": "Readable",
-                    "type": "boolean"
-                },
-                "problem": {
-                    "title": "Problem",
-                    "type": "string"
-                },
-                "observed_calls": {
-                    "title": "Observed calls",
-                    "type": "integer",
-                    "x-nullable": true
-                }
-            }
-        },
-        "AgentSkills": {
-            "required": [
-                "agent_version",
-                "status",
-                "items"
-            ],
-            "type": "object",
-            "properties": {
-                "agent_version": {
-                    "$ref": "#/definitions/AgentSkillVersionRef"
-                },
-                "source_kind": {
-                    "title": "Source kind",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "enum": [
-                        "scanned",
-                        "source_missing",
-                        "too_large",
-                        "no_version",
-                        "unsupported_source",
-                        "not_scanned"
-                    ]
-                },
-                "usage": {
-                    "$ref": "#/definitions/AgentSkillUsage"
-                },
-                "context": {
-                    "$ref": "#/definitions/AgentContext"
-                },
-                "items": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/AgentSkillItem"
-                    }
-                }
-            }
-        },
-        "AgentSkillFile": {
-            "required": [
-                "path",
-                "content"
-            ],
-            "type": "object",
-            "properties": {
-                "path": {
-                    "title": "Path",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "content": {
-                    "title": "Content",
-                    "type": "string"
-                }
-            }
-        },
-        "AgentSkillFiles": {
-            "required": [
-                "files"
-            ],
-            "type": "object",
-            "properties": {
-                "files": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/AgentSkillFile"
-                    }
-                }
-            }
-        },
-        "HarnessSkillUsage": {
-            "required": [
-                "instrumented",
-                "observed"
-            ],
-            "type": "object",
-            "properties": {
-                "instrumented": {
-                    "title": "Instrumented",
-                    "type": "boolean"
-                },
-                "observed": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "maxLength": 64,
-                        "minLength": 1
-                    },
-                    "x-nullable": true
-                },
-                "source": {
-                    "title": "Source",
-                    "type": "string",
-                    "maxLength": 32,
-                    "minLength": 1
-                }
-            },
-            "x-nullable": true
-        },
-        "CallSkillItem": {
-            "required": [
-                "name",
-                "path",
-                "kind",
-                "version_number",
-                "observed"
-            ],
-            "type": "object",
-            "properties": {
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "path": {
-                    "title": "Path",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "kind": {
-                    "title": "Kind",
-                    "type": "string",
-                    "enum": [
-                        "skill",
-                        "context"
-                    ]
-                },
-                "version_number": {
-                    "title": "Version number",
-                    "type": "integer"
-                },
-                "observed": {
-                    "title": "Observed",
-                    "type": "boolean",
-                    "x-nullable": true
-                }
-            }
-        },
-        "CallSkills": {
-            "required": [
-                "state",
-                "items"
-            ],
-            "type": "object",
-            "properties": {
-                "state": {
-                    "title": "State",
-                    "type": "string",
-                    "enum": [
-                        "instrumented",
-                        "not_instrumented",
-                        "no_calls",
-                        "unavailable",
-                        "not_scanned"
-                    ]
-                },
-                "items": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/CallSkillItem"
-                    }
-                }
-            },
-            "x-nullable": true
         }
     }
 }
