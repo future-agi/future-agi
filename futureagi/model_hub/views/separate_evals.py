@@ -5514,6 +5514,12 @@ class GroundTruthUploadView(APIView):
         except EvalTemplate.DoesNotExist:
             return self._gm.not_found("Eval template not found.")
 
+        if template.template_type == "composite":
+            return self._gm.bad_request(
+                "Ground truth cannot be attached to a composite eval. "
+                "Attach it to one of its child evals instead."
+            )
+
         request_data = request.validated_data
         uploaded_file = request_data.get("file")
 

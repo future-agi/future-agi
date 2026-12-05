@@ -9,6 +9,7 @@ from rest_framework import serializers
 from model_hub.serializers.contracts import JsonObjectRequestField
 from simulate.constants.harness_environment import (
     ACTORS_TABS,
+    ADAPTATION_STATES,
     AGENT_TYPE_CHAT,
     AGENT_TYPE_VOICE,
     ARCHIVE_KEYS_MAX,
@@ -166,7 +167,9 @@ class HarnessEnvironmentFieldsSerializer(serializers.Serializer):
     description = serializers.CharField(allow_null=True)
     domain = serializers.CharField(allow_null=True)
     source_kind = serializers.CharField()
-    agent_type = serializers.ChoiceField(choices=(AGENT_TYPE_VOICE, AGENT_TYPE_CHAT))
+    agent_type = serializers.ChoiceField(
+        choices=(AGENT_TYPE_VOICE, AGENT_TYPE_CHAT), allow_null=True
+    )
     status = serializers.ChoiceField(
         choices=(
             STATUS_READING,
@@ -305,6 +308,22 @@ class HarnessEnvironmentAgentSerializer(serializers.Serializer):
     active_version = serializers.CharField(allow_null=True)
 
 
+class HarnessEnvironmentConnectAgentSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField(allow_null=True)
+    version_id = serializers.UUIDField()
+    version = serializers.CharField()
+
+
+class HarnessEnvironmentConnectSerializer(serializers.Serializer):
+    """The newest connect of an agent onto the environment, ended or not."""
+
+    job_id = serializers.UUIDField()
+    state = serializers.ChoiceField(choices=ADAPTATION_STATES)
+    agent = HarnessEnvironmentConnectAgentSerializer(allow_null=True)
+    failure = serializers.JSONField(allow_null=True)
+
+
 class HarnessEnvironmentOverviewSerializer(HarnessEnvironmentFieldsSerializer):
     """The list row plus the counts the overview draws; each null until authored."""
 
@@ -314,6 +333,7 @@ class HarnessEnvironmentOverviewSerializer(HarnessEnvironmentFieldsSerializer):
     evaluations_count = serializers.IntegerField()
     run = HarnessEnvironmentRunLinkSerializer()
     agent = HarnessEnvironmentAgentSerializer(allow_null=True)
+    connect = HarnessEnvironmentConnectSerializer(allow_null=True)
 
 
 class HarnessEnvironmentAddEvaluationSerializer(serializers.Serializer):
@@ -2028,6 +2048,18 @@ class HarnessReleaseChecksSerializer(serializers.Serializer):
     checks = HarnessReleaseCheckResultsSerializer()
 
 
+class _PublicPreflightReportField(serializers.JSONField):
+    """Strip internal underscore-prefixed keys (e.g. ``_diagnostics``) at serialization."""
+
+    def to_representation(self, value):
+        from simulate.services.harness_agent_versions import public_preflight_report
+
+        cleaned = public_preflight_report(value)
+        if cleaned is None:
+            return None
+        return super().to_representation(cleaned)
+
+
 class HarnessVersionSerializer(serializers.Serializer):
     """One agent, environment or suite version, as the version lists show it."""
 
@@ -2057,7 +2089,7 @@ class HarnessVersionSerializer(serializers.Serializer):
         help_text="The default agent version's prompt; null on every other item.",
     )
     preflight_status = serializers.CharField(allow_null=True)
-    preflight_report = serializers.JSONField(
+    preflight_report = _PublicPreflightReportField(
         allow_null=True,
         help_text="An agent version's last check: check statuses and names only.",
     )

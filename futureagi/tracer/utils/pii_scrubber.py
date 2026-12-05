@@ -619,6 +619,29 @@ def scrub_span_attributes(attributes: dict, *, strict: bool = False) -> dict:
     return _scrub_attributes(attributes, strict, None)
 
 
+def _scrub_events(events: list, cache: _ScrubCache) -> list:
+    """*events* with every attribute value of each event scrubbed, strictly.
+
+    Span events carry prompt and completion text (``gen_ai.*`` message and
+    choice events) and free-text exception messages and stack traces, and their
+    attribute names are not a fixed set, so every value is scanned, not only the
+    values of content keys. Attribute names, the event's name (a label such as
+    ``gen_ai.choice`` or ``exception``, not content) and its other fields (time,
+    dropped count) are kept as sent, as are the list's order, an event that is
+    not a dict and attributes that are not a dict.
+    """
+    scrubbed = []
+    for event in events:
+        if isinstance(event, dict) and isinstance(event.get("attributes"), dict):
+            attributes = {
+                key: _scrub_value(value, True, cache)
+                for key, value in event["attributes"].items()
+            }
+            event = {**event, "attributes": attributes}
+        scrubbed.append(event)
+    return scrubbed
+
+
 def scrub_pii_in_span_batch(
     otel_data_list: list[dict],
     project_pii_settings: dict[str, bool],
@@ -664,3 +687,7 @@ def scrub_pii_in_span_batch(
         res_attrs = span_data.get("resource_attributes")
         if isinstance(res_attrs, dict):
             span_data["resource_attributes"] = _scrub_attributes(res_attrs, True, cache)
+        # Scrub span events, which conversion stores as the span's events.
+        events = span_data.get("events")
+        if isinstance(events, list):
+            span_data["events"] = _scrub_events(events, cache)
