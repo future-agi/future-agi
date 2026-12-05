@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   setStorage: vi.fn(),
   observeId: "project-1",
   pathname: "/dashboard/observe/project-1/llm-tracing",
+  configureProps: null,
   projectDetail: null,
 }));
 
@@ -87,7 +88,10 @@ vi.mock("../SharedComponents", () => {
 vi.mock("src/components/share-dialog", () => ({ ShareDialog: () => null }));
 vi.mock("src/sections/project/TagEditor", () => ({ default: () => null }));
 vi.mock("../../project-detail/ConfigureProject", () => ({
-  default: () => null,
+  default: (props) => {
+    h.configureProps = props;
+    return null;
+  },
 }));
 vi.mock("src/components/FormSearchField/FormSearchField", () => ({
   default: () => null,
@@ -182,6 +186,45 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     expect(screen.queryByText(/Last updated on/i)).not.toBeInTheDocument();
   });
 
+  it("does not dispatch a duplicate refresh when the owner handled it", () => {
+    const refreshData = renderHeader(vi.fn(() => true));
+    const refresh = vi.fn();
+    window.addEventListener("observe-refresh", refresh);
+
+    fireEvent.click(
+      screen.getByTestId("solar:refresh-linear").closest("button"),
+    );
+
+    expect(refreshData).toHaveBeenCalledWith({ includeAggregations: false });
+    expect(refresh).not.toHaveBeenCalled();
+    window.removeEventListener("observe-refresh", refresh);
+  });
+
+  it("dispatches the refresh when the owner refreshed rows in place", () => {
+    renderHeader(vi.fn(() => false));
+    const refresh = vi.fn();
+    window.addEventListener("observe-refresh", refresh);
+
+    fireEvent.click(
+      screen.getByTestId("solar:refresh-linear").closest("button"),
+    );
+
+    expect(refresh).toHaveBeenCalledOnce();
+    window.removeEventListener("observe-refresh", refresh);
+  });
+
+  it("refreshes rows in place after a project settings save", () => {
+    const refreshData = renderHeader();
+    const refresh = vi.fn();
+    window.addEventListener("observe-refresh", refresh);
+
+    h.configureProps.refreshGrid();
+
+    expect(refreshData).toHaveBeenCalledWith({ inPlace: true });
+    expect(refresh).not.toHaveBeenCalled();
+    window.removeEventListener("observe-refresh", refresh);
+  });
+
   const setAggregationRefreshing = (sourceId, refreshing) => {
     window.dispatchEvent(
       new CustomEvent("observe-aggregation-refresh-state", {
@@ -210,7 +253,10 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     });
     expect(rowsOnly).toBeEnabled();
     fireEvent.click(rowsOnly);
-    expect(refreshData).toHaveBeenCalledWith({ includeAggregations: false });
+    expect(refreshData).toHaveBeenCalledWith({
+      includeAggregations: false,
+      listOnly: true,
+    });
     expect(listRefresh).toHaveBeenCalledOnce();
     expect(aggregationRefresh).not.toHaveBeenCalled();
 
