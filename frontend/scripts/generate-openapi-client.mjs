@@ -302,6 +302,9 @@ const NULLABLE_REFS = {
   ...EVIDENCE_IMPORT_NULLABLE_REFS,
   ...HARNESS_LOCKED_VERSION_NULLABLE_REFS,
   ...HARNESS_READINESS_NULLABLE_REFS,
+  // No nested refs; listed so a member's issue ids and a last page's next keep null.
+  HarnessSuiteMember: [],
+  HarnessSuiteMemberPage: [],
   // First and last pages use null links rather than omitting them.
   AgentDefinitionListPaginatedResponse: [],
   // An agent without linked observability has no Observe project.

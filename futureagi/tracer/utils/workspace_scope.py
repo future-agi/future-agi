@@ -40,3 +40,53 @@ def project_queryset_for_request(request):
         project_workspace_scope_q(request, project_prefix=""),
         deleted=False,
     )
+
+
+def project_for_member(user, organization_id, project_id):
+    """Return the project ``user`` may read in ``organization_id``, or None.
+
+    For callers without a request (such as sockets). Starts from the same
+    base as ``project_queryset_for_request`` (the organization's projects,
+    not deleted) and then applies
+    ``User.can_access_workspace`` to the project's workspace. A project
+    without a workspace belongs to the organization's default workspace, as
+    in the request scope; when the organization has no default workspace,
+    organization membership decides (the membership level request
+    authentication requires), as the request scope does when no workspace is
+    selected. Synchronous; call it from a database thread.
+    """
+
+    from accounts.models.workspace import Workspace
+
+    if user is None or organization_id is None or project_id is None:
+        return None
+    manager = getattr(Project, "no_workspace_objects", Project.objects)
+    project = (
+        manager.filter(id=project_id, organization_id=organization_id, deleted=False)
+        .select_related("organization", "workspace__organization")
+        .first()
+    )
+    if project is None:
+        return None
+
+    workspace = project.workspace
+    if workspace is None:
+        workspace = (
+            Workspace.no_workspace_objects.filter(
+                organization_id=project.organization_id, is_default=True
+            )
+            .select_related("organization")
+            .first()
+        )
+        if workspace is None:
+            if user.get_membership_level(project.organization) is not None:
+                return project
+            return None
+
+    if (
+        workspace.deleted
+        or not workspace.is_active
+        or workspace.organization_id != project.organization_id
+    ):
+        return None
+    return project if user.can_access_workspace(workspace) else None

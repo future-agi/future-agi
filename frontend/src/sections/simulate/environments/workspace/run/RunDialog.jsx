@@ -480,8 +480,16 @@ export default function RunDialog({
   const submit = () => {
     if (!canSubmit) return;
     // An agent default can exist before the environment and suite are built.
-    // Until both defaults exist, send only the user's explicit picks.
-    const canPinRuns = data?.defaults?.environment && data?.defaults?.suite;
+    // Until both defaults exist, send only the user's explicit picks. A
+    // release-backed default (an environment started from a prebuilt one) is
+    // never pickable: the server runs its releases and refuses any pin of them.
+    // This reads `pickable` differently from `offered` above on purpose: an
+    // agent version is pickable only when the server says true, while an
+    // environment or suite default carries `pickable: null` unless it is a
+    // release, so only an explicit false rules it out.
+    const pinnable = (version) => Boolean(version) && version.pickable !== false;
+    const canPinRuns =
+      pinnable(data?.defaults?.environment) && pinnable(data?.defaults?.suite);
     onSubmit?.(
       picks,
       runIds,

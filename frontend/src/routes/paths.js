@@ -137,6 +137,18 @@ export const paths = {
       root: `${ROOTS.DASHBOARD}/error-feed`,
       detail: (id) => `${ROOTS.DASHBOARD}/error-feed/${id}`,
     },
+    // The Insights hub (behind the insightsHub flag). Not the Observe
+    // project's Insights tab, which stays at observe/:observeId/insights.
+    insightsHub: {
+      root: `${ROOTS.DASHBOARD}/insights`,
+      // A tab of one project, or the tab's "pick a project" page without one.
+      tab: (id, t) =>
+        id
+          ? `${ROOTS.DASHBOARD}/insights/${id}/${t}`
+          : `${ROOTS.DASHBOARD}/insights/${t}`,
+      topic: (id, lens, topicId) =>
+        `${ROOTS.DASHBOARD}/insights/${id}/topics/${lens}/${topicId}`,
+    },
     derivedMetrics: `${ROOTS.DASHBOARD}/derived-metrics`,
     dashboards: {
       root: `${ROOTS.DASHBOARD}/dashboards`,
