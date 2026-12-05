@@ -48,6 +48,7 @@ from model_hub.serializers.develop_dataset import ColumnSerializer
 from model_hub.utils.kb_helpers import is_kb_deleted_or_cancelled
 from model_hub.utils.kb_indexer import KB_TABLE_NAME, KBIndexer
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
+from model_hub.utils.workspace_scope import knowledge_base_visible
 from tfc.temporal import temporal_activity
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 
@@ -418,10 +419,20 @@ def create_synthetic_dataset(
             "batch_size": validated_data["num_rows"],
         }
         kb_id = validated_data.get("kb_id", None)
+        if kb_id and not knowledge_base_visible(
+            kb_id, dataset.organization_id, dataset.workspace
+        ):
+            logger.warning(
+                "synthetic_dataset_kb_skipped", reason="knowledge_base_not_visible"
+            )
+            kb_id = None
         if kb_id:
             indexer = KBIndexer()
             doc_ids = indexer.get_subset_kb_id(
-                validated_data["dataset"]["description"], kb_id
+                validated_data["dataset"]["description"],
+                kb_id,
+                organization_id=dataset.organization_id,
+                workspace=dataset.workspace,
             )
             doc_ids = [str(u) for u in doc_ids]
             if doc_ids:
