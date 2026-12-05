@@ -3344,10 +3344,6 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 enable_tool_evaluation=enable_tool_evaluation,
                 artifact_level=job.artifact_level,
             )
-        except EvalSelectionRefused as refused:
-            return Response(
-                {"detail": str(refused)}, status=status.HTTP_400_BAD_REQUEST
-            )
         except RegradeEvalNotFound:
             # An eval removed between the check above and the service's own.
             return Response(
@@ -3356,7 +3352,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 ),
                 status=status.HTTP_404_NOT_FOUND,
             )
-        except RegradeRefused as refused:
+        except (RegradeRefused, EvalSelectionRefused) as refused:
             return Response(
                 build_error_envelope(
                     str(refused), status_code=status.HTTP_400_BAD_REQUEST
@@ -3581,11 +3577,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                     before_save=keeps_its_inputs,
                 )
                 _touch_content(job)
-        except EvalSelectionRefused as refused:
-            return Response(
-                {"detail": str(refused)}, status=status.HTTP_400_BAD_REQUEST
-            )
-        except EvalConfigEditRefused as refused:
+        except (EvalConfigEditRefused, EvalSelectionRefused) as refused:
             return Response(
                 build_error_envelope(
                     str(refused), status_code=status.HTTP_400_BAD_REQUEST

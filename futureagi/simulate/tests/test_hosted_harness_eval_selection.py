@@ -38,6 +38,7 @@ from simulate.services.hosted_harness import (
     create_hosted_job,
     register_attempt,
 )
+from tfc.utils.api_errors import build_error_envelope
 
 from . import test_harness_environment_eval_edit as eval_edit
 from . import test_harness_environment_evals as env_evals
@@ -2234,6 +2235,7 @@ _RECORDING_REFUSAL = {
         "artifact level (traces) does not keep"
     ),
 }
+_RECORDING_REFUSAL_ENVELOPE = build_error_envelope(_RECORDING_REFUSAL["detail"])
 
 
 @pytest.mark.django_db
@@ -2254,7 +2256,7 @@ def test_patch_to_a_recording_mapping_follows_the_artifact_level(
 
     if level == "traces":
         assert response.status_code == 400, response.content
-        assert response.json() == _RECORDING_REFUSAL
+        assert response.json() == _RECORDING_REFUSAL_ENVELOPE
         assert eval_edit._row(config) == before
         assert eval_edit._clock(environment) == clock
     else:
@@ -2277,7 +2279,7 @@ def test_patch_to_any_recording_alias_is_refused_on_traces(
     response = eval_edit._edit(env_client, environment.id, config.id, workspace, body)
 
     assert response.status_code == 400, response.content
-    assert response.json() == _RECORDING_REFUSAL
+    assert response.json() == _RECORDING_REFUSAL_ENVELOPE
     assert eval_edit._row(config) == before
     assert eval_edit._clock(environment) == clock
 
@@ -2315,7 +2317,7 @@ def test_regrade_on_traces_refuses_a_recording_but_queues_a_transcript(
     )
 
     assert response.status_code == 400, response.content
-    assert response.json() == _RECORDING_REFUSAL
+    assert response.json() == _RECORDING_REFUSAL_ENVELOPE
     assert regrade._state(environment, finished_run, call) == before
     dispatch_regrade.assert_not_called()
 
