@@ -393,6 +393,32 @@ def test_an_environment_reaches_its_agent_only_in_the_agents_scope(
     assert reached == ([environment.id] if found else [])
 
 
+@pytest.mark.parametrize(("agent_in", "found"), [("default", True), ("other", False)])
+def test_an_environment_with_no_workspace_reaches_an_agent_only_in_the_default_workspace(
+    client,
+    user,
+    workspace,
+    other_workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+    agent_in,
+    found,
+):
+    environment = _job(_post(client, workspace, _creation(agent)))
+    if agent_in == "other":
+        AgentDefinition.no_workspace_objects.filter(id=agent.id).update(
+            workspace=other_workspace
+        )
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        workspace=None
+    )
+
+    reached = [one.id for one in bound_environments(agent.id)]
+
+    assert reached == ([environment.id] if found else [])
+
+
 def test_an_agent_that_is_gone_reaches_no_environments():
     with patch(
         "simulate.services.harness_agent_versions.environment_jobs"
@@ -866,6 +892,28 @@ def test_a_provider_agent_is_not_found_from_a_workspace_that_does_not_exist(
     assert provider_agent(user.organization_id, uuid.uuid4(), key, lock=False) is None
 
 
+@pytest.mark.parametrize(("agent_in", "found"), [("default", True), ("other", False)])
+def test_a_provider_agent_is_found_with_no_workspace_only_in_the_default_workspace(
+    user,
+    other_workspace,
+    hosted,  # noqa: F811
+    agent_in,
+    found,
+):
+    definition = hosted.agent_definition
+    if agent_in == "other":
+        AgentDefinition.no_workspace_objects.filter(id=definition.id).update(
+            workspace=other_workspace
+        )
+    key = provider_agent_key("vapi", "asst-1", definition.agent_type, "")
+    assert key is not None
+
+    shared = provider_agent(user.organization_id, None, key, lock=False)
+
+    assert (shared is not None and shared.id == definition.id) is found
+    assert provider_agent(user.organization_id, uuid.uuid4(), key, lock=False) is None
+
+
 def test_no_workspace_and_the_default_workspace_make_a_provider_agent_under_one_lock(
     user, workspace, other_workspace
 ):
@@ -1000,6 +1048,57 @@ def test_build_preflight_and_the_build_agree_on_a_provider_version(
         assert built.status_code == status.HTTP_409_CONFLICT, built.content
         assert built.json()["error"] == "version_not_buildable"
         assert built.json()["reason"] == "unowned"
+
+
+@pytest.mark.parametrize(
+    ("agent_type", "said"),
+    [
+        (AgentDefinition.AgentTypeChoices.VOICE, "text"),
+        (AgentDefinition.AgentTypeChoices.TEXT, "voice"),
+    ],
+)
+def test_a_run_of_another_type_than_the_connected_agent_is_refused(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+    agent_type,
+    said,
+):
+    AgentDefinition.objects.filter(id=agent.id).update(agent_type=agent_type)
+    environment = _job(_post(client, workspace, _creation(agent)))
+    before = _agent_state(agent.id)
+
+    with pytest.raises(HostedHarnessError) as refused:
+        _provision(environment, modality=said)
+
+    assert refused.value.code == "scenario_provision_failed"
+    assert "can't run" in refused.value.message
+    environment.refresh_from_db()
+    assert environment.run_test_id is None
+    assert _agent_state(agent.id) == before
+
+
+def test_a_run_of_the_connected_agents_type_binds_to_it(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    AgentDefinition.objects.filter(id=agent.id).update(
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE
+    )
+    environment = _job(_post(client, workspace, _creation(agent)))
+    before = _agent_state(agent.id)
+
+    _provision(environment, modality="voice")
+
+    environment.refresh_from_db()
+    run_test = RunTest.no_workspace_objects.get(id=environment.run_test_id)
+    assert run_test.agent_definition_id == agent.id
+    assert _agent_state(agent.id) == before
 
 
 def test_a_livekit_agent_with_no_workspace_builds_from_the_dialogs_request(

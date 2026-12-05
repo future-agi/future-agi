@@ -6,8 +6,9 @@ missing ``OPENROUTER_API_KEY`` must raise before the client is constructed.
 
 from unittest.mock import patch
 
-import metadata_generator
 import pytest
+
+from ee.experiments.src.agent import metadata_generator
 
 pytestmark = pytest.mark.requires_ee
 
