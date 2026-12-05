@@ -64,11 +64,12 @@ a change does not touch stay as they are.
 - **Seeding stays outside the browser.** Creating data through the API or the collector before the
   browser part is allowed, and is how a flow gets the rows a customer would already have.
 
-The harness for this is `lib/page-sign-in` (KS-82):
+The harness for this is `lib/page-sign-in` (KS-82). Until it lands on dev (#6147), a new or touched
+browser test is blocked on it; this line goes once it is on dev.
 
 - Build a browser test on its `test` (worker `actor`, `probe`), never on `lib/fixtures` or on a
-  fixture that extends it: the check counts anything that reaches `lib/fixtures`'s injected context,
-  even one that overrides `context`.
+  fixture that extends it: a browser test there runs `lib/fixtures`'s `context`, which injects the
+  session.
 - Sign in with `signInThroughPage(page, actor)`, called by its name. The check credits a sign-in only
   through a function called or passed by name that opens `/auth/jwt/login` (a literal or a constant
   holding it); a method (`door.enter(page)`) is matched by name only and never counts as the sign-in.
@@ -90,12 +91,16 @@ test's sign-in, above the test), which the reviewer reads:
 Check it before you hand off: `node e2e/scripts/journey-check.mjs --base origin/<base>`. It reads
 every file the branch adds or changes under `e2e/flows/` and `e2e/lib/` (untracked ones too), and
 follows renames. In a changed spec a test is touched when the change reaches its body, a hook or
-`test.use` it runs with, a fixture or in-file function it reaches, or deletes a hook it ran with;
-each touched test is read whole, with its hooks, its fixtures, the functions it calls or passes by
-name and the methods it calls (matched by name in the e2e files it imports). A changed line outside a
-test is judged by its whole call, with what that call reaches. A changed `e2e/lib/` helper does not
-make the specs that import it touched. A browserless test has no browser part and needs no sign-in.
-Exit 1 is findings; exit 2 is an error (no `typescript`, a file it cannot read or parse).
+`test.use` it runs with, a fixture or in-file function it reaches, or deletes or replaces a hook it
+ran with; a changed constant holding a path counts as a change where it is used. Each touched test is
+read whole, with its hooks, the fixtures it runs, the functions it calls or passes by name (also
+through `import * as`, a default export or an `export *` barrel) and the methods it calls (matched
+by name in the e2e files it imports). A changed line outside a test is judged by its whole call, with
+what that call reaches, and a sign-in `goto` deleted from a helper is a finding there. A changed
+`e2e/lib/` helper does not make the specs that import it touched. A browser test is one that takes
+the page, the context, the browser or a fixture built on one of them; a browserless test needs no
+sign-in. Exit 1 is findings; exit 2 is an error (no `typescript`, a file it cannot read or parse, or
+a spec in which it finds no test).
 
 ## Procedure
 

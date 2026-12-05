@@ -15,13 +15,24 @@
 // What is read:
 // - In a new file, everything.
 // - In a changed (or renamed) file, every touched test: one whose body the change touches, or a hook,
-//   test.use, fixture or in-file function it reaches, or a deleted hook that ran for it. Each is read
-//   whole, with its hooks, its fixtures and every function it reaches.
-// - Outside touched tests: each changed call, judged whole, and the functions it calls.
+//   test.use, fixture or in-file function it reaches, or a deleted or replaced hook that ran for it.
+//   A changed constant holding a path changes every line in the file that uses it. Each touched test
+//   is read whole, with its hooks, the fixtures it runs and every function it reaches.
+// - Outside touched tests: each changed call, judged whole, and the functions it calls; a sign-in
+//   goto deleted there is a finding where it was.
 // - Untracked files count as new.
-// A change to an e2e/lib helper does not touch the specs that import it; those stay as they are.
+// A change to an e2e/lib helper does not touch the specs that import it; it is judged at its own
+// lines, with what its changed calls reach.
 //
-// Functions are followed by name (in the file or imported from e2e/), through values passed or
+// Fixtures are read one by one through extend (chained or not), mergeTests and default exports. A
+// test runs the fixtures it and its hooks take, the browser's own (page, context, browser) when it
+// is a browser test, every fixture that may be automatic, and what each of those takes. A browser
+// test is one that takes page, context, browser or a fixture built on one of them. What a fixture
+// does in the page is charged to a browser test, or to a test that takes that fixture itself.
+// A spec under e2e/flows in which no test is found is an error (exit 2), not a pass.
+//
+// Functions are followed by name (in the file, declared in a block, or imported from e2e/ by name,
+// as a default export, through `import * as` or an `export *` barrel), through values passed or
 // referenced by name, and through methods: `x.open(...)` follows every method named `open` in a
 // class or object literal of the file and the e2e/ files it imports. A method is matched by name,
 // not by type, so what a method does can add a finding but never counts as the sign-in.
@@ -33,7 +44,8 @@
 //   node e2e/scripts/journey-check.mjs --base origin/main  # another base
 //   node e2e/scripts/journey-check.mjs flows/a/b.spec.ts   # these files, whole
 //
-// Exit 0: nothing found. Exit 1: findings. Exit 2: usage, git, read or parse error.
+// Exit 0: nothing found. Exit 1: findings. Exit 2: usage, git, read or parse error, or a spec with
+// no test the check recognises.
 // Static: a value built at run time (a computed member, a function from a map) is not followed; the
 // reviewer opens those.
 
@@ -84,6 +96,9 @@ const HOOKS = new Set(["beforeEach", "beforeAll", "use"]);
 const MARK = /^\/\/\s*journey:\s*\S/;
 const HOOK_TEXT = /\b(beforeEach|beforeAll|use)\s*\(/;
 const BROWSER = ["page", "context", "browser"];
+const SPEC =
+  /\/e2e\/flows\/.*\.spec\.[cm]?[jt]sx?$|^flows\/.*\.spec\.[cm]?[jt]sx?$/;
+const SIGN_IN_GOTO = /\.goto\s*\(\s*(['"`])\/auth\/jwt\/login\1/;
 
 // ---------------------------------------------------------------- modules
 
@@ -178,6 +193,8 @@ export function loadModule(file, text) {
     sf,
     lines: source.split(/\r?\n/),
     imports: new Map(),
+    namespaces: new Map(),
+    stars: [],
     decls: new Map(),
     methods: new Map(),
     locals: null,
@@ -206,12 +223,34 @@ export function loadModule(file, text) {
             target,
             name: (el.propertyName ?? el.name).text,
           });
+      // `import * as s from './x'`: s.helper(...) is x's helper.
+      if (b && ts.isNamespaceImport(b) && target)
+        mod.namespaces.set(b.name.text, target);
     }
-    if (ts.isFunctionDeclaration(st) && st.name)
-      mod.decls.set(st.name.text, st);
-    if (ts.isClassDeclaration(st) && st.name) {
-      mod.decls.set(st.name.text, st);
+    const isDefault = (st.modifiers ?? []).some(
+      (m) => m.kind === ts.SyntaxKind.DefaultKeyword,
+    );
+    if (ts.isFunctionDeclaration(st)) {
+      if (st.name) mod.decls.set(st.name.text, st);
+      if (isDefault) mod.decls.set("default", st);
+    }
+    if (ts.isClassDeclaration(st)) {
+      if (st.name) mod.decls.set(st.name.text, st);
+      if (isDefault) mod.decls.set("default", st);
       addMethods(mod.methods, st.members);
+    }
+    // `export default <expression>`, such as a test built with extend.
+    if (ts.isExportAssignment(st) && !st.isExportEquals)
+      mod.decls.set("default", st.expression);
+    // `export * from './x'`: a barrel.
+    if (
+      ts.isExportDeclaration(st) &&
+      !st.exportClause &&
+      st.moduleSpecifier &&
+      ts.isStringLiteral(st.moduleSpecifier)
+    ) {
+      const target = resolveImport(file, st.moduleSpecifier.text);
+      if (target) mod.stars.push(target);
     }
     if (ts.isVariableStatement(st))
       for (const d of st.declarationList.declarations)
@@ -247,7 +286,8 @@ const endLineOf = (mod, node) =>
 const marked = (mod, line) =>
   mod.marks.lines.has(line) || mod.marks.own.has(line - 1);
 
-// A declaration by name, followed through imports and re-exports: [module, node] or null.
+// A declaration by name, followed through imports, re-exports and `export *` barrels: [module,
+// node] or null.
 function declaration(mod, name, seen = new Set()) {
   const key = mod.file + "#" + name;
   if (seen.has(key)) return null;
@@ -255,10 +295,25 @@ function declaration(mod, name, seen = new Set()) {
   if (mod.decls.has(name)) return [mod, mod.decls.get(name)];
   const imp = mod.imports.get(name);
   if (imp?.target) return declaration(loadModule(imp.target), imp.name, seen);
+  if (name !== "default")
+    for (const star of mod.stars) {
+      const found = declaration(loadModule(star), name, seen);
+      if (found) return found;
+    }
   return null;
 }
 
-// Every variable declared anywhere in the file, by name (the first one wins): its initializer.
+// A declaration at the top of the file or imported; failing that, one declared inside a block
+// (a helper in a describe, a function a test builds): [module, node] or null.
+function declarationOrLocal(mod, name) {
+  const found = declaration(mod, name);
+  if (found) return found;
+  const l = local(mod, name);
+  return l ? [mod, l] : null;
+}
+
+// Every variable or function declared anywhere in the file, by name (the first one wins): a
+// variable's initializer, or the function.
 function local(mod, name) {
   if (!mod.locals) {
     mod.locals = new Map();
@@ -270,6 +325,8 @@ function local(mod, name) {
         !mod.locals.has(n.name.text)
       )
         mod.locals.set(n.name.text, n.initializer);
+      if (ts.isFunctionDeclaration(n) && n.name && !mod.locals.has(n.name.text))
+        mod.locals.set(n.name.text, n);
       ts.forEachChild(n, visit);
     };
     visit(mod.sf);
@@ -288,6 +345,8 @@ function methodsNamed(mod, name) {
       mod.closure.push(m);
       for (const imp of m.imports.values())
         if (imp.target) walk(loadModule(imp.target));
+      for (const target of [...m.namespaces.values(), ...m.stars])
+        walk(loadModule(target));
     };
     walk(mod);
   }
@@ -363,9 +422,37 @@ function ownMember(mod, recv, name) {
   return false;
 }
 
-// Whether an options object is handed to an API request context (request.newContext, or a function
-// named like newBackendRequest), where headers and storage state are not the browser's.
-function apiOptions(objectLiteral) {
+// Whether a function creates an API request context: its body calls `request.newContext(...)`.
+function makesApiContext(fn) {
+  let found = false;
+  const v = (n) => {
+    if (
+      ts.isCallExpression(n) &&
+      ts.isPropertyAccessExpression(n.expression) &&
+      n.expression.name.text === "newContext" &&
+      isRequestReceiver(n.expression.expression)
+    )
+      found = true;
+    else ts.forEachChild(n, v);
+  };
+  if (fn.body) v(fn.body);
+  return found;
+}
+
+// `request` (Playwright's API request factory or the request fixture), or `<x>.request`.
+function isRequestReceiver(r) {
+  r = unwrap(r);
+  return Boolean(
+    r &&
+      ((ts.isIdentifier(r) && r.text === "request") ||
+        (ts.isPropertyAccessExpression(r) && r.name.text === "request")),
+  );
+}
+
+// Whether an options object is handed to an API request context: `request.newContext(...)`, or a
+// function (in the file or imported) whose body hands its options there, as newBackendRequest
+// does. Headers and storage state there are not the browser's.
+function apiOptions(mod, objectLiteral) {
   const call = objectLiteral.parent;
   if (
     !call ||
@@ -374,15 +461,12 @@ function apiOptions(objectLiteral) {
   )
     return false;
   const e = call.expression;
-  if (ts.isIdentifier(e)) return /request/i.test(e.text);
-  if (ts.isPropertyAccessExpression(e) && e.name.text === "newContext") {
-    const r = unwrap(e.expression);
-    return Boolean(
-      r &&
-        ((ts.isIdentifier(r) && /request$/i.test(r.text)) ||
-          (ts.isPropertyAccessExpression(r) && r.name.text === "request")),
-    );
+  if (ts.isIdentifier(e)) {
+    const found = declarationOrLocal(mod, e.text);
+    return Boolean(found && isFunction(found[1]) && makesApiContext(found[1]));
   }
+  if (ts.isPropertyAccessExpression(e) && e.name.text === "newContext")
+    return isRequestReceiver(e.expression);
   return false;
 }
 
@@ -416,6 +500,19 @@ function isReference(n) {
 // references and `methods` the member names it calls, for reach() to follow.
 function inspect(mod, node, out, refs, methods) {
   const visit = (n) => {
+    // `ns.helper` through `import * as ns`: the helper itself, followed like a name.
+    if (
+      ts.isPropertyAccessExpression(n) &&
+      ts.isIdentifier(n.expression) &&
+      mod.namespaces.has(n.expression.text)
+    ) {
+      if (refs)
+        refs.push({
+          target: mod.namespaces.get(n.expression.text),
+          name: n.name.text,
+        });
+      return;
+    }
     const name = memberName(n);
     if (name !== null) {
       const call =
@@ -451,8 +548,36 @@ function inspect(mod, node, out, refs, methods) {
         ts.isIdentifier(n.name) || ts.isStringLiteral(n.name)
           ? n.name.text
           : null;
-      if (key && Object.hasOwn(OPTION, key) && !apiOptions(n.parent))
+      if (key && Object.hasOwn(OPTION, key) && !apiOptions(mod, n.parent))
         out.hits.push(hit(mod, n, OPTION[key]));
+    }
+    // `o.storageState = ...`: an option set by assignment.
+    if (
+      ts.isBinaryExpression(n) &&
+      n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      !ts.isArrowFunction(n.right) &&
+      !ts.isFunctionExpression(n.right)
+    ) {
+      const key = memberName(n.left);
+      if (key && Object.hasOwn(OPTION, key))
+        out.hits.push(hit(mod, n, OPTION[key]));
+    }
+    // `const { addCookies } = context`: a forbidden call taken off its object.
+    if (
+      ts.isBindingElement(n) &&
+      n.parent?.parent &&
+      ts.isVariableDeclaration(n.parent.parent)
+    ) {
+      const key = n.propertyName ?? n.name;
+      const k = ts.isIdentifier(key) ? key.text : null;
+      const rule = SESSION.has(k)
+        ? "injected session"
+        : PAGE_SCRIPT.has(k)
+          ? "page script"
+          : REQUEST.has(k)
+            ? "request faking"
+            : null;
+      if (rule) out.hits.push(hit(mod, n, rule, n.parent.parent));
     }
     if (refs && ts.isIdentifier(n) && isReference(n)) refs.push(n.text);
     ts.forEachChild(n, visit);
@@ -487,8 +612,11 @@ function reach(mod, node, out, seen, credit = true) {
     });
     reach(m, decl, out, seen, credit && !viaMethod);
   };
-  for (const name of refs) {
-    const found = declaration(mod, name);
+  for (const ref of refs) {
+    const found =
+      typeof ref === "string"
+        ? declarationOrLocal(mod, ref)
+        : declaration(loadModule(ref.target), ref.name);
     // A function, or an object literal (fixtures handed to extend by name or spread); never a
     // call such as `base.extend(...)`, so `test` itself is not followed.
     if (
@@ -505,20 +633,30 @@ const newOut = () => ({ hits: [], signsIn: false, reached: [] });
 
 // ---------------------------------------------------------------- tests
 
-function extendBase(decl) {
-  const e = decl && ts.isCallExpression(decl) ? decl.expression : null;
-  if (
-    e &&
-    ts.isPropertyAccessExpression(e) &&
-    e.name.text === "extend" &&
-    ts.isIdentifier(e.expression)
-  )
-    return e.expression.text;
+// How a test function is built: `<base>.extend({...})` (chained or not) or `mergeTests(a, b)`.
+// { objects: the fixture objects, nearest first; bases: the test functions it builds on } or null.
+function testBuild(decl) {
+  decl = unwrap(decl);
+  if (!decl || !ts.isCallExpression(decl)) return null;
+  const e = decl.expression;
+  if (ts.isIdentifier(e) && e.text === "mergeTests")
+    return {
+      objects: [],
+      bases: decl.arguments.filter(ts.isIdentifier).map((a) => a.text),
+    };
+  if (ts.isPropertyAccessExpression(e) && e.name.text === "extend") {
+    const objects = decl.arguments[0] ? [decl.arguments[0]] : [];
+    const inner = unwrap(e.expression);
+    if (ts.isIdentifier(inner)) return { objects, bases: [inner.text] };
+    const deeper = testBuild(inner);
+    if (deeper)
+      return { objects: [...objects, ...deeper.objects], bases: deeper.bases };
+  }
   return null;
 }
 
 // Whether `name` in mod is a Playwright test function: imported as `test` or `it` (under any local
-// name), or built with `<test>.extend(...)`.
+// name, or as a module's default export), or built with extend or mergeTests from one.
 function isTestFunction(mod, name, seen = new Set()) {
   const key = mod.file + "#" + name;
   if (seen.has(key)) return false;
@@ -530,8 +668,8 @@ function isTestFunction(mod, name, seen = new Set()) {
       ? isTestFunction(loadModule(imp.target), imp.name, seen)
       : false;
   }
-  const base = extendBase(mod.decls.get(name));
-  return Boolean(base && isTestFunction(mod, base, seen));
+  const build = testBuild(mod.decls.get(name));
+  return Boolean(build?.bases.some((b) => isTestFunction(mod, b, seen)));
 }
 
 function calleeParts(call) {
@@ -598,8 +736,10 @@ function hooksFor(mod, t) {
   return out;
 }
 
-// What a test function's fixtures do, following `<test>.extend({...})` back to @playwright/test:
-// fx.injected is the first unmarked injection, fx.hits every other finding, fx.signsIn a sign-in.
+// What a test function's fixtures do, following extend and mergeTests back to @playwright/test.
+// fx.fixtures maps each fixture name to its definitions, nearest first: { fn, hits, signsIn, deps,
+// auto }. fx.anyway holds what an extend argument that is not an object of fixtures does (it is
+// charged to every test). fx.reached keeps the spans read, to tell which tests a change touches.
 function fixtures(mod, name, fx, seen = new Set()) {
   const key = mod.file + "#" + name;
   if (seen.has(key)) return;
@@ -610,34 +750,160 @@ function fixtures(mod, name, fx, seen = new Set()) {
     return;
   }
   const decl = mod.decls.get(name);
-  const base = extendBase(decl);
-  if (!base) return;
-  const inner = newOut();
-  inner.reached.push({
+  const build = testBuild(decl);
+  if (!build) return;
+  fx.reached.push({
     file: mod.file,
     start: lineOf(mod, decl),
     end: endLineOf(mod, decl),
   });
-  reach(mod, decl.arguments[0] ?? decl, inner, new Set());
-  if (inner.signsIn) fx.signsIn = true;
-  fx.reached.push(...inner.reached);
-  for (const h of inner.hits) {
-    if (h.rule !== "injected session") fx.hits.push(h);
-    else if (!h.marked && !fx.injected) fx.injected = h;
+  for (const o of build.objects) {
+    const defs = new Map();
+    fixtureDefs(mod, o, defs);
+    if (!defs.size) {
+      reach(mod, o, fx.anyway, new Set());
+      continue;
+    }
+    for (const [fixture, d] of defs) {
+      const out = newOut();
+      out.reached.push({
+        file: d.mod.file,
+        start: lineOf(d.mod, d.fn),
+        end: endLineOf(d.mod, d.fn),
+      });
+      reach(d.mod, d.fn, out, new Set());
+      fx.reached.push(...out.reached);
+      if (!fx.fixtures.has(fixture)) fx.fixtures.set(fixture, []);
+      fx.fixtures.get(fixture).push({
+        fn: d.fn,
+        hits: out.hits,
+        signsIn: out.signsIn,
+        deps: paramNames(d.fn),
+        auto: d.auto,
+      });
+    }
   }
-  fixtures(mod, base, fx, seen);
+  for (const b of build.bases) fixtures(mod, b, fx, seen);
 }
 
-function usesBrowser(fn) {
+const newFixtures = () => ({
+  fixtures: new Map(),
+  anyway: newOut(),
+  reached: [],
+});
+
+// The names a function's first parameter destructures (a fixture's or a test's fixtures).
+function paramNames(fn) {
+  const p = fn?.parameters?.[0];
+  return p && ts.isObjectBindingPattern(p.name)
+    ? p.name.elements.map((e) => (e.propertyName ?? e.name).getText())
+    : [];
+}
+
+// The fixture definitions a test runs: the names it and its hooks take, the browser's own chain
+// (page -> context -> browser) for a browser test, every auto fixture, and what each of those takes.
+// A definition that takes its own name (`context: async ({ context }, use)`) also runs the farther
+// one.
+function usedFixtures(fx, names) {
+  const used = [];
+  const queue = [...names];
+  for (const [name, list] of fx.fixtures)
+    if (list.some((d) => d.auto)) queue.push(name);
+  const done = new Set();
+  while (queue.length) {
+    const name = queue.shift();
+    if (done.has(name)) continue;
+    done.add(name);
+    if (name === "page") queue.push("context");
+    if (name === "context") queue.push("browser");
+    for (const d of fx.fixtures.get(name) ?? []) {
+      used.push(d);
+      queue.push(...d.deps.filter((n) => n !== name));
+      if (!d.deps.includes(name)) break;
+    }
+  }
+  return used;
+}
+
+// The fixtures an extend object defines, by name: { fn, mod, auto }, where fn is an inline function,
+// one referenced by name, or the first item of `[fn, options]`; through spreads and objects named.
+function fixtureDefs(mod, obj, defs, seen = new Set()) {
+  obj = unwrap(obj);
+  if (!obj || seen.has(obj)) return;
+  seen.add(obj);
+  if (ts.isIdentifier(obj)) {
+    const found = declarationOrLocal(mod, obj.text);
+    if (found) fixtureDefs(found[0], found[1], defs, seen);
+    return;
+  }
+  if (!ts.isObjectLiteralExpression(obj)) return;
+  const asFunction = (v) => {
+    v = unwrap(v);
+    let auto = false;
+    if (v && ts.isArrayLiteralExpression(v)) {
+      const opts = unwrap(v.elements[1]);
+      auto = Boolean(
+        opts &&
+          ts.isObjectLiteralExpression(opts) &&
+          opts.properties.some(
+            // Automatic unless plainly false: `auto: Boolean(dir)` is automatic when dir is set.
+            (p) =>
+              p.name?.getText() === "auto" &&
+              ts.isPropertyAssignment(p) &&
+              p.initializer.kind !== ts.SyntaxKind.FalseKeyword,
+          ),
+      );
+      v = unwrap(v.elements[0]);
+    }
+    let m = mod;
+    if (v && ts.isIdentifier(v))
+      [m, v] = declarationOrLocal(mod, v.text) ?? [mod, null];
+    return v && isFunction(v) ? { fn: v, mod: m, auto } : null;
+  };
+  for (const p of obj.properties) {
+    if (ts.isSpreadAssignment(p)) {
+      fixtureDefs(mod, p.expression, defs, seen);
+      continue;
+    }
+    const name =
+      p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name))
+        ? p.name.text
+        : null;
+    if (!name || defs.has(name)) continue;
+    const d = ts.isMethodDeclaration(p)
+      ? { fn: p, mod, auto: false }
+      : ts.isShorthandPropertyAssignment(p)
+        ? asFunction(p.name)
+        : ts.isPropertyAssignment(p)
+          ? asFunction(p.initializer)
+          : null;
+    if (d) defs.set(name, d);
+  }
+}
+
+// The fixture names that give a test the browser: page, context and browser, and every fixture
+// that builds on one of them (adminPage from adminContext from browser).
+function browserFixtures(fx) {
+  const names = new Set(BROWSER);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const [name, list] of fx.fixtures)
+      if (!names.has(name) && list.some((d) => takes(d.fn, names))) {
+        names.add(name);
+        grew = true;
+      }
+  }
+  return names;
+}
+
+// Whether a function's first parameter destructures one of `names`.
+function takes(fn, names) {
+  return paramNames(fn).some((n) => names.has(n));
+}
+
+function usesBrowser(fn, names = new Set(BROWSER)) {
   if (!fn) return false;
-  const p = fn.parameters[0];
-  if (p && ts.isObjectBindingPattern(p.name))
-    if (
-      p.name.elements.some((e) =>
-        BROWSER.includes((e.propertyName ?? e.name).getText()),
-      )
-    )
-      return true;
+  if (takes(fn, names)) return true;
   let found = false;
   const v = (n) => {
     if (ts.isIdentifier(n) && n.text === "page") found = true;
@@ -677,7 +943,14 @@ const isAncestor = (a, n) => {
 export function checkFile(file, changed, text) {
   const mod = loadModule(file, text);
   const hits = [];
-  const tests = findTests(mod).map((t) => {
+  const found = findTests(mod);
+  // A spec it finds no test in would pass having read nothing: that is an error, not a pass.
+  if (!found.length && SPEC.test(file.split(path.sep).join("/")))
+    throw new Error(
+      `${file}: no test the check recognises; it cannot read this spec (a test function it does not know?)`,
+    );
+  changed = withConstantUses(mod, changed);
+  const tests = found.map((t) => {
     const out = newOut();
     const seen = new Set();
     out.reached.push({ file, start: t.start, end: t.end });
@@ -687,11 +960,32 @@ export function checkFile(file, changed, text) {
       out.reached.push({ file, start: lineOf(mod, h), end: endLineOf(mod, h) });
       reach(mod, h, out, seen);
     }
-    const fx = { signsIn: false, injected: null, hits: [], reached: [] };
-    fixtures(mod, t.testName, fx);
-    out.reached.push(...fx.reached);
-    const browser =
-      usesBrowser(t.fn) || hooks.some((h) => usesBrowser(lastFunction(h)));
+    const all = newFixtures();
+    fixtures(mod, t.testName, all);
+    out.reached.push(...all.reached);
+    // A browser test: it, or a hook it runs with, takes the page, the context, the browser or a
+    // fixture built on one of them.
+    const names = browserFixtures(all);
+    const fns = [t.fn, ...hooks.map(lastFunction)].filter(Boolean);
+    const browser = fns.some((f) => usesBrowser(f, names));
+    // The fixtures it runs; what they do in the page is charged to a browser test, and to any test
+    // for a fixture it takes itself.
+    const takenNames = fns.flatMap(paramNames);
+    const run = usedFixtures(all, [...takenNames, ...(browser ? BROWSER : [])]);
+    const taken = new Set(takenNames);
+    const fx = { signsIn: all.anyway.signsIn, injected: null, hits: [] };
+    for (const h of all.anyway.hits)
+      if (h.rule !== "injected session") fx.hits.push(h);
+      else if (!h.marked && !fx.injected) fx.injected = h;
+    for (const [name, list] of all.fixtures)
+      for (const d of list) {
+        if (!run.includes(d)) continue;
+        if (d.signsIn) fx.signsIn = true;
+        for (const h of d.hits)
+          if (h.rule !== "injected session") {
+            if (browser || taken.has(name)) fx.hits.push(h);
+          } else if (!h.marked && !fx.injected) fx.injected = h;
+      }
     return { ...t, out, fx, browser };
   });
   const touches = (t) =>
@@ -749,6 +1043,11 @@ export function checkFile(file, changed, text) {
         (changed === null || changed.has(lineOf(mod, nameNode)))
       ) {
         if (nameNode === e) reach(mod, nameNode, followed, seen, false);
+        else if (
+          ts.isIdentifier(e.expression) &&
+          mod.namespaces.has(e.expression.text)
+        )
+          reach(mod, e, followed, seen, false);
         else
           for (const [m, fn] of methodsNamed(mod, nameNode.text)) {
             const key = m.file + "@" + fn.pos;
@@ -763,7 +1062,56 @@ export function checkFile(file, changed, text) {
   if (changed === null || changed.size) visit(mod.sf);
   // What the changed calls reach, in this file or another.
   hits.push(...followed.hits);
+  // A sign-in through the page deleted outside the touched tests (a helper's goto): a finding where
+  // it was.
+  for (const at of changed?.signInDeletions ?? []) {
+    const line = Math.max(1, Math.floor(at));
+    const inReached = touched.some((t) =>
+      t.out.reached.some(
+        (r) => r.file === file && at >= r.start && at <= r.end,
+      ),
+    );
+    if (inReached) continue;
+    hits.push({
+      file,
+      line,
+      end: line,
+      rule: "no sign-in through the page",
+      marked: marked(mod, line),
+      text: "a sign-in through the page was removed here",
+    });
+  }
   return hits;
+}
+
+// A changed constant that holds a path ('/dashboard/...', the sign-in page, a URL) changes every
+// line that uses it in the file: those lines count as changed too.
+function withConstantUses(mod, changed) {
+  if (changed === null) return changed;
+  const names = new Set();
+  const visit = (n) => {
+    if (
+      ts.isVariableDeclaration(n) &&
+      ts.isIdentifier(n.name) &&
+      changed.has(lineOf(mod, n))
+    ) {
+      const v = stringValue(mod, n.initializer);
+      if (v !== null && /^(\/|https?:)/.test(v)) names.add(n.name.text);
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(mod.sf);
+  if (!names.size) return changed;
+  const out = new Set(changed);
+  out.hookDeletions = changed.hookDeletions;
+  out.signInDeletions = changed.signInDeletions;
+  const uses = (n) => {
+    if (ts.isIdentifier(n) && names.has(n.text) && isReference(n))
+      out.add(lineOf(mod, n));
+    ts.forEachChild(n, uses);
+  };
+  uses(mod.sf);
+  return out;
 }
 
 // ---------------------------------------------------------------- git
@@ -782,6 +1130,7 @@ function git(args, cwd) {
 export function changedLines(diff) {
   const out = new Set();
   out.hookDeletions = [];
+  out.signInDeletions = [];
   const hunks = diff.split(/^(?=@@ )/m).slice(1);
   for (const hunk of hunks) {
     const m = hunk.match(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/);
@@ -795,6 +1144,12 @@ export function changedLines(diff) {
       .filter((l) => l.startsWith("-"))
       .join("\n");
     if (HOOK_TEXT.test(removed)) out.hookDeletions.push(at);
+    const added = hunk
+      .split("\n")
+      .filter((l) => l.startsWith("+"))
+      .join("\n");
+    if (SIGN_IN_GOTO.test(removed) && !SIGN_IN_GOTO.test(added))
+      out.signInDeletions.push(at);
     for (let n = start; n < start + count; n++) out.add(n);
   }
   return out;

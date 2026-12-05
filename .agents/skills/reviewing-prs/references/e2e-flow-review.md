@@ -45,13 +45,14 @@ node e2e/scripts/journey-check.mjs --base origin/<base>
   built in the spec.
 - The check reads every added or changed file under `e2e/flows/` and `e2e/lib/` (`.spec.ts` or not).
   A test is touched when the diff reaches its body, a hook, `test.use`, fixture or in-file function it
-  runs with, or deletes a hook it ran with; for each it reads the hooks, the fixtures, the functions
-  called or passed by name, and the methods called (matched by name in the e2e files imported). A
-  changed line outside a test is judged by its whole call. It does not follow a value built at run
+  runs with, or deletes or replaces a hook it ran with; for each it reads the hooks, the fixtures the
+  test runs, the functions called or passed by name (also through `import * as`, default exports and
+  `export *`), and the methods called (matched by name in the e2e files imported). A changed line
+  outside a test is judged by its whole call; a changed path constant counts where it is used. It does not follow a value built at run
   time: open those helpers yourself, and treat a jump or injected session there as a finding.
 - Methods never count as the sign-in. A test on `lib/fixtures` or a fixture built on it, or on a
   `scopeActors.openContext` context, is an injected session; a browserless test needs no sign-in.
-- Exit 2 is an error, not a pass: the check did not read the change.
+- Exit 2 is an error, not a pass: the check did not read the change (or found no test in a spec).
 - Tests the diff does not touch are not reviewed for this, and a changed `e2e/lib/` helper does not
   make the specs that import it touched.
 

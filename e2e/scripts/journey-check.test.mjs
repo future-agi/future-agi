@@ -949,9 +949,10 @@ export const test = base.extend({ landed: async ({ page }, use) => {
 export { expect };
 `,
   };
+  // The test takes the fixture, so it runs.
   const spec = `import { test } from '../../lib/deep-fixtures';
 import { enterThroughLogin } from '../../lib/sign-in';
-${signed("B-E2E-018", CLICK)}`;
+${signed("B-E2E-018", CLICK).replace("async ({ page, actor })", "async ({ page, actor, landed })")}`;
   const r = run2({ base: fx, change: add({ "e2e/flows/b/fx.spec.ts": spec }) });
   only(r, "goto", "deep-fixtures.ts:3");
 });
@@ -1041,5 +1042,292 @@ test("r2-L5: errors exit 2, apart from findings", () => {
     assert.equal(linked.status, 2, linked.stdout + linked.stderr);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------- fixes read after round 2
+
+const lifted = (spec) => ({ "e2e/flows/c/x.spec.ts": spec });
+
+test("r3-N1: a browserless test is not charged with what its fixtures do in the page", () => {
+  const base = {
+    "e2e/lib/redact.ts": `export async function masked(page) {
+  await page.locator('p').evaluateAll(() => 1);
+}
+`,
+    "e2e/lib/shots.ts": `import { test as base, expect } from './fixtures';
+import { masked } from './redact';
+export const test = base.extend({ shoot: async ({}, use) => { await use(masked); } });
+export { expect };
+`,
+  };
+  const api = `import { test } from '../../lib/shots';
+test('C-E2E-001: g', async ({ actor }) => {
+  await actor.api.get('/x');
+});
+`;
+  const r = run2({ base, change: add(lifted(api)) });
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(r.found, [], r.out);
+  const browser = api
+    .replace("async ({ actor })", "async ({ page, shoot })")
+    .replace(
+      "await actor.api.get('/x');",
+      "await page.goto('/auth/jwt/login');",
+    );
+  const b = run2({ base, change: add(lifted(browser)) });
+  assert.ok(has(b, "page script", "redact.ts:2"), b.out);
+});
+
+test("r3-N1: a fixture that may be automatic runs for every browser test", () => {
+  const base = {
+    "e2e/lib/redact.ts": `export async function masked(page) {
+  await page.locator('p').evaluateAll(() => 1);
+}
+`,
+    "e2e/lib/auto-shots.ts": `import { test as base, expect } from './page-fixtures';
+import { masked } from './redact';
+const directory = process.env.SHOTS;
+export const test = base.extend({ shots: [async ({ page }, use) => { await use(); await masked(page); }, { auto: Boolean(directory) }] });
+export { expect };
+`,
+  };
+  const spec = `import { test } from '../../lib/auto-shots';
+import { enterThroughLogin } from '../../lib/sign-in';
+${signed("C-E2E-013", CLICK)}`;
+  const r = run2({ base, change: add(lifted(spec)) });
+  only(r, "page script", "redact.ts:2");
+});
+
+test("r3-N2: a page under another fixture name is a browser test", () => {
+  const base = {
+    "e2e/lib/admin.ts": `import { test as base, expect } from './page-fixtures';
+export const test = base.extend({
+  adminContext: async ({ browser }, use) => {
+    const c = await browser.newContext({ storageState: 'admin.json' });
+    await use(c);
+  },
+  adminPage: async ({ adminContext }, use) => { await use(await adminContext.newPage()); },
+  plainPage: async ({ browser }, use) => { await use(await (await browser.newContext()).newPage()); },
+});
+export { expect };
+`,
+  };
+  const injected = `import { test } from '../../lib/admin';
+test('C-E2E-002: g', async ({ adminPage }) => {
+  await adminPage.goto('/auth/jwt/login');
+  await adminPage.getByRole('link', { name: 'Skills' }).click();
+});
+`;
+  const r = run2({ base, change: add(lifted(injected)) });
+  assert.equal(r.code, 1, r.out);
+  assert.ok(has(r, "injected session", "x.spec.ts:2"), r.out);
+  const plain = `import { test } from '../../lib/admin';
+test('C-E2E-003: g', async ({ plainPage }) => {
+  await plainPage.getByRole('link', { name: 'Skills' }).click();
+});
+`;
+  const p = run2({ base, change: add(lifted(plain)) });
+  only(p, "no sign-in through the page", "x.spec.ts:2");
+});
+
+test("r3-N3: a flows spec with no test the check recognises is an error, not a pass", () => {
+  const spec = `import { makeTest } from '../../lib/maker';
+const t = makeTest();
+t('C-E2E-004: g', async ({ page }) => {
+  await page.goto('/dashboard/skills');
+});
+`;
+  const r = run2({
+    base: {
+      "e2e/lib/maker.ts": "export const makeTest = () => (title, fn) => fn;\n",
+    },
+    change: add(lifted(spec)),
+  });
+  assert.equal(r.code, 2, r.out);
+  assert.match(r.out, /no test/);
+});
+
+test("r3-N3: mergeTests, chained extend and a default-exported test are test functions with fixtures", () => {
+  const inject = `context: async ({ context }, use) => {
+    await context.addInitScript(() => localStorage.setItem('accessToken', 't'));
+    await use(context);
+  }`;
+  const base = {
+    "e2e/lib/chained.ts": `import { test as base, expect } from '@playwright/test';
+export const test = base.extend({ x: async ({}, use) => { await use(1); } }).extend({ ${inject} });
+export { expect };
+`,
+    "e2e/lib/def.ts": `import { test as base } from '@playwright/test';
+export default base.extend({ ${inject} });
+`,
+  };
+  const body = `async ({ page }) => {
+  await page.goto('/auth/jwt/login');
+  ${CLICK}
+}`;
+  for (const [shape, spec] of [
+    [
+      "mergeTests",
+      `import { mergeTests } from '@playwright/test';
+import { test as a } from '../../lib/fixtures';
+import { test as b } from '../../lib/page-fixtures';
+const test = mergeTests(a, b);
+test('C-E2E-005: g', ${body});
+`,
+    ],
+    [
+      "chained",
+      `import { test } from '../../lib/chained';
+test('C-E2E-006: g', ${body});
+`,
+    ],
+    [
+      "default",
+      `import test from '../../lib/def';
+test('C-E2E-007: g', ${body});
+`,
+    ],
+  ]) {
+    const r = run2({ base, change: add(lifted(spec)) });
+    assert.equal(r.code, 1, `${shape}\n${r.out}`);
+    assert.ok(has(r, "injected session", "x.spec.ts:"), `${shape}\n${r.out}`);
+  }
+});
+
+test("r3-H2a: helpers reached through a namespace import, a default export or an export * barrel are followed", () => {
+  const base = {
+    "e2e/lib/jump-default.ts": `import type { Page } from '@playwright/test';
+export default async function (page: Page) { await page.goto('/dashboard/skills'); }
+`,
+    "e2e/lib/barrel.ts": "export * from './jump';\n",
+  };
+  for (const [shape, imp, call, where] of [
+    [
+      "namespace",
+      "import * as jump from '../../lib/jump';",
+      "await jump.openSkills(page);",
+      "jump.ts:2",
+    ],
+    [
+      "default",
+      "import open from '../../lib/jump-default';",
+      "await open(page);",
+      "jump-default.ts:2",
+    ],
+    [
+      "barrel",
+      "import { openSkills } from '../../lib/barrel';",
+      "await openSkills(page);",
+      "jump.ts:2",
+    ],
+  ]) {
+    const r = run2({
+      base,
+      change: add(lifted(`${HEAD}${imp}\n${signed("C-E2E-008", call)}`)),
+    });
+    assert.ok(has(r, "goto", where), `${shape}\n${r.out}`);
+  }
+  // A sign-in reached through a namespace import counts.
+  const ns = `import { test } from '../../lib/page-fixtures';
+import * as door from '../../lib/sign-in';
+test('C-E2E-009: g', async ({ page, actor }) => {
+  await door.enterThroughLogin(page, actor);
+  ${CLICK}
+});
+`;
+  const n = run2({ change: add(lifted(ns)) });
+  assert.deepEqual(n.found, [], n.out);
+});
+
+test("r3-H2a: a helper declared inside a describe is followed from a touched test", () => {
+  const before = `${HEAD}test.describe('d', () => {
+  async function open(page) {
+    await page.goto('/dashboard/skills');
+  }
+  ${signed("C-E2E-010", "await open(page);")}});
+`;
+  const r = run2({
+    base: lifted(before),
+    change: add(
+      lifted(
+        before.replace("await open(page);", "await open(page);\n  " + CLICK),
+      ),
+    ),
+  });
+  assert.ok(has(r, "goto", "x.spec.ts:5"), r.out);
+});
+
+test("r3-H2b: a changed constant holding a path counts as a change where it is used", () => {
+  const spec = `import { test } from '../../lib/page-fixtures';
+const START = '/auth/jwt/login';
+test('C-E2E-011: g', async ({ page }) => {
+  await page.goto(START);
+  ${CLICK}
+});
+`;
+  const r = run2({
+    base: lifted(spec),
+    change: add(
+      lifted(spec.replace("'/auth/jwt/login'", "'/dashboard/skills'")),
+    ),
+  });
+  assert.ok(has(r, "goto", "x.spec.ts:4"), r.out);
+  assert.ok(has(r, "no sign-in through the page", "x.spec.ts:3"), r.out);
+  const lib = run2({
+    change: add({
+      "e2e/lib/sign-in-const.ts": LIB2["e2e/lib/sign-in-const.ts"].replace(
+        "'/auth/jwt/login'",
+        "'/dashboard/skills'",
+      ),
+    }),
+  });
+  only(lib, "goto", "sign-in-const.ts:3");
+});
+
+test("r3-H2c: a sign-in goto deleted from a helper is a finding at the helper", () => {
+  const r = run2({
+    change: add({
+      "e2e/lib/sign-in.ts": LIB["e2e/lib/sign-in.ts"].replace(
+        "  await page.goto('/auth/jwt/login');\n",
+        "",
+      ),
+    }),
+  });
+  assert.equal(r.code, 1, r.out);
+  only(r, "no sign-in through the page", "sign-in.ts:2");
+});
+
+test("r3-H1: a storage state assigned, a destructured addCookies, and options to a function that only sounds like a request", () => {
+  for (const [line, rule] of [
+    [
+      "const o = {}; o.storageState = 'auth.json'; await browser.newContext(o);",
+      "injected session",
+    ],
+    [
+      "const { addCookies } = context; await addCookies.call(context, []);",
+      "injected session",
+    ],
+    [
+      "await newRequestPage(browser, { extraHTTPHeaders: { 'X-Api-Key': 'k' } });",
+      "request faking",
+    ],
+  ]) {
+    const spec = `${HEAD}import { newRequestPage } from '../../lib/fake-req';
+test('C-E2E-012: g', async ({ page, actor, browser, context }) => {
+  await enterThroughLogin(page, actor);
+  ${line}
+});
+`;
+    const r = run2({
+      base: {
+        "e2e/lib/fake-req.ts": `export async function newRequestPage(browser, opts) {
+  return (await browser.newContext(opts)).newPage();
+}
+`,
+      },
+      change: add(lifted(spec)),
+    });
+    assert.ok(has(r, rule, "x.spec.ts:6"), `${line}\n${r.out}`);
   }
 });

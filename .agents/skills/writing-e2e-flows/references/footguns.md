@@ -152,3 +152,6 @@ the way the design doc implies. Grouped, but each row stands alone: **symptom �
 7. **`journey-check` lists a test the change didn't touch** → the change touched a hook,
    `test.use`, fixture or in-file helper that test runs with, or deleted a hook it ran with → the test
    is touched; bring it onto the journey.
+8. **`journey-check` exits 2 with "no test the check recognises"** → the spec builds its test
+   function in a way the check cannot follow (a factory, a value built at run time) → import `test`
+   from a harness module, or build it with `extend` or `mergeTests` from one.
