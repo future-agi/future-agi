@@ -226,7 +226,9 @@ function Design({
             {design.recovery.reason}
           </Typography>
           <Typography sx={{ typography: "s1", mb: 1 }}>
-            {`${design.recovery.proved || 0} proved · ${design.recovery.failed?.length || 0} failed · ${design.recovery.unscorable || 0} outside this agent's tool scope`}
+            {design.recovery.proof_checked === false
+              ? "This binding has no completed proof yet."
+              : `${design.recovery.proved || 0} proved · ${design.recovery.failed?.length || 0} failed · ${design.recovery.unscorable || 0} outside this agent's tool scope`}
           </Typography>
           {(design.recovery.failed || []).map((one) => (
             <Typography key={one.scenario_key} sx={{ typography: "s1", mb: 1 }}>

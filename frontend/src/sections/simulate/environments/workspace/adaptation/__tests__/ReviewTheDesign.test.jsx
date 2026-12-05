@@ -379,6 +379,25 @@ it("shows real proof blockers and opens the ready picker only after cancelling t
   expect(approveHarnessAdaptation).not.toHaveBeenCalled();
 });
 
+it("does not show zero proof counts for an unproved revised binding", () => {
+  useHarnessAdaptationDesign.mockReturnValue({
+    data: {
+      ...RECOVERY,
+      recovery: {
+        ...RECOVERY.recovery,
+        proof_checked: false,
+        proved: 0,
+        unscorable: 0,
+        failed: [],
+      },
+    },
+  });
+  render();
+  expect(screen.getByText("This binding has no completed proof yet.")).toBeInTheDocument();
+  expect(screen.queryByText(/0 proved/)).not.toBeInTheDocument();
+  expect(approve()).toBeDisabled();
+});
+
 it("does not navigate or reuse an active attempt if cancelling fails", async () => {
   useHarnessAdaptationDesign.mockReturnValue({ data: RECOVERY });
   cancelHarnessJob.mockRejectedValue(new Error("Cannot cancel"));
