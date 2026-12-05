@@ -562,7 +562,8 @@
 .sg-grid2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  /* Room for a "Last used" chip on the second row. */
+  gap: 12px 8px;
 }
 .sg-grid3 {
   display: grid;
@@ -819,6 +820,11 @@
   box-shadow: var(--ds-shadow-raised);
   flex: none;
 }
+@keyframes sgWaitIn {
+  from {
+    opacity: 0;
+  }
+}
 .sg-wait {
   display: flex;
   flex-direction: column;
@@ -826,6 +832,8 @@
   gap: 8px;
   text-align: center;
   padding: 28px 0;
+  /* A quick load never shows the spinner: it fades in only after 400ms. */
+  animation: sgWaitIn 200ms var(--sg-ease) 400ms backwards;
 }
 .sg-wait .sg-title {
   font-size: 15px;

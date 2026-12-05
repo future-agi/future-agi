@@ -13,13 +13,13 @@ import { useMutation } from "@tanstack/react-query";
 import { useSnackbar } from "src/components/snackbar";
 import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
 import {
+  BackLink,
   Button,
   Head,
   Ic,
   LinkBtn,
   RHFField,
   Tile,
-  Wait,
 } from "src/sections/auth/signal/parts";
 import { getSsoRedirectUrl } from "./sso-redirect";
 
@@ -94,17 +94,6 @@ export default function SSOLogin() {
     initiateSSO(data);
   });
 
-  if (redirecting) {
-    return (
-      <AuthSignalLayout mode="login" stepKey="idp">
-        <Wait
-          title="Taking you to your identity provider"
-          sub="Sign in there and you’ll come straight back."
-        />
-      </AuthSignalLayout>
-    );
-  }
-
   return (
     <AuthSignalLayout mode="login" stepKey="sso">
       <form
@@ -112,6 +101,7 @@ export default function SSOLogin() {
         className="sg-body"
         style={{ animation: "none" }}
       >
+        <BackLink to={paths.auth.jwt.login}>Back to log in</BackLink>
         <Tile>{Ic.sso(20)}</Tile>
         <Head
           title="Log in with SSO"
@@ -125,7 +115,11 @@ export default function SSOLogin() {
           autoComplete="email"
           autoFocus
         />
-        <Button type="submit" busy={isLoading} busyLabel="Checking your domain">
+        <Button
+          type="submit"
+          busy={isLoading || redirecting}
+          busyLabel={redirecting ? "Redirecting" : "Checking your domain"}
+        >
           Continue with SSO
         </Button>
         <p className="sg-foot">

@@ -9,7 +9,13 @@ import axios, { endpoints } from "src/utils/axios";
 import { useLocation, useNavigate } from "react-router";
 import { useParams } from "src/routes/hooks";
 import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
-import { Alert, Button, Head, RHFField } from "src/sections/auth/signal/parts";
+import {
+  Alert,
+  Button,
+  Head,
+  LinkBtn,
+  RHFField,
+} from "src/sections/auth/signal/parts";
 
 export default function ResetPasswordView() {
   const [errorMsg, setErrorMsg] = useState("");
@@ -130,6 +136,15 @@ export default function ResetPasswordView() {
         <Button type="submit" busy={isPending} busyLabel="Updating password">
           Update password
         </Button>
+        <div className="sg-row">
+          {errorMsg ? (
+            <LinkBtn to={paths.auth.jwt["forget-password"]}>
+              Request a new link
+            </LinkBtn>
+          ) : (
+            <LinkBtn to={paths.auth.jwt.login}>Back to log in</LinkBtn>
+          )}
+        </div>
       </form>
     </AuthSignalLayout>
   );

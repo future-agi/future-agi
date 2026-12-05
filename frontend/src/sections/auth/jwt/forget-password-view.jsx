@@ -108,8 +108,8 @@ export default function ForgotPasswordView() {
           title="Check your email"
           sub={
             <>
-              We sent a link to <b className="sg-em">{sentTo}</b>. It works for
-              1 hour.
+              If an account exists for <b className="sg-em">{sentTo}</b>, we
+              sent it a reset link.
             </>
           }
         />

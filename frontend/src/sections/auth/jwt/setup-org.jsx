@@ -798,7 +798,7 @@ const SetupOrganization = ({ getStarted = false }) => {
 
   const membersAddedHead = (
     <Head
-      title="Members added"
+      title="Invites sent"
       sub={`They’ll get an email to join ${addedOrgName || "your organization"}.`}
     />
   );
@@ -824,7 +824,10 @@ const SetupOrganization = ({ getStarted = false }) => {
 
   const renderSignalWarnings = () => (
     <>
-      {membersAddedHead}
+      <Head
+        title="Some invites weren’t emailed"
+        sub="The members were added, but these emails didn’t go out."
+      />
       {warningAlerts}
       {!hasInviteErrors && (
         <SgButton onClick={continueToDashboard}>

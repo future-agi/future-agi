@@ -33,7 +33,6 @@ import {
   Or,
   Provider,
   RHFField,
-  Wait,
 } from "src/sections/auth/signal/parts";
 import { isValidUtm } from "src/utils/utmUtils";
 import { getSignupFieldErrors } from "src/utils/errorUtils";
@@ -436,7 +435,7 @@ export default function JwtRegisterView() {
         <h1 className="sg-title">Create your account</h1>
         <div className="sg-sub">
           {isOSS
-            ? "This is the first account on this server."
+            ? "Create an account on this server."
             : "Use your work email to get started."}
         </div>
       </div>
@@ -450,12 +449,16 @@ export default function JwtRegisterView() {
               icon={Ic.google(16)}
               label="Google"
               ariaLabel="Continue with Google"
+              busy={providerWait === "google"}
+              disabled={!!providerWait}
               onClick={() => handleServiceProvider("google")}
             />
             <Provider
               icon={Ic.github(16)}
               label="GitHub"
               ariaLabel="Continue with GitHub"
+              busy={providerWait === "github"}
+              disabled={!!providerWait}
               onClick={() => handleServiceProvider("github")}
             />
             {!onboarding_gcp_token && (
@@ -463,6 +466,7 @@ export default function JwtRegisterView() {
                 icon={Ic.sso(16)}
                 label="SSO"
                 ariaLabel="Continue with SSO/SAML"
+                disabled={!!providerWait}
                 onClick={handleSsoLogin}
               />
             )}
@@ -520,17 +524,6 @@ export default function JwtRegisterView() {
     </>
   );
 
-  if (providerWait) {
-    return (
-      <AuthSignalLayout mode="signup" stepKey="provider-wait">
-        <Wait
-          title={`Finishing sign-up with ${provider_name(providerWait)}`}
-          sub="Setting up your account."
-        />
-      </AuthSignalLayout>
-    );
-  }
-
   return (
     <AuthSignalLayout
       mode="signup"
@@ -554,5 +547,3 @@ export default function JwtRegisterView() {
     </AuthSignalLayout>
   );
 }
-
-const provider_name = (p) => ({ google: "Google", github: "GitHub" })[p] || p;

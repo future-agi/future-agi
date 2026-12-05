@@ -25,7 +25,6 @@ import RegionSelect from "src/components/RegionSelect";
 import {
   browserSupportsWebAuthn,
   startAuthentication,
-  WebAuthnAbortService,
 } from "@simplewebauthn/browser";
 import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
 import {
@@ -42,7 +41,6 @@ import {
   Provider,
   RHFCheck,
   RHFField,
-  Tile,
   Wait,
 } from "src/sections/auth/signal/parts";
 import { isValidUtm } from "src/utils/utmUtils";
@@ -103,7 +101,6 @@ export default function JwtLoginView() {
     // Only on arrival.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const passkeyAbandoned = useRef(false);
   const passkeyAttempt = useRef(0);
   const lastUsed = getLastAuthMethod();
   const { enqueueSnackbar } = useSnackbar();
@@ -399,7 +396,6 @@ export default function JwtLoginView() {
       persistReturnTo();
       setNotice(null);
       setErrorMsg("");
-      passkeyAbandoned.current = false;
       markAuthMethodPending("passkey");
       setPasskeyLoading(true);
       // Get authentication options from server
@@ -407,9 +403,8 @@ export default function JwtLoginView() {
         endpoints.passkey.authenticateOptions,
       );
       const options = optionsRes.data;
-      // "All log-in options" was clicked while the options were loading:
-      // don't open the browser prompt.
-      if (passkeyAbandoned.current || attempt !== passkeyAttempt.current) {
+      // A newer attempt started while the options were loading.
+      if (attempt !== passkeyAttempt.current) {
         clearPendingAuthMethod();
         return;
       }
@@ -436,9 +431,7 @@ export default function JwtLoginView() {
       }
     } catch (error) {
       clearPendingAuthMethod();
-      if (passkeyAbandoned.current) {
-        // Left on purpose with "All log-in options": nothing to report.
-      } else if (error?.name === "NotAllowedError") {
+      if (error?.name === "NotAllowedError") {
         setNotice({ kind: "warn", text: "Passkey sign-in was cancelled." });
       } else {
         enqueueSnackbar(
@@ -525,7 +518,6 @@ export default function JwtLoginView() {
 
   const noAccount = errorMsg === NO_ACCOUNT;
   const showPasskey = showSocial && browserSupportsWebAuthn();
-  const PROVIDER_NAME = { google: "Google", github: "GitHub" };
 
   const renderProviders = showSocial && (
     <>
@@ -535,6 +527,8 @@ export default function JwtLoginView() {
           label="Google"
           ariaLabel="Continue with Google"
           last={lastUsed === "google"}
+          busy={providerWait === "google"}
+          disabled={!!providerWait || passkeyLoading}
           onClick={() => handleServiceProvider("google")}
         />
         <Provider
@@ -542,6 +536,8 @@ export default function JwtLoginView() {
           label="GitHub"
           ariaLabel="Continue with GitHub"
           last={lastUsed === "github"}
+          busy={providerWait === "github"}
+          disabled={!!providerWait || passkeyLoading}
           onClick={() => handleServiceProvider("github")}
         />
         <Provider
@@ -549,6 +545,7 @@ export default function JwtLoginView() {
           label="SSO"
           ariaLabel="Continue with SSO/SAML"
           last={lastUsed === "sso"}
+          disabled={!!providerWait || passkeyLoading}
           onClick={handleSsoLogin}
         />
         {showPasskey && (
@@ -558,6 +555,7 @@ export default function JwtLoginView() {
             ariaLabel="Sign in with Passkey"
             last={lastUsed === "passkey"}
             busy={passkeyLoading}
+            disabled={!!providerWait}
             onClick={handlePasskeyLogin}
           />
         )}
@@ -570,7 +568,7 @@ export default function JwtLoginView() {
     <>
       <div>
         <h1 className="sg-title">Log in to Future AGI</h1>
-        <div className="sg-sub">Use your work account to continue.</div>
+        <div className="sg-sub">Welcome back. Log in to continue.</div>
       </div>
       <RegionSelect />
       {renderProviders}
@@ -589,12 +587,8 @@ export default function JwtLoginView() {
           noAccount ? (
             <>
               No account found with this email. Please{" "}
-              <LinkBtn
-                onClick={() => navigate(paths.auth.jwt.register + search)}
-              >
-                sign up
-              </LinkBtn>{" "}
-              to create one
+              <LinkBtn to={paths.auth.jwt.register + search}>sign up</LinkBtn>{" "}
+              to create one.
             </>
           ) : undefined
         }
@@ -641,45 +635,6 @@ export default function JwtLoginView() {
           title="Accepting your invitation"
           sub="Validating the invite link…"
         />
-      </AuthSignalLayout>
-    );
-  }
-
-  if (providerWait) {
-    return (
-      <AuthSignalLayout mode="login" stepKey="provider-wait">
-        <Wait
-          title={`Signing in with ${PROVIDER_NAME[providerWait]}`}
-          sub="Taking you back to Future AGI."
-        />
-      </AuthSignalLayout>
-    );
-  }
-
-  if (passkeyLoading) {
-    return (
-      <AuthSignalLayout mode="login" stepKey="passkey-wait">
-        <div className="sg-wait" style={{ padding: "20px 0 4px" }}>
-          <Tile>{Ic.key(20)}</Tile>
-          <h1 className="sg-title" style={{ marginTop: 8, fontSize: 20 }}>
-            Sign in with passkey
-          </h1>
-          <div className="sg-sub">
-            Follow the prompt from your browser or device.
-          </div>
-        </div>
-        <Button variant="secondary" busy busyLabel="Waiting for your passkey" />
-        <div className="sg-row">
-          <LinkBtn
-            onClick={() => {
-              passkeyAbandoned.current = true;
-              WebAuthnAbortService.cancelCeremony();
-              setPasskeyLoading(false);
-            }}
-          >
-            All log-in options
-          </LinkBtn>
-        </div>
       </AuthSignalLayout>
     );
   }

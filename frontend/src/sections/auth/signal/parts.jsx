@@ -387,13 +387,22 @@ export function Button({
   );
 }
 
-export function Provider({ icon, label, last, onClick, busy, ariaLabel }) {
+export function Provider({
+  icon,
+  label,
+  last,
+  onClick,
+  busy,
+  disabled,
+  ariaLabel,
+}) {
   return (
     <button
       type="button"
       className={`sg-btn secondary ${last ? "last" : ""}`}
       onClick={onClick}
-      disabled={busy}
+      disabled={busy || disabled}
+      aria-busy={busy || undefined}
       aria-label={`${ariaLabel || label}${last ? " (last used)" : ""}`}
     >
       {busy ? <span className="sg-mini" /> : icon}

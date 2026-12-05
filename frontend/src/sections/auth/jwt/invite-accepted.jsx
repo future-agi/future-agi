@@ -17,6 +17,7 @@ import {
   Field,
   Head,
   Ic,
+  LinkBtn,
   RHFField,
   Tile,
   Wait,
@@ -182,6 +183,9 @@ export default function InviteAcceptedPage() {
       >
         Go to forgot password
       </Button>
+      <div className="sg-row">
+        <LinkBtn to={paths.auth.jwt.login}>Back to log in</LinkBtn>
+      </div>
     </>
   );
 
@@ -203,10 +207,7 @@ export default function InviteAcceptedPage() {
   const renderWrongUser = (
     <>
       <Tile>{Ic.users(20)}</Tile>
-      <Head
-        title="Wrong account"
-        sub="This invitation is for a different account. Log out and try again."
-      />
+      <Head title="Wrong account" />
       {errorMsg && <Alert kind="warn">{errorMsg}</Alert>}
       <Button onClick={handleLogoutAndRetry}>Log out &amp; try again</Button>
     </>

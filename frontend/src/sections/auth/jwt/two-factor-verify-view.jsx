@@ -153,6 +153,7 @@ export default function TwoFactorVerifyView() {
     } catch (error) {
       if (!handleExpiredOrInvalidError(error)) {
         setErrorMsg("Invalid code. Please try again.");
+        setCode(""); // the boxes keep focus, so the user can type again
       }
     } finally {
       setIsSubmitting(false);
