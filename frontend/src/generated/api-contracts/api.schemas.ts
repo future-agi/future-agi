@@ -12432,7 +12432,6 @@ export interface EvalTemplateUpdateV2RequestApi {
    */
   name?: string;
   eval_type?: EvalTemplateUpdateV2RequestApiEvalType;
-  /** @minLength 1 */
   instructions?: string;
   /** @minLength 1 */
   model?: string;
@@ -12458,6 +12457,7 @@ export interface EvalTemplateUpdateV2RequestApi {
   summary?: EvalTemplateUpdateV2RequestApiSummary;
   error_localizer_enabled?: boolean;
   publish?: boolean;
+  is_draft?: boolean;
   template_format?: EvalTemplateUpdateV2RequestApiTemplateFormat;
 }
 

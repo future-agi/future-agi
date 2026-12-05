@@ -173,7 +173,7 @@ const EvalDetailPage = () => {
     isLoading,
     error: fetchError,
   } = useEvalDetail(evalId);
-  const updateEval = useUpdateEval(evalId);
+  const updateEval = useUpdateEval(evalId, { isDraft: true });
   const duplicateEval = useDuplicateEval(evalId);
   const createVersion = useCreateEvalVersion(evalId);
   const { data: versionsData } = useEvalVersions(evalId);
