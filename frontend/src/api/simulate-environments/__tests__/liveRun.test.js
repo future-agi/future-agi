@@ -2977,4 +2977,249 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
     expect(strictTrial?.turn_count).toBe(5);
     unmount();
   });
+
+  it("prevents an in-flight pre-retry trial evidence refetch from restoring old turns or listen after WS scenario_retried", async () => {
+    const runningSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    const initialEvidence = clone(LIVE_VIEW_FIXTURES.trialEvidenceLive);
+    const stalePreRetryResponse = clone(LIVE_VIEW_FIXTURES.trialEvidenceLive);
+    stalePreRetryResponse.listen = {
+      available: true,
+      mode: "vapi_ws",
+      provider: "vapi",
+      url: "wss://monitor.vapi.example/calls/attempt1-stale/listen?sig=stale",
+      reason: null,
+    };
+
+    let trialFetchCount = 0;
+    let resolveDeferredPreRetryFetch = null;
+    let deferredSignalAborted = false;
+
+    axios.get.mockImplementation((url, config) => {
+      if (url === liveRunSnapshotPath(executionId)) {
+        return Promise.resolve({ data: clone(runningSnapshot) });
+      }
+      if (url === liveRunEventsPath(executionId)) {
+        return Promise.resolve({
+          data: { events: [], cursor: runningSnapshot.cursor, has_more: false },
+        });
+      }
+      if (url === liveTrialEvidencePath(executionId, runningCallId)) {
+        trialFetchCount += 1;
+        if (trialFetchCount === 1) {
+          return Promise.resolve({ data: clone(initialEvidence) });
+        }
+        // Second fetch (triggered before scenario_retried) stays in flight and ignores AbortSignal
+        // to prove both query cancellation and retry-epoch guards prevent stale overwrites.
+        return new Promise((resolve) => {
+          config?.signal?.addEventListener?.("abort", () => {
+            deferredSignalAborted = true;
+          });
+          resolveDeferredPreRetryFetch = () =>
+            resolve({ data: clone(stalePreRetryResponse) });
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    const queryClient = createQueryClient();
+    const wrapper = createWrapper(queryClient);
+
+    const { result, unmount } = renderHook(
+      () => ({
+        liveRun: useLiveRun(executionId),
+        trialEvidence: useLiveTrialEvidence(executionId, runningCallId),
+      }),
+      { wrapper },
+    );
+
+    await waitFor(() => {
+      expect(result.current.liveRun.snapshot).not.toBeNull();
+      expect(result.current.trialEvidence.turns).toHaveLength(2);
+      expect(FakeWebSocket.instances).toHaveLength(1);
+    });
+
+    const socket = FakeWebSocket.instances[0];
+    await act(async () => {
+      socket.emitOpen();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(result.current.liveRun.isConnected).toBe(true);
+    });
+
+    // Trigger an in-flight evidence refetch before the retry arrives (e.g. from call_monitor or poll).
+    act(() => {
+      result.current.trialEvidence.refetch();
+    });
+    await waitFor(() => {
+      expect(trialFetchCount).toBe(2);
+      expect(typeof resolveDeferredPreRetryFetch).toBe("function");
+    });
+
+    // WS delivers scenario_retried followed by attempt 2 turn 0 while the old HTTP fetch is still in flight.
+    act(() => {
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 19,
+        event: {
+          seq: 19,
+          type: LIVE_VIEW_EVENT_TYPE.SCENARIO_RETRIED,
+          at: "2026-12-04T10:15:35Z",
+          scenario_key: "cancel-subscription__t1",
+          payload: { scenario_key: "cancel-subscription__t1", attempt: 2 },
+        },
+      });
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 20,
+        event: {
+          seq: 20,
+          type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+          at: "2026-12-04T10:15:37Z",
+          scenario_key: "cancel-subscription__t1",
+          payload: {
+            ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+            scenario_key: "cancel-subscription__t1",
+            turn: 0,
+            role: "caller",
+            text: "Attempt 2 fresh opener",
+          },
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(result.current.trialEvidence.turns).toHaveLength(1);
+      expect(result.current.trialEvidence.turns[0].text).toBe(
+        "Attempt 2 fresh opener",
+      );
+      expect(result.current.trialEvidence.evidence?.listen?.available).toBe(
+        false,
+      );
+    });
+    expect(deferredSignalAborted).toBe(true);
+
+    // Now the stale pre-retry HTTP response finally resolves -> must NOT restore attempt 1 turns or listen.
+    await act(async () => {
+      resolveDeferredPreRetryFetch();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(
+      result.current.trialEvidence.turns.map((turn) => [turn.turn, turn.text]),
+    ).toEqual([[0, "Attempt 2 fresh opener"]]);
+    expect(result.current.trialEvidence.evidence?.listen?.available).toBe(
+      false,
+    );
+    expect(result.current.trialEvidence.evidence?.listen?.url).toBeNull();
+    unmount();
+  });
+
+  it("refetches fresh post-retry trial evidence when an initial in-flight fetch is superseded by WS scenario_retried", async () => {
+    const runningSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    const staleAttempt1Evidence = clone(LIVE_VIEW_FIXTURES.trialEvidenceLive);
+    const freshAttempt2Evidence = {
+      ...clone(LIVE_VIEW_FIXTURES.trialEvidenceLive),
+      turns: [
+        {
+          ...clone(LIVE_VIEW_FIXTURES.trialEvidenceLive.turns[0]),
+          text: "Post-retry authoritative opener",
+        },
+      ],
+      listen: {
+        available: false,
+        mode: null,
+        provider: null,
+        url: null,
+        livekit_url: null,
+        livekit_token: null,
+        expires_at: null,
+        reason: LIVE_LISTEN_UNAVAILABLE_REASON.NOT_CONNECTED,
+      },
+    };
+
+    let trialFetchCount = 0;
+    let resolveInitialPreRetryFetch = null;
+
+    axios.get.mockImplementation((url) => {
+      if (url === liveRunSnapshotPath(executionId)) {
+        return Promise.resolve({ data: clone(runningSnapshot) });
+      }
+      if (url === liveRunEventsPath(executionId)) {
+        return Promise.resolve({
+          data: { events: [], cursor: runningSnapshot.cursor, has_more: false },
+        });
+      }
+      if (url === liveTrialEvidencePath(executionId, runningCallId)) {
+        trialFetchCount += 1;
+        if (trialFetchCount === 1) {
+          return new Promise((resolve) => {
+            resolveInitialPreRetryFetch = () =>
+              resolve({ data: clone(staleAttempt1Evidence) });
+          });
+        }
+        return Promise.resolve({ data: clone(freshAttempt2Evidence) });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    const queryClient = createQueryClient();
+    const wrapper = createWrapper(queryClient);
+
+    const { result, unmount } = renderHook(
+      () => ({
+        liveRun: useLiveRun(executionId),
+        trialEvidence: useLiveTrialEvidence(executionId, runningCallId),
+      }),
+      { wrapper },
+    );
+
+    await waitFor(() => {
+      expect(result.current.liveRun.snapshot).not.toBeNull();
+      expect(FakeWebSocket.instances).toHaveLength(1);
+      expect(typeof resolveInitialPreRetryFetch).toBe("function");
+    });
+
+    const socket = FakeWebSocket.instances[0];
+    await act(async () => {
+      socket.emitOpen();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(result.current.liveRun.isConnected).toBe(true);
+    });
+
+    // WS scenario_retried arrives before the initial trial evidence HTTP response returns.
+    act(() => {
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 19,
+        event: {
+          seq: 19,
+          type: LIVE_VIEW_EVENT_TYPE.SCENARIO_RETRIED,
+          at: "2026-12-04T10:15:35Z",
+          scenario_key: "cancel-subscription__t1",
+          payload: { scenario_key: "cancel-subscription__t1", attempt: 2 },
+        },
+      });
+    });
+
+    await act(async () => {
+      resolveInitialPreRetryFetch();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(trialFetchCount).toBeGreaterThanOrEqual(2);
+      expect(result.current.trialEvidence.turns).toHaveLength(1);
+      expect(result.current.trialEvidence.turns[0].text).toBe(
+        "Post-retry authoritative opener",
+      );
+      expect(result.current.trialEvidence.evidence?.listen?.available).toBe(
+        false,
+      );
+    });
+    unmount();
+  });
 });
