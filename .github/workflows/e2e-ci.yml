@@ -52,7 +52,13 @@ concurrency:
   # Every landing needs its own verdict, even if several arrive while one runs.
   # Only the independent cache publisher coalesces pending pushes.
   group: e2e-ci-${{ github.event_name == 'push' && github.sha || github.ref }}-${{ github.workflow == 'Retarget proof' && github.run_id || 'candidate' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A pull request that re-enters the merge queue on the same base keeps its
+  # queue ref (gh-readonly-queue/<branch>/pr-<n>-<base sha>) but gets a new
+  # commit: its first run supersedes the stale commit's run instead of waiting
+  # behind it. A manual re-run (attempt 2+) never cancels, but it joins the same
+  # group and can displace a run still pending there, so never re-run a
+  # merge-group run by hand.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'merge_group' && github.run_attempt == '1') }}
 
 env:
   # The suite runs as this many matrix legs per stack, split by measured time
