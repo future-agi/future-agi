@@ -930,7 +930,7 @@ describe("EvalPickerConfigFull — no-variables copy outside the environment", (
   });
 });
 
-describe("EvalPickerConfigFull — host default context options", () => {
+describe("EvalPickerConfigFull: host default context options", () => {
   const renderWithDefaults = ({ initialEval = null, evalData } = {}) =>
     render(
       <EvalPickerProvider

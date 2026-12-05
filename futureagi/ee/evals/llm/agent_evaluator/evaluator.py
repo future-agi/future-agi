@@ -1218,8 +1218,8 @@ class AgentEvaluator:
 
                 _loaded_root_names = {r for r, _ in _loaded_roots_info}
 
-                # Context definitions — only for loaded roots. Strings live
-                # in module-level CONTEXT_REF_BY_ROOT for readability.
+                # Context definitions, only for loaded roots: prompts.context_reference
+                # gives each root's paragraph, plus the harness one for a harness call.
                 tool_scaffolding += "## Context Reference\n"
                 for _root in _AUTO_CONTEXT_ROOTS:
                     if _root in _loaded_root_names:
