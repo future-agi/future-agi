@@ -1048,42 +1048,12 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
         config = eval_config.config.copy() if eval_config.config else {}
         organization = call_execution.test_execution.run_test.organization
 
-        # Build call_context for data_injection support — gives the eval
-        # agent access to the full call data via explore_trace tool.
-        # Only built when the eval's data_injection.call_context flag is on,
-        # because the payload contains PII (phone_number, recording_url) and
-        # we shouldn't ship it into the LLM prompt unless explicitly enabled.
-        from common.utils.data_injection import is_enabled as _di_enabled
+        # call_context for data_injection: the full call data, via the explore_trace tool. Only built
+        # when the eval's data_injection.call_context flag is on, because the payload contains PII
+        # (phone_number, recording_url). A hosted harness call also carries its scenario under "harness".
+        from simulate.services.harness_call_context import call_context_for
 
-        _di_cfg = (
-            (config or {}).get("run_config", {}).get("data_injection")
-            or (config or {}).get("data_injection")
-            or {}
-        )
-        _call_context = None
-        if _di_enabled(_di_cfg, "call_context"):
-            _call_context = {
-                "id": str(call_execution.id),
-                "status": call_execution.status,
-                "call_type": call_execution.call_type,
-                "simulation_call_type": call_execution.simulation_call_type,
-                "phone_number": call_execution.phone_number,
-                "started_at": str(call_execution.started_at)
-                if call_execution.started_at
-                else None,
-                "ended_at": str(call_execution.ended_at)
-                if call_execution.ended_at
-                else None,
-                "duration_seconds": call_execution.duration_seconds,
-                "recording_url": call_execution.recording_url,
-                "call_summary": call_execution.call_summary,
-                "ended_reason": call_execution.ended_reason,
-                "error_message": call_execution.error_message,
-                "message_count": call_execution.message_count,
-                "overall_score": float(call_execution.overall_score)
-                if call_execution.overall_score is not None
-                else None,
-            }
+        _call_context = call_context_for(call_execution, config)
 
         source = eval_source(call_execution.test_execution_id)
         # A fix's check run counts what its evals bill, and nobody reads its localizer.
