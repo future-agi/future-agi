@@ -114,6 +114,7 @@ def test_skills_openapi_has_all_routes_and_errors():
         integration_paths.update(
             {
                 base + "{resource_id}/draft/checkpoints/",
+                base + "{resource_id}/draft/checkpoints/{checkpoint_id}/",
                 base + "{resource_id}/draft/checkpoints/{checkpoint_id}/restore/",
                 base + "{context_id}/versions/{number}/inspection/",
                 base + "{context_id}/versions/{number}/inspection/files/",
@@ -283,7 +284,7 @@ def test_skills_openapi_has_all_routes_and_errors():
             legacy_paths[path]
         ) == allowed, path
     assert len(legacy_paths) == 50
-    assert len(paths) == 152
+    assert len(paths) == 154
     methods = {"get", "post", "put", "patch", "delete"}
     for path, allowed in (
         authoring_operations
@@ -300,7 +301,7 @@ def test_skills_openapi_has_all_routes_and_errors():
         sum(len(methods.intersection(paths[path])) for path in foundation_paths) == 11
     )
     assert (
-        sum(len(methods.intersection(paths[path])) for path in integration_paths) == 23
+        sum(len(methods.intersection(paths[path])) for path in integration_paths) == 25
     )
     for item in paths.values():
         for method in methods.intersection(item):

@@ -23,7 +23,7 @@ export {
   resolveContext, readContextManifestPage, readContextFileChunk, checkContextAccess,
 } from './contexts';
 export { useContexts, useContextDetail, useContextDraft, useCreateContext, useStartContextDraft, useSaveContextDraft, useDiscardContextDraft, usePreviewContextDependencies, useApplyContextDependencies } from './context-authoring';
-export { useDraftCheckpoints, useCheckpointDraft } from './r3-intake';
+export { useDraftCheckpoints, useCheckpointDraft, useDeleteDraftCheckpoint } from './r3-intake';
 export { useSkillsSpendPolicy, useUpdateSkillsSpendPolicy } from './r3-spend';
 export { useContextBindings, useCreateContextBinding, useUpdateContextBinding, useRetireContextBinding, useVersionSafety, useSetVersionSafety } from './context-consumers';
 export { mapReleasePacket, pointerTransitionInput } from './r3-review';

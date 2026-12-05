@@ -1,5 +1,7 @@
 """Serializer-driven workspace spending, archive and checkpoint recovery routes."""
 
+from rest_framework.response import Response
+
 from model_hub.serializers import skills_hub_integration as s
 from model_hub.serializers.skills_hub_r3 import (
     ArchivedSkillPage,
@@ -116,6 +118,21 @@ class DraftCheckpointRestoreView(SkillsView):
                 **request.validated_data,
             ),
         )
+
+
+class DraftCheckpointView(SkillsView):
+    private_resource = True
+    resource_kind: ResourceKind = "skill"
+
+    @contract(status=204)
+    def delete(self, request, resource_id, checkpoint_id):
+        draft_recovery.delete_checkpoint(
+            principal=request.skill_principal,
+            resource_id=resource_id,
+            kind=self.resource_kind,
+            checkpoint_id=checkpoint_id,
+        )
+        return Response(status=204)
 
 
 class DraftCheckpointsView(SkillsView):

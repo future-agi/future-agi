@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
+import logging
 from datetime import timedelta
 from uuid import UUID
 
 from django.db import transaction
+from django.db.models import BooleanField, ExpressionWrapper, Q
 from django.utils import timezone
 
 from model_hub.models.skills_hub import HubSkill, HubSkillDraft
@@ -32,6 +35,8 @@ from model_hub.services.skills_hub.v12.credentials import canonical_digest
 from model_hub.services.skills_hub.v12.limits import CHECKPOINT_DAYS, MAX_CHECKPOINTS
 from model_hub.services.skills_hub.v12.types import ResourceKind
 
+logger = logging.getLogger(__name__)
+
 _PAYLOAD_FIELDS = (
     "files",
     "note",
@@ -41,6 +46,10 @@ _PAYLOAD_FIELDS = (
     "resolved_lock",
 )
 _REASONS = {"deletion", "replacement", "suspension", "manual"}
+CHECKPOINTS_FULL_MESSAGE = (
+    f"The {MAX_CHECKPOINTS} retained checkpoints are full. "
+    "Save or delete a checkpoint to continue."
+)
 
 
 def draft_recovery_digest(draft: HubSkillDraft) -> str:
@@ -63,14 +72,110 @@ def checkpoint_metadata(checkpoint: HubSkillDraftCheckpoint) -> dict:
     }
 
 
+def payload_fingerprint(payload: dict) -> str:
+    """sha256 over the whole recoverable payload in one canonical form.
+
+    Every stored field takes part (files with their paths and full content,
+    which includes any frontmatter, plus note, origin, provenance and links).
+    Files are ordered by path; no timestamps or row metadata are included.
+    """
+    canonical = dict(payload)
+    if isinstance(canonical.get("files"), list):
+        canonical["files"] = sorted(canonical["files"], key=lambda file: file["path"])
+    raw = json.dumps(
+        canonical,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    )
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _evict_superseded_locked(
+    *,
+    rows,
+    skill: HubSkill,
+    draft: HubSkillDraft,
+    keep_checkpoint_id: UUID | None,
+) -> list[UUID]:
+    """Clear only checkpoints whose whole payload equals a stored saved revision.
+
+    The draft model stores one saved revision per author: the live draft row.
+    Published versions do not store a draft's origin, provenance or accepted
+    links, so they cannot match on the whole payload and supersede nothing.
+    Age, ancestry and reason never make a checkpoint superseded.
+
+    Runs in the caller's transaction. The saved draft row and the candidate
+    checkpoint rows are locked and re-read here, immediately before the update,
+    so a saved revision that changed or was discarded since the caller loaded
+    it supersedes nothing and its matching checkpoints stay.
+    """
+    saved = (
+        HubSkillDraft.all_objects.select_for_update()
+        .filter(
+            pk=draft.pk,
+            skill=skill,
+            user_id=draft.user_id,
+            discarded_at__isnull=True,
+        )
+        .first()
+    )
+    if saved is None:
+        return []
+    saved_fingerprint = payload_fingerprint(
+        {field: getattr(saved, field) for field in _PAYLOAD_FIELDS}
+    )
+    candidates = (
+        rows.select_for_update()
+        .filter(expires_at__gt=timezone.now(), payload__isnull=False)
+        .order_by("created_at", "id")
+    )
+    if keep_checkpoint_id is not None:
+        candidates = candidates.exclude(pk=keep_checkpoint_id)
+    superseded = [
+        row.pk
+        for row in candidates
+        if payload_fingerprint(row.payload) == saved_fingerprint
+    ]
+    if superseded:
+        # Soft removal: the row and its original expiry stay as a receipt.
+        HubSkillDraftCheckpoint.objects.filter(pk__in=superseded).update(payload=None)
+        logger.info(
+            "skills_hub.checkpoint_superseded_evicted skill_id=%s "
+            "draft_revision=%s checkpoint_ids=%s",
+            skill.pk,
+            saved.revision,
+            ",".join(str(pk) for pk in superseded),
+            extra={
+                "skill_id": str(skill.pk),
+                "draft_revision": saved.revision,
+                "checkpoint_ids": [str(pk) for pk in superseded],
+            },
+        )
+    return superseded
+
+
 def checkpoint_draft_locked(
     *,
     principal: SkillPrincipal,
     skill: HubSkill,
     draft: HubSkillDraft,
     reason: str,
+    keep_checkpoint_id: UUID | None = None,
+    reuse_identical: bool = False,
 ) -> HubSkillDraftCheckpoint:
-    """Integration hook before destructive saves. Caller holds parent/draft locks."""
+    """Integration hook before destructive saves. Caller holds parent/draft locks.
+
+    A full store first clears checkpoints superseded by the stored saved
+    revision (see ``_evict_superseded_locked``); unsaved work is never cleared
+    automatically. If the store is still full the call fails with 429 and the
+    author saves or deletes a checkpoint. ``keep_checkpoint_id`` is never
+    cleared. With ``reuse_identical`` (ordinary saves) a live checkpoint of the
+    same draft revision and identical payload is returned instead of a copy;
+    its expiry is renewed to a full ``CHECKPOINT_DAYS`` from now, as a new
+    checkpoint's would be.
+    """
     if not transaction.get_connection().in_atomic_block:
         raise RuntimeError("Checkpointing requires a locked transaction.")
     require_private_principal(principal=principal)
@@ -92,19 +197,37 @@ def checkpoint_draft_locked(
         skill=skill,
         owner_id=principal.user_id,
     )
-    if (
-        rows.filter(expires_at__gt=timezone.now(), payload__isnull=False).count()
-        >= MAX_CHECKPOINTS
-    ):
-        raise SkillsHubError(
-            "context_rate_limited",
-            "The 20 retained checkpoints are full. Export or wait for expiry.",
-            status=429,
-        )
+    live = rows.filter(expires_at__gt=timezone.now(), payload__isnull=False)
     # The draft is already stored: a lowered bound must not block preserving it
     # while the author shrinks it to fit.
     _validate_payload(draft.files, draft.note, stored=True)
     payload = {field: copy.deepcopy(getattr(draft, field)) for field in _PAYLOAD_FIELDS}
+    digest = canonical_digest(payload)
+    if reuse_identical:
+        # The editor's explicit pre-deletion checkpoint followed by the save's
+        # own one must not spend a second slot on a byte-identical copy.
+        existing = (
+            live.filter(draft_revision=draft.revision, digest=digest)
+            .order_by("-created_at", "-id")
+            .first()
+        )
+        if existing is not None:
+            # The save is protected for the full window from now, not only for
+            # what is left of the earlier checkpoint's.
+            existing.expires_at = timezone.now() + timedelta(days=CHECKPOINT_DAYS)
+            existing.save(update_fields=["expires_at"])
+            return existing
+    if live.count() >= MAX_CHECKPOINTS:
+        _evict_superseded_locked(
+            rows=rows,
+            skill=skill,
+            draft=draft,
+            keep_checkpoint_id=keep_checkpoint_id,
+        )
+        if live.count() >= MAX_CHECKPOINTS:
+            raise SkillsHubError(
+                "context_rate_limited", CHECKPOINTS_FULL_MESSAGE, status=429
+            )
     return rows.create(
         organization_id=principal.scope.organization_id,
         workspace_id=principal.scope.workspace_id,
@@ -113,7 +236,7 @@ def checkpoint_draft_locked(
         draft_revision=draft.revision,
         reason=reason,
         payload=payload,
-        digest=canonical_digest(payload),
+        digest=digest,
         expires_at=timezone.now() + timedelta(days=CHECKPOINT_DAYS),
     )
 
@@ -210,6 +333,11 @@ def list_checkpoints(
             owner_id=principal.user_id,
         )
         .defer("payload")
+        .annotate(
+            payload_cleared=ExpressionWrapper(
+                Q(payload__isnull=True), output_field=BooleanField()
+            )
+        )
         .order_by("-created_at", "-id")
     )
     count = rows.count()
@@ -225,7 +353,10 @@ def list_checkpoints(
                 "digest": row.digest,
                 "created_at": row.created_at.isoformat(),
                 "expires_at": row.expires_at.isoformat(),
-                "payload_expired": row.expires_at <= timezone.now(),
+                # A deleted or superseded checkpoint keeps its expiry but has
+                # no payload, so it is not restorable either.
+                "payload_expired": row.expires_at <= timezone.now()
+                or row.payload_cleared,
                 "restored_revision": row.restored_revision,
             }
         )
@@ -261,6 +392,45 @@ def get_checkpoint(
             "evidence_expired", "The recovery payload expired.", status=410
         )
     return checkpoint
+
+
+@transaction.atomic
+def delete_checkpoint(
+    *,
+    principal: SkillPrincipal,
+    resource_id: UUID,
+    kind: ResourceKind,
+    checkpoint_id: UUID,
+) -> None:
+    """Author-initiated removal of one of their own private checkpoints.
+
+    Scoped to the requesting author's checkpoint on this resource in the
+    current organization and workspace; anything else is not found. Soft
+    removal: the row stays as a receipt with its original expiry and only the
+    recoverable payload is cleared, which frees its retention slot. Repeating
+    the call is harmless.
+    """
+    lock_intake_workspace(principal)
+    assert principal.user_id is not None
+    skill = get_resource(
+        principal=principal, resource_id=resource_id, kind=kind, lock=True
+    )
+    owned = HubSkillDraftCheckpoint.objects.filter(
+        pk=checkpoint_id,
+        skill=skill,
+        owner_id=principal.user_id,
+        organization_id=principal.scope.organization_id,
+        workspace_id=principal.scope.workspace_id,
+    )
+    if not list(owned.select_for_update().values_list("pk", flat=True)):
+        raise SkillsHubError("resource_not_found", "Checkpoint not found.", status=404)
+    if owned.filter(payload__isnull=False).update(payload=None):
+        logger.info(
+            "skills_hub.checkpoint_deleted skill_id=%s checkpoint_id=%s",
+            skill.pk,
+            checkpoint_id,
+            extra={"skill_id": str(skill.pk), "checkpoint_id": str(checkpoint_id)},
+        )
 
 
 @transaction.atomic
@@ -313,7 +483,11 @@ def restore_checkpoint(
     alternate = None
     if draft is not None and draft.discarded_at is None:
         alternate = checkpoint_draft_locked(
-            principal=principal, skill=skill, draft=draft, reason="replacement"
+            principal=principal,
+            skill=skill,
+            draft=draft,
+            reason="replacement",
+            keep_checkpoint_id=checkpoint.pk,
         )
     if draft is None:
         draft = HubSkillDraft(skill=skill, user_id=principal.user_id, revision=0)
