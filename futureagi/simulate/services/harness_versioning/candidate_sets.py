@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any, NotRequired, TypedDict, cast
+from uuid import UUID
 
 from django.utils import timezone
 
@@ -269,10 +270,16 @@ def _kept_as_written_scenarios(entry: CandidateSet) -> list[KeptAsWrittenScenari
     from simulate.models import HarnessSuiteValidation
     from simulate.services.harness_scenario_lifecycle import warning_text
 
+    try:
+        suite_version_id = UUID(entry["suite_version_id"])
+        environment_version_id = UUID(entry["environment_version_id"])
+    except (TypeError, ValueError):
+        return []
+
     row = (
         HarnessSuiteValidation.no_workspace_objects.filter(
-            suite_version_id=entry["suite_version_id"],
-            environment_version_id=entry["environment_version_id"],
+            suite_version_id=suite_version_id,
+            environment_version_id=environment_version_id,
         )
         .order_by("-created_at")
         .values_list("proofs", flat=True)
