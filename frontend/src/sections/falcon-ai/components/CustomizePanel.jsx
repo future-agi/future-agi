@@ -35,6 +35,8 @@ import useFalconStore from "../store/useFalconStore";
 import ToolsSkeleton from "./ToolsSkeleton";
 import ConnectorDetailError from "./ConnectorDetailError";
 import { useConnectorToolPermissions } from "../hooks/useConnectorToolPermissions";
+import { useOAuthPopup } from "../hooks/useOAuthPopup";
+import OAuthSignInNotice from "./OAuthSignInNotice";
 import {
   LAST_ENABLED_TOOL_HINT,
   isOnlyEnabledTool,
@@ -1267,6 +1269,9 @@ function ConnectorDetailPanel({
   onSaved,
   onCancelEdit,
   onEdit,
+  onSignIn,
+  signInNotice,
+  onContinueSignIn,
 }) {
   const theme = useTheme();
 
@@ -1334,7 +1339,9 @@ function ConnectorDetailPanel({
       }
 
       const connectorData = result?.result || result;
-      onSaved?.();
+      // Hands the saved connector over so the detail view stays open on it;
+      // the sign-in notice below has to land somewhere the user can see it.
+      onSaved?.(connectorData);
 
       // After creating/updating, auto-trigger authentication
       if (connectorData?.id) {
@@ -1350,11 +1357,9 @@ function ConnectorDetailPanel({
           // Only an https authorization page is opened.
           const safeAuthUrl = safeOAuthAuthorizationUrl(authUrl);
           if (safeAuthUrl) {
-            window.open(
-              safeAuthUrl.href,
-              "falcon_oauth",
-              "width=600,height=700,popup=yes",
-            );
+            // A blocked popup surfaces as a notice with a Continue button on
+            // the saved connector's detail view.
+            onSignIn?.(connectorData.id, safeAuthUrl.href);
           } else if (authUrl) {
             setError("The connector's sign-in address is not allowed.");
           }
@@ -1718,6 +1723,13 @@ function ConnectorDetailPanel({
         </Alert>
       )}
 
+      {signInNotice && signInNotice.connectorId === connector.id && (
+        <OAuthSignInNotice
+          notice={signInNotice}
+          onContinue={onContinueSignIn}
+        />
+      )}
+
       {/* Action buttons */}
       <Box sx={{ display: "flex", gap: 1, mb: 3 }}>
         <Button
@@ -1972,6 +1984,12 @@ ConnectorDetailPanel.propTypes = {
   onSaved: PropTypes.func,
   onCancelEdit: PropTypes.func,
   onEdit: PropTypes.func,
+  onSignIn: PropTypes.func,
+  signInNotice: PropTypes.shape({
+    connectorId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+    reason: PropTypes.string,
+  }),
+  onContinueSignIn: PropTypes.func,
 };
 
 // Tool row component for clean per-item rendering
@@ -2104,6 +2122,11 @@ export default function CustomizePanel() {
   const [loadingConnectors, setLoadingConnectors] = useState(false);
   const [isEditingSkill, setIsEditingSkill] = useState(false);
   const [isEditingConnector, setIsEditingConnector] = useState(false);
+  const {
+    notice: signInNotice,
+    startSignIn,
+    continueSignIn,
+  } = useOAuthPopup();
 
   // Monotonic ticket for the detail fetch kicked off by handleSelectItem.
   // Bumped whenever the selection is cleared/changed out from under it, so a
@@ -2264,12 +2287,21 @@ export default function CustomizePanel() {
     [abandonDetailRequest],
   );
 
-  const handleConnectorSaved = useCallback(() => {
-    abandonDetailRequest();
-    loadConnectors();
-    setSelectedItem(null);
-    setIsEditingConnector(false);
-  }, [loadConnectors, abandonDetailRequest]);
+  const handleConnectorSaved = useCallback(
+    (saved) => {
+      loadConnectors();
+      if (saved?.id) {
+        // Land on the saved connector, not an empty pane: sign-in starts right
+        // after this and its blocked-popup notice is shown on that connector.
+        handleSelectItem(saved);
+        return;
+      }
+      abandonDetailRequest();
+      setSelectedItem(null);
+      setIsEditingConnector(false);
+    },
+    [loadConnectors, abandonDetailRequest, handleSelectItem],
+  );
 
   // Listen for OAuth callback postMessage from popup
   useEffect(() => {
@@ -2339,11 +2371,9 @@ export default function CustomizePanel() {
             }
             return;
           }
-          window.open(
-            safeAuthUrl.href,
-            "falcon_oauth",
-            "width=600,height=700,popup=yes",
-          );
+          // A blocked or early-closed popup becomes a notice with a Continue
+          // button that reuses this url rather than authenticating again.
+          startSignIn(connectorId, safeAuthUrl.href);
           return; // postMessage handler will refresh when popup completes
         }
         // Non-OAuth: result contains updated connector
@@ -2365,7 +2395,7 @@ export default function CustomizePanel() {
         }
       }
     },
-    [loadConnectors, connectors],
+    [loadConnectors, connectors, startSignIn],
   );
 
   const handleDisconnect = useCallback(
@@ -2443,6 +2473,9 @@ export default function CustomizePanel() {
             onRetry={() => handleSelectItem(selectedItem)}
             onEdit={handleEditConnector}
             onSaved={handleConnectorSaved}
+            onSignIn={startSignIn}
+            signInNotice={signInNotice}
+            onContinueSignIn={continueSignIn}
             onCancelEdit={() => setIsEditingConnector(false)}
           />
         )}

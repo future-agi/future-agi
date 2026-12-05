@@ -4,6 +4,7 @@
 
 ### Bug Fixes
 
+- **falcon:** When the browser blocks the connector sign-in window, or it is closed before sign-in finishes, Falcon's Customize panel and the connector settings page now say so and offer a Continue sign-in button that reopens the same sign-in page. Saving a connector now leaves it open in the panel.
 - **integrations:** GitHub connection views now use only the organization and workspace the request is signed in to, and no longer fall back to another organization of the user when none is set.
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
 

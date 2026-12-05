@@ -28,6 +28,8 @@ import {
   toolActionErrorMessage,
 } from "src/sections/falcon-ai/components/connectorTools";
 import { useConnectorToolPermissions } from "src/sections/falcon-ai/hooks/useConnectorToolPermissions";
+import { useOAuthPopup } from "src/sections/falcon-ai/hooks/useOAuthPopup";
+import OAuthSignInNotice from "src/sections/falcon-ai/components/OAuthSignInNotice";
 import {
   fetchConnectors,
   useConnector,
@@ -426,6 +428,11 @@ function ConnectorDetail({ connector, loading, onEdit, onDelete, onRefresh }) {
   const [discovering, setDiscovering] = useState(false);
   const [reauthing, setReauthing] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const {
+    notice: signInNotice,
+    startSignIn,
+    continueSignIn,
+  } = useOAuthPopup();
   // Ordering, the last-tool guard, optimistic display and rollback are shared
   // with the Customize pane. The switch reads through the react-query cache
   // this writes to, so no local copy of the record is needed here.
@@ -530,11 +537,9 @@ function ConnectorDetail({ connector, loading, onEdit, onDelete, onRefresh }) {
       // Only an https authorization page is opened.
       const safeAuthUrl = safeOAuthAuthorizationUrl(authUrl);
       if (safeAuthUrl) {
-        window.open(
-          safeAuthUrl.href,
-          "falcon_oauth",
-          "width=600,height=700,popup=yes",
-        );
+        // A blocked or early-closed popup becomes a notice with a Continue
+        // button that reuses this url rather than authenticating again.
+        startSignIn(connector.id, safeAuthUrl.href);
       } else if (authUrl) {
         setFeedback({
           severity: "error",
@@ -687,6 +692,13 @@ function ConnectorDetail({ connector, loading, onEdit, onDelete, onRefresh }) {
         <Alert severity={feedback.severity} sx={{ mb: 2 }}>
           {feedback.message}
         </Alert>
+      )}
+
+      {signInNotice && signInNotice.connectorId === connector.id && (
+        <OAuthSignInNotice
+          notice={signInNotice}
+          onContinue={continueSignIn}
+        />
       )}
 
       {toolError && (
