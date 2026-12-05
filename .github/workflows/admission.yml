@@ -147,7 +147,9 @@ jobs:
               // duplicates
               // A carrier PR may credit the PRs it replaces with "Supersedes #N" lines (or
               // "Supersedes #a, #b"). Only those named PRs are left out of the duplicate list.
-              const superseded = new Set([...body.matchAll(/^[ \t]*Supersedes[ \t]+(#\d+(?:[ \t]*,[ \t]*#\d+)*)/gim)]
+              // Lines inside HTML comments or fenced code blocks do not count.
+              const visibleBody = body.replace(/<!--[\s\S]*?-->/g, '').replace(/^[ \t]*(```|~~~)[\s\S]*?(?:^[ \t]*\1|(?![\s\S]))/gm, '');
+              const superseded = new Set([...visibleBody.matchAll(/^[ \t]*Supersedes[ \t]+(#\d+(?:[ \t]*,[ \t]*#\d+)*)/gim)]
                 .flatMap(m => [...m[1].matchAll(/\d+/g)].map(d => +d[0])));
               for (const n of refs) {
                 const q = `repo:${owner}/${repo} is:pr is:open "#${n}" -is:draft`;

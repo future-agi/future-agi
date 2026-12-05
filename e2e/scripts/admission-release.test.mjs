@@ -171,6 +171,10 @@ for (const [name, extra, flagged] of [
   ['separate lines', 'Supersedes #620\nSupersedes #730', null],
   ['an unrelated superseded PR', 'Supersedes #999', '#620, #730'],
   ['a mid-sentence mention', 'This supersedes #620 and #730.', '#620, #730'],
+  ['a line inside an HTML comment', '<!--\nSupersedes #620\n-->', '#620, #730'],
+  ['a line inside a code fence', '```\nSupersedes #620\n```', '#620, #730'],
+  ['a line inside an unclosed code fence', '```\nSupersedes #620', '#620, #730'],
+  ['a real line after a code fence', '```\nexample\n```\nSupersedes #620', '#730'],
 ]) {
   test(`duplicate check with ${name}`, async () => {
     assert.equal(await duplicateComment(`Closes #7\n${extra}\n`), flagged);
