@@ -991,6 +991,38 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             for f in files
         ]
 
+    @staticmethod
+    def _read_attachment(falcon_file):
+        """The uploaded object's bytes, or None when it cannot be read.
+
+        Reads with the shared storage client by the stored object key. The
+        stored URL is the browser-facing one, which the server may not reach.
+        """
+        from tfc.settings.settings import UPLOAD_BUCKET_NAME
+        from tfc.utils import storage_client
+
+        response = None
+        try:
+            response = storage_client.get_storage_client().get_object(
+                UPLOAD_BUCKET_NAME, falcon_file.storage_key
+            )
+            return response.read()
+        except Exception as exc:
+            logger.warning(
+                "falcon_attachment_unreadable",
+                file_id=str(falcon_file.id),
+                error_type=type(exc).__name__,
+            )
+            return None
+        finally:
+            if response is not None:
+                # Cleanup must not turn a finished read into a failed turn.
+                try:
+                    response.close()
+                    response.release_conn()
+                except Exception:
+                    pass
+
     @database_sync_to_async
     def _load_file_contents(self, file_ids):
         """Load attached file contents for inclusion in LLM context.
@@ -1016,28 +1048,23 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                     f"```\n{f.text_content[:20000]}\n```"
                 )
             elif f.content_type and f.content_type.startswith("image/"):
-                # Read image from MinIO and convert to base64 for vision
-                try:
-                    import httpx
-
-                    resp = httpx.get(f.storage_url, timeout=10)
-                    if resp.status_code == 200:
-                        img_b64 = base64.b64encode(resp.content).decode("utf-8")
-                        images.append(
-                            {
-                                "type": "image",
-                                "source": {
-                                    "type": "base64",
-                                    "media_type": f.content_type,
-                                    "data": img_b64,
-                                },
-                            }
-                        )
-                        text_parts.append(f"[Attached image: {f.name}]")
-                except Exception:
-                    text_parts.append(
-                        f"[Attached image: {f.name} — could not load for vision]"
+                # Read the image by its object key and convert to base64 for vision.
+                image_bytes = self._read_attachment(f)
+                if image_bytes is None:
+                    text_parts.append(f"[Attachment {f.name} could not be loaded]")
+                else:
+                    img_b64 = base64.b64encode(image_bytes).decode("utf-8")
+                    images.append(
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": f.content_type,
+                                "data": img_b64,
+                            },
+                        }
                     )
+                    text_parts.append(f"[Attached image: {f.name}]")
             else:
                 text_parts.append(
                     f"[Attached file: {f.name} ({f.content_type}, {f.size} bytes)] "
