@@ -45,11 +45,11 @@ interface Created { result: { graph_id: string; version_id: string } }
 interface Refusal { detail: string }
 
 test(
-  'AGENT-E2E-010: a collector trace opens in the agent playground from its trace view, only for its own workspace',
+  'AGENT-E2E-011: a collector trace opens in the agent playground from its trace view, only for its own workspace',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'AGENT-E2E-010',
+      id: 'AGENT-E2E-011',
       area: 'agents',
       userGoal:
         "A developer opens a collector-ingested trace in Observe and iterates on it in the agent playground; the graph is built from the copy they were looking at, nobody outside their workspace can build it, and read-only trace views do not offer it",
