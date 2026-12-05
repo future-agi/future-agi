@@ -21,6 +21,8 @@ func TestGeminiToolRefusalsAreMarkedAtOrigin(t *testing.T) {
 		{"malformed allowed_tools", validateToolPolicy(&models.ChatCompletionRequest{ToolChoice: json.RawMessage(`{"type":"allowed_tools","allowed_tools":{"tools":"bad"}}`)}), "invalid_tool_choice"},
 		{"allowed_tools names an undeclared tool", validateToolPolicy(&models.ChatCompletionRequest{Tools: declared, ToolChoice: json.RawMessage(`{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","name":"missing"}]}}`)}), "invalid_tool_choice"},
 		{"non-direct caller policy on a server tool", validateToolPolicy(&models.ChatCompletionRequest{Tools: []models.Tool{{Type: "web_search_20250305", AllowedCallers: []string{"code_execution"}}}}), "unsupported_tool_policy"},
+		{"unrecognised tool_choice shape", validateToolPolicy(&models.ChatCompletionRequest{Tools: declared, ToolChoice: json.RawMessage(`{"type":"bogus"}`)}), "invalid_tool_choice"},
+		{"unrecognised tool_choice string", validateToolPolicy(&models.ChatCompletionRequest{Tools: declared, ToolChoice: json.RawMessage(`"always"`)}), "invalid_tool_choice"},
 		{"tool Gemini cannot serve", UnsupportedToolError(models.Tool{Type: "computer_use"}), "unsupported_tool"},
 	}
 	for _, tc := range cases {

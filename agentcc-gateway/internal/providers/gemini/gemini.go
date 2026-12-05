@@ -280,6 +280,12 @@ func validateToolPolicy(req *models.ChatCompletionRequest) error {
 		if _, err := allowed.Filter(req.Tools); err != nil {
 			return models.ErrToolRefusal("invalid_tool_choice", err.Error())
 		}
+		return nil
+	}
+	// Any other tool_choice must map to a Gemini function-calling config or be
+	// refused. The message is constant so the 400 does not reflect the request.
+	if _, err := parseToolChoice(req.ToolChoice); err != nil {
+		return models.ErrToolRefusal("invalid_tool_choice", err.Error())
 	}
 	return nil
 }
