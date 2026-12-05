@@ -18,6 +18,7 @@ import { enqueueSnackbar } from "notistack";
 import {
   useAgentPlaygroundStore,
   useAgentPlaygroundStoreShallow,
+  useWorkflowRunStore,
   useWorkflowRunStoreShallow,
 } from "../store";
 import { NODE_TYPES } from "../utils/constants";
@@ -56,6 +57,20 @@ const MAX_ZOOM = 2;
 
 // Initial viewport
 const DEFAULT_VIEWPORT = { x: 40, y: 400, zoom: 0.8 };
+
+// The pending deletion on the store's current ids (a draft created while the
+// dialog was open remaps them; matched as NodeDrawer does), or false.
+function currentDeletion(pending, nodes, edges) {
+  const found = pending.nodes.map(
+    (p) =>
+      nodes.find((n) => n.id === p.id) ??
+      nodes.find((n) => n.data?.label === p.data?.label && n.type === p.type),
+  );
+  if (found.includes(undefined)) return false;
+  const ids = new Set([...found, ...pending.edges].map((x) => x.id));
+  const hit = (e) => ids.has(e.source) || ids.has(e.target) || ids.has(e.id);
+  return { nodes: found, edges: edges.filter(hit) };
+}
 
 export default function GraphView() {
   const { screenToFlowPosition } = useReactFlow();
@@ -168,7 +183,7 @@ export default function GraphView() {
     const draftResult = await ensureDraft({ skipDirtyCheck: true });
 
     if (draftResult === false) {
-      if (snapshotRef.current) {
+      if (isActive && snapshotRef.current) {
         setGraphData(snapshotRef.current.nodes, snapshotRef.current.edges);
       }
       snapshotRef.current = null;
@@ -177,15 +192,21 @@ export default function GraphView() {
       return;
     }
 
-    if (draftResult === "created") {
+    if (draftResult === "created" && isActive) {
       snapshotRef.current = null;
       resolve(false);
       setPendingDelete(null);
       return;
     }
 
-    // Already a draft — let ReactFlow apply the deletion; handlePostDelete fires the APIs
-    resolve(true);
+    // A draft: ReactFlow applies the deletion, handlePostDelete fires the APIs.
+    let deletion = true;
+    if (!isActive) {
+      const { nodes: n, edges: e } = useAgentPlaygroundStore.getState();
+      deletion = currentDeletion(pendingDelete, n, e);
+      snapshotRef.current = deletion ? { nodes: n, edges: e } : null;
+    }
+    resolve(deletion);
     setPendingDelete(null);
   }, [ensureDraft, setGraphData, pendingDelete, nodes, edges]);
 
@@ -363,6 +384,12 @@ export default function GraphView() {
                 position: dragStartPositionRef.current[id],
               })),
           );
+        // A draft now would reset the run started since the drag; undo it.
+        const { currentAgent: agent } = useAgentPlaygroundStore.getState();
+        if (useWorkflowRunStore.getState().isRunning && !agent?.is_draft) {
+          rollback(draggedIds);
+          return;
+        }
 
         // A saved agent becomes a draft first; an open form is left as is.
         const draftResult = await ensureDraft({ keepNodeForm: true });

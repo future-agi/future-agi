@@ -9,14 +9,14 @@ import {
   screen,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ReactFlowProvider } from "@xyflow/react";
+import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import { useFormContext } from "react-hook-form";
 import { enqueueSnackbar } from "notistack";
 import GraphView from "../GraphView";
 import NodeDrawer from "../NodeDrawer/NodeDrawer";
 import SaveDraftProvider from "../SaveDraftProvider";
 import { useSaveDraftContext } from "../saveDraftContext";
-import { useAgentPlaygroundStore } from "../../store";
+import { useAgentPlaygroundStore, useWorkflowRunStore } from "../../store";
 
 // The real GraphView, SaveDraftProvider, store and ReactFlow canvas are
 // used. jsdom cannot run a pointer drag, so the test ends drags through the
@@ -26,6 +26,7 @@ const api = vi.hoisted(() => ({
   createVersion: vi.fn(),
   updateNode: vi.fn(),
   createConnection: vi.fn(),
+  deleteNode: vi.fn(),
 }));
 // Node detail responses keyed by "versionId:nodeId"; other keys are loading.
 const details = vi.hoisted(() => new Map());
@@ -47,7 +48,7 @@ vi.mock("src/api/agent-playground/agent-playground", () => ({
   updateNodeApi: api.updateNode,
   createConnectionApi: api.createConnection,
   deleteConnectionApi: vi.fn(),
-  deleteNodeApi: vi.fn(),
+  deleteNodeApi: api.deleteNode,
   addNodeApi: vi.fn(),
   useGetNodeDetail: (_graphId, versionId, nodeId) => ({
     data: details.get(`${versionId}:${nodeId}`),
@@ -113,7 +114,8 @@ vi.mock("../edges", () => ({
 }));
 
 vi.mock("../../components/ConfirmationDialog", () => ({
-  ConfirmationDialog: () => null,
+  ConfirmationDialog: ({ open, onConfirm }) =>
+    open ? <button onClick={onConfirm}>Confirm delete</button> : null,
 }));
 
 vi.mock("notistack", () => ({
@@ -130,6 +132,12 @@ vi.mock("src/utils/logger", () => ({
 let draftContext;
 function CaptureDraftContext() {
   draftContext = useSaveDraftContext();
+  return null;
+}
+
+let reactFlow;
+function CaptureFlow() {
+  reactFlow = useReactFlow();
   return null;
 }
 
@@ -179,6 +187,7 @@ function renderCanvas({ withDrawer = false } = {}) {
           <GraphView />
           {withDrawer && <Drawer />}
           <CaptureDraftContext />
+          <CaptureFlow />
         </SaveDraftProvider>
       </ReactFlowProvider>
     </QueryClientProvider>,
@@ -257,6 +266,7 @@ describe("GraphView – node positions", () => {
     vi.clearAllMocks();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     useAgentPlaygroundStore.getState().reset();
+    useWorkflowRunStore.getState().reset();
     api.updateNode.mockResolvedValue({});
     api.createConnection.mockResolvedValue({});
     details.clear();
@@ -578,5 +588,53 @@ describe("GraphView – node positions", () => {
     expect(screen.getByText("Bumped 1")).toBeInTheDocument();
     expect(storeNode("B").position).toEqual({ x: 300, y: 80 });
     expect(api.updateNode).not.toHaveBeenCalled();
+  });
+
+  it("deletes a node confirmed on the canvas under the id a drag's draft gave it", async () => {
+    setAgent({ isDraft: false });
+    renderCanvas();
+
+    // The delete dialog is open when the drag's save creates the draft.
+    drag({ b: { x: 300, y: 80 } });
+    act(() => {
+      reactFlow.deleteElements({ nodes: [{ id: "a" }] });
+    });
+    await flush();
+    expect(screen.getByText("Confirm delete")).toBeInTheDocument();
+    await advance(700);
+    expect(api.createVersion).toHaveBeenCalledTimes(1);
+    await finishDraftPost();
+    const newA = storeNode("A").id;
+    expect(newA).not.toBe("a");
+
+    fireEvent.click(screen.getByText("Confirm delete"));
+    await flush();
+    await flush();
+
+    expect(api.deleteNode).toHaveBeenCalledTimes(1);
+    expect(api.deleteNode).toHaveBeenCalledWith({
+      graphId: "g1",
+      versionId: "v2",
+      nodeId: newA,
+    });
+    expect(storeNode("A")).toBeUndefined();
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("puts the nodes back instead of creating a draft when a run starts before the save", async () => {
+    setAgent({ isDraft: false });
+    renderCanvas();
+
+    drag({ a: { x: 50, y: 60 } });
+    act(() => useWorkflowRunStore.getState().startRun());
+    await advance(1000);
+    await flush();
+
+    expect(api.createVersion).not.toHaveBeenCalled();
+    expect(api.updateNode).not.toHaveBeenCalled();
+    const state = useAgentPlaygroundStore.getState();
+    expect(state.currentAgent.is_draft).toBe(false);
+    expect(storeNode("A").position).toEqual(START.a);
+    expect(useWorkflowRunStore.getState().isRunning).toBe(true);
   });
 });
