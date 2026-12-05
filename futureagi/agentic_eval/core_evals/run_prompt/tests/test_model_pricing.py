@@ -30,6 +30,7 @@ from agentic_eval.core_evals.run_prompt.model_pricing import (
     get_model_info,
     get_model_pricing,
     list_available_models,
+    _normalize_model_name,
 )
 
 # =============================================================================
@@ -546,6 +547,36 @@ class TestModelNameResolution:
         assert "dall-e-2" in info["model_name"]
         assert info["mode"] == "image_generation"
 
+    def test_claude_sonnet_5_dot_5_matches_hyphenated(self):
+        """Dotted Claude model resolves to the same info as hyphenated version."""
+        dot_result = get_model_info("claude-sonnet-5.5")
+        hyphen_result = get_model_info("claude-sonnet-5-5")
+
+        assert dot_result is not None
+        assert dot_result == hyphen_result
+
+    def test_claude_sonnet_5_dot_5_pricing(self):
+        """Dotted Claude model returns the expected pricing."""
+        pricing = get_model_pricing("claude-sonnet-5.5")
+
+        assert pricing is not None
+        assert pricing["input_per_1M_tokens"] == 2
+        assert pricing["output_per_1M_tokens"] == 10
+
+    def test_gpt_5_dot_5_resolves_correctly(self):
+        """Existing dotted OpenAI model still resolves correctly."""
+        pricing = get_model_pricing("gpt-5.5")
+
+        assert pricing is not None
+        assert pricing["input_per_1M_tokens"] == 5
+        assert pricing["output_per_1M_tokens"] == 30
+
+    def test_normalize_dot_and_hyphen_equally(self):
+        """Normalization treats dots and hyphens as equivalent separators."""
+        assert _normalize_model_name("claude-sonnet-5.5") == _normalize_model_name(
+            "claude-sonnet-5-5"
+        )
+        assert _normalize_model_name("gpt-5.5") == _normalize_model_name("gpt-5-5")
 
 # =============================================================================
 # Unit Tests - Fallback Pricing Behavior
