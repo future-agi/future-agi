@@ -2,6 +2,18 @@ from rest_framework import serializers
 
 from integrations.models import IntegrationConnection, IntegrationPlatform
 from integrations.services.credentials import CredentialManager
+from integrations.services.outbound import check_host_url
+
+
+def _checked_host_url(value):
+    """The host URL, if every request may go to it (see services.outbound)."""
+    if not value:
+        return value
+    try:
+        check_host_url(value)
+    except ValueError as exc:
+        raise serializers.ValidationError(str(exc)) from None
+    return value
 
 
 class ValidateCredentialsSerializer(serializers.Serializer):
@@ -27,6 +39,9 @@ class ValidateCredentialsSerializer(serializers.Serializer):
                 "Connect GitHub by installing the GitHub App."
             )
         return value
+
+    def validate_host_url(self, value):
+        return _checked_host_url(value)
 
 
 class IntegrationConnectionCreateSerializer(serializers.Serializer):
@@ -92,6 +107,9 @@ class IntegrationConnectionCreateSerializer(serializers.Serializer):
             )
         return value
 
+    def validate_host_url(self, value):
+        return _checked_host_url(value)
+
 
 class IntegrationConnectionUpdateSerializer(serializers.Serializer):
     """Serializer for updating an existing integration connection."""
@@ -104,6 +122,9 @@ class IntegrationConnectionUpdateSerializer(serializers.Serializer):
     sync_interval_seconds = serializers.IntegerField(
         required=False, min_value=60, max_value=3600
     )
+
+    def validate_host_url(self, value):
+        return _checked_host_url(value)
 
 
 class IntegrationConnectionListSerializer(serializers.ModelSerializer):
