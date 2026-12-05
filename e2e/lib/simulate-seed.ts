@@ -222,6 +222,14 @@ export interface HarnessEnvironmentSeed {
   runTestId?: string;
   testExecutionId?: string;
   callExecutionId?: string;
+  /** With `trial: 'browser'` or `'browser_door'`: the page its browser loaded and photographed, and the host it was
+   * refused. */
+  browserPage?: string;
+  refusedHost?: string;
+  /** With the same: the sha256 digests of its stored screenshot and browser file (each link ends with
+   * `<environmentId>/<digest>`). */
+  screenshotDigest?: string;
+  browserFileDigest?: string;
   /** With `chatCalls`: each call's id by its scenario key. */
   callIds?: Record<string, string>;
   /** With `pendingCheck`: the queued re-check the pairing waits for. */
@@ -290,7 +298,7 @@ export interface HarnessEnvironmentSeedOptions {
   /** The refunds include a world actor with no channel (Dana Brooks). */
   actors?: boolean;
   /** One finished trial; the string variants pick its World changes (see harness_environment_seed.py). */
-  trial?: boolean | 'fault' | 'actor' | 'duplicate' | 'refused';
+  trial?: boolean | 'fault' | 'actor' | 'duplicate' | 'refused' | 'browser' | 'browser_door';
   /** The contract's tools with their fields: inputs, units and what each returns. */
   toolDetail?: boolean;
   // Two separately wired workers and what ALK sealed for them: a tool proxy holding their limits, no door in front of

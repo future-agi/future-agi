@@ -65,6 +65,9 @@ vi.mock("src/components/VoiceDetailDrawerV2", () => ({
       <button type="button" onClick={() => onLeftPanelTabChange("workers")}>
         choose participants
       </button>
+      <button type="button" onClick={() => onLeftPanelTabChange("browser")}>
+        choose browser
+      </button>
       {leftPanelTabs?.find((tab) => tab.value === leftPanelTab)?.content}
       <button type="button" onClick={onPrev} disabled={!hasPrev}>
         prev
@@ -101,6 +104,18 @@ vi.mock("../CallTracesPanel", () => ({
       data-project-id={projectId ?? ""}
       data-count={traces.length}
       data-error={String(isError)}
+    />
+  ),
+}));
+
+// The browser's entry: what it was given, and only once it is opened.
+vi.mock("../TrialBrowserPanel", () => ({
+  default: ({ callExecutionId, attempt, trialState }) => (
+    <div
+      data-testid="trial-browser-stub"
+      data-call={callExecutionId}
+      data-attempt={String(attempt)}
+      data-trial-state={JSON.stringify(trialState ?? null)}
     />
   ),
 }));
@@ -1024,6 +1039,79 @@ describe("CallDrawer — the call's traces", () => {
       "data-left-tabs",
       "Traces,Participants,World state",
     );
+  });
+
+  it("gives a voice trial of a browser environment a Browser entry, read only once opened", () => {
+    // A door trial's browser refusals are on its record: the entry is handed the trial's state to show them.
+    const trialState = {
+      state_changes: [
+        {
+          who: "agent",
+          blocked: [{ host: "www.example.com", via: "browser", count: 1 }],
+        },
+      ],
+    };
+    useCallExecutionV3Detail.mockReturnValue({
+      data: {
+        id: "voice-1",
+        transcript: [],
+        actors_enabled: false,
+        browser_environment: true,
+        trial_state: trialState,
+      },
+      isPending: false,
+    });
+    useCallTraces.mockReturnValue({
+      projectId: "hidden-project",
+      traces: [],
+      isError: false,
+    });
+
+    render(
+      <CallDrawer
+        task={{ id: "voice-1", simulationCallType: "voice" }}
+        executionId="exec-1"
+        agentType="voice"
+        onClose={() => {}}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("voice-drawer").getAttribute("data-left-tabs"),
+    ).toMatch(/,Browser$/);
+    expect(screen.queryByTestId("trial-browser-stub")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "choose browser" }));
+    const panel = screen.getByTestId("trial-browser-stub");
+    expect(panel).toHaveAttribute("data-call", "voice-1");
+    expect(panel).toHaveAttribute("data-attempt", "null");
+    expect(JSON.parse(panel.getAttribute("data-trial-state"))).toEqual(
+      trialState,
+    );
+  });
+
+  it("gives a voice trial with no browser no Browser entry", () => {
+    useCallExecutionV3Detail.mockReturnValue({
+      data: { id: "voice-1", transcript: [], actors_enabled: false },
+      isPending: false,
+    });
+    useCallTraces.mockReturnValue({
+      projectId: "hidden-project",
+      traces: [],
+      isError: false,
+    });
+
+    render(
+      <CallDrawer
+        task={{ id: "voice-1", simulationCallType: "voice" }}
+        executionId="exec-1"
+        agentType="voice"
+        onClose={() => {}}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("voice-drawer").getAttribute("data-left-tabs"),
+    ).not.toMatch(/Browser/);
   });
 
   it("gives a voice call a Traces tab even when the run has nothing to read", () => {
