@@ -34,7 +34,15 @@ vi.mock("src/api/simulate-environments/versions", async () => {
         environment: [
           { id: "e1", label: "v1", status: "active", is_default: true },
         ],
-        suite: [{ id: "s1", label: "v1", status: "active", is_default: true }],
+        suite: [
+          {
+            id: "s1",
+            label: "v1",
+            status: "active",
+            is_default: true,
+            scenario_count: 2,
+          },
+        ],
       }),
       isLoading: false,
       isError: false,
@@ -74,6 +82,24 @@ vi.mock("src/api/simulate-environments/versions", async () => {
       data: [{ scenario_key: "k1" }, { scenario_key: "k2" }],
       isLoading: false,
       isError: false,
+    }),
+    useSuiteMembersPage: () => ({
+      data: {
+        pages: [
+          {
+            items: [{ scenario_key: "k1" }, { scenario_key: "k2" }],
+            total: 2,
+            next: null,
+          },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+      isPlaceholderData: false,
+      hasNextPage: false,
+      isFetchingNextPage: false,
+      fetchNextPage: vi.fn(),
+      refetch: vi.fn(),
     }),
   };
 });
@@ -162,6 +188,7 @@ describe("RunDialog run budgets integration", () => {
       { agent: "a1", environment: "e1", suite: "s1" },
       null,
       null,
+      undefined,
       undefined,
       150,
     );

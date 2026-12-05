@@ -39,14 +39,14 @@ describe("run budgets API helpers", () => {
 
   it("passes trials > 1 to GET /run-plan/ and includes it in runPlanKey", async () => {
     mockGet.mockResolvedValueOnce({ data: { runnable: true, cost: null } });
-    await getRunPlan("env-1", {}, ["k1"], null, 4);
+    await getRunPlan("env-1", {}, ["k1"], null, null, 4);
 
     expect(mockGet).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/run-plan/",
       { params: { scenario_keys: "k1", trials: 4 } },
     );
-    expect(runPlanKey("env-1", {}, ["k1"], null, 4)).not.toEqual(
-      runPlanKey("env-1", {}, ["k1"], null, 1),
+    expect(runPlanKey("env-1", {}, ["k1"], null, null, 4)).not.toEqual(
+      runPlanKey("env-1", {}, ["k1"], null, null, 1),
     );
   });
 
@@ -58,6 +58,7 @@ describe("run budgets API helpers", () => {
       2,
       "key-1",
       {},
+      null,
       null,
       null,
       500,
