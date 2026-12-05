@@ -272,9 +272,7 @@ jobs:
             exec python3 -I "$RUNNER_TEMP/ci-scope.py"
           fi
           # First landing / stacked PR onto a base predating the planner. Run all suites.
-          # The executor base pin check (unpublished, or published first from this
-          # change; see scripts/code-executor-base-pin-check.py) applies only to
-          # changes to its inputs.
+          # The unpublished executor-tag assertion applies only to changes to its inputs.
           pin=false
           if [[ $GITHUB_EVENT_NAME == pull_request || $GITHUB_EVENT_NAME == merge_group ]]; then
             start=$BASE_SHA
