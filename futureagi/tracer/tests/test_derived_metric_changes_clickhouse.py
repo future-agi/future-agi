@@ -19,6 +19,7 @@ from clickhouse_driver import Client
 from structlog.testing import capture_logs
 
 from tracer.selectors.eval_tasks import continuous_candidates as arrivals
+from tracer.services.clickhouse import read_budget
 from tracer.services.derived_metrics import changes
 from tracer.services.derived_metrics.changes import (
     Dependency,
@@ -751,70 +752,147 @@ def test_undated_eval_probe_timeout_requests_paged_repair(settings):
     ] == [("warning", str(store.project))]
 
 
+PAGED_EVAL_READ = "ORDER BY arrival_order, relation_id"
+
+
+@pytest.fixture
+def probe_clock(monkeypatch):
+    """One fake monotonic clock behind every metric read-budget check."""
+    clock = SimpleNamespace(value=1000.0)
+    fake_time = SimpleNamespace(monotonic=lambda: clock.value)
+    for module in (changes, arrivals, read_budget):
+        monkeypatch.setattr(module, "time", fake_time)
+    return clock
+
+
+class ClockedReads(EmptyAnalytics):
+    """Statements take fake time; the server stops the probe at its cap."""
+
+    def __init__(self, clock, *, probe_seconds=0.0, first_read_seconds=0.0):
+        super().__init__()
+        self.clock = clock
+        self.probe_seconds = probe_seconds
+        self.first_read_seconds = first_read_seconds
+
+    def execute_ch_query(self, query, params, **kwargs):
+        result = super().execute_ch_query(query, params, **kwargs)
+        if LEGACY_PROBE in query:
+            # Stopped at its cap, its reply lands just after that wall.
+            cap = self.calls[-1][2]["server_execution_cap_ms"] / 1000
+            self.clock.value += min(self.probe_seconds, cap + 0.001)
+        elif len(self.calls) == 1:
+            self.clock.value += self.first_read_seconds
+        return result
+
+
+def exhaustive_discovery(analytics, budget):
+    """An initial eval window, the only one that runs the legacy probe."""
+    return discover_changes(
+        analytics,
+        org_id=str(uuid4()),
+        project_id=str(uuid4()),
+        committed_attempts=(),
+        watermark_ns=ns(NOW),
+        eval_watermark_ns=0,
+        remap_cursor_ns=ns(NOW),
+        ceiling=NOW + timedelta(seconds=1),
+        eval_config_ids=(str(uuid4()),),
+        budget=budget,
+    )
+
+
+def probe_options(analytics):
+    return [options for query, _, options in analytics.calls if LEGACY_PROBE in query]
+
+
 @pytest.mark.unit
 def test_undated_eval_probe_runs_on_its_own_budget_not_the_paged_reads(
-    settings, monkeypatch
+    settings, probe_clock
 ):
     settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
-
-    class SlowProbe(EmptyAnalytics):
-        probe_seconds = 0.0
-
-        def execute_ch_query(self, query, params, **kwargs):
-            result = super().execute_ch_query(query, params, **kwargs)
-            if LEGACY_PROBE in query:
-                time.sleep(self.probe_seconds)
-            return result
-
-    def exhaustive(analytics, budget):
-        return discover_changes(
-            analytics,
-            org_id=str(uuid4()),
-            project_id=str(uuid4()),
-            committed_attempts=(),
-            watermark_ns=ns(NOW),
-            eval_watermark_ns=0,
-            remap_cursor_ns=ns(NOW),
-            ceiling=NOW + timedelta(seconds=1),
-            eval_config_ids=(str(uuid4()),),
-            budget=budget,
-        )
-
-    def probe_caps(analytics):
-        return [
-            options["server_execution_cap_ms"]
-            for query, _, options in analytics.calls
-            if LEGACY_PROBE in query
-        ]
-
+    probe_wall_ms = changes.LEGACY_PROBE_SECONDS * 1000
     # A probe that finds nothing: its server cap is its own small wall, not
     # the proposal's, and its statement is not counted in the proposal.
-    analytics, budget = SlowProbe(), MetricReadBudget()
-    exhaustive(analytics, budget)
-    (cap,) = probe_caps(analytics)
-    assert 0 < cap <= changes.LEGACY_PROBE_SECONDS * 1000
-    assert budget.attempts == sum(
-        LEGACY_PROBE not in query for query, _, _ in analytics.calls
-    )
-    # The paged read still ran after it.
-    assert LEGACY_PROBE not in analytics.calls[-1][0]
-    # A probe that outlasts its sub-budget requests paged repair. It is not a
-    # read error, and the proposal keeps nearly all of its own time.
-    monkeypatch.setattr(changes, "LEGACY_PROBE_SECONDS", 0.05)
-    analytics, budget = SlowProbe(), MetricReadBudget()
-    analytics.probe_seconds = 0.1
+    analytics, budget = ClockedReads(probe_clock), MetricReadBudget()
+    exhaustive_discovery(analytics, budget)
+    queries = [query for query, _, _ in analytics.calls]
+    (probe_at,) = [i for i, query in enumerate(queries) if LEGACY_PROBE in query]
+    (probe,) = probe_options(analytics)
+    assert probe["server_execution_cap_ms"] == probe_wall_ms
+    proposal_reads = len(queries) - 1
+    assert budget.attempts == proposal_reads
+    # The paged eval read ran after the probe.
+    paged = [i for i, query in enumerate(queries) if PAGED_EVAL_READ in query]
+    assert paged and min(paged) > probe_at
+    # A proposal allowed exactly its own statements still completes every
+    # read: the probe never takes one of them.
+    rerun = ClockedReads(probe_clock)
+    exhaustive_discovery(rerun, MetricReadBudget(max_queries=proposal_reads))
+    assert [query for query, _, _ in rerun.calls] == queries
+    # A probe that wants most of the proposal's time is stopped at its own
+    # wall and requests paged repair. It is not a read error, and the
+    # proposal loses only that wall.
+    analytics = ClockedReads(probe_clock, probe_seconds=29.0)
+    budget = MetricReadBudget(deadline_seconds=30)
     with capture_logs() as logs:
         with pytest.raises(arrivals.ContinuousCandidateOverflow):
-            exhaustive(analytics, budget)
-    (cap,) = probe_caps(analytics)
-    assert 0 < cap <= 50
+            exhaustive_discovery(analytics, budget)
+    (probe,) = probe_options(analytics)
+    assert probe["server_execution_cap_ms"] == probe_wall_ms
     assert LEGACY_PROBE in analytics.calls[-1][0]
     assert [
         event["log_level"]
         for event in logs
         if event["event"] == "metric_eval_arrival_probe_unavailable"
     ] == ["warning"]
-    assert budget.deadline - time.monotonic() > 25
+    assert budget.attempts == len(analytics.calls) - 1
+    left = budget.deadline - probe_clock.value
+    assert left == pytest.approx(30 - changes.LEGACY_PROBE_SECONDS, abs=0.01)
+
+
+@pytest.mark.unit
+def test_undated_eval_probe_wall_is_what_a_short_proposal_has_left(
+    settings, probe_clock
+):
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+    # A 2 s proposal whose first read takes 1.5 s has 0.5 s left at the
+    # probe. The probe gets that remainder, not its own 5 s wall and not the
+    # proposal's initial 2 s.
+    analytics = ClockedReads(probe_clock, first_read_seconds=1.5)
+    batch = exhaustive_discovery(analytics, MetricReadBudget(deadline_seconds=2))
+    assert batch.cursor_updates["eval_watermark_ns"] == ns(NOW + timedelta(seconds=1))
+    (probe,) = probe_options(analytics)
+    assert probe["server_execution_cap_ms"] == probe["timeout_ms"] == 500
+
+
+@pytest.mark.unit
+def test_undated_eval_probe_is_not_sent_once_the_proposal_has_no_time_left(
+    settings, probe_clock, monkeypatch
+):
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+    analytics, budget = ClockedReads(probe_clock), MetricReadBudget()
+    source = changes.eval_logger_source
+
+    def expire_then_source(*args, **kwargs):
+        # The proposal runs out after its span read, just before the probe.
+        probe_clock.value = budget.deadline
+        return source(*args, **kwargs)
+
+    monkeypatch.setattr(changes, "eval_logger_source", expire_then_source)
+    with capture_logs() as logs:
+        with pytest.raises(
+            arrivals.ContinuousCandidateOverflow, match="legacy eval arrival probe"
+        ):
+            exhaustive_discovery(analytics, budget)
+    assert [
+        (event["log_level"], event["fallback"])
+        for event in logs
+        if event["event"] == "metric_eval_arrival_probe_unavailable"
+    ] == [("warning", "paged_repair")]
+    queries = [query for query, _, _ in analytics.calls]
+    assert not any(LEGACY_PROBE in query for query in queries)
+    assert not any(PAGED_EVAL_READ in query for query in queries)
+    assert budget.attempts == len(queries) == 1
 
 
 @pytest.mark.unit
