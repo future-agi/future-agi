@@ -11,7 +11,11 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { duplicateFlowIds, flowIdsAndAreas } from "./flow-ids.mjs";
+import {
+  annotationIds,
+  duplicateFlowIds,
+  flowIdsAndAreas,
+} from "./flow-ids.mjs";
 
 test("reads flow ids and areas from annotation literals", () => {
   const text = `test('OBS-E2E-001: x', { annotation: flowAnnotation({ id: 'OBS-E2E-001', area: "observe" }) });`;
@@ -72,17 +76,25 @@ test("only a flowAnnotation call claims an id; mentions, tables and other object
   );
 });
 
-test("a call is read to its own closing parenthesis, past brackets in strings and comments", () => {
-  const call = `test('x', { annotation: flowAnnotation({
-    // the (first) step's note
-    id: 'OBS-E2E-010', area: "observe", steps: ['open (the) dialog', "don't close it)"],
+test("only the top-level id of the annotation object claims; strings, comments, regexes and nested objects do not", () => {
+  // The real id comes after every decoy and after unbalanced brackets, so a
+  // reader that counts brackets or ids in strings and comments gets it wrong.
+  const spec = `const ACK = /^I've checked the (changes|files)$/;
+  test('x', { annotation: flowAnnotation({
+    // id: 'OBS-E2E-900', and a stray ( bracket
+    note: "id: 'OBS-E2E-901' )", extra: { id: 'OBS-E2E-902' }, steps: ['open (the) dialog', "don't"],
+    id: 'OBS-E2E-010', area: "observe",
   }) });
+  // annotation: flowAnnotation({ id: 'OBS-E2E-903' })
   const later = { id: 'OBS-E2E-011' };`;
+  assert.deepEqual(annotationIds(spec), ["OBS-E2E-010"]);
   assert.deepEqual(
     duplicateFlowIds([
-      ["flows/a.spec.ts", call],
+      ["flows/a.spec.ts", spec],
       ["flows/b.spec.ts", annotated("OBS-E2E-010")],
-      ["flows/c.spec.ts", annotated("OBS-E2E-011")],
+      ...["OBS-E2E-900", "OBS-E2E-901", "OBS-E2E-902", "OBS-E2E-903", "OBS-E2E-011"].map(
+        (id, i) => [`flows/decoy-${i}.spec.ts`, annotated(id)],
+      ),
     ]),
     [["OBS-E2E-010", ["flows/a.spec.ts", "flows/b.spec.ts"]]],
   );
@@ -160,4 +172,25 @@ test("the planning job runs the base commit's reader over the candidate's specs 
     'node "$RUNNER_TEMP/flow-ids/flow-ids.mjs" --duplicates "$RUNNER_TEMP/flow-ids/e2e"',
   ]);
   assert.ok(!/\b(yarn|npm|npx|python3?)\b/.test(step));
+});
+
+test("the --duplicates annotation escapes its paths, and an empty tree is a notice, not a pass", () => {
+  const script = fileURLToPath(new URL("./flow-ids.mjs", import.meta.url));
+  const root = mkdtempSync(path.join(os.tmpdir(), "flow-ids-"));
+  const run = () =>
+    execFileSync(process.execPath, [script, "--duplicates", root], {
+      encoding: "utf8",
+    });
+  try {
+    assert.match(run(), /^::notice title=Flow id check::No flow specs read/);
+    mkdirSync(path.join(root, "flows"), { recursive: true });
+    for (const name of ["100%.spec.ts", "other.spec.ts"])
+      writeFileSync(path.join(root, "flows", name), annotated("SIM-E2E-070"));
+    assert.throws(run, (err) => {
+      assert.match(err.stdout, /flows\/100%25\.spec\.ts and flows\/other\.spec\.ts/);
+      return true;
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

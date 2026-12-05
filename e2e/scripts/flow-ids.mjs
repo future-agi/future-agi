@@ -10,35 +10,87 @@ import { fileURLToPath } from "node:url";
 
 export const FLOW_ID = /['"]([A-Z]+-E2E-\d{3})['"]/g;
 const FLOW_AREA = /\barea:\s*['"]([^'"\n]+)['"]/g;
-// The id a flow claims is the `id:` literal of its flowAnnotation({...}) call,
-// the annotation the catalog check reads back from Playwright. An `id:` in a
-// table row or any other object claims nothing here, so flows built from a
-// table, and ids only mentioned, are left to the catalog check.
-const ANNOTATION_ID = /\bid:\s*['"]([A-Z]+-E2E-\d{3})['"]/;
+// The id a flow claims is the top-level `id:` literal of the object passed to
+// its flowAnnotation({...}) call, the annotation the catalog check reads back
+// from Playwright. An `id:` in a table row, a nested or any other object, a
+// string or a comment claims nothing here, and neither does a call that is
+// commented out; flows built from a table are left to the catalog check.
+const CLAIMED_ID = /^['"]([A-Z]+-E2E-\d{3})['"]/;
 
-// The text of each flowAnnotation(...) call, up to its closing parenthesis.
-// Strings and comments are skipped, so a bracket inside them does not count.
-function annotationCalls(text) {
-  const calls = [];
-  for (const start of text.matchAll(/\bflowAnnotation\s*\(/g)) {
-    let depth = 0;
-    let i = start.index + start[0].length - 1;
-    for (; i < text.length; i++) {
-      const c = text[i];
-      if (c === "'" || c === '"' || c === "`") {
-        for (i++; i < text.length && text[i] !== c; i++)
-          if (text[i] === "\\") i++;
-      } else if (c === "/" && text[i + 1] === "/") {
-        while (i < text.length && text[i] !== "\n") i++;
-      } else if (c === "/" && text[i + 1] === "*") {
-        const end = text.indexOf("*/", i + 2);
-        i = end === -1 ? text.length : end + 1;
-      } else if (c === "(") depth++;
-      else if (c === ")" && --depth === 0) break;
+// The source with comments and the contents of strings and regex literals
+// blanked to spaces (delimiters and line breaks kept), so offsets still match
+// and only code is read.
+function codeOnly(text) {
+  const out = text.split("");
+  const blank = (from, to) => {
+    for (let k = from; k < to; k++) if (text[k] !== "\n") out[k] = " ";
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "'" || c === '"' || c === "`") {
+      let j = i + 1;
+      while (j < text.length && text[j] !== c) j += text[j] === "\\" ? 2 : 1;
+      blank(i + 1, Math.min(j, text.length));
+      i = j;
+    } else if (c === "/" && text[i + 1] === "/") {
+      const end = text.indexOf("\n", i);
+      blank(i, end === -1 ? text.length : end);
+      i = end === -1 ? text.length : end;
+    } else if (c === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      const stop = end === -1 ? text.length : end + 2;
+      blank(i, stop);
+      i = stop - 1;
+    } else if (c === "/" && startsRegex(text, i)) {
+      // A regex literal: /couldn't/ must not open a string.
+      let j = i + 1;
+      let inClass = false;
+      for (; j < text.length && text[j] !== "\n"; j++) {
+        if (text[j] === "\\") j++;
+        else if (text[j] === "[") inClass = true;
+        else if (text[j] === "]") inClass = false;
+        else if (text[j] === "/" && !inClass) break;
+      }
+      if (text[j] === "/") {
+        blank(i + 1, j);
+        i = j;
+      }
     }
-    calls.push(text.slice(start.index, i + 1));
   }
-  return calls;
+  return out.join("");
+}
+
+// A slash opens a regex where a value is expected: after an operator or an
+// opening bracket, or after a keyword such as return. Elsewhere it divides.
+function startsRegex(text, at) {
+  let k = at - 1;
+  while (k >= 0 && /\s/.test(text[k])) k--;
+  if (k < 0 || "(,=:[!&|?{};+-*%<>~^".includes(text[k])) return true;
+  const word = /([A-Za-z_$][\w$]*)$/.exec(text.slice(Math.max(0, k - 11), k + 1));
+  return !!word && ["return", "typeof", "case", "in", "of", "await", "yield", "void", "delete", "new"].includes(word[1]);
+}
+
+// The flow ids a spec's flowAnnotation({...}) calls claim, in source order.
+export function annotationIds(text) {
+  const code = codeOnly(text);
+  const ids = [];
+  for (const call of code.matchAll(/\bflowAnnotation\s*\(\s*\{/g)) {
+    let depth = 0;
+    for (let i = call.index + call[0].length - 1; i < code.length; i++) {
+      const c = code[i];
+      if (c === "{" || c === "[" || c === "(") depth++;
+      else if (c === "}" || c === "]" || c === ")") {
+        if (--depth === 0) break;
+      } else if (depth === 1 && !/[\w$.]/.test(code[i - 1])) {
+        const key = /^id\s*:\s*/.exec(code.slice(i, i + 40));
+        if (!key) continue;
+        const id = CLAIMED_ID.exec(text.slice(i + key[0].length));
+        if (id) ids.push(id[1]);
+        break;
+      }
+    }
+  }
+  return ids;
 }
 
 const sortedUnique = (values) => [...new Set(values)].sort();
@@ -81,11 +133,9 @@ export function readFlowSpecTexts(e2eDir) {
 export function duplicateFlowIds(files) {
   const claims = new Map();
   for (const [file, text] of files)
-    for (const call of annotationCalls(text)) {
-      const m = ANNOTATION_ID.exec(call);
-      if (!m) continue;
-      if (!claims.has(m[1])) claims.set(m[1], new Set());
-      claims.get(m[1]).add(file);
+    for (const id of annotationIds(text)) {
+      if (!claims.has(id)) claims.set(id, new Set());
+      claims.get(id).add(file);
     }
   return [...claims]
     .filter(([, paths]) => paths.size > 1)
