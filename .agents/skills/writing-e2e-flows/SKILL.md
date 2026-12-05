@@ -58,8 +58,9 @@ a change does not touch stay as they are.
 - **No script in the page.** No `evaluate`, `$eval`, `dispatchEvent`, `setContent`,
   `waitForFunction` or `exposeFunction` — in the test or in any helper it calls.
 - **No faked requests.** No `page.route`, `routeFromHAR`, `setExtraHTTPHeaders` or
-  `extraHTTPHeaders`. A state the stack cannot
-  produce is a harness gap (step 0.5), not a mocked response.
+  `extraHTTPHeaders` on the browser. Headers or storage state on an API request context
+  (`request.newContext`, `newBackendRequest`) are seeding, not the browser's. A state the stack
+  cannot produce is a harness gap (step 0.5), not a mocked response.
 - **Seeding stays outside the browser.** Creating data through the API or the collector before the
   browser part is allowed, and is how a flow gets the rows a customer would already have.
 

@@ -404,6 +404,7 @@ function hit(mod, node, rule, span = node) {
 function isReference(n) {
   const p = n.parent;
   if (!p) return false;
+  if (ts.isShorthandPropertyAssignment(p)) return true;
   if (p.name === n || p.propertyName === n) return false;
   if (ts.isPropertyAccessExpression(p) && p.name === n) return false;
   if (ts.isImportClause(p) || ts.isNamespaceImport(p)) return false;
@@ -488,7 +489,13 @@ function reach(mod, node, out, seen, credit = true) {
   };
   for (const name of refs) {
     const found = declaration(mod, name);
-    if (found && isFunction(found[1])) go(found[0], found[1], false);
+    // A function, or an object literal (fixtures handed to extend by name or spread); never a
+    // call such as `base.extend(...)`, so `test` itself is not followed.
+    if (
+      found &&
+      (isFunction(found[1]) || ts.isObjectLiteralExpression(found[1]))
+    )
+      go(found[0], found[1], false);
   }
   for (const name of methods)
     for (const [m, fn] of methodsNamed(mod, name)) go(m, fn, true);
@@ -666,7 +673,7 @@ const isAncestor = (a, n) => {
 
 // changed: null for a new file (everything is read), or the Set of new-side changed line numbers; a
 // deletion is the half line after the line it follows (3.5: between lines 3 and 4), and
-// changed.hookDeletions lists those whose removed lines held a hook.
+// changed.hookDeletions lists the hunks whose removed lines held a hook.
 export function checkFile(file, changed, text) {
   const mod = loadModule(file, text);
   const hits = [];
@@ -754,8 +761,8 @@ export function checkFile(file, changed, text) {
     ts.forEachChild(n, visit);
   };
   if (changed === null || changed.size) visit(mod.sf);
-  // What the changed calls reach, outside this file; this file's own lines were judged above.
-  hits.push(...followed.hits.filter((h) => h.file !== file));
+  // What the changed calls reach, in this file or another.
+  hits.push(...followed.hits);
   return hits;
 }
 
@@ -770,8 +777,8 @@ function git(args, cwd) {
 }
 
 // The new-side line numbers a zero-context diff adds or changes. A pure deletion is the half line
-// after the line it follows, so it touches the test it was inside and not the one above it; one that
-// removed a hook is also listed in .hookDeletions.
+// after the line it follows, so it touches the test it was inside and not the one above it. A hunk
+// whose removed lines held a hook (deleted or replaced) is also listed in .hookDeletions.
 export function changedLines(diff) {
   const out = new Set();
   out.hookDeletions = [];
@@ -781,14 +788,13 @@ export function changedLines(diff) {
     if (!m) continue;
     const start = Number(m[1]);
     const count = m[2] === undefined ? 1 : Number(m[2]);
-    if (count === 0) {
-      out.add(start + 0.5);
-      const removed = hunk
-        .split("\n")
-        .filter((l) => l.startsWith("-"))
-        .join("\n");
-      if (HOOK_TEXT.test(removed)) out.hookDeletions.push(start + 0.5);
-    }
+    const at = count === 0 ? start + 0.5 : start;
+    if (count === 0) out.add(at);
+    const removed = hunk
+      .split("\n")
+      .filter((l) => l.startsWith("-"))
+      .join("\n");
+    if (HOOK_TEXT.test(removed)) out.hookDeletions.push(at);
     for (let n = start; n < start + count; n++) out.add(n);
   }
   return out;

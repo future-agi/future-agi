@@ -701,6 +701,83 @@ export async function openAs(browser: Browser, scopes: Scopes) {
   only(r, "injected session", "scopes.ts:5");
 });
 
+test("r2-H2: a sign-in hook replaced by other lines touches the tests it ran for", () => {
+  const r = run2({
+    base: { "e2e/flows/b/hook.spec.ts": HOOKED },
+    change: add({
+      "e2e/flows/b/hook.spec.ts": HOOKED.replace(
+        "test.beforeEach(async ({ page, actor }) => {\n  await enterThroughLogin(page, actor);\n});\n",
+        "// The sign-in moved to each test.\n",
+      ),
+    }),
+  });
+  only(r, "no sign-in through the page", "hook.spec.ts:5");
+});
+
+test("r2-H2: a changed helper's call to another helper in the same file is followed", () => {
+  const helpers = `import type { Page } from '@playwright/test';
+export async function deep(page: Page) {
+  await page.goto('/dashboard/skills');
+}
+export async function land(page: Page) {
+  await page.getByRole('link', { name: 'Home' }).click();
+}
+`;
+  const r = run2({
+    base: { "e2e/lib/two.ts": helpers },
+    change: add({
+      "e2e/lib/two.ts": helpers.replace(
+        "await page.getByRole('link', { name: 'Home' }).click();",
+        "await deep(page);",
+      ),
+    }),
+  });
+  only(r, "goto", "two.ts:3");
+});
+
+test("r2-H1: fixtures handed to extend by shorthand, by name or spread are read", () => {
+  const inject =
+    "await context.addInitScript(() => localStorage.setItem('accessToken', 't'));";
+  const shapes = {
+    shorthand: `const context = async ({ context }, use) => {
+  ${inject}
+  await use(context);
+};
+export const test = base.extend({ context });`,
+    named: `const shared = { context: async ({ context }, use) => {
+  ${inject}
+  await use(context);
+} };
+export const test = base.extend(shared);`,
+    spread: `const shared = { context: async ({ context }, use) => {
+  ${inject}
+  await use(context);
+} };
+export const test = base.extend({ ...shared });`,
+  };
+  for (const [shape, body] of Object.entries(shapes)) {
+    const lib = `import { test as base, expect } from '@playwright/test';
+${body}
+export { expect };
+`;
+    const spec = `import { test } from '../../lib/shaped';
+test('B-E2E-024: g', async ({ page }) => {
+  await page.goto('/auth/jwt/login');
+  ${CLICK}
+});
+`;
+    const r = run2({
+      base: { "e2e/lib/shaped.ts": lib },
+      change: add({ "e2e/flows/b/shaped.spec.ts": spec }),
+    });
+    assert.equal(r.code, 1, `${shape}\n${r.out}`);
+    assert.ok(
+      has(r, "injected session", "shaped.spec.ts:2"),
+      `${shape}\n${r.out}`,
+    );
+  }
+});
+
 test("r2-M1: a browserless test on the injecting fixture needs no sign-in", () => {
   const api = `import { test } from '../../lib/fixtures';
 test('B-E2E-007: g', async ({ actor }) => {
