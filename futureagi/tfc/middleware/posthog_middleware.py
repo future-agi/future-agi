@@ -101,6 +101,7 @@ class PostHogMiddleware:
             "content_type": response.get("Content-Type", ""),
             "environment": os.getenv("ENV_TYPE", "local"),
         }
+        properties.update(self._diagnostic_properties(request, response))
 
         # Add query params count (not values, for privacy)
         if request.GET:
@@ -135,3 +136,16 @@ class PostHogMiddleware:
             properties=properties,
             groups=groups,
         )
+
+    def _diagnostic_properties(self, request, response):
+        from tfc.middleware.posthog_diagnostics import diagnostic_properties
+
+        return diagnostic_properties(request, response)
+
+    def process_exception(self, request, exception):
+        # Record only the class name of an exception the view did not handle;
+        # returning None leaves Django's normal 500 handling unchanged.
+        from tfc.middleware.posthog_diagnostics import EXCEPTION_CLASS_ATTR
+
+        setattr(request, EXCEPTION_CLASS_ATTR, type(exception).__name__)
+        return None
