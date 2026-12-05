@@ -16,6 +16,11 @@ export const TERMINAL_RUN_STATUS_META = Object.freeze({
     role: "neutral",
     label: "Completed",
   }),
+  [LIVE_RUN_STATUS.STOP_REQUESTED]: Object.freeze({
+    status: LIVE_RUN_STATUS.STOP_REQUESTED,
+    role: "warning",
+    label: "Stop requested",
+  }),
   [LIVE_RUN_STATUS.STOPPED]: Object.freeze({
     status: LIVE_RUN_STATUS.STOPPED,
     role: "neutral",

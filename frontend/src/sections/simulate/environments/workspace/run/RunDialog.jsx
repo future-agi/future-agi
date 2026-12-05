@@ -12,6 +12,7 @@ import {
 } from "@mui/material";
 import ContentSkeleton from "src/components/content-skeleton";
 import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge/StatusBadge";
 import CustomTooltip from "src/components/tooltip";
 import { CAPABILITY, useCapabilities } from "src/hooks/useCapabilities";
 import {
@@ -40,6 +41,8 @@ import {
 } from "./runErrors";
 import {
   LIVE_RUN_PLAN_COPY,
+  READINESS_LINE_STATUS,
+  READINESS_LINE_STATUS_ROLE,
   RUN_SUBMIT_OUTCOME,
   formatExecutionLimits,
 } from "./liveRunPlan.constants";
@@ -693,6 +696,40 @@ export default function RunDialog({
     />
   );
 
+  const selectedScenarioTotal = Number.isInteger(selection?.requested)
+    ? selection.requested
+    : !runAll && Array.isArray(runIds)
+      ? runIds.length
+      : runAll && runSplit
+        ? splitKeys?.length ?? lockedVersion?.[runSplit] ?? 0
+        : Array.isArray(memberKeys)
+          ? memberKeys.length
+          : 0;
+  const cantStartReason =
+    planBlockers[0]?.message ||
+    readyView?.stateReason ||
+    readyView?.open?.find(
+      (item) => item.status === READINESS_LINE_STATUS.BLOCKED,
+    )?.reason ||
+    blocked ||
+    null;
+  const showCantStartSummary = Boolean(
+    liveViewEnabled &&
+      blockedForLivePlan &&
+      (hasPlanBlockers ||
+        readyView?.holdsRun ||
+        selection?.held_back?.count > 0),
+  );
+  const topHeldBackBox = Boolean(
+    showCantStartSummary && selection?.held_back?.count > 0,
+  );
+  const fallbackHeldBackCount =
+    showCantStartSummary && !topHeldBackBox
+      ? plan.data?.held_back > 0
+        ? plan.data.held_back
+        : selectedScenarioTotal
+      : 0;
+
   const body = (close) => {
     if (versions.isLoading) {
       return <ContentSkeleton variant="panel" rows={2} label={COPY.loading} />;
@@ -779,14 +816,128 @@ export default function RunDialog({
             {line}
           </Typography>
         )}
-        {selection && !blocked && Number.isInteger(selection.running) && (
-          <Typography
-            data-testid="run-will-run"
-            sx={{ typography: "s1", fontWeight: "fontWeightMedium" }}
+        {showCantStartSummary && (
+          <Stack
+            direction="row"
+            spacing={1.5}
+            alignItems="center"
+            data-testid="run-plan-cant-start-summary"
           >
-            {COPY.willRun(selection.running, selection.requested)}
-          </Typography>
+            <Typography
+              sx={{
+                typography: "s3",
+                color: "text.secondary",
+                width: 96,
+                flexShrink: 0,
+              }}
+            >
+              {LIVE_RUN_PLAN_COPY.readinessSummaryLabel}
+            </Typography>
+            <Stack
+              direction="row"
+              spacing={0.75}
+              alignItems="center"
+              sx={{ minWidth: 0, flex: 1 }}
+            >
+              <Box sx={{ flexShrink: 0 }}>
+                <StatusBadge
+                  status={READINESS_LINE_STATUS.BLOCKED}
+                  role={
+                    READINESS_LINE_STATUS_ROLE[READINESS_LINE_STATUS.BLOCKED]
+                  }
+                  label={LIVE_RUN_PLAN_COPY.cantStartTitle}
+                  variant="dot"
+                />
+              </Box>
+              {cantStartReason && (
+                <Typography
+                  noWrap
+                  sx={{
+                    typography: "s3",
+                    color: "text.secondary",
+                    minWidth: 0,
+                  }}
+                >
+                  {`· ${cantStartReason}`}
+                </Typography>
+              )}
+            </Stack>
+          </Stack>
         )}
+        {topHeldBackBox && (
+          <HeldBackBox
+            shownRows={readyView?.open.map((item) => item.rowId)}
+            selection={selection}
+          />
+        )}
+        {fallbackHeldBackCount > 0 && (
+          <Box
+            data-testid="run-plan-held-back-summary"
+            sx={{
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: 1,
+              p: 1.5,
+            }}
+          >
+            <Typography
+              sx={{ typography: "s2", mb: cantStartReason ? 0.75 : 0 }}
+            >
+              <Box component="span" sx={{ fontWeight: "fontWeightSemiBold" }}>
+                {COPY.heldBackTitle(fallbackHeldBackCount)}
+              </Box>
+              <Box component="span" sx={{ color: "text.secondary" }}>
+                {` · ${LIVE_RUN_PLAN_COPY.heldBackSubtitle}`}
+              </Box>
+            </Typography>
+            {cantStartReason && (
+              <Stack direction="row" spacing={1} alignItems="center">
+                <StatusBadge
+                  status={READINESS_LINE_STATUS.BLOCKED}
+                  role={
+                    READINESS_LINE_STATUS_ROLE[READINESS_LINE_STATUS.BLOCKED]
+                  }
+                  label=""
+                  variant="dot"
+                  sx={{ gap: 0, flexShrink: 0 }}
+                />
+                <Typography
+                  noWrap
+                  sx={{
+                    typography: "s3",
+                    color: "text.primary",
+                    flex: 1,
+                    minWidth: 0,
+                  }}
+                >
+                  {cantStartReason}
+                </Typography>
+                <Typography
+                  sx={{
+                    typography: "s3",
+                    color: "text.secondary",
+                    flexShrink: 0,
+                  }}
+                >
+                  {LIVE_RUN_PLAN_COPY.heldBackScenariosCount(
+                    fallbackHeldBackCount,
+                  )}
+                </Typography>
+              </Stack>
+            )}
+          </Box>
+        )}
+        {selection &&
+          !blocked &&
+          !showCantStartSummary &&
+          Number.isInteger(selection.running) && (
+            <Typography
+              data-testid="run-will-run"
+              sx={{ typography: "s1", fontWeight: "fontWeightMedium" }}
+            >
+              {COPY.willRun(selection.running, selection.requested)}
+            </Typography>
+          )}
         {showIntegratedReadiness && (
           <ReadyToRunSection
             envId={env?.id}
@@ -895,10 +1046,12 @@ export default function RunDialog({
             </Typography>
           </Stack>
         )}
-        <HeldBackBox
-          shownRows={readyView?.open.map((line) => line.rowId)}
-          selection={selection}
-        />
+        {!topHeldBackBox && (
+          <HeldBackBox
+            shownRows={readyView?.open.map((item) => item.rowId)}
+            selection={selection}
+          />
+        )}
         <ChangedSinceProvedBox warnings={changed} />
         <RunSeedLine
           seed={seed}

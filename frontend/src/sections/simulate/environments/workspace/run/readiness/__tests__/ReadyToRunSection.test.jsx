@@ -19,6 +19,11 @@ const startFix = vi.fn();
 
 vi.mock("src/api/simulate-environments/readiness", () => ({
   useRecheck: () => ({ mutate: recheck, reset, ...recheckResult }),
+  usePatchRunPlanBlocker: () => ({
+    mutate: vi.fn(),
+    isPending: false,
+    reset: vi.fn(),
+  }),
   useReadinessCases: (envId, { enabled }) => ({
     data: enabled
       ? cases.map((name, at) => ({ key: `k${at}`, name }))
@@ -579,5 +584,85 @@ describe("ReadyToRunSection", () => {
     render(<Section picks={picks} />);
     expect(screen.getByText(text)).toBeVisible();
     if (message) expect(screen.getByText(message)).toBeVisible();
+  });
+
+  it("dedupes Starts and replies (even with preflight fix) and Tools wired to the test world and renders Can't start when blocked", () => {
+    report = {
+      computed_at: "2026-12-05T00:00:00Z",
+      validation: { state: "ready" },
+      pairing: { evidence: "pair_certificate", agent_version: { id: "a1" } },
+      answer: { kind: "blocked" },
+      selection: {
+        requested: 4,
+        running: 0,
+        held_back: { count: 4, keys: [] },
+      },
+      areas: [
+        { id: "start_and_message", status: "blocked", rows: ["start"] },
+        {
+          id: "tool_binding",
+          status: "untested",
+          rows: ["tool_discovery", "tool_routing"],
+        },
+      ],
+      rows: [
+        {
+          id: "start",
+          area: "start_and_message",
+          status: "blocked",
+          measured: true,
+          reason: "Agent start-up check failed: Packaging",
+          affected: { count: 4 },
+          fix: { type: "preflight", action: "Fix packaging" },
+        },
+        {
+          id: "tool_discovery",
+          area: "tool_binding",
+          status: "untested",
+          measured: true,
+          reason: "Waits on start",
+          affected: { count: 4 },
+        },
+      ],
+    };
+
+    render(
+      <Section
+        planBlockers={[
+          {
+            code: "runtime_native_command_missing",
+            field: "start_command",
+            message: "No start command configured for this agent.",
+            fix: "Add the command that starts your agent server, then save and re-check.",
+          },
+        ]}
+        planReadinessLines={[
+          {
+            check: "start",
+            status: "blocked",
+            detail: "Missing start command",
+          },
+          {
+            check: "tool_routing",
+            status: "untested",
+            detail: "Waits on tool_discovery",
+          },
+          { check: "message", status: "untested", detail: "Waits on start" },
+        ]}
+      />,
+    );
+
+    const readyCard = screen.getByTestId("ready-to-run");
+    expect(readyCard).toHaveTextContent("Can't start");
+    expect(readyCard).toHaveTextContent("1 blocker to fix");
+    expect(readyCard).not.toHaveTextContent("Ready to run");
+    expect(screen.getAllByText("Starts and replies")).toHaveLength(1);
+    expect(
+      screen.queryByText(/Agent start-up check failed/i),
+    ).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Tools wired to the test world/)).toHaveLength(
+      1,
+    );
+    expect(screen.getByText(/One-turn messages: Untested/)).toBeInTheDocument();
   });
 });

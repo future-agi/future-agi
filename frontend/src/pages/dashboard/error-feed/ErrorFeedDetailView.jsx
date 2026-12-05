@@ -414,16 +414,22 @@ export default function ErrorFeedDetailView() {
                 minWidth={0}
                 sx={{ pl: shared ? 0 : 4 }}
               >
-                <Tooltip arrow title="Error type">
-                  <Chip
-                    size="small"
-                    label={currentError.error.type
-                      .replace(/Error$/, "")
-                      .replace(/([A-Z])/g, " $1")
-                      .trim()}
-                    sx={{ flexShrink: 0 }}
-                  />
-                </Tooltip>
+                {(() => {
+                  const errorTypeLabel = (currentError.error?.type || "")
+                    .replace(/Error$/, "")
+                    .replace(/([A-Z])/g, " $1")
+                    .trim();
+                  if (!errorTypeLabel) return null;
+                  return (
+                    <Tooltip arrow title="Error type">
+                      <Chip
+                        size="small"
+                        label={errorTypeLabel}
+                        sx={{ flexShrink: 0 }}
+                      />
+                    </Tooltip>
+                  );
+                })()}
                 {/* On the chip's line, not one of its own — the header stays two rows. */}
                 <EscalationReason issue={currentError} inline />
               </Stack>

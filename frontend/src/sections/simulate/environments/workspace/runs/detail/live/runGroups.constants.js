@@ -62,7 +62,8 @@ export const RUN_GROUP_COPY = Object.freeze({
     previousPage: "Previous",
     nextPage: "Next",
     cancel: "Cancel",
-    submitLabel: (totalCount) => `Run in ${totalCount}`,
+    submitLabel: (totalCount) =>
+      totalCount > 1 ? `Run in ${totalCount}` : "Run in environments",
     submittingLabel: "Starting…",
     partialFailureTitle: (startedCount, totalCount) =>
       `${startedCount} of ${totalCount} runs started`,

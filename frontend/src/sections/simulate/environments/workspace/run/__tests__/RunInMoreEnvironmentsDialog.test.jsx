@@ -261,7 +261,10 @@ describe("RunInMoreEnvironmentsDialog & RunSimulationMenu (LV-F13 / T19)", () =>
       within(dialog).getByTestId("run-group-validation"),
     ).toHaveTextContent("Pick at least one");
     expect(
-      within(dialog).getByRole("button", { name: "Run in 1" }),
+      within(dialog).queryByRole("button", { name: "Run in 1" }),
+    ).toBeNull();
+    expect(
+      within(dialog).getByRole("button", { name: "Run in environments" }),
     ).toBeDisabled();
 
     await user.click(within(dialog).getByText("Billing Escalation Desk"));
@@ -1007,5 +1010,16 @@ describe("RunInMoreEnvironmentsDialog & RunSimulationMenu (LV-F13 / T19)", () =>
     expect(
       within(popoverDialog).getByTestId("run-group-validation"),
     ).toHaveTextContent("Pick at least one");
+    expect(
+      within(popoverDialog).queryByRole("button", { name: "Run in 1" }),
+    ).toBeNull();
+    expect(
+      within(popoverDialog).getByRole("button", {
+        name: "Run in environments",
+      }),
+    ).toBeDisabled();
+    const popoverPaper = popoverDialog.closest(".MuiPopover-paper");
+    expect(popoverPaper).not.toBeNull();
+    expect(window.getComputedStyle(popoverPaper).backgroundImage).toBe("none");
   });
 });

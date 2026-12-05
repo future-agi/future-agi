@@ -19,9 +19,10 @@ import SavedCredentials from "./SavedCredentials";
 import Spinner from "./Spinner";
 import useMissingCredentials from "./useMissingCredentials";
 import {
-  BLOCKER_FIELD_META,
   BLOCKER_TO_CHECK_ID,
   READINESS_LINE_STATUS,
+  dedupeReadinessLines,
+  formatReadinessCheckLabel,
 } from "../liveRunPlan.constants";
 import {
   RunPlanBlockersList,
@@ -137,9 +138,11 @@ export default function ReadyToRunSection({
   const runRecheck = (from = null) => {
     setPressed(from);
     retryAgent.reset();
-    recheck.mutate(picks, {
-      onSettled: () => onAfterRecheck?.(),
-    });
+    if (onAfterRecheck) {
+      recheck.mutate(picks, { onSettled: () => onAfterRecheck() });
+    } else {
+      recheck.mutate(picks);
+    }
   };
   const runRetryAgent = (from = null) => {
     setPressed(from);
@@ -165,21 +168,10 @@ export default function ReadyToRunSection({
       .map((blocker) => BLOCKER_TO_CHECK_ID[blocker.code])
       .filter(Boolean),
   );
-  const editableBlockerCheckIds = new Set(
-    planBlockers
-      .filter((blocker) =>
-        Boolean(blocker.field && BLOCKER_FIELD_META[blocker.field]),
-      )
-      .map((blocker) => BLOCKER_TO_CHECK_ID[blocker.code])
-      .filter(Boolean),
-  );
   const keepCapabilityLine = (line) =>
-    !(
-      line.rowId &&
-      editableBlockerCheckIds.has(line.rowId) &&
-      line.fix?.type !== "preflight"
-    );
+    !(line.rowId && planBlockerCheckIds.has(line.rowId));
   const visibleOpen = view.open.filter(keepCapabilityLine);
+  const visibleLimits = view.limits.filter(keepCapabilityLine);
   const visibleGroups = view.groups
     ? Object.fromEntries(
         Object.entries(view.groups).map(([groupName, items]) => [
@@ -193,9 +185,17 @@ export default function ReadyToRunSection({
       Object.values(visibleGroups).some((items) => items.length > 0),
   );
   const renderedCapabilityCheckIds = new Set([
+    ...planBlockerCheckIds,
     ...visibleOpen.map((line) => line.rowId).filter(Boolean),
-    ...view.limits.map((line) => line.rowId).filter(Boolean),
+    ...visibleLimits.map((line) => line.rowId).filter(Boolean),
   ]);
+  const renderedAreaIds = new Set([
+    ...visibleOpen.map((line) => line.area).filter(Boolean),
+    ...visibleLimits.map((line) => line.area).filter(Boolean),
+  ]);
+  const renderedAreaLabels = new Set(
+    [...renderedAreaIds].map((areaId) => areaLabel(areaId)),
+  );
   const readyAreaSet = new Set(view.ready);
   const rowAreaById = new Map();
   (readiness.data?.areas || []).forEach((area) => {
@@ -214,13 +214,26 @@ export default function ReadyToRunSection({
       })
       .map((row) => row.id),
   );
-  const extraPlanReadinessLines = planReadinessLines.filter((line) => {
-    if (editableBlockerCheckIds.has(line.check)) return false;
-    if (renderedCapabilityCheckIds.has(line.check)) return false;
+  const extraPlanReadinessLines = dedupeReadinessLines(
+    planReadinessLines,
+    renderedCapabilityCheckIds,
+  ).filter((line) => {
     if (
       line.status === READINESS_LINE_STATUS.SUPPORTED &&
       supportedCapabilityCheckIds.has(line.check)
     ) {
+      return false;
+    }
+    const lineLabel = formatReadinessCheckLabel(line.check);
+    const lineAreaId = rowAreaById.get(line.check);
+    if (
+      lineAreaId &&
+      renderedAreaIds.has(lineAreaId) &&
+      lineLabel === areaLabel(lineAreaId)
+    ) {
+      return false;
+    }
+    if (renderedAreaLabels.has(lineLabel)) {
       return false;
     }
     return true;
@@ -317,7 +330,9 @@ export default function ReadyToRunSection({
       >
         <Typography noWrap sx={{ typography: "s2", flex: 1, minWidth: 0 }}>
           <Box component="span" sx={{ fontWeight: "fontWeightSemiBold" }}>
-            {COPY.title}
+            {!checking && (blockers > 0 || view.holdsRun)
+              ? COPY.cantStartTitle
+              : COPY.title}
           </Box>
           <Box component="span" sx={{ color: "text.secondary" }}>
             {` · ${checking ? COPY.checkingPair : COPY.blockers(blockers)}`}
@@ -376,7 +391,7 @@ export default function ReadyToRunSection({
             />
           )
         : visibleOpen.map((line) => renderLine(line))}
-      {view.limits.map((line) => (
+      {visibleLimits.map((line) => (
         <Stack
           key={line.area}
           direction="row"
@@ -435,7 +450,7 @@ export default function ReadyToRunSection({
           >
             {COPY.moreReady(
               readyLabels,
-              view.open.length === 0 && view.limits.length === 0,
+              visibleOpen.length === 0 && visibleLimits.length === 0,
             )}
           </Typography>
         </Stack>

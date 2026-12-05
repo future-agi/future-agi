@@ -73,7 +73,7 @@ function renderWithProviders(ui) {
   }
   Wrapper.propTypes = { children: PropTypes.node.isRequired };
 
-  return render(ui, { wrapper: Wrapper });
+  return { ...render(ui, { wrapper: Wrapper }), queryClient };
 }
 
 describe("LiveRunGroupBar (LV-F13 / T19)", () => {
@@ -375,5 +375,66 @@ describe("LiveRunGroupBar (LV-F13 / T19)", () => {
 
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Customer Support Line")).toBeVisible();
+  });
+
+  it("syncs the current member chip counts and status from the live run snapshot cache so header and group bar never disagree", async () => {
+    axiosGetMock.mockResolvedValueOnce({
+      data: {
+        ...LIVE_VIEW_FIXTURES.runGroupDetail,
+        members: [
+          {
+            ...LIVE_VIEW_FIXTURES.runGroupDetail.members[0],
+            status: "running",
+            counts: {
+              total: 4,
+              queued: 2,
+              running: 1,
+              grading: 0,
+              done: 1,
+              passed: 1,
+              failed: 0,
+              not_scored: 0,
+              interrupted: 0,
+              not_started: 0,
+            },
+          },
+          LIVE_VIEW_FIXTURES.runGroupDetail.members[1],
+        ],
+      },
+    });
+
+    const { liveRunKey } = await import(
+      "src/api/simulate-environments/liveRun"
+    );
+    const { queryClient } = renderWithProviders(
+      <LiveRunGroupBar
+        group={GROUP_REF}
+        currentExecutionId={LIVE_VIEW_IDS.testExecutionId}
+      />,
+    );
+    queryClient.setQueryData(liveRunKey(LIVE_VIEW_IDS.testExecutionId), {
+      run: {
+        status: "running",
+        counts: {
+          total: 4,
+          queued: 3,
+          running: 1,
+          grading: 0,
+          done: 0,
+          passed: 0,
+          failed: 0,
+          not_scored: 0,
+          interrupted: 0,
+          not_started: 0,
+        },
+      },
+    });
+
+    const currentPill = await screen.findByTestId(
+      `run-group-member-${LIVE_VIEW_IDS.environmentId}`,
+    );
+    expect(currentPill).toHaveTextContent("0/4 done");
+    expect(currentPill).not.toHaveTextContent("1/4 done");
+    expect(currentPill).not.toHaveTextContent("1 passed");
   });
 });

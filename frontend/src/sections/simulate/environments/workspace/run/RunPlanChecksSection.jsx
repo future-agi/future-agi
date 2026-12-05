@@ -16,10 +16,12 @@ import { boxSx, lineSx } from "./readiness/readinessStyles";
 import {
   BLOCKER_CODE_TITLE,
   BLOCKER_FIELD_META,
+  BLOCKER_TO_CHECK_ID,
   LIVE_RUN_PLAN_COPY as COPY,
   READINESS_LINE_STATUS,
   READINESS_LINE_STATUS_LABEL,
   READINESS_LINE_STATUS_ROLE,
+  dedupeReadinessLines,
   formatReadinessCheckLabel,
   formatReadinessDetail,
 } from "./liveRunPlan.constants";
@@ -311,11 +313,12 @@ RunPlanBlockersList.propTypes = {
 };
 
 export function RunPlanReadinessRows({ readinessLines = [], busy = false }) {
-  if (!readinessLines.length) return null;
+  const uniqueReadinessLines = dedupeReadinessLines(readinessLines);
+  if (!uniqueReadinessLines.length) return null;
 
   return (
     <Box data-testid="run-plan-readiness-lines">
-      {readinessLines.map((line) => {
+      {uniqueReadinessLines.map((line) => {
         const checkLabel = formatReadinessCheckLabel(line.check);
         const statusLabel =
           READINESS_LINE_STATUS_LABEL[line.status] || line.status;
@@ -404,6 +407,15 @@ export default function RunPlanChecksSection({
 
   const isBusy = rechecking || sending;
   const blockerCount = blockers.length;
+  const blockerCheckIds = new Set(
+    blockers
+      .map((blocker) => BLOCKER_TO_CHECK_ID[blocker.code])
+      .filter(Boolean),
+  );
+  const visibleReadinessLines = dedupeReadinessLines(
+    readinessLines,
+    blockerCheckIds,
+  );
   const recheckError = recheck.isError ? recheck.error : null;
   const answer = recheck.data?.validation;
   const cantCheck = answer?.state === "unavailable";
@@ -444,7 +456,9 @@ export default function RunPlanChecksSection({
       >
         <Typography noWrap sx={{ typography: "s2", flex: 1, minWidth: 0 }}>
           <Box component="span" sx={{ fontWeight: "fontWeightSemiBold" }}>
-            {COPY.readinessTitle}
+            {!isBusy && blockerCount > 0
+              ? COPY.cantStartTitle
+              : COPY.readinessTitle}
           </Box>
           <Box component="span" sx={{ color: "text.secondary" }}>
             {` · ${isBusy ? READY_TO_RUN_COPY.checkingPair : COPY.readinessBlockers(blockerCount)}`}
@@ -491,7 +505,10 @@ export default function RunPlanChecksSection({
         onSavingChange={setSavingBlocker}
       />
 
-      <RunPlanReadinessRows readinessLines={readinessLines} busy={isBusy} />
+      <RunPlanReadinessRows
+        readinessLines={visibleReadinessLines}
+        busy={isBusy}
+      />
     </Box>
   );
 }

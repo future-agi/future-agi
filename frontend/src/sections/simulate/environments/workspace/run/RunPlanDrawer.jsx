@@ -239,20 +239,48 @@ export default function RunPlanDrawer({
         </Stack>
         <Stack
           spacing={2}
-          sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2, py: 1 }}
+          sx={{
+            flex: 1,
+            minHeight: 0,
+            overflowY: "auto",
+            px: 2,
+            pt: 1,
+            pb: 2,
+          }}
         >
           {children(close)}
         </Stack>
-        {banner && <Box sx={{ px: 2, pb: 1.5 }}>{banner}</Box>}
+        {banner && (
+          <Box
+            data-testid="run-plan-drawer-banner"
+            sx={{
+              pl: 2,
+              // Clear of the app's floating assistant button at bottom-right.
+              pr: 9,
+              py: 1.5,
+              flexShrink: 0,
+              borderTop: "1px solid",
+              borderColor: "divider",
+              bgcolor: "background.paper",
+            }}
+          >
+            {banner}
+          </Box>
+        )}
         <Stack
           direction="row"
           spacing={1}
           justifyContent="flex-end"
+          data-testid="run-plan-drawer-footer"
           sx={{
-            px: 2,
+            pl: 2,
+            // Clear of the app's floating assistant button at bottom-right.
+            pr: 9,
             py: 1.5,
+            flexShrink: 0,
             borderTop: "1px solid",
             borderColor: "divider",
+            bgcolor: "background.paper",
           }}
         >
           {footer(close)}

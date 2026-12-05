@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
+import * as notistack from "notistack";
 import { alpha } from "@mui/material/styles";
 import {
   Box,
@@ -20,6 +21,7 @@ import {
 import { fToNow } from "src/utils/format-time";
 import { dataColor } from "../../runs.constants";
 import { stopTipOf } from "../../runStop";
+import { cancellingRunToastKey } from "./liveStop.constants";
 import RunCostDrawer from "./RunCostDrawer";
 import {
   RUN_COST_COPY,
@@ -106,6 +108,19 @@ export default function RunResultsHeader({
   );
 
   const resolvedExecutionId = executionId ?? run?.test_execution_id ?? null;
+
+  useEffect(() => {
+    if (!isTerminal || !resolvedExecutionId) return;
+    const toastKey = cancellingRunToastKey(resolvedExecutionId);
+    if (
+      toastKey &&
+      Object.prototype.hasOwnProperty.call(notistack, "closeSnackbar") &&
+      typeof notistack.closeSnackbar === "function"
+    ) {
+      notistack.closeSnackbar(toastKey);
+    }
+  }, [isTerminal, resolvedExecutionId]);
+
   const shouldFetchCost = Boolean(
     isTerminal && resolvedExecutionId && costProp === undefined,
   );

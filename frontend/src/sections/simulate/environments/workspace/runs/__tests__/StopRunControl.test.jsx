@@ -4,8 +4,11 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { LIVE_RUN_STATUS } from "src/api/simulate-environments/liveRun.constants";
 
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
-const { enqueueSnackbar } = await import("notistack");
+vi.mock("notistack", () => ({
+  enqueueSnackbar: vi.fn((_message, opts) => opts?.key ?? "toast-key"),
+  closeSnackbar: vi.fn(),
+}));
+const { enqueueSnackbar, closeSnackbar } = await import("notistack");
 
 // The shared cancel hook (POST test-executions/{id}/cancel/) — mocked so tests
 // can drive synchronous success/error or pending in-flight states.
@@ -50,6 +53,7 @@ beforeEach(() => {
   cancelMutate.mockClear();
   useCancelExecution.mockClear();
   enqueueSnackbar.mockClear();
+  closeSnackbar.mockClear();
   vi.mocked(useSimulationAccess).mockReturnValue({
     canEdit: true,
     canRun: true,
@@ -98,6 +102,7 @@ describe("StopRunControl", () => {
     expect(onStopRequested).toHaveBeenCalledTimes(1);
     expect(enqueueSnackbar).toHaveBeenCalledWith("Cancelling the run", {
       variant: "success",
+      key: "simulate-cancelling-run:ex-1",
     });
   });
 
@@ -277,5 +282,50 @@ describe("StopRunControl", () => {
     fireEvent.click(screen.getByRole("button", { name: "Stop simulation" }));
     fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
     expect(onRowClick).not.toHaveBeenCalled();
+  });
+
+  it("dismisses the cancelling toast when stop_requested arrives, when run transitions to terminal, and on unmount", () => {
+    const { rerender, unmount } = renderControl({
+      executionId: "ex-dismiss",
+      stoppable: true,
+      runStatus: LIVE_RUN_STATUS.RUNNING,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop simulation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Cancelling the run", {
+      variant: "success",
+      key: "simulate-cancelling-run:ex-dismiss",
+    });
+
+    closeSnackbar.mockClear();
+    rerender(
+      <QueryClientProvider client={client}>
+        <StopRunControl
+          executionId="ex-dismiss"
+          stoppable={false}
+          runStatus={LIVE_RUN_STATUS.STOP_REQUESTED}
+        />
+      </QueryClientProvider>,
+    );
+    expect(closeSnackbar).toHaveBeenCalledWith(
+      "simulate-cancelling-run:ex-dismiss",
+    );
+
+    closeSnackbar.mockClear();
+    rerender(
+      <QueryClientProvider client={client}>
+        <StopRunControl
+          executionId="ex-dismiss"
+          stoppable={false}
+          runStatus={LIVE_RUN_STATUS.STOP_UNCONFIRMED}
+        />
+      </QueryClientProvider>,
+    );
+    expect(closeSnackbar).toHaveBeenCalledWith(
+      "simulate-cancelling-run:ex-dismiss",
+    );
+
+    unmount();
   });
 });

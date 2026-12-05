@@ -38,15 +38,32 @@ export default function RunSubmitOutcomeBanner({
             onClick={() =>
               onFindSubmittedRun?.(unconfirmedSubmission.idempotencyKey)
             }
+            sx={{ whiteSpace: "nowrap" }}
           >
             {findingSubmittedRun
               ? COPY.findingSubmittedRun
               : COPY.findSubmittedRun}
           </Button>
         }
-        sx={{ alignItems: "center" }}
+        sx={{
+          alignItems: "flex-start",
+          flexWrap: "wrap",
+          rowGap: 1,
+          "& .MuiAlert-message": {
+            minWidth: 0,
+            flex: "1 1 220px",
+            overflowWrap: "break-word",
+          },
+          "& .MuiAlert-action": {
+            pt: 0,
+            pl: 1,
+            ml: "auto",
+            alignSelf: "center",
+            flexShrink: 0,
+          },
+        }}
       >
-        <Typography sx={{ typography: "s2" }}>
+        <Typography sx={{ typography: "s2", overflowWrap: "break-word" }}>
           {COPY.submitUnconfirmedMessage}
         </Typography>
         {findSubmittedRunError && (
@@ -72,7 +89,18 @@ export default function RunSubmitOutcomeBanner({
 
   if (notCreatedError) {
     return (
-      <Alert severity="error" role="alert" data-testid="run-submit-not-created">
+      <Alert
+        severity="error"
+        role="alert"
+        data-testid="run-submit-not-created"
+        sx={{
+          alignItems: "flex-start",
+          "& .MuiAlert-message": {
+            minWidth: 0,
+            overflowWrap: "break-word",
+          },
+        }}
+      >
         {formatRunNotCreatedMessage(notCreatedError)}
       </Alert>
     );

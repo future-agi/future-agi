@@ -1,13 +1,16 @@
 import PropTypes from "prop-types";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Typography } from "@mui/material";
-import { enqueueSnackbar } from "notistack";
+import * as notistack from "notistack";
 import { useQueryClient } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { useCancelExecution } from "src/sections/common/simulation/hooks/useCancelExecution";
 import { liveRunKey } from "src/api/simulate-environments/liveRun";
-import { LIVE_RUN_STATUS } from "src/api/simulate-environments/liveRun.constants";
+import {
+  LIVE_RUN_STATUS,
+  isTerminalLiveRunStatus,
+} from "src/api/simulate-environments/liveRun.constants";
 import { refusalText } from "../evals/refusalText";
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
@@ -15,7 +18,18 @@ import { WORKSPACE_COPY } from "../workspace.constants";
 import {
   LIVE_STOP_COPY,
   STOPPABLE_LIVE_RUN_STATUSES,
+  cancellingRunToastKey,
 } from "./detail/live/liveStop.constants";
+
+const closeSnackbarSafely = (key) => {
+  if (
+    key != null &&
+    Object.prototype.hasOwnProperty.call(notistack, "closeSnackbar") &&
+    typeof notistack.closeSnackbar === "function"
+  ) {
+    notistack.closeSnackbar(key);
+  }
+};
 
 /**
  * Stop a live simulation run, from the runs table or the run-detail header.
@@ -38,7 +52,11 @@ export default function StopRunControl({
       ? Boolean(stoppable)
       : STOPPABLE_LIVE_RUN_STATUSES.has(runStatus);
 
-  // Gate before any hook so a finished run (most rows) costs nothing.
+  useEffect(() => {
+    if (!executionId || !isTerminalLiveRunStatus(runStatus)) return;
+    closeSnackbarSafely(cancellingRunToastKey(executionId));
+  }, [executionId, runStatus]);
+
   if (!executionId || (!isStoppable && !isServerStopRequested)) return null;
   return (
     <StopRunButton
@@ -63,10 +81,28 @@ function StopRunButton({ executionId, label, stopRequested, onStopRequested }) {
   const [confirming, setConfirming] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const toastKeyRef = useRef(null);
   const wasStopRequestedRef = useRef(stopRequested);
   const queryClient = useQueryClient();
   const cancel = useCancelExecution({ errorHandled: true });
   const { canRun } = useSimulationAccess();
+
+  const dismissCancellingToast = useCallback((targetExecutionId) => {
+    if (toastKeyRef.current != null) {
+      closeSnackbarSafely(toastKeyRef.current);
+      toastKeyRef.current = null;
+    }
+    closeSnackbarSafely(cancellingRunToastKey(targetExecutionId));
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      dismissCancellingToast(executionId);
+    };
+  }, [dismissCancellingToast, executionId]);
 
   useEffect(() => {
     setConfirming(false);
@@ -75,12 +111,14 @@ function StopRunButton({ executionId, label, stopRequested, onStopRequested }) {
   }, [executionId]);
 
   useEffect(() => {
-    if (wasStopRequestedRef.current && !stopRequested) {
+    if (stopRequested) {
+      dismissCancellingToast(executionId);
+    } else if (wasStopRequestedRef.current) {
       setSubmitted(false);
       submittingRef.current = false;
     }
     wasStopRequestedRef.current = stopRequested;
-  }, [stopRequested]);
+  }, [dismissCancellingToast, executionId, stopRequested]);
 
   const isStopLocked = stopRequested || submitted || cancel.isPending;
   const isDisabled = !canRun || isStopLocked;
@@ -105,7 +143,16 @@ function StopRunButton({ executionId, label, stopRequested, onStopRequested }) {
         });
         queryClient.invalidateQueries({ queryKey: liveRunKey(executionId) });
         onStopRequested?.();
-        enqueueSnackbar(LIVE_STOP_COPY.cancellingToast, { variant: "success" });
+        if (!mountedRef.current || wasStopRequestedRef.current) {
+          dismissCancellingToast(executionId);
+          return;
+        }
+        const deterministicKey = cancellingRunToastKey(executionId);
+        toastKeyRef.current =
+          notistack.enqueueSnackbar(LIVE_STOP_COPY.cancellingToast, {
+            variant: "success",
+            ...(deterministicKey ? { key: deterministicKey } : {}),
+          }) ?? deterministicKey;
       },
       // A 409 is the server declining to stop this run (a finished run whose
       // evals are being graded again) and says why; any other failure keeps
@@ -113,7 +160,8 @@ function StopRunButton({ executionId, label, stopRequested, onStopRequested }) {
       onError: (error) => {
         submittingRef.current = false;
         setSubmitted(false);
-        enqueueSnackbar(
+        dismissCancellingToast(executionId);
+        notistack.enqueueSnackbar(
           error?.statusCode === 409
             ? refusalText(error, LIVE_STOP_COPY.stopFallbackError)
             : LIVE_STOP_COPY.stopFallbackError,

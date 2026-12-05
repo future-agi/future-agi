@@ -874,7 +874,18 @@ export default function RunInMoreEnvironmentsDialog({
         transformOrigin={{ vertical: "top", horizontal: "right" }}
         slotProps={{
           paper: {
-            sx: { width: 420, maxWidth: "calc(100vw - 32px)", mt: 0.5 },
+            elevation: 8,
+            sx: {
+              width: 420,
+              maxWidth: "calc(100vw - 32px)",
+              mt: 0.5,
+              bgcolor: "background.paper",
+              backgroundImage: "none",
+              backdropFilter: "none",
+              WebkitBackdropFilter: "none",
+              border: "1px solid",
+              borderColor: "divider",
+            },
           },
         }}
       >
