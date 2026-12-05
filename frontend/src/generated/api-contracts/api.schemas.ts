@@ -18138,6 +18138,10 @@ export interface SkillsContextDraftSaveApi {
   note: string;
 }
 
+export interface SkillsHubEmptyRequestApi {
+  [key: string]: unknown;
+}
+
 export interface SkillsContextHeadAcknowledgmentApi {
   /** @minimum 1 */
   revision: number;
@@ -22747,10 +22751,6 @@ export interface SkillsHubDraftRequestApi {
   base_version: number | null;
   /** @minimum 0 */
   revision: number;
-}
-
-export interface SkillsHubEmptyRequestApi {
-  [key: string]: unknown;
 }
 
 export interface SkillsHubPublishOptionsApi {
@@ -62847,6 +62847,13 @@ export const ModelHubSkillsContextsConsumersListWindowDays = {
   NUMBER_30: 30,
   NUMBER_90: 90,
 } as const;
+
+export type ModelHubSkillsContextsDraftDeleteParams = {
+  /**
+   * @minimum 1
+   */
+  revision: number;
+};
 
 export type ModelHubSkillsContextsDraftFilesListParams = {
   /**
