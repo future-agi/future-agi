@@ -29842,6 +29842,8 @@ export interface HarnessBenchmarkCatalogEntryApi {
   family: string;
   /** @minLength 1 */
   domain: string;
+  category?: string;
+  runner_kind?: string;
   /** @minLength 1 */
   modality: string;
   /** @minLength 1 */
@@ -30161,6 +30163,8 @@ export interface HarnessBenchmarkImportApi {
   metric_name: string;
   /** @minLength 1 */
   agent_type: string;
+  category?: string;
+  runner_kind?: string;
   determinism: HarnessBenchmarkImportApiDeterminism;
   deterministic_checks: string[];
   llm_judged_checks: string[];
@@ -39834,6 +39838,8 @@ export interface HarnessBenchmarkVerdictApi {
   outputs_matched?: boolean;
   env_assertions_matched?: boolean;
   nl_assertions_matched?: boolean;
+  fail_to_pass_matched?: boolean;
+  pass_to_pass_matched?: boolean;
   reward_basis?: string[];
   turns_used?: number;
   max_turns?: number;
