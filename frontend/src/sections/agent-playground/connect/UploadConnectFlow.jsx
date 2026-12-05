@@ -257,7 +257,14 @@ export default function UploadConnectFlow({
               : `${name.trim()} connected; we're reading it now`,
             { variant: data.exists ? "info" : "success" },
           );
-          if (onConnected) onConnected(data.agent_id);
+          // Embedded drawers take the connected agent back instead of opening it.
+          if (onConnected)
+            onConnected({
+              id: data.agent_id,
+              name: name.trim(),
+              modality: "text",
+              source: "archive",
+            });
           else navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
         },
         onError: (e) => {
@@ -497,6 +504,7 @@ export default function UploadConnectFlow({
 
 UploadConnectFlow.propTypes = {
   onComplete: PropTypes.func,
+  // Embedded drawers take the new agent back instead of opening it.
   onConnected: PropTypes.func,
   onBusyChange: PropTypes.func,
   draftKey: PropTypes.string,

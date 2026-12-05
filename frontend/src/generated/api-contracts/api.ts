@@ -270,6 +270,7 @@ import type {
   ApiTracesSpanAttributeDetailListParams,
   ApiTracesSpanAttributeKeysListParams,
   ApiTracesSpanAttributeValuesListParams,
+  ApplyPlanRequestApi,
   AskCheckRequestApi,
   AskCheckResponseApi,
   AskDetailResponseApi,
@@ -350,6 +351,8 @@ import type {
   CompositeEvalExecuteResponseApi,
   CompositeEvalUpdateRequestApi,
   ConditionalColumnRequestApi,
+  ConfigPlanListResponseApi,
+  ConfigPlanResponseApi,
   ConnectedAgentResponseApi,
   ConversationCreateRequestApi,
   ConversationDetailResponseApi,
@@ -365,6 +368,7 @@ import type {
   CreateLinearIssueResponseApi,
   CreateNodeApi,
   CreateNodeConnectionApi,
+  CreatePlanRequestApi,
   CreatePromptSimulationRequestApi,
   CreateReplaySessionApi,
   CreateRunTestApi,
@@ -1335,6 +1339,7 @@ import type {
   ReserveGroupingCallApi,
   ResetAnnotationsRequestApi,
   ReviewItemRequestApi,
+  RollbackPlanRequestApi,
   RootSpansResponseApi,
   RunAnalyticsV3ResponseApi,
   RunCallsV3ResponseApi,
@@ -2112,6 +2117,8 @@ import type {
   WebAuthnCredentialApi,
   WebhookIngestResponseApi,
   WebhookLogsRequestApi,
+  WorkspaceConfigPlansListParams,
+  WorkspaceConfigStateResponseApi,
   WorkspaceCreateRequestApi,
   WorkspaceCreateResponseApi,
   WorkspaceDeleteResponseApi,
@@ -127695,6 +127702,475 @@ export const v1SelfHostedActivationsCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(activationRequestApi),
+    },
+  );
+};
+
+export type workspaceConfigPlansListResponse200 = {
+  data: ConfigPlanListResponseApi;
+  status: 200;
+};
+
+export type workspaceConfigPlansListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type workspaceConfigPlansListResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type workspaceConfigPlansListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type workspaceConfigPlansListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type workspaceConfigPlansListResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type workspaceConfigPlansListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409>;
+};
+
+export type workspaceConfigPlansListResponseSuccess =
+  workspaceConfigPlansListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type workspaceConfigPlansListResponseError = (
+  | workspaceConfigPlansListResponse400
+  | workspaceConfigPlansListResponse401
+  | workspaceConfigPlansListResponse403
+  | workspaceConfigPlansListResponse404
+  | workspaceConfigPlansListResponse409
+  | workspaceConfigPlansListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type workspaceConfigPlansListResponse =
+  | workspaceConfigPlansListResponseSuccess
+  | workspaceConfigPlansListResponseError;
+
+export const getWorkspaceConfigPlansListUrl = (
+  params?: WorkspaceConfigPlansListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/workspace-config/plans/?${stringifiedParams}`
+    : `/workspace-config/plans/`;
+};
+
+/**
+ * List plans for the active workspace or create a file/promote plan.
+ */
+export const workspaceConfigPlansList = async (
+  params?: WorkspaceConfigPlansListParams,
+  options?: RequestInit,
+): Promise<workspaceConfigPlansListResponse> => {
+  return apiMutator<workspaceConfigPlansListResponse>(
+    getWorkspaceConfigPlansListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type workspaceConfigPlansCreateResponse201 = {
+  data: ConfigPlanResponseApi;
+  status: 201;
+};
+
+export type workspaceConfigPlansCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type workspaceConfigPlansCreateResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type workspaceConfigPlansCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type workspaceConfigPlansCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type workspaceConfigPlansCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type workspaceConfigPlansCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 401 | 403 | 404 | 409>;
+};
+
+export type workspaceConfigPlansCreateResponseSuccess =
+  workspaceConfigPlansCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type workspaceConfigPlansCreateResponseError = (
+  | workspaceConfigPlansCreateResponse400
+  | workspaceConfigPlansCreateResponse401
+  | workspaceConfigPlansCreateResponse403
+  | workspaceConfigPlansCreateResponse404
+  | workspaceConfigPlansCreateResponse409
+  | workspaceConfigPlansCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type workspaceConfigPlansCreateResponse =
+  | workspaceConfigPlansCreateResponseSuccess
+  | workspaceConfigPlansCreateResponseError;
+
+export const getWorkspaceConfigPlansCreateUrl = () => {
+  return `/workspace-config/plans/`;
+};
+
+/**
+ * List plans for the active workspace or create a file/promote plan.
+ */
+export const workspaceConfigPlansCreate = async (
+  createPlanRequestApi: CreatePlanRequestApi,
+  options?: RequestInit,
+): Promise<workspaceConfigPlansCreateResponse> => {
+  return apiMutator<workspaceConfigPlansCreateResponse>(
+    getWorkspaceConfigPlansCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(createPlanRequestApi),
+    },
+  );
+};
+
+export type workspaceConfigPlansReadResponse200 = {
+  data: ConfigPlanResponseApi;
+  status: 200;
+};
+
+export type workspaceConfigPlansReadResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type workspaceConfigPlansReadResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type workspaceConfigPlansReadResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type workspaceConfigPlansReadResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type workspaceConfigPlansReadResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type workspaceConfigPlansReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409>;
+};
+
+export type workspaceConfigPlansReadResponseSuccess =
+  workspaceConfigPlansReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type workspaceConfigPlansReadResponseError = (
+  | workspaceConfigPlansReadResponse400
+  | workspaceConfigPlansReadResponse401
+  | workspaceConfigPlansReadResponse403
+  | workspaceConfigPlansReadResponse404
+  | workspaceConfigPlansReadResponse409
+  | workspaceConfigPlansReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type workspaceConfigPlansReadResponse =
+  | workspaceConfigPlansReadResponseSuccess
+  | workspaceConfigPlansReadResponseError;
+
+export const getWorkspaceConfigPlansReadUrl = (ref: string) => {
+  return `/workspace-config/plans/${ref}/`;
+};
+
+/**
+ * Retrieve one plan by UUID or short ``plan-xxxxxxxx`` ref with live staleness.
+ */
+export const workspaceConfigPlansRead = async (
+  ref: string,
+  options?: RequestInit,
+): Promise<workspaceConfigPlansReadResponse> => {
+  return apiMutator<workspaceConfigPlansReadResponse>(
+    getWorkspaceConfigPlansReadUrl(ref),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type workspaceConfigPlansApplyCreateResponse200 = {
+  data: ConfigPlanResponseApi;
+  status: 200;
+};
+
+export type workspaceConfigPlansApplyCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type workspaceConfigPlansApplyCreateResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type workspaceConfigPlansApplyCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type workspaceConfigPlansApplyCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type workspaceConfigPlansApplyCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type workspaceConfigPlansApplyCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409>;
+};
+
+export type workspaceConfigPlansApplyCreateResponseSuccess =
+  workspaceConfigPlansApplyCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type workspaceConfigPlansApplyCreateResponseError = (
+  | workspaceConfigPlansApplyCreateResponse400
+  | workspaceConfigPlansApplyCreateResponse401
+  | workspaceConfigPlansApplyCreateResponse403
+  | workspaceConfigPlansApplyCreateResponse404
+  | workspaceConfigPlansApplyCreateResponse409
+  | workspaceConfigPlansApplyCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type workspaceConfigPlansApplyCreateResponse =
+  | workspaceConfigPlansApplyCreateResponseSuccess
+  | workspaceConfigPlansApplyCreateResponseError;
+
+export const getWorkspaceConfigPlansApplyCreateUrl = (ref: string) => {
+  return `/workspace-config/plans/${ref}/apply/`;
+};
+
+/**
+ * Apply a pending settings plan against the server-resolved workspace.
+ */
+export const workspaceConfigPlansApplyCreate = async (
+  ref: string,
+  applyPlanRequestApi: ApplyPlanRequestApi,
+  options?: RequestInit,
+): Promise<workspaceConfigPlansApplyCreateResponse> => {
+  return apiMutator<workspaceConfigPlansApplyCreateResponse>(
+    getWorkspaceConfigPlansApplyCreateUrl(ref),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(applyPlanRequestApi),
+    },
+  );
+};
+
+export type workspaceConfigPlansRollbackCreateResponse201 = {
+  data: ConfigPlanResponseApi;
+  status: 201;
+};
+
+export type workspaceConfigPlansRollbackCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type workspaceConfigPlansRollbackCreateResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type workspaceConfigPlansRollbackCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type workspaceConfigPlansRollbackCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type workspaceConfigPlansRollbackCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type workspaceConfigPlansRollbackCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 401 | 403 | 404 | 409>;
+};
+
+export type workspaceConfigPlansRollbackCreateResponseSuccess =
+  workspaceConfigPlansRollbackCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type workspaceConfigPlansRollbackCreateResponseError = (
+  | workspaceConfigPlansRollbackCreateResponse400
+  | workspaceConfigPlansRollbackCreateResponse401
+  | workspaceConfigPlansRollbackCreateResponse403
+  | workspaceConfigPlansRollbackCreateResponse404
+  | workspaceConfigPlansRollbackCreateResponse409
+  | workspaceConfigPlansRollbackCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type workspaceConfigPlansRollbackCreateResponse =
+  | workspaceConfigPlansRollbackCreateResponseSuccess
+  | workspaceConfigPlansRollbackCreateResponseError;
+
+export const getWorkspaceConfigPlansRollbackCreateUrl = (ref: string) => {
+  return `/workspace-config/plans/${ref}/rollback/`;
+};
+
+/**
+ * Create a pending rollback plan that undoes an applied plan's reversible changes.
+ */
+export const workspaceConfigPlansRollbackCreate = async (
+  ref: string,
+  rollbackPlanRequestApi: RollbackPlanRequestApi,
+  options?: RequestInit,
+): Promise<workspaceConfigPlansRollbackCreateResponse> => {
+  return apiMutator<workspaceConfigPlansRollbackCreateResponse>(
+    getWorkspaceConfigPlansRollbackCreateUrl(ref),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(rollbackPlanRequestApi),
+    },
+  );
+};
+
+export type workspaceConfigStateListResponse200 = {
+  data: WorkspaceConfigStateResponseApi;
+  status: 200;
+};
+
+export type workspaceConfigStateListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type workspaceConfigStateListResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type workspaceConfigStateListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type workspaceConfigStateListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type workspaceConfigStateListResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type workspaceConfigStateListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409>;
+};
+
+export type workspaceConfigStateListResponseSuccess =
+  workspaceConfigStateListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type workspaceConfigStateListResponseError = (
+  | workspaceConfigStateListResponse400
+  | workspaceConfigStateListResponse401
+  | workspaceConfigStateListResponse403
+  | workspaceConfigStateListResponse404
+  | workspaceConfigStateListResponse409
+  | workspaceConfigStateListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type workspaceConfigStateListResponse =
+  | workspaceConfigStateListResponseSuccess
+  | workspaceConfigStateListResponseError;
+
+export const getWorkspaceConfigStateListUrl = () => {
+  return `/workspace-config/state/`;
+};
+
+/**
+ * Return managed settings, drift state, and pullable document for the active workspace.
+ */
+export const workspaceConfigStateList = async (
+  options?: RequestInit,
+): Promise<workspaceConfigStateListResponse> => {
+  return apiMutator<workspaceConfigStateListResponse>(
+    getWorkspaceConfigStateListUrl(),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };

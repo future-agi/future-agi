@@ -276,7 +276,8 @@ function PickFromGitHub({
           renderInput={(params) => (
             <TextField
               {...params}
-              label="Repository"
+              // The row above names the field.
+              inputProps={{ ...params.inputProps, "aria-label": "Repository" }}
               placeholder="Choose a repository"
               sx={{
                 "& .MuiInputBase-input": { typography: "s1", fontFamily: MONO },
@@ -717,7 +718,14 @@ export default function GitHubConnectFlow({
               : `${name.trim()} connected; we're reading it now`,
             { variant: data.exists ? "info" : "success" },
           );
-          if (onConnected) onConnected(data.agent_id);
+          // Embedded drawers take the connected agent back instead of opening it.
+          if (onConnected)
+            onConnected({
+              id: data.agent_id,
+              name: name.trim(),
+              modality: "text",
+              source: "github",
+            });
           else navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
         },
         onError: (e) => {
@@ -1051,6 +1059,7 @@ export default function GitHubConnectFlow({
 GitHubConnectFlow.propTypes = {
   outcome: PropTypes.string,
   onComplete: PropTypes.func,
+  // Embedded drawers take the new agent back instead of opening it.
   onConnected: PropTypes.func,
   onBusyChange: PropTypes.func,
   draftKey: PropTypes.string,
