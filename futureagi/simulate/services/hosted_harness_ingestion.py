@@ -54,6 +54,10 @@ from simulate.services.hosted_harness_validation import (
     storable_jsonb_strings,
     validate_jsonb_strings,
 )
+from simulate.services.public_benchmark_runtime.grading import (
+    _sanitize_verdict_value,
+    sanitize_benchmark_verdict_payload,
+)
 from simulate.tasks.alk_sim import dispatch_worker_read
 from simulate.types import CallCallActors, is_worker_subject
 from simulate.utils.test_execution_utils import is_fix_check_run
@@ -401,7 +405,7 @@ def ingest_result_receipt(
             existing.attempt_number = attempt.attempt_number
             existing.digest = supplied_digest
             existing.status = body["status"]
-            existing.body = _json_ready(body)
+            existing.body = _sanitize_receipt_for_storage(body)
             existing.save(
                 update_fields=[
                     "attempt",
@@ -422,7 +426,7 @@ def ingest_result_receipt(
                 attempt_number=attempt.attempt_number,
                 digest=supplied_digest,
                 status=body["status"],
-                body=_json_ready(body),
+                body=_sanitize_receipt_for_storage(body),
             )
         _apply_receipt_to_call(
             allocation, body, recovered_artifact_ids=recovered_artifact_ids
@@ -1038,6 +1042,28 @@ def _merge_recovered_call_artifacts(artifacts, recovered):
     return result
 
 
+def _sanitize_receipt_for_storage(body: dict[str, Any]) -> Any:
+    """Return a JSON-safe receipt copy with held-out benchmark ground truth scrubbed."""
+    ready = _json_ready(body)
+    if not isinstance(ready, dict):
+        return ready
+    needs_copy = isinstance(ready.get("benchmark_verdict"), dict) or any(
+        isinstance(ready.get(k), (dict, list, tuple))
+        for k in ("benchmark_artifacts", "benchmark_trial_artifacts")
+    )
+    if not needs_copy:
+        return ready
+    sanitized = dict(ready)
+    if isinstance(sanitized.get("benchmark_verdict"), dict):
+        sanitized["benchmark_verdict"] = sanitize_benchmark_verdict_payload(
+            sanitized["benchmark_verdict"]
+        )
+    for artifacts_key in ("benchmark_artifacts", "benchmark_trial_artifacts"):
+        if isinstance(sanitized.get(artifacts_key), (dict, list, tuple)):
+            sanitized[artifacts_key] = _sanitize_verdict_value(sanitized[artifacts_key])
+    return sanitized
+
+
 def _apply_receipt_to_call(
     allocation: Any,
     body: dict[str, Any],
@@ -1090,7 +1116,7 @@ def _apply_receipt_to_call(
         metadata["hosted_harness_recovered_artifact_ids"] = recovered_artifact_ids
     else:
         recovered_artifact_ids = metadata.get("hosted_harness_recovered_artifact_ids")
-    metadata["hosted_harness_receipt"] = _json_ready(body)
+    metadata["hosted_harness_receipt"] = _sanitize_receipt_for_storage(body)
     # Checks the case's proof never verified on these versions are graded unmeasured; the receipt stays as sealed.
     # The case this call ran, stored once for every reader (a receipt's `scenario_key` names the execution).
     metadata[SCENARIO_KEY] = metadata.get(SCENARIO_KEY) or case_key(allocation)
