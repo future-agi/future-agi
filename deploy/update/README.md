@@ -1141,6 +1141,23 @@ installation, config or profile bindings remain refusals even with
 acknowledgment. Restore the verified original configuration before finishing;
 a changed update.conf is also binding drift.
 
+A manual backup hook can attest completion for the current `apply --stage`.
+After the actual backup succeeds, write the supplied attempt ID and one newline
+**in place** to the updater's temporary, private file, then exit successfully:
+
+```sh
+# Run after all backup steps have succeeded; propagate failures from those steps.
+if [ -n "${FUTURE_AGI_UPDATE_BACKUP_ATTESTATION_FILE:-}" ]; then
+    printf '%s\n' "$FUTURE_AGI_UPDATE_BACKUP_ATTEMPT_ID" > "$FUTURE_AGI_UPDATE_BACKUP_ATTESTATION_FILE" || exit 1
+fi
+```
+
+The updater timestamps that response, not the hook's exit status. An untouched
+file leaves proof absent; a nonempty incorrect response or a failing hook
+stops the stage. Do not replace the file, cache the ID, or have a background
+process respond later. This records the trusted hook's claim that its backup
+completed for this attempt, not an independent restore test.
+
 Repeating apply --stage without restarting is allowed only with a complete,
 matching stored identity. It reuses the stage's backup and receipt chain,
 retaining the original creation time and backup/proof timestamps and status.

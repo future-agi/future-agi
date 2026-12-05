@@ -75,6 +75,8 @@ ROLLBACKABLE = ("succeeded",) + RESUMABLE_STATUSES + (STAGED,)
 FINISHED_STATUSES = ("succeeded", STAGED, "rolled_back")
 JOURNAL_NOTE = "an interrupted bin/update run will be recovered by the next apply or rollback"
 BACKUP_SETTING = "FUTURE_AGI_UPDATE_BACKUP_COMMAND"
+BACKUP_ATTEMPT = "FUTURE_AGI_UPDATE_BACKUP_ATTEMPT_ID"
+BACKUP_ATTESTATION = "FUTURE_AGI_UPDATE_BACKUP_ATTESTATION_FILE"
 # How long a stopped backup hook's process group gets between SIGTERM and SIGKILL.
 HOOK_STOP_GRACE_SECONDS = 5.0
 # How long Popen gets to collect the stopped hook before it is reaped directly (see _reap).
@@ -836,6 +838,9 @@ class Updater:
         timeout = self.settings.integer("FUTURE_AGI_UPDATE_BACKUP_TIMEOUT_SECONDS", 1, 86400)
         self.say(f"Running the backup hook: {argv[0]}")
         env = dict(os.environ) if self.automation_guard is None else dict(self.installation.environ)
+        # These capabilities belong only to the current manual stage, never its caller.
+        env.pop(BACKUP_ATTEMPT, None)
+        env.pop(BACKUP_ATTESTATION, None)
         env.update(context)
         if self.automation_guard is not None:
             env.update(getattr(self._automation_context, 'backup_environment', {}))
@@ -850,6 +855,22 @@ class Updater:
             raise FailedBeforeRollout(
                 f"the backup hook exited with code {result.returncode} (output above); nothing was changed")
         return {"ran": True, "command": argv[0], "seconds": round(time.monotonic() - started, 1)}
+
+    def _manual_stage_backup(self, command: Optional[str], allow_no_backup: bool,
+                             context: Dict[str, str], attempt: str) -> Tuple[Dict[str, Any], Optional[str]]:
+        """Offer a fresh return channel; timestamp only the hook's explicit response."""
+        with tempfile.TemporaryDirectory(prefix='update-backup-') as directory:
+            with tempfile.NamedTemporaryFile(dir=directory, delete=False) as response:
+                context.update({BACKUP_ATTEMPT: attempt, BACKUP_ATTESTATION: response.name})
+                backup = self._backup(command, allow_no_backup, context)
+                expected = (attempt + '\n').encode('ascii')
+                # Read the original file, not a replacement path or arbitrary hook output.
+                data = response.read(len(expected) + 1)
+                if not data:
+                    return backup, None
+                if data != expected or not backup['ran']:
+                    raise FailedBeforeRollout('invalid backup hook attestation; nothing was changed')
+                return backup, _now()
 
     # --------------------------------------------------------- shared steps --
     @staticmethod
@@ -1631,7 +1652,7 @@ class Updater:
             age = (datetime.now(timezone.utc) - created).total_seconds()
             # A manual hook without the attempt-bound attestation is explicitly
             # legacy/absent, not automatically upgraded by another successful hook.
-            proof_time = saved.get('backup_completed_at')
+            proof_time = saved.get('backup_completed_at') if saved.get('backup_proof_state') == 'verified' else None
             proof_age = None if proof_time is None else (datetime.now(timezone.utc) - datetime.strptime(
                 proof_time, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)).total_seconds()
             stale = age < 0 or age > 86400 or proof_age is None or not 0 <= proof_age <= 3600
@@ -2174,17 +2195,23 @@ class Updater:
             target = plan["target_version"]
             items = plan["components"]
             services = sorted({s for item in items for s in item["services"]})
+            run_id = _run_id()
+            backup_completed_at = None
             if resumed:
                 backup = self._skip_backup(resumed, target, history)
             else:
-                backup = self._backup(backup_command, allow_no_backup, {
+                context = {
                     "FUTURE_AGI_UPDATE_ROOT": str(self.installation.root),
                     "FUTURE_AGI_UPDATE_MODE": self.installation.mode,
                     "FUTURE_AGI_UPDATE_PROJECT": self.installation.project,
                     "FUTURE_AGI_UPDATE_ENV_FILE": str(self.installation.env_file),
                     "FUTURE_AGI_UPDATE_FROM_VERSION": ",".join(plan["current_versions"]),
                     "FUTURE_AGI_UPDATE_TO_VERSION": target,
-                })
+                }
+                if stage and release_binding and self.automation_guard is None:
+                    backup, backup_completed_at = self._manual_stage_backup(backup_command, allow_no_backup, context, run_id)
+                else:
+                    backup = self._backup(backup_command, allow_no_backup, context)
             self._guard('after_backup')
             env_changes = dict(plan["env_changes"])
             found_values = {var: self.installation.env.get(var) for var in env_changes}
@@ -2195,7 +2222,7 @@ class Updater:
             record: Dict[str, Any] = {
                 "kind": "apply",
                 "started_at": _now(),
-                "run_id": _run_id(),
+                "run_id": run_id,
                 **{field: identity[field] for field in IDENTITY_FIELDS},
                 "target_version": target,
                 "from_versions": plan["current_versions"],
@@ -2221,6 +2248,8 @@ class Updater:
                                  if resumed and resumed.get('run_id') else None)
                 record['stage_binding'] = (saved_binding if saved_binding is not None else
                                            dict(release_binding, created_at=_now(), backup_proof_state='legacy_absent'))
+                if backup_completed_at is not None:
+                    record['stage_binding'].update(backup_completed_at=backup_completed_at, backup_proof_state='verified')
             if resumed:
                 record["resumes"] = resumed.get("_path")
             digests = {item["component"]: item["target_digest"] for item in items}
