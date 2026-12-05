@@ -671,11 +671,11 @@ describe("RunDialog live view enhancements (LV-F12)", () => {
 
     renderDialog({ trials: 3 });
 
-    // Strictly ONE Ready to run panel and ONE Re-check button.
-    expect(screen.getAllByText(/^Ready to run$/)).toHaveLength(1);
+    // Strictly ONE readiness panel (titled "Can't start" while blocked) and ONE Re-check button.
+    expect(screen.getAllByTestId("ready-to-run")).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "Re-check" })).toHaveLength(1);
     expect(screen.getByTestId("ready-to-run")).toHaveTextContent(
-      "2 blockers to fix",
+      "Can't start · 2 blockers to fix",
     );
 
     // Inline start_command blocker AND capability Builder chat recovery AND cancel line coexist in one box.
