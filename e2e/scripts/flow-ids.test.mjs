@@ -90,3 +90,14 @@ test("the --duplicates mode exits 1 on a clash and 0 without one", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("no two specs in this tree claim one flow id", () => {
+  // The fixture tests above are the red control; this is the green one, over
+  // the real specs, so the planning-job check cannot fail every run once live.
+  const script = fileURLToPath(new URL("./flow-ids.mjs", import.meta.url));
+  const e2e = fileURLToPath(new URL("..", import.meta.url));
+  const out = execFileSync(process.execPath, [script, "--duplicates", e2e], {
+    encoding: "utf8",
+  });
+  assert.match(out, /Every flow id is claimed by one spec file\./);
+});
