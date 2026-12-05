@@ -4,6 +4,7 @@
 
 ### Bug Fixes
 
+- **evals:** Moving a dataset column or experiment evaluation to another template now clears its previous template's version pin in the same save, and saving a column as a new template ignores any incoming pin from the source template. Editing an evaluation while keeping the same template leaves its pin unchanged.
 - **gateway:** Changing a provider's base URL or API format now requires its API key in the same save, so a saved key is never sent to a new address. This includes changing a Bedrock region or a Vertex project or location, which changes the provider's address; the edit dialog explains why it asks for the key again. Unchanged settings still save without re-entering the key.
 
 - **evals:** Versions of an evaluation now keep its choices and whether several may be picked; restoring a version or setting it as the default restores them.
