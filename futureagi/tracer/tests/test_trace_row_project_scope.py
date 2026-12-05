@@ -137,9 +137,7 @@ def test_eval_get_trace_requires_a_project():
 
 
 @pytest.mark.parametrize("project_id,name", [(OWN, "own"), (FOREIGN, "foreign")])
-def test_session_traces_read_rows_in_the_session_project(
-    monkeypatch, project_id, name
-):
+def test_session_traces_read_rows_in_the_session_project(monkeypatch, project_id, name):
     """Session evals read each trace in the session's project."""
     from tracer.utils.eval import _session_traces_ch
 
@@ -151,9 +149,7 @@ def test_session_traces_read_rows_in_the_session_project(
 
 
 @pytest.mark.parametrize("project_id,name", [(OWN, "own"), (FOREIGN, "foreign")])
-def test_playground_trace_reads_the_caller_project_row(
-    monkeypatch, project_id, name
-):
+def test_playground_trace_reads_the_caller_project_row(monkeypatch, project_id, name):
     """The eval playground resolves a collector-only trace among the caller's
     projects, then reads its row and spans in that project."""
     from model_hub.views.separate_evals import _playground_trace_and_spans
