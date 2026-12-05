@@ -11,7 +11,7 @@ import PropTypes from "prop-types";
 
 import "./jsonStyle.css";
 import { green, pink } from "@mui/material/colors";
-import Markdown from "react-markdown";
+import Markdown from "src/utils/safe-markdown";
 import { extractStringValues } from "./common";
 import { getSpanAttributes } from "./DrawerRightRenderer/getSpanData";
 import { LoadingScreen } from "src/components/loading-screen";
