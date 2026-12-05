@@ -586,3 +586,85 @@ def test_concurrent_label_assignments_keep_label_on_one_version(
 
     assert first_written.is_set() and second_done.is_set()
     assert _label_version_ids(label) == {second.id}
+
+
+@pytest.mark.django_db
+def test_get_by_name_ignores_deleted_label_after_same_name_recreate(
+    auth_client, organization, workspace, user
+):
+    template, version_one, version_two, _ = _template_with_two_versions(
+        organization, workspace, user, "Prompt Label Deleted Lookup"
+    )
+    keep_label = PromptLabel.no_workspace_objects.create(
+        name="Unrelated active label",
+        organization=organization,
+        workspace=workspace,
+        type=LabelTypeChoices.CUSTOM.value,
+    )
+    version_two.labels.add(keep_label)
+
+    create_response = auth_client.post(
+        "/model-hub/prompt-labels/",
+        {"name": "canary", "type": LabelTypeChoices.CUSTOM.value},
+        format="json",
+    )
+    assert create_response.status_code == http_status.HTTP_201_CREATED
+    old_label_id = create_response.json()["id"]
+    assign_response = auth_client.post(
+        f"/model-hub/prompt-labels/{template.id}/{old_label_id}/assign-label-by-id/",
+        {"version": "v2"},
+        format="json",
+    )
+    assert assign_response.status_code == http_status.HTTP_200_OK
+
+    lookup = {"name": template.name, "label": "canary"}
+    live_response = auth_client.get("/model-hub/prompt-labels/get-by-name/", lookup)
+    assert live_response.status_code == http_status.HTTP_200_OK
+    assert _result(live_response)["version"] == "v2"
+
+    delete_response = auth_client.delete(f"/model-hub/prompt-labels/{old_label_id}/")
+    assert delete_response.status_code == http_status.HTTP_204_NO_CONTENT
+
+    # The soft-deleted label keeps its version link but must no longer resolve,
+    # even though v2 still carries another active label.
+    deleted_response = auth_client.get("/model-hub/prompt-labels/get-by-name/", lookup)
+    assert deleted_response.status_code == http_status.HTTP_400_BAD_REQUEST
+    assert "No version found for label" in deleted_response.json()["result"]
+
+    # Recreate the same name; until it is assigned nothing resolves.
+    recreate_response = auth_client.post(
+        "/model-hub/prompt-labels/",
+        {"name": "canary", "type": LabelTypeChoices.CUSTOM.value},
+        format="json",
+    )
+    assert recreate_response.status_code == http_status.HTTP_201_CREATED
+    new_label_id = recreate_response.json()["id"]
+    assert new_label_id != old_label_id
+    unassigned_response = auth_client.get(
+        "/model-hub/prompt-labels/get-by-name/", lookup
+    )
+    assert unassigned_response.status_code == http_status.HTTP_400_BAD_REQUEST
+
+    # Assign the new label to the older v1: lookup follows only the new label,
+    # not the stale link on the newer v2.
+    reassign_response = auth_client.post(
+        f"/model-hub/prompt-labels/{template.id}/{new_label_id}/assign-label-by-id/",
+        {"version": "v1"},
+        format="json",
+    )
+    assert reassign_response.status_code == http_status.HTTP_200_OK
+    new_response = auth_client.get("/model-hub/prompt-labels/get-by-name/", lookup)
+    assert new_response.status_code == http_status.HTTP_200_OK
+    new_result = _result(new_response)
+    assert new_result["version"] == "v1"
+    assert {row["name"] for row in new_result["labels"]} == {"canary"}
+
+    template_labels_response = auth_client.get(
+        "/model-hub/prompt-labels/template-labels/",
+        {"template_id": str(template.id)},
+    )
+    assert template_labels_response.status_code == http_status.HTTP_200_OK
+    assert any(
+        row["version"] == "v1" and "canary" in row["labels"]
+        for row in _result(template_labels_response)
+    )
