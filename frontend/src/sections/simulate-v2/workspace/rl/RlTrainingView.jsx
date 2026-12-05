@@ -228,6 +228,13 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
      has sent runs). Locking or creating a key pins it open, so it never
      folds under you while you work in it; your toggle decides after that. */
   const [setupOpen, setSetupOpen] = useState(null);
+  /* The first run arriving folds Setup back to its one line, so the runs sit
+     at the top of the tab instead of under the whole setup. */
+  const hadRuns = useRef(runs.length > 0);
+  useEffect(() => {
+    if (runs.length > 0 && !hadRuns.current) setSetupOpen(null);
+    hadRuns.current = runs.length > 0;
+  }, [runs.length]);
 
   /* A test run ends in seconds: tick while one is going. */
   const [now, setNow] = useState(() => Date.now());

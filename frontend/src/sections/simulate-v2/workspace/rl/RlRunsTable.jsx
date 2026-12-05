@@ -1,4 +1,6 @@
 import PropTypes from "prop-types";
+import { useState } from "react";
+import DataTablePagination from "src/components/data-table/DataTablePagination";
 import {
   Box,
   Button,
@@ -172,6 +174,15 @@ export default function RlRunsTable({
   baseline,
 }) {
   const testOf = (id) => (tests || []).find((t) => t.run.id === id) || null;
+  /* Ten runs a page, newest first: the page never grows as runs keep coming.
+     Untagged attempts sit on the first page; the starting point on the last. */
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(10);
+  const pages = Math.max(1, Math.ceil(runs.length / pageSize));
+  const at = Math.min(page, pages - 1);
+  const shown = runs.slice(at * pageSize, (at + 1) * pageSize);
+  const first = at === 0;
+  const last = at === pages - 1;
   return (
     /* The table scrolls inside its own frame when the builder leaves too
        little room, so the page itself never scrolls sideways. */
@@ -209,7 +220,7 @@ export default function RlRunsTable({
           </TableRow>
         </TableHead>
         <TableBody>
-          {untagged && (
+          {untagged && first && (
             <TableRow
               hover
               {...clickable(() => onOpen(untagged.id), {
@@ -263,7 +274,7 @@ export default function RlRunsTable({
               )}
             </TableRow>
           )}
-          {runs.map((r) => (
+          {shown.map((r) => (
             <TableRow
               key={r.id}
               hover
@@ -334,7 +345,7 @@ export default function RlRunsTable({
               )}
             </TableRow>
           ))}
-          {tests && baseline && (
+          {tests && baseline && last && (
             <TableRow>
               <TableCell
                 sx={{
@@ -372,6 +383,18 @@ export default function RlRunsTable({
           )}
         </TableBody>
       </Table>
+      {runs.length > 10 && (
+        <DataTablePagination
+          page={at}
+          pageSize={pageSize}
+          total={runs.length}
+          onPageChange={setPage}
+          onPageSizeChange={(n) => {
+            setPageSize(n);
+            setPage(0);
+          }}
+        />
+      )}
     </Box>
   );
 }

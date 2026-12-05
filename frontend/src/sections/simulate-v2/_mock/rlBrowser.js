@@ -163,3 +163,30 @@ export const rlCallExampleOf = (control) =>
   control === "screen"
     ? `{"name": "computer", "input": {"action": "left_click", "coordinate": [1126, 96]}}`
     : `{"name": "browser", "input": {"action": "click", "target": "button:has-text('Export')"}}`;
+
+/**
+ * What an attempt left behind, for the attempt drawer's Files tab. A chat
+ * attempt only talks and calls tools, so it has none. A browser attempt
+ * keeps a screenshot of every step, and an admin task that exports data
+ * leaves the file it downloaded. [{ name, kind, step, kb }]
+ */
+export const attemptFilesOf = (env, run, attempt) => {
+  if (!attempt || !isBrowserRlEnv(env)) return [];
+  const replay = browserReplayOf(env, run, attempt);
+  const rand = rngOf(`${env?.id}:${run?.id}:files:${attempt.id}`);
+  const agent = replay.steps.filter((st) => st.who === "agent");
+  const files = agent.map((st) => ({
+    name: `step-${String(st.n).padStart(2, "0")}-${st.action}.png`,
+    kind: "Screenshot",
+    step: st.n,
+    kb: 140 + Math.floor(rand() * 160),
+  }));
+  if (replay.app === "admin" && attempt.reward === 1 && agent.length)
+    files.push({
+      name: "billing-export.csv",
+      kind: "Downloaded by the agent",
+      step: agent[agent.length - 1].n,
+      kb: 8 + Math.floor(rand() * 20),
+    });
+  return files;
+};

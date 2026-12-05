@@ -40,6 +40,8 @@ import {
   testingOf,
   TEST_RUN_MS,
   notScoredHotspotOf,
+  tryRunningOf,
+  TRY_MS,
 } from "../rlRuns";
 import {
   canLockSplit,
@@ -1023,5 +1025,43 @@ describe("one task causes most Not scored", () => {
   });
   it("says nothing when Not scored is rare", () => {
     expect(notScoredHotspotOf({ perScenario: [], notScored: 0 })).toBe(null);
+  });
+});
+
+describe("a try plays before it grades", () => {
+  const who = { kind: "stock", model: "gpt-4.1-mini" };
+  const id = locked.splits.train[0];
+  it("runs for a few seconds, then shows its grade", () => {
+    const t = tryPatch(env, state, id, who, 1000).rlTries[0];
+    expect(tryRunningOf(t, 1000 + TRY_MS - 1)).toBe(true);
+    expect(tryRunningOf(t, 1000 + TRY_MS)).toBe(false);
+    expect(
+      triesSummaryOf({
+        ...state,
+        rlTries: [{ ...t, doneAt: new Date(Date.now() + 60000).toISOString() }],
+      }),
+    ).toBe("1 try · one running");
+  });
+  it("can pass one time and fail the next on the same task", () => {
+    let st = state;
+    for (let i = 0; i < 12; i += 1)
+      st = { ...st, ...tryPatch(env, st, id, who, 1000 + i) };
+    const results = new Set(st.rlTries.map((t) => t.reward));
+    expect(results.size).toBe(2);
+  });
+  it("opens with a request, never the scenario title read aloud", () => {
+    const t = tryPatch(env, state, id, who, 1000).rlTries[0];
+    const run = { id: "try:x" };
+    const steps = replayOf(env, run, {
+      id: t.id,
+      title: "Confirm the booking reference",
+      reward: 0,
+      failure: "Asked for details it already had",
+    }).steps;
+    expect(steps[0].who).toBe("customer");
+    expect(steps[0].text).not.toMatch(/I need help with this:/);
+    expect(steps.map((x) => x.text).join(" ")).not.toMatch(
+      /account number and date of birth/,
+    );
   });
 });

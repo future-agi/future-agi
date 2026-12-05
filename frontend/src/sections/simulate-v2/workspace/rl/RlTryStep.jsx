@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Box,
   Button,
@@ -17,11 +17,13 @@ import {
   triesOf,
   triesSummaryOf,
   tryPatch,
+  tryRunningOf,
   tryableOf,
   variantOfScenarioId,
   whoTextOf,
 } from "../../_mock/rlRuns";
-import { KvRows } from "./RlParts";
+import { useRoleGates } from "../../_mock/previewRole";
+import { Gate, KvRows } from "./RlParts";
 import { dateTimeText } from "./rlFormat";
 
 const SELECT_SX = {
@@ -52,6 +54,24 @@ export default function RlTryStep({ env, envState, patch, onOpenTry }) {
   const bad = who.kind === "address" && !isHttpsAddress(address);
   const tries = triesOf(envState);
   const byId = new Map((envState?.scenarios || []).map((s) => [s.id, s]));
+  const gates = useRoleGates();
+  /* A try plays for a few seconds; the clock ticks while one runs, and the
+     replay opens by itself when the try started here finishes. */
+  const [now, setNow] = useState(() => Date.now());
+  const [waiting, setWaiting] = useState(null);
+  const running = tries.some((t) => tryRunningOf(t, now));
+  useEffect(() => {
+    if (!running) return undefined;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [running]);
+  useEffect(() => {
+    const t = tries.find((x) => x.id === waiting);
+    if (t && !tryRunningOf(t, now)) {
+      setWaiting(null);
+      onOpenTry(t);
+    }
+  }, [tries, waiting, now, onOpenTry]);
   const play = () => {
     const p = tryPatch(
       env,
@@ -63,7 +83,8 @@ export default function RlTryStep({ env, envState, patch, onOpenTry }) {
     );
     if (!p) return;
     patch(p);
-    onOpenTry(p.rlTries[0]);
+    setNow(Date.now());
+    setWaiting(p.rlTries[0].id);
   };
   if (!tasks.length)
     return (
@@ -154,15 +175,17 @@ export default function RlTryStep({ env, envState, patch, onOpenTry }) {
               </Typography>
             ),
             action: (
-              <Button
-                size="small"
-                variant="contained"
-                color="primary"
-                disabled={!patch || bad}
-                onClick={play}
-              >
-                Run this task
-              </Button>
+              <Gate reason={gates.canRun ? "" : gates.runReason}>
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="primary"
+                  disabled={!patch || bad || running || !gates.canRun}
+                  onClick={play}
+                >
+                  {running ? "Running…" : "Run this task"}
+                </Button>
+              </Gate>
             ),
           },
           {
@@ -180,54 +203,69 @@ export default function RlTryStep({ env, envState, patch, onOpenTry }) {
           },
         ]}
       />
-      {tries.slice(0, 5).map((t) => (
-        <Stack
-          key={t.id}
-          direction="row"
-          alignItems="center"
-          spacing={1.5}
-          {...clickable(() => onOpenTry(t), { label: `Open try ${t.id}` })}
-          sx={{
-            px: 1.5,
-            minHeight: 32,
-            borderTop: 1,
-            borderColor: "divider",
-            cursor: "pointer",
-            "&:hover": { bgcolor: "action.hover" },
-            ...focusRing,
-          }}
-        >
-          <Typography
-            sx={{ typography: "s3", color: "text.tertiary", width: 100 }}
-          >
-            Try
-          </Typography>
-          <Typography noWrap sx={{ typography: "s2", flex: 1, minWidth: 0 }}>
-            {byId.get(t.scenarioId)
-              ? taskLabel(byId.get(t.scenarioId))
-              : t.scenarioId}
-            <Box component="span" sx={{ color: "text.tertiary" }}>
-              {` · ${whoTextOf(env, envState, t.who)}`}
-            </Box>
-          </Typography>
-          <Typography
+      {tries.slice(0, 5).map((t) => {
+        const live = tryRunningOf(t, now);
+        const secs = Math.max(0, Math.floor((now - Date.parse(t.at)) / 1000));
+        return (
+          <Stack
+            key={t.id}
+            direction="row"
+            alignItems="center"
+            spacing={1.5}
+            {...(live
+              ? {}
+              : clickable(() => onOpenTry(t), { label: `Open try ${t.id}` }))}
             sx={{
-              typography: "s2",
-              color: t.reward === 1 ? "text.secondary" : "status.danger.fg",
+              px: 1.5,
+              minHeight: 32,
+              borderTop: 1,
+              borderColor: "divider",
+              cursor: live ? "default" : "pointer",
+              "&:hover": live ? {} : { bgcolor: "action.hover" },
+              ...focusRing,
             }}
           >
-            {t.reward === 1 ? "Passed" : "Failed"}
-          </Typography>
-          <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-            {dateTimeText(t.at)}
-          </Typography>
-          <Iconify
-            icon="solar:alt-arrow-right-linear"
-            width={14}
-            sx={{ color: "text.tertiary" }}
-          />
-        </Stack>
-      ))}
+            <Typography
+              sx={{ typography: "s3", color: "text.tertiary", width: 100 }}
+            >
+              Try
+            </Typography>
+            <Typography noWrap sx={{ typography: "s2", flex: 1, minWidth: 0 }}>
+              {byId.get(t.scenarioId)
+                ? taskLabel(byId.get(t.scenarioId))
+                : t.scenarioId}
+              <Box component="span" sx={{ color: "text.tertiary" }}>
+                {` · ${whoTextOf(env, envState, t.who)}`}
+              </Box>
+            </Typography>
+            <Typography
+              sx={{
+                typography: "s2",
+                color: live
+                  ? "text.secondary"
+                  : t.reward === 1
+                    ? "text.secondary"
+                    : "status.danger.fg",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {live
+                ? `Running · 0:${String(secs).padStart(2, "0")}`
+                : t.reward === 1
+                  ? "Passed"
+                  : "Failed"}
+            </Typography>
+            <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+              {dateTimeText(t.at)}
+            </Typography>
+            <Iconify
+              icon="solar:alt-arrow-right-linear"
+              width={14}
+              sx={{ color: live ? "transparent" : "text.tertiary" }}
+            />
+          </Stack>
+        );
+      })}
     </Box>
   );
 }

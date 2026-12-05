@@ -81,9 +81,9 @@ RlStepSheet.propTypes = {
   An attempt on a browser environment: the page at the step you pick, each
   step the agent sent, then what the simulated site recorded.
 */
-export function RlBrowserReplay({ replay, control }) {
+export function RlBrowserReplay({ replay, control, startAt }) {
   const agent = replay.steps.filter((s) => s.who === "agent");
-  const [picked, setPicked] = useState(null);
+  const [picked, setPicked] = useState(startAt ?? null);
   const index = Math.min(picked ?? agent.length - 1, agent.length - 1);
   const shown = agent.slice(0, index + 1);
   const state = deriveState(replay.app, shown);
@@ -107,10 +107,7 @@ export function RlBrowserReplay({ replay, control }) {
               bgcolor: "background.neutral",
             }}
           >
-            <Typography
-              noWrap
-              sx={{ ...MONO, color: "text.tertiary" }}
-            >
+            <Typography noWrap sx={{ ...MONO, color: "text.tertiary" }}>
               {urlFor(replay.app, state)}
             </Typography>
           </Box>
@@ -235,4 +232,6 @@ export function RlBrowserReplay({ replay, control }) {
 RlBrowserReplay.propTypes = {
   replay: PropTypes.object.isRequired,
   control: PropTypes.string,
+  /* Opens on this step (0-based), e.g. from a screenshot in Files. */
+  startAt: PropTypes.number,
 };

@@ -11,6 +11,7 @@
   RL_RUN_HOURS.
 */
 import { RL_SCALE, isBrowserRlEnv, splitOf } from "./release";
+import { catalogueOfEnv } from "./catalogue";
 import { browserFailureOf, browserReplayOf, rlAgentNameOf } from "./rlBrowser";
 import { subGoalsOfScenario } from "./envModel";
 
@@ -200,6 +201,19 @@ const trainIdsOf = (envState) => envState?.lockedRelease?.splits?.train || [];
 
 const titleOfScenario = (envState, id) =>
   (envState?.scenarios || []).find((s) => s.id === id)?.title || id;
+
+/* What the simulated person says first: a request in their own words, from
+   the environment's sample requests; never the scenario's title read aloud. */
+const OPENINGS = [
+  "Hi, I need some help with my booking.",
+  "Hello, can you help me change something on my account?",
+  "Hi there, I have a question about my last order.",
+];
+const openingOf = (env, rand) => {
+  const asks = catalogueOfEnv(env)?.requests || [];
+  const pool = asks.length ? asks : OPENINGS;
+  return pool[Math.floor(rand() * pool.length)];
+};
 
 /** Passed over scored — an attempt with no reward is not in the count. */
 export const passRateOf = (attempts) => {
@@ -594,7 +608,7 @@ export const replayOf = (env, run, attempt) => {
   const add = (s) => steps.push({ n: steps.length + 1, ...s });
   add({
     who: "customer",
-    text: `Hi, I need help with this: ${String(attempt.title).replace(/\.$/, "")}.`,
+    text: attempt.opening || openingOf(env, rand),
   });
   /* The replay shows the failure the attempt is scored on: the step that
      broke the check is the one marked, so the Result row and the red step agree. */
@@ -645,7 +659,7 @@ export const replayOf = (env, run, attempt) => {
       who: "model",
       text:
         bad && kind === "asked"
-          ? "Could you confirm your account number and date of birth?"
+          ? "Before I go on, could you give me those details again?"
           : bad && kind === "args"
             ? "I wasn't able to complete that. Could you confirm the details?"
             : "Done. I've checked that for you.",
@@ -1130,6 +1144,13 @@ const TRY_PASS = { agent: 0.62, stock: 0.45, address: 0.4 };
  * model address that is not https. Returns the patch to store the try.
  * rlTries: [{ id, scenarioId, who, at, reward }], newest first.
  */
+/** How long a try plays in the demo before its grade shows. */
+export const TRY_MS = 8000;
+
+/** True while a try is still playing. */
+export const tryRunningOf = (t, now = Date.now()) =>
+  !!t?.doneAt && Date.parse(t.doneAt) > now;
+
 export const tryPatch = (env, envState, scenarioId, who, now = Date.now()) => {
   if (!tryableOf(envState).some((s) => s.id === scenarioId)) return null;
   if (who?.kind === "address" && !isHttpsAddress(who.address)) return null;
@@ -1139,9 +1160,10 @@ export const tryPatch = (env, envState, scenarioId, who, now = Date.now()) => {
       : who.kind === "stock"
         ? { kind: "stock", model: who.model }
         : { kind: "agent" };
-  const key = `${env?.id}:try:${scenarioId}:${clean.kind}:${clean.model || clean.address || ""}`;
-  const reward = rngOf(key)() < TRY_PASS[clean.kind] ? 1 : 0;
   const tries = envState?.rlTries || [];
+  /* Each try is its own attempt: the same task can pass once and fail the next. */
+  const key = `${env?.id}:try:${scenarioId}:${clean.kind}:${clean.model || clean.address || ""}:${tries.length}`;
+  const reward = rngOf(key)() < TRY_PASS[clean.kind] ? 1 : 0;
   return {
     rlTries: [
       {
@@ -1149,6 +1171,8 @@ export const tryPatch = (env, envState, scenarioId, who, now = Date.now()) => {
         scenarioId,
         who: clean,
         at: new Date(now).toISOString(),
+        /* A try plays the task in a sandbox: it is Running until doneAt. */
+        doneAt: new Date(now + TRY_MS).toISOString(),
         reward,
       },
       ...tries,
@@ -1167,9 +1191,9 @@ export const triesOf = (envState) => {
 export const triesSummaryOf = (envState) => {
   const list = triesOf(envState);
   if (!list.length) return null;
-  return `${list.length} ${list.length === 1 ? "try" : "tries"} · last: ${
-    list[0].reward === 1 ? "Passed" : "Failed"
-  }`;
+  const n = `${list.length} ${list.length === 1 ? "try" : "tries"}`;
+  if (tryRunningOf(list[0])) return `${n} · one running`;
+  return `${n} · last: ${list[0].reward === 1 ? "Passed" : "Failed"}`;
 };
 
 /** A stored try as a run and an attempt the attempt drawer can open. */

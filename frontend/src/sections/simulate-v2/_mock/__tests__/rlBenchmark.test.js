@@ -31,3 +31,33 @@ describe("RL on imported benchmarks", () => {
     expect(isRlEnv({ id: "env-chat-banking", surface: "chat" })).toBe(true);
   });
 });
+
+describe("an attempt's files", () => {
+  it("a chat attempt has none; a browser attempt keeps a screenshot per step", async () => {
+    const { attemptFilesOf } = await import("../rlBrowser");
+    const attempt = {
+      id: "a1",
+      title: "Update the billing email",
+      reward: 1,
+      status: "Complete",
+    };
+    expect(
+      attemptFilesOf(
+        { id: "env-chat-banking", surface: "chat" },
+        { id: "r1" },
+        attempt,
+      ),
+    ).toEqual([]);
+    const files = attemptFilesOf(
+      { id: "env-browser", surface: "browser" },
+      { id: "r1" },
+      attempt,
+    );
+    expect(files.length).toBeGreaterThan(0);
+    expect(
+      files
+        .filter((f) => f.kind === "Screenshot")
+        .every((f) => /^step-\d\d-.+\.png$/.test(f.name)),
+    ).toBe(true);
+  });
+});
