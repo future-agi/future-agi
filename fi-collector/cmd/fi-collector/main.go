@@ -630,13 +630,23 @@ type usageReporter interface {
 	UsageSnapshot() auth.UsageSnapshot
 }
 
+// authReporter is the part of the authenticator /metrics reads: the auth
+// refusal counters. *auth.Authenticator answers it even when nil (auth
+// disabled).
+type authReporter interface {
+	AuthSnapshot() auth.AuthSnapshot
+}
+
 // adminHandler serves /healthz: writer statistics and insert policy, the
 // simulation routing counters, the build the binary identifies as, its CPU and
 // memory limits, the admission limits in force and the current backlog
 // (buffered rows), which a benchmark samples over time. It also serves
-// /metrics, the span writer's dead-letter loss counters and the usage event
-// counters in Prometheus text format (metrics.go).
+// /metrics, the span writer's dead-letter loss counters, the auth refusal
+// counters and the usage event counters in Prometheus text format
+// (metrics.go). The auth counters come from router when it is also an
+// authReporter, as the authenticator is.
 func adminHandler(w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) http.Handler {
+	authStats, _ := router.(authReporter)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) {
 		s := w.Snapshot()
@@ -655,7 +665,7 @@ func adminHandler(w *chwriter.Writer, router routingReporter, admission admissio
 		rw.WriteHeader(code)
 		_ = json.NewEncoder(rw).Encode(body)
 	})
-	mux.HandleFunc("/metrics", metricsHandler(w, usage))
+	mux.HandleFunc("/metrics", metricsHandler(w, authStats, usage))
 	return mux
 }
 

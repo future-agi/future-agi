@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
 )
@@ -99,6 +100,27 @@ fi_collector_writer_curated_rows_dead_lettered_total 3
 # HELP fi_collector_writer_curated_rows_lost_total Curated rows whose insert and dead-letter write both failed since the process started.
 # TYPE fi_collector_writer_curated_rows_lost_total counter
 fi_collector_writer_curated_rows_lost_total 1
+# HELP fi_collector_auth_enabled 1 when the collector checks API keys, 0 when auth is disabled and the auth refusal counters stay 0.
+# TYPE fi_collector_auth_enabled gauge
+fi_collector_auth_enabled 1
+# HELP fi_collector_auth_http_refused_invalid_key_total HTTP requests refused with 401 during initial authentication because the presented key pair was not accepted for collector ingestion, including disallowed key types. Expiry refusals are counted separately.
+# TYPE fi_collector_auth_http_refused_invalid_key_total counter
+fi_collector_auth_http_refused_invalid_key_total 21
+# HELP fi_collector_auth_http_refused_expired_key_total HTTP requests refused with 401 during initial authentication because the API key has expired, since the process started.
+# TYPE fi_collector_auth_http_refused_expired_key_total counter
+fi_collector_auth_http_refused_expired_key_total 22
+# HELP fi_collector_auth_http_refused_missing_credentials_total HTTP requests refused with 401 during initial authentication because the API key or the secret is missing, since the process started.
+# TYPE fi_collector_auth_http_refused_missing_credentials_total counter
+fi_collector_auth_http_refused_missing_credentials_total 23
+# HELP fi_collector_auth_grpc_refused_invalid_key_total gRPC calls refused with UNAUTHENTICATED during initial authentication because the presented key pair was not accepted for collector ingestion, including disallowed key types. Expiry refusals are counted separately.
+# TYPE fi_collector_auth_grpc_refused_invalid_key_total counter
+fi_collector_auth_grpc_refused_invalid_key_total 31
+# HELP fi_collector_auth_grpc_refused_expired_key_total gRPC calls refused with UNAUTHENTICATED during initial authentication because the API key has expired, since the process started.
+# TYPE fi_collector_auth_grpc_refused_expired_key_total counter
+fi_collector_auth_grpc_refused_expired_key_total 32
+# HELP fi_collector_auth_grpc_refused_missing_credentials_total gRPC calls refused with UNAUTHENTICATED during initial authentication because the API key or the secret is missing, since the process started.
+# TYPE fi_collector_auth_grpc_refused_missing_credentials_total counter
+fi_collector_auth_grpc_refused_missing_credentials_total 33
 # HELP fi_collector_usage_events_dropped_total Usage events dropped before reaching Redis since the process started.
 # TYPE fi_collector_usage_events_dropped_total counter
 fi_collector_usage_events_dropped_total 5
@@ -119,25 +141,35 @@ func TestMetricsGolden(t *testing.T) {
 	// rows reconcile: 4 inserted + 2 dead-lettered + 9 lost = 15.
 	stats := chwriter.Stats{DeadLetterWriteFailures: 2, RowsLost: 9, RowsAccepted: 15, RowsInserted: 4, RowsDeadLettered: 2,
 		CuratedRowsDeadLettered: 3, CuratedRowsLost: 1}
-	writeMetrics(&buf, stats, usageStub{Queued: 7, Written: 12345678901, Failed: 3, Dropped: 5}, time.Unix(1700000000, 250_000_000))
+	authStats := auth.AuthSnapshot{Enabled: true,
+		HTTP: auth.RefusalCounts{InvalidKey: 21, ExpiredKey: 22, MissingCredentials: 23},
+		GRPC: auth.RefusalCounts{InvalidKey: 31, ExpiredKey: 32, MissingCredentials: 33}}
+	writeMetrics(&buf, stats, authStats, usageStub{Queued: 7, Written: 12345678901, Failed: 3, Dropped: 5}, time.Unix(1700000000, 250_000_000))
 	if buf.String() != goldenMetrics {
 		t.Fatalf("/metrics body:\n%s\nwant:\n%s", buf.String(), goldenMetrics)
 	}
 	metrics, order := parseExposition(t, buf.String())
 	want := map[string]parsedMetric{
-		"fi_collector_usage_events_enabled":                    {kind: "gauge", value: 1},
-		"fi_collector_start_time_seconds":                      {kind: "gauge", value: 1700000000},
-		"fi_collector_writer_dead_letter_write_failures_total": {kind: "counter", value: 2},
-		"fi_collector_writer_rows_lost_total":                  {kind: "counter", value: 9},
-		"fi_collector_writer_rows_accepted_total":              {kind: "counter", value: 15},
-		"fi_collector_writer_rows_inserted_total":              {kind: "counter", value: 4},
-		"fi_collector_writer_rows_dead_lettered_total":         {kind: "counter", value: 2},
-		"fi_collector_writer_curated_rows_dead_lettered_total": {kind: "counter", value: 3},
-		"fi_collector_writer_curated_rows_lost_total":          {kind: "counter", value: 1},
-		"fi_collector_usage_events_dropped_total":              {kind: "counter", value: 5},
-		"fi_collector_usage_events_failed_total":               {kind: "counter", value: 3},
-		"fi_collector_usage_events_written_total":              {kind: "counter", value: 12345678901},
-		"fi_collector_usage_queue_depth":                       {kind: "gauge", value: 7},
+		"fi_collector_usage_events_enabled":                        {kind: "gauge", value: 1},
+		"fi_collector_start_time_seconds":                          {kind: "gauge", value: 1700000000},
+		"fi_collector_writer_dead_letter_write_failures_total":     {kind: "counter", value: 2},
+		"fi_collector_writer_rows_lost_total":                      {kind: "counter", value: 9},
+		"fi_collector_writer_rows_accepted_total":                  {kind: "counter", value: 15},
+		"fi_collector_writer_rows_inserted_total":                  {kind: "counter", value: 4},
+		"fi_collector_writer_rows_dead_lettered_total":             {kind: "counter", value: 2},
+		"fi_collector_writer_curated_rows_dead_lettered_total":     {kind: "counter", value: 3},
+		"fi_collector_writer_curated_rows_lost_total":              {kind: "counter", value: 1},
+		"fi_collector_auth_enabled":                                {kind: "gauge", value: 1},
+		"fi_collector_auth_http_refused_invalid_key_total":         {kind: "counter", value: 21},
+		"fi_collector_auth_http_refused_expired_key_total":         {kind: "counter", value: 22},
+		"fi_collector_auth_http_refused_missing_credentials_total": {kind: "counter", value: 23},
+		"fi_collector_auth_grpc_refused_invalid_key_total":         {kind: "counter", value: 31},
+		"fi_collector_auth_grpc_refused_expired_key_total":         {kind: "counter", value: 32},
+		"fi_collector_auth_grpc_refused_missing_credentials_total": {kind: "counter", value: 33},
+		"fi_collector_usage_events_dropped_total":                  {kind: "counter", value: 5},
+		"fi_collector_usage_events_failed_total":                   {kind: "counter", value: 3},
+		"fi_collector_usage_events_written_total":                  {kind: "counter", value: 12345678901},
+		"fi_collector_usage_queue_depth":                           {kind: "gauge", value: 7},
 	}
 	if len(order) != len(want) {
 		t.Fatalf("series = %v, want %d", order, len(want))
@@ -183,7 +215,11 @@ func TestMetricsWithUsageEventsDisabled(t *testing.T) {
 		"fi_collector_writer_dead_letter_write_failures_total", "fi_collector_writer_rows_lost_total",
 		"fi_collector_writer_rows_accepted_total", "fi_collector_writer_rows_inserted_total",
 		"fi_collector_writer_rows_dead_lettered_total", "fi_collector_writer_curated_rows_dead_lettered_total",
-		"fi_collector_writer_curated_rows_lost_total"}; !slices.Equal(order, want) {
+		"fi_collector_writer_curated_rows_lost_total", "fi_collector_auth_enabled",
+		"fi_collector_auth_http_refused_invalid_key_total", "fi_collector_auth_http_refused_expired_key_total",
+		"fi_collector_auth_http_refused_missing_credentials_total",
+		"fi_collector_auth_grpc_refused_invalid_key_total", "fi_collector_auth_grpc_refused_expired_key_total",
+		"fi_collector_auth_grpc_refused_missing_credentials_total"}; !slices.Equal(order, want) {
 		t.Fatalf("series = %v, want %v", order, want)
 	}
 	for _, name := range []string{"fi_collector_writer_dead_letter_write_failures_total", "fi_collector_writer_rows_lost_total"} {
@@ -196,6 +232,68 @@ func TestMetricsWithUsageEventsDisabled(t *testing.T) {
 	}
 	if got := metrics["fi_collector_start_time_seconds"].value; got != float64(processStart.Unix()) || got <= 0 {
 		t.Fatalf("start time = %v, want %d", got, processStart.Unix())
+	}
+}
+
+// authRouterStub is the authenticator as adminHandler receives it: a
+// routingReporter that also reports the auth refusal counters.
+type authRouterStub struct{ snapshot auth.AuthSnapshot }
+
+func (authRouterStub) RoutingSnapshot() auth.RoutingSnapshot { return auth.RoutingSnapshot{} }
+func (r authRouterStub) AuthSnapshot() auth.AuthSnapshot     { return r.snapshot }
+
+// The auth refusal counters reach the real /metrics by transport and reason,
+// with usage events disabled too.
+func TestMetricsReportAuthRefusals(t *testing.T) {
+	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	router := authRouterStub{auth.AuthSnapshot{Enabled: true,
+		HTTP: auth.RefusalCounts{InvalidKey: 7, ExpiredKey: 2, MissingCredentials: 5},
+		GRPC: auth.RefusalCounts{InvalidKey: 3, MissingCredentials: 4}}}
+	rec := httptest.NewRecorder()
+	adminHandler(writer, router, nil, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	metrics, _ := parseExposition(t, rec.Body.String())
+	for name, want := range map[string]float64{
+		"fi_collector_auth_enabled":                                1,
+		"fi_collector_auth_http_refused_invalid_key_total":         7,
+		"fi_collector_auth_http_refused_expired_key_total":         2,
+		"fi_collector_auth_http_refused_missing_credentials_total": 5,
+		"fi_collector_auth_grpc_refused_invalid_key_total":         3,
+		"fi_collector_auth_grpc_refused_expired_key_total":         0,
+		"fi_collector_auth_grpc_refused_missing_credentials_total": 4,
+	} {
+		if got, ok := metrics[name]; !ok || got.value != want {
+			t.Errorf("%s = %+v, want %v", name, got, want)
+		}
+	}
+}
+
+// With auth disabled main passes a nil *auth.Authenticator, which is a non-nil
+// routingReporter: /metrics then reports auth disabled and every refusal
+// counter as 0, as it does with no reporter at all.
+func TestMetricsAuthDisabledWritesZeros(t *testing.T) {
+	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	var disabled *auth.Authenticator
+	for _, router := range []routingReporter{nil, disabled, routingStub{}} {
+		rec := httptest.NewRecorder()
+		adminHandler(writer, router, nil, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		metrics, _ := parseExposition(t, rec.Body.String())
+		for _, name := range []string{"fi_collector_auth_enabled",
+			"fi_collector_auth_http_refused_invalid_key_total", "fi_collector_auth_http_refused_expired_key_total",
+			"fi_collector_auth_http_refused_missing_credentials_total",
+			"fi_collector_auth_grpc_refused_invalid_key_total", "fi_collector_auth_grpc_refused_expired_key_total",
+			"fi_collector_auth_grpc_refused_missing_credentials_total"} {
+			if got, ok := metrics[name]; !ok || got.value != 0 {
+				t.Errorf("router %T: %s = %+v, want 0", router, name, got)
+			}
+		}
 	}
 }
 

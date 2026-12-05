@@ -414,6 +414,13 @@ Prometheus text format, always with HTTP 200, even while `/healthz` answers
 | `fi_collector_writer_rows_accepted_total` | counter | always: span rows acknowledged to clients and parked for the writer; rows not drained yet are in no other counter |
 | `fi_collector_writer_rows_inserted_total` | counter | always: span rows whose insert ClickHouse answered with success |
 | `fi_collector_writer_rows_dead_lettered_total` | counter | always: span rows written to the dead-letter file |
+| `fi_collector_auth_enabled` | gauge | always: 1 when the collector checks API keys, 0 when auth is disabled (the refusal counters below then stay 0) |
+| `fi_collector_auth_http_refused_invalid_key_total` | counter | always: HTTP requests refused with 401 at initial authentication because the presented key pair was not accepted for collector ingestion (unknown key, wrong secret, deleted or disabled key, or disallowed key type such as `coding_agent`). Expiry refusals are counted separately |
+| `fi_collector_auth_http_refused_expired_key_total` | counter | always: HTTP requests refused with 401 because the API key has expired |
+| `fi_collector_auth_http_refused_missing_credentials_total` | counter | always: HTTP requests refused with 401 because the API key or the secret is missing. The auth middleware wraps every path, so scanners count here too |
+| `fi_collector_auth_grpc_refused_invalid_key_total` | counter | always: gRPC calls refused with UNAUTHENTICATED, as for HTTP |
+| `fi_collector_auth_grpc_refused_expired_key_total` | counter | always: gRPC calls refused with UNAUTHENTICATED because the API key has expired |
+| `fi_collector_auth_grpc_refused_missing_credentials_total` | counter | always: gRPC calls refused with UNAUTHENTICATED because the API key or the secret is missing, whether the call was refused before it was accepted or by the auth interceptor |
 | `fi_collector_usage_events_dropped_total` | counter | usage events enabled: dropped before Redis (queue full, wait deadline passed, or shutting down) |
 | `fi_collector_usage_events_failed_total` | counter | usage events enabled: Redis write failed |
 | `fi_collector_usage_events_written_total` | counter | usage events enabled: written to Redis |
@@ -462,6 +469,56 @@ body, keeps firing until the collector restarts:
 
 A `for:` clause does not close this gap for the `increase()` rules; use it,
 if at all, on the raw-value rules.
+
+### Auth refusals
+
+The auth refusal counters cover initial authentication: the HTTP middleware,
+the gRPC interceptor and the gRPC tap that rejects calls with missing
+credentials. A key that cannot be checked (503 / UNAVAILABLE) is not a refusal.
+The separate `/healthz` counts under `ingest.rejected` group all three HTTP
+auth refusal reasons under `http/auth/401`. If credentials are revoked after
+admission and in-flight reauthentication rejects the request, look there for
+`http/auth/401` or `grpc/auth/Unauthenticated`. This rejection uses the sampled
+`OTLP request refused` log with `reason=auth`; it does not increment the initial
+auth refusal counters or produce a fingerprinted warning.
+
+Each pod counts only its own requests, so alert on the sum across pods, with a
+threshold above your current baseline (the value below is an example only):
+
+```yaml
+- alert: FiCollectorInvalidKeyRefusals
+  expr: |
+    sum(increase(fi_collector_auth_http_refused_invalid_key_total[1h]))
+      + sum(increase(fi_collector_auth_grpc_refused_invalid_key_total[1h])) > 100
+```
+
+When initial authentication rejects an invalid or expired key, it logs a warning:
+`http auth failed` or `grpc auth failed`, with `transport`, `reason`
+(`invalid_key` or `expired_key`), `key_fp` and `has_project_header`. For
+missing credentials, the middleware and interceptor use `reason=missing_credentials`
+and include `key_fp` only if a key was presented. These warnings are sampled
+at most once a second per transport; `suppressed` counts the lines held back
+since the last one. The gRPC tap logs missing credentials as a sampled
+`OTLP request refused` with `reason=no_credentials` and the same correlation
+fields. None of these logs include the User-Agent, raw API key, secret or
+project header value. `has_project_header` indicates whether `X-Project-Name`
+or `FI-Project-Name` was sent; project resource attributes are not read before
+authentication.
+
+`key_fp` is the first 12 hex characters of the SHA-256 of the presented API
+key. It does not depend on the secret and can be logged when no secret was
+sent. A matching record identifies a candidate key owner, not the sender.
+Corroborate the match independently, for example with the candidate owner's
+exporter logs, before attributing refused traffic to that organization.
+To find candidate records, use this read-only query in each region and include
+deleted rows: the collector may have rejected a key from another region or a
+key that was deleted.
+
+```sql
+SELECT organization_id, workspace_id, type, enabled, deleted, expires_at
+FROM accounts_orgapikey
+WHERE left(encode(sha256(convert_to(api_key, 'UTF8')), 'hex'), 12) = '<key_fp>';
+```
 
 ### Replaying the dead-letter file
 

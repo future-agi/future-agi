@@ -29,10 +29,39 @@ func writeMetric(w io.Writer, name, kind, help, value string) {
 	_, _ = io.WriteString(w, "# HELP "+name+" "+helpEscaper.Replace(help)+"\n# TYPE "+name+" "+kind+"\n"+name+" "+value+"\n")
 }
 
+// writeAuthMetrics writes the auth enabled gauge and the auth refusal counters
+// by transport and reason. They are always written: 0 while auth is disabled.
+func writeAuthMetrics(w io.Writer, a auth.AuthSnapshot) {
+	enabled := "0"
+	if a.Enabled {
+		enabled = "1"
+	}
+	writeMetric(w, "fi_collector_auth_enabled", "gauge",
+		"1 when the collector checks API keys, 0 when auth is disabled and the auth refusal counters stay 0.", enabled)
+	for _, t := range []struct {
+		name, kind, refused string
+		counts              auth.RefusalCounts
+	}{
+		{"http", "HTTP requests", "401", a.HTTP},
+		{"grpc", "gRPC calls", "UNAUTHENTICATED", a.GRPC},
+	} {
+		writeMetric(w, "fi_collector_auth_"+t.name+"_refused_invalid_key_total", "counter",
+			t.kind+" refused with "+t.refused+" during initial authentication because the presented key pair was not accepted for collector ingestion, including disallowed key types. Expiry refusals are counted separately.",
+			strconv.FormatInt(t.counts.InvalidKey, 10))
+		writeMetric(w, "fi_collector_auth_"+t.name+"_refused_expired_key_total", "counter",
+			t.kind+" refused with "+t.refused+" during initial authentication because the API key has expired, since the process started.",
+			strconv.FormatInt(t.counts.ExpiredKey, 10))
+		writeMetric(w, "fi_collector_auth_"+t.name+"_refused_missing_credentials_total", "counter",
+			t.kind+" refused with "+t.refused+" during initial authentication because the API key or the secret is missing, since the process started.",
+			strconv.FormatInt(t.counts.MissingCredentials, 10))
+	}
+}
+
 // writeMetrics renders the admin /metrics body. stats are the span writer's
-// counters, always written. usage is nil when usage events are disabled: the
-// enabled gauge is then 0 and no usage series is written.
-func writeMetrics(w io.Writer, stats chwriter.Stats, usage usageReporter, start time.Time) {
+// counters and authStats the auth refusal counters, always written. usage is
+// nil when usage events are disabled: the enabled gauge is then 0 and no usage
+// series is written.
+func writeMetrics(w io.Writer, stats chwriter.Stats, authStats auth.AuthSnapshot, usage usageReporter, start time.Time) {
 	enabled := "0"
 	if usage != nil {
 		enabled = "1"
@@ -63,6 +92,8 @@ func writeMetrics(w io.Writer, stats chwriter.Stats, usage usageReporter, start 
 	writeMetric(w, "fi_collector_writer_curated_rows_lost_total", "counter",
 		"Curated rows whose insert and dead-letter write both failed since the process started.",
 		strconv.FormatUint(stats.CuratedRowsLost, 10))
+	// Before the usage series: with usage events disabled they are not written.
+	writeAuthMetrics(w, authStats)
 	if usage == nil {
 		return
 	}
@@ -79,15 +110,20 @@ func writeMetrics(w io.Writer, stats chwriter.Stats, usage usageReporter, start 
 
 // metricsHandler serves writeMetrics. It always answers 200: a scrape reports
 // the writer and usage counters even while /healthz reports the writer
-// unhealthy. A nil writer reports its counters as 0.
-func metricsHandler(writer *chwriter.Writer, usage usageReporter) http.HandlerFunc {
+// unhealthy. A nil writer reports its counters as 0; a nil authStats reports
+// auth disabled.
+func metricsHandler(writer *chwriter.Writer, authStats authReporter, usage usageReporter) http.HandlerFunc {
 	return func(rw http.ResponseWriter, _ *http.Request) {
 		var stats chwriter.Stats
 		if writer != nil {
 			stats = writer.Snapshot()
 		}
+		var authSnap auth.AuthSnapshot
+		if authStats != nil {
+			authSnap = authStats.AuthSnapshot()
+		}
 		var body bytes.Buffer
-		writeMetrics(&body, stats, usage, processStart)
+		writeMetrics(&body, stats, authSnap, usage, processStart)
 		rw.Header().Set("Content-Type", metricsContentType)
 		rw.WriteHeader(http.StatusOK)
 		_, _ = rw.Write(body.Bytes())
