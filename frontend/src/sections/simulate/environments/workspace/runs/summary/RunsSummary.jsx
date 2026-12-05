@@ -26,6 +26,7 @@ import { dataColor } from "../runs.constants";
 import { countCoveredScenarios } from "./summaryData";
 import { COMPARE_COPY } from "../../workspace.constants";
 import { LoadingScreen } from "src/components/loading-screen";
+import ErrorState from "src/components/error-state";
 import { MIN_COMPARE_RUNS } from "../compare/compare.constants";
 
 // The Runs tab: every run of the environment as one summary — the eval-score
@@ -72,6 +73,8 @@ export default function RunsSummary({
     count,
     coveredScenarioCount,
     isLoading,
+    error,
+    refetch,
   } = useRunsSummary(env, envState, { page, pageSize }, graphRuns);
   // A ticked run on this page reads its latest state: one no longer finished
   // (re-graded, say) can't be compared.
@@ -118,6 +121,9 @@ export default function RunsSummary({
 
   // A deep link to ?tab=runs keeps the tab while the runs load; show that
   // they are loading rather than an empty summary.
+  if (error && rows.length === 0) {
+    return <ErrorState title="Couldn't load run history" onRetry={() => refetch()} />;
+  }
   if (isLoading && rows.length === 0) {
     return <LoadingScreen compact />;
   }

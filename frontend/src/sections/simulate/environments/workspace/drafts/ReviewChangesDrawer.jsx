@@ -74,6 +74,9 @@ export default function ReviewChangesDrawer({
   onClose,
   onSaved,
   onOpenTab,
+  children,
+  sourceHold,
+  addedSources = [],
 }) {
   const flow = useDraftSaveFlow(env, { reviewEnabled: open });
   const reviewQuery = flow.reviewQuery;
@@ -90,12 +93,40 @@ export default function ReviewChangesDrawer({
   const focusSave = useRef(false);
 
   const changes = review?.changes || [];
-  const name = typedName ?? suggestedName(changes);
+  const sourceFiles = addedSources.length
+    ? changes.filter(
+        (change) =>
+          change.piece === "environment" &&
+          change.kind === "file" &&
+          [
+            "reviewed-source.json",
+            "sources/manifest.json",
+            "sources/tested-agent.json",
+          ].includes(change.key),
+      )
+    : [];
+  const visibleChanges = changes.filter(
+    (change) => !sourceFiles.includes(change),
+  );
+  const name =
+    typedName ??
+    (suggestedName(visibleChanges) ||
+      (addedSources.length ? "Add source files" : ""));
   const kept = keptChanges(changes);
   const nameTooLong = name.trim().length > NAME_LIMIT;
   const names = recheckedKeys(changes);
   const line = saveLine(changes);
-  const counts = reviewCounts(changes);
+  // The hidden source files count as the one source change the drawer shows.
+  const sourceUnit = sourceFiles.length > 0 && {
+    decision: sourceFiles.every(
+      (file) => file.decision === sourceFiles[0].decision,
+    )
+      ? sourceFiles[0].decision
+      : undefined,
+  };
+  const counts = reviewCounts(
+    sourceUnit ? [...visibleChanges, sourceUnit] : changes,
+  );
   const piece = pieceOf(changes);
   const saved = versions?.defaults?.[piece];
   const savedLabel = saved?.label || "";
@@ -162,6 +193,7 @@ export default function ReviewChangesDrawer({
       : null;
   let heldReason = null;
   if (hold) heldReason = hold;
+  else if (sourceHold) heldReason = sourceHold;
   else if (counts.undecided) heldReason = COPY.saveWaiting(counts.undecided);
   else if (!counts.accepted) heldReason = COPY.saveAllRejected;
   else if (flow.stale) heldReason = flow.stale;
@@ -262,7 +294,7 @@ export default function ReviewChangesDrawer({
         />
       );
     }
-    if (!changes.length) {
+    if (!changes.length && !addedSources.length) {
       return (
         <EmptyState
           variant="no-results"
@@ -273,7 +305,52 @@ export default function ReviewChangesDrawer({
     }
     return (
       <Stack spacing={2}>
-        {groupChanges(changes).map((group) => (
+        {addedSources.length > 0 && (
+          <Box component="section" aria-label="Sources added">
+            <GroupHeading>Sources added</GroupHeading>
+            <Box sx={cardSx}>
+              {addedSources.map((source) => (
+                <Box
+                  key={source.source_id}
+                  sx={{
+                    px: 1.5,
+                    py: 1,
+                    "& + &": { borderTop: 1, borderColor: "divider" },
+                  }}
+                >
+                  <Typography variant="body2">
+                    {source.filename || "Source file"} added
+                  </Typography>
+                </Box>
+              ))}
+              {canEdit && sourceFiles.length > 0 && (
+                <Stack direction="row" spacing={1} sx={{ px: 1.5, pb: 1 }}>
+                  {["accepted", "rejected"].map((decision) => (
+                    <Button
+                      key={decision}
+                      size="small"
+                      disabled={
+                        flow.validating ||
+                        decide.isPending ||
+                        sourceFiles.every((file) => file.decision === decision)
+                      }
+                      onClick={() =>
+                        sendDecisions(
+                          sourceFiles.map(({ id }) => ({ id, decision })),
+                        )
+                      }
+                    >
+                      {decision === "accepted"
+                        ? "Accept source changes"
+                        : "Reject source changes"}
+                    </Button>
+                  ))}
+                </Stack>
+              )}
+            </Box>
+          </Box>
+        )}
+        {groupChanges(visibleChanges).map((group) => (
           <Box key={group.id} component="section" aria-label={group.label}>
             <GroupHeading>
               {COPY.groupTitle(group.label, group.changes.length)}
@@ -337,6 +414,12 @@ export default function ReviewChangesDrawer({
           {announced}
         </Box>
         <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", px: 2, py: 2 }}>
+          {children}
+          {sourceHold && (
+            <Typography role="status" variant="body2" sx={{ mb: 2 }}>
+              {sourceHold}
+            </Typography>
+          )}
           {body()}
         </Box>
 
@@ -460,6 +543,9 @@ export default function ReviewChangesDrawer({
 }
 
 ReviewChangesDrawer.propTypes = {
+  sourceHold: PropTypes.string,
+  addedSources: PropTypes.array,
+  children: PropTypes.node,
   open: PropTypes.bool,
   env: PropTypes.shape({
     id: PropTypes.string,

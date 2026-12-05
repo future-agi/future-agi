@@ -53,6 +53,7 @@ services:
       # 002_spans_v2.sql with "Unknown storage policy `tiered`".
       - ../futureagi/.ci/clickhouse-storage-policy.xml:/etc/clickhouse-server/config.d/001_storage_policy.xml:ro
       - ../futureagi/.ci/clickhouse-test-config.xml:/etc/clickhouse-server/config.d/test-overrides.xml:ro
+      - ../deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro
       # Mount the spans schema files so an init script can apply them.
       - ../futureagi/tracer/services/clickhouse/v2/schema:/docker-entrypoint-initdb.d:ro
       - ch-data:/var/lib/clickhouse

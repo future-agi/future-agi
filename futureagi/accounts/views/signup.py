@@ -1,4 +1,5 @@
 import binascii
+import ipaddress
 import os
 from datetime import timedelta
 
@@ -25,7 +26,14 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from accounts.authentication import decrypt_message, generate_encrypted_message
+from accounts.authentication import (
+    _CACHE_UNAVAILABLE_ERRORS,
+    _cache_transport_category,
+    _cache_unavailable_metadata,
+    decrypt_message,
+    generate_encrypted_message,
+    login_service_unavailable_result,
+)
 from accounts.models import OrgApiKey, User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
@@ -55,6 +63,7 @@ from accounts.serializers.contracts import (
 )
 from accounts.serializers.user import UpdateUserSerializer
 from accounts.services.token_service import issue_tokens
+from accounts.services.two_factor_challenge import clear_account_limits
 from accounts.utils import (
     WorkEmailRequired,
     build_password_reset_link,
@@ -217,12 +226,177 @@ def verify_recaptcha(token, action=None):
         )
     score = result.get("score")
     minimum = float(getattr(settings, "RECAPTCHA_MIN_SCORE", 0.5))
+    if action == "signup":
+        minimum = float(getattr(settings, "RECAPTCHA_SIGNUP_MIN_SCORE", minimum))
     if not isinstance(score, int | float) or score < minimum:
         return _recaptcha_refused("score", score=score, minimum=minimum)
     hostnames = getattr(settings, "RECAPTCHA_HOSTNAMES", ())
     if hostnames and str(result.get("hostname") or "").lower() not in hostnames:
         return _recaptcha_refused("hostname", hostname=result.get("hostname"))
     return True
+
+
+SIGNUP_RATE_LIMIT_WINDOW_SECONDS = 24 * 60 * 60
+
+# Shown when a sign-up cap is reached; they do not reveal the counts.
+SIGNUP_CAP_MESSAGES = {
+    "SIGNUP_IP_RATE_LIMITED": (
+        "Too many accounts have been created from your network recently. "
+        "Please try again later."
+    ),
+    "SIGNUP_DOMAIN_RATE_LIMITED": (
+        "Too many accounts have been created for your email domain recently. "
+        "Please try again later."
+    ),
+}
+
+
+def _take_signup_slot(key):
+    """Atomically count one signup against ``key``; returns the new count."""
+    cache.add(key, 0, SIGNUP_RATE_LIMIT_WINDOW_SECONDS)
+    try:
+        return cache.incr(key)
+    except ValueError:
+        # The window expired between add and incr: start a new one.
+        cache.add(key, 0, SIGNUP_RATE_LIMIT_WINDOW_SECONDS)
+        return cache.incr(key)
+
+
+def _refund_signup_slots(keys):
+    """Give back the slots of a signup that did not create an account."""
+    for key in keys:
+        try:
+            cache.decr(key)
+        except ValueError:
+            # The window already expired; nothing to give back.
+            pass
+        except _CACHE_UNAVAILABLE_ERRORS as exc:
+            if _cache_transport_category(exc) is None:
+                raise
+            logger.warning(
+                "auth_rate_limit_cache_unavailable",
+                component="signup_rate_limit",
+                fallback="not_refunded",
+                **_cache_unavailable_metadata(exc),
+            )
+            return
+
+
+def _signup_ip_bucket(client_ip):
+    """The bucket the per-IP cap counts ``client_ip`` in, or None if it has none.
+
+    An IPv4-mapped IPv6 address counts as its IPv4 address. Other IPv6
+    addresses count per /64, the block one client is usually given. A
+    loopback, link-local or unspecified address has no bucket: it is a hop
+    inside the deployment, not a client, and every sign-up would share it.
+    """
+    try:
+        address = ipaddress.ip_address(client_ip)
+    except ValueError:
+        return None
+    if address.version == 6 and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    if address.is_loopback or address.is_link_local or address.is_unspecified:
+        return None
+    if address.version == 6:
+        return str(ipaddress.IPv6Network((int(address), 64), strict=False))
+    return str(address)
+
+
+def _signup_email_domain(email):
+    """The lowercased domain of ``email``; internationalised names as punycode."""
+    domain = email.rsplit("@", 1)[-1].lower()
+    try:
+        return domain.encode("idna").decode("ascii")
+    except UnicodeError:
+        return domain
+
+
+def _reserve_signup_slots(request, email):
+    """Count this signup against the caps on its client IP and email domain.
+
+    Returns ``(refusal, reserved_keys)``. ``refusal`` is the response to send
+    when a cap is already reached, and then nothing stays reserved. Otherwise
+    it is None, and the caller refunds ``reserved_keys`` if no account is
+    created, so only successful signups use up the caps.
+
+    Without the cache the caps cannot be enforced, so signup answers 503, as
+    the sign-up limit in ``AuthMonitoringMiddleware`` does.
+    """
+    client_ip, routable = get_client_ip(request)
+    domain = _signup_email_domain(email)
+    ip_limit = getattr(settings, "SIGNUP_MAX_PER_IP_PER_DAY", 3)
+    # A private address (10/8, 172.16/12, 192.168/16) is what resolution falls
+    # back to when it ends on a proxy inside the deployment, such as the
+    # ingress pod. Counting it would put every sign-up in one bucket.
+    ip_bucket = _signup_ip_bucket(client_ip) if routable else None
+    if ip_bucket is None and ip_limit > 0:
+        # One shared bucket would cap every such signup site-wide; the domain
+        # cap still applies.
+        try:
+            ipaddress.ip_address(client_ip)
+            reason = "non_public_client_ip"
+        except ValueError:
+            reason = "unreadable_client_ip"
+        logger.warning("signup_ip_cap_skipped", reason=reason, domain=domain)
+        ip_limit = 0
+    caps = (
+        (
+            "ip",
+            f"signup_created_ip_{ip_bucket}",
+            ip_limit,
+            "SIGNUP_IP_RATE_LIMITED",
+        ),
+        (
+            "domain",
+            f"signup_created_domain_{domain}",
+            getattr(settings, "SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", 5),
+            "SIGNUP_DOMAIN_RATE_LIMITED",
+        ),
+    )
+    reserved = []
+    try:
+        for reason, key, limit, error_code in caps:
+            if limit <= 0:
+                continue
+            count = _take_signup_slot(key)
+            reserved.append(key)
+            if count > limit:
+                # Hand the keys over first so the handler below never gives
+                # them back a second time.
+                taken, reserved = reserved, []
+                _refund_signup_slots(taken)
+                logger.warning(
+                    "signup_rate_limited", reason=reason, domain=domain, ip=client_ip
+                )
+                message = SIGNUP_CAP_MESSAGES[error_code]
+                return (
+                    _gm.custom_error_response(
+                        status.HTTP_403_FORBIDDEN,
+                        {"error": message, "error_code": error_code},
+                    ),
+                    [],
+                )
+    except _CACHE_UNAVAILABLE_ERRORS as exc:
+        if _cache_transport_category(exc) is None:
+            # No account is created on this path either.
+            _refund_signup_slots(reserved)
+            raise
+        logger.warning(
+            "auth_rate_limit_cache_unavailable",
+            component="signup_rate_limit",
+            fallback="service_unavailable",
+            **_cache_unavailable_metadata(exc),
+        )
+        _refund_signup_slots(reserved)
+        return (
+            _gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                login_service_unavailable_result(),
+            ),
+            [],
+        )
+    return None, reserved
 
 
 def _login_payload(user):
@@ -329,7 +503,21 @@ def user_signup(request):
             }
 
         sanitized_data = {k: v for k, v in data.items() if k in allowed_fields}
-        user = first_signup(sanitized_data)
+
+        # Cap the accounts one client IP or one email domain can create, under
+        # the same condition as reCAPTCHA: an OSS or local install serves its
+        # own users, often from one address, so it is never capped.
+        reserved_slots = []
+        if not (is_local or is_oss()):
+            refused, reserved_slots = _reserve_signup_slots(request, email)
+            if refused is not None:
+                return refused
+        try:
+            user = first_signup(sanitized_data)
+        except Exception:
+            # No account was created, so this signup does not count.
+            _refund_signup_slots(reserved_slots)
+            raise
 
         if is_oss():
             logger.info("signup_auto_login", email=email, user_id=str(user.id))
@@ -712,8 +900,12 @@ def reset_password_confirm(request, uidb64, token):
         ):
             return _gm.bad_request("Invalid reset link.")
 
-        # Check if the token is valid
-        decrypted_token_obj = decrypt_message(str(token))
+        # A token that does not decrypt (e.g. the literal "None") is an
+        # invalid link, answered like the other malformed-token cases.
+        try:
+            decrypted_token_obj = decrypt_message(str(token))
+        except AuthenticationFailed:
+            return _gm.bad_request("Invalid token.")
         user_id = decrypted_token_obj.get("user_id")
         token_id = decrypted_token_obj.get("id")
 
@@ -795,6 +987,9 @@ def reset_password_confirm(request, uidb64, token):
             cache.delete(f"refresh_token_{refresh_id}")
         for access_id in access_ids:
             cache.delete(f"access_token_{access_id}")
+        # Verification attempts counted before the reset no longer count
+        # against the account's second-factor limits.
+        clear_account_limits(user)
 
         return _gm.success_response(
             {"message": "Password has been reset with the new password."}

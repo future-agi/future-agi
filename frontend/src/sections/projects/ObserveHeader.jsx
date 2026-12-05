@@ -412,7 +412,9 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
             </Box>
           </Popover>
           {/* Tag editor */}
-          {observeId && <TagEditor projectId={observeId} variant="header" />}
+          {/* Keyed by project: a switch mounts a fresh editor (no open
+              picker or saved state carried over to the next project). */}
+          {observeId && <TagEditor key={observeId} projectId={observeId} />}
 
           {/* Show simulation calls toggle — moved to Display panel */}
         </Box>

@@ -852,6 +852,24 @@ describe("RunDialog", () => {
     expect(screen.queryByTestId("run-drafts-note")).toBeNull();
   });
 
+  it("keeps Run off and says why when the scenarios times the repeats pass 200", () => {
+    const keys = Array.from({ length: 11 }, (_, i) => `k${i + 1}`);
+    state.members.s3 = members(...keys);
+    renderDialog({ scenarioIds: keys, trials: 20 });
+    expect(screen.getByTestId("run-blocked")).toHaveTextContent(
+      "Up to 200 runs at once: 11 × 20 is 220",
+    );
+    expect(runButton()).toBeDisabled();
+  });
+
+  it("lets a run of exactly 200 start", () => {
+    const keys = Array.from({ length: 10 }, (_, i) => `k${i + 1}`);
+    state.members.s3 = members(...keys);
+    renderDialog({ scenarioIds: keys, trials: 20 });
+    expect(screen.queryByTestId("run-blocked")).not.toBeInTheDocument();
+    expect(runButton()).toBeEnabled();
+  });
+
   it("collapses to its edge tab and keeps the picks mounted", async () => {
     const user = userEvent.setup();
     const onCollapsedChange = vi.fn();
@@ -1593,6 +1611,29 @@ describe("RunDialog split of a locked version", () => {
       expect(
         screen.getByText("These versions failed their check together"),
       ).toBeInTheDocument();
+    });
+
+    it("gives the scenarios a failed check holds the reason a run is refused with", () => {
+      state.selection = selection({
+        held_back: {
+          count: 1,
+          keys: ["k2"],
+          names: { k2: "Refund twice" },
+          by: { pair_failed: 1 },
+          by_key: { k2: "pair_failed" },
+        },
+        reasons: {
+          pair_failed: "the agent did not pass this environment's checks",
+        },
+      });
+      renderDialog();
+      const held = within(screen.getByTestId("run-held-back"));
+      expect(
+        held.getByText("The agent did not pass this environment's checks"),
+      ).toBeInTheDocument();
+      expect(
+        held.queryByText("These versions failed their check together"),
+      ).not.toBeInTheDocument();
     });
 
     it("lists five held scenarios, the rest one click away, and counts what the report leaves out", async () => {

@@ -1310,6 +1310,23 @@ class TestPasswordResetConfirmEdgeCases:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "Invalid reset link." in response.json()["result"]
 
+    @pytest.mark.parametrize("bad_token", ["None", "not-a-fernet-token", "Z0FBQUFB"])
+    def test_password_reset_confirm_undecryptable_token_returns_bad_request(
+        self, api_client, user, bad_token
+    ):
+        """A valid uid with a token that does not decrypt returns 400, not 500."""
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
+        response = api_client.post(
+            f"/accounts/password-reset-confirm/{uidb64}/{bad_token}/",
+            {"new_password": "BrandNewPass123!", "repeat_password": "BrandNewPass123!"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Invalid token." in response.json()["result"]
+
     def test_inactive_auth_token_rejected(self, api_client, user):
         """Reset confirm rejects when the AuthToken is inactive."""
         from django.utils import timezone
@@ -2488,7 +2505,16 @@ class TestDisposableEmailDomains:
 
     @pytest.mark.parametrize(
         "domain",
-        ["acme-corp.io", "euploading.com", "futureagi-probe.com", "securitytest.net"],
+        [
+            "acme-corp.io",
+            "euploading.com",
+            "futureagi-probe.com",
+            "securitytest.net",
+            "ethereal.email",
+            "inbox.mailtrap.io",
+            "mailosaur.net",
+            "testmail.app",
+        ],
     )
     def test_bulk_signup_domains_are_refused(self, db, domain):
         """Domains seen only on bulk throwaway sign-ups are refused, and so is
@@ -2498,6 +2524,14 @@ class TestDisposableEmailDomains:
         assert is_disposable_email_domain(domain)
         assert is_disposable_email_domain(f"mail.{domain}")
         assert not is_work_email(f"someone@{domain}")
+
+    def test_test_inbox_services_do_not_swallow_their_company_domains(self):
+        """Only the receive-only test inboxes are refused, not the vendors'
+        own company domains."""
+        from accounts.utils import is_disposable_email_domain
+
+        assert not is_disposable_email_domain("mailtrap.io")
+        assert not is_disposable_email_domain("mailosaur.com")
 
     def test_the_local_set_does_not_swallow_its_parent_domain(self):
         """`insight-travel.my.id` is one host under the `my.id` public suffix,

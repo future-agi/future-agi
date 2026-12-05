@@ -9,6 +9,8 @@ import {
   simulateV3CallExecutionWorkers,
   simulateV3TestExecutionTrialRoutes,
 } from "src/generated/api-contracts/api";
+import { MIN_CONNECTED_CALLS } from "src/sections/test-detail/debugFailuresRule";
+import useKpis from "src/hooks/useKpis";
 import { extractKpis } from "src/sections/test-detail/common";
 import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common";
 import {
@@ -202,6 +204,13 @@ export function useRunDetail(
   });
   const execution = query.data?.execution;
   const summary = execution?.summary;
+  const { data: kpis } = useKpis(executionId, {
+    enabled:
+      !!execution &&
+      !ACTIVE_EXECUTION_STATUSES.has(execution.status) &&
+      execution.connected_calls >= MIN_CONNECTED_CALLS,
+  });
+  const scoringPending = query.data?.summary?.scoring?.pending > 0;
   const identity = useMemo(() => {
     if (!execution) return null;
     return {
@@ -231,6 +240,7 @@ export function useRunDetail(
       stoppable: STOPPABLE_EXECUTION_STATUSES.has(execution.status),
       // Evals can only be graded again once the execution is `completed`.
       executionStatus: execution.status ?? null,
+      scoringPending,
       scenarioIds: execution.selected_scenario_keys?.length
         ? execution.selected_scenario_keys
         : undefined,
@@ -264,7 +274,7 @@ export function useRunDetail(
           }
         : null,
     };
-  }, [execution, envName, summary]);
+  }, [execution, envName, summary, scoringPending]);
   const stats = useMemo(
     () => ({
       total: summary?.total ?? 0,
@@ -282,6 +292,7 @@ export function useRunDetail(
       avgTurnCount: null,
       connectedPct: null,
       connected: execution?.connected_calls ?? null,
+      failingCalls: kpis?.failing_calls ?? null,
       agentType: execution?.agent_type ?? null,
       tokens: summary?.tokens?.total_value ?? null,
       cost:
@@ -295,7 +306,7 @@ export function useRunDetail(
       dropped: 0,
       failedCritical: 0,
     }),
-    [execution, summary],
+    [execution, summary, kpis],
   );
 
   const isLoading = !!executionId && query.isPending;
@@ -536,12 +547,16 @@ export function withScoringStatus(evalMetrics, evaluations) {
   return merged;
 }
 
-function callEvalResult(evalId, data) {
+function callEvalResult(evalId, data, canonical) {
   if (!data || typeof data !== "object") return null;
   const norm = normalizeEvalResult(data.value, data.type);
   // An empty row is shown only when it carries a scoring status that explains
   // it; a bare `{}` (or an errored row with no value) has no cell to show.
-  if (norm.kind === "empty" && !UNSCORED_EVAL_STATUSES.has(data.status))
+  if (
+    !canonical &&
+    norm.kind === "empty" &&
+    !UNSCORED_EVAL_STATUSES.has(data.status)
+  )
     return null;
   const inertStatus =
     data.status === "pending" ||
@@ -566,11 +581,13 @@ function callEvalResult(evalId, data) {
     id: evalId,
     eval_config_id: data.id || evalId,
     name: data.name || evalId,
-    score,
-    passed,
-    reason: data.reason || "",
+    // Only infer a legacy verdict when the server omitted the field. A null
+    // score or verdict is a result in its own right, not a fallback signal.
+    score: canonical && "score" in canonical ? canonical.score : score,
+    passed: canonical && "passed" in canonical ? canonical.passed : passed,
+    reason: canonical?.reason ?? data.reason ?? "",
     output_type: data.type,
-    status: data.status,
+    status: canonical && "status" in canonical ? canonical.status : data.status,
     error: data.error === true,
     skipped: data.skipped === true || data.status === "skipped",
     template_type: data.template_type,
@@ -644,9 +661,24 @@ export function mapCallDetail(raw) {
     raw.evaluations,
   );
   // A sub-goal check is the scenario's, not an eval: the evals tab skips it.
-  const evalResults = Object.entries(evalMetrics)
-    .filter(([, data]) => data?.kind !== "sub_goal")
-    .map(([id, data]) => callEvalResult(id, data))
+  const canonical = new Map(
+    (Array.isArray(raw.evaluations) ? raw.evaluations : [])
+      .filter((entry) => entry?.id)
+      .map((entry) => [entry.id, entry]),
+  );
+  const evalResults = [
+    ...new Set([...Object.keys(evalMetrics), ...canonical.keys()]),
+  ]
+    .filter(
+      (id) => (evalMetrics[id]?.kind ?? canonical.get(id)?.kind) !== "sub_goal",
+    )
+    .map((id) =>
+      callEvalResult(
+        id,
+        evalMetrics[id] ?? canonical.get(id),
+        canonical.get(id),
+      ),
+    )
     .filter(Boolean);
 
   return {
@@ -724,7 +756,16 @@ export function useCallExecutionV3Detail(callExecId, enabled = true, options) {
         Object.values(evalMetrics).some((metric) =>
           ["pending", "running"].includes(metric?.error_localizer_status),
         );
-      return isScoring || isLocalizing ? 3000 : false;
+      const liveCall = ["pending", "queued", "ongoing", "analyzing"].includes(
+        data?.status?.toLowerCase(),
+      );
+      return liveCall ||
+        isScoring ||
+        isLocalizing ||
+        data?.csat_status === "pending" ||
+        data?.scoring_status === "pending"
+        ? 3000
+        : false;
     },
   });
 }

@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from typing import Any, get_args
 
 from django.conf import settings
+from drf_yasg import openapi
 from rest_framework import serializers
 
 from simulate.models.harness_versioning import TaskSplit
@@ -13,6 +14,9 @@ from simulate.models.hosted_harness import (
     MAX_SEED,
     HostedHarnessJob,
 )
+from simulate.serializers.harness_source_selection import (
+    HarnessDesignSourceSelectionSerializer,
+)
 from simulate.serializers.hosted_harness_conversation import (
     HarnessConversationReadSerializer,
 )
@@ -20,6 +24,14 @@ from simulate.services.harness_credentials import agent_version_secret_ref
 from simulate.types import UnprovedNext
 from tfc.utils.api_serializers import StrictInputSerializer
 from tfc.utils.serializer_fields import JsonValueField
+
+HARNESS_OPERATION_KEY = openapi.Parameter(
+    "Idempotency-Key",
+    openapi.IN_HEADER,
+    description="A fresh UUID per build or run; reuse it only to repeat the same operation.",
+    type=openapi.TYPE_STRING,
+    required=True,
+)
 
 # Port-generic loopback pattern for the C4 §7 Channel-1 literal-endpoint scan.
 # The declared fixed port is unknowable platform-side (the bundle is authored
@@ -208,6 +220,9 @@ PROVIDER_TARGET_CONNECTORS = {"vapi", "retell", "retell_chat", "phone", "livekit
 
 # Our own agent (contract §6.4): runs in the harness from a spec, so it has no source either.
 HOSTED_AGENT = "hosted_agent"
+# A connected code agent on a ready environment, adapted and run as ALK's declared agent
+# (`simulate.services.harness_code_agents`).
+MCP_CLIENT = "mcp_client"
 HOSTED_AGENT_CONFIG = ("name", "instructions", "model")
 HOSTED_AGENT_MODELS = ("vertex_ai/gemini-3.7-flash", "vertex_ai/gemini-3.8-flash")
 
@@ -258,6 +273,18 @@ class HarnessAgentConfigChangeSerializer(StrictInputSerializer):
         return value.strip()
 
 
+def _declared_tools(value: Any) -> bool:
+    """A declared agent's tools: each a name, a description and a JSON Schema object."""
+    return isinstance(value, list) and all(
+        isinstance(tool, dict)
+        and set(tool) <= {"name", "description", "parameters"}
+        and isinstance(tool.get("name"), str)
+        and isinstance(tool.get("description", ""), str)
+        and isinstance(tool.get("parameters", {}), dict)
+        for tool in value
+    )
+
+
 class HarnessAgentSerializer(serializers.Serializer):
     connector = serializers.ChoiceField(
         choices=(
@@ -268,6 +295,7 @@ class HarnessAgentSerializer(serializers.Serializer):
             "phone",
             "auto",
             HOSTED_AGENT,
+            MCP_CLIENT,
         )
     )
     mode = serializers.ChoiceField(
@@ -324,6 +352,9 @@ class HarnessAgentSerializer(serializers.Serializer):
                     for name, entry in item.items()
                 ):
                     continue
+            if key == "tools" and _declared_tools(item):
+                # A code agent's declared tools (`validate` allows them on no other connector).
+                continue
             if not isinstance(item, (str, int, float, bool)):
                 invalid.append(str(key))
         if invalid:
@@ -359,6 +390,12 @@ class HarnessAgentSerializer(serializers.Serializer):
         config = attrs.get("config") or {}
         if connector == HOSTED_AGENT:
             return self._validate_hosted_agent(attrs)
+        if connector == MCP_CLIENT:
+            return self._validate_code_agent(attrs)
+        if "tools" in config:
+            raise serializers.ValidationError(
+                {"config": "only a code agent is declared by its tools"}
+            )
         provider_connector = "retell" if connector == "retell_chat" else connector
         # A chat target has no call to place in either direction, so a direction
         # here means the caller has the wrong connector rather than a preference
@@ -504,6 +541,26 @@ class HarnessAgentSerializer(serializers.Serializer):
                     )
         return attrs
 
+    def _validate_code_agent(self, attrs):
+        if not (self.context.get("composition") or self.context.get("adaptation")):
+            raise serializers.ValidationError(
+                {
+                    "connector": "a code agent is adapted to a ready environment, then run on it"
+                }
+            )
+        config = attrs.get("config") or {}
+        if attrs.get("mode") or attrs.get("call_direction"):
+            raise serializers.ValidationError(
+                {"agent": "a code agent takes no mode or call direction"}
+            )
+        if not str(config.get("name") or "").strip() or not isinstance(
+            config.get("tools"), list
+        ):
+            raise serializers.ValidationError(
+                {"config": "a code agent is declared by its name and its tools"}
+            )
+        return attrs
+
     def _validate_hosted_agent(self, attrs):
         if not self.context.get("composition"):
             raise serializers.ValidationError(
@@ -614,6 +671,8 @@ CREDENTIAL_VALUE_MAX_CHARS = 65_536
 
 
 class HarnessJobCreateSerializer(serializers.Serializer):
+    test_focus = serializers.CharField(required=False, max_length=4000)
+    source_selection = HarnessDesignSourceSelectionSerializer(required=False)
     # Create refuses a job whose connector has no credentials; preflight reports them as
     # unmet requirements instead, so the readiness panel can tell the user what to add.
     reject_missing_credentials = True
@@ -692,8 +751,34 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             # Written only by the release services; they name the archives a sandbox unpacks.
             "adaptation",
             "adaptation_result",
+            "design",
+            "design_result",
             "release_composition",
             "run_manifest",
+            "source_review_basis",
+            "accepted_source_review",
+            "source_review_receipt",
+            "assigned_source_cases",
+            "design_source_selection",
+            "design_source_pin",
+            "build_source_selection",
+            "build_source_pin",
+            "test_focus",
+            "source_review_documents",
+            "source_review",
+            "source_review_id",
+            "design_review",
+            "design_edits",
+            "suggested_evals",
+            # Written only by the build; they name stored archives and its seed.
+            "authoring_object_key",
+            "sealed_bundle_object_key",
+            "authoring_revision",
+            "assembly",
+            "seeded_contract",
+            # Written by builds and default moves; they name each pair's kept archive.
+            "default_pairs",
+            "default_pair_sealed",
         }
         if reserved.intersection(value):
             raise serializers.ValidationError(
@@ -917,10 +1002,11 @@ def missing_provider_credentials(agent, detected_connectors=()):
     present = present_provider_aliases(agent)
     connector = agent["connector"]
     # The platform dials a phone target with its own dialler, and our hosted agent calls its model
-    # on the platform's key, so neither needs a target-provider credential. Kept out of
+    # on the platform's key, so neither needs a target-provider credential; a code agent's keys are
+    # its version's own, whatever its code reads. Kept out of
     # ``CONNECTOR_ALIASES`` so an empty family cannot satisfy ``complete_provider_families`` for
     # every other connector.
-    if connector in ("phone", HOSTED_AGENT):
+    if connector in ("phone", HOSTED_AGENT, MCP_CLIENT):
         return []
     if connector != "auto":
         return [alias for alias in CONNECTOR_ALIASES[connector] if alias not in present]
@@ -933,6 +1019,26 @@ def missing_provider_credentials(agent, detected_connectors=()):
         for alias in CONNECTOR_ALIASES[name]
         if alias not in present
     ]
+
+
+class HarnessDesignCreateSerializer(HarnessJobCreateSerializer):
+    """A design job's payload (contract §7.9): no agent and no source, because the harness designs
+    the environment rather than testing an agent. `metadata.design` is written by the design
+    service only. It runs one world at a time."""
+
+    def get_fields(self):
+        fields = super().get_fields()
+        del fields["agent"], fields["source_selection"]
+        return fields
+
+    def validate(self, attrs):
+        for name in ("runtime", "security", "retry"):
+            if not attrs.get(name):
+                attrs[name] = self.fields[name].run_validation({})
+        attrs["source"] = {"kind": "provider", "visibility": "public"}
+        attrs["runtime"]["parallelism"] = 1
+        self._apply_sandbox_runtime_limits(attrs["runtime"])
+        return attrs
 
 
 class HarnessJobActionSerializer(serializers.Serializer):
@@ -1282,11 +1388,20 @@ class HarnessSecretValuesSerializer(serializers.Serializer):
 # ── Read DTO response serializers ───────────────────────────────────────
 
 
+class HarnessJobSourceReviewSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    state = serializers.CharField()
+    revision = serializers.IntegerField()
+    draft_digest = serializers.CharField(allow_blank=True)
+    schema_digest = serializers.CharField(allow_null=True)
+
+
 class HarnessJobInfoSerializer(serializers.Serializer):
     job_id = serializers.UUIDField()
     run_id = serializers.UUIDField()
     source = serializers.DictField()
     metadata = serializers.DictField(child=JsonValueField(allow_null=True))
+    source_review = HarnessJobSourceReviewSerializer(required=False)
     runtime = serializers.DictField(required=False)
     run_test_id = serializers.UUIDField(allow_null=True)
     test_execution_id = serializers.UUIDField(allow_null=True)
@@ -1297,6 +1412,11 @@ class HarnessJobStatusSerializer(serializers.Serializer):
     stage = serializers.CharField()
     updated_at = serializers.CharField()
     attempt = serializers.IntegerField()
+    attempt_started_at = serializers.CharField(
+        allow_null=True,
+        required=False,
+        help_text="When the current attempt was created; null before the first one.",
+    )
     completed_scenarios = serializers.IntegerField()
     failed_scenarios = serializers.IntegerField()
     active_scenarios = serializers.IntegerField(required=False)
@@ -1316,6 +1436,12 @@ class HarnessJobStatusSerializer(serializers.Serializer):
         required=False,
     )
     failure = serializers.JSONField(allow_null=True)
+    retry_from = serializers.ChoiceField(
+        choices=("start", "checks"),
+        allow_null=True,
+        required=False,
+        help_text="Where trying a stopped build again starts; null when it cannot be tried again.",
+    )
 
 
 class HarnessJobEventSerializer(serializers.Serializer):
@@ -1417,7 +1543,7 @@ class HarnessStageOutputSerializer(serializers.Serializer):
 
 class HarnessScenarioSerializer(serializers.Serializer):
     scenario_key = serializers.CharField()
-    scenario_id = serializers.UUIDField()
+    scenario_id = serializers.UUIDField(allow_null=True)
     name = serializers.CharField(allow_blank=True)
     instruction = serializers.CharField(
         allow_null=True, allow_blank=True, required=False

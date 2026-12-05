@@ -31,8 +31,11 @@ const STEP_SHAPE = PropTypes.shape({
     "cancelled",
     "completed",
     "nudge-line",
+    "node",
   ]),
   text: PropTypes.string,
+  // kind "node": a card the chat carries as is.
+  node: PropTypes.node,
   markdown: PropTypes.bool,
   label: PropTypes.string,
   result: PropTypes.string,
@@ -47,6 +50,7 @@ const STEP_SHAPE = PropTypes.shape({
   answerText: PropTypes.string,
   // The server did not take the answer: the reason it serves.
   answerFailed: PropTypes.shape({ reason: PropTypes.string }),
+  closed: PropTypes.shape({ reason: PropTypes.string }),
   onSubmit: PropTypes.func,
   onSkip: PropTypes.func,
   onRetry: PropTypes.func,
@@ -219,6 +223,8 @@ export function Step({ step }) {
     );
   }
 
+  if (step.kind === "node") return step.node;
+
   if (step.kind === "ask" && isAdaptationApproval(step.question)) {
     // An adaptation's design is approved on Review the design, not answered here.
     const { role, text } = approvalRow(step);
@@ -240,6 +246,7 @@ export function Step({ step }) {
         resolved={step.resolved}
         answerText={step.answerText}
         answerFailed={step.answerFailed}
+        closed={step.closed}
       />
     );
   }

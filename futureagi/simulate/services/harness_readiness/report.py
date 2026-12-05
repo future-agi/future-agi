@@ -49,6 +49,7 @@ from simulate.services.harness_readiness.release import current_harness_version
 from simulate.services.harness_readiness.rules import (
     answer,
     failed_actions,
+    pair_failed_fix,
     rows,
     worst,
 )
@@ -87,7 +88,7 @@ class ReadinessReport(TypedDict):
     # One row per declared worker: which of its tools the world holds it to. Never Supported.
     workers: list[WorkerBoundaryView]
     counts: dict[Status, int]
-    # Blocked rows plus blocked workers: what the run plan's header counts as blockers.
+    # Blocked rows plus blocked workers; not a failed check that names no row.
     blockers: int
     catalog_version: str
     rules_version: str
@@ -196,6 +197,8 @@ def _validation(
             shown["excerpt"] = error["excerpt"]
         if "failed_actions" in error:
             shown["failed_actions"] = error["failed_actions"]
+        if not failed_actions(bundle):
+            shown["fix"] = pair_failed_fix(pairing, recheckable=_recheckable(pairing))
     elif state == "check_unavailable":
         shown = {
             "code": validation.CHECK_UNAVAILABLE,
@@ -215,6 +218,17 @@ def _validation(
         ),
         "error": shown,
     }
+
+
+def _recheckable(pairing: Pairing) -> bool:
+    """Whether ``recheck`` can start a check of the pairing. The organization's usage
+    limit, which ``recheck`` refuses on first, is not asked."""
+    environment, agent = pairing.environment, pairing.agent_version
+    return (
+        agent is not None
+        and validation.can_validate(environment, agent.id)
+        and agent_version_pickable(environment, agent.id)
+    )
 
 
 def recheck(pairing: Pairing) -> validation.ValidationView:
@@ -295,15 +309,42 @@ def readiness_report(
 def evidence_revision(
     pairing: Pairing, bundle: HarnessAssembledBundle | None = None
 ) -> str:
-    """A token that changes whenever anything the pairing's report is read from
-    does. Database reads only, so it can be checked under a lock."""
-    return _report_key(pairing, bundle or pair_bundle(pairing))
+    """A token that changes whenever an input that decides which cases a run holds
+    back does: the versions and their side row, the bundle and its latest check, the
+    agent's setup, the proofs, archived scenarios and the harness version. Unlike the
+    report's cache key it leaves out the agent's newest job, so another Run of the
+    pairing being created or saving its state does not change it. Database reads
+    only, so it can be checked under a lock."""
+    parts = _decisive_parts(pairing, bundle or pair_bundle(pairing))
+    return (
+        "harness-readiness-revision:" + hashlib.sha256(repr(parts).encode()).hexdigest()
+    )
 
 
 def _report_key(pairing: Pairing, bundle: HarnessAssembledBundle | None) -> str:
-    """What a report is read from: the versions and their side row, the bundle and
-    its latest check, the agent's stored document, and the agent's newest job of this
-    environment (its runs and Stops). Any change reads the report again."""
+    """What a report is read from: the inputs that decide hold-back and the agent's
+    newest job of this environment (its runs and Stops). Any change reads the report
+    again."""
+    agent_id = getattr(pairing.agent_version, "id", None)
+    newest = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            environment_id=pairing.environment.id, agent_version_id=agent_id
+        )
+        .order_by("-updated_at")
+        .values_list("id", "updated_at")
+        .first()
+    )
+    parts = (*_decisive_parts(pairing, bundle), newest)
+    return (
+        "harness-readiness-report:" + hashlib.sha256(repr(parts).encode()).hexdigest()
+    )
+
+
+def _decisive_parts(
+    pairing: Pairing, bundle: HarnessAssembledBundle | None
+) -> tuple[Any, ...]:
+    """The versions and their side row, the bundle and its latest check, the agent's
+    stored document, the proofs, archived scenarios and the harness version."""
     agent_id = getattr(pairing.agent_version, "id", None)
     check = (
         HostedHarnessJob.no_workspace_objects.filter(
@@ -314,14 +355,6 @@ def _report_key(pairing: Pairing, bundle: HarnessAssembledBundle | None) -> str:
         .first()
         if bundle is not None
         else None
-    )
-    newest = (
-        HostedHarnessJob.no_workspace_objects.filter(
-            environment_id=pairing.environment.id, agent_version_id=agent_id
-        )
-        .order_by("-updated_at")
-        .values_list("id", "updated_at")
-        .first()
     )
     setup = (
         AgentVersionSetup.no_workspace_objects.filter(agent_version_id=agent_id)
@@ -344,7 +377,7 @@ def _report_key(pairing: Pairing, bundle: HarnessAssembledBundle | None) -> str:
     archived = HostedHarnessScenario.no_workspace_objects.filter(
         job_id=pairing.environment.id
     ).aggregate(newest=Max("archived_at"))["newest"]
-    parts = (
+    return (
         RULES_VERSION,
         pairing.environment.id,
         agent_id,
@@ -358,15 +391,11 @@ def _report_key(pairing: Pairing, bundle: HarnessAssembledBundle | None) -> str:
         getattr(pairing.runtime, "preflight_status", None),
         (bundle.id, bundle.state, bundle.updated_at) if bundle is not None else None,
         check,
-        newest,
         setup,
         proved,
         archived,
         # A newer harness makes every certificate made before it Stale.
         current_harness_version(pairing.environment.organization_id),
-    )
-    return (
-        "harness-readiness-report:" + hashlib.sha256(repr(parts).encode()).hexdigest()
     )
 
 

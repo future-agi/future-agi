@@ -30,6 +30,7 @@ from simulate.models.harness_versioning import (
     HarnessSuiteMember,
     HarnessSuiteValidation,
     HarnessTaskSplit,
+    HashKind,
     TaskSplit,
 )
 from simulate.models.hosted_harness import HostedHarnessJob
@@ -38,8 +39,10 @@ from simulate.services.harness_releases import composition_of
 from simulate.services.harness_tool_reach import blocked_tools
 from simulate.services.harness_versioning.drafts import require_no_rebuild
 from simulate.services.harness_versioning.versions import (
+    DefaultPair,
     _conflict,
     actors_enabled,
+    default_pair,
     lock_environment,
 )
 from simulate.services.hosted_harness import (
@@ -124,15 +127,23 @@ def default_run_pins(job: HostedHarnessJob) -> ResolvedPins | None:
 def production_bound(
     job: HostedHarnessJob, pins: ResolvedPins | None
 ) -> frozenset[str]:
-    """The keys of the tasks the default run would refuse as production-only: those
-    that need a tool the default run's contract says reaches production. That contract
-    is the one its sealed bundle carries, so it can depend on the agent the bundle
-    binds. Read only while actors are on: off, no tool reaches production, and the
-    read stays off the contract and the suite documents. ``pins`` are the default
-    run's, from default_run_pins."""
+    """The keys of the tasks the default run would refuse: those that need a tool the
+    default run's contract says reaches production, and on an environment started from
+    a prebuilt one those its agent's binding leaves unscorable, which its run refuses
+    whatever the actors flag. The contract is the one the default run's sealed bundle
+    carries, so it can depend on the agent the bundle binds. It is read only while
+    actors are on: off, no tool reaches production, and the read stays off the
+    contract and the suite documents. ``pins`` are the default run's, from
+    default_run_pins."""
+    composition = composition_of(job) or {}
+    unscorable = frozenset(
+        registration_key(str(one["scenario_key"]))
+        for one in (composition.get("alignment") or {}).get("unscorable") or []
+        if one.get("scenario_key")
+    )
     if not actors_enabled():
-        return frozenset()
-    return frozenset(
+        return unscorable
+    return unscorable | frozenset(
         registration_key(scenario["key"])
         for entry in blocked_tools(job, pins)
         for scenario in entry["scenarios"]
@@ -367,6 +378,12 @@ def select_split(
     run recorded, which counts even once unlocked or relocked."""
     environment_version = pins.environment_version if pins is not None else None
     suite_version = pins.suite_version if pins is not None else None
+    if pins is None and composition_of(environment) is not None:
+        # A run of an environment started from a prebuilt one has no pins: it plays
+        # its current releases, whose versions are its default pair.
+        current = default_pair(environment)
+        if current is not None:
+            environment_version, suite_version = current
     if (
         locked_version is None
         and environment_version is not None
@@ -459,12 +476,42 @@ def run_locked_version(run: HostedHarnessJob) -> LockedVersionSplits | None:
     its test split: its check runs use the same pair. The launch reads it once and
     records it, so an unlock mid-Epoch changes nothing."""
     if run.locked_version_id is not None:
-        return _splits(
-            HarnessLockedVersion.no_workspace_objects.get(id=run.locked_version_id)
-        )
+        return locked_version_splits(run.locked_version_id)
     if run.environment_version_id is None or run.suite_version_id is None:
         return None
     return pair_locked_version(run.environment_version_id, run.suite_version_id)
+
+
+def earlier_test_keys(run: HostedHarnessJob) -> frozenset[str]:
+    """The run's scenarios an earlier lock put in its test split. A scenario keeps the
+    split it got at the first lock that included it, and a later lock tests it again,
+    so on a run whose own pair isn't locked these still stay out of what an Epoch
+    learns from."""
+    if run.suite_version_id is None:
+        return frozenset()
+    return frozenset(
+        HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=run.suite_version_id,
+            scenario_id__in=HarnessTaskSplit.no_workspace_objects.filter(
+                split=TaskSplit.TEST
+            ).values("scenario_id"),
+        ).values_list("scenario_key", flat=True)
+    )
+
+
+def run_test_keys(
+    run: HostedHarnessJob, locked_version: LockedVersionSplits | None
+) -> frozenset[str]:
+    """The run's scenarios an Epoch must never learn from: its locked version's test
+    split, or off one, those an earlier lock tested."""
+    if locked_version is not None:
+        return locked_version.test_keys
+    return earlier_test_keys(run)
+
+
+def locked_version_splits(locked_version_id: UUID) -> LockedVersionSplits:
+    """The locked version, with its splits."""
+    return _splits(HarnessLockedVersion.no_workspace_objects.get(id=locked_version_id))
 
 
 def pair_locked_version(
@@ -491,31 +538,30 @@ def _splits(locked_version: HarnessLockedVersion) -> LockedVersionSplits:
     )
 
 
-def _require_not_composition(job: HostedHarnessJob) -> None:
-    """An environment started from a prebuilt one runs its sealed releases, which have
-    no version pair to lock yet."""
-    if composition_of(job) is not None:
-        raise HostedHarnessError(
-            "lock_not_ready",
-            "Locking isn't available yet for an environment started from a prebuilt one.",
-            status_code=409,
-        )
+def _ready_pair(job: HostedHarnessJob, pair: DefaultPair | None) -> DefaultPair:
+    """``pair``, the job's default_pair, or the reason there is none to lock. An
+    environment started from a prebuilt one lacks it only when its versions weren't
+    indexed: the backfill command indexes them again."""
+    if pair is not None:
+        return pair
+    raise HostedHarnessError(
+        "lock_not_ready",
+        "This environment's versions aren't ready to lock yet."
+        if composition_of(job) is not None
+        else "Build this environment before you lock it.",
+        status_code=409,
+    )
 
 
-def _plan_lock(job: HostedHarnessJob) -> SplitPlan:
-    """What locking the default pair would give, or the reason it can't be locked. The
-    lock and its preview both plan here, so a lock never disagrees with its preview."""
+def _plan_lock(job: HostedHarnessJob, pair: DefaultPair | None) -> SplitPlan:
+    """What locking the default pair, ``pair`` from default_pair, would give, or the
+    reason it can't be locked. The lock and its preview both plan here, so a lock
+    never disagrees with its preview."""
     from simulate.services.harness_agent_versions import _busy
     from simulate.services.harness_versioning.read import _label, require_versioning
 
     require_versioning()
-    _require_not_composition(job)
-    if job.environment_version_id is None or job.suite_version_id is None:
-        raise HostedHarnessError(
-            "lock_not_ready",
-            "Build this environment before you lock it.",
-            status_code=409,
-        )
+    pair = _ready_pair(job, pair)
     if _busy(job):
         raise HostedHarnessError(
             "lock_not_ready",
@@ -525,7 +571,7 @@ def _plan_lock(job: HostedHarnessJob) -> SplitPlan:
         )
     # An update's rebuild moves the default when it lands.
     require_no_rebuild(job)
-    current = _locked_version(job.environment_version_id, job.suite_version_id)
+    current = _locked_version(pair.environment.id, pair.suite.id)
     if current is not None:
         raise HostedHarnessError(
             "version_already_locked",
@@ -536,8 +582,8 @@ def _plan_lock(job: HostedHarnessJob) -> SplitPlan:
         )
     pins = default_run_pins(job)
     tasks = scorable_tasks(
-        job.suite_version_id,
-        environment_version_id=job.environment_version_id,
+        pair.suite.id,
+        environment_version_id=pair.environment.id,
         blocked=production_bound(job, pins),
     )
     plan = plan_splits(
@@ -581,15 +627,14 @@ def lock_version(
     """Lock the default pair the caller saw. A newer default refuses the lock."""
     with transaction.atomic():
         locked = lock_environment(environment)
-        # Before the pair check: a copy of a prebuilt environment has no pair to match.
-        _require_not_composition(locked)
+        pair = _ready_pair(locked, default_pair(locked))
         for piece, seen in (
             ("environment", environment_version_id),
             ("suite", suite_version_id),
         ):
-            if getattr(locked, f"{piece}_version_id") != seen:
-                raise _conflict(piece, getattr(locked, f"{piece}_version"))
-        plan = _plan_lock(locked)
+            if getattr(pair, piece).id != seen:
+                raise _conflict(piece, getattr(pair, piece))
+        plan = _plan_lock(locked, pair)
         now = timezone.now()
         locked_version = HarnessLockedVersion.no_workspace_objects.create(
             environment=locked,
@@ -800,14 +845,20 @@ def lock_preview(job: HostedHarnessJob) -> LockPreview:
     get. It reads what the lock reads, the default run's contract and scenario
     documents included, so it has its own read, apart from the versions list. The
     agent version's credential blob is never read."""
-    proved = HarnessSuiteValidation.no_workspace_objects.filter(
-        suite_version_id=job.suite_version_id,
-        environment_version_id=job.environment_version_id,
-        status=HarnessSuiteValidation.Status.PASSED,
-    ).exists()
+    pair = default_pair(job)
+    # A release-backed pair is proved by its seal: the sealer proves every scenario of
+    # a suite release against its environment (harness_releases._checked_suite).
+    proved = pair is not None and (
+        pair.suite.hash_kind == HashKind.RELEASE
+        or HarnessSuiteValidation.no_workspace_objects.filter(
+            suite_version_id=pair.suite.id,
+            environment_version_id=pair.environment.id,
+            status=HarnessSuiteValidation.Status.PASSED,
+        ).exists()
+    )
     preview = LockPreview(
-        environment_version_id=job.environment_version_id,
-        suite_version_id=job.suite_version_id,
+        environment_version_id=pair.environment.id if pair is not None else None,
+        suite_version_id=pair.suite.id if pair is not None else None,
         proved=proved,
         can_lock=False,
         refusal=None,
@@ -816,7 +867,7 @@ def lock_preview(job: HostedHarnessJob) -> LockPreview:
         test_target=None,
     )
     try:
-        plan = _plan_lock(job)
+        plan = _plan_lock(job, pair)
     except HostedHarnessError as refused:
         details = refused.details or {}
         preview["refusal"] = LockRefusal(code=refused.code, message=refused.message)

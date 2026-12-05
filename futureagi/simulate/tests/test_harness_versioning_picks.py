@@ -1003,8 +1003,7 @@ class TestIdempotentRepeat:
         assert response.status_code == 409
         assert response.json() == {
             "error": "idempotency_key_reused",
-            "message": "This request key was already used for a run of other"
-            " versions; start a new run",
+            "message": "This idempotency key was used for a different request; use a fresh key.",
             "retryable": False,
         }
         assert HostedHarnessJob.no_workspace_objects.count() == runs
@@ -2113,7 +2112,7 @@ class TestSplitRunMigration:
     run's locked version holds its lock for a scan or an index build."""
 
     def test_the_columns_are_added_alone(self):
-        sql = _sql("0129")
+        sql = _sql("0129_hostedharnessjob_split_locked_version")
 
         assert 'ADD COLUMN "locked_version_id" uuid NULL' in sql
         assert "REFERENCES" not in sql
@@ -2121,7 +2120,7 @@ class TestSplitRunMigration:
         assert "CREATE INDEX" not in sql
 
     def test_the_index_follows_concurrently(self):
-        sql = _sql("0130")
+        sql = _sql("0130_hostedharnessjob_locked_version_index")
 
         assert 'CREATE INDEX CONCURRENTLY "idx_hjob_locked_version"' in sql
 

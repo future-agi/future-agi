@@ -48,6 +48,7 @@ from simulate.selectors.agent_fix_wording import (
     flaky_protected,
     stored_files,
 )
+from simulate.selectors.evidence_import import MAX_SOURCES
 from simulate.serializers.harness_environment import HarnessVersionPersonSerializer
 from simulate.services.harness_environment import environment_name
 
@@ -143,11 +144,23 @@ class AgentFixListQuerySerializer(serializers.Serializer):
         return states
 
 
+class AgentFixChangedFileSerializer(serializers.Serializer):
+    """A file an outside attempt changes, with its lines as `git diff --numstat` counts
+    them."""
+
+    path = serializers.CharField()
+    added = serializers.IntegerField(min_value=0)
+    removed = serializers.IntegerField(min_value=0)
+
+
 class AgentFixOutsideCandidateSerializer(serializers.Serializer):
     # The coding agent's own words for its change.
     summary = serializers.CharField(allow_blank=True)
     # This attempt's number among the outside attempts on the source run.
     number = serializers.IntegerField(min_value=1, max_value=OUTSIDE_ATTEMPTS_MAX)
+    # The files its change touches, counted when it was submitted; none on an attempt
+    # sent before they were counted.
+    changed_files = AgentFixChangedFileSerializer(many=True, required=False)
 
 
 class AgentFixRequestSerializer(serializers.Serializer):
@@ -341,6 +354,15 @@ class AgentFixOverrideSerializer(serializers.Serializer):
     at = serializers.DateTimeField(allow_null=True)
 
 
+def _hidden(context: dict, fix_run: AgentFixRun) -> set[str]:
+    """The cases a read that does not name held-back cases leaves out of ``fix_run``: its
+    own held-back cases, and what the view's ``also_hidden`` adds for its caller."""
+    held = set((fix_run.request or {}).get("held_back_scenario_keys") or [])
+    if also_hidden := context.get("also_hidden"):
+        held |= set(also_hidden(fix_run))
+    return held
+
+
 class AgentFixCandidateSerializer(serializers.ModelSerializer):
     agent_version_id = serializers.UUIDField()
     version_number = serializers.IntegerField(source="agent_version.version_number")
@@ -437,9 +459,8 @@ class AgentFixCandidateDetailSerializer(AgentFixCandidateSerializer):
         held-back cases (AgentFixRunSerializer), else the one hidden_epoch serves."""
         if self.context.get("held_back_visible", False) or not candidate.verdict:
             return None
-        request = candidate.fix_run.request or {}
         return hidden_verdict(
-            candidate.verdict, set(request.get("held_back_scenario_keys") or [])
+            candidate.verdict, _hidden(self.context, candidate.fix_run)
         )
 
     class Meta(AgentFixCandidateSerializer.Meta):
@@ -594,8 +615,7 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
         data = super().to_representation(fix_run)
         if self.context.get("held_back_visible", False):
             return data
-        held_back = set((fix_run.request or {}).get("held_back_scenario_keys") or [])
-        return hidden_epoch(data, held_back)
+        return hidden_epoch(data, _hidden(self.context, fix_run))
 
     class Meta:
         model = AgentFixRun
@@ -676,7 +696,18 @@ class AgentFixRunDetailSerializer(AgentFixRunSerializer):
         serializer_or_field=serializers.ListField(child=serializers.CharField())
     )
     def get_flaky_protected_text(self, fix_run: AgentFixRun) -> list[str]:
-        return flaky_protected(fix_run.report or {}, self.context["fix_names"])
+        report = fix_run.report or {}
+        if not self.context.get("held_back_visible", False):
+            hidden = _hidden(self.context, fix_run)
+            report = {
+                **report,
+                "flaky_protected": [
+                    row
+                    for row in report.get("flaky_protected") or []
+                    if str(row.get("key")) not in hidden
+                ],
+            }
+        return flaky_protected(report, self.context["fix_names"])
 
     @swagger_serializer_method(
         serializer_or_field=serializers.DictField(child=serializers.CharField())
@@ -1002,13 +1033,11 @@ class AgentFixCodingAgentBriefSerializer(serializers.Serializer):
     )
 
 
-class AgentFixCodingAgentAttemptSerializer(serializers.Serializer):
+class _OutsideAttemptFields(serializers.Serializer):
+    """What every outside attempt sends besides its change."""
+
     # A run is known to the user by its test execution, as for launch.
     source_run_id = serializers.UUIDField()
-    tree = serializers.FileField(
-        help_text="A `source/`-rooted tar.gz: each file of the brief it keeps, changed "
-        "or not, and any new file. A file of the brief left out is deleted."
-    )
     summary = serializers.CharField(
         required=False, allow_blank=True, default="", max_length=OUTSIDE_SUMMARY_MAX
     )
@@ -1031,6 +1060,39 @@ class AgentFixCodingAgentAttemptSerializer(serializers.Serializer):
         help_text=f"The attempt's limit in credits. Left out, the attempt's hold × "
         f"{BUDGET_HEADROOM}, capped at {BUDGET_CREDITS_MAX:,} credits. Its hold is the "
         "most its check runs can hold at once.",
+    )
+
+
+class AgentFixCodingAgentAttemptSerializer(_OutsideAttemptFields):
+    tree = serializers.FileField(
+        help_text="A `source/`-rooted tar.gz: each file of the brief it keeps, changed "
+        "or not, and any new file. A file of the brief left out is deleted."
+    )
+
+
+class AgentFixSentFileSerializer(serializers.Serializer):
+    path = serializers.CharField(max_length=1024)
+    # The file's whole new text, as UTF-8.
+    content = serializers.CharField(allow_blank=True, trim_whitespace=False)
+
+
+class AgentFixCodingAgentChangesSerializer(_OutsideAttemptFields):
+    """An outside attempt sent as its changes on the run's tree: a coding agent that can't
+    upload a tree (MCP) sends each new or changed text file in full, and the paths it
+    deletes."""
+
+    files = AgentFixSentFileSerializer(
+        many=True,
+        required=False,
+        default=list,
+        help_text="Each file the change adds or changes, with its full new text. Send the "
+        "exact files you tested. A binary file needs `fagi epoch submit`.",
+    )
+    deleted_paths = serializers.ListField(
+        child=serializers.CharField(max_length=1024),
+        required=False,
+        default=list,
+        help_text="Each file of the brief the change deletes.",
     )
 
 
@@ -1062,3 +1124,40 @@ class AgentFixAttemptVerdictSerializer(serializers.Serializer):
     patch_available = serializers.BooleanField()
     # Blank until a pull request is opened for it.
     pull_request_url = serializers.CharField(allow_blank=True)
+    # What the attempt changed, file by file: compare with `git diff --numstat` on the
+    # tree its coding agent tested.
+    changed_files = AgentFixChangedFileSerializer(many=True)
+
+
+class AgentFixIssueRunSerializer(AgentFixLaunchSerializer):
+    """Run Epoch after the review: the drafted scenarios kept, and the launch form's
+    settings. The baseline takes the place of the launch form's run and scenarios."""
+
+    REPLACED_BY_BASELINE = (
+        "source_run_id",
+        "target_scenario_keys",
+        "protected_scenario_keys",
+    )
+
+    case_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        min_length=1,
+        max_length=MAX_SOURCES,
+        help_text="The import's cases to keep: drafted ones, and repeats of scenarios"
+        " the suite already holds.",
+    )
+
+    def get_fields(self):
+        fields = super().get_fields()
+        for name in self.REPLACED_BY_BASELINE:
+            del fields[name]
+        return fields
+
+
+class AgentFixIssueDefaultsSerializer(serializers.Serializer):
+    surfaces = AgentFixLaunchSurfaceSerializer(many=True)
+    budget_credits = serializers.IntegerField()
+    budget_credits_max = serializers.IntegerField()
+    max_minutes_max = serializers.IntegerField()
+    reply_latency_margin_pct = serializers.IntegerField()
+    cost_margin_pct = serializers.IntegerField()

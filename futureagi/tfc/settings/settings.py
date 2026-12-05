@@ -30,6 +30,9 @@ from tfc.settings.runtime_setting_specs import (
 from tfc.settings.runtime_setting_specs import (
     validate_runtime_numeric_settings as _validate_runtime_numeric_settings,
 )
+from tfc.settings.skill_load_via import (
+    parse_skill_load_via_denylist as _parse_skill_load_via_denylist,
+)
 
 configure_structlog()
 
@@ -1257,6 +1260,11 @@ AGENT_FIX_MAX_TREE_FILES = int(os.getenv("AGENT_FIX_MAX_TREE_FILES", "20000"))
 AGENT_FIX_MAX_UPLOAD_BYTES = int(
     os.getenv("AGENT_FIX_MAX_UPLOAD_BYTES", str(64 * 1024 * 1024))
 )
+# The JSON an outside attempt sends as its changed files, refused before it is parsed:
+# whole files, so more than the 2 MiB a change may make as a patch.
+AGENT_FIX_MAX_CHANGES_BYTES = int(
+    os.getenv("AGENT_FIX_MAX_CHANGES_BYTES", str(8 * 1024 * 1024))
+)
 ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS = int(
     os.getenv("ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS", "180")
 )
@@ -1359,6 +1367,15 @@ HARNESS_AGENT_READING_CHARGE_ENABLED = os.getenv(
 HARNESS_SEED_CONTRACT_ENABLED = os.getenv(
     "HARNESS_SEED_CONTRACT_ENABLED", ""
 ).lower() in ("1", "true", "yes")
+HARNESS_DESIGN_REVIEW_ENABLED = os.getenv(
+    "HARNESS_DESIGN_REVIEW_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_HOSTED_DESIGN_REVIEW_ENABLED = os.getenv(
+    "HARNESS_HOSTED_DESIGN_REVIEW_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_EVAL_SUGGESTIONS_ENABLED = os.getenv(
+    "HARNESS_EVAL_SUGGESTIONS_ENABLED", ""
+).lower() in ("1", "true", "yes")
 # How long one reading of an agent, or one scan for the agents in a source, may run.
 ALK_HOSTED_READING_TIMEOUT = int(os.getenv("ALK_HOSTED_READING_TIMEOUT", "2400"))
 
@@ -1396,6 +1413,14 @@ LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET", "")
 # Kept low by default to protect LiveKit quota; override per-agent via the
 # agent-definition API or globally via this env var.
 DEFAULT_LIVEKIT_MAX_CONCURRENCY = int(os.getenv("DEFAULT_LIVEKIT_MAX_CONCURRENCY", "2"))
+# Off: a voice key saved before version bindings existed (no provider/version stamp)
+# keeps working on a same-destination Save and Version Sync as it does today; it is
+# never stamped as a binding. A change of destination (provider, assistant, LiveKit
+# server or dispatch name) still needs fresh credentials. On: such a key must be
+# re-entered with its provider and assistant first.
+VOICE_CREDENTIAL_REENTRY_ENFORCED = os.getenv(
+    "VOICE_CREDENTIAL_REENTRY_ENFORCED", ""
+).lower() in ("1", "true", "yes")
 
 # Third-party provider URLs for WebRTC bridge connectors
 VAPI_API_URL = os.getenv("VAPI_API_URL", "https://api.vapi.ai/call")
@@ -1681,10 +1706,24 @@ RECAPTCHA_ENABLED = _recaptcha_enabled(
 # human) and, when RECAPTCHA_HOSTNAMES (comma-separated) is set, only if Google
 # saw it issued on one of those hostnames.
 RECAPTCHA_MIN_SCORE = float(os.getenv("RECAPTCHA_MIN_SCORE", "0.5") or "0.5")
+# Sign-up can ask for a higher score than login and token refresh; unset, it
+# uses RECAPTCHA_MIN_SCORE.
+RECAPTCHA_SIGNUP_MIN_SCORE = float(
+    os.getenv("RECAPTCHA_SIGNUP_MIN_SCORE", "") or RECAPTCHA_MIN_SCORE
+)
 RECAPTCHA_HOSTNAMES = tuple(
     host.strip().lower()
     for host in os.getenv("RECAPTCHA_HOSTNAMES", "").split(",")
     if host.strip()
+)
+
+# Accounts that public signup may create from one client IP and for one email
+# domain within a 24-hour window (it starts at the first counted signup). Only
+# successful signups count; an IPv6 client counts per /64. 0 disables a cap.
+# OSS and local (ENV_TYPE=local) installs are never capped.
+SIGNUP_MAX_PER_IP_PER_DAY = int(os.getenv("SIGNUP_MAX_PER_IP_PER_DAY", "3") or "3")
+SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = int(
+    os.getenv("SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", "5") or "5"
 )
 
 # Integration encryption key (Fernet) for storing external platform credentials
@@ -1781,7 +1820,13 @@ IP_BLOCK_DURATION = 3600  # 1 hour in seconds
 
 DATA_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024 * 1024  # 1GB in bytes
 FILE_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024 * 1024  # 1GB in bytes
+# The agent folder upload (and the frontend's MAX_UPLOAD_FILES) allows 1000 files.
 DATA_UPLOAD_MAX_NUMBER_FILES = 1000
+# A folder upload sends one `paths` field per file plus `name`, so the field
+# limit must cover the file limit with a little headroom; Django's default of
+# 1000 refused a 1000-file folder. Raised by a small, fixed margin rather than
+# lifted, so every other endpoint keeps the same protection.
+DATA_UPLOAD_MAX_NUMBER_FIELDS = DATA_UPLOAD_MAX_NUMBER_FILES + 24
 
 
 init_sentry(component="django")
@@ -2016,6 +2061,27 @@ SKILLS_CONTEXT_CONSUMPTION_ENABLED = os.getenv(
 SKILLS_CONTEXT_CAMPAIGNS_ENABLED = os.getenv(
     "SKILLS_CONTEXT_CAMPAIGNS_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
+
+
+def _skills_load_via_denylist() -> dict[str, tuple[str, ...]]:
+    """Read the B7 skill-load kill switch (a JSON object, blank denies nothing).
+
+    Keys are "*" (every workspace) or a workspace UUID; values are lists of
+    fi.skill.load.via values whose skill.load rows every Runtime and Observe
+    reader drops at read time, including rows already stored. A typo refuses
+    to start rather than silently denying nothing.
+    """
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    try:
+        return _parse_skill_load_via_denylist(os.getenv("SKILLS_LOAD_VIA_DENYLIST", ""))
+    except ValueError as exc:
+        raise ImproperlyConfigured(str(exc)) from exc
+
+
+# Read once at start-up: adding or lifting an entry needs a restart (§7.4).
+SKILLS_LOAD_VIA_DENYLIST = _skills_load_via_denylist()
 # Approved standard catalog IDs only, after live credential/tool/usage/deadline
 # verification. Empty by default; no managed/global/environment-key fallback.
 SKILLS_VERIFIED_MODELS = _split_env("SKILLS_VERIFIED_MODELS")

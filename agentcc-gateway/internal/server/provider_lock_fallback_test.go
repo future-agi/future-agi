@@ -18,6 +18,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -74,6 +75,19 @@ func lockedFallbackUpstream(t *testing.T, id string, witness *lockedFallbackWitn
 	return s
 }
 
+// lockedFallbackInternalKey is an internal key without an org, which may use
+// the gateway's configured providers.
+const lockedFallbackInternalKey = "synthetic-internal-probe"
+
+// lockedFallbackManagedKey is a managed key in the org with a positive credit
+// balance; lockedFallbackEmptyManagedKey is one with no credits left. A managed
+// key's accepted lock may name a configured provider, and its requests are
+// admitted only while its balance is positive.
+const (
+	lockedFallbackManagedKey      = "synthetic-managed-probe"
+	lockedFallbackEmptyManagedKey = "synthetic-managed-empty-probe"
+)
+
 func lockedFallbackConfig(a, b string, breaker bool) *config.Config {
 	cfg := config.DefaultConfig()
 	cfg.Providers = map[string]config.ProviderConfig{
@@ -81,7 +95,15 @@ func lockedFallbackConfig(a, b string, breaker bool) *config.Config {
 		"b": {BaseURL: b, APIFormat: "openai", APIKey: "synthetic-operator-b", Models: []string{"backup-model"}},
 	}
 	cfg.Auth.Enabled = true
-	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "synthetic-org", Key: "synthetic-org-probe", KeyType: "byok", Metadata: map[string]string{"org_id": "synthetic-org"}}}
+	// The byok key may use only its org's providers, even under a lock. A lock
+	// to an operator provider needs a managed key with credits or the
+	// internal key.
+	cfg.Auth.Keys = []config.AuthKeyConfig{
+		{Name: "synthetic-org", Key: "synthetic-org-probe", KeyType: "byok", Metadata: map[string]string{"org_id": "synthetic-org"}},
+		{Name: "synthetic-internal", Key: lockedFallbackInternalKey, KeyType: "internal"},
+		{Name: "synthetic-managed", Key: lockedFallbackManagedKey, KeyType: "managed", CreditBalance: 5, Metadata: map[string]string{"org_id": "synthetic-org"}},
+		{Name: "synthetic-managed-empty", Key: lockedFallbackEmptyManagedKey, KeyType: "managed", Metadata: map[string]string{"org_id": "synthetic-org"}},
+	}
 	cfg.Routing = config.RoutingConfig{
 		DefaultStrategy: "least-latency",
 		Targets:         map[string][]config.RoutingTargetConfig{"primary-model": {{Provider: "a"}}},
@@ -93,7 +115,9 @@ func lockedFallbackConfig(a, b string, breaker bool) *config.Config {
 	return cfg
 }
 
-// Unlike the adaptive fixture, this exercises authentication on the public route.
+// Unlike the adaptive fixture, this exercises authentication on the public
+// route. As in the gateway, the credits plugin shares the auth plugin's key
+// store, so a managed key's requests need a positive credit balance.
 func lockedFallbackServer(t *testing.T, cfg *config.Config, orgCfg *tenant.OrgConfig, orgBases map[string]config.ProviderConfig) (*Server, *httptest.Server) {
 	t.Helper()
 	registry, err := providers.NewRegistry(cfg)
@@ -103,7 +127,8 @@ func lockedFallbackServer(t *testing.T, cfg *config.Config, orgCfg *tenant.OrgCo
 	store := tenant.NewStore()
 	store.Set("synthetic-org", orgCfg)
 	keys := auth.NewKeyStore(cfg.Auth)
-	srv := New(cfg, "", registry, pipeline.NewEngine(authplugin.New(keys, true)), keys, nil, nil, nil, testModelDBPtr(), store, nil)
+	engine := pipeline.NewEngine(authplugin.New(keys, true), credits.New(true, keys))
+	srv := New(cfg, "", registry, engine, keys, nil, nil, nil, testModelDBPtr(), store, nil)
 	if orgBases != nil {
 		cache := providers.NewOrgProviderCache(orgBases, false)
 		t.Cleanup(cache.EvictAll)
@@ -243,7 +268,18 @@ func TestAcceptedProviderLockFallbackHTTP(t *testing.T) {
 					// B is the deterministic preferred candidate whenever routing competes.
 					srv.handlers.registry.Router().RecordLatency("a", 2*time.Millisecond)
 					srv.handlers.registry.Router().RecordLatency("b", time.Millisecond)
-					status, body, headers := lockedFallbackRequest(t, gateway, stream, lock, spoof)
+					key := "synthetic-org-probe"
+					if lock == "a" && !wantOrg {
+						// The org has no credentials for A, so the byok key's lock is
+						// refused before any call. A managed key with credits may lock
+						// to the operator's A.
+						status, body, _ := lockedFallbackRequest(t, gateway, stream, lock, spoof)
+						if calls := witness.snapshot(); status != http.StatusForbidden || !strings.Contains(body, "provider_lock_not_allowed") || len(calls) != 0 {
+							t.Fatalf("byok key lock to operator A: status=%d calls=%q body=%s", status, calls, body)
+						}
+						key = lockedFallbackManagedKey
+					}
+					status, body, headers := lockedFallbackRequest(t, gateway, stream, lock, spoof, key)
 					calls := witness.snapshot()
 					t.Logf("witness calls=%q status=%d provider=%q lock=%q fallback=%q stream=%t terminal_done=%t body=%s", calls, status, headers.Get("x-agentcc-provider"), headers.Get("x-agentcc-provider-locked"), headers.Get("x-agentcc-fallback-used"), stream, strings.Contains(body, "[DONE]"), body)
 					for _, call := range calls {
@@ -327,8 +363,10 @@ func TestAcceptedProviderLockAdminSetupHTTP(t *testing.T) {
 				status, body, headers := lockedFallbackRequest(t, gateway, stream, "a", "body", key.Key)
 				calls := witness.snapshot()
 				t.Logf("admin/public-client witness calls=%q status=%d provider=%q lock=%q stream=%t terminal_done=%t body=%s", calls, status, headers.Get("x-agentcc-provider"), headers.Get("x-agentcc-provider-locked"), stream, strings.Contains(body, "[DONE]"), body)
-				if status != http.StatusBadGateway || len(calls) != 1 || !strings.HasPrefix(calls[0], "operator-a:primary-model:") || !strings.Contains(body, "synthetic primary unavailable") || strings.Contains(body, "[DONE]") {
-					t.Errorf("admin-created A-only client escaped lock: status=%d calls=%q body=%s", status, calls, body)
+				// The admin-created key is a byok key whose org has no provider
+				// credentials, so its lock to the operator's A is refused.
+				if status != http.StatusForbidden || len(calls) != 0 || !strings.Contains(body, "provider_lock_not_allowed") || strings.Contains(body, "[DONE]") {
+					t.Errorf("admin-created A-only client reached an operator provider: status=%d calls=%q body=%s", status, calls, body)
 				}
 			})
 		}
@@ -379,7 +417,13 @@ func TestAcceptedProviderLockBreakerHTTP(t *testing.T) {
 						}
 						defer lease.Abandon()
 					}
-					status, body, headers := lockedFallbackRequest(t, gateway, stream, "a", "header")
+					// Without org credentials for A the byok key may not lock to it;
+					// a managed key with credits may.
+					key := lockedFallbackManagedKey
+					if org {
+						key = "synthetic-org-probe"
+					}
+					status, body, headers := lockedFallbackRequest(t, gateway, stream, "a", "header", key)
 					calls := witness.snapshot()
 					t.Logf("breaker witness state=%s org=%t calls=%q status=%d provider=%q lock=%q terminal_done=%t body=%s", cb.State(), org, calls, status, headers.Get("x-agentcc-provider"), headers.Get("x-agentcc-provider-locked"), strings.Contains(body, "[DONE]"), body)
 					wantStatus, wantCalls, wantError := http.StatusServiceUnavailable, 0, "circuit_open"
@@ -440,7 +484,7 @@ func TestAcceptedProviderLockCancellationHTTP(t *testing.T) {
 					t.Fatal(err)
 				}
 				req.Header.Set("Content-Type", "application/json")
-				req.Header.Set("Authorization", "Bearer synthetic-org-probe")
+				req.Header.Set("Authorization", "Bearer "+lockedFallbackManagedKey)
 				req.Header.Set("x-agentcc-provider-lock", "a")
 				done := make(chan error, 1)
 				go func() {

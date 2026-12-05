@@ -81,9 +81,12 @@ TEMPORAL_ACTIVITY_MODULES = [
     "simulate.services.test_executor",
     "simulate.tasks.chat_sim",
     "simulate.tasks.alk_sim",
+    "simulate.tasks.environment_source_imports",
     "simulate.tasks.hosted_harness_usage",
     "simulate.tasks.hosted_harness_cancel",
     "simulate.tasks.agent_scans",
+    # The ask's job and its later settle
+    "simulate.services.ask_engine",
     # voice tasks
     "ee.voice.tasks.call_log_tasks",
     # integration tasks

@@ -76,6 +76,20 @@ class FixEvidence(BaseModel):
     scenario_keys: list[str]
 
 
+# A caller of an outside attempt's routes that cannot read every case of the run: a
+# coding agent's key, or an MCP sign-in granted only a coding agent's tools.
+CodingAgentReader = Literal["coding_agent_key", "coding_agent_mcp"]
+
+
+class OutsideChangedFile(BaseModel):
+    """A file an outside attempt changes, with its lines as `git diff --numstat` counts
+    them, so its coding agent can tell what it sent from what it tested."""
+
+    path: str
+    added: int
+    removed: int
+
+
 class OutsideCandidate(BaseModel):
     """A fix a person's own coding agent submitted. With it the engine runs verify mode:
     no Diagnose, no proposer and no model calls, only the verdict on the submitted tree."""
@@ -84,6 +98,11 @@ class OutsideCandidate(BaseModel):
     summary: str = Field(max_length=OUTSIDE_SUMMARY_MAX)
     # This attempt's number among the outside attempts on the source run.
     number: int = Field(ge=1, le=OUTSIDE_ATTEMPTS_MAX)
+    # Who sent it, when that caller cannot read every case of the run: only from such a
+    # caller does an attempt hold cases back (CodingAgentReader). None for any other.
+    reader: CodingAgentReader | None = None
+    # The files its change touches, counted when it was submitted.
+    changed_files: list[OutsideChangedFile] = Field(default_factory=list)
 
 
 class FixRequest(BaseModel):
@@ -602,3 +621,6 @@ class AttemptVerdict(BaseModel):
     must_pass_regressions: list[str]
     patch_available: bool
     pull_request_url: str
+    # What the attempt changed, file by file, to compare with `git diff --numstat` on the
+    # tree its coding agent tested.
+    changed_files: list[OutsideChangedFile] = Field(default_factory=list)

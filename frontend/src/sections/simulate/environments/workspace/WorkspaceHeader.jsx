@@ -38,6 +38,7 @@ export default function WorkspaceHeader({
   canRun,
   runBlockedReason,
   locked = false,
+  allowBuildRename = false,
   backed = false,
   onFork,
   onStartRun,
@@ -66,7 +67,7 @@ export default function WorkspaceHeader({
   // body, which the mutation writes back into the §6 cache; the workspace
   // overlays that name onto `env`, so the header reflects the new name at once.
   // Gate on `backed` (like Delete) — a forked/template env has no row to PATCH.
-  const canRename = backed && !locked;
+  const canRename = backed && (!locked || allowBuildRename);
   // Delete (§2) is live today, but only a real backend-backed env has a row to
   // remove — a forked/template env has none, so it is offered only when backed.
   const canDelete = backed && !locked;
@@ -84,8 +85,10 @@ export default function WorkspaceHeader({
       direction="row"
       alignItems="center"
       spacing={2}
+      // The back arrow lines up with the chat rail's icons below it.
       sx={{
-        px: 3,
+        pl: 1,
+        pr: 3,
         py: 2,
         borderBottom: "1px solid",
         borderColor: "divider",
@@ -174,7 +177,12 @@ export default function WorkspaceHeader({
 
       {/* Cancel build sits to the right of Run simulation while building; it
           self-hides once the build is no longer running. */}
-      <CancelBuildControl envId={env?.id} building={building} />
+      <CancelBuildControl
+        envId={env?.id}
+        building={building}
+        designing={Boolean(env?.beforeDesignApproval)}
+        resumable={Boolean(env?.designApproved)}
+      />
 
       {!locked && (
         <ForkMenu
@@ -234,6 +242,8 @@ WorkspaceHeader.propTypes = {
     composition: PropTypes.object,
     status: PropTypes.string,
     buildStatus: PropTypes.string,
+    beforeDesignApproval: PropTypes.bool,
+    designApproved: PropTypes.bool,
     platform: PropTypes.shape({
       runTestId: PropTypes.string,
       testExecutionId: PropTypes.string,
@@ -246,6 +256,7 @@ WorkspaceHeader.propTypes = {
   canRun: PropTypes.bool,
   runBlockedReason: PropTypes.string,
   locked: PropTypes.bool,
+  allowBuildRename: PropTypes.bool,
   backed: PropTypes.bool,
   onFork: PropTypes.func,
   // Starts a run — (ids, trials); the header run-all passes ids = undefined.

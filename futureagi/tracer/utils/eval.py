@@ -324,15 +324,56 @@ def _inject_ground_truth(
         return params
 
 
+_METADATA_ATTR = "metadata"
+_METADATA_PREFIX = "metadata."
+
+
+def _metadata_parent_value(span_attrs: dict, candidate: str, literal):
+    """Original JSON integer for a ``metadata.<key>`` number derived at ingest.
+
+    Ingest copies top-level scalars of the ``metadata`` JSON string into
+    typed ``metadata.<key>`` attributes. Numbers come back from ClickHouse
+    as floats, so ``{"retry_count": 3}`` reads as ``3.0`` and would render
+    as ``"3.0"``. When the literal is a float and the ``metadata`` parent
+    holds the same top-level key as an equal integer, return that integer
+    so the mapping renders as the sender wrote it. Anything else (a string,
+    bool or int literal, no parent, a different value) keeps the literal,
+    so a ``metadata.*`` attribute the sender set explicitly is unchanged.
+    """
+    if not candidate.startswith(_METADATA_PREFIX) or not isinstance(literal, float):
+        return literal
+    parent = span_attrs.get(_METADATA_ATTR)
+    if isinstance(parent, str):
+        try:
+            parent = json.loads(parent)
+        except (ValueError, RecursionError):
+            return literal
+    if not isinstance(parent, dict):
+        return literal
+    key = candidate[len(_METADATA_PREFIX) :]
+    if key not in parent:
+        return literal
+    original = parent[key]
+    # Python compares int and float exactly, so an integer past 2**53 never
+    # matches a float that only approximates it. ``bool`` is excluded.
+    if type(original) is not int or original != literal:
+        return literal
+    return original
+
+
 def _resolve_attr(span_attrs: dict, candidate: str):
     """Literal lookup → dotted walk → JSON-parsed parent walk on miss.
 
     Last step matches the dataset-eval resolver so the trace-eval path
     can resolve picker paths inside JSON-stringified ``input.value`` /
     ``output.value`` flat keys.
+
+    A literal ``metadata.<key>`` number derived from the ``metadata`` JSON
+    string resolves to the JSON value (``3``, not ``3.0``); see
+    ``_metadata_parent_value``.
     """
     if candidate in span_attrs:
-        return span_attrs[candidate]
+        return _metadata_parent_value(span_attrs, candidate, span_attrs[candidate])
     walked = _walk_dotted_path(span_attrs, candidate)
     if walked is not None:
         return walked

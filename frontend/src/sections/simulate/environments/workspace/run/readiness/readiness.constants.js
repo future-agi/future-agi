@@ -10,6 +10,7 @@ export const READY_TO_RUN_COPY = {
   checking: "Checking…",
   checkingPair: "Checking these versions together…",
   areas: {
+    pair_check: "Versions work together",
     start_and_message: "Starts and replies",
     tool_binding: "Tools wired to the test world",
     reset: "World resets",

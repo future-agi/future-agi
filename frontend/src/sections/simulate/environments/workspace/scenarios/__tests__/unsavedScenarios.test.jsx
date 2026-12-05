@@ -17,7 +17,8 @@ import {
 } from "./scenariosTestUtils";
 
 const { mockSnack } = vi.hoisted(() => ({ mockSnack: { calls: [] } }));
-vi.mock("notistack", () => ({
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
   useSnackbar: () => ({
     enqueueSnackbar: (message, options) => {
       mockSnack.calls.push({ message, options });
@@ -188,7 +189,7 @@ describe("ScenariosStep — unsaved changes", () => {
     await screen.findByRole("table");
     fireEvent.click(
       within(rowOf(CHANGED_NAME)).getByRole("button", {
-        name: "Remove from this environment",
+        name: /^Remove .* from this environment$/,
       }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
@@ -203,7 +204,7 @@ describe("ScenariosStep — unsaved changes", () => {
     await screen.findByRole("table");
     fireEvent.click(
       within(rowOf(CHANGED_NAME)).getByRole("button", {
-        name: "Remove from this environment",
+        name: /^Remove .* from this environment$/,
       }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));

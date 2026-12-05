@@ -28,6 +28,7 @@ from urllib3.exceptions import HTTPError
 from simulate.models import (
     HarnessEnvironmentVersion,
     HarnessNudge,
+    HarnessSourceScenarioGeneration,
     HarnessSuiteMember,
     HarnessSuiteVersion,
     HostedHarnessConversation,
@@ -464,9 +465,19 @@ def _sealed_files(key: str) -> dict[str, bytes] | None:
 
 # What a chat reseal carries from the authoring tree into its bundle; ALK stamps their
 # digest into the manifest as ``metadata.sealed_from``.
-RESEAL_INPUTS = frozenset({"contract.json", "sub_goals.json", "world.sqlite"})
+RESEAL_INPUTS = frozenset(
+    {"contract.json", "sub_goals.json", "world.sqlite", "reviewed-source.json"}
+)
 # The authoring world's own bookkeeping, which no v2 bundle carries.
-UNBUNDLED = frozenset({"manifest.json", "world.py", "state.json"})
+UNBUNDLED = frozenset(
+    {
+        "manifest.json",
+        "world.py",
+        "state.json",
+        "sources/manifest.json",
+        "sources/tested-agent.json",
+    }
+)
 
 
 def sealed_from(files: Mapping[str, bytes]) -> str:
@@ -549,9 +560,9 @@ def _resealed(
 
 
 def _default_authoring(head: HostedHarnessJob) -> archives.SplitArchive | None:
-    key = str(
-        ((head.payload or {}).get("metadata") or {}).get("authoring_object_key") or ""
-    )
+    key = archives.own_authoring_key(head)
+    if not key:
+        return None
     try:
         return archives.split_authoring(
             archives.read_archive(archives.get_archive(key))
@@ -1122,7 +1133,9 @@ def compose_workspace(
             if sealed is not None:
                 break
     if sealed is None and metadata.get("default_pair_sealed") is not False:
-        key = str(metadata.get("authoring_object_key") or "")
+        key = archives.own_key(
+            locked, metadata.get("authoring_object_key"), archives.AUTHORING_KEY_ROOTS
+        )
         if key:
             sealed = archives.split_authoring(
                 archives.read_archive(archives.get_archive(key))
@@ -1250,8 +1263,31 @@ def _save_pair(
             )
             if pair:
                 return pair
-        current = str(metadata.get("authoring_object_key") or "")
+        current = archives.own_key(
+            locked, metadata.get("authoring_object_key"), archives.AUTHORING_KEY_ROOTS
+        )
         default_suite = locked.suite_version
+        default = _default_authoring(locked)
+        target_environment = piece_files(locked, "environment", environment_version)
+        if (
+            default is not None
+            and default_suite is not None
+            and suite_version.id == default_suite.id
+            and all(
+                path.startswith("sources/")
+                for path in target_environment.keys() ^ default.environment.keys()
+                | {
+                    path
+                    for path in target_environment.keys() & default.environment.keys()
+                    if target_environment[path] != default.environment[path]
+                }
+            )
+        ):
+            pair = _composed_pair(
+                locked, environment_version, suite_version, default.sealed
+            )
+            if pair is not None:
+                return pair
         if (
             current
             and metadata.get("default_pair_sealed") is not False
@@ -1262,6 +1298,7 @@ def _save_pair(
         ):
             try:
                 sealed = _sealed(
+                    locked,
                     archives.split_authoring(
                         archives.read_archive(archives.get_archive(current))
                     ),
@@ -1458,6 +1495,73 @@ def saved_body(locked: HostedHarnessJob, saved: Mapping[str, Any]) -> dict[str, 
     }
 
 
+def require_source_scenario_pair(
+    locked: HostedHarnessJob, revisions: Mapping[str, int | None]
+) -> None:
+    # The generation worker takes this same owner lock when recording the suite draft.
+    environment_draft = open_draft(locked, "environment")
+    if environment_draft is None:
+        return
+    state = HarnessSourceScenarioGeneration.State
+    generations = HarnessSourceScenarioGeneration.objects.filter(
+        review__owner=locked,
+        basis__environment__id=str(environment_draft.id),
+    )
+    if generations.filter(state__in=(state.QUEUED, state.RUNNING)).exists():
+        raise version_error(
+            "source_generation_in_progress",
+            "Wait for scenario generation to finish before saving.",
+            409,
+            piece="suite",
+        )
+    from simulate.services.harness_source_generation import refused_before_generation
+
+    # A generation refused for unsaved scenario edits before any paid call generated
+    # nothing to pair with, so Save of those edits is not held for it.
+    latest = next(
+        (
+            one
+            for one in generations.order_by("-basis__environment__revision").values(
+                "state", "error", "basis", "result"
+            )
+            if not refused_before_generation(one)
+        ),
+        None,
+    )
+    if latest is None:
+        return
+    if latest["state"] != state.COMPLETED:
+        raise version_error(
+            "source_generation_not_ready",
+            "Prepare the sources again or discard the draft before saving.",
+            409,
+            piece="suite",
+        )
+    generated_draft = latest["result"]["suite_draft"]
+    generated_basis = latest["basis"]
+    agent = str(locked.agent_version_id) if locked.agent_version_id else None
+    authoring_key = ((locked.payload or {}).get("metadata") or {}).get(
+        "authoring_object_key"
+    )
+    suite = open_draft(locked, "suite")
+    if (
+        "environment" not in revisions
+        or "suite" not in revisions
+        or suite is None
+        or generated_basis.get("agent_version_id") != agent
+        or generated_basis.get("authoring_key") != authoring_key
+        or str(suite.id) != generated_draft["id"]
+        or suite.revision < generated_draft["revision"]
+        or revisions["suite"] != suite.revision
+    ):
+        raise version_error(
+            "draft_changed",
+            "Review and save the Environment and its generated scenarios together.",
+            409,
+            piece="suite",
+        )
+
+
 def replayed_save(
     locked: HostedHarnessJob,
     idempotency_key: str,
@@ -1596,6 +1700,9 @@ def save_drafts(
         from simulate.services.harness_scenario_actions import require_no_validation
 
         require_no_validation(locked)
+        require_source_scenario_pair(
+            locked, {piece: one.expected_revision for piece, one in requests.items()}
+        )
         require_no_fix_waiting(locked)
         expected_review_digest = next(
             (
@@ -1896,6 +2003,25 @@ def draft_rows(environment: HostedHarnessJob):
         shown.append(one)
     shown.draft = {"id": str(draft.id), "revision": draft.revision}
     return shown
+
+
+def draft_keys(environment: HostedHarnessJob, keys: Iterable[str]) -> set[str]:
+    """Which of ``keys`` the suite draft's scenarios hold, without loading its rows."""
+    if not drafts_apply(environment):
+        return set()
+    head = environment_head(environment)
+    draft = fresh_draft(head, "suite") if head is not None else None
+    if draft is None:
+        return set()
+    documents = draft.documents or {}
+    tokens = {document_token(one) for one in documents.get("scenarios") or []}
+    wanted = set(keys)
+    return {
+        str(pair["key"])
+        for pair in documents.get("pairs") or []
+        if str(pair.get("key")) in wanted
+        and document_token({"scenario_key": pair.get("doc_key")}) in tokens
+    }
 
 
 def draft_changes(environment: HostedHarnessJob) -> dict[str, Any]:

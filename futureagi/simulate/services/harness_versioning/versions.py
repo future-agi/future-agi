@@ -7,7 +7,7 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict
 
 from django.conf import settings
 from django.db import transaction
@@ -154,6 +154,68 @@ def pins_runs(environment: HostedHarnessJob) -> bool:
     )
 
 
+def release_digests(composition: Mapping[str, Any]) -> tuple[str, str]:
+    """The digests of a composition's current environment release (its chain's tip)
+    and suite release: the hashes of its release-backed versions."""
+    return (
+        str(composition["environment"][-1]["digest"]),
+        str(composition["suite"]["digest"]),
+    )
+
+
+class DefaultPair(NamedTuple):
+    """The environment and suite versions a lock of an environment freezes, as rows
+    holding only their id, number and hash kind."""
+
+    environment: HarnessEnvironmentVersion
+    suite: HarnessSuiteVersion
+
+
+def default_pair(job: HostedHarnessJob) -> DefaultPair | None:
+    """The pair a lock of ``job`` freezes, or None when it has none yet.
+
+    An authored environment's is its default pointers. An environment started from a
+    prebuilt one never has those: it would turn on every authored flow that tests
+    them. Its pair is the release-backed versions of its current releases, found by
+    their digests, so there is no second pointer to drift.
+    """
+    from simulate.services.harness_releases import composition_of
+
+    composition = composition_of(job)
+    if composition is None:
+        if job.environment_version_id is None or job.suite_version_id is None:
+            return None
+        environment = _light(HarnessEnvironmentVersion, id=job.environment_version_id)
+        suite = _light(HarnessSuiteVersion, id=job.suite_version_id)
+    else:
+        environment_digest, suite_digest = release_digests(composition)
+        environment = _light(
+            HarnessEnvironmentVersion,
+            job=job,
+            hash=environment_digest,
+            hash_kind=HashKind.RELEASE,
+            status=VersionStatus.ACTIVE,
+        )
+        suite = _light(
+            HarnessSuiteVersion,
+            job=job,
+            hash=suite_digest,
+            hash_kind=HashKind.RELEASE,
+            status=VersionStatus.ACTIVE,
+        )
+    if environment is None or suite is None:
+        return None
+    return DefaultPair(environment, suite)
+
+
+def _light(model: Any, **lookup: Any) -> Any:
+    return (
+        model.no_workspace_objects.filter(deleted=False, **lookup)
+        .only("id", "version_number", "hash_kind")
+        .first()
+    )
+
+
 def _json(files: Mapping[str, bytes], path: str) -> Any:
     body = files.get(path)
     if not body:
@@ -238,6 +300,32 @@ def _file_digests(environment: Mapping[str, bytes]) -> dict[str, str]:
         path: archives.sha256_hex(data)
         for path, data in environment.items()
         if not hashing.is_environment_unhashed(path)
+    }
+
+
+def _source_documents(environment: Mapping[str, bytes]) -> dict[str, Any] | None:
+    manifest = _json(environment, "sources/manifest.json")
+    if not isinstance(manifest, dict):
+        return None
+    sources = [
+        {
+            "source_id": source["source_id"],
+            "purpose": source["purpose"],
+        }
+        for source in manifest.get("sources") or []
+        if isinstance(source, dict)
+        and isinstance(source.get("source_id"), str)
+        and isinstance(source.get("purpose"), str)
+    ]
+    return {
+        "schema_version": manifest.get("schema_version"),
+        "snapshot_digest": manifest.get("snapshot_digest"),
+        "source_count": len(sources),
+        "sources": sources,
+        "tested_agent_projection_sha256": manifest.get(
+            "tested_agent_projection_sha256"
+        ),
+        "validation_status": manifest.get("validation_status"),
     }
 
 
@@ -328,6 +416,9 @@ def prepare_pieces(
         ],
         "authoring_revisions": [authoring_revision],
     }
+    source_documents = _source_documents(split.environment)
+    if source_documents is not None:
+        environment_documents["sources"] = source_documents
     dropped = dropped_documents(split.suite)
     suite_documents_ = {
         "scenarios": scenarios,
@@ -374,15 +465,16 @@ def prepare_pieces(
 
 
 def _sealed(
-    split: archives.SplitArchive, metadata: Mapping[str, Any]
+    job: HostedHarnessJob, split: archives.SplitArchive, metadata: Mapping[str, Any]
 ) -> dict[str, bytes]:
     """The archive's own sealed bundle, or the copy kept from an earlier one.
 
     Runs replay ``environment-bundle/`` from the pair, so a pair without it cannot run.
+    Only a copy kept for this job is read.
     """
     if SEALED_MANIFEST in split.sealed:
         return dict(split.sealed)
-    key = str(metadata.get("sealed_bundle_object_key") or "")
+    key = archives.own_sealed_key(job, metadata)
     previous = archives.read_archive(archives.get_archive(key)) if key else {}
     return {**previous, **split.sealed}
 
@@ -1152,7 +1244,7 @@ def record_authoring(
         )
     payload = dict(job.payload or {})
     metadata = dict(payload.get("metadata") or {})
-    sealed = _sealed(split, metadata)
+    sealed = _sealed(job, split, metadata)
 
     pair_body = archives.pack_archive(
         archives.compose(split.environment, split.suite, sealed)
@@ -1547,23 +1639,27 @@ def pair_archive(
     from simulate.services.harness_versioning import assembly
     from simulate.services.hosted_harness_gateway import authoring_content_digest
 
-    kept = (metadata.get("default_pairs") or {}).get(
+    found = (metadata.get("default_pairs") or {}).get(
         _pair_name(environment_version, suite_version)
     )
+    kept: dict[str, Any] = found if isinstance(found, dict) else {}
+    # Only an archive under this job's own prefix is kept for it.
+    kept_key = archives.own_key(job, kept.get("key"), archives.AUTHORING_KEY_ROOTS)
     pair = None
     if (
-        isinstance(kept, dict)
-        and kept.get("key")
+        kept_key
         # A bundle sealed for another agent is not this agent's to replay.
         and (kept.get("sealed") is False or _kept_agent_matches(kept, job))
-        and archives.archive_exists(str(kept["key"]))
+        and archives.archive_exists(kept_key)
     ):
-        sealed_key = str(kept.get("sealed_key") or "")
+        sealed_key = archives.own_key(
+            job, kept.get("sealed_key"), archives.SEALED_KEY_ROOTS
+        )
         if sealed_key and not archives.archive_exists(sealed_key):
             # The pair still holds its bundle; only the copy an edit carries is gone.
             sealed_key = ""
         pair = _Pair(
-            key=str(kept["key"]),
+            key=kept_key,
             revision=str(kept.get("revision") or ""),
             sealed=kept.get("sealed") is not False,
             sealed_key=sealed_key,
@@ -1989,6 +2085,7 @@ def move_default(
     one transaction.
     """
     from simulate.services.harness_readiness import fix_runs
+    from simulate.services.harness_releases import composition_of
     from simulate.services.harness_versioning.drafts import require_no_rebuild
     from simulate.services.hosted_harness import not_pickable
 
@@ -1999,6 +2096,16 @@ def move_default(
     model = HarnessEnvironmentVersion if piece == "environment" else HarnessSuiteVersion
     with transaction.atomic():
         locked = lock_environment(environment)
+        if composition_of(locked) is not None:
+            # Its versions follow its releases, and it never has default pointers:
+            # setting one would turn on every authored flow that tests them.
+            raise HostedHarnessError(
+                "version_not_pickable",
+                "An environment started from a prebuilt one picks its default itself;"
+                " to change it, change its scenarios in its chat.",
+                status_code=422,
+                details={"piece": piece},
+            )
         require_not_busy(locked, piece)
         require_no_rebuild(locked, piece=piece)
         # Autosave moves defaults through set_defaults, not here.
