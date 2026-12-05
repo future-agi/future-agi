@@ -4,7 +4,6 @@ the run lists that leave a fix's check runs out."""
 import base64
 import json
 import os
-import re
 import subprocess
 from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import timedelta
@@ -1991,11 +1990,42 @@ class TestUserApi:
         assert queries() == one
         assert queries(agent_definition_id=str(agent_a.id)) == one_for_agent
 
-    def test_the_environment_menu_reads_no_payload_or_build_snapshots(
-        self, workspace, environment, source_run
+    @pytest.mark.parametrize(
+        ("design", "expected"), [({}, None), ({"modality": "chat"}, "chat")]
+    )
+    def test_epoch_menu_uses_design_modality_before_connector(
+        self, workspace, environment, source_run, design, expected
     ):
         _fix_run(source_run, state=AgentFixRun.State.READY)
-        # An "auto" agent with no version, whose only contract is a legacy snapshot's.
+        payload = environment.payload
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            payload={
+                **payload,
+                "metadata": {**payload.get("metadata", {}), "design": design},
+                "agent": {**payload["agent"], "connector": "retell"},
+            }
+        )
+
+        [row] = epoch_environments(
+            listed_environment_jobs().filter(workspace=workspace)
+        )
+
+        assert row["id"] == str(environment.id)
+        assert row["agent_type"] == expected
+
+    @pytest.mark.parametrize(
+        ("first", "second", "expected"),
+        [
+            ("voice", "chat", "voice"),
+            ("chat", "voice", "chat"),
+            ("\tVoice\n", "voice", "voice"),
+        ],
+    )
+    def test_the_environment_menu_reads_no_payload_or_build_snapshots(
+        self, workspace, environment, source_run, first, second, expected
+    ):
+        _fix_run(source_run, state=AgentFixRun.State.READY)
+        # Under auto, without a version or normalized contract, snapshot order wins.
         HostedHarnessStageOutput.no_workspace_objects.filter(
             job=environment, kind="contract"
         ).update(deleted=True)
@@ -2006,12 +2036,19 @@ class TestUserApi:
                 "agent": {**environment.payload["agent"], "connector": "auto"},
             },
             stage_outputs=[
-                {"kind": "contract", "data": {"modality": "voice"}},
                 {"kind": "environment", "data": {"notes": "x" * 200_000}},
+                {"kind": "contract", "data": {"modality": first}},
+                {"kind": "contract", "data": {"modality": second}},
             ],
         )
+        projections = []
 
-        with CaptureQueriesContext(connection) as captured:
+        def record_columns(execute, sql, params, many, context):
+            result = execute(sql, params, many, context)
+            projections.append({col[0] for col in context["cursor"].description})
+            return result
+
+        with connection.execute_wrapper(record_columns):
             menu = epoch_environments(
                 listed_environment_jobs().filter(workspace=workspace)
             )
@@ -2020,12 +2057,12 @@ class TestUserApi:
             {
                 "id": str(environment.id),
                 "name": environment_name(environment),
-                "agent_type": "voice",
+                "agent_type": expected,
             }
         ]
-        # One query however many environments, selecting no payload or snapshots.
-        [query] = captured.captured_queries
-        assert not re.search(r'"(payload|stage_outputs)"\s*(,|FROM\b)', query["sql"])
+        # The query uses snapshots as SQL inputs, not as result columns.
+        [columns] = projections
+        assert columns.isdisjoint({"payload", "stage_outputs", "documents", "data"})
 
     def test_fixes_list_in_pages_with_their_total(
         self, auth_client, environment, source_run

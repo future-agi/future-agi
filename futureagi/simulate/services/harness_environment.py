@@ -20,7 +20,6 @@ from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 import structlog
 from django.db.models import (
-    BooleanField,
     Case,
     Count,
     Exists,
@@ -36,7 +35,7 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.fields.json import KT, KeyTransform
+from django.db.models.fields.json import KT, KeyTextTransform, KeyTransform
 from django.db.models.functions import Cast, Coalesce, Lower, NullIf, Trim
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
@@ -310,35 +309,45 @@ def filter_for_list(
     if status:
         queryset = queryset.filter(_status_q(status))
     if agent_type:
-        queryset = _with_is_voice(queryset).filter(
-            list_is_voice=agent_type == AGENT_TYPE_VOICE
-        )
-        if agent_type == AGENT_TYPE_CHAT:
-            # A design whose builder has not decided yet shows no type, so it is not chat.
-            queryset = queryset.filter(
-                Q(payload__metadata__design__isnull=True)
-                | Q(payload__metadata__design__modality=AGENT_TYPE_CHAT)
-            )
+        queryset = _with_agent_type(queryset).filter(list_agent_type=agent_type)
     return queryset
 
 
-def _with_is_voice(queryset: QuerySet[HostedHarnessJob]) -> QuerySet[HostedHarnessJob]:
-    """``queryset`` with ``list_is_voice``: ``agent_type`` of each job read in SQL, so
-    neither its payload nor its build snapshots are fetched."""
+def _with_agent_type(
+    queryset: QuerySet[HostedHarnessJob],
+) -> QuerySet[HostedHarnessJob]:
+    """Project the same nullable type as ``agent_type`` without fetching documents."""
     if "version_contract" not in queryset.query.annotations:
         queryset = with_version_contract(queryset)
-    return queryset.annotate(
+    return queryset.alias(
+        list_design_modality=KT("payload__metadata__design__modality"),
         list_connector=Coalesce(
             Lower(Trim(KT("payload__agent__connector"))),
             Value(""),
             output_field=TextField(),
         ),
         list_version_modality=Lower(Trim(KT("version_contract__modality"))),
+        list_legacy_modality=Lower(
+            Func(
+                KeyTextTransform("modality", _live_output("contract")),
+                Value(r"^\s+|\s+$"),
+                Value(""),
+                Value("g"),
+                function="REGEXP_REPLACE",
+                output_field=TextField(),
+            )
+        ),
     ).annotate(
-        list_is_voice=Case(
-            When(_voice_q(), then=Value(True)),
-            default=Value(False),
-            output_field=BooleanField(),
+        list_agent_type=Case(
+            When(
+                list_design_modality__in=(AGENT_TYPE_CHAT, AGENT_TYPE_VOICE),
+                then=F("list_design_modality"),
+            ),
+            # Any design object, even an empty one, owns its modality.
+            When(payload__metadata__design__contains={}, then=Value(None)),
+            When(_voice_q(), then=Value(AGENT_TYPE_VOICE)),
+            default=Value(AGENT_TYPE_CHAT),
+            output_field=TextField(),
         )
     )
 
@@ -446,22 +455,15 @@ def _voice_q() -> Q:
     voice_contract = contracts.annotate(
         modality=Lower(Trim(KT("data__modality")))
     ).filter(modality=AGENT_TYPE_VOICE)
-    legacy_voice_contract = Q(
-        stage_outputs__contains=[
-            {"kind": "contract", "data": {"modality": AGENT_TYPE_VOICE}}
-        ]
-    )
     snapshot_says_voice = Exists(voice_contract) | (
-        ~Exists(contracts) & legacy_voice_contract
+        ~Exists(contracts) & Q(list_legacy_modality=AGENT_TYPE_VOICE)
     )
     has_version_contract = Q(version_contract__isnull=False) & ~Q(version_contract={})
     contract_says_voice = (
         has_version_contract & Q(list_version_modality=AGENT_TYPE_VOICE)
     ) | (~has_version_contract & snapshot_says_voice)
-    return (
-        Q(payload__metadata__design__modality=AGENT_TYPE_VOICE)
-        | Q(list_connector__in=_VOICE_CONNECTORS)
-        | (Q(list_connector__in=("", "auto")) & contract_says_voice)
+    return Q(list_connector__in=_VOICE_CONNECTORS) | (
+        Q(list_connector__in=("", "auto")) & contract_says_voice
     )
 
 
@@ -569,7 +571,7 @@ def environment_menu(queryset: QuerySet[HostedHarnessJob]) -> list[dict[str, Any
     list row's id, name and agent type. One query of a few keys: a job's payload and
     build snapshots can be large, and a menu lists every environment."""
     rows = (
-        _with_is_voice(queryset)
+        _with_agent_type(queryset)
         .annotate(
             ref_agent_name=KT("payload__metadata__agent_name"),
             ref_name=KT("payload__metadata__name"),
@@ -581,16 +583,16 @@ def environment_menu(queryset: QuerySet[HostedHarnessJob]) -> list[dict[str, Any
             "ref_agent_name",
             "ref_name",
             "ref_repository",
-            "list_is_voice",
+            "list_agent_type",
         )
     )
     return [
         {
             "id": str(job_id),
             "name": _environment_name(job_id, name, agent_name, meta_name, repository),
-            "agent_type": AGENT_TYPE_VOICE if is_voice else AGENT_TYPE_CHAT,
+            "agent_type": row_type,
         }
-        for job_id, name, agent_name, meta_name, repository, is_voice in rows
+        for job_id, name, agent_name, meta_name, repository, row_type in rows
     ]
 
 
