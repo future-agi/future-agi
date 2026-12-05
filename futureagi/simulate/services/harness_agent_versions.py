@@ -77,7 +77,7 @@ MAX_CREDENTIAL_BLOB_BYTES = 16 * 1024 * 1024
 _NOT_DEDUPED = (Status.FAILED, Status.DISCARDED)
 _RETRYABLE = (Status.FAILED, Status.PENDING)
 # What a version's reading wrote on its report, kept when the check writes its own.
-_KEPT_REPORT_KEYS = frozenset({"reading", "step"})
+_KEPT_REPORT_KEYS = frozenset({"reading", "step", "_diagnostics"})
 # The environment payload's record of its default's last move by hand.
 HAND_MOVE_KEY = "agent_default_hand_move"
 # Activations turned down for a reason the environment may want to override: offered.
@@ -164,6 +164,14 @@ class CredentialSet:
 class PreflightResult:
     status: str
     report: dict[str, Any] | None
+
+
+def public_preflight_report(report: Any) -> dict[str, Any] | None:
+    """Strip internal underscore-prefixed keys (such as ``_diagnostics``) from a
+    ``preflight_report`` before serializing it on external API payloads."""
+    if not isinstance(report, Mapping):
+        return None
+    return {key: value for key, value in report.items() if not str(key).startswith("_")}
 
 
 def configured_prompt(payload: Mapping[str, Any] | None) -> str:
@@ -2035,10 +2043,13 @@ def preflight_agent_version(
         current = _side_row(version.id)
         return PreflightResult(
             getattr(current, "preflight_status", "missing"),
-            getattr(current, "preflight_report", None),
+            public_preflight_report(getattr(current, "preflight_report", None)),
         )
     if runtime.preflight_status != Status.PENDING:
-        return PreflightResult(runtime.preflight_status, runtime.preflight_report)
+        return PreflightResult(
+            runtime.preflight_status,
+            public_preflight_report(runtime.preflight_report),
+        )
     try:
         secret_set = credential_set(runtime)
         provider_secrets = _row_values(_own_provider_row(version.id))
@@ -2087,7 +2098,7 @@ def preflight_agent_version(
             current = _side_row(version.id)
         return PreflightResult(
             getattr(current, "preflight_status", "missing"),
-            getattr(current, "preflight_report", None),
+            public_preflight_report(getattr(current, "preflight_report", None)),
         )
     logger.info(
         "harness_agent_version_preflighted version=%s status=%s", version.id, status
@@ -2105,7 +2116,7 @@ def preflight_agent_version(
             version.id, {str(payload["created_for_environment"]): "rerun_only"}
         )
         report = _side_row(version.id).preflight_report
-    return PreflightResult(status, report)
+    return PreflightResult(status, public_preflight_report(report))
 
 
 def requested_here(
@@ -3709,7 +3720,7 @@ def check_creation_credentials(
             "agent_preflight_failed",
             "The agent's credentials didn't pass their check",
             status_code=422,
-            details={"preflight_report": report},
+            details={"preflight_report": public_preflight_report(report)},
         )
     readiness = _connector_credential_readiness(
         payload,
@@ -4324,10 +4335,18 @@ def _pass_from_creation(version: AgentVersion, check: CreationCheck) -> None:
     credential check, and is the agent's production version."""
     runtime = _side_row(version.id, lock=True)
     now = timezone.now()
+    kept = {
+        name: value
+        for name, value in (runtime.preflight_report or {}).items()
+        if name in _KEPT_REPORT_KEYS
+    }
+    merged_report = (
+        {**kept, **(check.report or {})} if (kept or check.report is not None) else None
+    )
     finished: dict[str, Any] = {
         "preflight_status": Status.PASSED,
         "preflighted_at": now,
-        "preflight_report": check.report,
+        "preflight_report": merged_report,
         "updated_at": now,
     }
     if check.required_variable_names is not None:
@@ -4513,10 +4532,20 @@ def ensure_environment_agent(
     now = timezone.now()
     finished: dict[str, Any] = {"agent_payload": stored, "updated_at": now}
     if runtime.preflight_status == Status.PENDING:
+        kept = {
+            name: value
+            for name, value in (runtime.preflight_report or {}).items()
+            if name in _KEPT_REPORT_KEYS
+        }
+        merged_report = (
+            {**kept, **(check.report or {})}
+            if (kept or check.report is not None)
+            else None
+        )
         finished.update(
             preflight_status=Status.PASSED,
             preflighted_at=now,
-            preflight_report=check.report,
+            preflight_report=merged_report,
         )
     if (
         runtime.preflight_status == Status.PENDING

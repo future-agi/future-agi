@@ -823,9 +823,16 @@ export default function GitHubConnectFlow({
         />
       );
     } else if (scanCurrent || (scanKey && startScan.isPending)) {
+      const logSource = scanCurrent ? scanSource : source;
       found = (
         <FoundAgents
           scan={scanCurrent ? scan.data : null}
+          scanId={scanCurrent ? scanId : null}
+          sourceLabel={
+            logSource?.repository
+              ? `${logSource.repository}${logSource.ref ? ` @ ${logSource.ref}` : ""}`
+              : undefined
+          }
           loadError={scanCurrent && scan.isError ? scan.error : null}
           onRetry={() => scan.refetch()}
           picked={picked}

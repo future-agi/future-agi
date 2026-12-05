@@ -20,7 +20,9 @@ import pytest
 from agentcc.views.provider_credential import AgentccProviderCredentialViewSet
 
 
-def _models_url(base_url, api_format="openai", provider_name="custom"):
+def _models_url(
+    base_url, api_format="openai", provider_name="custom", api_path_prefix=None
+):
     """The URL discovery actually requests for this provider configuration."""
     session = MagicMock()
     session.get.return_value.json.return_value = {"data": []}
@@ -32,7 +34,7 @@ def _models_url(base_url, api_format="openai", provider_name="custom"):
         ),
     ):
         AgentccProviderCredentialViewSet()._fetch_models_from_provider(
-            provider_name, base_url, "sk-test", api_format
+            provider_name, base_url, "sk-test", api_format, api_path_prefix
         )
     return session.get.call_args[0][0]
 
@@ -92,4 +94,41 @@ def test_cohere_plain_base_still_gets_the_version_segment():
             "https://api.cohere.com", api_format="openai", provider_name="cohere"
         )
         == "https://api.cohere.com/v1/models"
+    )
+
+
+@pytest.mark.parametrize("api_format", ["cohere", "bedrock", "deepgram", "cartesia"])
+@pytest.mark.parametrize("api_path_prefix", [None, "/any/path", ""])
+def test_a_format_the_gateway_calls_without_the_prefix_is_listed_at_v1(
+    api_format, api_path_prefix
+):
+    # The gateway applies the stated prefix only to the openai and System One
+    # formats, so changing it on any other needs no new key. The listing
+    # keeps such a row at "/v1", whatever prefix it states.
+    assert (
+        _models_url(
+            "https://api.provider.example",
+            api_format=api_format,
+            api_path_prefix=api_path_prefix,
+        )
+        == "https://api.provider.example/v1/models"
+    )
+
+
+@pytest.mark.parametrize(
+    ("api_path_prefix", "expected"),
+    [
+        (None, "https://api.provider.example/v1/models"),
+        ("/any/path", "https://api.provider.example/any/path/models"),
+        ("", "https://api.provider.example/models"),
+    ],
+)
+def test_the_openai_format_is_listed_at_its_stated_prefix(api_path_prefix, expected):
+    assert (
+        _models_url(
+            "https://api.provider.example",
+            api_format="openai",
+            api_path_prefix=api_path_prefix,
+        )
+        == expected
     )

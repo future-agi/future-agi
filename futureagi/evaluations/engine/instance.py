@@ -851,6 +851,12 @@ def create_eval_instance(
     elif config:
         config.pop("template_format", None)
 
+    # CustomCodeEval takes only its code. A model or prompt stored on the
+    # template version (or a knowledge base) is for LLM evaluators and would
+    # fail the constructor before the user's code runs.
+    if eval_type_id == "CustomCodeEval":
+        config = {"code": (config or {}).get("code", "")}
+
     if isinstance(config, dict):
         refuse_decision_model(config.get("model"))
         refuse_decision_model(config.get("model_type"))
