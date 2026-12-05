@@ -26,7 +26,10 @@ from simulate.models import (
     CallExecution,
     CallExecutionSnapshot,
     HostedHarnessAttempt,
+    HostedHarnessBuilderTurnUsage,
     HostedHarnessCleanupReceipt,
+    HostedHarnessConversation,
+    HostedHarnessConversationMessage,
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessReceipt,
@@ -2423,3 +2426,129 @@ def test_equal_timestamp_persisted_and_interleaved_usage_do_not_reuse_free_allow
     assert interleaved_eq_payload["credits_total"] == 80.0
     assert interleaved_eq_payload["by_action"][0]["quantity"] == 20.0
     assert interleaved_eq_payload["by_action"][0]["credits"] == 80.0
+
+
+@pytest.mark.django_db
+def test_builder_turn_usage_reads_report_records_and_reconciles_ledger() -> None:
+    from ee.usage.models.usage import PlanPricing, UsageEventLog
+
+    organization = Organization.objects.create(
+        name="Builder Turn Cost Org",
+        display_name="Builder Turn Cost Org",
+    )
+    user = User.objects.create_user(
+        email=f"builder-turn-{uuid.uuid4().hex[:6]}@example.com",
+        password="testpassword",
+        organization=organization,
+    )
+    workspace = Workspace.objects.create(
+        name="Builder Turn WS",
+        organization=organization,
+        created_by=user,
+    )
+    PlanPricing.no_workspace_objects.filter(dimension="ai_credits").delete()
+    PlanPricing.no_workspace_objects.create(
+        dimension="ai_credits",
+        tier_start=Decimal("0"),
+        tier_end=None,
+        price_per_unit=Decimal("0.01"),
+        display_unit="credits",
+        organization=organization,
+    )
+
+    execution, job, attempt = _create_hosted_run(
+        organization,
+        workspace,
+        simulation_only=False,
+        job_state=HostedHarnessJob.State.COMPLETED,
+        execution_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    assert attempt is not None
+    conversation = HostedHarnessConversation.no_workspace_objects.create(
+        job=job,
+        organization=organization,
+        workspace=workspace,
+    )
+    cmd_persisted = HostedHarnessConversationMessage.no_workspace_objects.create(
+        conversation=conversation,
+        sequence=1,
+        role=HostedHarnessConversationMessage.Role.USER,
+    )
+    cmd_unpersisted = HostedHarnessConversationMessage.no_workspace_objects.create(
+        conversation=conversation,
+        sequence=2,
+        role=HostedHarnessConversationMessage.Role.USER,
+    )
+    cmd_unpriced = HostedHarnessConversationMessage.no_workspace_objects.create(
+        conversation=conversation,
+        sequence=3,
+        role=HostedHarnessConversationMessage.Role.USER,
+    )
+    occurred_at = datetime(2026, 12, 4, 15, 0, tzinfo=UTC)
+    HostedHarnessBuilderTurnUsage.no_workspace_objects.create(
+        job=job,
+        organization=organization,
+        workspace=workspace,
+        command_message=cmd_persisted,
+        outcome="completed",
+        usage={"tokens_in": 1000, "tokens_out": 500},
+        report={
+            "schema_version": "futureagi.harness-authoring-usage.v1",
+            "records": [{"stage": "builder_turn", "credits": 8.0}],
+        },
+    )
+    HostedHarnessBuilderTurnUsage.no_workspace_objects.create(
+        job=job,
+        organization=organization,
+        workspace=workspace,
+        command_message=cmd_unpersisted,
+        outcome="completed",
+        usage={"tokens_in": 2000, "tokens_out": 500},
+        report={
+            "schema_version": "futureagi.harness-authoring-usage.v1",
+            "records": [{"stage": "builder_turn", "credits": 12.5}],
+        },
+    )
+    HostedHarnessBuilderTurnUsage.no_workspace_objects.create(
+        job=job,
+        organization=organization,
+        workspace=workspace,
+        command_message=cmd_unpriced,
+        outcome="completed",
+        usage={},
+        report=None,
+    )
+    UsageEventLog.objects.create(
+        event_id=uuid.uuid5(cmd_persisted.id, "authoring:builder_turn"),
+        organization=organization,
+        workspace=workspace,
+        event_type="harness_authoring",
+        dimension="ai_credits",
+        amount_raw=Decimal("8.0"),
+        amount_display=Decimal("8.0"),
+        period="2026-12",
+        timestamp=occurred_at,
+        properties={
+            "source": "rl_environment",
+            "test_execution_id": str(execution.id),
+            "harness_job_id": str(job.id),
+            "command_message_id": str(cmd_persisted.id),
+            "authoring_stage": "builder_turn",
+        },
+        status="success",
+        cost_estimate=Decimal("0.0800"),
+    )
+    HostedHarnessCleanupReceipt.no_workspace_objects.create(
+        attempt=attempt,
+        provider_ref="sbx-builder-turn",
+        verified_absent=True,
+        details={"usage_sealed_at": (occurred_at + timedelta(minutes=1)).isoformat()},
+    )
+
+    payload = get_run_cost(execution)
+    _assert_contract_and_invariants(payload)
+    assert payload["state"] == RunCostState.FINAL.value
+    assert payload["credits_total"] == pytest.approx(20.5)
+    assert len(payload["by_action"]) == 1
+    assert payload["by_action"][0]["quantity"] == 2.0
+    assert payload["by_action"][0]["credits"] == pytest.approx(20.5)
