@@ -8375,6 +8375,100 @@ describe("filter-value picker bounded-read UX", () => {
     document.body.removeChild(anchorEl);
   });
 
+  const sharedProjectProperty = {
+    id: "project",
+    name: "Project",
+    category: "system",
+    type: "categorical",
+  };
+  const sharedProjectCalls = () =>
+    dashboardFilterValuesMock.mock.calls.filter(
+      ([request]) => request.metricName === "project",
+    );
+
+  it("does not request dashboard values for a shared-schema Query field without choices", async () => {
+    dashboardFilterValuesMock.mockClear();
+    dashboardFilterValuesMock.mockReturnValue({
+      ...defaultDashboardFilterValues(),
+      isError: true,
+      queryReadState: "error",
+    });
+    const { anchorEl } = renderPanel({
+      source: "filter",
+      properties: [sharedProjectProperty],
+      showQueryTab: true,
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+    await selectQueryPhaseOption("Project", "pick operator...");
+
+    const projectCalls = sharedProjectCalls();
+    expect(projectCalls.length).toBeGreaterThan(0);
+    expect(projectCalls.every(([request]) => request.enabled === false)).toBe(
+      true,
+    );
+    expect(
+      screen.queryByText("Some results could not be loaded. Please try again."),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "Suggestions are temporarily unavailable. Enter an exact value or retry.",
+      ),
+    ).not.toBeInTheDocument();
+
+    document.body.removeChild(anchorEl);
+  });
+
+  it("lets a shared-schema Basic field without choices take an exact value without a values request", async () => {
+    dashboardFilterValuesMock.mockClear();
+    const { anchorEl, onApply } = renderPanel({
+      source: "filter",
+      properties: [sharedProjectProperty],
+      currentFilters: [
+        {
+          field: "project",
+          fieldName: "Project",
+          fieldCategory: "system",
+          fieldType: "categorical",
+          operator: "equals",
+          value: [],
+        },
+      ],
+    });
+
+    expect(
+      screen.getByText("Search or enter an exact value"),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      document.querySelector('[data-filter-value-trigger="project"]'),
+    );
+    fireEvent.change(await screen.findByPlaceholderText("Search values..."), {
+      target: { value: "proj-a" },
+    });
+    const customValueRow = await waitFor(() => {
+      const row = document.querySelector('[data-filter-value-option="proj-a"]');
+      expect(row).toBeInTheDocument();
+      return row;
+    });
+
+    const projectCalls = sharedProjectCalls();
+    expect(projectCalls.length).toBeGreaterThan(0);
+    expect(projectCalls.every(([request]) => request.enabled === false)).toBe(
+      true,
+    );
+
+    fireEvent.click(customValueRow);
+    await waitFor(() =>
+      expect(onApply).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({ field: "project", value: ["proj-a"] }),
+        ]),
+      ),
+    );
+
+    document.body.removeChild(anchorEl);
+  });
+
   it("never applies the previous field's search to a newly selected field", async () => {
     const properties = [
       {
