@@ -38,6 +38,8 @@ running it) for the rest of a turn, depending on what outside content it has:
 import json
 from typing import Any
 
+from pydantic import ValidationError
+
 from ee.agenthub.untrusted_content import (
     block_close,
     block_open,
@@ -126,7 +128,7 @@ def _with_defaults(tool: Any, given: dict) -> dict:
     try:
         validated = tool.input_model.model_validate(given)
         filled = validated.model_dump(mode="json", exclude_none=True)
-    except Exception:
+    except (ValidationError, AttributeError, TypeError, ValueError):
         return given
     return {**given, **filled}
 

@@ -69,6 +69,8 @@ class AgentLoop:
     MAX_ITERATIONS = 200
     # Token budget per turn — warn model when approaching this
     MAX_TURN_TOKENS = 500000
+    # Set in run(); the full tool list that tool_search looks through.
+    _all_tools: list
 
     def __init__(self, tool_context: ToolContext, conversation):
         self.tool_context = tool_context
@@ -687,9 +689,7 @@ class AgentLoop:
                         # from outside the workspace) carries outside content
                         # from here, whether or not the call returns.
                         if isinstance(tool, MCPToolWrapper) or external_output(tool):
-                            self._note_outside_content(
-                                CONNECTOR_SOURCE, external=True
-                            )
+                            self._note_outside_content(CONNECTOR_SOURCE, external=True)
                 # A tool withheld this turn resolves only to be refused.
                 if not tool:
                     tool = self._withheld_tools.get(tool_name)
