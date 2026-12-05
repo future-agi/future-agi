@@ -15,6 +15,7 @@ export function validateNoCapabilityLeakInText(
     checkJwt?: boolean;
     checkCapabilityKeys?: boolean;
     checkCapabilityUrls?: boolean;
+    staticAssetSourceMode?: boolean;
     exemptJwtValues?: string[];
   },
 ): void;

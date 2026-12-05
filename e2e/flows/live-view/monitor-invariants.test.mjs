@@ -289,7 +289,8 @@ test('auditBrowserT17Capture catches text/plain response leaks and DOM LiveKit J
         pathname: '/assets/index-abc123.js',
         contentType: 'application/javascript',
         cacheControl: 'public',
-        bodyText: 'const placeholder = "wss://your-project.livekit.cloud"; const key = { listen_url: null };',
+        bodyText:
+          'const placeholder = "wss://your-project.livekit.cloud"; const ref = trial.listen_url; const defaults = { listen_url: null, livekit_token: undefined, livekitApiSecret: "" };',
       },
       {
         url: 'http://localhost:8100/simulate/v3/test-executions/exec-1/live/trials/trial-1/',
@@ -379,5 +380,65 @@ test('auditBrowserT17Capture catches text/plain response leaks and DOM LiveKit J
         allowAuthorizedTrialPath: true,
       }),
     /leaked forbidden capability key/,
+  );
+
+  // /assets/runtime-config.js embedding a livekit_api_secret literal must fail.
+  const assetLeakSecret = baseCapture();
+  assetLeakSecret.responses.push({
+    url: 'http://localhost:8100/assets/runtime-config.js',
+    pathname: '/assets/runtime-config.js',
+    contentType: 'application/javascript',
+    cacheControl: 'public',
+    bodyText: 'window.__RUNTIME_CONFIG__ = { livekit_api_secret: "real-secret-value" };',
+  });
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(assetLeakSecret, {
+        label: 'asset-runtime-config-secret',
+        executionId: 'exec-1',
+        sentinel,
+        allowAuthorizedTrialPath: true,
+      }),
+    /leaked forbidden capability key/,
+  );
+
+  // /assets/runtime-config.js embedding a real /monitor URL must fail.
+  const assetLeakMonitorUrl = baseCapture();
+  assetLeakMonitorUrl.responses.push({
+    url: 'http://localhost:8100/assets/runtime-config.js',
+    pathname: '/assets/runtime-config.js',
+    contentType: 'application/javascript',
+    cacheControl: 'public',
+    bodyText: 'window.__RUNTIME_CONFIG__ = { endpoint: "https://provider.example/calls/c-1/monitor" };',
+  });
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(assetLeakMonitorUrl, {
+        label: 'asset-runtime-config-url',
+        executionId: 'exec-1',
+        sentinel,
+        allowAuthorizedTrialPath: true,
+      }),
+    /leaked capability URL/,
+  );
+
+  // /assets/runtime-config.js embedding a real LiveKit room URL (even on livekit.cloud) must fail.
+  const assetLeakLivekitUrl = baseCapture();
+  assetLeakLivekitUrl.responses.push({
+    url: 'http://localhost:8100/assets/runtime-config.js',
+    pathname: '/assets/runtime-config.js',
+    contentType: 'application/javascript',
+    cacheControl: 'public',
+    bodyText: 'window.__RUNTIME_CONFIG__ = { room: "wss://prod-tenant.livekit.cloud/room-1" };',
+  });
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(assetLeakLivekitUrl, {
+        label: 'asset-runtime-config-livekit-url',
+        executionId: 'exec-1',
+        sentinel,
+        allowAuthorizedTrialPath: true,
+      }),
+    /leaked capability URL/,
   );
 });
