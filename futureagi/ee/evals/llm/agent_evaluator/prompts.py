@@ -70,7 +70,10 @@ HARNESS_CALL_REF: str = (
     "a customer. A key ending in `_not_shown`, on the call or inside "
     "`harness`, counts entries cut for length: that list is partial, so say "
     "so rather than assume what was cut; a cut transcript marks where its "
-    "gap is with a turn whose `speaker` is `omitted`. `harness` holds:\n"
+    "gap is with a turn whose `speaker` is `omitted`. A text with "
+    "`... [N chars] ...` inside it was cut in the middle: its start and its "
+    "end are shown and N is its full length; when the eval's inputs above "
+    "carry the conversation, its full text is there. `harness` holds:\n"
     "  - `scenario`: the test case. `situation` is what the simulated "
     "customer wanted, `persona` is who they were, `expected_outcome` is "
     "what a correct agent does in this case, `channel` is voice or chat.\n"
@@ -110,7 +113,8 @@ HARNESS_CALL_PATH: str = (
     "reads its end suggests (a list in slices such as "
     'query="transcript[20:40]", an object one key at a time, a long text by '
     "character ranges) so every part, the end of the call included, is "
-    "read.\n"
+    "read. Before a verdict that depends on what a tool call did, read every "
+    "part the hint names, not only the first or a few of them.\n"
 )
 
 

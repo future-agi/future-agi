@@ -337,14 +337,39 @@ def test_long_text_and_many_calls_are_cut_and_counted():
     calls = [
         {"name": f"t{i}", "result": "x" * 40} for i in range(module.MAX_TOOL_CALLS + 3)
     ]
-    calls[0]["result"] = "x" * (module.MAX_TEXT + 50)
+    long_result = "start " + "x" * module.MAX_TEXT + " error: payment service timed out"
+    calls[0]["result"] = long_result
     harness = harness_call_context(_call(_hosted(), {"livekit": {"tool_calls": calls}}))
 
     assert len(harness["tool_calls"]) == module.MAX_TOOL_CALLS
     assert harness["tool_calls_not_shown"] == 3
-    assert harness["tool_calls"][0]["result"].endswith(
-        f"[{module.MAX_TEXT + 50} chars]"
+    shown = harness["tool_calls"][0]["result"]
+    # The start and the end of a long result both survive, with its full length where the middle was cut.
+    assert shown.startswith("start ")
+    assert shown.endswith(" error: payment service timed out")
+    assert f"[{len(long_result)} chars]" in shown
+    assert len(shown) < len(long_result)
+
+
+def test_a_long_turn_keeps_its_closing_claim(turns):
+    from simulate.services import harness_call_context as module
+
+    closing = "Your refund went through, refund ID RF-99."
+    text = "Order 1040: delivered. " * 140 + closing
+    assert len(text) > module.MAX_TEXT
+    turns.extend(
+        [
+            {"speaker": "customer", "text": "Refund order 1045", "at": 1.0},
+            {"speaker": "agent", "text": text, "at": 22.5},
+        ]
     )
+
+    shown = call_context_for(_call(_hosted()), ON)["transcript"][1]["text"]
+
+    assert shown.endswith(closing)
+    assert shown.startswith("Order 1040: delivered.")
+    assert f"[{len(text)} chars]" in shown
+    assert len(shown) < len(text)
 
 
 def test_the_whole_context_stays_under_its_size_and_says_what_was_cut():

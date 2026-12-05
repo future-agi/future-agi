@@ -53,8 +53,11 @@ _TOOL_FIELDS = (
 
 
 def _text(value: Any) -> Any:
+    """A long text keeps its start and its end, where a turn's closing claim or a result's error sits, with
+    the marker of its full length where the middle was cut."""
     if isinstance(value, str) and len(value) > MAX_TEXT:
-        return value[:MAX_TEXT] + f"... [{len(value)} chars]"
+        half = MAX_TEXT // 2
+        return f"{value[:half]} ... [{len(value)} chars] ... {value[-half:]}"
     return value
 
 
