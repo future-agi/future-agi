@@ -1,4 +1,9 @@
-import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+} from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { paramsSerializer } from "src/utils/utils";
 
@@ -81,6 +86,25 @@ export function useConnectedAgents(
     select: (d) => ({
       items: (d.results ?? []).map(mapConnectedAgent),
       total: d.count ?? 0,
+    }),
+    placeholderData: keepPreviousData,
+  });
+}
+
+// The same list a page at a time, for a list that loads more as it scrolls.
+export function useConnectedAgentsInfinite({ pageSize, search, filters }) {
+  return useInfiniteQuery({
+    queryKey: [
+      ...connectedAgentsQueryKey({ page: "all", pageSize, search, filters }),
+      "infinite",
+    ],
+    queryFn: ({ pageParam }) =>
+      fetchConnectedAgents({ page: pageParam, pageSize, search, filters }),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => (last?.next ? pages.length : undefined),
+    select: (d) => ({
+      items: d.pages.flatMap((p) => (p.results ?? []).map(mapConnectedAgent)),
+      total: d.pages[0]?.count ?? 0,
     }),
     placeholderData: keepPreviousData,
   });

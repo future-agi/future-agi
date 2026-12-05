@@ -473,9 +473,14 @@ export function useSaveSkillDraft(id) {
   });
 }
 export function useDiscardSkillDraft(id) {
+  // The revision is the draft compare-and-swap: a stale tab gets draft_conflict instead of erasing newer content.
   return useSkillV11Mutation({
-    send: async (_, config) => {
-      await axios.delete(endpoints.draft(id), config);
+    send: async ({ revision }, config) => {
+      await axios.delete(endpoints.draft(id), {
+        ...config,
+        params: { revision },
+        data: {},
+      });
     },
     invalidate: () => evidenceParts(id),
     invalidateLegacy: () => draftKeys(id),
