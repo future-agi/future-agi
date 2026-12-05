@@ -65,9 +65,22 @@ class ContextHumanView(SkillsView):
                 )
             if revision is not None:
                 authoring.require_draft_revision(draft, revision)
-            compiled = authoring.compile_owned_draft(
-                context=context, draft=draft, stored=True
-            )
+            digest: str | None
+            try:
+                compiled = authoring.compile_owned_draft(
+                    context=context, draft=draft, stored=True
+                )
+            except SkillsHubError as exc:
+                if exc.code != "checks_failed":
+                    raise
+                # Drafts may be incomplete: keep them readable with diagnostics.
+                digest, checks = None, exc.detail
+            else:
+                digest = compiled.digest
+                # Report what publish's configured bounds will reject.
+                checks = with_configured_bounds(
+                    checks=compiled.checks, files=compiled.files
+                )
             return self.output(
                 request,
                 s.Draft,
@@ -79,12 +92,9 @@ class ContextHumanView(SkillsView):
                     "note": draft.note,
                     "context_spec": draft.context_spec,
                     "resolved_lock": draft.resolved_lock,
-                    "digest": compiled.digest,
+                    "digest": digest,
                     "recovery_digest": draft_recovery_digest(draft),
-                    # Report what publish's configured bounds will reject.
-                    "checks": with_configured_bounds(
-                        checks=compiled.checks, files=compiled.files
-                    ),
+                    "checks": checks,
                     "updated_at": draft.updated_at,
                     "expected_head_version": draft.expected_head_version,
                     "head_acknowledged": bool(draft.head_review_fingerprint),
