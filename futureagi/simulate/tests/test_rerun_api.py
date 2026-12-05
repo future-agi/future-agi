@@ -3363,3 +3363,64 @@ def test_when_nothing_touched_the_call_every_emptied_slot_gets_its_row_back(
     assert call_execution.call_metadata["rerun_dispatch_failed"] == (
         "temporal dispatch timed out"
     )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_put_back_waits_for_a_writer_holding_the_call_and_keeps_its_verdict(
+    call_execution,
+):
+    import threading
+
+    from django.db import connection, transaction
+
+    from simulate.views.run_test import _restore_eval_only_rerun_state
+
+    # The call as an eval-only rerun leaves it: its platform slot emptied, the old row in the snapshot.
+    CallExecutionSnapshot.objects.create(
+        call_execution=call_execution,
+        rerun_type=CallExecutionSnapshot.RerunType.EVAL_ONLY,
+        eval_outputs={"eval1": {"score": 0.9}},
+    )
+    CallExecution.objects.filter(id=call_execution.id).update(eval_outputs={})
+    holding, release, put_back_done = (threading.Event() for _ in range(3))
+
+    def writer():
+        # A grading that holds the call's row while it stores its verdict, on its own connection.
+        try:
+            with transaction.atomic():
+                call = CallExecution.objects.select_for_update().get(
+                    id=call_execution.id
+                )
+                holding.set()
+                release.wait(timeout=30)
+                call.eval_outputs = {"eval1": LANDED}
+                call.save(update_fields=["eval_outputs"])
+        finally:
+            connection.close()
+
+    def put_back():
+        try:
+            _restore_eval_only_rerun_state(
+                [str(call_execution.id)], "temporal dispatch timed out"
+            )
+        finally:
+            put_back_done.set()
+            connection.close()
+
+    holder = threading.Thread(target=writer)
+    holder.start()
+    assert holding.wait(timeout=30)
+    restorer = threading.Thread(target=put_back)
+    restorer.start()
+    # While the writer holds the call, the put-back cannot finish.
+    assert not put_back_done.wait(timeout=2)
+    release.set()
+    holder.join(timeout=30)
+    restorer.join(timeout=30)
+
+    assert put_back_done.is_set()
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs == {"eval1": LANDED}
+    assert call_execution.call_metadata["rerun_dispatch_failed"] == (
+        "temporal dispatch timed out"
+    )
