@@ -909,6 +909,89 @@ describe.each(["trace", "span"])("%s grid explicit pagination", (kind) => {
     });
   });
 
+  it("reloads rows from page 2 on a manual list-only reload", async () => {
+    const rows = Array.from({ length: 25 }, (_, index) =>
+      kind === "trace"
+        ? { trace_id: `trace-${index}`, project_id: "project-1" }
+        : {
+            span_id: `span-${index}`,
+            trace_id: `trace-${index}`,
+            project_id: "project-1",
+            start_time: `2026-08-08T00:00:${String(index).padStart(2, "0")}Z`,
+          },
+    );
+    getMock
+      .mockResolvedValueOnce(
+        listResponse({
+          rows,
+          hasMore: true,
+          nextCursor: "page-2",
+          totalRows: 26,
+          lowerBound: true,
+        }),
+      )
+      .mockResolvedValueOnce(
+        listResponse({
+          rows: [
+            kind === "trace"
+              ? { trace_id: "trace-page-2", project_id: "project-1" }
+              : {
+                  span_id: "span-page-2",
+                  trace_id: "trace-page-2",
+                  project_id: "project-1",
+                  start_time: "2026-08-08T00:01:00Z",
+                },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(listResponse({ rows }));
+
+    renderGrid(kind);
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    await getRows(makeParams());
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Go to page 2" }),
+      ).toBeEnabled(),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Go to page 2" }));
+    const secondPage = makeParams(25, 50);
+    await getRows(secondPage);
+    expect(getMock.mock.calls[1][1].params.cursor).toBe("page-2");
+
+    // The 10-second auto refresh still leaves page 2 alone.
+    secondPage.api.refreshServerSide.mockClear();
+    act(() => window.dispatchEvent(new Event(OBSERVE_LIST_REFRESH_EVENT)));
+    expect(secondPage.api.refreshServerSide).not.toHaveBeenCalled();
+
+    // "Reload rows" (LLMTracingView.refreshAll with listOnly) resets the
+    // cursor state and re-reads from page 1.
+    act(() =>
+      window.dispatchEvent(
+        new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
+          detail: { observeId: "project-1", manual: true },
+        }),
+      ),
+    );
+    expect(secondPage.api.refreshServerSide).toHaveBeenCalledWith({
+      purge: false,
+    });
+    expect(secondPage.api.paginationGoToFirstPage).toHaveBeenCalled();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Go to page 1" }),
+      ).toHaveAttribute("aria-current", "page"),
+    );
+
+    const reloadedFirstPage = makeParams();
+    await getRows(reloadedFirstPage);
+    expect(getMock).toHaveBeenCalledTimes(3);
+    expect(reloadedFirstPage.success).toHaveBeenCalledWith({
+      rowData: rows,
+      rowCount: 25,
+    });
+  });
+
   it("offers a bounded page-size selector and resets to 50 rows", async () => {
     getMock.mockResolvedValueOnce(listResponse({ rows: [] }));
     renderGrid(kind);
