@@ -27,8 +27,33 @@ const FORBIDDEN_CAPABILITY_KEYS = new Set([
 const CAPABILITY_WS_PATTERN =
   /wss?:\/\/[^\s"'<>]*(?:listen|vapi|livekit|monitor|token=|auth=|sig=)/i;
 
-const JWT_TOKEN_PATTERN =
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/;
+const JWT_CANDIDATE_PATTERN =
+  /(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])/g;
+
+function decodeBase64UrlJsonObject(segment) {
+  try {
+    const normalized = segment.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+    const decoded = JSON.parse(Buffer.from(padded, 'base64').toString('utf8'));
+    return decoded && typeof decoded === 'object' && !Array.isArray(decoded) ? decoded : null;
+  } catch {
+    return null;
+  }
+}
+
+function containsJwtToken(text) {
+  JWT_CANDIDATE_PATTERN.lastIndex = 0;
+  let match;
+  while ((match = JWT_CANDIDATE_PATTERN.exec(text)) !== null) {
+    const [headerSeg, payloadSeg] = match[1].split('.');
+    const header = decodeBase64UrlJsonObject(headerSeg);
+    const payload = decodeBase64UrlJsonObject(payloadSeg);
+    if (header && payload && typeof header.alg === 'string' && header.alg.trim().length > 0) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function normalizeKey(key) {
   return String(key).trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
@@ -117,7 +142,7 @@ export function validateNoListenUrlLeaked(payload, label = 'payload', forbiddenS
     if (CAPABILITY_WS_PATTERN.test(value)) {
       throw new Error(`${label} (${path}): leaked capability WebSocket URL`);
     }
-    if (JWT_TOKEN_PATTERN.test(value)) {
+    if (containsJwtToken(value)) {
       throw new Error(`${label} (${path}): leaked JWT capability token`);
     }
     for (const sentinel of sentinels) {

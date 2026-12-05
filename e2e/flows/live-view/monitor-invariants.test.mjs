@@ -162,3 +162,18 @@ test('fails loudly when counts contain fractional numbers', async () => {
     /must be a non-negative integer/i,
   );
 });
+
+test('rejects whitespace-padded HS256 JWT without eyJ prefix', () => {
+  const b64u = (text) =>
+    Buffer.from(text, 'utf8')
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  const paddedJwt = `${b64u('{ "alg": "HS256", "typ": "JWT" }')}.${b64u('{ "sub": "viewer-1" }')}.${b64u('0123456789abcdef0123456789abcdef')}`;
+  assert.equal(paddedJwt.startsWith('eyJ'), false);
+  assert.throws(
+    () => validateNoListenUrlLeaked({ events: [{ arbitrary: paddedJwt }] }, 'ws-jwt'),
+    /JWT/i,
+  );
+});

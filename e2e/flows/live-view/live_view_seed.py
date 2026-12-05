@@ -6,6 +6,7 @@ real Postgres, Redis, and MinIO with HARNESS_GUEST_DRIVER=fake. Prints one JSON 
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -26,9 +27,36 @@ T17_CAPABILITY_KEYS = frozenset(
         "call_monitor_url",
     }
 )
-T17_JWT_RE = re.compile(
-    r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"
+T17_JWT_CANDIDATE_RE = re.compile(
+    r"(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])"
 )
+
+
+def _decode_base64url_json_dict(segment: str) -> dict[str, Any] | None:
+    padded = segment + "=" * (-len(segment) % 4)
+    try:
+        raw = base64.urlsafe_b64decode(padded.encode("ascii"))
+        decoded = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return decoded if isinstance(decoded, dict) else None
+
+
+def _contains_jwt(text: str) -> bool:
+    for match in T17_JWT_CANDIDATE_RE.finditer(text):
+        header_seg, payload_seg, _sig = match.group(1).split(".")
+        header = _decode_base64url_json_dict(header_seg)
+        payload = _decode_base64url_json_dict(payload_seg)
+        if (
+            header is not None
+            and payload is not None
+            and isinstance(header.get("alg"), str)
+            and header["alg"].strip()
+        ):
+            return True
+    return False
+
+
 T17_CAPABILITY_URL_RE = re.compile(
     r"wss?://[^\s\"'<>]*(?:listen|monitor|control|livekit|[?&](?:token|access_token|sig)=)[^\s\"'<>]*",
     re.IGNORECASE,
@@ -71,7 +99,7 @@ def find_capability_leaks_in_value(
                 findings.append(f"sentinel:{path}")
         if T17_CAPABILITY_URL_RE.search(value):
             findings.append(f"capability_url:{path}")
-        if T17_JWT_RE.search(value):
+        if _contains_jwt(value):
             findings.append(f"jwt:{path}")
     return findings
 
@@ -91,7 +119,7 @@ def find_capability_leaks_in_text(
             findings.append(f"capability_key:line:{line_number}")
         if T17_CAPABILITY_URL_RE.search(line):
             findings.append(f"capability_url:line:{line_number}")
-        if T17_JWT_RE.search(line):
+        if _contains_jwt(line):
             findings.append(f"jwt:line:{line_number}")
     return findings
 
@@ -300,6 +328,8 @@ def _seed_script_environment(options: dict[str, Any]) -> dict[str, Any]:
     dispatch_faults = list(options.get("dispatch_faults") or [])
     trial_active_delay_s = float(options.get("trial_active_delay_s") or 0.0)
     trial_active_delay_ref = options.get("trial_active_delay_ref")
+    trial_grading_delay_s = float(options.get("trial_grading_delay_s") or 0.0)
+    trial_grading_delay_ref = options.get("trial_grading_delay_ref")
     emit_usage_report = bool(options.get("emit_usage_report", False))
 
     source_kind = str(options.get("source_kind_override") or script.source_kind)
@@ -372,6 +402,10 @@ def _seed_script_environment(options: dict[str, Any]) -> dict[str, Any]:
         metadata["fake_guest_trial_active_delay_s"] = trial_active_delay_s
     if trial_active_delay_ref is not None:
         metadata["fake_guest_trial_active_delay_ref"] = int(trial_active_delay_ref)
+    if trial_grading_delay_s > 0:
+        metadata["fake_guest_trial_grading_delay_s"] = trial_grading_delay_s
+    if trial_grading_delay_ref is not None:
+        metadata["fake_guest_trial_grading_delay_ref"] = int(trial_grading_delay_ref)
     if emit_usage_report:
         metadata["fake_guest_emit_usage_report"] = True
     if multi_agent:

@@ -986,6 +986,8 @@ export function seedLiveViewEnvironment(options: {
   dispatchFaults?: Array<'refuse' | 'timeout'>;
   trialActiveDelaySeconds?: number;
   trialActiveDelayRef?: number;
+  trialGradingDelaySeconds?: number;
+  trialGradingDelayRef?: number;
   emitUsageReport?: boolean;
   seedPricing?: boolean;
   connectorOverride?: string;
@@ -1025,6 +1027,12 @@ export function seedLiveViewEnvironment(options: {
       : {}),
     ...(options.trialActiveDelayRef !== undefined
       ? { trial_active_delay_ref: options.trialActiveDelayRef }
+      : {}),
+    ...(options.trialGradingDelaySeconds
+      ? { trial_grading_delay_s: options.trialGradingDelaySeconds }
+      : {}),
+    ...(options.trialGradingDelayRef !== undefined
+      ? { trial_grading_delay_ref: options.trialGradingDelayRef }
       : {}),
     ...(options.emitUsageReport ? { emit_usage_report: true } : {}),
     ...(options.seedPricing ? { seed_pricing: true } : {}),

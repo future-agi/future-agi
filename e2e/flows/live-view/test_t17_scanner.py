@@ -100,3 +100,35 @@ def test_clean_logs_and_clean_events_pass(tmp_path: Path) -> None:
         )
         == []
     )
+
+
+def test_whitespace_padded_hs256_jwt_detected_in_logs_and_events(
+    tmp_path: Path,
+) -> None:
+    import base64
+
+    def b64u(raw: str) -> str:
+        return (
+            base64.urlsafe_b64encode(raw.encode("utf-8")).rstrip(b"=").decode("ascii")
+        )
+
+    # Leading space after opening brace produces header/payload that do NOT start with "eyJ".
+    padded_header = b64u('{ "alg": "HS256", "typ": "JWT" }')
+    padded_payload = b64u('{ "sub": "viewer-1", "video": { "room": "call-42" } }')
+    padded_sig = b64u("0123456789abcdef0123456789abcdef")
+    whitespace_jwt = f"{padded_header}.{padded_payload}.{padded_sig}"
+    assert not whitespace_jwt.startswith("eyJ")
+
+    log_file = tmp_path / "padded-jwt.log"
+    log_file.write_text(f"WARN leaked token {whitespace_jwt}\n", encoding="utf-8")
+    byte_count, log_findings = inspect_log_file_for_leaks(
+        log_file, sentinels=(SAMPLE_SENTINEL,)
+    )
+    assert byte_count > 0
+    assert any(item.startswith("jwt:") for item in log_findings)
+
+    event_findings = find_capability_leaks_in_value(
+        {"stage": "running", "opaque": {"nested_blob": whitespace_jwt}},
+        sentinels=(SAMPLE_SENTINEL,),
+    )
+    assert any(item == "jwt:$.opaque.nested_blob" for item in event_findings)

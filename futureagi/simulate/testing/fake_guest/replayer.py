@@ -214,6 +214,8 @@ class FakeGuestReplayer:
         listen_url_override: str | None = None,
         trial_active_delay_s: float = 0.0,
         trial_active_delay_ref: int | None = None,
+        trial_grading_delay_s: float = 0.0,
+        trial_grading_delay_ref: int | None = None,
         emit_usage_report: bool = False,
     ) -> None:
         self._job = job
@@ -241,6 +243,8 @@ class FakeGuestReplayer:
         )
         self._trial_active_delay_s = max(0.0, float(trial_active_delay_s))
         self._trial_active_delay_ref = trial_active_delay_ref
+        self._trial_grading_delay_s = max(0.0, float(trial_grading_delay_s))
+        self._trial_grading_delay_ref = trial_grading_delay_ref
         self._emit_usage_report = bool(emit_usage_report)
         self._billable_trial_keys: list[str] = []
 
@@ -1286,6 +1290,15 @@ class FakeGuestReplayer:
                 EventType.SCENARIO_GRADING,
                 {"scenario_key": target.scenario_key},
             )
+            if self._trial_grading_delay_s > 0 and (
+                self._trial_grading_delay_ref is None
+                or step.trial_ref == self._trial_grading_delay_ref
+            ):
+                self._wait_wall_seconds(
+                    self._trial_grading_delay_s, interrupt_on_cancel=True
+                )
+                if self._cancel_requested():
+                    return True
 
         if step.receipt is not None:
             sent = self._send_receipt(
@@ -1561,6 +1574,8 @@ def replay_fake_guest(
     listen_url_override: str | None = None,
     trial_active_delay_s: float = 0.0,
     trial_active_delay_ref: int | None = None,
+    trial_grading_delay_s: float = 0.0,
+    trial_grading_delay_ref: int | None = None,
     emit_usage_report: bool = False,
 ) -> ReplayReport:
     job_obj = (
@@ -1598,5 +1613,7 @@ def replay_fake_guest(
         listen_url_override=listen_url_override,
         trial_active_delay_s=trial_active_delay_s,
         trial_active_delay_ref=trial_active_delay_ref,
+        trial_grading_delay_s=trial_grading_delay_s,
+        trial_grading_delay_ref=trial_grading_delay_ref,
         emit_usage_report=emit_usage_report,
     ).run()

@@ -238,6 +238,12 @@ def dispatch_fake_guest_workflow(
         trial_active_delay_ref = _resolve_optional_int_metadata(
             job, "fake_guest_trial_active_delay_ref"
         )
+        trial_grading_delay_s = _resolve_float_metadata(
+            job, "fake_guest_trial_grading_delay_s"
+        )
+        trial_grading_delay_ref = _resolve_optional_int_metadata(
+            job, "fake_guest_trial_grading_delay_ref"
+        )
         emit_usage_report = _resolve_bool_metadata(job, "fake_guest_emit_usage_report")
         base_url = (
             str(getattr(settings, "HARNESS_FAKE_GUEST_BASE_URL", "") or "").strip()
@@ -271,6 +277,8 @@ def dispatch_fake_guest_workflow(
                     listen_url_override=listen_url_override,
                     trial_active_delay_s=trial_active_delay_s,
                     trial_active_delay_ref=trial_active_delay_ref,
+                    trial_grading_delay_s=trial_grading_delay_s,
+                    trial_grading_delay_ref=trial_grading_delay_ref,
                     emit_usage_report=emit_usage_report,
                 )
             except NothingToLaunch:
@@ -305,6 +313,8 @@ def dispatch_fake_guest_workflow(
                     listen_url_override=listen_url_override,
                     trial_active_delay_s=trial_active_delay_s,
                     trial_active_delay_ref=trial_active_delay_ref,
+                    trial_grading_delay_s=trial_grading_delay_s,
+                    trial_grading_delay_ref=trial_grading_delay_ref,
                     emit_usage_report=emit_usage_report,
                 )
                 logger.info(

@@ -98,6 +98,8 @@ test(
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.VOICE_VAPI_HAPPY,
         speed: 0.25,
+        trialGradingDelaySeconds: 10,
+        trialGradingDelayRef: 1,
       });
       environmentId = seeded.environmentId;
 
@@ -121,21 +123,64 @@ test(
       await captureUiReviewScreenshot(page, testInfo, 'voice-run-plan');
 
       let wsFramesReceived = 0;
+      const openLiveSockets = new Set<{ isClosed: () => boolean }>();
       let wsConnected = false;
-      const wsEventTypes = new Set<string>();
+      const syncWsConnected = () => {
+        for (const socket of Array.from(openLiveSockets)) {
+          if (socket.isClosed()) openLiveSockets.delete(socket);
+        }
+        wsConnected = openLiveSockets.size > 0;
+      };
+      let httpLiveOrEventsResponses = 0;
+      let wsGradingFrame: {
+        seq: number;
+        scenarioKey: string;
+        httpCountAtReceive: number;
+      } | null = null;
+      let wsGradingWatchActive = false;
+      page.on('framenavigated', (frame) => {
+        if (frame === page.mainFrame()) {
+          openLiveSockets.clear();
+          wsConnected = false;
+        }
+      });
       page.on('websocket', (websocket) => {
         if (websocket.url().includes('/ws/simulate/runs/')) {
-          wsConnected = true;
+          const markClosed = () => {
+            openLiveSockets.delete(websocket);
+            syncWsConnected();
+          };
+          websocket.on('close', markClosed);
+          websocket.on('socketerror', markClosed);
           websocket.on('framereceived', (frame) => {
+            if (!websocket.isClosed()) {
+              openLiveSockets.add(websocket);
+              syncWsConnected();
+            }
             wsFramesReceived += 1;
             if (typeof frame.payload === 'string') {
               try {
                 const parsed = JSON.parse(frame.payload) as {
                   type?: string;
-                  event?: { type?: string };
+                  seq?: number;
+                  event?: { type?: string; scenario_key?: string; payload?: { scenario_key?: string } };
                 };
-                if (parsed.type === 'event' && parsed.event?.type) {
-                  wsEventTypes.add(parsed.event.type);
+                if (
+                  wsGradingWatchActive &&
+                  wsGradingFrame === null &&
+                  parsed.type === 'event' &&
+                  typeof parsed.seq === 'number' &&
+                  parsed.event?.type === 'scenario_grading'
+                ) {
+                  const scenarioKey =
+                    parsed.event.scenario_key ?? parsed.event.payload?.scenario_key ?? '';
+                  if (scenarioKey) {
+                    wsGradingFrame = {
+                      seq: parsed.seq,
+                      scenarioKey,
+                      httpCountAtReceive: httpLiveOrEventsResponses,
+                    };
+                  }
                 }
               } catch {
                 // ignore non-JSON frames
@@ -163,6 +208,13 @@ test(
       const monitor = attachSnapshotSampleMonitor(page, testExecutionId);
       const trialCacheControls: string[] = [];
       page.on('response', (response) => {
+        const pathname = new URL(response.url()).pathname;
+        if (
+          pathname === LIVE_VIEW_PATHS.liveSnapshot(testExecutionId) ||
+          pathname === LIVE_VIEW_PATHS.liveEvents(testExecutionId)
+        ) {
+          httpLiveOrEventsResponses += 1;
+        }
         if (
           response.url().includes(`/simulate/v3/test-executions/${testExecutionId}/live/trials/`) &&
           response.status() === 200
@@ -202,37 +254,78 @@ test(
         expect(initialHeader, 'Expected parseable initial live header summary').not.toBeNull();
         expect(initialHeader!.total).toBe(SCENARIO_COUNT);
 
-        // Correlate real incoming WS event frames with advancing live UI progress before reload.
-        const wsFramesAtStart = wsFramesReceived;
-        await expect
-          .poll(
-            async () => {
-              const currentHeader = await parseHeaderCounts();
-              return (
-                wsConnected &&
-                wsFramesReceived > wsFramesAtStart &&
-                wsEventTypes.size >= 1 &&
-                currentHeader !== null &&
-                currentHeader.done >= Math.max(1, initialHeader!.done + 1)
-              );
-            },
-            { timeout: 60_000, intervals: [500, 1_000] },
-          )
-          .toBe(true);
-
         await expect(page.getByTestId('live-call-player')).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
         await expect
           .poll(
             async () =>
+              wsConnected &&
               (await page.locator('[data-testid^="call-transcript-turn-"]').count()) +
-              (await page.getByTestId('call-active-utterance').count()),
+                (await page.getByTestId('call-active-utterance').count()) >=
+                1,
             { timeout: 30_000 },
           )
-          .toBeGreaterThanOrEqual(1);
+          .toBe(true);
 
-        // Wait until rendered header counts show real non-zero progress matching an observed snapshot.
+        // Correlate a specific real WS scenario_grading frame (trial+seq) with its rendered Grading badge
+        // while asserting ZERO /live/ or /live/events/ HTTP responses occurred in between.
+        await expect
+          .poll(
+            async () => {
+              const snap = await actor.api.get<LiveRunSnapshot>(
+                LIVE_VIEW_PATHS.liveSnapshot(testExecutionId),
+              );
+              return snap.run.counts.done >= 1;
+            },
+            { timeout: 45_000, intervals: [250, 500] },
+          )
+          .toBe(true);
+
+        wsGradingWatchActive = true;
+        await expect
+          .poll(() => wsGradingFrame !== null, { timeout: 45_000, intervals: [100, 200] })
+          .toBe(true);
+        const capturedGradingFrame = wsGradingFrame!;
+        expect(wsConnected).toBe(true);
+        expect(capturedGradingFrame.seq).toBeGreaterThan(0);
+
+        await expect(page.getByText(/^Grading$/i).first()).toBeVisible({
+          timeout: 5_000,
+        });
+        expect(
+          httpLiveOrEventsResponses,
+          'Expected Grading badge to render directly from the WS frame with zero /live/ or /live/events/ HTTP calls in between',
+        ).toBe(capturedGradingFrame.httpCountAtReceive);
+        expect(wsConnected).toBe(true);
+
+        // Confirm the backend snapshot genuinely reports state=grading for that exact trial while held in grading.
+        const gradingSnapshot = await actor.api.get<LiveRunSnapshot>(
+          LIVE_VIEW_PATHS.liveSnapshot(testExecutionId),
+        );
+        assertSnapshotInvariants(gradingSnapshot, 'voice-happy-grading-held');
+        expect(gradingSnapshot.run.counts.grading).toBeGreaterThanOrEqual(1);
+        const gradingTrial = gradingSnapshot.trials.find(
+          (trial) =>
+            trial.scenario_key === capturedGradingFrame.scenarioKey &&
+            trial.state === LiveTrialState.GRADING,
+        );
+        expect(gradingTrial, 'Expected backend snapshot trial in grading state').toBeDefined();
+        await captureUiReviewScreenshot(page, testInfo, 'voice-live-running');
+
+        // T8 reload while Trial 1 is still held in grading so browser GET /live/ directly records grading + Running stays active.
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await expect(page).toHaveURL(new RegExp(expectedExecutionUrl), {
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(page.getByText(LIVE_VIEW_COPY.chipRunning).first()).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await expect(page.getByText(/^Grading$/i).first()).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+
+        // Verify rendered header counts show real non-zero progress matching an observed snapshot.
         let verifiedFirstHeader: NonNullable<Awaited<ReturnType<typeof parseHeaderCounts>>> | null =
           null;
         await expect
@@ -263,19 +356,11 @@ test(
             verifiedFirstHeader!.failed +
             verifiedFirstHeader!.notScored,
         );
+        await captureUiReviewScreenshot(page, testInfo, 'voice-post-reload-running');
 
-        const liveSnapshot = await pollLiveSnapshot(
-          actor.api,
-          testExecutionId,
-          (snapshot) =>
-            snapshot.run.status === LiveRunStatus.RUNNING &&
-            snapshot.run.counts.done >= verifiedFirstHeader!.done &&
-            snapshot.run.counts.queued > 0,
-          60_000,
+        const finishedTrial = gradingSnapshot.trials.find(
+          (trial) => trial.state === LiveTrialState.DONE,
         );
-        await captureUiReviewScreenshot(page, testInfo, 'voice-live-running');
-
-        const finishedTrial = liveSnapshot.trials.find((trial) => trial.state === LiveTrialState.DONE);
         expect(finishedTrial, 'Expected at least one finished trial while run is active').toBeDefined();
         await page
           .getByText(finishedTrial!.scenario_name)
@@ -292,15 +377,6 @@ test(
         await expect(page).not.toHaveURL(new RegExp(`[?&]trial=${finishedTrial!.call_execution_id}`), {
           timeout: UI_READY_TIMEOUT_MS,
         });
-
-        await page.reload({ waitUntil: 'domcontentloaded' });
-        await expect(page).toHaveURL(new RegExp(expectedExecutionUrl), {
-          timeout: UI_READY_TIMEOUT_MS,
-        });
-        await expect(page.getByText(LIVE_VIEW_COPY.chipRunning).first()).toBeVisible({
-          timeout: UI_READY_TIMEOUT_MS,
-        });
-        await captureUiReviewScreenshot(page, testInfo, 'voice-post-reload-running');
 
         // T7: block WebSocket BEFORE reload, confirm zero new WS frames, and require >= 2 advancing periodic browser /live/ polls + advancing UI header counts.
         const wsBlock = await blockLiveViewWebSocket(page, testExecutionId);
@@ -358,6 +434,7 @@ test(
             { timeout: 120_000, intervals: [1_000, 2_000] },
           )
           .toBe(true);
+        expect(wsConnected).toBe(false);
         expect(wsFramesReceived).toBe(wsFramesBeforeBlock);
         expect(verifiedSecondHeader!.done).toBeGreaterThan(baselineRenderedDone);
 
@@ -376,9 +453,6 @@ test(
             observedStates.add(trial.state);
             if (trial.verdict) observedVerdicts.add(trial.verdict);
           }
-        }
-        if (wsEventTypes.has('scenario_grading')) {
-          observedStates.add(LiveTrialState.GRADING);
         }
         expect(observedStates.has(LiveTrialState.QUEUED)).toBe(true);
         expect(observedStates.has(LiveTrialState.RUNNING)).toBe(true);

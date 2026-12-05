@@ -1782,6 +1782,22 @@ class TestSimulateFakeGuestCommand:
 
         assert report.final_job_state == HostedHarnessJob.State.COMPLETED
         assert recorded_sleeps.count(3.25) == 1
+
+        grading_script = load_script("chat_code_agent_happy")
+        grading_job = _create_run_for_script(
+            organization, workspace, grading_script, key_prefix="hook-grading-delay"
+        )
+        grading_sleeps: list[float] = []
+        grading_report = replay_fake_guest(
+            grading_job,
+            "chat_code_agent_happy",
+            speed=0.0,
+            sleep_fn=grading_sleeps.append,
+            trial_grading_delay_s=2.75,
+            trial_grading_delay_ref=1,
+        )
+        assert grading_report.final_job_state == HostedHarnessJob.State.COMPLETED
+        assert grading_sleeps.count(2.75) == 1
         attempt = HostedHarnessAttempt.no_workspace_objects.get(id=report.attempt_id)
         assert isinstance(attempt.usage_report, dict)
         records = attempt.usage_report.get("records") or []
