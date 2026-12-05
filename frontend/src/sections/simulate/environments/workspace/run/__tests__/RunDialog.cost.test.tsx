@@ -162,6 +162,7 @@ describe("RunDialog run budgets integration", () => {
       { agent: "a1", environment: "e1", suite: "s1" },
       null,
       null,
+      undefined,
       150,
     );
   });

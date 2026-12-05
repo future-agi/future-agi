@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "source_contract": "swagger.json",
-  "tool_names_sha256": "7d5dc22d54ca9437a5bf801575c5f3b3b66bd2c63058e1642c01f91efd00b45e",
-  "tool_count": 218,
+  "tool_names_sha256": "810e3afd02a5f7c8fa5a45f7a43924cab8bd8e81a2244a39da4920555b975263",
+  "tool_count": 243,
   "tools": [
     {
       "name": "whoami",
@@ -8062,6 +8062,13 @@
             "type": "string",
             "default": ""
           },
+          "system_prompt": {
+            "title": "System prompt",
+            "description": "The agent's system prompt, for LiveKit and phone connects only, where it is used in place of description. Ignored for every other agent. Scenarios are written from it; the live agent is never changed.",
+            "type": "string",
+            "default": "",
+            "maxLength": 65536
+          },
           "provider": {
             "anyOf": [
               {
@@ -8319,6 +8326,7 @@
             "inbound",
             "target_speaks_first",
             "description",
+            "system_prompt",
             "provider",
             "api_key",
             "assistant_id",
@@ -9108,7 +9116,8 @@
               "sync",
               "upload",
               "credentials",
-              "manual"
+              "manual",
+              "move"
             ]
           },
           "archive_artifact_id": {
@@ -9124,6 +9133,23 @@
           },
           "settings": {
             "$ref": "#/definitions/HarnessAgentConfigChange"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string",
+            "enum": [
+              "vapi",
+              "retell",
+              "retell_chat",
+              "livekit",
+              "livekit_bridge"
+            ]
+          },
+          "assistant_id": {
+            "title": "Assistant id",
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
           },
           "secret_values": {
             "title": "Secret values",
@@ -9193,6 +9219,8 @@
             "archive_artifact_id",
             "prompt",
             "settings",
+            "provider",
+            "assistant_id",
             "secret_values",
             "remove_names"
           ]
@@ -9562,6 +9590,427 @@
       },
       "source": {
         "operationId": "simulate_agent-definitions_build-preflight_list"
+      }
+    },
+    {
+      "name": "find_connected_agent",
+      "description": "Find the agent already connected for a Vapi, Retell or LiveKit agent an environment build names, by connector and assistant_id (Vapi or Retell) or agent_name and livekit_url (LiveKit), optionally phone_number. A build of it runs on that agent's production version, else its latest, with the keys that version holds, so the build need not send them again. Returns agent_id, agent_name and secret_refs (the names of the keys held), null and empty when there is none. Writes nothing.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connector": {
+            "type": "string",
+            "enum": [
+              "vapi",
+              "retell",
+              "retell_chat",
+              "livekit"
+            ]
+          },
+          "assistant_id": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "agent_name": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "livekit_url": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "phone_number": {
+            "type": "string",
+            "maxLength": 32
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "connector"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/agents/connected/",
+        "parameters": {
+          "path": [],
+          "query": [
+            "connector",
+            "assistant_id",
+            "agent_name",
+            "livekit_url",
+            "phone_number"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agents_connected_list"
+      }
+    },
+    {
+      "name": "check_agent_version_compatibility",
+      "description": "Compare an agent version with the version an environment (environment_id) was built from. status is clean (only the prompt, model, voice or instructions moved), new_tool, tool_removed_or_changed, new_rule, or unmeasured with a reason when either version was never read; the tools, services and rules added, removed or changed are listed. Writes nothing.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string"
+          },
+          "environment_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id",
+          "version_id",
+          "environment_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/agent-definitions/{agent_id}/versions/{version_id}/compatibility/",
+        "parameters": {
+          "path": [
+            "agent_id",
+            "version_id"
+          ],
+          "query": [
+            "environment_id"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_versions_compatibility_list"
+      }
+    },
+    {
+      "name": "get_agent_connect_availability",
+      "description": "Return whether agent reading is on for this installation (reading_enabled). When it is off, scan_agent_source and connect_agent are refused with reading_unavailable. Writes nothing.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/agents/connect/availability/",
+        "parameters": {
+          "path": [],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agents_connect_availability_list"
+      }
+    },
+    {
+      "name": "get_agent_version_code_tree",
+      "description": "List the files of a code agent version's stored code under the agent's folder (subfolder), each with its size and kind (text, binary or too_large). At most 5000 files; truncated says more were left out. A large tree can exceed the MCP size limit. Writes nothing.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id",
+          "version_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/tree/",
+        "parameters": {
+          "path": [
+            "agent_id",
+            "version_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_versions_code_tree_list"
+      }
+    },
+    {
+      "name": "get_agent_version_code_file",
+      "description": "Return one file (path, as get_agent_version_code_tree lists it) of a code agent version's stored code with its language, and its content when it is a text file of at most 1 MiB. Over MCP, content longer than 2000 characters is shortened. Writes nothing.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 4096
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id",
+          "version_id",
+          "path"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/file/",
+        "parameters": {
+          "path": [
+            "agent_id",
+            "version_id"
+          ],
+          "query": [
+            "path"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_versions_code_file_list"
+      }
+    },
+    {
+      "name": "list_agent_version_code_changes",
+      "description": "List the files added, removed or modified in a code agent version since another version of the same agent (against, by default the version before it). unavailable says why there is nothing to list (no_previous_version or no_code). Writes nothing.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string"
+          },
+          "against": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id",
+          "version_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/changes/",
+        "parameters": {
+          "path": [
+            "agent_id",
+            "version_id"
+          ],
+          "query": [
+            "against"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_versions_code_changes_list"
+      }
+    },
+    {
+      "name": "compare_agent_version_code",
+      "description": "Summarise how a code agent version's code differs from another version of the same agent (against, by default the version before it; the newer of the two is the version shown), with each changed file's status (added, removed, modified or renamed) and line counts, the totals, same_code and env_changed (its values changed). At most 300 files; read a collapsed file's lines with get_agent_version_code_patches. Writes nothing.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string"
+          },
+          "against": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id",
+          "version_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/compare/",
+        "parameters": {
+          "path": [
+            "agent_id",
+            "version_id"
+          ],
+          "query": [
+            "against"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_versions_code_compare_list"
+      }
+    },
+    {
+      "name": "get_agent_version_code_patches",
+      "description": "Return the changed lines (hunks) of up to 25 files (path, a list) between a code agent version and another version of the same agent (against, by default the version before it). Ask for fewer files when the result exceeds the MCP size limit. Writes nothing.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string"
+          },
+          "against": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4096,
+                "minLength": 1
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 4096,
+                  "minLength": 1
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id",
+          "version_id",
+          "path"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/compare/patches/",
+        "parameters": {
+          "path": [
+            "agent_id",
+            "version_id"
+          ],
+          "query": [
+            "against",
+            "path"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_versions_code_compare_patches_list"
       }
     },
     {
@@ -12989,6 +13438,12 @@
               "test"
             ],
             "description": "The split of the locked version the run would run; absent previews the scenarios selected."
+          },
+          "trials": {
+            "type": "integer",
+            "default": 1,
+            "minimum": 1,
+            "maximum": 20
           }
         },
         "additionalProperties": false,
@@ -13015,7 +13470,8 @@
             "suite_version_id",
             "scenario_keys",
             "exclude_scenario_keys",
-            "split"
+            "split",
+            "trials"
           ],
           "body": []
         }
@@ -13129,6 +13585,20 @@
               }
             ]
           },
+          "max_credits": {
+            "anyOf": [
+              {
+                "title": "Max credits",
+                "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+                "type": "integer",
+                "maximum": 2147483647,
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "idempotency_key": {
             "type": "string",
             "minLength": 1,
@@ -13164,7 +13634,8 @@
             "seed",
             "agent_version_id",
             "environment_version_id",
-            "suite_version_id"
+            "suite_version_id",
+            "max_credits"
           ],
           "headers": {
             "idempotency_key": "Idempotency-Key"
@@ -13306,11 +13777,63 @@
           },
           "group_by": {
             "type": "string",
-            "description": "goal (the default), sub_goal, accent, age, attack or task; empty for a flat list."
+            "description": "goal (the default), sub_goal, persona, accent, age, attack, task, suite, tag, batch, source or added_by; empty for a flat list."
           },
           "lifecycle": {
             "type": "string",
             "description": "Only scenarios in this state: draft, validated, active, archived, source_changed or kept_as_written."
+          },
+          "must_pass": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "description": "Filter to must-pass (true) or non-must-pass (false) scenarios on versioned environments."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "named_suite_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "Only scenarios belonging to this versioned named suite."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quality_review": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "unreviewed",
+                  "looks_good",
+                  "flagged",
+                  "set_aside"
+                ]
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "unreviewed",
+                    "looks_good",
+                    "flagged",
+                    "set_aside"
+                  ]
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios matching one of these quality review statuses."
           },
           "agent_version_id": {
             "type": "string",
@@ -13996,6 +14519,9 @@
             "ordering",
             "group_by",
             "lifecycle",
+            "must_pass",
+            "named_suite_id",
+            "quality_review",
             "agent_version_id",
             "environment_version_id",
             "suite_version_id",
@@ -16083,6 +16609,936 @@
       }
     },
     {
+      "name": "get_environment_design_review",
+      "description": "Return the design an agent's environment build proposes before it builds, with its status (awaiting_approval, approved or discarded), tables, tools, rules, use cases, actors, brief, scenario_count, the edits made so far and the revision approve_environment_design takes. agent_changed true means the agent was read again since, so approval is refused; discard the design and build again. Writes nothing.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/api/harness-environments/{id}/design-review/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_design_review"
+      }
+    },
+    {
+      "name": "edit_environment_design",
+      "description": "Change one item of a design waiting for approval. op remove takes out a table, tool, rule or use_case (kind) by its id from get_environment_design_review; op edit rewords a rule (kind rule) with text, replacing any earlier rewording of it. At least one use case must stay; check get_environment_design_impact before removing a table or tool. Returns the design with its new revision. environment_id is the environment's ID.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string"
+          },
+          "op": {
+            "title": "Op",
+            "type": "string",
+            "enum": [
+              "remove",
+              "edit"
+            ]
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string",
+            "enum": [
+              "table",
+              "tool",
+              "rule",
+              "use_case"
+            ]
+          },
+          "id": {
+            "title": "Id",
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          },
+          "text": {
+            "title": "Text",
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "environment_id",
+          "op",
+          "kind",
+          "id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{environment_id}/design-review/edits/",
+        "parameters": {
+          "path": [
+            "environment_id"
+          ],
+          "query": [],
+          "body": [
+            "op",
+            "kind",
+            "id",
+            "text"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_design_review_edit"
+      }
+    },
+    {
+      "name": "undo_environment_design_edit",
+      "description": "Undo one edit (edit_id, from the design's edits) of a design waiting for approval. Returns the design with its new revision.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "edit_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "edit_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "DELETE",
+        "path": "/simulate/api/harness-environments/{id}/design-review/edits/{edit_id}/",
+        "parameters": {
+          "path": [
+            "id",
+            "edit_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_design_review_undo"
+      }
+    },
+    {
+      "name": "get_environment_design_impact",
+      "description": "Show what removing one table or tool (kind table or tool, and its id) from a design waiting for approval would touch, the tools that need, read or change it and the rules that name them. Writes nothing. environment_id is the environment's ID.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "table",
+              "tool"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "environment_id",
+          "kind",
+          "id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/api/harness-environments/{environment_id}/design-review/impact/",
+        "parameters": {
+          "path": [
+            "environment_id"
+          ],
+          "query": [
+            "kind",
+            "id"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_design_review_impact"
+      }
+    },
+    {
+      "name": "approve_environment_design",
+      "description": "Approve a design waiting for approval, with its edits, and start the build from it. Pass the revision from get_environment_design_review; a design that changed since is refused with design_review_changed. A build given files or a Knowledge Base also takes sources, its source review accepted with the design. The build runs in a build sandbox and makes model calls, so it may incur usage charges; poll get_environment_build.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64
+          },
+          "sources": {
+            "$ref": "#/definitions/DesignApproveSources"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "revision"
+        ],
+        "definitions": {
+          "DesignApproveSources": {
+            "required": [
+              "expected_revision",
+              "expected_draft_digest",
+              "expected_schema_digest",
+              "decisions",
+              "idempotency_key",
+              "review_id"
+            ],
+            "type": "object",
+            "properties": {
+              "expected_revision": {
+                "title": "Expected revision",
+                "type": "integer",
+                "minimum": 1
+              },
+              "expected_draft_digest": {
+                "title": "Expected draft digest",
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "maxLength": 71,
+                "minLength": 1
+              },
+              "expected_schema_digest": {
+                "title": "Expected schema digest",
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "maxLength": 71,
+                "minLength": 1
+              },
+              "decisions": {
+                "title": "Decisions",
+                "type": "object",
+                "additionalProperties": true
+              },
+              "idempotency_key": {
+                "title": "Idempotency key",
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              "review_id": {
+                "title": "Review id",
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{id}/design-review/approve/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": [
+            "revision",
+            "sources"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_design_review_approve"
+      }
+    },
+    {
+      "name": "retry_environment_design_source",
+      "description": "Read again the files and Knowledge Base a build waiting for design approval was given, after a read that left nothing to review. Returns the new source_review_id.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{id}/design-review/sources/retry/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_design_review_sources_retry"
+      }
+    },
+    {
+      "name": "remove_environment_design_source",
+      "description": "Take one file or Knowledge Base item (key, from get_environment_build's metadata.review_sources) out of the sources of a build waiting for design approval, and read the rest again. With none left, source_review_id is null and the build is designed from the agent alone.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "key"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{id}/design-review/sources/remove/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": [
+            "key"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_design_review_sources_remove"
+      }
+    },
+    {
+      "name": "discard_environment_design",
+      "description": "Discard a design waiting for approval, or one whose agent is still being read, and delete the environment with it. Nothing is built.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{id}/design-review/discard/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_design_review_discard"
+      }
+    },
+    {
+      "name": "get_scratch_design_edits",
+      "description": "For an environment designed from scratch in the builder's chat, return the edits to the design the builder asks to approve, with its status (awaiting_approval, approved or closed), whether it takes edits here (accepted), max_rule_chars and the revision approve_scratch_design takes. refused holds the builder's reason when it turned approved edits down. Writes nothing.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/api/harness-environments/{id}/design-edits/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_design_edits"
+      }
+    },
+    {
+      "name": "edit_scratch_design",
+      "description": "Change one item of the from-scratch design the builder asks to approve, by its section (records, tools, rules, people or use_cases) and its position in that section of the proposal (index, from 0). op remove takes it out; op edit rewords a rule with text of at most max_rule_chars. At least one use case must stay. Returns the edits with the new revision.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "op": {
+            "title": "Op",
+            "type": "string",
+            "enum": [
+              "remove",
+              "edit"
+            ]
+          },
+          "section": {
+            "title": "Section",
+            "type": "string",
+            "enum": [
+              "records",
+              "tools",
+              "rules",
+              "people",
+              "use_cases"
+            ]
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer",
+            "minimum": 0
+          },
+          "text": {
+            "title": "Text",
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "op",
+          "section",
+          "index"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{id}/design-edits/edits/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": [
+            "op",
+            "section",
+            "index",
+            "text"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_design_edits_add"
+      }
+    },
+    {
+      "name": "undo_scratch_design_edit",
+      "description": "Undo one edit (edit_id, from get_scratch_design_edits) of a from-scratch design waiting for approval. Returns the edits with the new revision.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "edit_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "edit_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "DELETE",
+        "path": "/simulate/api/harness-environments/{id}/design-edits/edits/{edit_id}/",
+        "parameters": {
+          "path": [
+            "id",
+            "edit_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_design_edits_undo"
+      }
+    },
+    {
+      "name": "get_scratch_design_impact",
+      "description": "Show what in a from-scratch design names one record or tool (section records or tools, and its index), the tools and rules that mention it. Writes nothing.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "section": {
+            "type": "string",
+            "enum": [
+              "records",
+              "tools"
+            ]
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "section",
+          "index"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/api/harness-environments/{id}/design-edits/impact/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [
+            "section",
+            "index"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_design_edits_impact"
+      }
+    },
+    {
+      "name": "approve_scratch_design",
+      "description": "Approve the from-scratch design the builder asks about, with the edits made, so the builder goes on to build it. Pass the revision from get_scratch_design_edits. Refused while the design has dependencies to settle, before the builder offers approval, or when it changed since. The builder makes model calls, so it may incur usage charges.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "revision"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{id}/design-edits/approve/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": [
+            "revision"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_design_edits_approve"
+      }
+    },
+    {
+      "name": "retry_environment_build",
+      "description": "Start a failed environment build again, or one stopped after its design was approved, from the approved design. A build that already froze its world and scenarios resumes at the release checks (resume_from checks); any other starts over (start). It runs in a build sandbox and makes model calls, so it may incur usage charges; poll get_environment_build.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{id}/build/retry/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_build_retry"
+      }
+    },
+    {
+      "name": "list_environment_scenario_tags",
+      "description": "List every tag on an environment's scenarios. Tags are free-text labels kept apart from the versioned suite, so changing them makes no version.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "environment_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/api/harness-environments/{environment_id}/scenario-tags/",
+        "parameters": {
+          "path": [
+            "environment_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_scenario_tags_list"
+      }
+    },
+    {
+      "name": "change_environment_scenario_tags",
+      "description": "Add and remove tags on many scenarios at once (scenario_keys, at most 1000; add and remove, at most 20 tags of up to 64 characters each). A scenario holds at most 20 tags, and tags make no version. Returns each scenario's tags and every tag the environment's scenarios carry.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string"
+          },
+          "scenario_keys": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 1000,
+            "minItems": 1
+          },
+          "add": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "default": [],
+            "maxItems": 20
+          },
+          "remove": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "default": [],
+            "maxItems": 20
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "environment_id",
+          "scenario_keys"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{environment_id}/scenario-tags/change/",
+        "parameters": {
+          "path": [
+            "environment_id"
+          ],
+          "query": [],
+          "body": [
+            "scenario_keys",
+            "add",
+            "remove"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_scenario_tags_change"
+      }
+    },
+    {
+      "name": "set_scenario_tags",
+      "description": "Replace one scenario's tags (scenario_key); an empty list clears them. At most 20 tags of up to 64 characters each, and tags make no version.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string"
+          },
+          "scenario_key": {
+            "type": "string"
+          },
+          "tags": {
+            "description": "The scenario's tags; an empty list clears them.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "maxItems": 20
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "environment_id",
+          "scenario_key",
+          "tags"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "PUT",
+        "path": "/simulate/api/harness-environments/{environment_id}/scenario-tags/scenarios/{scenario_key}/",
+        "parameters": {
+          "path": [
+            "environment_id",
+            "scenario_key"
+          ],
+          "query": [],
+          "body": [
+            "tags"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_scenario_tags_set"
+      }
+    },
+    {
       "name": "list_environment_runs",
       "description": "List one environment's runs (test executions), newest first, with each run's status, success rate and call counts. run_test_id is the environment's run test, overview.run.run_test_id from get_harness_environment.",
       "group": "simulation",
@@ -17491,6 +18947,11 @@
             "format": "uuid",
             "description": "The environment whose epochs to list; left out, the epochs of every environment in the workspace."
           },
+          "agent_definition_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The agent whose epochs to list; left out, the epochs of every agent in the workspace."
+          },
           "search": {
             "type": "string",
             "minLength": 1,
@@ -17527,6 +18988,7 @@
           "path": [],
           "query": [
             "environment_id",
+            "agent_definition_id",
             "search",
             "page",
             "limit",

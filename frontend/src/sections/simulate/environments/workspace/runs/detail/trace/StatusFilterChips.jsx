@@ -9,17 +9,14 @@ import { STATUS_CHIPS } from "./traceTable.constants";
 // selected segment has a grey fill. Counts follow the table's other filters,
 // not the status one.
 // Once counts load, a bucket with no calls has no segment. All and the
-// selected segment always stay, so the current filter is never lost. Before
-// the first response arrives (`firstLoad`) every segment shows greyed, so the
-// bar doesn't jump on first paint. A reload after that (picking a status,
-// paging) arrives with the previous counts still in `counts`, so the bar
-// stays as it was, even when those counts were all zero.
+// selected segment always stay, so the current filter is never lost. A
+// reload (picking a status, paging) arrives with the previous counts still in
+// `counts`, so the bar stays as it was, even when those counts were all zero.
 export default function StatusFilterChips({
   value,
   counts,
   onChange,
   blocked = [],
-  firstLoad = false,
 }) {
   return (
     <Stack
@@ -39,10 +36,7 @@ export default function StatusFilterChips({
     >
       {STATUS_CHIPS.filter(
         (chip) =>
-          firstLoad ||
-          chip.id === "all" ||
-          chip.id === value ||
-          (counts[chip.id] ?? 0) > 0,
+          chip.id === "all" || chip.id === value || (counts[chip.id] ?? 0) > 0,
       ).map((chip) => {
         const active = value === chip.id;
         const count = counts[chip.id] ?? 0;
@@ -129,5 +123,4 @@ StatusFilterChips.propTypes = {
   counts: PropTypes.object.isRequired,
   onChange: PropTypes.func.isRequired,
   blocked: PropTypes.arrayOf(PropTypes.string),
-  firstLoad: PropTypes.bool,
 };
