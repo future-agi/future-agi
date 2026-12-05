@@ -117,7 +117,18 @@ def _to_single_node_engine(ddl: str) -> str:
 # ============================================================================
 # LAYER 1 — PeerDB CDC Landing Tables
 # ============================================================================
-# All tables use ReplacingMergeTree(_peerdb_version) so that PeerDB can
+# These CDC definitions are legacy OSS bootstrap DDL, not instructions for
+# recreating hosted PeerDB tables. A Keeper path identifies a replicated table;
+# changing the path in a CREATE does not migrate an existing table.
+# For example, hosted US usage_apicalllog uses /clickhouse/tables/{shard}/default/usage_apicalllog
+# with _peerdb_version and _peerdb_is_deleted. Do not infer other tables' identities from it.
+# Before hosted CDC DDL, compare live metadata with the reviewed expectation for each table.
+# In US, read system.tables.engine_full and resolve shard/replica macros on both replicas:
+# require the same expected Keeper path, distinct replicas and the expected version/delete arguments.
+# In EU, verify the expected plain engine without requiring Keeper metadata.
+# If metadata is missing, a replica is unreachable or any check differs, stop before any DDL
+# and name the table in the error. The v2 table path prefix is separate from these CDC paths.
+# The bootstrap tables use ReplacingMergeTree(_peerdb_version) so that PeerDB can
 # replay and de-duplicate change events.  The three meta-columns are
 # appended to every table:
 #   _peerdb_synced_at  DateTime64(6)  — wall-clock time the row landed (DEFAULT
