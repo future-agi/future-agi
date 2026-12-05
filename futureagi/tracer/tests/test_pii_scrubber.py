@@ -1,7 +1,9 @@
 """Tests for tracer.utils.pii_scrubber."""
 
+import base64
 import contextlib
 import json
+import time
 import traceback
 from collections import Counter
 from itertools import pairwise
@@ -1640,3 +1642,207 @@ class TestBatchScrubCache:
         assert self._scrub(second, settings) == Counter({self.REDACTED: 2})
         for span in first + second:
             assert span["attributes"]["fi.input.value"] == "mail <EMAIL_ADDRESS>"
+
+
+# ---------------------------------------------------------------------------
+# Inline media: only a string that is wholly one base64 data URI is not scanned
+# ---------------------------------------------------------------------------
+def _b64(size: int) -> str:
+    """Standard base64 of *size* bytes: no padding when *size* is a multiple of
+    3, "==" when it leaves 1 over and "=" when it leaves 2."""
+    return base64.b64encode(bytes(i % 256 for i in range(size))).decode("ascii")
+
+
+MEDIA_PAYLOAD = _b64(48)
+
+MEDIA_DATA_URIS = [
+    f"data:image/png;base64,{MEDIA_PAYLOAD}",
+    f"data:image/jpeg;base64,{_b64(49)}",
+    f"data:audio/wav;base64,{_b64(50)}",
+    f"data:video/mp4;base64,{MEDIA_PAYLOAD}",
+    f"data:application/octet-stream;base64,{MEDIA_PAYLOAD}",
+    f"data:image/svg+xml;charset=utf-8;base64,{MEDIA_PAYLOAD}",
+]
+
+
+class TestMediaDataUris:
+    EMAIL = "jane.doe@example.com"
+    TOKEN = "<EMAIL_ADDRESS>"
+
+    @classmethod
+    def _scrub(cls, value, *, strict):
+        """``scrub_pii_in_value`` over a stand-in scan that redacts ``EMAIL``.
+        Returns the result and the scan mock."""
+        from tracer.utils import pii_scrubber
+
+        def scan(text, *, strict):
+            return text.replace(cls.EMAIL, cls.TOKEN)
+
+        with mock.patch.object(
+            pii_scrubber, "scrub_pii_in_string", side_effect=scan
+        ) as scanned:
+            result = pii_scrubber.scrub_pii_in_value(value, strict=strict)
+        return result, scanned
+
+    @pytest.mark.parametrize("strict", [False, True], ids=["best-effort", "strict"])
+    @pytest.mark.parametrize("uri", MEDIA_DATA_URIS)
+    def test_a_whole_data_uri_keeps_its_payload_unscanned(self, uri, strict):
+        header = uri.split(",", 1)[0] + ","
+
+        result, scanned = self._scrub(uri, strict=strict)
+
+        assert result is uri
+        assert [call.args[0] for call in scanned.call_args_list] == [header]
+
+    @pytest.mark.parametrize("strict", [False, True], ids=["best-effort", "strict"])
+    def test_a_name_in_the_data_uri_parameters_is_redacted(self, strict):
+        from tracer.utils import pii_scrubber
+
+        uri = f"data:image/png;name=Jane.Doe;base64,{MEDIA_PAYLOAD}"
+
+        def scan(text, *, strict):
+            return text.replace("Jane.Doe", "<PERSON>")
+
+        with mock.patch.object(pii_scrubber, "scrub_pii_in_string", side_effect=scan):
+            result = pii_scrubber.scrub_pii_in_value(uri, strict=strict)
+
+        assert result == f"data:image/png;name=<PERSON>;base64,{MEDIA_PAYLOAD}"
+
+    @pytest.mark.parametrize("strict", [False, True], ids=["best-effort", "strict"])
+    @pytest.mark.parametrize(
+        "template",
+        [
+            "data:image/png,{email}",
+            "data:image/png;base64,AAAA {email}",
+            "data:image/png;base64,{email}",
+            "data:text/plain,Write to {email}",
+            f"data:image/png;base64,{MEDIA_PAYLOAD} {{email}}",
+            f"data:image/png;x={{email}};base64,{MEDIA_PAYLOAD}",
+            "data:image/ hello {email}",
+        ],
+        ids=[
+            "no-base64",
+            "payload-then-text",
+            "invalid-characters",
+            "text-plain",
+            "valid-uri-then-text",
+            "address-in-a-parameter",
+            "prefix-only",
+        ],
+    )
+    def test_text_after_a_data_uri_prefix_is_redacted(self, template, strict):
+        value = template.format(email=self.EMAIL)
+
+        result, scanned = self._scrub(value, strict=strict)
+
+        assert result == value.replace(self.EMAIL, self.TOKEN)
+        assert self.EMAIL not in result
+        scanned.assert_called_once_with(value, strict=strict)
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            f"data:image/png;base64,{MEDIA_PAYLOAD[:-1]}",
+            "data:image/png;base64,AAAAA",
+            "data:image/png;base64,AA-_",
+            "data:image/png;base64,AAA===",
+            "data:image/png;base64,AA=A",
+            "data:image/png;base64,",
+            f"data:image/png;base64,{MEDIA_PAYLOAD}\n",
+            f"data:image/png;base64,{MEDIA_PAYLOAD[:32]} {MEDIA_PAYLOAD[32:]}",
+            f"data:image/png;base64,{MEDIA_PAYLOAD}data:image/png;base64,AAAA",
+            f"data:application/pdf;base64,{MEDIA_PAYLOAD}",
+            f"data:text/plain;base64,{MEDIA_PAYLOAD}",
+            f"data:image/;base64,{MEDIA_PAYLOAD}",
+            f"data:image/png;charset;base64,{MEDIA_PAYLOAD}",
+            f"data:application/octet-streamx;base64,{MEDIA_PAYLOAD}",
+        ],
+        ids=[
+            "length-not-a-multiple-of-4",
+            "five-characters",
+            "url-safe-alphabet",
+            "three-padding-characters",
+            "padding-inside",
+            "empty-payload",
+            "trailing-newline",
+            "whitespace-inside",
+            "two-data-uris",
+            "application-pdf",
+            "text-plain",
+            "empty-subtype",
+            "parameter-without-value",
+            "longer-mime-type",
+        ],
+    )
+    def test_anything_but_a_whole_data_uri_is_scanned(self, value):
+        from tracer.utils.pii_scrubber import _is_media_data_uri
+
+        result, scanned = self._scrub(value, strict=True)
+
+        assert _is_media_data_uri(value) is False
+        assert result == value
+        scanned.assert_called_once_with(value, strict=True)
+
+    @pytest.mark.parametrize("encoded", [True, False], ids=["json-text", "native"])
+    @pytest.mark.parametrize("container", ["dict", "list"])
+    def test_a_data_uri_inside_json_is_kept_and_its_sibling_redacted(
+        self, container, encoded
+    ):
+        uri = MEDIA_DATA_URIS[0]
+        note = f"mail {self.EMAIL}"
+        if container == "dict":
+            value = {"image": uri, "note": note}
+            expected = {"image": uri, "note": f"mail {self.TOKEN}"}
+        else:
+            value = [uri, note]
+            expected = [uri, f"mail {self.TOKEN}"]
+
+        result, scanned = self._scrub(
+            json.dumps(value) if encoded else value, strict=True
+        )
+
+        assert (json.loads(result) if encoded else result) == expected
+        assert uri not in {call.args[0] for call in scanned.call_args_list}
+
+    def test_the_batch_scrub_keeps_a_data_uri_and_redacts_its_sibling(self):
+        from tracer.utils import pii_scrubber
+
+        uri = MEDIA_DATA_URIS[-1]
+        value = json.dumps({"image": uri, "note": f"mail {self.EMAIL}"})
+        spans = [{"project_name": "proj", "attributes": {"fi.input.value": value}}]
+
+        def scan(text, *, strict):
+            assert strict
+            return text.replace(self.EMAIL, self.TOKEN)
+
+        with (
+            mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            mock.patch.object(
+                pii_scrubber, "scrub_pii_in_string", side_effect=scan
+            ) as scanned,
+        ):
+            pii_scrubber.scrub_pii_in_span_batch(spans, {"proj": True})
+
+        stored = json.loads(spans[0]["attributes"]["fi.input.value"])
+        assert stored == {"image": uri, "note": f"mail {self.TOKEN}"}
+        assert uri not in {call.args[0] for call in scanned.call_args_list}
+
+    def test_a_multi_megabyte_value_is_matched_in_linear_time(self):
+        from tracer.utils.pii_scrubber import _is_media_data_uri
+
+        payload = "A" * (4 * 1024 * 1024)
+        started = time.perf_counter()
+
+        assert _is_media_data_uri(f"data:image/png;base64,{payload}") is True
+        assert _is_media_data_uri(f"data:image/png;base64,{payload}A") is False
+        assert (
+            _is_media_data_uri(f"data:image/png;base64,{payload} {self.EMAIL}")
+            is False
+        )
+        # Many parameters and no payload: no ";base64," to find.
+        params = ";a=b" * 20_000
+        assert _is_media_data_uri(f"data:image/png{params};base64") is False
+        assert _is_media_data_uri(f"data:image/png{params};base64,AAAA") is True
+        # A linear match takes milliseconds here; the bound is loose on purpose.
+        elapsed = time.perf_counter() - started
+        assert elapsed < 5.0, f"data URI matching took {elapsed:.2f}s"
