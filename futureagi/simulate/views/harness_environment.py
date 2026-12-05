@@ -206,6 +206,10 @@ from simulate.serializers.harness_run_report import (
     HarnessRunReportSerializer,
 )
 from simulate.serializers.response.run_test import SimulateEvalConfigResponseSerializer
+from simulate.serializers.sandbox_logs import (
+    SandboxLogQuerySerializer,
+    SandboxLogResponseSerializer,
+)
 from simulate.services import (
     harness_actor_reads,
     harness_actor_uploads,
@@ -255,11 +259,18 @@ from simulate.services.harness_verify import (
 )
 from simulate.services.harness_versioning import read as version_reads
 from simulate.services.hosted_harness import HostedHarnessError, VersionPicks
+from simulate.services.sandbox_logs import build_job_sandbox_logs
 from simulate.views.harness_starting_records import HarnessStartingRecordsMixin
+from simulate.views.sandbox_logs import (
+    filters_from_request,
+    refuse_coding_agent_logs,
+    sandbox_log_response,
+)
 from tfc.ee_gating import EEFeature, check_ee_feature
 from tfc.utils.api_contracts import ManagementAPIAutoSchema, validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import (
+    ApiErrorResponseSerializer,
     ApiErrorWithDetailsResponseSerializer,
     EmptyRequestSerializer,
 )
@@ -3731,3 +3742,30 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             # list's clock beats a special case for a no-op request.
             _touch_content(job)
         return Response(environment_detail(job))
+
+    @validated_request(
+        query_serializer=SandboxLogQuerySerializer,
+        responses={
+            200: SandboxLogResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+            403: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
+    )
+    @action(detail=True, methods=["get"], url_path="logs")
+    def logs(self, request, pk=None):
+        """Normalized build sandbox logs for one environment."""
+        refused = refuse_coding_agent_logs(request)
+        if refused is not None:
+            return refused
+        job = self._job(request, pk, designs=True, adaptations=True)
+        if job is None or job.verify_of_id is not None:
+            return self._not_found()
+        filters, download = filters_from_request(request)
+        payload = build_job_sandbox_logs(job, scope="build", filters=filters)
+        return sandbox_log_response(
+            request,
+            payload,
+            download=download,
+            filename_stem=f"environment-{job.id}",
+        )

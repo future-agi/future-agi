@@ -30,6 +30,7 @@ import IntegrationSyncHistory from "./IntegrationSyncHistory";
 import EditIntegrationDialog from "./EditIntegrationDialog";
 import DeleteIntegrationDialog from "./DeleteIntegrationDialog";
 import { backButtonSx, outlinedNeutralButtonSx } from "./styles";
+import { connectionSyncPollInterval } from "./utils";
 
 function InfoRow({ label, value }) {
   return (
@@ -73,7 +74,9 @@ export default function IntegrationDetail() {
     isLoading,
     isError,
     error,
-  } = useIntegrationConnection(connectionId);
+  } = useIntegrationConnection(connectionId, {
+    refetchInterval: connectionSyncPollInterval,
+  });
   const { mutate: syncNow, isPending: isSyncing } = useSyncNow();
   const { mutate: pause, isPending: isPausing } = usePauseConnection();
   const { mutate: resume, isPending: isResuming } = useResumeConnection();

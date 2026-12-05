@@ -95,7 +95,9 @@ def get_effective_workspace_level(user, workspace_id, *, organization=None):
     from accounts.models.workspace import WorkspaceMembership
 
     try:
-        ws_membership = WorkspaceMembership.objects.get(
+        # Use no_workspace_objects so cross-workspace checks (e.g. promote)
+        # do not get filtered down to the request's thread-local workspace.
+        ws_membership = WorkspaceMembership.no_workspace_objects.get(
             workspace_id=workspace_id,
             user=user,
             is_active=True,
