@@ -361,6 +361,9 @@ def _validating(run: ReadinessFixRun) -> bool:
             return _end(run, "validation_unavailable")
         case "superseded":
             return _validate_again(run)
+        case "outdated":
+            # The drafts or the review moved since Validate: Save would refuse them.
+            return _take_user_save(run) or _end(run, "draft_changed")
         case "ready":
             return _promote(run)
     return False

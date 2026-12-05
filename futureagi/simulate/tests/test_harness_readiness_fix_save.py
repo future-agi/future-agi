@@ -28,6 +28,7 @@ from simulate.services.harness_versioning import (
     candidate_sets,
     candidates,
     drafts,
+    review,
     validation,
 )
 from simulate.services.harness_versioning.assembly import CERTIFICATE, SEALED_MANIFEST
@@ -936,6 +937,7 @@ class TestNotSaved:
         [
             ({"state": "failed", "error": {"message": "seed failed"}}, None),
             ({"state": "check_unavailable"}, "validation_unavailable"),
+            ({"state": "outdated"}, "draft_changed"),
         ],
     )
     def test_validation_outcomes_end_unsaved(
@@ -1016,6 +1018,37 @@ class TestNotSaved:
         _check(environment)
 
         _assert_unsaved(run, environment, "validation_timed_out")
+
+    def test_a_decision_recorded_during_validation_ends_draft_changed(
+        self, user, workspace, storage, tasks, django_capture_on_commit_callbacks
+    ):
+        environment, run = _validating(
+            user, workspace, storage, django_capture_on_commit_callbacks, "fs-decide"
+        )
+        _certify_set(environment, storage)
+        environment.refresh_from_db()
+        assert candidate_sets.validation_state(environment)["state"] == "ready"
+        reviewed = review.draft_review(environment)
+        assert reviewed["changes"]
+
+        # The person accepts a change while autosave's validation runs.
+        review.record_decisions(
+            environment,
+            [{"remaining": True, "decision": "accepted"}],
+            expected_revisions={
+                piece: one["revision"] for piece, one in reviewed["drafts"].items()
+            },
+            user=user,
+        )
+        environment.refresh_from_db()
+        assert candidate_sets.validation_state(environment)["state"] == "outdated"
+
+        with patch.object(candidate_promotion, "promote_candidates") as promote:
+            _check(environment)
+
+        promote.assert_not_called()
+        _assert_unsaved(run, environment, "draft_changed")
+        assert fix_runs.active_run(environment.id) is None
 
     def test_a_replaced_candidate_set_is_draft_changed(
         self, user, workspace, storage, tasks, django_capture_on_commit_callbacks
