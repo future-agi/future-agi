@@ -11,6 +11,11 @@ const CAPABILITY_KEYS = new Set([
   "samlresponse",
   "samlrequest",
   "relaystate",
+  // Marketplace hand-off codes: main.jsx strips aws_link_code early, but
+  // navigation timing, Long Animation Frame and Replay keep the arrival URL.
+  "aws_link_code",
+  "onboarding_token",
+  "onboarding_gcp_token",
 ]);
 const CALLBACK_KEYS = new Set(["c", "code", "state"]);
 const URL_FIELDS = [
@@ -34,7 +39,7 @@ const URL_FIELDS = [
   "code.filepath",
 ];
 const MARKER =
-  /[?#&](?:saml_code|oauth_code|sso_token|access_token|refresh_token|samlresponse|samlrequest|relaystate)=/i;
+  /[?#&](?:saml_code|oauth_code|sso_token|access_token|refresh_token|samlresponse|samlrequest|relaystate|aws_link_code|onboarding_token|onboarding_gcp_token)=/i;
 // Capability parameter names are recognized on any path. Error text can carry
 // them percent-encoded (`?%73aml_code=`), so also scan one decoding level, the
 // same level URLSearchParams applies to structured URL fields. Ordinary
