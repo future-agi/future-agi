@@ -53,7 +53,8 @@ def _saved_template_scope(template_id: Any) -> tuple[Any, Any] | None:
     """
     from evaluations.engine.instance import saved_template_scope
 
-    return saved_template_scope(template_id)
+    scope: tuple[Any, Any] | None = saved_template_scope(template_id)
+    return scope
 
 
 class SimulationEvaluator(Evaluator):
