@@ -268,7 +268,7 @@ def ensure_clickhouse_test_database():
 
 
 # Only try to create the database if we're actually testing (not during collectstatic, etc.)
-if os.environ.get("TESTING") == "true":
+if os.environ.get("TESTING") == "true" and os.getenv("FI_OWNED_SESSION_TESTS") != "1":
     ensure_clickhouse_test_database()
 
 print("🧪 Test settings loaded successfully")

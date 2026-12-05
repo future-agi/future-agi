@@ -1,0 +1,10 @@
+# Compose override for the owned-session CI job. Keep the schema, macros,
+# credentials and health checks from docker-compose.test.yml; pin the images.
+# MinIO already has a digest in the base file.
+services:
+  test-db:
+    image: postgres:16.15-trixie@sha256:1a6ab3f5345eb6dbe04a1349529caabdb0ab09293a09590fad07b2246bfa4b54
+  test-redis:
+    image: redis:7.4.11-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
+  test-clickhouse:
+    image: clickhouse/clickhouse-server:25.3.14.14-alpine@sha256:a4e8cf46e526a06f4f52d22f7fa8d07472b55d3c896d7ca3f159e249be38ae62

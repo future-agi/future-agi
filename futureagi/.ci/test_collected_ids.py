@@ -272,6 +272,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
     HOURLY = "tracer/tests/test_hourly_aggregate_state_route_live_ch.py"
     # The measurement date; rules are read as of it so these tests do not age.
     DAY = datetime.date(2026, 11, 22)
+    OWNED_SESSIONS = set((CI / "owned-session-modules.txt").read_text().splitlines())
 
     def rules(self, path=None, today=None):
         today = today or self.DAY
@@ -372,12 +373,17 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # exact, ticketed, owned and expiring rule.
         self.assertEqual(self.MEASURED["total"], 284)
         error, report, _ = self.report(
-            self.measured_rows(), files=self.measured_files()
+            [
+                r
+                for r in self.measured_rows()
+                if r["test"].split("::")[0] not in self.OWNED_SESSIONS
+            ],
+            files=self.measured_files() - self.OWNED_SESSIONS,
         )
         self.assertIsNone(error)
         self.assertEqual(report["tests"], [])
         self.assertEqual(report["rule_problems"], [])
-        self.assertEqual(len(report["allowed"]), self.MEASURED["total"])
+        self.assertEqual(len(report["allowed"]), self.MEASURED["total"] - 45)
 
     def test_enforced_a_measured_oss_run_passes(self):
         # Every skipped test of a real merge group on 22 Nov. An oss run also
@@ -393,6 +399,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         self.assertEqual(len(retired), 46)
         self.assertNotIn(self.HOURLY, retired)
         retired.add(self.HOURLY)
+        retired.update(self.OWNED_SESSIONS)
         kept = {
             **self.MEASURED_OSS,
             "pairs": [
@@ -400,7 +407,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             ],
         }
         dropped = self.MEASURED_OSS["total"] - sum(p["tests"] for p in kept["pairs"])
-        self.assertEqual(dropped, 1542 + 2)
+        self.assertEqual(dropped, 1542 + 2 + 45)
         error, report, _ = self.report(
             self.measured_rows(kept, runs="oss"),
             files={pair["file"] for pair in kept["pairs"]},
@@ -414,7 +421,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
     def test_retired_suites_have_no_rule(self):
         # A skip in a file whose suite now runs is unexpected again.
         rules = self.rules()
-        for path in [*self.RETIRED["files"], self.HOURLY]:
+        for path in [*self.RETIRED["files"], self.HOURLY, *self.OWNED_SESSIONS]:
             with self.subTest(path=path):
                 self.assertFalse(any(path in rule["files"] for rule in rules))
 
@@ -445,7 +452,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                 )
         # Only the live ClickHouse opt-in rule is left of TH-10617; chDB is
         # installed and its suites run.
-        self.assertEqual(sum(rules[0]["files"].values()), 251)
+        self.assertEqual(sum(rules[0]["files"].values()), 209)
         self.assertFalse(any("chdb" in rule["reason"] for rule in rules))
 
     def test_no_rule_covers_a_file_or_reason_that_was_not_measured(self):
@@ -2235,6 +2242,7 @@ class WorkflowTest(unittest.TestCase):
             "test",
             "collection",
             "terminal-parity",
+            "owned-session",
             "saml-multiworker",
             "migrated-database",
             "agentic-eval",

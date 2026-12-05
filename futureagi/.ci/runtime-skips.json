@@ -1,11 +1,6 @@
 [
   {
     "files": {
-      "model_hub/tests/test_ch25_annotation_queue_session_validation_sliceE.py": 5,
-      "tracer/tests/test_ch25_session_bulkselect_and_scorecol_sliceF.py": 8,
-      "tracer/tests/test_ch25_session_eval_candidate_and_target_sliceC.py": 9,
-      "tracer/tests/test_ch25_session_trace_ids_sliceD.py": 13,
-      "tracer/tests/test_ch25_trace_session_fields_reader.py": 7,
       "tracer/tests/test_dashboard_narrow_replay_ch25.py": 6,
       "tracer/tests/test_dashboard_replay_read_settings_ch25.py": 3,
       "tracer/tests/test_derived_metric_changes_clickhouse.py": 24,
@@ -22,8 +17,8 @@
       "tracer/tests/test_session_rollup_projection_ch25.py": 22,
       "tracer/tests/test_span_long_text_population_equality_ch25.py": 2
     },
-    "reason": "^(?:Skipped:\\ explicit\\ isolated\\ native\\ engine\\ required|Skipped:\\ isolated\\ native\\ fixture\\ engine\\ required|Skipped:\\ live\\ ClickHouse\\ tests\\ are\\ opt\\-in:\\ set\\ FI_LIVE_CH_TESTS=1|Skipped:\\ optional\\ isolated\\ ClickHouse\\ engine|Skipped:\\ optional\\ isolated\\ ClickHouse\\ execution\\ engine|Skipped:\\ owned\\ ClickHouse\\ change\\-discovery\\ sidecar\\ not\\ requested|Skipped:\\ owned\\ ClickHouse\\ sidecar\\ not\\ requested|Skipped:\\ refusing\\ to\\ run\\ outside\\ the\\ ch_rehearsal\\ harness\\ \\(CH25_DATABASE='test_tfc'\\);\\ set\\ CH25_DATABASE=ch_rehearsal|Skipped:\\ requires\\ explicit\\ owned\\ B20\\ native\\ ClickHouse\\ runtime|Skipped:\\ requires\\ the\\ owned\\ isolated\\ session\\-annotation\\ ClickHouse\\ fixture)$",
-    "why": "Opt-in by design: live ClickHouse (owned, isolated or live, or the ch_rehearsal harness). No CI job provides one; TH-10617 runs these. 251 tests in 20 files on 22 Nov (Backend CI run 45072697969).",
+    "reason": "^(?:Skipped:\\ explicit\\ isolated\\ native\\ engine\\ required|Skipped:\\ isolated\\ native\\ fixture\\ engine\\ required|Skipped:\\ live\\ ClickHouse\\ tests\\ are\\ opt\\-in:\\ set\\ FI_LIVE_CH_TESTS=1|Skipped:\\ optional\\ isolated\\ ClickHouse\\ engine|Skipped:\\ optional\\ isolated\\ ClickHouse\\ execution\\ engine|Skipped:\\ owned\\ ClickHouse\\ change\\-discovery\\ sidecar\\ not\\ requested|Skipped:\\ owned\\ ClickHouse\\ sidecar\\ not\\ requested|Skipped:\\ requires\\ explicit\\ owned\\ B20\\ native\\ ClickHouse\\ runtime|Skipped:\\ requires\\ the\\ owned\\ isolated\\ session\\-annotation\\ ClickHouse\\ fixture)$",
+    "why": "The remaining native ClickHouse tests require a separate live server and are not run on the standard backend shards.",
     "issue": "TH-10617",
     "owner": "model_hub and tracer",
     "expires": "2027-01-06"
@@ -152,16 +147,6 @@
     "reason": "^Skipped: (?:Dataset tables not in test schema: .*Unknown table expression identifier 'model_hub_cell' |Simulation tables not in test schema: .*Unknown table expression identifier 'simulate_call_execution' ).*\\(UNKNOWN_TABLE\\)",
     "why": "The test ClickHouse schema lacks the simulation and dataset tables. 3 tests.",
     "issue": "TH-10618",
-    "owner": "tracer",
-    "expires": "2027-01-06"
-  },
-  {
-    "files": {
-      "tracer/tests/test_ch25_session_bulkselect_and_scorecol_sliceF.py": 3
-    },
-    "reason": "^Skipped: no Organization in pg-test for the Site-2 fixture$",
-    "why": "The fixture expects an Organization row the test database does not have. 3 tests.",
-    "issue": "TH-10619",
     "owner": "tracer",
     "expires": "2027-01-06"
   },
