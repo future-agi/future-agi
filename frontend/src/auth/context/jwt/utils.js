@@ -1,7 +1,6 @@
 import { intervalToDuration } from "date-fns";
 
 import axios, { endpoints } from "src/utils/axios";
-import { getRecaptchaToken } from "src/utils/recaptchaService";
 
 // ----------------------------------------------------------------------
 
@@ -86,7 +85,6 @@ export const clearTokens = () => {
 
 export const refreshTokenRequest = async () => {
   const refreshToken = getRefreshToken();
-  const recaptchaToken = await getRecaptchaToken("refresh");
 
   if (!refreshToken) throw new Error("No refresh token");
 
@@ -94,7 +92,6 @@ export const refreshTokenRequest = async () => {
     endpoints.auth.refreshToken,
     {
       refresh: refreshToken,
-      recaptcha_response: recaptchaToken,
     },
     {
       headers: {

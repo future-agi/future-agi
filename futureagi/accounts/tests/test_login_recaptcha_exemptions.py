@@ -126,9 +126,7 @@ def test_install_without_recaptcha_keys_still_signs_in(
 @pytest.mark.integration
 @pytest.mark.api
 @pytest.mark.parametrize("deployment", ["US", "DEV"])
-def test_token_refresh_does_not_skip_on_hosted_localhost(
-    api_client, settings, deployment
-):
+def test_token_refresh_never_checks_recaptcha(api_client, settings, deployment):
     settings.CLOUD_DEPLOYMENT = deployment
     with patch("accounts.views.user.verify_recaptcha", return_value=False) as verify:
         response = api_client.post(
@@ -138,5 +136,6 @@ def test_token_refresh_does_not_skip_on_hosted_localhost(
             HTTP_HOST="localhost:8000",
         )
 
-    verify.assert_called_once()
+    verify.assert_not_called()
     assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "Verification failed." not in response.content.decode()
