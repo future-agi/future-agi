@@ -828,6 +828,9 @@ def _recorded_reader(
 ) -> bool:
     """Whether ``job`` is the build the server made from ``runtime``, a row recorded
     at build time, with the settings it was built with, while recording is on."""
+    if job is None:
+        # As built_from(None, ...) is False: no job is the build made from a row.
+        return False
     if not built_from(job, runtime) or not recorded_at_build(runtime):
         return False
     payload = job.payload or {}

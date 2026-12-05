@@ -116,26 +116,15 @@ def connect_kind(fields: Mapping[str, Any]) -> str | None:
     with both an assistant and a key, a LiveKit voice agent, or a voice agent reached
     on its own number; None for any other. The create form and a build recording an
     older version both ask this."""
+    from simulate.serializers.requests.agent_definition import configured_connector
     from simulate.services.provider_profile import reads_at_connect
-    from tracer.models.observability_provider import ProviderChoices
 
     provider = _text(fields.get("provider"))
     if reads_at_connect(
         provider, _text(fields.get("assistant_id")), _text(fields.get("api_key"))
     ):
         return provider
-    if fields.get("agent_type") != AgentDefinition.AgentTypeChoices.VOICE:
-        return None
-    if provider in ("livekit", "livekit_bridge"):
-        return "livekit"
-    if (
-        provider in ("phone", ProviderChoices.OTHERS)
-        and _text(fields.get("contact_number"))
-        and not _text(fields.get("assistant_id"))
-        and not _text(fields.get("websocket_url"))
-    ):
-        return "phone"
-    return None
+    return configured_connector(fields)
 
 
 def environment_of(

@@ -958,12 +958,22 @@ def test_the_recorded_build_reads_its_values_at_launch_and_its_copy_does_not(
             resolved[job.id] = refused.code
         raise HostedHarnessError("launch_stopped", "Stopped after the read")
 
-    with patch.object(HostedHarnessGateway, "launch", launch):
+    # The real constructor runs on a stand-in provider: CI configures no sandbox, and
+    # no sandbox is made before the read.
+    with (
+        patch(
+            "simulate.services.hosted_harness_gateway.get_sandbox_provider",
+            return_value=object(),
+        ),
+        patch.object(HostedHarnessGateway, "launch", launch),
+    ):
         for job in (built, clone):
-            with pytest.raises(ApplicationError):
+            with pytest.raises(ApplicationError) as stopped:
                 asyncio.run(
                     activities.launch_hosted_harness_job(_launch_input(str(job.id)))
                 )
+            # Stopped by the read above, never refused before it.
+            assert stopped.value.type == "launch_stopped"
 
     assert resolved[built.id] == {"VAPI_API_KEY": KEY}
     assert resolved[clone.id] == "credential_unavailable"
@@ -1780,8 +1790,10 @@ VALUE_READERS = {
     ),
     "simulate/serializers/run_test.py": (2, "legacy test-run serializer"),
     "simulate/services/agent_definition.py": (
-        18,
-        "the resolvers themselves and the version row's own accessors",
+        21,
+        "the resolvers themselves and the version row's own accessors; also"
+        " resolve_vapi_configuration_for_version, read only by the tracer's Vapi"
+        " observability import of the agent's own calls",
     ),
     "simulate/services/agent_versions.py": (
         2,
@@ -1792,8 +1804,9 @@ VALUE_READERS = {
         "the helper: its one read, and the record's own check before any marker",
     ),
     "simulate/services/hosted_runner.py": (
-        3,
-        "legacy simulate runner; out of scope",
+        4,
+        "legacy simulate runner; out of scope (one line is _chat_target_credentials'"
+        " docstring; that function returns None, so no chat target reads a row)",
     ),
     "simulate/services/provider_profile.py": (
         2,
@@ -1821,10 +1834,11 @@ VALUE_READERS = {
     ),
     "simulate/temporal/activities/xl.py": (2, "legacy tool evaluation; out of scope"),
     "simulate/views/livekit_api.py": (3, "Agents-page LiveKit calls"),
-    "simulate/views/run_test.py": (4, "legacy test runs of the Agents page"),
+    "simulate/views/run_test.py": (2, "legacy test runs of the Agents page"),
     "tracer/services/observability_providers.py": (
-        1,
-        "observability provider sync of the agent",
+        3,
+        "observability provider sync of the agent; _binding_stamped reads the"
+        " version's row only for its owner's marker and decrypts nothing",
     ),
     "tracer/utils/vapi_recording.py": (2, "call recordings of the agent"),
 }
