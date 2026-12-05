@@ -490,12 +490,23 @@ class TestPureHelpers:
     def test_branch_name_is_deterministic_and_git_safe(self):
         assert (
             _branch_name("Invoice Copies #2!", "12345678-0000-0000-0000-000000000000")
-            == "futureagi/enable-tracing-invoice-copies-2"
+            == "futureagi/enable-tracing-invoice-copies-2-12345678"
         )
         assert (
             _branch_name("!!!", "abcdef12-0000-0000-0000-000000000000")
             == "futureagi/enable-tracing-project-abcdef12"
         )
+
+    def test_branch_name_differs_for_colliding_project_names_and_subfolders(self):
+        id1 = "11111111-0000-0000-0000-000000000000"
+        id2 = "22222222-0000-0000-0000-000000000000"
+        assert _branch_name("Support Bot", id1) != _branch_name("support-bot", id2)
+        long_a = "a" * 59 + "x"
+        long_b = "a" * 59 + "y"
+        assert _branch_name(long_a, id1) != _branch_name(long_b, id2)
+        in_a = _branch_name("Support Bot", id1, "svc/a")
+        assert in_a != _branch_name("Support Bot", id1, "svc/b")
+        assert in_a.startswith("futureagi/enable-tracing-support-bot-11111111-")
 
     def test_dotenv_formatting_escapes_special_characters_and_newlines(self):
         assert _format_dotenv_value("invoice-copies") == "invoice-copies"
@@ -572,7 +583,7 @@ class TestAgentTracingPullRequestHappyPaths:
         assert data == {
             "pr_url": "https://github.com/acme/support-agent/pull/1",
             "pr_number": 1,
-            "branch": "futureagi/enable-tracing-invoice-copies",
+            "branch": _branch_name(project.name, str(project.id)),
             "created": True,
             "language": "python",
             "files_changed": [".env.futureagi.example", "requirements.txt"],
@@ -939,7 +950,7 @@ class TestAgentTracingPullRequestIdempotencyAndConflicts:
         _connect_github_installation(organization, workspace, user)
         agent = _create_code_agent(organization, workspace, production_project=project)
         repo = _FakeGitHubRepo(files={"requirements.txt": b"openai\n"})
-        branch = "futureagi/enable-tracing-invoice-copies"
+        branch = _branch_name(project.name, str(project.id))
         repo.add_open_pr(
             branch, number=42, files=[".env.futureagi.example", "requirements.txt"]
         )
@@ -983,7 +994,7 @@ class TestAgentTracingPullRequestIdempotencyAndConflicts:
         _connect_github_installation(organization, workspace, user)
         agent = _create_code_agent(organization, workspace, production_project=project)
         repo = _FakeGitHubRepo(files={"requirements.txt": b"openai\n"})
-        branch = "futureagi/enable-tracing-support-bot"
+        branch = _branch_name(project.name, str(project.id))
         other_sha = repo._sha("commit:human")
         repo.commits[other_sha] = {
             "sha": other_sha,
@@ -1106,7 +1117,7 @@ class TestAgentTracingPullRequestIdempotencyAndConflicts:
         _connect_github_installation(organization, workspace, user)
         agent = _create_code_agent(organization, workspace, production_project=project)
         repo = _FakeGitHubRepo(files={"requirements.txt": b"openai\n"})
-        branch = "futureagi/enable-tracing-race-bot"
+        branch = _branch_name(project.name, str(project.id))
 
         orig_call = repo.__call__
 
@@ -1138,6 +1149,56 @@ class TestAgentTracingPullRequestIdempotencyAndConflicts:
         assert response.status_code == 200, response.content
         assert response.json()["created"] is False
         assert response.json()["pr_number"] == 99
+
+    def test_colliding_project_name_in_other_subfolder_gets_its_own_pr(
+        self, auth_client, organization, workspace, user
+    ):
+        _connect_github_installation(organization, workspace, user)
+        project_a = _create_project(organization, workspace, user, name="Support Bot")
+        project_b = _create_project(organization, workspace, user, name="support-bot")
+        agent_a = _create_code_agent(
+            organization, workspace, production_project=project_a, subfolder="svc/a"
+        )
+        agent_b = _create_code_agent(
+            organization, workspace, production_project=project_b, subfolder="svc/b"
+        )
+        repo = _FakeGitHubRepo(
+            files={
+                "svc/a/requirements.txt": b"openai\n",
+                "svc/b/requirements.txt": b"openai\n",
+            }
+        )
+
+        first = _post_tracing_pr(auth_client, agent_a.id, repo)
+        assert first.status_code == 201, first.content
+
+        second = _post_tracing_pr(auth_client, agent_b.id, repo)
+
+        assert second.status_code == 201, second.content
+        data = second.json()
+        assert data["created"] is True
+        assert data["pr_number"] != first.json()["pr_number"]
+        assert data["branch"] != first.json()["branch"]
+        assert data["files_changed"]
+        assert all(path.startswith("svc/b/") for path in data["files_changed"])
+
+    def test_open_pr_for_other_subfolder_on_branch_returns_409(
+        self, auth_client, organization, workspace, user
+    ):
+        project = _create_project(organization, workspace, user, name="Support Bot")
+        _connect_github_installation(organization, workspace, user)
+        agent = _create_code_agent(
+            organization, workspace, production_project=project, subfolder="svc/b"
+        )
+        repo = _FakeGitHubRepo(files={"svc/b/requirements.txt": b"openai\n"})
+        branch = _branch_name(project.name, str(project.id), "svc/b")
+        repo.add_open_pr(branch, number=7, files=["svc/a/.env.futureagi.example"])
+
+        response = _post_tracing_pr(auth_client, agent.id, repo)
+
+        assert response.status_code == 409, response.content
+        assert response.json()["code"] == "tracing_pr_branch_exists"
+        assert repo.write_calls == []
 
 
 class TestAgentTracingPullRequestValidationAndErrors:
