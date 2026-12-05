@@ -45,12 +45,7 @@ func (s *Server) playground(orgs *OrgConfigHandlers) http.HandlerFunc {
 			return
 		}
 		orgID := r.URL.Query().Get("org_id") // path parameter set by the router
-		var req struct {
-			Prompt       string                  `json:"prompt"`
-			Model        string                  `json:"model"`
-			SystemPrompt string                  `json:"system_prompt"`
-			Config       *gatewayadmin.OrgConfig `json:"config"`
-		}
+		var req gatewayadmin.PlaygroundRequest
 		// Allow the chat body budget plus one control-plane org payload. Chat
 		// independently enforces its own configured limit on the inner body.
 		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, s.handlers.maxBodySize+(1<<20)))
@@ -73,8 +68,8 @@ func (s *Server) playground(orgs *OrgConfigHandlers) http.HandlerFunc {
 		}
 
 		messages := make([]map[string]string, 0, 2)
-		if req.SystemPrompt != "" {
-			messages = append(messages, map[string]string{"role": "system", "content": req.SystemPrompt})
+		if req.SystemPrompt != nil && *req.SystemPrompt != "" {
+			messages = append(messages, map[string]string{"role": "system", "content": *req.SystemPrompt})
 		}
 		messages = append(messages, map[string]string{"role": "user", "content": req.Prompt})
 		var body bytes.Buffer
