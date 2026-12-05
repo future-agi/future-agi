@@ -343,6 +343,7 @@ def _run_test_read_queryset(queryset):
     )
     return queryset.select_related(
         "agent_definition",
+        "agent_definition__epoch_constraints_record",
         "agent_version",
         "agent_version__credentials",
         "simulator_agent",

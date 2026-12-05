@@ -13,6 +13,9 @@ from simulate.models.agent_definition import (
     AgentDefinitionAuthenticationChoices,
     AgentTypeChoices,
 )
+from simulate.serializers.agent_epoch_constraints import (
+    AgentEpochConstraintsPatchSerializer,
+)
 from simulate.serializers.harness_job import TARGET_SYSTEM_PROMPT_MAX_CHARS
 from simulate.serializers.requests.production_project import (
     ProductionProjectFieldsMixin,
@@ -416,6 +419,9 @@ class AgentDefinitionEditRequestSerializer(ProductionProjectFieldsMixin):
     livekit_config_json = serializers.JSONField(required=False, allow_null=True)
     livekit_max_concurrency = serializers.IntegerField(
         required=False, allow_null=True, min_value=1, max_value=DEFAULT_ORG_LIMIT
+    )
+    epoch_constraints = AgentEpochConstraintsPatchSerializer(
+        required=False, allow_null=True
     )
 
     def validate_agent_name(self, value):

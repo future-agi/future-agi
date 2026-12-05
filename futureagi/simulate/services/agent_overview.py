@@ -27,6 +27,7 @@ from simulate.models import (
     AgentVersion,
     AgentVersionSetup,
     HarnessAgentVersionRuntime,
+    HarnessSuiteMember,
     HostedHarnessJob,
 )
 from simulate.selectors.agent_environments import (
@@ -200,6 +201,48 @@ def environment_refs(
             {"id": str(job.id), "name": environment_name(job)}
         )
     return refs
+
+
+def agent_must_pass_summary(
+    agent: AgentDefinition, *, workspace: Any
+) -> dict[str, Any]:
+    """Total must-pass scenarios across ``agent``'s visible environments."""
+    environments = list(
+        listed_environment_jobs()
+        .filter(in_scope(workspace))
+        .filter(owned_by(agent.id))
+        .only("id", "name", "payload", "suite_version_id")
+        .order_by("created_at", "id")
+    )
+    if not environments:
+        return {"total": 0, "environments": []}
+    suite_ids = [
+        env.suite_version_id for env in environments if env.suite_version_id is not None
+    ]
+    counts_by_suite: dict[Any, int] = {}
+    if suite_ids:
+        counts_by_suite = dict(
+            HarnessSuiteMember.no_workspace_objects.filter(
+                suite_version_id__in=suite_ids,
+                content__must_pass=True,
+            )
+            .order_by()
+            .values("suite_version_id")
+            .annotate(total=Count("id"))
+            .values_list("suite_version_id", "total")
+        )
+    env_rows = [
+        {
+            "id": str(env.id),
+            "name": environment_name(env),
+            "count": int(counts_by_suite.get(env.suite_version_id, 0)),
+        }
+        for env in environments
+    ]
+    return {
+        "total": sum(row["count"] for row in env_rows),
+        "environments": env_rows,
+    }
 
 
 def observability_on(agent: AgentDefinition) -> bool:

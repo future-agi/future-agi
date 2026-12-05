@@ -64830,6 +64830,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           readOnly: true,
         },
+        epoch_constraints: {
+          $ref: "#/definitions/AgentEpochConstraints",
+        },
         versions: {
           type: "array",
           items: {
@@ -64913,6 +64916,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           readOnly: true,
           "x-nullable": true,
+        },
+        must_pass_summary: {
+          $ref: "#/definitions/AgentMustPassSummary",
         },
       },
     },
@@ -65074,6 +65080,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maximum: 25,
           minimum: 1,
           "x-nullable": true,
+        },
+        epoch_constraints: {
+          $ref: "#/definitions/AgentEpochConstraintsPatch",
         },
       },
     },
@@ -65391,6 +65400,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Livekit max concurrency",
           type: "string",
           readOnly: true,
+        },
+        epoch_constraints: {
+          $ref: "#/definitions/AgentEpochConstraints",
         },
       },
     },
@@ -66285,6 +66297,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
           "x-nullable": true,
+        },
+        agent_constraints: {
+          $ref: "#/definitions/AgentEpochConstraints",
         },
         must_pass_summary: {
           $ref: "#/definitions/AgentFixMustPassSummary",
@@ -121956,6 +121971,64 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AgentEpochConstraints: {
+      required: [
+        "surfaces",
+        "locked_paths",
+        "model",
+        "budget_credits",
+        "max_minutes",
+        "cost_margin_pct",
+        "reply_latency_margin_pct",
+      ],
+      type: "object",
+      properties: {
+        surfaces: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["prompt", "tools", "settings", "code"],
+          },
+        },
+        locked_paths: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 512,
+            minLength: 1,
+          },
+          maxItems: 200,
+        },
+        model: {
+          $ref: "#/definitions/AgentEpochModelConstraint",
+        },
+        budget_credits: {
+          title: "Budget credits",
+          type: "integer",
+          maximum: 50000,
+          minimum: 1,
+        },
+        max_minutes: {
+          title: "Max minutes",
+          type: "integer",
+          maximum: 1440,
+          minimum: 1,
+          "x-nullable": true,
+        },
+        cost_margin_pct: {
+          title: "Cost margin pct",
+          type: "integer",
+          maximum: 1000,
+          minimum: 0,
+        },
+        reply_latency_margin_pct: {
+          title: "Reply latency margin pct",
+          type: "integer",
+          maximum: 1000,
+          minimum: 0,
+        },
+      },
+    },
     AgentFoundCheck: {
       required: ["required", "done_at"],
       type: "object",
@@ -121971,6 +122044,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    AgentMustPassSummary: {
+      type: "object",
+      properties: {
+        total: {
+          title: "Total",
+          type: "integer",
+          readOnly: true,
+          minimum: 0,
+        },
+        environments: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentMustPassEnvironment",
+          },
+          readOnly: true,
+        },
+      },
+      "x-nullable": true,
     },
     ObserveProjectDetailRef: {
       required: ["id", "name"],
@@ -122010,6 +122102,56 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
         },
       },
+    },
+    AgentEpochConstraintsPatch: {
+      type: "object",
+      properties: {
+        surfaces: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["prompt", "tools", "settings", "code"],
+          },
+        },
+        locked_paths: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 512,
+            minLength: 1,
+          },
+          maxItems: 200,
+        },
+        model: {
+          $ref: "#/definitions/AgentEpochModelConstraintPatch",
+        },
+        budget_credits: {
+          title: "Budget credits",
+          type: "integer",
+          maximum: 50000,
+          minimum: 1,
+        },
+        max_minutes: {
+          title: "Max minutes",
+          type: "integer",
+          maximum: 1440,
+          minimum: 1,
+          "x-nullable": true,
+        },
+        cost_margin_pct: {
+          title: "Cost margin pct",
+          type: "integer",
+          maximum: 1000,
+          minimum: 0,
+        },
+        reply_latency_margin_pct: {
+          title: "Reply latency margin pct",
+          type: "integer",
+          maximum: 1000,
+          minimum: 0,
+        },
+      },
+      "x-nullable": true,
     },
     AgentDefinitionListResponse: {
       type: "object",
@@ -122348,6 +122490,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["name", "kind", "version_id", "version_number", "ref"],
       type: "object",
       properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
         name: {
           title: "Name",
           type: "string",
@@ -122741,6 +122889,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/AgentFixLaunchSurface",
           },
         },
+        locked_paths: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
         budget_credits: {
           title: "Budget credits",
           type: "integer",
@@ -122760,6 +122916,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         cost_margin_pct: {
           title: "Cost margin pct",
           type: "integer",
+        },
+        agent_constraints: {
+          $ref: "#/definitions/AgentEpochConstraints",
         },
       },
     },
@@ -123066,6 +123225,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             enum: ["prompt", "tools", "settings", "code"],
           },
+        },
+        locked_paths: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
         },
         budget_credits: {
           title: "Budget credits",
@@ -167546,6 +167713,68 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
           },
           readOnly: true,
+        },
+      },
+    },
+    AgentEpochModelConstraint: {
+      required: ["mode", "approved"],
+      type: "object",
+      properties: {
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["locked", "approved"],
+        },
+        approved: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 200,
+            minLength: 1,
+          },
+          maxItems: 50,
+        },
+      },
+    },
+    AgentMustPassEnvironment: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+          readOnly: true,
+          minimum: 0,
+        },
+      },
+    },
+    AgentEpochModelConstraintPatch: {
+      type: "object",
+      properties: {
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["locked", "approved"],
+        },
+        approved: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 200,
+            minLength: 1,
+          },
+          maxItems: 50,
         },
       },
     },
