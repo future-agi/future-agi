@@ -54,6 +54,10 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/simulate/api/harness-jobs/sources/",
     "/simulate/api/harness-jobs/secret-values/",
     "/simulate/api/harness-jobs/secret-files/",
+    "/simulate/api/harness-jobs/sources/",
+    "/simulate/api/harness-environment-designs/documents/",
+    "/simulate/api/harness-environments/*/sources/",
+    "/simulate/api/harness-source-reviews/",
     # Signed over its raw bytes and may carry committer emails; never read early.
     "/simulate/api/harness/github/webhook/",
     # A transcript import carries the raw transcript, before redaction.
@@ -67,6 +71,8 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/simulate/api/agent-fix-runs/coding-agent-attempts/",
     # A Langfuse ingestion batch carries the raw trace input and output.
     "/api/public/ingestion",
+    # A single-span ingest request carries raw span content, before PII redaction.
+    "/tracer/observation-span/create_otel_span/",
 )
 
 
@@ -128,8 +134,8 @@ def _parse_json_body(body: bytes, max_size: int = DEFAULT_MAX_BODY_SIZE) -> dict
 
 def _mask_sensitive(data: dict, depth: int = 0) -> dict:
     """Recursively mask sensitive fields in a dictionary."""
-    if depth > 3:  # Prevent infinite recursion
-        return data
+    if depth > 3:
+        return {"__truncated__": True}
 
     sensitive = {
         "password",
@@ -141,14 +147,15 @@ def _mask_sensitive(data: dict, depth: int = 0) -> dict:
         "api_key",
         "apikey",
         "authorization",
-        "environment_values",
-        "credential_values",
+        "_values",
     }
     masked = {}
 
     for key, value in data.items():
         key_lower = key.lower()
-        if any(s in key_lower for s in sensitive):
+        if key_lower in ("env", "environment") or any(
+            s in key_lower for s in sensitive
+        ):
             masked[key] = "[REDACTED]"
         elif isinstance(value, dict):
             masked[key] = _mask_sensitive(value, depth + 1)

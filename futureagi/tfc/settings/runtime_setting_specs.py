@@ -174,6 +174,7 @@ LONGEST_RUNNING_ENTRY_SECONDS = RUN_ENTRY_CEILING_SECONDS * RUN_ENTRY_MAX_ATTEMP
 EVAL_EXECUTION_SETTING_SPECS = {
     **_specs(
         (
+            ("EVAL_SAMPLING_ATTRIBUTE_SEMANTICS", 1, 1, 1),
             ("EVAL_SAMPLING_CLOSED_SETTLE_SECONDS", 15, 0, 3600),
             ("EVAL_SAMPLING_LEASE_SECONDS", 300, 30, 3600),
             ("EVAL_SAMPLING_LIVE_PROOF_MAX_DAYS", 366, 1, 3660),
@@ -213,6 +214,10 @@ INTERACTIVE_READ_SETTING_SPECS = {
             ("SPAN_LIST_PAGE_WALL_MS", 5_000, 100, 60_000),
             ("TRACE_LIST_PAGE_WALL_MS", 5_000, 100, 60_000),
             ("SESSION_LIST_PAGE_WALL_MS", 5_000, 100, 60_000),
+            # Maximum data rows in one synchronous Observe span CSV export.
+            # Every span row has at least 20 columns and the export holds at
+            # most 100,000 cells, so no export can exceed 5,000 rows.
+            ("TRACER_SPAN_EXPORT_MAX_ROWS", 1_000, 1, 5_000),
             ("INTERACTIVE_READ_DEFAULT_MAX_PAGE_SIZE", 100, 1, 500),
             ("ANALYTICS_DEFAULT_LOOKBACK_DAYS", 30, 1, 3_660),
             ("PG_CONNECT_TIMEOUT_SECONDS", 1, 1, 5),

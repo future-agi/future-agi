@@ -163,6 +163,8 @@ Payload keys per type:
 - `world_unhealthy` `{world_index, cause}` — `cause` free text ≤200.
 - `scenario_started` `{scenario_key, world_index, scenario_attempt}`.
 - `scenario_retried` `{scenario_key, from_world, to_world}`.
+- `call_connected` `{scenario_key, provider_call_id}`: the provider's id
+  for the call a try placed; both nonblank strings ≤255 chars.
 - `log` `{level, message}` — `level` ∈ `debug|info|warning|error`;
   long messages arrive pre-truncated with a trailing `…[truncated]`
   marker.

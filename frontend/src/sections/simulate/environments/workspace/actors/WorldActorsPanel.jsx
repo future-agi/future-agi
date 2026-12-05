@@ -1,5 +1,7 @@
 import PropTypes from "prop-types";
 import { useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { harnessEnvironmentQuery } from "src/api/simulate-environments/environment";
 import { Alert, Box, Button, Collapse, Stack, Typography } from "@mui/material";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import {
@@ -10,6 +12,7 @@ import {
   useUploadEnvironmentFile,
 } from "src/api/simulate-environments/versions";
 import ErrorState from "src/components/error-state";
+import Iconify from "src/components/iconify";
 import SectionCard from "../../components/SectionCard";
 import FileRoles from "./FileRoles";
 import { refusalText } from "../evals/refusalText";
@@ -17,12 +20,15 @@ import ActorForm from "./ActorForm";
 import ActorLimits from "./ActorLimits";
 import ActorRelations from "./ActorRelations";
 import ActorRow from "./ActorRow";
-import ActorSideGroups from "./ActorSideGroups";
 import ActorsSkeleton from "./ActorsSkeleton";
-import AddActorMenu from "./AddActorMenu";
+import CustomTooltip from "src/components/tooltip";
 import { ACTORS_COPY } from "./actors.constants";
+import { groupsByRole } from "./actorUtils";
+import useSimulationAccess from "../../hooks/useSimulationAccess";
+import { WORKSPACE_COPY } from "../workspace.constants";
 
 const C = ACTORS_COPY.worldActors;
+const CALLER_ID = "caller";
 const OUTLINED = {
   color: "text.primary",
   borderColor: "divider",
@@ -30,8 +36,17 @@ const OUTLINED = {
 };
 
 // Edits go to the draft; a version changes only when the draft is saved.
-export default function WorldActorsPanel({ envId, locked = false }) {
+export default function WorldActorsPanel({
+  envId,
+  locked = false,
+  lockReason = null,
+}) {
+  const { canEdit } = useSimulationAccess();
+  const reason = lockReason || (canEdit ? null : WORKSPACE_COPY.viewer.actors);
+  const held = Boolean(reason);
   const { data, isPending, isError, refetch } = useActors(envId);
+  const { data: detail } = useQuery(harnessEnvironmentQuery(envId));
+  const personas = detail?.overview?.personas_count;
   const edit = useEditActor(envId);
   const limits = useSetActorLimits(envId);
   const accept = useAcceptUnresolved(envId);
@@ -59,13 +74,24 @@ export default function WorldActorsPanel({ envId, locked = false }) {
     setUploadMoved(false);
     setEditing({ actor, revision });
   };
-  // A new actor starts as the cast's `new_actor`, on its side's way of joining.
-  const addOn = (side) =>
-    openForm({
-      ...data.new_actor,
-      side,
-      channel: data.side_defaults[side].channel,
-    });
+  // A new actor starts as the cast's `new_actor`; how it takes part is picked in the form.
+  const addNew = () => openForm(data.new_actor);
+  const addButton = (variant) => (
+    <CustomTooltip show arrow size="small" title={reason || ""}>
+      <Box component="span" sx={{ display: "inline-flex", flexShrink: 0 }}>
+        <Button
+          size="small"
+          variant={variant}
+          disabled={edit.isPending || held}
+          onClick={addNew}
+          startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+          sx={variant === "outlined" ? OUTLINED : { flexShrink: 0 }}
+        >
+          {C.add}
+        </Button>
+      </Box>
+    </CustomTooltip>
+  );
   const cast = data?.actors || [];
   const revision = data?.revision;
   // On a refused save or upload the form moves onto the refreshed record, keeping what was typed.
@@ -125,22 +151,28 @@ export default function WorldActorsPanel({ envId, locked = false }) {
   const loudChannels = (data ? data.channel_options : [])
     .filter((one) => one.loudness)
     .map((one) => one.channel);
+  const roleGroups = groupsByRole(cast);
   const deletingId =
     edit.isPending && edit.variables?.op === "delete"
       ? edit.variables.actorId
       : null;
-  const rows = (group) =>
+  const callerLine =
+    personas != null ? C.callerTask(personas) : C.callerTaskOnly;
+  const rows = (group, byName = false) =>
     group.map((actor) => (
       <ActorRow
         key={actor.id}
+        byName={byName}
         envId={envId}
         actor={actor}
+        callerLine={actor.id === CALLER_ID ? callerLine : null}
         locked={locked}
         onEdit={() => openForm(actor)}
         onRemove={() => remove(actor)}
         loudChannels={loudChannels}
         deleting={actor.id === deletingId}
-        busy={edit.isPending}
+        busy={edit.isPending || held}
+        busyReason={reason}
       />
     ));
 
@@ -212,7 +244,7 @@ export default function WorldActorsPanel({ envId, locked = false }) {
                           size="small"
                           variant="outlined"
                           sx={OUTLINED}
-                          disabled={accept.isPending}
+                          disabled={accept.isPending || held}
                           onClick={() =>
                             once(accept, { policy: point.policy, revision })
                           }
@@ -224,12 +256,13 @@ export default function WorldActorsPanel({ envId, locked = false }) {
                             size="small"
                             variant="outlined"
                             sx={OUTLINED}
+                            disabled={held}
                             onClick={() => openForm(about)}
                           >
                             {C.unresolved.edit}
                           </Button>
                         ) : (
-                          <AddActorMenu label={C.add} onPick={addOn} />
+                          addButton("outlined")
                         )}
                       </Stack>
                     )}
@@ -249,21 +282,13 @@ export default function WorldActorsPanel({ envId, locked = false }) {
         envId={envId}
         sources={data.knowledge_sources}
         revision={revision}
-        locked={locked}
+        locked={locked || Boolean(lockReason)}
       />
       <SectionCard
         title={C.groupTitle(C.title, cast.length)}
-        subtitle={C.everyoneAbout}
+        subtitle={C.inThisEnvironment}
         sx={{ mb: 2 }}
-        action={
-          !locked && (
-            <AddActorMenu
-              label={C.add}
-              disabled={edit.isPending}
-              onPick={addOn}
-            />
-          )
-        }
+        action={!locked && addButton("contained")}
       >
         {cast.length === 0 ? (
           <Typography
@@ -272,7 +297,41 @@ export default function WorldActorsPanel({ envId, locked = false }) {
             {C.empty}
           </Typography>
         ) : (
-          <ActorSideGroups cast={cast} renderRows={rows} />
+          <Stack
+            divider={
+              <Box sx={{ borderBottom: "1px solid", borderColor: "divider" }} />
+            }
+          >
+            {/* Actors alone in their role first, then each role with several people, so a group is never
+                followed by a row outside it. */}
+            {[
+              ...roleGroups.filter((group) => group.actors.length < 2),
+              ...roleGroups.filter((group) => group.actors.length > 1),
+            ].flatMap((group) =>
+              group.actors.length > 1
+                ? [
+                    <Typography
+                      key={`role:${group.role}`}
+                      noWrap
+                      sx={{
+                        px: 1.5,
+                        py: 0.75,
+                        typography: "s2",
+                        fontWeight: 600,
+                        bgcolor: "background.neutral",
+                      }}
+                    >
+                      {group.role}
+                      <Box
+                        component="span"
+                        sx={{ color: "text.secondary", fontWeight: 400 }}
+                      >{` · ${C.people(group.actors.length)}`}</Box>
+                    </Typography>,
+                    ...rows(group.actors, true),
+                  ]
+                : rows(group.actors),
+            )}
+          </Stack>
         )}
       </SectionCard>
       {cast.length > 1 && (
@@ -294,8 +353,8 @@ export default function WorldActorsPanel({ envId, locked = false }) {
             limits={data.limits}
             fields={data.limit_fields}
             models={data.actor_models}
-            locked={locked}
-            busy={limits.isPending}
+            locked={locked || !canEdit}
+            busy={limits.isPending || held}
             error={limits.error}
             onSave={(next, done) =>
               once(limits, { limits: next, revision }, { onSuccess: done })
@@ -357,4 +416,5 @@ export default function WorldActorsPanel({ envId, locked = false }) {
 WorldActorsPanel.propTypes = {
   envId: PropTypes.string.isRequired,
   locked: PropTypes.bool,
+  lockReason: PropTypes.string,
 };

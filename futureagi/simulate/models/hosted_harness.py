@@ -9,6 +9,7 @@ from django.db import models
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
+from simulate.models.harness_scenario_batches import ScenarioSource
 from simulate.models.harness_versioning import TaskSplit
 from tfc.utils.base_model import BaseModel
 
@@ -29,6 +30,9 @@ class HostedHarnessJob(BaseModel):
         FINALIZING = "finalizing", "Finalizing"
         CLEANING_UP = "cleaning_up", "Cleaning up"
         RETRY_WAIT = "retry_wait", "Retry wait"
+        # A copy whose design paused on an unanswered question: its workspace is kept, and
+        # Continue starts it again from there. Not terminal, and no sandbox is running.
+        PARKED = "parked", "Parked"
         COMPLETED = "completed", "Completed"
         FAILED = "failed", "Failed"
         CANCELED = "canceled", "Canceled"
@@ -195,19 +199,34 @@ class HostedHarnessJob(BaseModel):
         related_name="verify_runs",
         db_index=False,
     )
-    # What a fix's check run billed, in US dollars, set once its usage is sealed; until
-    # then the fix holds a worst case for it.
+    # List-rate spend in US dollars once sealed: simulation + AI credits for a fix's
+    # check run, and simulation dimensions only for an ordinary run.
     fix_cost_usd = models.DecimalField(
         max_digits=10, decimal_places=4, null=True, blank=True
     )
     # A run's capability report as it was computed when the run was created, kept so the run's view never moves.
     capability_snapshot = models.JSONField(null=True, blank=True)
-    # What the platform's evals of a fix's check run billed, in US dollars, added as each
-    # one bills. They run after the run's usage is sealed, so they are kept apart.
+    # Platform eval spend in US dollars for this run, accrued as each eval bills.
     # db_default too: a build from before this column inserts jobs without it.
     fix_eval_cost_usd = models.DecimalField(
         max_digits=10, decimal_places=4, default=0, db_default=0
     )
+    # Per-run credit limit at list rates; null means no limit.
+    max_credits = models.PositiveIntegerField(null=True, blank=True)
+    # First time the usage gate refused a call for this run's credit limit;
+    # cleared when the limit is raised and the run continues.
+    limit_reached_at = models.DateTimeField(null=True, blank=True)
+    # Set once every attempt is sealed and grading has settled; reset to null
+    # when a new attempt starts.
+    cost_final_at = models.DateTimeField(null=True, blank=True)
+    # Total list-rate spend in US dollars locked when cost_final_at was set;
+    # later usage moves fix_cost_usd or fix_eval_cost_usd past it and stamps cost_adjusted_at.
+    final_usd = models.DecimalField(
+        max_digits=10, decimal_places=4, null=True, blank=True
+    )
+    # Latest time late usage updated a run's cost after cost_final_at was set;
+    # reset to null when a new attempt starts.
+    cost_adjusted_at = models.DateTimeField(null=True, blank=True)
     # Set on a check run a retry read again from the failed fix it retries: the retry's
     # winner grades it, so its evals count against the retry's limit. Null: its own fix's.
     graded_for = models.ForeignKey(
@@ -329,9 +348,11 @@ class HostedHarnessAttempt(BaseModel):
 
 
 class HostedHarnessScenario(BaseModel):
-    # Set only on the unsaved rows a draft lists, never stored: the change the draft makes and what the case cites.
+    # Set only on the unsaved rows a draft lists, never stored: draft overlay metadata.
     draft_change: str | None
     draft_sources: list[Any]
+    draft_must_pass: bool
+    draft_negative_controls: list[dict[str, Any]]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     job = models.ForeignKey(
@@ -395,9 +416,34 @@ class HostedHarnessScenario(BaseModel):
     archive_reason = models.CharField(
         max_length=255, blank=True, default="", db_default=""
     )
+    reviewed_source_locations = models.JSONField(null=True, editable=False)
     archived_content = models.JSONField(null=True, blank=True)
     # The document's sources, plus each file source's stored resolution and matched digest.
     sources = models.JSONField(null=True, blank=True)
+    batch = models.ForeignKey(
+        "simulate.HarnessScenarioBatch",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="scenarios",
+        db_index=False,
+    )
+    added_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        db_index=False,
+    )
+    added_at = models.DateTimeField(null=True, blank=True)
+    provenance_source = models.CharField(
+        max_length=24,
+        choices=ScenarioSource.choices,
+        blank=True,
+        default="",
+        db_default="",
+    )
 
     class Meta:
         db_table = "simulate_hosted_harness_scenario"
@@ -411,6 +457,7 @@ class HostedHarnessScenario(BaseModel):
             models.Index(
                 fields=["job", "archived_at"], name="idx_harness_scenario_archived"
             ),
+            models.Index(fields=["batch"], name="idx_hscenario_batch"),
             GinIndex(fields=["persona"], name="idx_harness_scenario_persona"),
             GinIndex(fields=["coverage"], name="idx_harness_scenario_coverage"),
             GinIndex(fields=["keywords"], name="idx_harness_scenario_keywords"),

@@ -1,7 +1,8 @@
 import PropTypes from "prop-types";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Box, Button, Link, Stack, Typography } from "@mui/material";
+import { Box, Button, Collapse, Link, Stack, Typography } from "@mui/material";
+import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 
 import Iconify from "src/components/iconify";
@@ -9,12 +10,19 @@ import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import {
   fixErrorOf,
+  fixLaunchOptionsKey,
   useFixLaunchOptions,
   useLaunchFix,
 } from "src/api/simulate-environments/fixRuns";
 
 import SideDrawer from "../../components/SideDrawer";
-import LaunchLimits, { ChipsInput, Row, SurfacesRow } from "./LaunchLimits";
+import {
+  ChipsInput,
+  LaunchBudget,
+  LaunchGuards,
+  Row,
+  SurfacesRow,
+} from "./LaunchLimits";
 import ScenarioPicker from "./ScenarioPicker";
 import {
   NO_MODELS_NOTE,
@@ -29,7 +37,9 @@ import {
   seesModels,
   seenModelsOf,
   tracesUnreadable,
+  guardsError,
   launchError,
+  mustPassSummaryLine,
   reviewSentence,
   testSplitKeys,
   variationsNote,
@@ -42,12 +52,127 @@ import {
   shipHeadline,
 } from "./epochBlockers";
 
+const LAUNCH_NOTE =
+  "A winner comes back for you to review. Nothing changes until you ship it.";
+
+// The setup's frame: a fixed header and footer, the form between them scrolls.
+// Run Epoch and the Epochs page's New epoch share it, so New epoch's agent field
+// stays in place when the form appears under it.
+export function SetupFrame({ titleId, title, subtitle, footer, children }) {
+  return (
+    <Stack
+      role="dialog"
+      aria-labelledby={titleId}
+      sx={{ height: "100%", minHeight: 0 }}
+    >
+      <Stack
+        direction="row"
+        alignItems="flex-start"
+        sx={{
+          px: 2.5,
+          py: 2,
+          borderBottom: "1px solid",
+          borderColor: "divider",
+        }}
+      >
+        <Box flex={1} minWidth={0} sx={{ pr: 4 }}>
+          <Typography id={titleId} sx={{ typography: "s1", fontWeight: 600 }}>
+            {title}
+          </Typography>
+          {subtitle ? (
+            <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
+              {subtitle}
+            </Typography>
+          ) : null}
+        </Box>
+      </Stack>
+
+      <Box sx={{ px: 2.5, py: 2, overflowY: "auto", flex: 1, minHeight: 0 }}>
+        {children}
+      </Box>
+
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1.5}
+        sx={{
+          px: 2.5,
+          py: 2,
+          borderTop: "1px solid",
+          borderColor: "divider",
+        }}
+      >
+        {footer}
+      </Stack>
+    </Stack>
+  );
+}
+
+SetupFrame.propTypes = {
+  titleId: PropTypes.string.isRequired,
+  title: PropTypes.node.isRequired,
+  subtitle: PropTypes.node,
+  footer: PropTypes.node,
+  children: PropTypes.node,
+};
+
+// The footer's note, then any next step, Cancel, and the one primary action.
+export function SetupFooter({
+  note,
+  emphasis = false,
+  before,
+  onCancel,
+  children,
+}) {
+  return (
+    <>
+      <Typography
+        sx={{
+          typography: "s3",
+          color: emphasis ? "text.primary" : "text.tertiary",
+          flex: 1,
+        }}
+      >
+        {note}
+      </Typography>
+      {before}
+      <Button size="small" onClick={onCancel} sx={{ color: "text.secondary" }}>
+        Cancel
+      </Button>
+      {children}
+    </>
+  );
+}
+
+SetupFooter.propTypes = {
+  note: PropTypes.node,
+  emphasis: PropTypes.bool,
+  before: PropTypes.node,
+  onCancel: PropTypes.func.isRequired,
+  children: PropTypes.node,
+};
+
+export const RunEpochButton = (props) => (
+  <Button
+    size="small"
+    variant="contained"
+    color="primary"
+    startIcon={<Iconify icon="solar:play-bold" width={16} />}
+    {...props}
+  >
+    Run Epoch
+  </Button>
+);
+
 // Screen 1 of Fix my agent v0: one read (launch-options) prefills it, one
 // write (launch) starts it. The user decides the cases to fix and protect, the
 // parts that may change and the limit; everything else is shown, not asked.
 // ``initialTargets`` (Run Epoch) picks the cases to fix instead of the
-// suggested ones.
-export default function LaunchFixDialog({
+// suggested ones. ``lead`` sits above the form in every state (New epoch's
+// agent field), in the same place, so it keeps its focus as the form appears;
+// ``idle`` ({ body, action }) stands in for the form while there is no run to
+// set up. ``navigateState`` goes with every move this setup makes.
+export function LaunchFixSetup({
   open,
   onClose,
   envId,
@@ -55,8 +180,19 @@ export default function LaunchFixDialog({
   initialTargets,
   initialNote,
   diagnosisUnavailable,
+  title,
+  subtitle,
+  lead,
+  idle,
+  navigateState,
 }) {
   const navigate = useNavigate();
+  const go = (to) => {
+    if (navigateState) navigate(to, { state: navigateState });
+    else navigate(to);
+  };
+  const leadBox = lead ? <Box sx={{ mb: 2.5 }}>{lead}</Box> : null;
+  const queryClient = useQueryClient();
   const { options, error: optionsError } = useFixLaunchOptions(sourceRunId, {
     enabled: open,
   });
@@ -72,6 +208,9 @@ export default function LaunchFixDialog({
   const [costMargin, setCostMargin] = useState(0);
   const [costLimit, setCostLimit] = useState("");
   const [picking, setPicking] = useState(false);
+  const [more, setMore] = useState(false);
+  const casesId = useId();
+  const moreId = useId();
 
   const seededRun = useRef(null);
   useEffect(() => {
@@ -101,26 +240,46 @@ export default function LaunchFixDialog({
   }, [options, open, initialTargets, sourceRunId]);
 
   if (!options) {
-    return (
-      <SideDrawer open={open} onClose={onClose} width={640}>
-        {optionsError ? (
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={2}
-            sx={{ p: 3, pr: 6 }}
-          >
-            <Typography sx={{ typography: "s2", flex: 1 }}>
-              {fixErrorOf(optionsError).message ||
-                "Could not load this run to improve it."}
-            </Typography>
-          </Stack>
-        ) : (
-          <Typography sx={{ p: 3, typography: "s2", color: "text.subtitle" }}>
-            Loading the run…
-          </Typography>
-        )}
-      </SideDrawer>
+    const loadNote = optionsError ? (
+      <Typography sx={{ typography: "s2", flex: 1 }}>
+        {fixErrorOf(optionsError).message ||
+          "Could not load this run to improve it."}
+      </Typography>
+    ) : (
+      <Typography sx={{ typography: "s2", color: "text.subtitle" }}>
+        Loading the run…
+      </Typography>
+    );
+    if (lead) {
+      // No run yet: the caller's own state; else the run is loading or failed.
+      const waiting = !sourceRunId && idle;
+      return (
+        <SetupFrame
+          titleId="launch-fix-title"
+          title={title ?? "Run Epoch"}
+          subtitle={subtitle}
+          footer={
+            <SetupFooter onCancel={onClose}>
+              {waiting ? idle.action : <RunEpochButton disabled />}
+            </SetupFooter>
+          }
+        >
+          {leadBox}
+          {waiting ? idle.body : loadNote}
+        </SetupFrame>
+      );
+    }
+    return optionsError ? (
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={2}
+        sx={{ p: 3, pr: 6 }}
+      >
+        {loadNote}
+      </Stack>
+    ) : (
+      <Box sx={{ p: 3 }}>{loadNote}</Box>
     );
   }
 
@@ -141,6 +300,13 @@ export default function LaunchFixDialog({
     costLimit,
     testKeys: testSplitKeys(options),
   });
+  // A wrong model lock or cost limit keeps More settings open, where it's fixed.
+  const guardError = guardsError({
+    models,
+    seenModels: seenModelsOf(options),
+    costLimit,
+  });
+  const moreOpen = more || !!guardError;
   const blocker = blockerOf(options, targets.length);
   const blockedReason = blocker
     ? [blocker.message, blockerHint(blocker.code)].filter(Boolean).join(" ")
@@ -154,7 +320,39 @@ export default function LaunchFixDialog({
   const shipAction = ship?.blocked
     ? blockerAction(ship.blocked.code, envId)
     : null;
+  const shipsAs = ship ? (
+    <Row k="Ships as">
+      <Typography sx={{ typography: "s2" }}>{shipHeadline(ship)}</Typography>
+      {ship.blocked ? (
+        <Stack
+          direction="row"
+          alignItems="baseline"
+          spacing={1}
+          data-testid="epoch-ship-blocked"
+        >
+          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+            {ship.blocked.message}
+          </Typography>
+          {shipAction ? (
+            <Link
+              component={RouterLink}
+              href={shipAction.href}
+              underline="hover"
+              sx={{ typography: "s3", whiteSpace: "nowrap" }}
+            >
+              {shipAction.label}
+            </Link>
+          ) : null}
+        </Stack>
+      ) : null}
+    </Row>
+  ) : null;
+  const sourceRun = options.source_run;
   const lockNote = heldBackNote(options);
+  const mustPassLine = mustPassSummaryLine(
+    options.must_pass_summary,
+    protectedKeys.length,
+  );
   const startDisabled = !!blockedReason || !!error || launch.isPending;
   // No agent when neither the run nor its environment has an agent version: the
   // refusal says what to do, and there is no version to name.
@@ -186,279 +384,269 @@ export default function LaunchFixDialog({
         cost_limit_usd: costLimitOf(costLimit),
       });
       onClose();
-      navigate(
-        paths.dashboard.simulate.environments.improvement(envId, fix.id),
-      );
+      go(paths.dashboard.simulate.environments.improvement(envId, fix.id));
     } catch (e) {
-      enqueueSnackbar(fixErrorOf(e).message || "Could not start the epoch", {
+      const failure = fixErrorOf(e);
+      // Another epoch started here first: read the options again, so the form
+      // says so and offers it.
+      if (failure.code === "fix_run_active") {
+        queryClient.invalidateQueries({
+          queryKey: fixLaunchOptionsKey(sourceRunId),
+        });
+      }
+      enqueueSnackbar(failure.message || "Could not start the epoch", {
         variant: "error",
       });
     }
   };
 
   return (
-    <SideDrawer open={open} onClose={onClose} width={640}>
-      {/* Header and footer stay put; the form between them scrolls. */}
-      <Stack
-        role="dialog"
-        aria-labelledby="launch-fix-title"
-        sx={{ height: "100%", minHeight: 0 }}
-      >
-        <Stack
-          direction="row"
-          alignItems="flex-start"
-          sx={{
-            px: 2.5,
-            py: 2,
-            borderBottom: "1px solid",
-            borderColor: "divider",
-          }}
+    <SetupFrame
+      titleId="launch-fix-title"
+      title={title ?? `Run Epoch on ${agentName}`}
+      subtitle={
+        subtitle ??
+        `Searches for a better ${agentName}, scored by this environment`
+      }
+      footer={
+        <SetupFooter
+          note={blockedReason || error || LAUNCH_NOTE}
+          emphasis={!!(blockedReason || error)}
+          onCancel={onClose}
+          before={
+            next ? (
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => {
+                  onClose();
+                  go(next.href);
+                }}
+                data-testid="epoch-blocker-action"
+              >
+                {next.label}
+              </Button>
+            ) : null
+          }
         >
-          <Box flex={1} minWidth={0} sx={{ pr: 4 }}>
-            <Typography
-              id="launch-fix-title"
-              sx={{ typography: "s1", fontWeight: 600 }}
-            >{`Run Epoch on ${agentName}`}</Typography>
-            <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
-              {`Searches for a better ${agentName}, scored by this environment`}
-            </Typography>
-          </Box>
-        </Stack>
-
-        <Box sx={{ px: 2.5, py: 2, overflowY: "auto", flex: 1, minHeight: 0 }}>
-          <Typography sx={{ typography: "s2", mb: 1.5 }}>
-            {reviewSentence({
-              targets: targets.length,
-              protectedCount: protectedKeys.length,
-              surfaces,
-              all: options.surfaces,
-              budget,
-              minutes,
-            })}
+          <RunEpochButton disabled={startDisabled} onClick={start} />
+        </SetupFooter>
+      }
+    >
+      {leadBox}
+      <Typography sx={{ typography: "s2", mb: 1.5 }}>
+        {reviewSentence({
+          targets: targets.length,
+          protectedCount: protectedKeys.length,
+          surfaces,
+          all: options.surfaces,
+          budget,
+          minutes,
+        })}
+      </Typography>
+      {diagnosisUnavailable && (
+        <Typography sx={{ typography: "s2", color: "text.secondary", mb: 1.5 }}>
+          No completed diagnosis is available for this run. You can still start
+          an epoch.
+        </Typography>
+      )}
+      {/* The decisions; the rest waits under More settings. */}
+      <Box>
+        <Row k="Runs in">
+          <Typography sx={{ typography: "s2" }}>
+            {sourceRun?.number == null
+              ? environment.name
+              : `${environment.name} · from Run ${sourceRun.number}`}
           </Typography>
-          {diagnosisUnavailable && (
-            <Typography
-              sx={{ typography: "s2", color: "text.secondary", mb: 1.5 }}
+        </Row>
+        <Row k="Scenarios">
+          <Stack
+            direction="row"
+            alignItems="baseline"
+            flexWrap="wrap"
+            columnGap={1}
+          >
+            <Typography sx={{ typography: "s2" }}>
+              {countsLine(
+                targets.length,
+                protectedKeys.length,
+                limits,
+                heldBack,
+              )}
+            </Typography>
+            <Link
+              component="button"
+              type="button"
+              underline="hover"
+              onClick={() => setPicking((v) => !v)}
+              aria-expanded={picking}
+              aria-controls={casesId}
+              sx={{ typography: "s2" }}
             >
-              No completed diagnosis is available for this run. You can still
-              start an epoch.
+              {picking ? "Hide cases" : "Choose cases"}
+            </Link>
+          </Stack>
+          {mustPassLine ? (
+            <Typography
+              sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
+              data-testid="epoch-must-pass-summary"
+            >
+              {mustPassLine}
+            </Typography>
+          ) : null}
+          {heldBack.pending && targets.length ? (
+            <Typography
+              sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
+              data-testid="epoch-held-back"
+            >
+              {HELD_BACK_PENDING[heldBack.pending]}
+            </Typography>
+          ) : null}
+          {lockNote ? (
+            <Typography
+              sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
+              data-testid="epoch-held-back-note"
+            >
+              {lockNote}
+            </Typography>
+          ) : null}
+          {initialNote && showOpeningNote ? (
+            <Typography
+              sx={{ typography: "s2", color: "text.secondary" }}
+              data-testid="epoch-targets-note"
+            >
+              {initialNote}
+            </Typography>
+          ) : null}
+          {variations && (
+            <Typography
+              sx={{ typography: "s3", color: "text.subtitle", mt: 0.5 }}
+            >
+              {variations}
             </Typography>
           )}
-          <Box>
-            {identity ? (
-              <Row k="Agent">
-                <Typography sx={{ typography: "s2" }}>{identity}</Typography>
-              </Row>
-            ) : null}
-            <Row k="Runs in">
-              <Typography sx={{ typography: "s2" }}>
-                {environment.name}
-              </Typography>
-            </Row>
-            <Row k="Scenarios">
-              <Typography sx={{ typography: "s2" }}>
-                {countsLine(
-                  targets.length,
-                  protectedKeys.length,
-                  limits,
-                  heldBack,
-                )}
-              </Typography>
+          {picking && (
+            <Box id={casesId}>
+              {/* The held-back cases by name, where the cases are chosen. */}
               {heldBack.keys?.length ? (
                 <Typography
-                  sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
+                  sx={{ typography: "s3", color: "text.secondary", mt: 1 }}
                   data-testid="epoch-held-back"
                 >
                   {`Held back to prove it: ${heldBack.keys.map(nameOf).join(", ")}.`}
                 </Typography>
               ) : null}
-              {heldBack.pending && targets.length ? (
-                <Typography
-                  sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
-                  data-testid="epoch-held-back"
-                >
-                  {HELD_BACK_PENDING[heldBack.pending]}
-                </Typography>
-              ) : null}
-              {lockNote ? (
-                <Typography
-                  sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
-                  data-testid="epoch-held-back-note"
-                >
-                  {lockNote}
-                </Typography>
-              ) : null}
-              {initialNote && showOpeningNote ? (
-                <Typography
-                  sx={{ typography: "s2", color: "text.secondary" }}
-                  data-testid="epoch-targets-note"
-                >
-                  {initialNote}
-                </Typography>
-              ) : null}
-              {variations && (
-                <Typography
-                  sx={{ typography: "s3", color: "text.subtitle", mt: 0.5 }}
-                >
-                  {variations}
-                </Typography>
-              )}
-              <Button
-                size="small"
-                variant="outlined"
-                color="inherit"
-                onClick={() => setPicking((v) => !v)}
-                aria-expanded={picking}
-                endIcon={
-                  <Iconify
-                    icon={
-                      picking ? "eva:chevron-up-fill" : "eva:chevron-down-fill"
-                    }
-                    width={16}
-                  />
-                }
-                sx={{ typography: "s2", alignSelf: "flex-start", mt: 1 }}
-              >
-                {picking ? "Hide cases" : "Choose cases"}
-              </Button>
-              {picking && (
-                <ScenarioPicker
-                  options={options}
-                  targets={targets}
-                  protectedKeys={protectedKeys}
-                  onTargets={setTargets}
-                  onProtected={setProtectedKeys}
-                />
-              )}
-            </Row>
-            <SurfacesRow
-              surfaces={options.surfaces}
-              value={surfaces}
-              onChange={setSurfaces}
-            />
-            {ship ? (
-              <Row k="Ships as">
-                <Typography sx={{ typography: "s2" }}>
-                  {shipHeadline(ship)}
-                </Typography>
-                {ship.blocked ? (
-                  <Stack
-                    direction="row"
-                    alignItems="baseline"
-                    spacing={1}
-                    data-testid="epoch-ship-blocked"
-                  >
-                    <Typography
-                      sx={{ typography: "s3", color: "text.secondary" }}
-                    >
-                      {ship.blocked.message}
-                    </Typography>
-                    {shipAction ? (
-                      <Link
-                        component={RouterLink}
-                        href={shipAction.href}
-                        underline="hover"
-                        sx={{ typography: "s3", whiteSpace: "nowrap" }}
-                      >
-                        {shipAction.label}
-                      </Link>
-                    ) : null}
-                  </Stack>
-                ) : null}
-              </Row>
-            ) : null}
-            <Row k="Locked files" center>
-              <ChipsInput
-                values={locked}
-                onChange={setLocked}
-                label="Add a locked file"
-                placeholder="Files or globs it must never edit, like prompts/*.md. Press Enter to add each."
-                testId="locked-files"
+              <ScenarioPicker
+                options={options}
+                targets={targets}
+                protectedKeys={protectedKeys}
+                onTargets={setTargets}
+                onProtected={setProtectedKeys}
               />
-            </Row>
-            <LaunchLimits
-              limits={limits}
-              modelsNote={
-                lockable
-                  ? null
-                  : tracesUnreadable(options)
-                    ? options.blocked.message
-                    : callsUnmeasured(options)
-                      ? UNMEASURED_NOTE
-                      : isTraced(options)
-                        ? NO_MODELS_NOTE
-                        : UNTRACED_NOTE
-              }
-              models={models}
-              onModels={setModels}
-              latencyMargin={latencyMargin}
-              onLatencyMargin={setLatencyMargin}
-              costMargin={costMargin}
-              onCostMargin={setCostMargin}
-              costLimit={costLimit}
-              onCostLimit={setCostLimit}
-              budget={budget}
-              onBudget={setBudget}
-              minutes={minutes}
-              onMinutes={setMinutes}
-            />
-          </Box>
-        </Box>
-
-        <Stack
-          direction="row"
-          alignItems="center"
-          spacing={1.5}
-          sx={{
-            px: 2.5,
-            py: 2,
-            borderTop: "1px solid",
-            borderColor: "divider",
-          }}
-        >
-          <Typography
-            sx={{
-              typography: "s3",
-              color: blockedReason || error ? "text.primary" : "text.tertiary",
-              flex: 1,
-            }}
-          >
-            {blockedReason ||
-              error ||
-              "A winner comes back for you to review. Nothing changes until you ship it."}
-          </Typography>
-          {next && (
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={() => {
-                onClose();
-                navigate(next.href);
-              }}
-              data-testid="epoch-blocker-action"
-            >
-              {next.label}
-            </Button>
+            </Box>
           )}
-          <Button
-            size="small"
-            onClick={onClose}
-            sx={{ color: "text.secondary" }}
-          >
-            Cancel
-          </Button>
-          <Button
-            size="small"
-            variant="contained"
-            color="primary"
-            disabled={startDisabled}
-            onClick={start}
-            startIcon={<Iconify icon="solar:play-bold" width={16} />}
-          >
-            Run Epoch
-          </Button>
-        </Stack>
-      </Stack>
+        </Row>
+        <SurfacesRow
+          surfaces={options.surfaces}
+          value={surfaces}
+          onChange={setSurfaces}
+        />
+        {/* A winner that can't ship yet needs the person now, not under More. */}
+        {ship?.blocked ? shipsAs : null}
+        <LaunchBudget
+          limits={limits}
+          budget={budget}
+          onBudget={setBudget}
+          minutes={minutes}
+          onMinutes={setMinutes}
+        />
+      </Box>
+      <Button
+        size="small"
+        color="inherit"
+        onClick={() => setMore(!moreOpen)}
+        aria-expanded={moreOpen}
+        aria-controls={moreId}
+        endIcon={
+          <Iconify
+            icon={
+              moreOpen
+                ? "solar:alt-arrow-up-linear"
+                : "solar:alt-arrow-down-linear"
+            }
+            width={16}
+          />
+        }
+        sx={{ typography: "s2", mt: 1.5, ml: -1, color: "text.secondary" }}
+      >
+        More settings
+      </Button>
+      <Collapse in={moreOpen}>
+        <Box id={moreId} sx={{ pt: 1 }} data-testid="epoch-more-settings">
+          {identity ? (
+            <Row k="Agent">
+              <Typography sx={{ typography: "s2" }}>{identity}</Typography>
+            </Row>
+          ) : null}
+          {ship && !ship.blocked ? shipsAs : null}
+          <Row k="Locked files" center>
+            <ChipsInput
+              values={locked}
+              onChange={setLocked}
+              label="Add a locked file"
+              placeholder="Files or globs it must never edit, like prompts/*.md. Press Enter to add each."
+              testId="locked-files"
+            />
+          </Row>
+          <LaunchGuards
+            modelsNote={
+              lockable
+                ? null
+                : tracesUnreadable(options)
+                  ? options.blocked.message
+                  : callsUnmeasured(options)
+                    ? UNMEASURED_NOTE
+                    : isTraced(options)
+                      ? NO_MODELS_NOTE
+                      : UNTRACED_NOTE
+            }
+            models={models}
+            onModels={setModels}
+            latencyMargin={latencyMargin}
+            onLatencyMargin={setLatencyMargin}
+            costMargin={costMargin}
+            onCostMargin={setCostMargin}
+            costLimit={costLimit}
+            onCostLimit={setCostLimit}
+          />
+        </Box>
+      </Collapse>
+    </SetupFrame>
+  );
+}
+
+LaunchFixSetup.propTypes = {
+  open: PropTypes.bool,
+  onClose: PropTypes.func.isRequired,
+  // Unset only while ``idle`` stands in: there is no run to set up yet.
+  envId: PropTypes.string,
+  sourceRunId: PropTypes.string,
+  initialTargets: PropTypes.arrayOf(PropTypes.string),
+  initialNote: PropTypes.string,
+  diagnosisUnavailable: PropTypes.bool,
+  title: PropTypes.node,
+  subtitle: PropTypes.node,
+  lead: PropTypes.node,
+  idle: PropTypes.shape({ body: PropTypes.node, action: PropTypes.node }),
+  navigateState: PropTypes.object,
+};
+
+// Run Epoch from a run: the setup in its own drawer.
+export default function LaunchFixDialog(props) {
+  const { open, onClose } = props;
+  return (
+    <SideDrawer open={open} onClose={onClose} width={640}>
+      <LaunchFixSetup {...props} />
     </SideDrawer>
   );
 }

@@ -26,7 +26,7 @@ Implemented requirements
   slice. A final default slice keeps representative controls or explicitly
   selects zero units.
 * Attribute sources are typed span attributes (including attributes carrying
-  session context), overflow span attributes, resource attributes, and span
+  session context), resource attributes, and span
   metadata. Attribute keys/values are parameters, never SQL identifiers.
   TraceSession's curated identity table has no arbitrary attribute bag; this
   does not invent a separate native session-metadata store.
@@ -89,6 +89,44 @@ witness is ordered by rule index, event time and row identity. This makes mixed
 attribute contacts deterministic and prevents overlapping cells from inflating
 population counts. Unmatched units use the default rule. Missing attributes and
 present-but-empty attributes are distinct group-by values.
+
+Span attribute lookup
+---------------------
+
+When previewing an edit, pass the task's UUID as ``task`` in the preview
+request. Omit it when previewing a new task. Check ``attribute_semantics`` in
+the result to see which lookup the preview used.
+
+* ``legacy`` is the default. On deployments that store overflow attributes as
+  JSON text, the legacy sampler reads typed span attributes but cannot match
+  keys stored only in overflow.
+* ``overflow-v1`` also reads literal top-level keys from overflow for slice
+  predicates, group-by values, and custom ID units. For example, ``input.value``
+  selects a key named exactly that; it does not walk an ``input`` object.
+  Strings, numbers and booleans follow the same matching rules as typed
+  attributes; a typed value wins if both stores have the key. Null, objects
+  and arrays count as present but match no scalar, including an empty string.
+  They group as **(no text value)** and follow the missing-ID rule when used as
+  contact IDs. Row-filter operators, including ``contains``, are unchanged.
+
+This compatibility release cannot create a marked population. Only ``1`` is
+valid for ``EVAL_SAMPLING_ATTRIBUTE_SEMANTICS``; setting ``2`` is a startup
+configuration error, not an activation switch. Existing policies and cohorts
+retain their original hashes and readers. A marked policy may be replayed or
+edited without changing its population, not stripped of its marker. **Delete &
+rerun** is refused when the task or any of its cohorts carries a marker: this
+action deletes entries across all versions, not only the current cohort.
+
+Activation requires a separately controlled release **after** every API,
+worker and rollback target is at least this compatibility release. Before
+allowing any marker, enforce that floor in deployment/rollback tooling and
+exercise the real supported image pair on disposable data, including omitted-
+policy fresh runs and named-cohort audits. A pre-compatibility binary cannot
+be made safe by switching a setting: it can delete results before its worker
+rejects a marker, or incorrectly report an older cohort using legacy SQL.
+Do not deploy such an image to a database with marked populations. No
+activation, downgrade enforcement outside this image, or audit of a hosted
+environment is provided by this change.
 
 Closed windows must end in the past. At first successful reconciliation, the
 eligible units visible before ``frozen_at`` are ranked within their assigned
@@ -429,7 +467,9 @@ ceilings, with overflow set to throw; per-statement settings may only tighten
 them. The preview rejects more than 1,000 cells. Unit IDs (2,048 bytes) and
 group-by values (1,024 bytes) are bounded without lossy truncation, hashing or
 silent exclusion: an oversized value fails the read with an explicit error that
-names the contact attribute or group-by attribute (never the value). Policies are limited to 64 KiB and compiled statements to 2 MiB. Locked
+names the contact attribute or group-by attribute (never the value). Policies are limited to 64 KiB and compiled statements to 2 MiB.
+For ``overflow-v1``, the limit includes bound values and is 256 KiB when
+the server enforces read-only mode without per-query settings. Locked
 read-only server profiles must independently provide reviewed resource limits
 when they disallow per-query settings; the native wall timeout still applies.
 These are safety limits, not a claim that every permitted 31-day workload fits them. A failed

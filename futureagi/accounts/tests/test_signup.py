@@ -1291,6 +1291,128 @@ class TestActivateAccountReplay:
         assert user.organization_id == org_id
         assert Organization.objects.count() == organizations_before + 1
 
+    def test_deactivated_account_cannot_replay_its_activation_link(
+        self, api_client, db
+    ):
+        """Turned off with a direct row update, the account is inactive again,
+        as when the link was issued; the link still does not activate it."""
+        from django.core.cache import cache
+
+        from accounts.models import Organization, User
+
+        cache.clear()
+        user = self._inactive_user(db)
+        url = self._activation_url(user)
+        assert api_client.get(url).status_code == status.HTTP_200_OK
+        user.refresh_from_db()
+        org_id = user.organization_id
+        organizations = Organization.objects.count()
+        User.objects.filter(pk=user.pk).update(is_active=False)
+        uid = url.split("/")[3]
+        invalid = api_client.get(f"/accounts/activate/{uid}/not-a-valid-token/")
+
+        replay = api_client.get(url)
+
+        assert replay.status_code == status.HTTP_400_BAD_REQUEST
+        assert replay.json() == invalid.json()
+        user.refresh_from_db()
+        assert user.is_active is False
+        assert user.organization_id == org_id
+        assert Organization.objects.count() == organizations
+
+    def test_link_issued_to_a_deactivated_account_is_refused(self, api_client, db):
+        """A link made while the account is off matches its current state, and
+        still gets the invalid-link answer instead of activating it."""
+        from django.core.cache import cache
+
+        from accounts.models import Organization, User
+
+        cache.clear()
+        user = User.objects.create_user(
+            email="activate-turned-off@futureagi.com",
+            password="testpassword123",
+            name="Turned Off",
+        )
+        assert user.activated_at is not None
+        user.is_active = False
+        user.save(update_fields=["is_active"])
+        organizations = Organization.objects.count()
+        url = self._activation_url(user)
+        uid = url.split("/")[3]
+        invalid = api_client.get(f"/accounts/activate/{uid}/not-a-valid-token/")
+
+        response = api_client.get(url)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json() == invalid.json()
+        user.refresh_from_db()
+        assert user.is_active is False
+        assert user.organization_id is None
+        assert Organization.objects.count() == organizations
+
+    @pytest.mark.parametrize(
+        "history", ["accepted_invite", "refresh_token", "own_organization"]
+    )
+    def test_link_to_an_account_turned_off_before_the_stamp_is_refused(
+        self, api_client, db, history
+    ):
+        """An account created and last active before ``activated_at`` existed
+        has no stamp; its history marks it as once active, so its link does not
+        activate it."""
+        from datetime import timedelta
+
+        from django.core.cache import cache
+        from django.utils import timezone
+
+        from accounts.models import Organization, User
+        from accounts.models.auth_token import AuthToken, AuthTokenType
+        from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+        from accounts.models.user import ACTIVATED_AT_INTRODUCED
+        from tfc.constants.levels import Level
+
+        cache.clear()
+        user = self._inactive_user(db)
+        User.objects.filter(pk=user.pk).update(
+            created_at=ACTIVATED_AT_INTRODUCED - timedelta(days=30)
+        )
+        user.refresh_from_db()
+        assert user.ever_activated is False
+        if history == "accepted_invite":
+            OrganizationInvite.objects.create(
+                organization=Organization.objects.create(name="Replay Invite Org"),
+                target_email=user.email.upper(),
+                level=Level.MEMBER,
+                status=InviteStatus.ACCEPTED,
+            )
+        elif history == "refresh_token":
+            AuthToken.objects.create(
+                user=user,
+                auth_type=AuthTokenType.REFRESH.value,
+                is_active=False,
+                last_used_at=timezone.now(),
+            )
+        else:
+            # A signup that was activated has an organization of its own.
+            User.objects.filter(pk=user.pk).update(
+                organization=Organization.objects.create(name="Replay Own Org")
+            )
+        user.refresh_from_db()
+        assert user.activated_at is None
+        assert user.is_deactivated is True
+        organizations = Organization.objects.count()
+        url = self._activation_url(user)
+        uid = url.split("/")[3]
+        invalid = api_client.get(f"/accounts/activate/{uid}/not-a-valid-token/")
+
+        response = api_client.get(url)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json() == invalid.json()
+        user.refresh_from_db()
+        assert user.is_active is False
+        assert user.activated_at is None
+        assert Organization.objects.count() == organizations
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -1309,6 +1431,23 @@ class TestPasswordResetConfirmEdgeCases:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "Invalid reset link." in response.json()["result"]
+
+    @pytest.mark.parametrize("bad_token", ["None", "not-a-fernet-token", "Z0FBQUFB"])
+    def test_password_reset_confirm_undecryptable_token_returns_bad_request(
+        self, api_client, user, bad_token
+    ):
+        """A valid uid with a token that does not decrypt returns 400, not 500."""
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
+        response = api_client.post(
+            f"/accounts/password-reset-confirm/{uidb64}/{bad_token}/",
+            {"new_password": "BrandNewPass123!", "repeat_password": "BrandNewPass123!"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Invalid token." in response.json()["result"]
 
     def test_inactive_auth_token_rejected(self, api_client, user):
         """Reset confirm rejects when the AuthToken is inactive."""
@@ -1556,12 +1695,21 @@ class TestAcceptInvitationEdgeCases:
     def _create_inactive_user(self, db, email, organization):
         from accounts.models import User
 
+        # An invitee has an inviter. Without one, an inactive account with an
+        # organization reads as a signup that was active and then turned off.
+        inviter = User.objects.create_user(
+            email=f"inviter-{email}",
+            password="testpassword123",
+            name=f"Inviter {email}",
+            organization=organization,
+        )
         return User.objects.create_user(
             email=email,
             password="testpassword123",
             name=f"Invite User {email}",
             is_active=False,
             organization=organization,
+            invited_by=inviter,
         )
 
     def _make_invite_token(self, user):
@@ -2486,6 +2634,36 @@ class TestDisposableEmailDomains:
         assert is_disposable_email_domain("uberip.com")
         assert is_disposable_email_domain("mail.uberip.com")
 
+    @pytest.mark.parametrize(
+        "domain",
+        [
+            "acme-corp.io",
+            "euploading.com",
+            "futureagi-probe.com",
+            "securitytest.net",
+            "ethereal.email",
+            "inbox.mailtrap.io",
+            "mailosaur.net",
+            "testmail.app",
+        ],
+    )
+    def test_bulk_signup_domains_are_refused(self, db, domain):
+        """Domains seen only on bulk throwaway sign-ups are refused, and so is
+        any subdomain of them."""
+        from accounts.utils import is_disposable_email_domain, is_work_email
+
+        assert is_disposable_email_domain(domain)
+        assert is_disposable_email_domain(f"mail.{domain}")
+        assert not is_work_email(f"someone@{domain}")
+
+    def test_test_inbox_services_do_not_swallow_their_company_domains(self):
+        """Only the receive-only test inboxes are refused, not the vendors'
+        own company domains."""
+        from accounts.utils import is_disposable_email_domain
+
+        assert not is_disposable_email_domain("mailtrap.io")
+        assert not is_disposable_email_domain("mailosaur.com")
+
     def test_the_local_set_does_not_swallow_its_parent_domain(self):
         """`insight-travel.my.id` is one host under the `my.id` public suffix,
         not the whole namespace -- listing it must not block every `.my.id`."""
@@ -2550,6 +2728,7 @@ def pending_invite(db, user):
         password="unusable-until-accepted",
         name="Invitee",
         organization=user.organization,
+        invited_by=user,
         is_active=False,
     )
     OrganizationInvite.objects.create(

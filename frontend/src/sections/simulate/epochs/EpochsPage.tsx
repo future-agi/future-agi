@@ -23,19 +23,18 @@ import {
   STATUS_OPTIONS,
 } from "src/sections/simulate/environments/workspace/improvements/fixRunView";
 
+import VerifyChangeDrawer from "src/sections/simulate/environments/workspace/improvements/VerifyChangeDrawer";
+
 import EpochsTable from "./EpochsTable";
 import NewEpochDrawer from "./NewEpochDrawer";
-import {
-  type EpochGroup,
-  type EpochsBack,
-  groupByEnvironment,
-} from "./epochGroups";
+import { type EpochGroup, groupByEnvironment } from "./epochGroups";
 
 const EPOCHS_COPY = {
   title: "Epochs",
   subtitle: "Every epoch across your environments.",
   search: "Search by environment or agent",
   allEnvironments: "All environments",
+  verifyChange: "Verify a change",
   newEpoch: "New epoch",
   empty: "No epochs yet. Start one with New epoch.",
   emptyFiltered: "Nothing matches.",
@@ -110,16 +109,14 @@ export default function EpochsPage() {
     setTyped(urlSearch);
   }, [urlSearch]);
   const [creating, setCreating] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const search = useDebounce(typed, SEARCH_DEBOUNCE_MS).trim();
   const option =
     STATUS_OPTIONS.find((o) => o.value === status) ?? STATUS_OPTIONS[0];
   const setPage = (next: number) =>
     change({ page: next > 0 ? String(next + 1) : null });
-  // What an epoch opened from here returns to.
-  const back: EpochsBack = {
-    path: location.pathname,
-    search: location.search,
-  };
+  // What an epoch opened from here returns to: this page as it is, filters and all.
+  const backTo = `${location.pathname}${location.search}`;
 
   const {
     fixes,
@@ -274,6 +271,15 @@ export default function EpochsPage() {
           <Box sx={{ flex: 1 }} />
           <Button
             size="small"
+            variant="outlined"
+            startIcon={<Iconify icon="solar:check-circle-linear" width={16} />}
+            onClick={() => setVerifying(true)}
+            data-testid="epochs-page-verify-change"
+          >
+            {EPOCHS_COPY.verifyChange}
+          </Button>
+          <Button
+            size="small"
             variant="contained"
             color="primary"
             startIcon={<Iconify icon="solar:add-linear" width={16} />}
@@ -286,7 +292,7 @@ export default function EpochsPage() {
           groups={groups}
           grouped={grouped}
           agentTypes={agentTypes}
-          back={back}
+          backTo={backTo}
           isLoading={isLoading}
           emptyMessage={
             error && !isNotFound(error)
@@ -312,7 +318,21 @@ export default function EpochsPage() {
         )}
       </Box>
       {/* Mounted only while open: its agent list is read when someone starts one. */}
-      {creating && <NewEpochDrawer open onClose={() => setCreating(false)} />}
+      {creating && (
+        <NewEpochDrawer
+          open
+          onClose={() => setCreating(false)}
+          backTo={backTo}
+        />
+      )}
+      {verifying && (
+        <VerifyChangeDrawer
+          open
+          onClose={() => setVerifying(false)}
+          initialEnvId={envId || undefined}
+          backTo={backTo}
+        />
+      )}
     </Box>
   );
 }

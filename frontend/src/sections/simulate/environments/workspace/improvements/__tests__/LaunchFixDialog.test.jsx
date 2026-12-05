@@ -75,6 +75,12 @@ async function openPicker(user) {
   await user.click(await screen.findByText("Choose cases"));
 }
 
+async function openMore(user) {
+  await user.click(
+    await screen.findByRole("button", { name: "More settings" }),
+  );
+}
+
 async function pickOption(user, label, option) {
   await user.click(
     within(
@@ -130,7 +136,7 @@ describe("LaunchFixDialog", () => {
     );
     expect(
       screen.getByText(
-        "11 failing, and up to 33 variations of them · 6 protected",
+        "11 failing, and up to 33 variations of them · 6 must-pass",
       ),
     ).toBeInTheDocument();
     expect(protectCases().getByText("6 of 6")).toBeInTheDocument();
@@ -313,7 +319,7 @@ describe("LaunchFixDialog", () => {
     await pickOption(user, "Time limit", "1 h");
     expect(
       screen.getByText(
-        "Fix 11 failing cases without breaking 6 protected cases, changing instructions and tools only, up to 5,000 credits or 1 h.",
+        "Fix 11 failing cases without breaking 6 must-pass cases, changing instructions and tools only, up to 5,000 credits or 1 h.",
       ),
     ).toBeInTheDocument();
   });
@@ -525,10 +531,15 @@ describe("LaunchFixDialog", () => {
     };
   };
 
-  it("names the cases the server holds back", async () => {
+  it("names the cases the server holds back where the cases are chosen", async () => {
     const { first, second, options } = heldBackOptions();
     pinOptions(options);
+    const user = userEvent.setup();
     renderDialog({ initialTargets: [first.key, second.key] });
+    // Counts only, until the person opens the cases.
+    await screen.findByText("Choose cases");
+    expect(screen.queryByTestId("epoch-held-back")).toBeNull();
+    await openPicker(user);
     expect(await screen.findByTestId("epoch-held-back")).toHaveTextContent(
       `Held back to prove it: ${second.name}.`,
     );
@@ -695,6 +706,85 @@ describe("LaunchFixDialog", () => {
     expect(picked).not.toEqual(suggested.target_scenario_keys);
   });
 
+  it("shows the decisions and keeps the rarely changed settings under More settings", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    const more = await screen.findByRole("button", { name: "More settings" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    // Runs in names the run it starts from; Budget stays in view.
+    expect(
+      screen.getByText("Customer Support Line · from Run 6"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Budget" })).toBeVisible();
+    expect(
+      screen.queryByRole("combobox", { name: "Reply time margin" }),
+    ).toBeNull();
+
+    await user.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(
+      await screen.findByRole("combobox", { name: "Reply time margin" }),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Add a locked file")).toBeVisible();
+  });
+
+  it("folds Ships as under More settings unless it needs action", async () => {
+    const options = fixtureLaunchOptions("te-run-6");
+    options.ship = { path: "make_default", blocked: null };
+    pinOptions(options);
+    const user = userEvent.setup();
+    renderDialog();
+    expect(await screen.findByText("Ships as")).not.toBeVisible();
+    await openMore(user);
+    expect(screen.getByText("Ships as")).toBeVisible();
+  });
+
+  it("keeps More settings open while the cost limit is wrong", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await openMore(user);
+    await user.type(
+      screen.getByLabelText("Agent's cost limit per conversation"),
+      "abc",
+    );
+    const more = screen.getByRole("button", { name: "More settings" });
+    await user.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(
+      screen.getByLabelText("Agent's cost limit per conversation"),
+    ).toBeVisible();
+  });
+
+  it("reads the options again when another epoch started there first, and says so", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    const start = await screen.findByRole("button", { name: "Run Epoch" });
+    axios.post.mockImplementationOnce(() =>
+      Promise.reject({
+        statusCode: 409,
+        error: "fix_run_active",
+        message: "this environment already has an epoch in progress",
+      }),
+    );
+    axios.get.mockResolvedValueOnce({
+      data: {
+        ...fixtureLaunchOptions("te-run-6"),
+        blocked: {
+          code: "fix_run_active",
+          message:
+            "An epoch is already running in this environment. Open it, or wait for it to finish.",
+        },
+      },
+    });
+    await user.click(start);
+
+    expect(await screen.findByTestId("epoch-blocker-action")).toHaveTextContent(
+      "Open its epochs",
+    );
+    expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
   it("starts the fix with the contract's fields only and opens its page", async () => {
     const user = userEvent.setup();
     renderDialog();
@@ -791,6 +881,7 @@ describe("LaunchFixDialog", () => {
     ).toEqual(["gpt-5-mini", "vertex_ai/gemini-3.8-flash"]);
     expect(screen.queryByText(/This agent is not traced/)).toBeNull();
 
+    await openMore(user);
     await user.type(
       screen.getByLabelText("Add an allowed model"),
       "openai/gpt-5{Enter}",
@@ -827,6 +918,7 @@ describe("LaunchFixDialog", () => {
     renderDialog();
     await screen.findByTestId("allowed-models");
 
+    await openMore(user);
     await pickOption(user, "Reply time margin", "No increase");
     await pickOption(user, "Agent's cost margin", "No increase");
     await user.click(screen.getByRole("button", { name: "Run Epoch" }));
@@ -930,7 +1022,7 @@ describe("LaunchFixDialog", () => {
       expect(await screen.findByText(/lock 2026\.11\.1/)).toBeInTheDocument();
       expect(
         screen.getByText(
-          "12 failing: 10 to fix, 2 held back to prove it · 5 protected",
+          "12 failing: 10 to fix, 2 held back to prove it · 5 must-pass",
         ),
       ).toBeInTheDocument();
 

@@ -264,10 +264,8 @@ describe("FixRunPage", () => {
       entry: {
         pathname: "/dashboard/simulate/improvements/fix-search",
         state: {
-          back: {
-            path: "/dashboard/simulate/improvements",
-            search: "?environment=env-2&status=ready&page=2",
-          },
+          backTo:
+            "/dashboard/simulate/improvements?environment=env-2&status=ready&page=2",
         },
       },
     });
@@ -286,19 +284,23 @@ describe("FixRunPage", () => {
     ).toHaveAttribute("href", backed);
   });
 
-  it("goes back to the environment's tab when it was opened without a page to return to", () => {
-    pin({});
-    renderPage("fix-search", {
-      entry: {
-        pathname: "/dashboard/simulate/improvements/fix-search",
-        state: { back: { path: 7 } },
-      },
-    });
-    expect(screen.getByTestId("epoch-epochs-crumb")).toHaveAttribute(
-      "href",
-      "/dashboard/simulate/environments/env-1?tab=improvements",
-    );
-  });
+  // Not a path on this site: a number, and another host.
+  it.each([7, "//elsewhere.example/x"])(
+    "goes back to the environment's tab when it was opened without a page to return to (%s)",
+    (backTo) => {
+      pin({});
+      renderPage("fix-search", {
+        entry: {
+          pathname: "/dashboard/simulate/improvements/fix-search",
+          state: { backTo },
+        },
+      });
+      expect(screen.getByTestId("epoch-epochs-crumb")).toHaveAttribute(
+        "href",
+        "/dashboard/simulate/environments/env-1?tab=improvements",
+      );
+    },
+  );
 
   it("links an issue's epoch to its issue by title", () => {
     pin({ from_issue: true, issue: ISSUE });

@@ -118,12 +118,17 @@ def scheduled():
 
 @pytest.fixture
 def no_adoption(monkeypatch):
-    def refuse(_version):
-        raise AssertionError("legacy credentials must never be adopted")
+    # Assert the outcome at the model boundary, independent of the writer used.
+    original = ProviderCredentials.save
 
-    monkeypatch.setattr(
-        "simulate.services.agent_definition._adopt_legacy_credentials", refuse
-    )
+    def check(row, *args, **kwargs):
+        if row.agent_version_id and not row._state.adding:
+            assert not ProviderCredentials.objects.filter(
+                pk=row.pk, agent_version__isnull=True
+            ).exists()
+        return original(row, *args, **kwargs)
+
+    monkeypatch.setattr(ProviderCredentials, "save", check)
 
 
 def _store_secrets(organization, environment):

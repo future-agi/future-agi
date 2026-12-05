@@ -340,6 +340,20 @@ def check_scheduling(name: str, docs: list[dict]) -> list[str]:
         grace = spec.get("terminationGracePeriodSeconds", 30)
         if prestop_seconds(container) >= grace:
             failed.append(f"{where}: the preStop sleep uses up the grace period")
+        if own == "fi-collector":
+            # After the drain deadline the collector still writes dead letters
+            # and stops the Error Feed (up to 10 s): the kubelet must not kill
+            # it first.
+            drain = re.fullmatch(
+                r"(\d+)s", env_values(container).get("FI_SHUTDOWN_DRAIN_TIMEOUT", "")
+            )
+            if not drain:
+                failed.append(f"{where}: FI_SHUTDOWN_DRAIN_TIMEOUT is not whole seconds")
+            elif grace - prestop_seconds(container) - int(drain.group(1)) < 10:
+                failed.append(
+                    f"{where}: grace {grace} leaves under 10s after the preStop "
+                    "sleep and the shutdown drain deadline"
+                )
         if not own.startswith("worker"):
             continue
         values = env_values(container)

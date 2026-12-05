@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import PropTypes from "prop-types";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, useSearchParams } from "react-router-dom";
+import { MemoryRouter, useNavigate, useSearchParams } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import WorkspacePanels from "../WorkspacePanels";
@@ -33,9 +33,30 @@ OverviewPanelStub.propTypes = {
   envState: PropTypes.object,
   onGo: PropTypes.func,
 };
+const rail = vi.hoisted(() => ({ props: null }));
+vi.mock("src/components/tabs/tabs", async (importOriginal) => {
+  const actual = await importOriginal();
+  const { createElement } = await import("react");
+  return {
+    ...actual,
+    CustomTabs: (props) => {
+      rail.props = props;
+      return createElement(actual.CustomTabs, props);
+    },
+  };
+});
 vi.mock("../overview/OverviewPanel", () => ({ default: OverviewPanelStub }));
 vi.mock("../contract/RlContractPanel", () => ({
-  default: () => <div>contract-body</div>,
+  // eslint-disable-next-line react/prop-types
+  default: ({ chat, scenarios, coverageReady }) => (
+    <>
+      <div>{`contract-body:chat=${typeof chat?.send === "function"}`}</div>
+      <div>{`contract-coverage:${coverageReady}:${scenarios.length}`}</div>
+    </>
+  ),
+}));
+vi.mock("../world/WorldPanel", () => ({
+  default: () => <div>world-body</div>,
 }));
 vi.mock("../actors/ActorsTab", () => ({
   default: () => <div>actors-body</div>,
@@ -55,6 +76,9 @@ vi.mock("../versions/VersionsPanel", () => ({
 }));
 vi.mock("../improvements/ImprovementsPanel", () => ({
   default: () => <div>improvements-body</div>,
+}));
+vi.mock("../settings/SettingsPanel", () => ({
+  default: () => <div>settings-body</div>,
 }));
 
 // No fixes unless an Improvements case says otherwise.
@@ -114,6 +138,13 @@ describe("WorkspacePanels", () => {
     runsApi.useEnvironmentRuns.mockImplementation(realUseEnvironmentRuns),
   );
 
+  it("offers scroll arrows when the tab rail is wider than the window", () => {
+    renderPanels();
+    expect(rail.props.variant).toBe("scrollable");
+    expect(rail.props.scrollButtons).toBe("auto");
+    expect(rail.props.allowScrollButtonsMobile).toBe(true);
+  });
+
   it("opens the actors tab when the environment says it has one", () => {
     renderPanels({ env: { ...ENV, actorsTab: "edit" }, tab: "actors" });
     expect(screen.getByRole("tab", { name: "Actors" })).toBeInTheDocument();
@@ -126,20 +157,108 @@ describe("WorkspacePanels", () => {
     expect(screen.getByText(/^overview-body/)).toBeInTheDocument();
   });
 
-  it("renders all workspace tabs with Overview first and Settings last once a run exists", () => {
+  it("groups the rail as Overview, World, Scenarios, Evaluations and Runs once a run exists, with Settings as a gear", () => {
     renderPanels({ envState: baseEnvState({ runs: [{ id: "r1" }] }) });
-    [
-      "Overview",
+    expect(
+      screen.getAllByRole("tab").map((tab) => tab.textContent.replace(/\d+/g, "")),
+    ).toEqual(["Overview", "World", "Scenarios", "Evaluations", "Runs"]);
+    expect(screen.getByRole("button", { name: "Settings" })).toBeInTheDocument();
+  });
+
+  it("lists a group's views in a second row, and only for the open group", () => {
+    renderPanels({ tab: "contract" });
+    expect(screen.getByRole("tab", { name: "World" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    const views = within(screen.getByRole("tablist", { name: "World views" }));
+    expect(views.getAllByRole("tab").map((t) => t.textContent)).toEqual([
+      "Tools & data",
       "Contract",
-      "Scenarios",
-      "Evaluations",
-      "Runs",
-      "Settings",
-    ].forEach((label) => {
-      expect(
-        screen.getByRole("tab", { name: new RegExp(label) }),
-      ).toBeInTheDocument();
+    ]);
+    expect(views.getByRole("tab", { name: "Contract" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("shows no second row on a group with one view", () => {
+    renderPanels({ tab: "scenarios" });
+    expect(screen.queryByRole("tablist", { name: /views$/ })).toBeNull();
+  });
+
+  it("opens Settings in a drawer over the open tab, without changing the tab", async () => {
+    const user = userEvent.setup();
+    const onTabChange = vi.fn();
+    renderPanels({ onTabChange, tab: "scenarios" });
+    expect(screen.queryByText("settings-body")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(await screen.findByText("settings-body")).toBeInTheDocument();
+    expect(screen.getByText("scenarios-body")).toBeInTheDocument();
+    expect(onTabChange).not.toHaveBeenCalled();
+    // The open drawer is modal, so the page behind it is hidden from queries.
+    expect(screen.getByRole("button", { name: "Settings", hidden: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("opens an old ?tab=settings link as the drawer over the Overview, and drops it on close", async () => {
+    const user = userEvent.setup();
+    const onTabChange = vi.fn();
+    renderPanels({ onTabChange, tab: "settings" });
+    expect(screen.getByText("settings-body")).toBeInTheDocument();
+    expect(screen.getByText(/^overview-body:/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: "Overview", hidden: true }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByTestId("tab-unavailable")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    // Replaces the history entry, so Back doesn't land on ?tab=settings again.
+    expect(onTabChange).toHaveBeenCalledWith("overview", {}, { replace: true });
+  });
+
+  it("names the Settings drawer as a dialog", async () => {
+    const user = userEvent.setup();
+    renderPanels();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    ).toBeInTheDocument();
+  });
+
+  it("names a waiting view by its second-row label", () => {
+    renderPanels({
+      tab: "world",
+      tabWaits: { world: { phase: "Writing the world", now: true } },
     });
+    expect(
+      screen.getByText(/Tools & data opens once it's written/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/World & tools opens/)).toBeNull();
+  });
+
+  it("opens a group on its first view the build has written", async () => {
+    const user = userEvent.setup();
+    const onTabChange = vi.fn();
+    const { unmount } = renderPanels({
+      onTabChange,
+      tabWaits: { world: { phase: "Writing the world", now: true } },
+    });
+    await user.click(screen.getByRole("tab", { name: "World" }));
+    expect(onTabChange).toHaveBeenLastCalledWith("contract");
+    unmount();
+
+    // While every view in the group waits, it opens the first one.
+    renderPanels({
+      onTabChange,
+      tabWaits: {
+        world: { phase: "Writing the world", now: true },
+        contract: { phase: "Reading your agent", now: false },
+      },
+    });
+    await user.click(screen.getByRole("tab", { name: "World" }));
+    expect(onTabChange).toHaveBeenLastCalledWith("world");
   });
 
   it.each([
@@ -162,19 +281,25 @@ describe("WorkspacePanels", () => {
   it("hides the Runs tab until the environment has a run", () => {
     renderPanels();
     expect(screen.queryByRole("tab", { name: /Runs/ })).toBeNull();
-    ["Overview", "Contract", "Scenarios", "Evaluations", "Settings"].forEach(
-      (label) => {
-        expect(
-          screen.getByRole("tab", { name: new RegExp(label) }),
-        ).toBeInTheDocument();
-      },
-    );
+    ["Overview", "World", "Scenarios", "Evaluations"].forEach((label) => {
+      expect(
+        screen.getByRole("tab", { name: new RegExp(label) }),
+      ).toBeInTheDocument();
+    });
   });
 
-  it("falls back to the Overview for ?tab=runs while there are no runs", () => {
+  it("falls back to the Overview for ?tab=runs while there are no runs, and says why", () => {
     renderPanels({ tab: "runs" });
     expect(screen.getByText(/^overview-body:/)).toBeInTheDocument();
     expect(screen.queryByText("runs-body")).toBeNull();
+    expect(screen.getByTestId("tab-unavailable")).toHaveTextContent(
+      "Runs opens once this environment has a run. Showing the Overview.",
+    );
+  });
+
+  it("shows no notice on a tab that is there", () => {
+    renderPanels({ tab: "scenarios" });
+    expect(screen.queryByTestId("tab-unavailable")).toBeNull();
   });
 
   // A ?tab=runs deep link lands before the run list does. Keeping the tab
@@ -188,6 +313,13 @@ describe("WorkspacePanels", () => {
     );
     expect(screen.getByText("runs-body")).toBeInTheDocument();
     expect(screen.queryByText(/^overview-body:/)).toBeNull();
+  });
+
+  it.each([undefined, { runs: 4 }])("keeps the requested Runs tab after a cold history failure (%j)", (overviewCounts) => {
+    runsApi.useEnvironmentRuns.mockReturnValue({ runs: [], count: null, error: new Error("offline"), isLoading: false });
+    renderPanels({ tab: "runs", overviewCounts });
+    expect(screen.getByRole("tab", { name: /Runs/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("runs-body")).toBeInTheDocument();
   });
 
   it("does not show the Runs tab on other tabs while the runs are loading", () => {
@@ -309,17 +441,72 @@ describe("WorkspacePanels", () => {
     );
   });
 
+  it("puts Tools & data before Contract in World", () => {
+    renderPanels({ tab: "world" });
+    const names = within(screen.getByRole("tablist", { name: "World views" }))
+      .getAllByRole("tab")
+      .map((tab) => tab.textContent);
+    expect(names.slice(0, 2)).toEqual(["Tools & data", "Contract"]);
+  });
+
+  it("renders the World & tools body on its tab", () => {
+    renderPanels({ tab: "world" });
+    expect(screen.getByText("world-body")).toBeInTheDocument();
+  });
+
+  // Hover hints fired on every pass of the cursor across the rail.
+  it("shows no hover hint on the rail or the second row", async () => {
+    const user = userEvent.setup();
+    renderPanels({ tab: "world" });
+    await user.hover(screen.getByRole("tab", { name: "World" }));
+    await user.hover(screen.getByRole("tab", { name: "Tools & data" }));
+    await act(() => new Promise((r) => setTimeout(r, 700)));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("hands the Contract tab the builder chat it was given, and none otherwise", () => {
+    const { unmount } = renderPanels({
+      tab: "contract",
+      contractChat: { send: vi.fn(), busy: false, live: true },
+    });
+    expect(screen.getByText("contract-body:chat=true")).toBeInTheDocument();
+    unmount();
+    renderPanels({ tab: "contract" });
+    expect(screen.getByText("contract-body:chat=false")).toBeInTheDocument();
+  });
+
+  it("hands the Contract tab the detail's scenarios, and no coverage until the scenarios are written", () => {
+    const { unmount } = renderPanels({
+      tab: "contract",
+      contractScenarios: [{ subTasks: [] }, { subTasks: [] }],
+    });
+    expect(screen.getByText("contract-coverage:true:2")).toBeInTheDocument();
+    unmount();
+    renderPanels({
+      tab: "contract",
+      tabWaits: {
+        scenarios: { phase: "Writing and checking scenarios", now: true },
+      },
+    });
+    expect(screen.getByText(/^contract-coverage:false:/)).toBeInTheDocument();
+  });
+
   it("renders the body for the active tab", () => {
     renderPanels({ tab: "scenarios" });
     expect(screen.getByText("scenarios-body")).toBeInTheDocument();
     expect(screen.queryByText(/^overview-body:/)).toBeNull();
   });
 
-  it("fires onTabChange when a tab is clicked", async () => {
+  it("fires onTabChange with a group's first view, and with a view picked in the second row", async () => {
     const user = userEvent.setup();
     const onTabChange = vi.fn();
-    renderPanels({ onTabChange });
+    const { unmount } = renderPanels({ onTabChange });
 
+    await user.click(screen.getByRole("tab", { name: "World" }));
+    expect(onTabChange).toHaveBeenCalledWith("world");
+    unmount();
+
+    renderPanels({ onTabChange, tab: "world" });
     await user.click(screen.getByRole("tab", { name: /Contract/ }));
     expect(onTabChange).toHaveBeenCalledWith("contract");
   });
@@ -445,6 +632,40 @@ describe("useWorkspaceTab", () => {
     expect(screen.getByTestId("tab")).toHaveTextContent("overview");
   });
 
+  it("adds a history entry per tab, so Back returns to the tab before", async () => {
+    const user = userEvent.setup();
+    function BackProbe() {
+      const { tab, setTab } = useWorkspaceTab();
+      const navigate = useNavigate();
+      return (
+        <>
+          <span data-testid="tab">{tab}</span>
+          <button type="button" onClick={() => setTab("contract")}>
+            go contract
+          </button>
+          <button type="button" onClick={() => setTab("scenarios")}>
+            go scenarios
+          </button>
+          <button type="button" onClick={() => navigate(-1)}>
+            back
+          </button>
+        </>
+      );
+    }
+    render(
+      <MemoryRouter initialEntries={["/env"]}>
+        <BackProbe />
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "go contract" }));
+    await user.click(screen.getByRole("button", { name: "go scenarios" }));
+    await user.click(screen.getByRole("button", { name: "back" }));
+    expect(screen.getByTestId("tab")).toHaveTextContent("contract");
+    await user.click(screen.getByRole("button", { name: "back" }));
+    expect(screen.getByTestId("tab")).toHaveTextContent("overview");
+  });
+
   it("writes the tab into the query on setTab", async () => {
     const user = userEvent.setup();
     renderProbe("/env");
@@ -459,12 +680,18 @@ describe("Versions tab", () => {
     expect(screen.queryByRole("tab", { name: /History/ })).toBeNull();
   });
 
-  it("is shown and renders the versions body when versioning is on", () => {
+  // History covers environment, agent and scenario versions, so it keeps a
+  // rail tab of its own, with no second row.
+  it("is shown as its own rail tab and renders the versions body when versioning is on", () => {
     renderPanels({
       env: { ...ENV, versioning: { enabled: true, nudges_enabled: false } },
       tab: "versions",
     });
-    expect(screen.getByRole("tab", { name: /History/ })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /History/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.queryByRole("tablist", { name: /views$/ })).toBeNull();
     expect(screen.getByText("versions-body")).toBeInTheDocument();
   });
 

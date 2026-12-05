@@ -20,6 +20,7 @@ from accounts.authentication import APIKeyAuthentication, workspace_write_denied
 from mcp_server.generated_registry import GeneratedTool
 from mcp_server.request_headers import validate_header_mapping
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
+from mcp_server.usage_helpers import is_redacted_param, redact_params
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     get_current_organization,
@@ -60,6 +61,21 @@ def load_urlconf_outside_workspace() -> None:
         ensure_urlconf_loaded()
     finally:
         set_workspace_context(workspace=saved[0], organization=saved[1], user=saved[2])
+
+
+_NAME_ONLY_VALIDATORS = frozenset(
+    {"required", "additionalProperties", "dependentRequired", "dependencies"}
+)
+
+
+def _argument_error(exc: ValidationError) -> str:
+    path = [str(part) for part in exc.absolute_path]
+    if exc.validator in _NAME_ONLY_VALIDATORS or not (
+        any(is_redacted_param(part) for part in path)
+        or redact_params(exc.instance) != exc.instance
+    ):
+        return str(exc.message)
+    return f"{'.'.join(path) or 'arguments'} failed the {exc.validator} check"
 
 
 class APIExecutionError(RuntimeError):
@@ -118,7 +134,7 @@ class DjangoAPIExecutor:
             tool.validator.validate(arguments)
         except ValidationError as exc:
             raise APIExecutionError(
-                f"Invalid tool arguments: {exc.message}", status_code=400
+                f"Invalid tool arguments: {_argument_error(exc)}", status_code=400
             ) from exc
         method = tool.request["method"].upper()
         parameter_map = tool.request["parameters"]
@@ -145,6 +161,11 @@ class DjangoAPIExecutor:
                 str(context.workspace.id) if context.workspace is not None else ""
             ),
         }
+        for name, header in parameter_map.get("headers", {}).items():
+            if arguments.get(name) is not None:
+                request_kwargs["HTTP_" + header.upper().replace("-", "_")] = str(
+                    arguments[name]
+                )
         try:
             for name in validate_header_mapping(parameter_map.get("header", [])):
                 if name in arguments:
@@ -177,6 +198,9 @@ class DjangoAPIExecutor:
             ) from exc
         request.resolver_match = match
         request.mcp_response = True
+        # The tool groups an OAuth token was granted (None for any other credential):
+        # a view reads less for a token that holds only a coding agent's tools.
+        cast(Any, request).mcp_oauth_scopes = context.oauth_scopes
 
         # Reuse the existing workspace membership and write-access checks, then
         # inject the already authenticated MCP user for normal DRF permissions.
@@ -293,7 +317,8 @@ class DjangoAPIExecutor:
     ) -> str:
         path = path_template
         for name in path_parameters:
-            if name not in arguments or arguments[name] is None:
+            # An empty value would drop a path segment and reach another route, or none.
+            if name not in arguments or not str(arguments[name] or "").strip():
                 raise APIExecutionError(
                     f"Missing required path parameter: {name}", status_code=400
                 )

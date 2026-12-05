@@ -936,6 +936,67 @@ class TestAdaptationReplay:
             organization=organization
         ).exists()
 
+    def test_an_agent_connected_on_the_agents_page_is_adapted_as_imported(
+        self, submit, auth_client, retail, organization, workspace, settings
+    ):
+        from contextlib import ExitStack
+        from unittest.mock import patch
+
+        from simulate.models import HarnessAgentVersionRuntime
+        from simulate.services.agent_versions import connected_payload
+        from simulate.services.harness_agent_versions import create_agent_version
+        from simulate.tests.test_harness_agent_versions import _passing, _preflight
+
+        settings.HARNESS_VERSIONING_ENABLED = True
+        definition = AgentDefinition.no_workspace_objects.create(
+            agent_name="Harbor",
+            agent_type="text",
+            provider="retell",
+            assistant_id="agent_harbor",
+            inbound=True,
+            organization=organization,
+            workspace=workspace,
+            description="",
+        )
+        connected = create_agent_version(
+            definition,
+            parent=None,
+            env=None,
+            source={"kind": "provider"},
+            agent_payload=connected_payload(
+                "retell_chat", target="agent_harbor", inbound=True, speaks_first=None
+            ),
+            secret_values={"RETELL_API_KEY": "val-retell-1"},
+            trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+        )
+        with patch(
+            "simulate.services.harness_versioning.nudges.schedule_environment_nudge"
+        ):
+            _preflight(connected)
+
+        with ExitStack() as stack:
+            for stub in _passing():
+                stack.enter_context(stub)
+            response = auth_client.post(
+                f"{ADAPTATIONS}/",
+                {
+                    "suite_id": str(retail.id),
+                    "agent_version_id": str(connected.id),
+                    "name": "Retail",
+                    "idempotency_key": "adapt-once",
+                },
+                format="json",
+            )
+
+        assert response.status_code == 202, response.content
+        job = HostedHarnessJob.no_workspace_objects.get(idempotency_key="adapt-once")
+        agent = job.payload["agent"]
+        assert (agent["connector"], agent["mode"]) == ("retell_chat", "provider_import")
+        assert agent["config"] == {"agent_id": "agent_harbor"}
+        assert job.payload["metadata"]["adaptation"]["agent_version_id"] == str(
+            connected.id
+        )
+
 
 @pytest.mark.django_db(transaction=True)
 def test_review_the_design_reads_the_ready_world_and_the_pairing(
@@ -974,6 +1035,43 @@ def test_review_the_design_reads_the_ready_world_and_the_pairing(
     body = body.get("result", body)
     assert body["state"] == "awaiting_approval"
     assert body["check"] == {"total": 4, "scorable": 3}
+
+
+@pytest.mark.django_db
+def test_design_remains_readable_after_agent_version_discard(
+    auth_client, organization, retail, shopmate, fitted
+):
+    from simulate.models import HarnessAgentVersionRuntime
+    from simulate.services.harness_agent_versions import discard_agent_version
+
+    HarnessAgentVersionRuntime.no_workspace_objects.create(
+        organization=organization,
+        agent_version=shopmate,
+        agent_definition=shopmate.agent_definition,
+        hash="sha256:" + "a" * 64,
+        source_kind="provider",
+        trigger="connect",
+        preflight_status="passed",
+    )
+    job = _reviewed(organization, retail, shopmate, pairing={})
+    discard_agent_version(shopmate)
+
+    design = auth_client.get(f"{ADAPTATIONS}/{job.id}/design/")
+
+    assert design.status_code == 200, design.content
+    assert design.json()["agent"] == {"name": "ShopMate", "version": "v1"}
+    created = auth_client.post(
+        f"{ADAPTATIONS}/",
+        {
+            "suite_id": str(retail.id),
+            "agent_version_id": str(shopmate.id),
+            "name": "Retail",
+            "idempotency_key": "new-after-discard",
+        },
+        format="json",
+    )
+    assert created.status_code == 404, created.content
+    assert created.json()["error"] == "agent_version_not_found"
 
 
 def _listed(auth_client, status):
@@ -1527,6 +1625,40 @@ def test_the_proof_the_control_process_verified_is_accepted(tmp_path, monkeypatc
         "mapped": [],
         "unscorable": [{"scenario_key": "b", "reason": ""}],
     }
+
+
+@pytest.mark.parametrize("phase", ["admission", "settlement"])
+def test_discarded_version_is_unavailable_for_adaptation(phase, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from simulate.models import HarnessAgentVersionRuntime
+    from simulate.services import harness_releases
+
+    binding = _routed_binding()
+    proof = _proof(binding, a="proved", b="unscorable")
+    job, composed = _left_in_the_output(tmp_path, binding, proof, monkeypatch)
+    # The target is still readable for historical runs, but its runtime was discarded.
+    version = AgentVersion()
+    version.harness_runtime = HarnessAgentVersionRuntime(preflight_status="discarded")
+    monkeypatch.setattr(
+        AgentVersion.no_workspace_objects,
+        "filter",
+        Mock(return_value=SimpleNamespace(first=lambda: version)),
+    )
+    with pytest.raises(HostedHarnessError) as refused:
+        if phase == "admission":
+            harness_releases.organization_agent_version(
+                job.organization, None, version.id, for_adaptation=True
+            )
+        else:
+            harness_releases._adapt(job, tmp_path, _verified(binding, proof))
+    assert refused.value.code == (
+        "agent_version_not_found"
+        if phase == "admission"
+        else "adaptation_inputs_missing"
+    )
+    assert not composed
 
 
 def test_a_matching_pair_the_control_process_did_not_verify_is_refused(

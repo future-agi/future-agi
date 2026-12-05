@@ -13,15 +13,31 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
+// creditedAdaptiveServer is adaptiveServer whose pipeline runs the auth and
+// credits plugins on the key store the handlers use, as in the gateway, so a
+// managed key's requests need a positive credit balance. Every request must
+// carry one of cfg.Auth.Keys.
+func creditedAdaptiveServer(t *testing.T, cfg *config.Config) (*Server, *httptest.Server) {
+	t.Helper()
+	keys := auth.NewKeyStore(cfg.Auth)
+	srv, gateway := adaptiveServer(t, cfg, authplugin.New(keys, true), credits.New(true, keys))
+	srv.handlers.keyStore = keys
+	return srv, gateway
+}
+
 // A route may list an operator target before the org's eligible target.
 // Refusing the first target must leave the attempt available for the second.
+// A lock to the operator target is refused for the byok key and accepted for a
+// managed key with credits.
 func TestOrgOnlyFailoverTargetEligibility(t *testing.T) {
 	for _, stream := range []bool{false, true} {
-		for _, scenario := range []string{"override-b", "no-override", "only-a", "locked-a"} {
+		for _, scenario := range []string{"override-b", "no-override", "only-a", "locked-a", "locked-a-managed"} {
 			t.Run(fmt.Sprintf("%s/stream=%t", scenario, stream), func(t *testing.T) {
 				var operatorACalls, operatorBCalls, orgBCalls atomic.Int64
 				operatorA := adaptiveUpstream(t, false, 0, &operatorACalls)
@@ -32,7 +48,10 @@ func TestOrgOnlyFailoverTargetEligibility(t *testing.T) {
 					"a": {BaseURL: operatorA.URL, APIFormat: "openai", Models: []string{"adaptive-sample"}},
 					"b": {BaseURL: operatorB.URL, APIFormat: "openai", Models: []string{"adaptive-sample"}},
 				}
-				cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "synthetic-org", Key: "synthetic-org-probe", KeyType: "byok", Metadata: map[string]string{"org_id": "synthetic-org"}}}
+				cfg.Auth.Keys = []config.AuthKeyConfig{
+					{Name: "synthetic-org", Key: "synthetic-org-probe", KeyType: "byok", Metadata: map[string]string{"org_id": "synthetic-org"}},
+					{Name: "synthetic-managed", Key: "synthetic-managed-probe", KeyType: "managed", CreditBalance: 5, Metadata: map[string]string{"org_id": "synthetic-org"}},
+				}
 				cfg.Routing = config.RoutingConfig{
 					DefaultStrategy: "least-latency",
 					Targets: map[string][]config.RoutingTargetConfig{
@@ -45,7 +64,7 @@ func TestOrgOnlyFailoverTargetEligibility(t *testing.T) {
 				if scenario == "only-a" {
 					cfg.Routing.Targets["adaptive-sample"] = []config.RoutingTargetConfig{{Provider: "a"}}
 				}
-				srv, gateway := adaptiveServer(t, cfg)
+				srv, gateway := creditedAdaptiveServer(t, cfg)
 				// Seed the strategy before the request to make a the first target.
 				srv.handlers.registry.Router().RecordLatency("a", time.Millisecond)
 				srv.handlers.registry.Router().RecordLatency("b", 2*time.Millisecond)
@@ -60,12 +79,16 @@ func TestOrgOnlyFailoverTargetEligibility(t *testing.T) {
 				}, false)
 				t.Cleanup(orgCache.EvictAll)
 				srv.handlers.tenantStore, srv.handlers.orgProviderCache = store, orgCache
-				srv.handlers.keyStore = auth.NewKeyStore(cfg.Auth)
 				headers := make(http.Header)
-				if scenario == "locked-a" {
+				key := "synthetic-org-probe"
+				switch scenario {
+				case "locked-a":
 					headers = http.Header{"X-Agentcc-Provider-Lock": {"a"}}
+				case "locked-a-managed":
+					headers = http.Header{"X-Agentcc-Provider-Lock": {"a"}}
+					key = "synthetic-managed-probe"
 				}
-				status, body := adaptiveHTTP(t, gateway, "adaptive-sample", "synthetic-org-probe", stream, headers)
+				status, body := adaptiveHTTP(t, gateway, "adaptive-sample", key, stream, headers)
 				switch scenario {
 				case "override-b":
 					if status != http.StatusOK || !strings.Contains(body, "synthetic response") || orgBCalls.Load() != 1 {
@@ -76,18 +99,25 @@ func TestOrgOnlyFailoverTargetEligibility(t *testing.T) {
 						t.Fatalf("no eligible target: status=%d body=%s", status, body)
 					}
 				case "locked-a":
+					// The org has no credentials for a, so the byok key's lock is
+					// refused.
+					if status != http.StatusForbidden || !strings.Contains(body, "provider_lock_not_allowed") {
+						t.Fatalf("byok lock to operator a: status=%d body=%s", status, body)
+					}
+				case "locked-a-managed":
+					// A managed key with credits is served by the operator's a.
 					if status != http.StatusOK || !strings.Contains(body, "synthetic response") || operatorACalls.Load() != 1 {
-						t.Fatalf("locked a changed: status=%d body=%s calls=%d", status, body, operatorACalls.Load())
+						t.Fatalf("managed lock to operator a: status=%d body=%s calls=%d", status, body, operatorACalls.Load())
 					}
 				}
-				if scenario != "locked-a" && operatorACalls.Load() != 0 {
-					t.Fatalf("unselected a called: %d", operatorACalls.Load())
+				if scenario != "locked-a-managed" && operatorACalls.Load() != 0 {
+					t.Fatalf("operator a called: %d", operatorACalls.Load())
 				}
 				if operatorBCalls.Load() != 0 || (scenario != "override-b" && orgBCalls.Load() != 0) {
 					t.Fatalf("unexpected b calls: operator=%d org=%d", operatorBCalls.Load(), orgBCalls.Load())
 				}
 				wantSamples := int64(0)
-				if scenario == "locked-a" {
+				if scenario == "locked-a-managed" {
 					wantSamples = 1
 				}
 				if health := srv.handlers.healthMonitor.GetHealth("a"); health.ErrorCount != 0 || health.RequestCount != wantSamples || health.CircuitState != "closed" {
@@ -121,8 +151,11 @@ func TestAdaptiveOperatorBreakerWithTenantProviders(t *testing.T) {
 					if entry == "internal-ignores-override" {
 						keyType = "internal"
 					}
-					cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "synthetic-breaker", Key: "synthetic-breaker-probe", KeyType: keyType, Metadata: map[string]string{"org_id": "synthetic-org"}}}
-					srv, gateway := adaptiveServer(t, cfg)
+					cfg.Auth.Keys = []config.AuthKeyConfig{
+						{Name: "synthetic-breaker", Key: "synthetic-breaker-probe", KeyType: keyType, Metadata: map[string]string{"org_id": "synthetic-org"}},
+						{Name: "synthetic-managed", Key: "synthetic-managed-probe", KeyType: "managed", CreditBalance: 5, Metadata: map[string]string{"org_id": "synthetic-org"}},
+					}
+					srv, gateway := creditedAdaptiveServer(t, cfg)
 					id := "unrelated"
 					pcfg := &tenant.ProviderConfig{Enabled: false, APIKey: "synthetic-provider-key", Models: []string{"different-model"}}
 					switch entry {
@@ -140,15 +173,30 @@ func TestAdaptiveOperatorBreakerWithTenantProviders(t *testing.T) {
 					orgCache := providers.NewOrgProviderCache(cfg.Providers, false)
 					t.Cleanup(orgCache.EvictAll)
 					srv.handlers.tenantStore, srv.handlers.orgProviderCache = store, orgCache
-					srv.handlers.keyStore = auth.NewKeyStore(cfg.Auth)
+					// No entry gives the org credentials for slow or fast, so a byok
+					// key's lock to either operator provider is refused. A managed
+					// key with credits in the same org may lock to them.
+					probe := "synthetic-breaker-probe"
+					if keyType != "internal" {
+						for _, lock := range []string{"slow", "fast"} {
+							status, body := adaptiveHTTP(t, gateway, "adaptive-sample", probe, stream, http.Header{"X-Agentcc-Provider-Lock": {lock}})
+							if status != http.StatusForbidden || !strings.Contains(body, "provider_lock_not_allowed") {
+								t.Fatalf("byok lock to operator %s: status=%d body=%s", lock, status, body)
+							}
+						}
+						if slowCalls.Load() != 0 || fastCalls.Load() != 0 {
+							t.Fatalf("refused locks reached operators: slow=%d fast=%d", slowCalls.Load(), fastCalls.Load())
+						}
+						probe = "synthetic-managed-probe"
+					}
 					// Prime slow on the routed model with its own lock so operator
 					// admission and credential selection still run through failover.
-					status, body := adaptiveHTTP(t, gateway, "adaptive-sample", "synthetic-breaker-probe", stream, http.Header{"X-Agentcc-Provider-Lock": {"slow"}})
+					status, body := adaptiveHTTP(t, gateway, "adaptive-sample", probe, stream, http.Header{"X-Agentcc-Provider-Lock": {"slow"}})
 					if status != http.StatusBadGateway || !strings.Contains(body, "synthetic upstream unavailable") {
 						t.Fatalf("operator slow priming: status=%d body=%s", status, body)
 					}
 					for i := 0; i < 4; i++ {
-						status, body := adaptiveHTTP(t, gateway, "adaptive-sample", "synthetic-breaker-probe", stream, http.Header{"X-Agentcc-Provider-Lock": {"fast"}})
+						status, body := adaptiveHTTP(t, gateway, "adaptive-sample", probe, stream, http.Header{"X-Agentcc-Provider-Lock": {"fast"}})
 						if status != http.StatusOK || !strings.Contains(body, "synthetic response") {
 							t.Fatalf("operator failover response: status=%d missing_content=%t", status, !strings.Contains(body, "synthetic response"))
 						}
@@ -179,14 +227,17 @@ func TestAdaptiveMixedOperatorOrgBreakers(t *testing.T) {
 					"fast": {BaseURL: fast.URL, APIFormat: "openai", Models: []string{"adaptive-sample"}},
 					"slow": {BaseURL: slow.URL, APIFormat: "openai", Models: []string{"adaptive-sample"}},
 				}
-				cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "synthetic-mixed", Key: "synthetic-mixed-probe", KeyType: "byok", Metadata: map[string]string{"org_id": "synthetic-org"}}}
+				cfg.Auth.Keys = []config.AuthKeyConfig{
+					{Name: "synthetic-mixed", Key: "synthetic-mixed-probe", KeyType: "byok", Metadata: map[string]string{"org_id": "synthetic-org"}},
+					{Name: "synthetic-managed", Key: "synthetic-managed-probe", KeyType: "managed", CreditBalance: 5, Metadata: map[string]string{"org_id": "synthetic-org"}},
+				}
 				cfg.Routing = adaptiveRoutingConfig()
 				cfg.Routing.DefaultStrategy = strategy
 				cfg.Routing.Adaptive.UpdateInterval = time.Hour
 				cfg.Routing.ProviderLock = config.ProviderLockConfig{Enabled: true}
 				cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 2}
 				cfg.Routing.CircuitBreaker = config.CircuitBreakerConfig{Enabled: true, FailureThreshold: 1, Cooldown: time.Hour}
-				srv, gateway := adaptiveServer(t, cfg)
+				srv, gateway := creditedAdaptiveServer(t, cfg)
 				store := tenant.NewStore()
 				store.Set("synthetic-org", &tenant.OrgConfig{Providers: map[string]*tenant.ProviderConfig{
 					"fast": {Enabled: true, APIKey: "synthetic-provider-key", Models: []string{"different-model"}},
@@ -196,10 +247,17 @@ func TestAdaptiveMixedOperatorOrgBreakers(t *testing.T) {
 				}, false)
 				t.Cleanup(orgCache.EvictAll)
 				srv.handlers.tenantStore, srv.handlers.orgProviderCache = store, orgCache
-				srv.handlers.keyStore = auth.NewKeyStore(cfg.Auth)
-				// Establish the operator failure independently; the following
-				// accepted fast lock exercises only the org's fast credential.
+				// The org has no credentials for slow, so its byok key cannot lock
+				// to it.
 				status, body := adaptiveHTTP(t, gateway, "adaptive-sample", "synthetic-mixed-probe", stream, http.Header{"X-Agentcc-Provider-Lock": {"slow"}})
+				if status != http.StatusForbidden || !strings.Contains(body, "provider_lock_not_allowed") || globalSlowCalls.Load() != 0 {
+					t.Fatalf("byok key lock to operator slow: status=%d calls=%d body=%s", status, globalSlowCalls.Load(), body)
+				}
+				// Establish the operator failure with the org's managed key, which
+				// may lock to the operator's slow while it has credits; the
+				// following accepted fast lock exercises only the org's fast
+				// credential.
+				status, body = adaptiveHTTP(t, gateway, "adaptive-sample", "synthetic-managed-probe", stream, http.Header{"X-Agentcc-Provider-Lock": {"slow"}})
 				if status != http.StatusBadGateway || !strings.Contains(body, "synthetic upstream unavailable") {
 					t.Fatalf("mixed operator priming: status=%d body=%s", status, body)
 				}
@@ -299,9 +357,11 @@ func TestAdaptiveOrgFailoverReportsRoutingProvider(t *testing.T) {
 	}
 }
 
-// An explicit provider lock permits a model fallback on the same operator
-// provider even when the org has no credentials configured for it.
-func TestOrgOnlyLockedOperatorModelFallback(t *testing.T) {
+// An explicit provider lock to an operator provider the org has no credentials
+// for is refused for the org's byok key, before any call. A managed key's lock
+// to it permits a model fallback on that same provider while the key has
+// credits, and is refused before any call when it has none.
+func TestLockedOperatorModelFallbackByKeyType(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		for _, breakerEnabled := range []bool{false, true} {
 			t.Run(fmt.Sprintf("stream=%t/breaker=%t", stream, breakerEnabled), func(t *testing.T) {
@@ -344,7 +404,11 @@ func TestOrgOnlyLockedOperatorModelFallback(t *testing.T) {
 				cfg.Providers = map[string]config.ProviderConfig{
 					"a": {BaseURL: upstream.URL, APIFormat: "openai", Models: []string{"primary-model", "backup-model"}},
 				}
-				cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "synthetic-org", Key: "synthetic-org-probe", KeyType: "byok", Metadata: map[string]string{"org_id": "synthetic-org"}}}
+				cfg.Auth.Keys = []config.AuthKeyConfig{
+					{Name: "synthetic-org", Key: "synthetic-org-probe", KeyType: "byok", Metadata: map[string]string{"org_id": "synthetic-org"}},
+					{Name: "synthetic-managed", Key: "synthetic-managed-probe", KeyType: "managed", CreditBalance: 5, Metadata: map[string]string{"org_id": "synthetic-org"}},
+					{Name: "synthetic-managed-empty", Key: "synthetic-managed-empty-probe", KeyType: "managed", Metadata: map[string]string{"org_id": "synthetic-org"}},
+				}
 				cfg.Routing = config.RoutingConfig{
 					DefaultStrategy: "round-robin",
 					Targets: map[string][]config.RoutingTargetConfig{
@@ -355,13 +419,12 @@ func TestOrgOnlyLockedOperatorModelFallback(t *testing.T) {
 					Failover:       config.FailoverConfig{Enabled: true, MaxAttempts: 1},
 					CircuitBreaker: config.CircuitBreakerConfig{Enabled: breakerEnabled, FailureThreshold: 3, Cooldown: time.Hour},
 				}
-				srv, gateway := adaptiveServer(t, cfg)
+				srv, gateway := creditedAdaptiveServer(t, cfg)
 				store := tenant.NewStore()
 				store.Set("synthetic-org", &tenant.OrgConfig{Providers: map[string]*tenant.ProviderConfig{}})
 				srv.handlers.tenantStore = store
-				srv.handlers.keyStore = auth.NewKeyStore(cfg.Auth)
 
-				// Without a lock, the same key cannot use operator credentials.
+				// Without a lock, the byok key cannot use operator credentials.
 				status, body := adaptiveHTTP(t, gateway, "primary-model", "synthetic-org-probe", stream)
 				if status != http.StatusForbidden || !strings.Contains(body, "not available for this API key") {
 					t.Fatalf("unlocked response: status=%d body=%s", status, body)
@@ -370,7 +433,25 @@ func TestOrgOnlyLockedOperatorModelFallback(t *testing.T) {
 					t.Fatalf("unlocked upstream calls: primary=%d backup=%d", primaryCalls.Load(), backupCalls.Load())
 				}
 
-				status, body, headers := adaptiveHTTPResponse(t, gateway, "primary-model", "synthetic-org-probe", stream, http.Header{"X-Agentcc-Provider-Lock": {"a"}})
+				// A lock does not give the byok key operator credentials either.
+				status, body = adaptiveHTTP(t, gateway, "primary-model", "synthetic-org-probe", stream, http.Header{"X-Agentcc-Provider-Lock": {"a"}})
+				if status != http.StatusForbidden || !strings.Contains(body, "provider_lock_not_allowed") {
+					t.Fatalf("byok key locked response: status=%d body=%s", status, body)
+				}
+				if primaryCalls.Load() != 0 || backupCalls.Load() != 0 {
+					t.Fatalf("byok key locked upstream calls: primary=%d backup=%d", primaryCalls.Load(), backupCalls.Load())
+				}
+
+				// A managed key without credits is refused before any call.
+				status, body = adaptiveHTTP(t, gateway, "primary-model", "synthetic-managed-empty-probe", stream, http.Header{"X-Agentcc-Provider-Lock": {"a"}})
+				if status != http.StatusPaymentRequired || !strings.Contains(body, "insufficient_credits") {
+					t.Fatalf("managed key without credits: status=%d body=%s", status, body)
+				}
+				if primaryCalls.Load() != 0 || backupCalls.Load() != 0 {
+					t.Fatalf("managed key without credits upstream calls: primary=%d backup=%d", primaryCalls.Load(), backupCalls.Load())
+				}
+
+				status, body, headers := adaptiveHTTPResponse(t, gateway, "primary-model", "synthetic-managed-probe", stream, http.Header{"X-Agentcc-Provider-Lock": {"a"}})
 				if status != http.StatusOK || !strings.Contains(body, "synthetic backup response") || !strings.Contains(body, `"model":"backup-model"`) || (stream && !strings.Contains(body, "[DONE]")) {
 					t.Fatalf("locked fallback response: status=%d primary_calls=%d backup_calls=%d body=%s", status, primaryCalls.Load(), backupCalls.Load(), body)
 				}

@@ -7,9 +7,7 @@
       "after_sha256": "0b7f67e150af8c176fd78ba917dcc521dc3791142e35bea9dc4768435682f71f",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:spans",
           "clickhouse:traces",
@@ -34,9 +32,7 @@
       "after_sha256": "b694323ba50d17a4da386a2406f2c7ab4385724c789909a039ba9e4c8a24a9f9",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:tables",
           "clickhouse:trace_session",
@@ -55,9 +51,7 @@
       "after_sha256": "2419ac1788bf09d2d330b36ebdc3bafbe2459032a67129f850fd9bd0d1222672",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:spans",
           "clickhouse:traces",
@@ -187,9 +181,7 @@
       "after_sha256": "2be6a15fb720d2d626218612f2db85f41a1e2992b9b5caf87367819a77556386",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:tracer_eval_logger_v2",
           "clickhouse:derived_metric_inputs",
@@ -209,9 +201,7 @@
       "after_sha256": "4fa7df992ce443f48b762fc32a92deeb72462dbf5e95b3cb300f0eda2b40defc",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:traces",
           "clickhouse:end_users",
@@ -230,9 +220,7 @@
       "after_sha256": "dff689bb225f2bcfb88b91a939360dc7662aeb0f506ac94d29f5246f6a3c39e5",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:derived_metric_inputs",
           "clickhouse:derived_metric_results",
@@ -251,9 +239,7 @@
       "after_sha256": "e88235107f75989a91a34d95a8ebedf9a80ffbf023dd5b5fbcc2f2e71340a8e0",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:derived_metrics",
           "clickhouse:derived_metric_results",
@@ -271,9 +257,7 @@
       "after_sha256": "b9e0f8c2f98d2e4c841a10a86090402b54996bcd27410d7fe669bc92b20c4fc7",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:metric_field_values",
           "clickhouse:metric_field_values_checkpoint"
@@ -290,9 +274,7 @@
       "after_sha256": "ef1af79febc7ec2c84d5fe195faac1f398d89d1461c2a6cf96bd848faf4e2af1",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:metric_bucket_totals",
           "clickhouse:metric_bucket_totals_checkpoint"
@@ -309,12 +291,8 @@
       "after_sha256": "a3fc02928574adf70fab7ed870aa3920529b049bd1d4c0b936b52c4be121306d",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
-        "tables": [
-          "clickhouse:metric_unit_state"
-        ],
+        "risk_classes": ["clickhouse_change"],
+        "tables": ["clickhouse:metric_unit_state"],
         "mitigation": "CREATE IF NOT EXISTS adds an empty project-hash-partitioned queue store with candidate indexes and no TTL. No existing table or source data is rewritten. Rerun after verifying the physical shape; on rollback stop the new writer and keep the queue and its tombstones, or restore the sealed snapshot.",
         "review": "https://github.com/future-agi/future-agi/pull/3588#discussion_r4642126126",
         "reviewer": "nik13",
@@ -327,12 +305,8 @@
       "after_sha256": "9c425e11fd0c655c3d7aa020f8b73633ada10d677991ebff2f851d88dfe94fb5",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
-        "tables": [
-          "clickhouse:metric_source_dependencies"
-        ],
+        "risk_classes": ["clickhouse_change"],
+        "tables": ["clickhouse:metric_source_dependencies"],
         "mitigation": "CREATE IF NOT EXISTS adds an empty project-hash-partitioned dependency store with no TTL, MV or backfill. Runtime publishes it alongside fields and queue state; separate explicitly governed expiry removes private revisions. On rollback, stop new writes and retain the store and its preimages unless restoring the sealed snapshot.",
         "review": "https://github.com/future-agi/future-agi/pull/3588#discussion_r4642126126",
         "reviewer": "nik13",
@@ -345,12 +319,8 @@
       "after_sha256": "07568404ebbf726fb4af38f515feb6b52c038ff37ee3766dd61db497dc3d7c7e",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
-        "tables": [
-          "clickhouse:metric_bucket_retired_parts"
-        ],
+        "risk_classes": ["clickhouse_change"],
+        "tables": ["clickhouse:metric_bucket_retired_parts"],
         "mitigation": "Repeatable CREATE IF NOT EXISTS adds an empty monthly-partitioned retired-parts store; no SQL backfill, TTL or existing-table mutation. Runtime commits anonymous sufficient statistics before removing evidence. Preserve published retired parts on code rollback; use the sealed snapshot for exact rollback rather than dropping the store.",
         "review": "https://github.com/future-agi/future-agi/pull/3588#discussion_r4642126126",
         "reviewer": "nik13",
@@ -363,9 +333,7 @@
       "after_sha256": "925db936d293edc91e067fce4a0f0a9eb5b1ebe3ed09e14c908a798ac56b5015",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:list_current_root_facts",
           "clickhouse:list_current_members"
@@ -382,12 +350,8 @@
       "after_sha256": "22a5fae22c7240224856a0993d20f550b20b243af061da1a5b1f37c2846d0866",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
-        "tables": [
-          "clickhouse:list_current_user_activity"
-        ],
+        "risk_classes": ["clickhouse_change"],
+        "tables": ["clickhouse:list_current_user_activity"],
         "mitigation": "CREATE IF NOT EXISTS adds an empty activity store; no TTL, existing rewrite or SQL backfill. Runtime records current span activity and retracts the previous canonical-user key in the same publication attempt. Stop new publication on rollback and preserve retained rows or restore the sealed snapshot; do not drop activity without checking consumers.",
         "review": "https://github.com/future-agi/future-agi/pull/3588#discussion_r4642126126",
         "reviewer": "nik13",
@@ -400,9 +364,7 @@
       "after_sha256": "7e735f698ab4dcc8c38a6c47075a8050f52aa802e6bc25ebadfc96b9f780a0e6",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:derived_metric_inputs",
           "clickhouse:derived_metric_snapshot_units",
@@ -453,9 +415,7 @@
       "after_sha256": "dafcb7c8f0556544087dd5c71ef6b4bd257902defbb0677f4ef8255c6a36f93d",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:metric_field_values",
           "clickhouse:metric_field_values_checkpoint",
@@ -512,10 +472,7 @@
       "after_sha256": "f2448dbfe5db5dad3d6d7b017c196f937716b0420cc9bb35cf07ea79b93c8711",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change",
-          "clickhouse_rewrite"
-        ],
+        "risk_classes": ["clickhouse_change", "clickhouse_rewrite"],
         "tables": [
           "clickhouse:tables",
           "clickhouse:parts",
@@ -576,9 +533,7 @@
       "after_sha256": "e84c785657c9d967ed4af454e82c9f0b77417ff186a296967206cdf48387e868",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:metric_field_values",
           "clickhouse:metric_field_values_checkpoint"
@@ -595,9 +550,7 @@
       "after_sha256": "44302f30e2e3bae3a3120be7403a2f2465da5d34fbc79ed03b46411c158a954f",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:spans",
           "clickhouse:end_user_id_remap",
@@ -651,9 +604,7 @@
       "after_sha256": "6c52bafb2c3f90f27f283614b60fc4288db928a949e88e68506337e283a79f49",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:spans",
           "clickhouse:end_user_id_remap",
@@ -679,9 +630,7 @@
       "after_sha256": "ab7f1b01cf74d399630c87f541c88dd2d5c7ca29da2dd649851f110969b42b52",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:spans",
           "clickhouse:end_user_id_remap",
@@ -700,9 +649,7 @@
       "after_sha256": "473950a5fe018504ccdac4b96fb9623c783b64e3dec1f37628aadc3aeee43246",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:eval_per_config",
           "clickhouse:eval_per_config_mv",
@@ -733,13 +680,11 @@
     },
     {
       "path": "futureagi/tfc/management/commands/bootstrap_install.py",
-      "before_sha256": "46ca8571505b08339bc91588b5001bcfc48ff7539ca50232eb3d97fb1c307652",
+      "before_sha256": "1f6504e06ce50f8f2e9feab146b2d6252fc73977489e906ced4a4a2b28ecc080",
       "after_sha256": "b92f73cbc876f4df2ae393f10db8b4d651b12584ab58d6408fb79f7580481bf0",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:eval_per_config",
           "clickhouse:eval_per_config_mv",
@@ -762,26 +707,22 @@
           "clickhouse:derived_metric_snapshot_buckets",
           "clickhouse:schema_versions"
         ],
-        "mitigation": "Adds only an advisory seed_ready_environments step after migrate and seed_system_evals, before the ClickHouse steps. It issues no ClickHouse statement, does not reorder the native or Metrics schema steps and touches no table the gate tracks. Each archive is refused unless its size and SHA-256 match the pinned list; downloads have a timeout and a size cap. A failure (including no network) is logged and the bootstrap continues.",
-        "review": "https://github.com/future-agi/future-agi/pull/4554#discussion_r4731885234",
+        "mitigation": "Two reviewed changes since main, unchanged here. (1) Adds only the Metrics schema step; existing statements are unchanged. While METRICS_ENABLED is on it runs the packaged receipt-based runner on files 009, 011 and 028-038 (CREATE/ADD COLUMN IF NOT EXISTS and view replacement; 011's materialized view is protected by its receipt). No backfill, mutation or TTL change, never --force, skipped on hosted production. A failure or drift is logged at ERROR and startup continues with only Metrics unavailable. Rollback: older code ignores the new tables; no data is dropped. (2) Adds only an advisory seed_ready_environments step after migrate and seed_system_evals, before the ClickHouse steps. It issues no ClickHouse statement, does not reorder the native or Metrics schema steps and touches no table the gate tracks. Each archive is refused unless its size and SHA-256 match the pinned list; downloads have a timeout and a size cap. A failure (including no network) is logged and the bootstrap continues.",
+        "review": "https://github.com/future-agi/future-agi/pull/5144#discussion_r4753010168",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
     },
     {
       "path": "futureagi/tracer/queries/scan_clustering.py",
-      "before_sha256": "a50f8e7c1fe3a6342301757ed3a650f1200f830c3fdba7a4ebcb2f05400144a3",
-      "after_sha256": "6a0e6c562753ffe92f9606034d05582f77336dd3576c806dd4b2677a1f47f577",
+      "before_sha256": "6a0e6c562753ffe92f9606034d05582f77336dd3576c806dd4b2677a1f47f577",
+      "after_sha256": "98667ae3e2d38f4f4da4c8068521a1e52b36083ab4e2a7b005ce91324fa0a336",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
-        "tables": [
-          "clickhouse:cluster_centroids"
-        ],
-        "mitigation": "No ClickHouse statement is added, removed or edited. The only schema/mutation statement in this file is the pre-existing lightweight ALTER TABLE cluster_centroids DELETE in delete_cluster_centroid; it moved because Postgres-only membership and lock code above it changed (issue status default, bind_scan_occurrence, ordered issue locks in _merge_pg).",
-        "review": "https://github.com/future-agi/future-agi/pull/3560#discussion_r4690931478",
+        "risk_classes": ["clickhouse_change"],
+        "tables": ["clickhouse:cluster_centroids"],
+        "mitigation": "No ClickHouse statement is added, removed or edited. The only ClickHouse statement in this file is the pre-existing ALTER TABLE cluster_centroids DELETE in delete_cluster_centroid; this PR only adds FeedIssueStatus.REOPENED to the Postgres-only _TRIAGED tuple.",
+        "review": "https://github.com/future-agi/future-agi/pull/5666#discussion_r4787104125",
         "reviewer": "NVJKKartik",
         "large_volume_rehearsal": true
       }
@@ -792,13 +733,8 @@
       "after_sha256": "fbedc1ca703f09eb14519d61afd6b5eb997a9cd2be3b5d89e9bbb8345833b08d",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
-        "tables": [
-          "clickhouse:trajectory_items",
-          "clickhouse:spans"
-        ],
+        "risk_classes": ["clickhouse_change"],
+        "tables": ["clickhouse:trajectory_items", "clickhouse:spans"],
         "mitigation": "Additive and not applied automatically anywhere (FI_SKIP_CH25_MIGRATION=1; OSS bootstrap does not create it). CREATE TABLE IF NOT EXISTS trajectory_items (empty, project-bucket partitions, no TTL) and six ADD COLUMN IF NOT EXISTS on spans with constant defaults, no MATERIALIZED. Large-volume rehearsal r040 on 10M spans: single node 0.58 s apply, every active part unchanged by name/rows/bytes/mtime, 040 adds no mutation, content fingerprint unchanged, defaults read on all 10M rows, span-list p95 1685->1654 ms; 2-replica prod_cluster 0.93 s apply under 12,500 live inserts all present on both replicas, no pre-existing part rewritten, no mutation; reruns nothing_to_apply. Rollback: keep the additive objects; readers ignore them while FI_TRAJECTORY_STORE_READ_ENABLED is off. evidence r040-results.tgz sha256 d3f80bd66518708897f59d7adc161c126d21516462e190a4957a4d1a0f98f329 (28 Nov, CH 25.3.14.14, head d37735fc9b).",
         "review": "https://github.com/future-agi/future-agi/pull/4347#discussion_r4726103539",
         "reviewer": "nik13",
@@ -811,9 +747,7 @@
       "after_sha256": "35108df1b4591fab977eeb29e4cca47b86cd085a71615a0a2c7a9b4f1911f2b1",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:spans",
           "clickhouse:schema_versions",
@@ -864,9 +798,7 @@
       "after_sha256": "9bb9271baca37e1c256bb4f12389a8e600c0df15b8f55e93c072afa6f3fd1cb5",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:simulate_agent_definition",
           "clickhouse:schema_versions"
@@ -878,32 +810,12 @@
       }
     },
     {
-      "path": "futureagi/tracer/services/clickhouse/schema.py",
-      "before_sha256": "3d9f37dfa0bf8bb92de2331c4cea6852517fa499a74478f1ba1d210a74d29185",
-      "after_sha256": "6cf050bc0ba40b69819952ec415e5fa4121306b23bd22cdde55020bae202dd0f",
-      "declaration": {
-        "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
-        "tables": [
-          "clickhouse:simulate_agent_definition"
-        ],
-        "mitigation": "Fresh-install DDL for simulate_agent_definition gains the same three nullable columns as cdc_003, so new and upgraded installs converge on one shape. CREATE TABLE IF NOT EXISTS only; no change to existing tables or data.",
-        "review": "https://github.com/future-agi/future-agi/pull/4720#discussion_r4729448272",
-        "reviewer": "nik13",
-        "large_volume_rehearsal": true
-      }
-    },
-    {
       "path": "futureagi/tracer/services/clickhouse/oss_outbox_cdc.py",
       "before_sha256": "88157a90cd2ef1118dc3ace72911828b3653fa4b8b1543fcb54c669f2a7526be",
       "after_sha256": "c04232e70334193b537fbaf0acc77941a272a91d8e142dfba4019ca58d80ee93",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:simulate_agent_definition",
           "clickhouse:tables",
@@ -921,9 +833,7 @@
       "after_sha256": "4cbd2a302a6d6b2d242d439e918cee9d055f9f210ef0aeb89dc047977a67b479",
       "declaration": {
         "schema_version": 1,
-        "risk_classes": [
-          "clickhouse_change"
-        ],
+        "risk_classes": ["clickhouse_change"],
         "tables": [
           "clickhouse:observed_attribute_keys",
           "clickhouse:observed_attribute_values"
@@ -933,6 +843,115 @@
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
+    },
+    {
+      "path": "futureagi/scripts/peerdb-init.sh",
+      "before_sha256": "3094faa54009e8a2ad812285baca50cf6b5735e5092740a1d7deaca11a47771b",
+      "after_sha256": "e8a2b6ae913f88c0c02cc582f3ac598876830fe652541cf6199b8dcb69051d9a",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:usage_apicalllog"
+        ],
+        "mitigation": "Operator-run PeerDB init script only (never on deploy, migrate or update). When usage_apicalllog exists without eval_score, it is renamed to a dated usage_apicalllog_bak_<timestamp> table and recreated instead of dropped; a failed CREATE renames the backup back, and any other error leaves the table untouched. CREATE DATABASE IF NOT EXISTS is unchanged. No data is dropped; removing the backup is left to the operator. Rollback: rename the backup table back to usage_apicalllog.",
+        "review": "https://github.com/future-agi/future-agi/pull/5522#discussion_r4783263666",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/schema.py",
+      "before_sha256": "6cf050bc0ba40b69819952ec415e5fa4121306b23bd22cdde55020bae202dd0f",
+      "after_sha256": "aa5b4e116349bb2adce62f8912a0a47919b735a13ad98f76f1560ad299e7fa32",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:model_hub_cell",
+          "clickhouse:model_hub_column",
+          "clickhouse:model_hub_dataset",
+          "clickhouse:model_hub_promptlabel",
+          "clickhouse:model_hub_prompttemplate",
+          "clickhouse:model_hub_promptversion",
+          "clickhouse:model_hub_row",
+          "clickhouse:model_hub_score",
+          "clickhouse:simulate_agent_definition",
+          "clickhouse:simulate_agent_version",
+          "clickhouse:simulate_call_execution",
+          "clickhouse:simulate_run_test",
+          "clickhouse:simulate_scenarios",
+          "clickhouse:simulate_test_execution",
+          "clickhouse:trace_annotation",
+          "clickhouse:trace_session",
+          "clickhouse:tracer_enduser",
+          "clickhouse:tracer_eval_logger",
+          "clickhouse:tracer_observation_span",
+          "clickhouse:tracer_trace",
+          "clickhouse:usage_apicalllog"
+        ],
+        "mitigation": "Fresh-install DDL only: every PeerDB CDC landing CREATE declares _peerdb_synced_at DateTime64(6) DEFAULT now64(6), so PeerDB normalize (which leaves the column to its default) records the arrival time. CREATE TABLE IF NOT EXISTS: existing tables and stored rows are unchanged; existing clusters get the default only through the operator files.",
+        "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/v2/schema/operator/_041_cdc_synced_at_default_eu.sql",
+      "before_sha256": null,
+      "after_sha256": "9e01bbbeca49330bde50fa6383eef6d6be3c5fabb8ebb7e052018dafdb7befb2",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:tracer_eval_logger",
+          "clickhouse:trace_annotation",
+          "clickhouse:model_hub_score",
+          "clickhouse:model_hub_dataset",
+          "clickhouse:model_hub_column",
+          "clickhouse:model_hub_row",
+          "clickhouse:model_hub_cell",
+          "clickhouse:simulate_test_execution",
+          "clickhouse:simulate_call_execution",
+          "clickhouse:usage_apicalllog",
+          "clickhouse:simulate_scenarios",
+          "clickhouse:simulate_agent_definition",
+          "clickhouse:simulate_agent_version",
+          "clickhouse:simulate_run_test",
+          "clickhouse:model_hub_promptversion",
+          "clickhouse:model_hub_prompttemplate",
+          "clickhouse:model_hub_promptlabel"
+        ],
+        "mitigation": "Operator-run on EU only, by name: ALTER TABLE ... MODIFY COLUMN _peerdb_synced_at DEFAULT now64(6) on the 17 landing tables. Default only: the column type is kept, no part is rewritten (metadata-only; the sidecar test asserts zero mutations), stored rows keep 1970-01-01, and new arrivals get their time. Rollback: MODIFY COLUMN ... REMOVE DEFAULT.",
+        "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/v2/schema/operator/_042_cdc_synced_at_default_us.sql",
+      "before_sha256": null,
+      "after_sha256": "0e31c6000309dc230929f2e14d9f21fa356b1a1743513cb4b05664c156dd5ae8",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:tracer_eval_logger"
+        ],
+        "mitigation": "Operator-run on US only, by name: ALTER TABLE default.tracer_eval_logger MODIFY COLUMN _peerdb_synced_at DEFAULT now64(6). Default only, type kept, no part rewritten; the other US landing tables already have PeerDB DEFAULT now64() and are untouched. Stored rows keep 1970-01-01. Rollback: MODIFY COLUMN ... REMOVE DEFAULT.",
+        "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
     }
+
   ]
 }

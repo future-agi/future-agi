@@ -5,6 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { isContractedApiPath } from "src/api/contracts/api-surface";
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
 import { envStatusFor } from "src/sections/simulate/environments/helpers/harnessJobToRow";
 
@@ -32,9 +33,13 @@ export const toRun = (raw) => ({
   errored: raw.outcome_errored ?? null,
   noScore: raw.outcome_no_score ?? null,
   skipped: raw.outcome_skipped ?? null,
-  // The run's trial pass, as its header and the environment's runs list read it; null when no trial passed or failed.
-  passRate: raw.trial_pass_rate,
-  // The trials behind that rate, and those left out of it.
+  // The run's pass rate, as its run page, compare and the environment's runs list read it (`graded_pass_rate`: calls
+  // passed over calls that passed or failed); null when none did, or when an older server sends no such field.
+  passRate: raw.graded_pass_rate ?? null,
+  // The calls behind that rate: passed, over its base.
+  passPassed: raw.graded_passed,
+  passMeasured: raw.graded_measured,
+  // The run's trial reliability (errors and trials not started from the seed left out), never shown as its pass rate.
   trialsPassed: raw.trials_passed,
   trialsEvaluated: raw.trials_evaluated,
   trialsInconclusive: raw.trials_inconclusive,
@@ -66,6 +71,8 @@ export const toVersion = (v) => ({
         message: v.check_failure.message ?? "",
         retryable: !!v.check_failure.retryable,
         missing: v.check_failure.missing ?? [],
+        invalid: v.check_failure.invalid ?? [],
+        files: v.check_failure.files ?? [],
       }
     : null,
   environmentsCount: v.environments_count ?? 0,
@@ -88,6 +95,11 @@ export const mapAgentDetail = (raw) => ({
   name: raw.agent_name,
   assistantId: raw.assistant_id || null,
   provider: raw.provider || null,
+  apiKey: raw.api_key || null,
+  websocketUrl: raw.websocket_url || null,
+  livekitUrl: raw.livekit_url || null,
+  livekitAgentName: raw.livekit_agent_name || null,
+  livekitApiKey: raw.livekit_api_key || null,
   createdAt: raw.created_at ?? null,
   activeVersionId: raw.active_version?.id ?? null,
   activeVersionNumber: raw.active_version?.version_number ?? null,
@@ -99,7 +111,14 @@ export const mapAgentDetail = (raw) => ({
   testedByEnvironment: !!raw.tested_by_environment,
   observabilityEnabled: raw.observability_enabled,
   observeProject: raw.observe_project
-    ? { id: raw.observe_project.id, name: raw.observe_project.name }
+    ? {
+        id: raw.observe_project.id,
+        name: raw.observe_project.name,
+        hasTraces:
+          typeof raw.observe_project.has_traces === "boolean"
+            ? raw.observe_project.has_traces
+            : null,
+      }
     : null,
   agentType: raw.agent_type ?? null,
   description: raw.description || null,
@@ -147,15 +166,18 @@ export const mapVersionDetail = (raw) => ({
   participants: raw.participants,
 });
 
-export function useAgentDetail(agentId) {
+export async function fetchAgentDetailRaw(agentId) {
+  return unwrap(
+    (await axios.get(endpoints.agentDefinitions.detail(agentId))).data,
+  );
+}
+
+export function useAgentDetail(agentId, { enabled = true } = {}) {
   return useQuery({
     queryKey: agentDetailQueryKey(agentId),
-    queryFn: async () =>
-      unwrap(
-        (await axios.get(endpoints.agentDefinitions.detail(agentId))).data,
-      ),
+    queryFn: () => fetchAgentDetailRaw(agentId),
     select: mapAgentDetail,
-    enabled: !!agentId,
+    enabled: !!agentId && enabled,
   });
 }
 
@@ -198,7 +220,11 @@ export function useAgentRuns(agentId, { limit = 5 } = {}) {
   });
 }
 
-export function useAgentVersion(agentId, versionId) {
+export function useAgentVersion(
+  agentId,
+  versionId,
+  { pollCheck = false } = {},
+) {
   return useQuery({
     queryKey: ["agents", "version", agentId, versionId],
     queryFn: async () =>
@@ -211,6 +237,12 @@ export function useAgentVersion(agentId, versionId) {
       ),
     select: mapVersionDetail,
     enabled: !!agentId && !!versionId,
+    refetchInterval: pollCheck
+      ? (query) =>
+          !query.state.data || query.state.data.preflight_status === "pending"
+            ? CHECK_POLL_MS
+            : false
+      : false,
   });
 }
 
@@ -239,6 +271,36 @@ export function useStoredAgent(agentId, versionId, { enabled = true } = {}) {
   });
 }
 
+// The names of a version's env values, never a value: each with whether the
+// reading lists it as required and whether the test environment makes it
+// itself, and the required names it has no value for.
+export const toVersionValues = (d) => ({
+  names: (d?.names ?? []).map((one) => ({
+    name: one.name,
+    required: !!one.required,
+    madeByEnvironment: !!one.made_by_environment,
+    providerKey: !!one.provider_key,
+  })),
+  missingRequired: d?.missing_required_names ?? [],
+  madeByEnvironment: d?.made_by_environment ?? [],
+});
+
+export function useAgentVersionValues(agentId, versionId) {
+  return useQuery({
+    queryKey: ["agents", "version", agentId, versionId, "values"],
+    queryFn: async () =>
+      unwrap(
+        (
+          await axios.get(
+            endpoints.agentDefinitions.versionValues(agentId, versionId),
+          )
+        ).data,
+      ),
+    select: toVersionValues,
+    enabled: !!agentId && !!versionId,
+  });
+}
+
 const ENVIRONMENTS_PAGE = 100;
 
 // Every page, newest first: the tab lists all that the agent's count counts, so a new
@@ -260,7 +322,7 @@ const listAgentEnvironments = async (agentId) => {
   }
 };
 
-export function useAgentEnvironments(agentId) {
+export function useAgentEnvironments(agentId, { enabled = true } = {}) {
   return useQuery({
     queryKey: ["agents", "environments", agentId],
     queryFn: () => listAgentEnvironments(agentId),
@@ -277,7 +339,7 @@ export function useAgentEnvironments(agentId) {
         policy: toPolicy(e.agent_policy),
         lastRun: e.last_run ? toRun(e.last_run) : null,
       })),
-    enabled: !!agentId,
+    enabled: !!agentId && enabled,
   });
 }
 
@@ -288,6 +350,9 @@ const invalidateVersions = (queryClient, agentId) =>
       queryKey: ["agent-definition-versions", agentId],
     }),
     queryClient.invalidateQueries({ queryKey: ["agents", "version", agentId] }),
+    queryClient.invalidateQueries({
+      queryKey: ["agents", "build-preflight", agentId],
+    }),
   ]);
 
 export function useDeleteAgent(agentId) {
@@ -300,29 +365,103 @@ export function useDeleteAgent(agentId) {
   });
 }
 
-export function useSetObservability(agentId) {
+export function useEditVoiceCredentials(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ enabled }) =>
+    mutationFn: (body) =>
+      axios.put(endpoints.agentDefinitions.edit(agentId), body),
+    onSuccess: () => invalidateVersions(queryClient, agentId),
+  });
+}
+
+export function useEditAgentConnection(agentId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body) =>
+      axios.put(endpoints.agentDefinitions.edit(agentId), body),
+    onSuccess: () =>
+      Promise.all([
+        invalidateVersions(queryClient, agentId),
+        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+      ]),
+  });
+}
+
+export function useSetObservability(agentId, { errorHandled = false } = {}) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    ...(errorHandled ? { meta: { errorHandled: true } } : {}),
+    mutationFn: (/** @type {{ enabled: boolean }} */ { enabled }) =>
       axios.put(endpoints.agentDefinitions.edit(agentId), {
         observability_enabled: enabled,
       }),
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: agentDetailQueryKey(agentId) }),
+      Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: agentDetailQueryKey(agentId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["agents", "build-preflight", agentId],
+        }),
+        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+      ]),
   });
 }
 
-// Links a code agent to the Observe project its production traces land in;
-// a null projectId clears it. The observability switch is left as it is.
-export function useLinkObserveProject(agentId) {
+// Links an agent to the tracing project its production traces land in, or
+// reserves a new empty project; a null projectId clears the link.
+export function useLinkObserveProject(agentId, { errorHandled = false } = {}) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ projectId }) =>
-      axios.put(endpoints.agentDefinitions.edit(agentId), {
-        production_project_id: projectId,
-      }),
+    ...(errorHandled ? { meta: { errorHandled: true } } : {}),
+    mutationFn: (
+      /** @type {{ projectId?: string | null, projectName?: string, reserveProject?: boolean, confirmMove?: boolean }} */ input,
+    ) => {
+      const body = {};
+      if (input.reserveProject) {
+        body.reserve_project = true;
+        if (input.projectName?.trim()) {
+          body.production_project_name = input.projectName.trim();
+        }
+      } else {
+        body.production_project_id = input.projectId ?? null;
+        if (input.confirmMove) body.confirm_move = true;
+      }
+      return axios.put(endpoints.agentDefinitions.edit(agentId), body);
+    },
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: agentDetailQueryKey(agentId) }),
+      Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: agentDetailQueryKey(agentId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["agents", "build-preflight", agentId],
+        }),
+        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+        queryClient.invalidateQueries({ queryKey: ["project-list-observe"] }),
+      ]),
+  });
+}
+
+const TRACING_PR_TEMPLATE =
+  "/simulate/agent-definitions/{agent_id}/tracing-pr/";
+
+export const isTracingPrAvailable = () =>
+  isContractedApiPath(TRACING_PR_TEMPLATE);
+
+export function useOpenTracingPr(agentId) {
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async () => {
+      if (!isTracingPrAvailable()) {
+        throw new Error("Draft pull request setup is not available yet.");
+      }
+      const url = TRACING_PR_TEMPLATE.replace(
+        "{agent_id}",
+        encodeURIComponent(String(agentId)),
+      );
+      return unwrap((await axios.post(url, {})).data);
+    },
   });
 }
 
@@ -357,7 +496,13 @@ export function useChangeVersion(agentId) {
           body,
         )
       ).data,
-    onSuccess: () => invalidateVersions(queryClient, agentId),
+    // The values sent are not kept once the form is gone.
+    gcTime: 0,
+    onSuccess: () =>
+      Promise.all([
+        invalidateVersions(queryClient, agentId),
+        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+      ]),
   });
 }
 
@@ -440,6 +585,8 @@ export function useBuildPreflight(agentId, versionId, { enabled = true } = {}) {
         })
       ).data,
     enabled: !!agentId && enabled,
+    staleTime: 0,
+    refetchOnMount: "always",
   });
 }
 

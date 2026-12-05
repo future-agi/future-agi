@@ -38,7 +38,10 @@ from simulate.selectors.held_back import (
     version_verify,
 )
 from simulate.selectors.runs import user_environment_runs, user_executions, user_runs
-from simulate.services.harness_environment import annotate_for_list, environment_row
+from simulate.services.harness_environment import (
+    environment_row,
+    environment_run_counts,
+)
 from simulate.services.harness_verify import (
     ensure_held_back,
     pick_held_back,
@@ -52,12 +55,14 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     create_selected_harness_run,
     project_terminal_job_onto_run,
+    requested_scenario_keys,
 )
 from simulate.services.hosted_harness_gateway import (
     FAILURE_CAUSES,
     RUNTIME_VALIDATION_FAILED,
 )
 from simulate.services.run_compare import wilson_interval
+from simulate.services.run_results_v3_scoring import LiveEval, LiveEvals
 from simulate.tests.test_agent_fix_services import (
     KEYS,
     _executions,
@@ -101,6 +106,7 @@ VERIFY_FIELDS = {
     "limited_validation",
     "held_back_by",
     "locked_version",
+    "read_cases_left_out",
 }
 
 
@@ -779,11 +785,43 @@ class TestVerifyApi:
             "limited_validation": True,
             "held_back_by": "sample",
             "locked_version": None,
+            "read_cases_left_out": 0,
         }
         text = json.dumps(body)
         names = executions[0].source_scenario.scenario.name
         for hidden in (key, names, "refunded"):
             assert hidden not in text
+
+    def test_a_trial_the_run_results_fail_on_a_required_eval_counts_as_failed(
+        self, settings, environment
+    ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+        run = _verify(environment, _second_agent(environment), trials=1)
+        execution = _executions(run).first()
+        call = execution.call_execution
+        _receipt(call, execution.source_scenario.scenario_key, {"refunded": True})
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.call_metadata = {**call.call_metadata, "harness_outcome_status": "passed"}
+        call.save(update_fields=["status", "call_metadata"])
+        required = LiveEvals(
+            {"policy": LiveEval(SimpleNamespace(config={"required": True}), None)}
+        )
+
+        with (
+            patch(
+                "simulate.services.run_results_v3_scoring.live_eval_specs",
+                return_value=required,
+            ) as specs,
+            patch(
+                "simulate.services.run_results_v3.call_outcome",
+                return_value="failed",
+            ) as outcome,
+        ):
+            result = verify_result(run)
+
+        specs.assert_called_once_with(run.run_test_id)
+        assert outcome.call_count == 1
+        assert (result["passed"], result["failed"]) == (0, 1)
 
     def test_repeat_post_returns_the_same_verify(self, api_client, environment, keys):
         candidate = _second_agent(environment)
@@ -899,6 +937,106 @@ class TestVerifyApi:
         )
 
 
+class TestCodingAgentExclude:
+    """An exclude is resolved from the cases a coding agent may read: a held-back one
+    reads as unknown, and is never run."""
+
+    def _both(self, api_client, environment, keys, exclude, only=None):
+        if only == "run":
+            return self._run(api_client, environment, keys, exclude)
+        plan = api_client.get(
+            f"{BASE}/{environment.id}/run-plan/",
+            {"exclude_scenario_keys": ",".join(exclude)},
+            HTTP_X_API_KEY=keys.coder.api_key,
+            HTTP_X_SECRET_KEY=keys.coder.secret_key,
+        )
+        if only == "plan":
+            return plan
+        return plan, self._run(api_client, environment, keys, exclude)
+
+    def _run(self, api_client, environment, keys, exclude):
+        return _as(
+            api_client,
+            keys.coder,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"exclude_scenario_ids": exclude, "trials": 1},
+            HTTP_IDEMPOTENCY_KEY=f"coder-exclude-{exclude[0]}",
+        )
+
+    def test_a_held_back_case_reads_as_an_unknown_one(
+        self, api_client, environment, keys
+    ):
+        _hold(environment, [KEYS[1]])
+
+        held = self._both(api_client, environment, keys, [KEYS[1]])
+        unknown = self._both(api_client, environment, keys, ["no-such-case"])
+
+        for (plan, run), name in ((held, KEYS[1]), (unknown, "no-such-case")):
+            for response in (plan, run):
+                assert response.status_code == 400, response.content
+                assert response.json()["error"] == "scenario_selection_unknown"
+                assert (
+                    response.json()["message"]
+                    == f"{name} is not in this scenario version"
+                )
+
+    @pytest.mark.parametrize("first", ["plan", "run"])
+    def test_its_first_call_holds_back_before_the_exclude_is_read(
+        self, api_client, environment, keys, first, monkeypatch
+    ):
+        # The set the first call chooses, pinned rather than left to the hash.
+        monkeypatch.setattr(
+            "simulate.services.harness_verify._pick",
+            lambda seed, keys, count: [key for key in keys if key == KEYS[0]],
+        )
+        assert held_back(environment) is None
+
+        answer = self._both(api_client, environment, keys, [KEYS[0]], only=first)
+
+        environment.refresh_from_db()
+        assert held_back(environment).scenario_keys == (KEYS[0],)
+        assert answer.status_code == 400, answer.content
+        assert (answer.json()["error"], answer.json()["message"]) == (
+            "scenario_selection_unknown",
+            f"{KEYS[0]} is not in this scenario version",
+        )
+
+    def test_it_runs_the_suite_without_its_held_back_and_excluded_cases(
+        self, api_client, environment, keys, user
+    ):
+        names = [*NAMES, "report_lost_item"]
+        _new_default_suite(environment, user, names)
+        _proved_on(environment, environment.environment_version)
+        suite = [_key(name) for name in names]
+        _hold(environment, [suite[1]])
+
+        run = self._run(api_client, environment, keys, [suite[2]])
+
+        assert run.status_code == 202, run.content
+        metadata = HostedHarnessJob.no_workspace_objects.get(
+            id=run.json()["job_id"]
+        ).payload["metadata"]
+        expected = [suite[0], suite[3]]
+        assert requested_scenario_keys(metadata) == expected
+        assert metadata["selected_scenario_keys"] == expected
+
+    def test_excluding_every_case_it_reads_runs_no_held_back_one(
+        self, api_client, environment, keys
+    ):
+        _hold(environment, [KEYS[1]])
+
+        plan, run = self._both(api_client, environment, keys, [KEYS[0]])
+
+        for response in (plan, run):
+            assert response.status_code == 400, response.content
+            assert response.json()["error"] == "scenario_selection_empty"
+        assert KEYS[1] not in plan.content.decode() + run.content.decode()
+        assert not HostedHarnessJob.no_workspace_objects.filter(
+            environment=environment
+        ).exists()
+
+
 class TestVerifyRunsStayOutOfTheUsersRuns:
     @pytest.fixture
     def runs(self, environment):
@@ -932,11 +1070,7 @@ class TestVerifyRunsStayOutOfTheUsersRuns:
         assert user_executions().filter(id=plain.id).exists()
 
     def test_the_environments_run_count(self, environment, runs):
-        annotated = annotate_for_list(
-            HostedHarnessJob.no_workspace_objects.filter(id=environment.id)
-        ).get()
-
-        assert annotated.simulation_run_count == 1
+        assert environment_run_counts([environment.id]) == {environment.id: 1}
         assert environment_row(environment)["runs_count"] == 1
 
     def test_the_run_history(self, auth_client, environment, runs):
@@ -1141,7 +1275,7 @@ class TestWithoutASuiteVersion:
         coder = SimpleNamespace(org_api_key=keys.coder)
         person = SimpleNamespace(org_api_key=keys.user)
         with patch(
-            "simulate.services.harness_verify.ensure_held_back", return_value=None
+            "simulate.services.harness_verify.read_held_back", return_value=None
         ):
             with pytest.raises(HostedHarnessError) as refused:
                 _held_back_from(coder, environment)
@@ -1194,6 +1328,50 @@ class TestWhatACodingAgentReads:
             key for key in every if key != hidden
         ]
         assert hidden not in coder.content.decode()
+
+    def test_a_page_counts_and_searches_without_the_held_back_cases(
+        self, api_client, environment, keys
+    ):
+        path = (
+            f"{BASE}/{environment.id}/versions/suite/"
+            f"{environment.suite_version_id}/members/"
+        )
+        _as(api_client, keys.coder, "get", path)
+        environment.refresh_from_db()
+        hidden = held_back(environment).scenario_keys[0]
+        every = _suite_keys(environment)
+        path += "page/"
+
+        page = _as(api_client, keys.coder, "get", path, {"limit": 1})
+        searched = _as(api_client, keys.coder, "get", path, {"search": hidden})
+        person = _as(api_client, keys.user, "get", path, {"search": hidden})
+
+        assert page.status_code == searched.status_code == 200, page.content
+        assert page.json()["total"] == len(every) - 1
+        assert hidden not in page.content.decode()
+        assert searched.json() == {"items": [], "next": None, "total": 0}
+        assert [row["scenario_key"] for row in person.json()["items"]] == [hidden]
+
+    def test_a_page_of_a_split_is_refused(self, api_client, environment, keys):
+        # A split would name the test cases, which hold the held-back ones.
+        path = (
+            f"{BASE}/{environment.id}/versions/suite/"
+            f"{environment.suite_version_id}/members/page/"
+        )
+
+        response = _as(api_client, keys.coder, "get", path, {"split": "test"})
+        # Refused before any picked version is read.
+        picked = _as(
+            api_client,
+            keys.coder,
+            "get",
+            path,
+            {"split": "test", "environment_version_id": str(uuid.uuid4())},
+        )
+
+        for one in (response, picked):
+            assert one.status_code == 422, one.content
+            assert one.json()["error"] == "split_not_for_coding_agent"
 
     def test_its_own_run_reads_without_the_held_back_cases(
         self, api_client, environment, keys

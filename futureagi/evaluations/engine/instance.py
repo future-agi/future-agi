@@ -209,13 +209,42 @@ def resolve_binding_model(
     return template_config.get("model")
 
 
-def _get_api_key(model, organization_id, workspace_id=None):
-    """
-    Get API key for the model via LiteLLMModelManager.
+def refuse_decision_model(model):
+    """An ordinary evaluator is never given a decision model.
 
-    Extracted from EvaluationRunner._get_api_key (eval_runner.py:1869).
+    Called wherever the model handed to an ordinary evaluator is picked, and
+    once on the finished config. A decision model there means the
+    configuration names one model in one field and a different one in
+    another, so it is refused instead of being run on either.
     """
-    from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
+    from evaluations.decision_models import has_decision_prefix, is_decision_model
+
+    if not (is_decision_model(model) or has_decision_prefix(model)):
+        return
+    reject_jev_without_code()
+    from ee.decisions.errors import DecisionMappingError
+
+    raise DecisionMappingError(
+        "DECISION_MODEL_CONFLICT",
+        "model",
+        "This configuration names two different models. Choose one model "
+        "for it and save it again.",
+    )
+
+
+def _get_credentials(model, organization_id, workspace_id=None):
+    """
+    The saved credentials for the model and the provider they belong to.
+
+    Extracted from EvaluationRunner._get_api_key (eval_runner.py:1869). The
+    provider comes from the saved credentials (custom model or provider key),
+    not from the template, so the call goes to the provider they are for.
+    """
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        InvalidCustomModelKeyError,
+        LiteLLMModelManager,
+    )
+    from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
 
     model_manager = LiteLLMModelManager(model, exclude_providers="custom")
     api_key = model_manager.get_api_key(
@@ -224,8 +253,11 @@ def _get_api_key(model, organization_id, workspace_id=None):
 
     if not api_key:
         raise ValueError(f"No API key found for organization {organization_id}")
+    if not model_manager.credential_provider:
+        # Saved credentials with no provider can't be sent to a known provider.
+        raise InvalidCustomModelKeyError("", PROVIDER_UNKNOWN)
 
-    return api_key
+    return api_key, model_manager.credential_provider
 
 
 def _get_futureagi_model_config(model="turing_large"):
@@ -265,6 +297,7 @@ def _prepare_futureagi_config(config, eval_template, model="turing_large", kb_id
 
     if eval_template.owner == OwnerChoices.USER.value:
         model = eval_template.model if eval_template.model else model
+    refuse_decision_model(model)
 
     llm_model, provider = _get_futureagi_model_config(model=model)
     config["model"] = llm_model
@@ -329,6 +362,7 @@ def prepare_eval_config(
             else eval_template.config.get("rule_prompt")
         )
         config["model"] = model or eval_template.config.get("model")
+        refuse_decision_model(config["model"])
         raw_output = eval_template.config.get("output")
         if eval_template.choice_scores and raw_output != "Pass/Fail":
             config["output_type"] = "choices"
@@ -405,6 +439,7 @@ def prepare_eval_config(
 
         # Resolve model
         raw_model = model or eval_template.config.get("model")
+        refuse_decision_model(raw_model)
         futureagi_models = {
             ModelChoices.TURING_LARGE.value,
             ModelChoices.TURING_SMALL.value,
@@ -425,11 +460,16 @@ def prepare_eval_config(
                 if getattr(eval_template, "workspace", None)
                 else None
             )
-            config["api_key"] = _get_api_key(raw_model, org_id, ws_id)
-            if not config.get("provider"):
-                from model_hub.utils.llm_providers import get_provider_for_model
-
-                config["provider"] = get_provider_for_model(raw_model, org_id, ws_id)
+            config["api_key"], credential_provider = _get_credentials(
+                raw_model, org_id, ws_id
+            )
+            if config.get("provider") and config["provider"] != credential_provider:
+                logger.warning(
+                    "eval_provider_overridden_by_credentials",
+                    template_provider=config["provider"],
+                    credential_provider=credential_provider,
+                )
+            config["provider"] = credential_provider
 
         config["check_internet"] = eval_template.config.get("check_internet", False)
         config["multi_choice"] = eval_template.config.get("multi_choice")
@@ -810,6 +850,16 @@ def create_eval_instance(
             )
     elif config:
         config.pop("template_format", None)
+
+    # CustomCodeEval takes only its code. A model or prompt stored on the
+    # template version (or a knowledge base) is for LLM evaluators and would
+    # fail the constructor before the user's code runs.
+    if eval_type_id == "CustomCodeEval":
+        config = {"code": (config or {}).get("code", "")}
+
+    if isinstance(config, dict):
+        refuse_decision_model(config.get("model"))
+        refuse_decision_model(config.get("model_type"))
 
     # Instantiate
     if not config and not is_futureagi:

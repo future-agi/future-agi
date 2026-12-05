@@ -13,7 +13,7 @@ from simulate.models import (
     HarnessSuiteRelease,
     HostedHarnessJob,
 )
-from simulate.services.harness_releases import _visible, held_composition
+from simulate.services.harness_releases import _error, _visible, held_composition
 from simulate.services.hosted_harness import current_run_receipts
 from simulate.services.run_results_v3_queries import run_calls_queryset
 
@@ -43,10 +43,11 @@ def differing_fields(first: dict[str, Any], second: dict[str, Any]) -> list[str]
     differing = [
         field for field in COMPARABLE_FIELDS if first.get(field) != second.get(field)
     ]
-    if (first.get("selection") or {}).get("scenario_keys") != (
-        second.get("selection") or {}
-    ).get("scenario_keys"):
-        differing.append("selection.scenario_keys")
+    first_selection = first.get("selection") or {}
+    second_selection = second.get("selection") or {}
+    for field in ("scenario_keys", "trials"):
+        if first_selection.get(field) != second_selection.get(field):
+            differing.append(f"selection.{field}")
     return differing
 
 
@@ -55,7 +56,7 @@ def _rate(numerator: int, denominator: int) -> float | None:
 
 
 def _root(suite: HarnessSuiteRelease) -> HarnessSuiteRelease:
-    while (parent := suite.parent) is not None:
+    while suite.parent_id and (parent := suite.parent) is not None:
         suite = parent
     return suite
 
@@ -141,10 +142,15 @@ def run_report(
     suite = _visible(
         HarnessSuiteRelease, environment.organization, manifest["suite"]["digest"]
     )
+    if suite is None:
+        raise _error(
+            "release_not_found", "the run's suite release no longer exists", 404
+        )
     by_key = {entry["key"]: entry for entry in suite.manifest["scenarios"]}
     personas = {persona["scenario_key"]: persona for persona in suite.personas}
     trials = manifest["selection"]["trials"]
     statuses: dict[str, dict[int, str]] = {}
+    benchmark_trial_rows: list[dict[str, Any]] = []
     if run.test_execution is not None:
         # result_outcome is a query annotation, not a CallExecution model field.
         trials_with_receipts = (
@@ -161,9 +167,18 @@ def run_report(
                 "hosted_harness_execution__trial_index",
                 "hosted_harness_execution__receipt__status",
                 "result_outcome",
+                "call_metadata",
+                "hosted_harness_execution__receipt__body",
             )
         )
-        for key, trial_index, sealed, outcome in trials_with_receipts:
+        for (
+            key,
+            trial_index,
+            sealed,
+            outcome,
+            call_metadata,
+            receipt_body,
+        ) in trials_with_receipts:
             if sealed == "skipped":
                 classification = sealed
             elif outcome in {"passed", "failed"}:
@@ -173,6 +188,14 @@ def run_report(
             else:
                 classification = "no_score"
             statuses.setdefault(key, {})[trial_index] = classification
+            benchmark_trial_rows.append(
+                {
+                    "scenario_key": key,
+                    "trial_index": trial_index,
+                    "call_metadata": call_metadata or {},
+                    "receipt_body": receipt_body or {},
+                }
+            )
     scenarios = [
         _scenario(key, by_key[key], personas[key], statuses.get(key, {}), trials)
         for key in manifest["selection"]["scenario_keys"]
@@ -185,9 +208,14 @@ def run_report(
         differing = differing_fields(manifest, baseline_manifest)
         comparability = {
             "baseline_run_id": baseline_run_id,
+            "baseline_trials": baseline_manifest["selection"]["trials"],
             "comparable": not differing,
             "differing": differing,
         }
+    from simulate.services.public_benchmarks import (
+        compute_run_official_benchmark_score,
+    )
+
     return {
         "run_mode": composition["binding"]["mode"],
         # Only a tool-routed run's manifest has a binding proof.
@@ -206,5 +234,11 @@ def run_report(
         ],
         "environment_faults": sum(
             one["trials"].count(ENVIRONMENT_FAULT) for one in scenarios
+        ),
+        "official_benchmark_score": compute_run_official_benchmark_score(
+            environment,
+            run,
+            benchmark_trial_rows,
+            selected_keys=manifest["selection"]["scenario_keys"],
         ),
     }

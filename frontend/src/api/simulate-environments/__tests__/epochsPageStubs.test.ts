@@ -1,14 +1,20 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  SimulateAgentDefinitionsListResponse,
   SimulateApiAgentFixRunsLaunchOptionsResponse,
   SimulateApiAgentFixRunsListResponse,
   SimulateApiAgentFixRunsReadResponse,
+  SimulateApiHarnessEnvironmentsListResponse,
 } from "src/generated/api-contracts/api.zod";
 
 import {
   ENV_A,
   ENV_B,
+  SOURCE_RUN_ID,
+  SOURCE_RUN_NUMBER,
+  agentRow,
+  environmentRow,
   epoch,
   epochList,
   launchOptions,
@@ -69,5 +75,49 @@ describe("SIM-E2E-050's stubbed responses match the agent-fix-runs contracts", (
         asContract(launchOptions()),
       ),
     ).not.toThrow();
+  });
+
+  // New epoch's agent and environment rows are stubbed with only what the drawer
+  // reads: those fields, in the list contracts' own types.
+  it("the New epoch drawer's agent row, in the fields it reads", () => {
+    const row = SimulateAgentDefinitionsListResponse.shape.results.element;
+    const fields = row.pick({
+      id: true,
+      agent_name: true,
+      agent_type: true,
+      source: true,
+      environment_count: true,
+      environments: true,
+      created_at: true,
+    }).strict();
+    expect(() => fields.parse(asContract(agentRow(ENV_A)))).not.toThrow();
+  });
+
+  it("the New epoch drawer's environment rows, in the fields it reads", () => {
+    const row =
+      SimulateApiHarnessEnvironmentsListResponse.shape.results.element;
+    const fields = row
+      .pick({
+        id: true,
+        name: true,
+        agent_type: true,
+        status: true,
+        epoch_pickable: true,
+        created_at: true,
+      })
+      .extend({
+        // Generated without its null (drf-yasg can't mark a nested serializer
+        // nullable); the server sends null for an environment that never ran.
+        last_run: row.shape.last_run
+          .pick({ test_execution_id: true, run_number: true })
+          .nullable(),
+      })
+      .strict();
+    [
+      environmentRow(ENV_A, { id: SOURCE_RUN_ID, number: SOURCE_RUN_NUMBER }),
+      environmentRow(ENV_B, null),
+    ].forEach((stub) => {
+      expect(() => fields.parse(asContract(stub))).not.toThrow();
+    });
   });
 });

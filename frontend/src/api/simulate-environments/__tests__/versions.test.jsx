@@ -25,6 +25,7 @@ const {
   lockPreviewKey,
   useVersionDiff,
   useSuiteMembers,
+  getSuiteMembersPage,
   useRunPlan,
   useMoveDefault,
   useDiscardAgentVersion,
@@ -68,6 +69,7 @@ const { harnessEnvironmentKey, harnessJobQuery } = await import(
   "../environment"
 );
 const { harnessScenariosListKey } = await import("../scenariosHooks");
+const { sourceSummaryKey } = await import("../sourceImports");
 
 let client;
 const wrapper = ({ children }) => (
@@ -154,7 +156,7 @@ describe("versionFromApi / toVersions", () => {
       requiredVariableNames: null,
       activationOutcome: null,
       requestedHere: false,
-      pickable: false,
+      pickable: null,
       discardable: false,
       savedWithoutCheck: false,
     });
@@ -496,6 +498,33 @@ describe("useSuiteMembers", () => {
   });
 });
 
+describe("getSuiteMembersPage", () => {
+  it("resolves a split against the picked environment and agent versions only", async () => {
+    axios.get.mockResolvedValue({ data: { items: [] } });
+    const picks = { agent: "a1", environment: "e1", suite: "s3" };
+    const path =
+      "/simulate/api/harness-environments/env-1/versions/suite/s3/members/page/";
+
+    await getSuiteMembersPage("env-1", "s3", { split: "test", picks });
+    await getSuiteMembersPage("env-1", "s3", { picks });
+
+    expect(axios.get.mock.calls).toEqual([
+      [
+        path,
+        {
+          params: {
+            limit: 50,
+            split: "test",
+            agent_version_id: "a1",
+            environment_version_id: "e1",
+          },
+        },
+      ],
+      [path, { params: { limit: 50 } }],
+    ]);
+  });
+});
+
 describe("useRunPlan", () => {
   const PLAN = {
     versions: {
@@ -608,6 +637,7 @@ describe("useMoveDefault", () => {
     harnessEnvironmentKey("env-1"),
     harnessJobQuery("env-1").queryKey,
     harnessScenariosListKey("env-1"),
+    sourceSummaryKey("env-1"),
   ];
   const invalidated = (spy) => spy.mock.calls.map(([filters]) => filters);
 
@@ -802,6 +832,19 @@ describe("canMakeDefault", () => {
   it("offers an agent version only when the server says it can be picked", () => {
     expect(canMakeDefault("agent", version())).toBe(false);
     expect(canMakeDefault("agent", version({ pickable: false }))).toBe(false);
+  });
+
+  it("offers no roll back of a version the server says can't be picked", () => {
+    // A release-backed version of an environment started from a prebuilt one.
+    expect(
+      canMakeDefault(
+        "environment",
+        version({ pickable: false, origin: "release" }),
+      ),
+    ).toBe(false);
+    expect(
+      canMakeDefault("suite", version({ pickable: false, origin: "release" })),
+    ).toBe(false);
   });
 
   it("offers nothing for the default, a draft or a discarded one", () => {
@@ -1656,6 +1699,7 @@ describe("drafts", () => {
       { queryKey: harnessEnvironmentKey("env-1") },
       { queryKey: harnessJobQuery("env-1").queryKey },
       { queryKey: harnessScenariosListKey("env-1") },
+      { queryKey: sourceSummaryKey("env-1") },
     ]);
   });
 
@@ -1765,6 +1809,7 @@ describe("drafts", () => {
       { queryKey: harnessEnvironmentKey("env-1") },
       { queryKey: harnessJobQuery("env-1").queryKey },
       { queryKey: harnessScenariosListKey("env-1") },
+      { queryKey: sourceSummaryKey("env-1") },
     ]);
   });
 

@@ -45,8 +45,9 @@ def required_tool(registry: GeneratedToolRegistry, name: str) -> GeneratedTool:
 
 def test_skills_registry_count_and_default_group():
     registry = GeneratedToolRegistry.from_manifest()
-    # dev's 136 generated tools plus the 13 Skills tools.
-    assert registry.count() == 149
+    # dev's 136 generated tools, the 13 Skills tools, and the agent,
+    # environment, design review, run and epoch tools.
+    assert registry.count() == 243
     assert {tool.name for tool in registry.list_by_groups(["skills"])} == SKILLS
     assert len(SKILL_READS) == 10 and len(SKILL_WRITES) == 3
     assert "skills" in TOOL_GROUPS and "skills" in DEFAULT_TOOL_GROUPS
@@ -63,6 +64,9 @@ def test_skills_registry_count_and_default_group():
             "maximum"
         ]
         == 100
+    )
+    assert {"frontmatter_key", "frontmatter_op", "frontmatter_value"} <= set(
+        required_tool(registry, "list_skills").request["parameters"]["query"]
     )
     manifest_tool = required_tool(registry, "get_skill")
     assert manifest_tool.input_schema["properties"]["file_limit"]["maximum"] == 25
@@ -271,13 +275,15 @@ def test_skills_openapi_has_all_routes_and_errors():
         "/model-hub/skills/archived/": {"get"},
         "/model-hub/skills/archived/{resource_id}/restore-review/": {"get"},
         "/model-hub/skills/archived/{resource_id}/restore/": {"post"},
+        # The deployment's effective Skills limits, read by the editors and import screens.
+        "/model-hub/skills/limits/": {"get"},
     }
     for path, allowed in archived_operations.items():
         assert {"get", "post", "put", "patch", "delete"}.intersection(
             legacy_paths[path]
         ) == allowed, path
-    assert len(legacy_paths) == 49
-    assert len(paths) == 151
+    assert len(legacy_paths) == 50
+    assert len(paths) == 152
     methods = {"get", "post", "put", "patch", "delete"}
     for path, allowed in (
         authoring_operations
@@ -289,7 +295,7 @@ def test_skills_openapi_has_all_routes_and_errors():
     assert sum(map(len, authoring_operations.values())) == 39
     assert sum(map(len, workflow_operations.values())) == 24
     assert sum(map(len, native_operations.values())) == 19
-    assert sum(len(methods.intersection(item)) for item in legacy_paths.values()) == 61
+    assert sum(len(methods.intersection(item)) for item in legacy_paths.values()) == 62
     assert (
         sum(len(methods.intersection(paths[path])) for path in foundation_paths) == 11
     )

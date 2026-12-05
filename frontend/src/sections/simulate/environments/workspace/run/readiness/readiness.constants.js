@@ -9,7 +9,11 @@ export const READY_TO_RUN_COPY = {
   recheck: "Re-check",
   checking: "Checking…",
   checkingPair: "Checking these versions together…",
+  // The toast when a check of these picks ends failed.
+  checksFailed: (n) =>
+    `${n > 1 ? `${n} checks failed` : "The check failed"}. The fix is in Ready to run.`,
   areas: {
+    pair_check: "Versions work together",
     start_and_message: "Starts and replies",
     tool_binding: "Tools wired to the test world",
     reset: "World resets",
@@ -66,6 +70,37 @@ export const READY_TO_RUN_COPY = {
     `${all ? "All ready" : "Also ready"}: ${labels.join(", ")}`,
   notGradable: (n) =>
     `${plural(n, "scenario has", "scenarios have")} no check that can grade it`,
+  // The run plan's Readiness row: one word or count for the whole check.
+  rowLabel: "Readiness",
+  summary: {
+    ready: "Ready",
+    checking: "Checking…",
+    unchecked: "Not checked yet",
+    failed: "Last check failed",
+    refused: "The check couldn't start",
+    ours: "Check unavailable",
+    retry: "The last check didn't finish",
+    unavailable: "Can't be checked right now",
+    blockers: (n) => plural(n, "blocker", "blockers"),
+    toLook: (n) => `${plural(n, "line", "lines")} to re-check`,
+    noVersions: "No versions yet",
+    loadError: "Couldn't check",
+    unknownPicks: "Not checked: some picked scenarios aren't in this version",
+    nothingPicked: "Pick scenarios to check",
+    cantStart: "Can't start",
+    willRunOf: (n, of) => `${n} of ${of} will run`,
+    allWillRun: (n) => `All ${n} will run`,
+  },
+  // After the verdict, in grey: what's still to know about the check.
+  verdictRest: {
+    failed: "the last check failed",
+    allHeld: (n) => `all ${n} picked scenarios are held back`,
+    unchecked: "not checked for these versions yet",
+    ours: "the check couldn't run on our side, so nothing is held",
+    unavailable: "the check couldn't run on our side, so nothing is held",
+    retry: "the last check didn't finish",
+  },
+  tryAgain: "Try again",
   loadError: "Couldn't check whether these versions are ready to run.",
   noVersions: "Ready to run starts once this environment has versions.",
   groups: {
@@ -140,8 +175,48 @@ export const RUN_PLAN_COPY = {
     [envName, envLabel && `environment ${envLabel}`]
       .filter(Boolean)
       .join(" · "),
+  trialsLabel: "Trials per scenario",
+  scenariosTitle: "Scenarios",
+  cantRunHere: (n) => `${n} can't run here`,
+  // On a scenario the run still sends: the backend blocks only these tools' calls.
+  callsBlocked: (tools) => `Calls to ${tools.join(", ")} are blocked`,
+  heldCount: (n) => `${n} held back`,
+  selectEvery: "Select every scenario that can run",
+  searchScenarios: "Search scenarios",
+  noMatch: "No scenario matches",
+  matchesHeld: "Every match is held back or can't run here. See below.",
+  nothingUntilFixed: "Nothing can run until what's held back below is fixed",
+  nothingRuns: "Nothing can run yet",
+  heldTitle: "Held back",
+  heldNoteSelected: (n) => `${n} selected · never sent, recorded as not run`,
+  heldNoteNone: "can't run for these versions",
+  selectedTag: "selected",
+  howToFix: "How to fix",
+  cantRunTitle: (label) =>
+    label ? `Can't run on environment ${label}` : "Can't run here",
+  cantRunNote: "not part of this run",
+  noneSelected: "Pick at least one scenario to run.",
+  evaluationsLabel: "Evaluations",
+  addEvaluation: "Add evaluation",
+  noEvaluations: "None added",
+  evaluationsTip: "The scenarios' own checks always run.",
+  participantsLabel: "Participants",
+  participants: (agent, n) =>
+    `${agent || "The agent"} + ${n} ${n === 1 ? "worker" : "workers"}`,
+  viewWorkers: "View workers",
+  seedLabel: "Seed",
+  seedDetail: "The same seed draws the same personas and variations again",
+  seedNew: "New",
+  cantRunYet: "Can't be run yet",
+  waiting: "Checking…",
+  trialsTotal: (scenarios, trials) =>
+    `× ${scenarios} ${scenarios === 1 ? "scenario" : "scenarios"} = ${scenarios * trials} ${scenarios * trials === 1 ? "conversation" : "conversations"}`,
   // The version pickers' labels.
-  pickers: { agent: "Agent", environment: "Environment", suite: "Scenarios" },
+  pickers: {
+    agent: "Agent",
+    environment: "Environment",
+    suite: "Scenarios",
+  },
   // The builder chat's card when a fix ends.
   fixEnd: {
     openPlan: "Open run plan",

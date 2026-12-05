@@ -128,13 +128,22 @@ export function useSkillRuntimeSeries(skillId, { window: windowValue = '7d', pro
 export function useSkillComparison(skillId, { label = 'production', eventId, projectIds = [], cursor, window: moveWindow = '24h', enabled = true } = {}) {
   const windowValue = normalizeMoveWindow(moveWindow);
   const projects = projectParam(projectIds);
-  const asOf = useMemo(() => new Date().toISOString(), [skillId, eventId, windowValue, projects]);
+  // No `as_of` is sent: the server reads "now" from its own clock, so a refetch
+  // after a label move answers for the latest move whatever the browser clock
+  // says. A browser `as_of` misses a just-made move when the browser clock is
+  // behind, and is rejected as a future time when it is ahead. The server binds
+  // a cursor to every query field except the cursor, so cursor pages repeat the
+  // first page's query exactly: no `as_of`, and not the `event_id` the first
+  // page returned. The server instead pins each cursor to the move and the
+  // clock it resolved for the first page, so every page describes the same
+  // comparison. Only spans ingested late, with times before that clock, can
+  // still change rows between pages.
   return useSkillV11Query({
-    parts: [skillId, 'runtimeComparison', { label, eventId: eventId || 'latest', window: windowValue, projects, cursor, asOf }],
+    parts: [skillId, 'runtimeComparison', { label, eventId: eventId || 'latest', window: windowValue, projects, cursor }],
     load: runtimeRead({
       route: 'skillComparison',
       path: { skill_id: skillId },
-      params: () => ({ as_of: asOf, resource_id: skillId, label, event_id: eventId, window: windowValue, project_ids: projects, cursor }),
+      params: () => ({ resource_id: skillId, label, event_id: eventId, window: windowValue, project_ids: projects, cursor }),
     }),
     enabled: Boolean(skillId) && enabled,
   });
@@ -197,13 +206,15 @@ export function useRuntimeAgent({ projectId, service = '', agent = '', window: w
 export function useContextComparison(contextId, { eventId, projectIds = [], cursor, window: moveWindow = '24h', enabled = true } = {}) {
   const windowValue = normalizeMoveWindow(moveWindow);
   const projects = projectParam(projectIds);
-  const asOf = useMemo(() => new Date().toISOString(), [contextId, eventId, windowValue, projects]);
+  // No `as_of`, on the first page or a cursor page: the server reads "now" from
+  // its own clock, so a refetch after a context release answers for the latest
+  // move whatever the browser clock says (useExecuteReleaseRequest invalidates it).
   return useSkillV11Query({
-    parts: ['contexts', contextId, 'runtimeComparison', { eventId: eventId || 'latest', window: windowValue, projects, cursor, asOf }],
+    parts: ['contexts', contextId, 'runtimeComparison', { eventId: eventId || 'latest', window: windowValue, projects, cursor }],
     load: runtimeRead({
       route: 'contextComparison',
       path: { context_id: contextId },
-      params: () => ({ as_of: asOf, resource_id: contextId, kind: 'agent_context', event_id: eventId, window: windowValue, project_ids: projects, cursor }),
+      params: () => ({ resource_id: contextId, kind: 'agent_context', event_id: eventId, window: windowValue, project_ids: projects, cursor }),
     }),
     enabled: Boolean(contextId) && enabled,
   });

@@ -1,4 +1,5 @@
 import pytest
+from django.core.cache import cache
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
@@ -76,11 +77,21 @@ def test_list_query_count_does_not_grow_with_page_size(
         expected[str(job.id)] = "awaiting_approval" if minute % 2 else "building"
 
     # Warm authentication and middleware caches before comparing like requests.
+    # The full page too: each finished last run's pass rate is cached once read,
+    # so both requests below read it from the cache and compare like with like.
     _get(auth_client, workspace, limit=1)
+    _get(auth_client, workspace, limit=len(expected))
     with CaptureQueriesContext(connection) as one:
         small = _get(auth_client, workspace, limit=1)
     with django_assert_num_queries(len(one)):
         page = _get(auth_client, workspace, limit=len(expected))
+    # Cold: no last run's pass rate cached, so both requests read every one of them, still in like queries.
+    cache.clear()
+    with CaptureQueriesContext(connection) as cold_one:
+        _get(auth_client, workspace, limit=1)
+    cache.clear()
+    with django_assert_num_queries(len(cold_one)):
+        _get(auth_client, workspace, limit=len(expected))
     assert len(small["results"]) == 1
     assert {row["id"]: row["status"] for row in page["results"]} == expected
     assert page["status_counts"] == small["status_counts"]
@@ -110,7 +121,20 @@ def test_status_filter_matches_the_status_each_row_reports(
             )
         )
     }
+    reading = _payload(
+        _set(
+            _environment(agent, 9),
+            state=State.RECEIVED,
+            current_stage="understanding_agent",
+        ),
+        metadata={"design_review": {"status": "reading"}},
+    )
+    awaiting = _set(
+        _environment(agent, 10), state=State.RECEIVED, current_stage="awaiting_approval"
+    )
     expected = {
+        "reading": {State.RECEIVED},
+        "awaiting_approval": {"awaiting"},
         "building": {State.QUEUED, State.PROVISIONING},
         "running": {State.RUNNING, State.FINALIZING, State.CLEANING_UP},
         "completed": {State.COMPLETED},
@@ -119,17 +143,110 @@ def test_status_filter_matches_the_status_each_row_reports(
 
     for wanted, states in expected.items():
         body = _get(auth_client, workspace, status=wanted)
-        assert _ids(body) == {str(by_state[s].id) for s in states}
+        assert _ids(body) == {
+            str(
+                awaiting.id
+                if s == "awaiting"
+                else reading.id
+                if s == State.RECEIVED
+                else by_state[s].id
+            )
+            for s in states
+        }
         assert {row["status"] for row in body["results"]} == {wanted}
 
     counts = _get(auth_client, workspace, status="failed")["status_counts"]
     assert counts == {
-        "awaiting_approval": 0,
+        "reading": 1,
+        "awaiting_approval": 1,
         "building": 2,
         "running": 3,
         "completed": 1,
         "failed": 2,
     }
+
+
+@pytest.mark.django_db
+def test_an_adaptation_and_a_design_review_both_wait_for_approval(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    adaptation = _payload(
+        _environment(agent, 1), metadata={"adaptation": {"mode": "review"}}
+    )
+    HostedHarnessConversation.no_workspace_objects.create(
+        job=adaptation,
+        organization=organization,
+        workspace=workspace,
+        blocking_input={"prompt": ADAPTATION_APPROVAL_PREFIX},
+    )
+    design = _payload(
+        _set(
+            _environment(agent, 2),
+            state=State.RECEIVED,
+            current_stage="awaiting_approval",
+        ),
+        metadata={"design_review": {"status": "awaiting_approval"}},
+    )
+    _set(_environment(agent, 3), state=State.QUEUED)
+
+    body = _get(auth_client, workspace, status="awaiting_approval")
+
+    assert _ids(body) == {str(adaptation.id), str(design.id)}
+    assert {row["status"] for row in body["results"]} == {"awaiting_approval"}
+    for wanted, count in body["status_counts"].items():
+        assert count == _get(auth_client, workspace, status=wanted)["count"]
+    assert body["status_counts"]["awaiting_approval"] == 2
+    assert body["status_counts"]["building"] == 1
+
+
+@pytest.mark.django_db
+def test_only_a_design_review_reading_the_agent_lists_as_reading(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    reading = _payload(
+        _set(
+            _environment(agent, 1),
+            state=State.RECEIVED,
+            current_stage="understanding_agent",
+        ),
+        metadata={"design_review": {"status": "reading"}},
+    )
+    hosted = _set(
+        _environment(agent, 2),
+        state=State.PROVISIONING,
+        current_stage="understanding_agent",
+    )
+    adaptation = _payload(
+        _set(
+            _environment(agent, 3),
+            state=State.PROVISIONING,
+            current_stage="understanding_agent",
+        ),
+        metadata={"adaptation": {"mode": "review"}},
+    )
+    HostedHarnessConversation.no_workspace_objects.create(
+        job=adaptation,
+        organization=organization,
+        workspace=workspace,
+        blocking_input={"prompt": "Should cancel take a reason?"},
+    )
+
+    listed = _get(auth_client, workspace)
+    building = _get(auth_client, workspace, status="building")
+
+    assert {row["id"]: row["status"] for row in listed["results"]} == {
+        str(reading.id): "reading",
+        str(hosted.id): "building",
+        str(adaptation.id): "building",
+    }
+    assert _ids(_get(auth_client, workspace, status="reading")) == {str(reading.id)}
+    assert _ids(building) == {str(hosted.id), str(adaptation.id)}
+    for wanted, count in listed["status_counts"].items():
+        assert count == _get(auth_client, workspace, status=wanted)["count"]
+    assert listed["status_counts"]["reading"] == 1
+    assert listed["status_counts"]["building"] == 2
 
 
 @pytest.mark.django_db
@@ -159,6 +276,26 @@ def test_agent_type_filter_matches_the_type_each_row_reports(
     assert _ids(chat) == {str(http.id), str(shadowed.id), str(bare.id)}
     assert {row["agent_type"] for row in voice["results"]} == {"voice"}
     assert {row["agent_type"] for row in chat["results"]} == {"chat"}
+
+
+@pytest.mark.django_db
+def test_a_design_is_filtered_by_its_recorded_type(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+
+    def design(minutes, modality):
+        return _payload(
+            _environment(agent, minutes), metadata={"design": {"modality": modality}}
+        )
+
+    voice, chat, undecided = design(1, "voice"), design(2, "chat"), design(3, None)
+
+    assert _ids(_get(auth_client, workspace, agent_type="voice")) == {str(voice.id)}
+    # An undecided design reports no type, so neither filter claims it.
+    assert _ids(_get(auth_client, workspace, agent_type="chat")) == {str(chat.id)}
+    rows = _get(auth_client, workspace)["results"]
+    assert {row["id"]: row["agent_type"] for row in rows}[str(undecided.id)] is None
 
 
 @pytest.mark.django_db
@@ -269,3 +406,257 @@ def test_an_upload_agent_without_a_stored_setup_reports_its_source(
     assert rows["Folder Test"]["agent_kind"] is None
     assert rows["Folder Test"]["source"] == "archive"
     assert rows[hosted.agent_name]["source"] == "vapi"
+
+
+@pytest.mark.django_db
+def test_a_design_is_listed_where_every_environment_list_reads(
+    auth_client, organization, workspace, user
+):
+    from types import SimpleNamespace
+
+    from simulate.services.harness_provider import listed_environments
+
+    agent = _agent(organization, workspace, "Northwind")
+    environment = _environment(agent, 1)
+    design = _payload(
+        _environment(agent, 2), metadata={"design": {"name": "returns desk"}}
+    )
+
+    # A design is listed like an environment, on the Environments list and in the one
+    # definition the Epochs list reads; only environment actions leave it out.
+    assert _ids(_get(auth_client, workspace)) >= {str(environment.id), str(design.id)}
+    request = SimpleNamespace(
+        user=user, organization=organization, workspace=workspace, headers={}
+    )
+    assert set(listed_environments(request).values_list("id", flat=True)) >= {
+        environment.id,
+        design.id,
+    }
+
+
+@pytest.mark.django_db
+def test_the_list_request_selects_no_stored_document(
+    auth_client, organization, workspace
+):
+    contract = {"one_liner": "Books rides", "tools": [{"name": "book"}]}
+    environment = _environment(_agent(organization, workspace, "Northwind"), 1)
+    _set(
+        environment,
+        stage_outputs=[{"kind": "contract", "data": contract}],
+        environment_version=_environment_version(environment, 1),
+    )
+    _contract(environment, contract)
+    _run_of(environment, 10, ["a"])
+    selected = []
+
+    def record(execute, sql, params, many, context):
+        result = execute(sql, params, many, context)
+        columns = {column[0] for column in context["cursor"].description or ()}
+        selected.append((sql, columns))
+        return result
+
+    with connection.execute_wrapper(record):
+        body = _get(auth_client, workspace)
+
+    row = next(row for row in body["results"] if row["id"] == str(environment.id))
+    assert (row["description"], row["tools_count"]) == ("Books rides", 1)
+    assert row["last_run"] is not None
+    stage_output = HostedHarnessStageOutput._meta.db_table
+    assert any(f'FROM "{stage_output}"' in sql for sql, _ in selected)
+    assert [
+        sql
+        for sql, columns in selected
+        if "stage_outputs" in columns
+        or (f'FROM "{stage_output}"' in sql and "data" in columns)
+    ] == []
+
+
+_LISTED_SHAPES = {
+    "normalized": (
+        [{"kind": "contract", "data": {"one_liner": "stale", "modality": "chat"}}],
+        {
+            "contract": {"one_liner": "N", "modality": "voice", "tools": [1, 2]},
+            "sub_goals": {
+                "sub_goals": [{"name": "a"}, {"name": ""}, {"id": 2}, "loose"]
+            },
+        },
+        None,
+        ("N", "voice", 2, 1),
+    ),
+    "normalized contract, live sub-goals": (
+        [{"kind": "sub_goals", "data": {"sub_goals": [{"name": "a"}, {"name": "b"}]}}],
+        {"contract": {"one_liner": "N", "tools": []}},
+        None,
+        ("N", None, 0, 2),
+    ),
+    "live only": (
+        [
+            "loose",
+            {"kind": "contract", "data": {"one_liner": "L", "modality": "chat"}},
+            {"kind": "contract", "data": {"one_liner": "second", "tools": [1]}},
+            {"kind": "sub_goals", "data": {"sub_goals": [{"name": "x"}, None]}},
+        ],
+        {},
+        None,
+        ("L", "chat", None, 1),
+    ),
+    "first entry without data": (
+        [
+            {"kind": "contract"},
+            {"kind": "contract", "data": {"one_liner": "later", "tools": [1]}},
+            {"kind": "sub_goals"},
+            {"kind": "sub_goals", "data": {"sub_goals": [{"name": "x"}]}},
+        ],
+        {},
+        None,
+        (None, None, None, None),
+    ),
+    "non-object documents": (
+        [
+            {"kind": "contract", "data": ["one_liner"]},
+            {"kind": "sub_goals", "data": "sub_goals"},
+        ],
+        {},
+        None,
+        (None, None, None, None),
+    ),
+    "non-list members": (
+        [
+            {"kind": "contract", "data": {"one_liner": 7, "tools": {"a": 1}}},
+            {"kind": "sub_goals", "data": {"sub_goals": {"name": "x"}}},
+        ],
+        {},
+        None,
+        (7, None, None, None),
+    ),
+    "normalized JSON null": (
+        [{"kind": "contract", "data": {"one_liner": "live", "tools": [1]}}],
+        {"contract": None, "sub_goals": None},
+        None,
+        (None, None, None, None),
+    ),
+    "live JSON null": (
+        [{"kind": "contract", "data": None}, {"kind": "sub_goals", "data": None}],
+        {},
+        None,
+        (None, None, None, None),
+    ),
+    "version stamped": (
+        [{"kind": "contract", "data": {"one_liner": "live", "tools": [1]}}],
+        {},
+        {
+            "contract": {"one_liner": "authored", "modality": "chat", "tools": [1]},
+            "run_contract": {
+                "one_liner": "sealed",
+                "modality": "voice",
+                "tools": [1, 2, 3],
+            },
+            "run_contract_version": "stamp",
+        },
+        ("sealed", "voice", 3, None),
+    ),
+    "version unstamped": (
+        [{"kind": "contract", "data": {"one_liner": "live", "tools": [1]}}],
+        {},
+        {
+            "contract": {"one_liner": "authored", "modality": "chat", "tools": [1]},
+            "run_contract": {
+                "one_liner": "sealed",
+                "modality": "voice",
+                "tools": [1, 2, 3],
+            },
+        },
+        ("authored", "chat", 1, None),
+    ),
+    "version with an empty contract": (
+        [{"kind": "contract", "data": {"one_liner": "live", "tools": [1]}}],
+        {},
+        {"contract": {}},
+        ("live", None, 1, None),
+    ),
+    "version without a contract": (
+        [{"kind": "contract", "data": {"one_liner": "live", "tools": [1]}}],
+        {},
+        {"run_contract": {"one_liner": "sealed"}},
+        ("live", None, 1, None),
+    ),
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("live", "normalized", "documents", "expected"),
+    list(_LISTED_SHAPES.values()),
+    ids=list(_LISTED_SHAPES),
+)
+def test_a_listed_row_reads_what_every_other_reader_reads(
+    organization, workspace, live, normalized, documents, expected
+):
+    from django.db.models import JSONField, Value
+
+    from simulate.selectors.environment_documents import (
+        RUN_CONTRACT_VERSION,
+        contract_data,
+        recorded_contract,
+        row_stage_output,
+    )
+    from simulate.services.harness_environment import (
+        _listed_documents,
+        _sub_goals_count,
+        _tools_count,
+        annotate_for_list,
+        with_version_contract,
+    )
+
+    environment = _environment(_agent(organization, workspace, "Northwind"), 1)
+    fields = {"stage_outputs": live}
+    if documents is not None:
+        if documents.get("run_contract_version") == "stamp":
+            documents = {**documents, "run_contract_version": RUN_CONTRACT_VERSION}
+        version = _environment_version(environment, 1)
+        version.documents = documents
+        version.save(update_fields=["documents"])
+        fields["environment_version"] = version
+    _set(environment, **fields)
+    for kind, data in normalized.items():
+        output = HostedHarnessStageOutput.no_workspace_objects.create(
+            job=environment, kind=kind, data={}
+        )
+        HostedHarnessStageOutput.no_workspace_objects.filter(id=output.id).update(
+            data=Value(data, JSONField())
+        )
+
+    listed = _listed_documents(
+        with_version_contract(
+            annotate_for_list(
+                HostedHarnessJob.no_workspace_objects.filter(id=environment.id)
+            )
+        ).get()
+    )
+    job = HostedHarnessJob.no_workspace_objects.select_related(
+        "environment_version"
+    ).get(id=environment.id)
+    job.row_outputs = list(
+        HostedHarnessStageOutput.no_workspace_objects.filter(
+            job=job, kind__in=("contract", "sub_goals"), deleted=False
+        )
+    )
+    contract = (
+        recorded_contract(job.environment_version.documents)
+        if job.environment_version
+        else {}
+    ) or contract_data(job)
+    read = (
+        contract.get("one_liner"),
+        contract.get("modality"),
+        _tools_count(contract),
+        _sub_goals_count(row_stage_output(job, "sub_goals")),
+    )
+
+    assert read == expected
+    assert (
+        listed.contract.get("one_liner"),
+        listed.contract.get("modality"),
+        listed.tools_count,
+        listed.sub_goals_count,
+    ) == read

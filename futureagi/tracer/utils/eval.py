@@ -19,6 +19,10 @@ from accounts.models.workspace import Workspace
 # ClickHouse client warms up at startup. Keep it lazy.
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from common.utils.data_injection import normalize as _di_normalize
+from evaluations.engine.refusals import (
+    INPUT_TOO_LARGE_NOT_SENT,
+    input_too_large_refusal,
+)
 from model_hub.models.choices import StatusType
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_input_validation import is_empty_value
@@ -221,6 +225,49 @@ def _build_apicall_output(result, run_warnings):
     return payload
 
 
+def _report_eval_failure(error):
+    """A refusal of an input too large to grade is the input's size, not a
+    bug: one coded warning, no printed stack. Anything else prints as before."""
+    if input_too_large_refusal(error) is not None:
+        logger.warning(
+            "eval_input_too_large_not_sent", error_code=INPUT_TOO_LARGE_NOT_SENT
+        )
+        return
+    traceback.print_exc()
+
+
+def _with_fit_warnings(run_warnings, result):
+    """Add the Ground Truth warning when the judge sent none of its examples.
+
+    The run carried reference examples, so the pre-run check stayed quiet,
+    but the agent evaluator dropped every one to fit its first message
+    (``examples_dropped.ground_truth_kept == 0``): the result is uncalibrated
+    all the same.
+    """
+    metadata = getattr(result, "metadata", None)
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except json.JSONDecodeError:
+            metadata = None
+    dropped = (
+        (metadata or {}).get("examples_dropped") if isinstance(metadata, dict) else None
+    )
+    if not (
+        isinstance(dropped, dict)
+        and dropped.get("ground_truth")
+        and dropped.get("ground_truth_kept") == 0
+    ):
+        return run_warnings
+    warnings = list(run_warnings or [])
+    if not any(
+        isinstance(w, dict) and w.get("type") == GROUND_TRUTH_NOT_APPLIED_WARNING_TYPE
+        for w in warnings
+    ):
+        warnings.append({"type": GROUND_TRUTH_NOT_APPLIED_WARNING_TYPE})
+    return warnings
+
+
 def _attach_warnings_to_metadata(response, output_metadata, run_warnings):
     """Mirror the run warnings onto the response and EvalLogger metadata."""
     if not run_warnings:
@@ -324,15 +371,56 @@ def _inject_ground_truth(
         return params
 
 
+_METADATA_ATTR = "metadata"
+_METADATA_PREFIX = "metadata."
+
+
+def _metadata_parent_value(span_attrs: dict, candidate: str, literal):
+    """Original JSON integer for a ``metadata.<key>`` number derived at ingest.
+
+    Ingest copies top-level scalars of the ``metadata`` JSON string into
+    typed ``metadata.<key>`` attributes. Numbers come back from ClickHouse
+    as floats, so ``{"retry_count": 3}`` reads as ``3.0`` and would render
+    as ``"3.0"``. When the literal is a float and the ``metadata`` parent
+    holds the same top-level key as an equal integer, return that integer
+    so the mapping renders as the sender wrote it. Anything else (a string,
+    bool or int literal, no parent, a different value) keeps the literal,
+    so a ``metadata.*`` attribute the sender set explicitly is unchanged.
+    """
+    if not candidate.startswith(_METADATA_PREFIX) or not isinstance(literal, float):
+        return literal
+    parent = span_attrs.get(_METADATA_ATTR)
+    if isinstance(parent, str):
+        try:
+            parent = json.loads(parent)
+        except (ValueError, RecursionError):
+            return literal
+    if not isinstance(parent, dict):
+        return literal
+    key = candidate[len(_METADATA_PREFIX) :]
+    if key not in parent:
+        return literal
+    original = parent[key]
+    # Python compares int and float exactly, so an integer past 2**53 never
+    # matches a float that only approximates it. ``bool`` is excluded.
+    if type(original) is not int or original != literal:
+        return literal
+    return original
+
+
 def _resolve_attr(span_attrs: dict, candidate: str):
     """Literal lookup → dotted walk → JSON-parsed parent walk on miss.
 
     Last step matches the dataset-eval resolver so the trace-eval path
     can resolve picker paths inside JSON-stringified ``input.value`` /
     ``output.value`` flat keys.
+
+    A literal ``metadata.<key>`` number derived from the ``metadata`` JSON
+    string resolves to the JSON value (``3``, not ``3.0``); see
+    ``_metadata_parent_value``.
     """
     if candidate in span_attrs:
-        return span_attrs[candidate]
+        return _metadata_parent_value(span_attrs, candidate, span_attrs[candidate])
     walked = _walk_dotted_path(span_attrs, candidate)
     if walked is not None:
         return walked
@@ -1831,6 +1919,7 @@ def _execute_evaluation(
                 workspace_id=ws_id,
             )
         )
+        run_warnings = _with_fit_warnings(run_warnings, result)
 
         # Build the output payload up front so the run warnings ride on the
         # single save below, so a follow-up save cannot drop them if it were
@@ -1901,7 +1990,7 @@ def _execute_evaluation(
         }
 
     except Exception as e:
-        traceback.print_exc()
+        _report_eval_failure(e)
         error_message = jev_error_message(e) or str(e)
         try:
             if api_call_log_row is not None:
@@ -4072,6 +4161,7 @@ def _execute_evaluation_for_trace(
                 workspace_id=ws_id,
             )
         )
+        run_warnings = _with_fit_warnings(run_warnings, result)
 
         if api_call_log_row is not None:
             config_dict = json.loads(api_call_log_row.config)
@@ -4136,7 +4226,7 @@ def _execute_evaluation_for_trace(
             "eval_type_id": eval_type_id,
         }
     except Exception as e:
-        traceback.print_exc()
+        _report_eval_failure(e)
         error_message = jev_error_message(e) or str(e)
         try:
             if api_call_log_row is not None:
@@ -4330,6 +4420,7 @@ def _execute_evaluation_for_session(
                 workspace_id=ws_id,
             )
         )
+        run_warnings = _with_fit_warnings(run_warnings, result)
 
         if api_call_log_row is not None:
             config_dict = json.loads(api_call_log_row.config)
@@ -4399,7 +4490,7 @@ def _execute_evaluation_for_session(
             "eval_type_id": eval_type_id,
         }
     except Exception as e:
-        traceback.print_exc()
+        _report_eval_failure(e)
         error_message = jev_error_message(e) or str(e)
         try:
             if api_call_log_row is not None:

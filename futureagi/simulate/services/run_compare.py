@@ -1,6 +1,7 @@
 """Compare two runs scenario by scenario, on pass rates over trials.
 
-A trial passes when every sub-goal check in its receipt held. The verdict on a
+A trial passes when every sub-goal check in its receipt held, and fails when the
+run results fail it on a required eval, as they do the call. The verdict on a
 scenario comes from the difference in pass rates and its Newcombe 95% interval
 against a ±10-point margin; eval scores ride along as context only.
 """
@@ -23,8 +24,12 @@ from simulate.services.run_reliability_v3 import wilson
 from simulate.services.run_results_v3_scoring import (
     HARNESS_ERROR,
     HARNESS_FAILED,
+    HARNESS_INCONCLUSIVE,
+    HARNESS_NO_SCORE,
     HARNESS_PASSED,
+    required_eval_rule_on,
 )
+from simulate.types import is_worker_subject
 
 # Two-sided 95%.
 Z = 1.959963984540054
@@ -50,6 +55,11 @@ NOT_APPLICABLE = "not_applicable"
 
 # A call that never ran to an end says nothing about the agent.
 _UNRUN_OUTCOMES = ("queued", "in_progress", "error")
+_FAILED_ONLY_BY_REQUIRED_EVAL = (
+    *HARNESS_PASSED,
+    *HARNESS_NO_SCORE,
+    *HARNESS_INCONCLUSIVE,
+)
 
 
 def wilson_interval(passed: int, trials: int) -> tuple[float, float]:
@@ -117,13 +127,33 @@ def verdict(
     return INCONCLUSIVE, (low, high)
 
 
+def failed_by_required_eval(
+    harness_status: Any, call_outcome: Any, judged: bool = True
+) -> bool:
+    return (
+        judged
+        and required_eval_rule_on()
+        and call_outcome == "failed"
+        and str(harness_status or "").lower() in _FAILED_ONLY_BY_REQUIRED_EVAL
+    )
+
+
 def trial_passed(
-    sub_goals: Any, harness_status: Any, failure: Any = None
+    sub_goals: Any,
+    harness_status: Any,
+    failure: Any = None,
+    *,
+    required_eval_failed: bool = False,
 ) -> bool | None:
     """Whether a trial passed: every sub-goal held. A failed check, or a trial graded failed with none (the world
     committed a write twice), fails it; else a check undecided or never verified leaves it undecided. Not applicable
-    and inconclusive sub-goals are left out; no sub-goals reads the status."""
-    checks = [one for one in sub_goals or [] if isinstance(one, Mapping)]
+    and inconclusive sub-goals are left out; no sub-goals reads the status. A failed required eval fails the trial
+    whatever its sub-goals say."""
+    if required_eval_failed:
+        return False
+    goals = [one for one in sub_goals or [] if isinstance(one, Mapping)]
+    # A worker's own check sits beside the task's verdict, never in it.
+    checks = [one for one in goals if not is_worker_subject(one.get("subject"))]
     results = [sub_goal_result(dict(one)) for one in checks]
     status = str(harness_status or "").lower()
     if status in HARNESS_ERROR:
@@ -135,6 +165,9 @@ def trial_passed(
         )
     if "fail" in results or status in HARNESS_FAILED:
         return False
+    if goals and not checks:
+        # Only worker checks: nothing measured the task itself.
+        return None
     if checks:
         # A check nothing decided, or one never verified for this scenario, leaves the trial undecided: never a pass.
         if any(result in (None, "unmeasured") for result in results):
@@ -162,6 +195,8 @@ class ScenarioTrials:
         call_outcome: Any,
         eval_outcome: Any,
         failure: Any = None,
+        *,
+        judged: bool = True,
     ) -> None:
         for one in sub_goals or []:
             if isinstance(one, Mapping) and one.get("name"):
@@ -172,7 +207,18 @@ class ScenarioTrials:
         unrun = call_outcome in _UNRUN_OUTCOMES and not (
             call_outcome == "error" and sealed
         )
-        outcome = None if unrun else trial_passed(sub_goals, harness_status, failure)
+        outcome = (
+            None
+            if unrun
+            else trial_passed(
+                sub_goals,
+                harness_status,
+                failure,
+                required_eval_failed=failed_by_required_eval(
+                    harness_status, call_outcome, judged
+                ),
+            )
+        )
         if outcome is not None:
             self.decided += 1
             self.passed += int(outcome)
@@ -323,10 +369,15 @@ def _summary(
     }
 
 
-def run_versions(execution_ids: Iterable[Any]) -> dict[str, dict[str, Any]]:
+def run_versions(
+    execution_ids: Iterable[Any], labels: Mapping[str, Any] | None = None
+) -> dict[str, dict[str, Any]]:
     """Each run's pinned ``{agent, environment, suite}`` with its ``split`` and
-    ``locked_version``; an unpinned run's are null."""
-    labels = run_version_labels(execution_ids)
+    ``locked_version``; an unpinned run's are null. ``labels`` are
+    ``run_version_labels`` already read for these runs."""
+    execution_ids = list(execution_ids)
+    if labels is None:
+        labels = run_version_labels(execution_ids)
 
     def pinned(held: Mapping[str, Any]) -> dict[str, Any]:
         return {

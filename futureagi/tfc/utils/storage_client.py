@@ -336,6 +336,10 @@ PRIVATE_PREFIXES = (
     "harness-bundles/",
     "harness-releases/",
     "harness-diagnostics/",
+    # Source files and design documents chosen for an environment.
+    "environment-source-imports/",
+    "environment-source-snapshots/",
+    "harness-design-documents/",
 )
 PRIVATE_OBJECTS_SID = "PrivateObjectsNotAnonymous"
 

@@ -2,10 +2,12 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import PropTypes from "prop-types";
 import { render, screen, waitFor } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
+import { enqueueSnackbar } from "notistack";
 
 // The report the server answered, and what the buttons asked for.
 let report;
 let recheckResult = {};
+let fixPending = false;
 let cases = [];
 const recheck = vi.fn();
 const reset = vi.fn();
@@ -16,6 +18,11 @@ let fixRun = null;
 let canEdit = true;
 const resetFix = vi.fn();
 const startFix = vi.fn();
+
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
 
 vi.mock("src/api/simulate-environments/readiness", () => ({
   useRecheck: () => ({ mutate: recheck, reset, ...recheckResult }),
@@ -49,7 +56,7 @@ vi.mock("src/api/simulate-environments/readinessFix", () => ({
   useFixRun: () => ({ data: fixRun }),
   useStartGroupFix: () => ({
     mutate: startFix,
-    isPending: false,
+    isPending: fixPending,
     reset: resetFix,
   }),
 }));
@@ -144,6 +151,7 @@ const picks = { agent: "agent-v2" };
 
 beforeEach(() => {
   recheckResult = {};
+  fixPending = false;
   cases = [];
   agentVersions = [];
   fixRun = null;
@@ -160,6 +168,28 @@ describe("ReadyToRunSection", () => {
     expect(screen.queryByText(/Couldn't check/)).toBeNull();
   });
 
+  it("says in its row that it couldn't check, with Try again", async () => {
+    const user = userEvent.setup();
+    const refetch = vi.fn();
+    render(<Section error={{ statusCode: 500 }} refetch={refetch} />);
+    expect(screen.getByText("Couldn't check")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalled();
+  });
+
+  it("asks for picked scenarios when none is picked", () => {
+    render(
+      <ReadyToRunSection
+        envId="env-1"
+        picks={{}}
+        readiness={{ isLoading: false, isError: false }}
+        view={null}
+        nothingPicked
+      />,
+    );
+    expect(screen.getByText("Pick scenarios to check")).toBeInTheDocument();
+  });
+
   it("shows a re-check as running from the click, with nothing to press on the last results", () => {
     report = blockedReport("pair");
     recheckResult = { isPending: true };
@@ -173,15 +203,37 @@ describe("ReadyToRunSection", () => {
     expect(onSendingChange).toHaveBeenLastCalledWith(true);
   });
 
-  it("closes an open fix when other versions are picked", async () => {
+  it("opens the first blocker by itself, and again for other versions once closed", async () => {
     report = blockedReport("pair");
     const { rerender } = render(<Section picks={picks} />);
-    await userEvent.click(screen.getByRole("button", { name: /^Details for/ }));
+    expect(details()).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(details());
+    expect(details()).toHaveAttribute("aria-expanded", "false");
     rerender(<Section picks={{ agent: "agent-v3" }} />);
     await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: /^Details for/ }),
-      ).toHaveAttribute("aria-expanded", "false"),
+      expect(details()).toHaveAttribute("aria-expanded", "true"),
+    );
+  });
+
+  it("makes the first fix the primary button only while nothing can run", () => {
+    report = blockedReport("pair");
+    const { rerender } = render(<Section picks={picks} />);
+    const fix = () =>
+      screen.getByRole("button", { name: "Re-check this pair" });
+    expect(fix()).toHaveClass("MuiButton-outlined");
+    rerender(<Section picks={picks} runHeld />);
+    expect(fix()).toHaveClass("MuiButton-contained");
+  });
+
+  it("says in a toast when a check of these picks ends failed", () => {
+    report = { ...blockedReport("pair"), validation: { state: "validating" } };
+    const { rerender } = render(<Section picks={picks} />);
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+    report = { ...report, validation: { state: "failed", error: null } };
+    rerender(<Section picks={picks} />);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "The check failed. The fix is in Ready to run.",
+      { variant: "error" },
     );
   });
 
@@ -219,7 +271,7 @@ describe("ReadyToRunSection", () => {
     const [first, second] = screen.getAllByRole("button", {
       name: /^Details for/,
     });
-    await userEvent.click(first);
+    expect(first).toHaveAttribute("aria-expanded", "true");
     await userEvent.click(second);
     expect(
       screen.getByText("Make the world return to its seeded state"),
@@ -249,7 +301,9 @@ describe("ReadyToRunSection", () => {
       },
     };
     render(<Section picks={picks} />);
-    expect(screen.getByText(/Not checked yet/)).toBeVisible();
+    expect(screen.getByTestId("readiness-summary")).toHaveTextContent(
+      "Not checked yet",
+    );
     expect(screen.queryByText(/ready: /i)).toBeNull();
   });
 
@@ -265,7 +319,6 @@ describe("ReadyToRunSection", () => {
     report.rows[0].checked_at = new Date().toISOString();
     render(<Section picks={picks} />);
 
-    await userEvent.click(screen.getByRole("button", { name: /^Details for/ }));
     expect(screen.getByText("Last check")).toBeVisible();
     expect(
       screen.getByText("Check again before trusting these cases"),
@@ -282,12 +335,47 @@ describe("ReadyToRunSection", () => {
     render(<Section picks={picks} />);
     expect(screen.getByText("· 1 blocker to fix")).toBeVisible();
 
-    await userEvent.click(screen.getByRole("button", { name: /^Details for/ }));
     expect(
       screen.getByText("Point issue_refund at the test world"),
     ).toBeVisible();
     // The scenarios this line holds back: the first few, then the rest counted.
     expect(screen.getByText("A, B, C and 1 more")).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Re-check this pair" }),
+    );
+    expect(recheck).toHaveBeenCalledWith(picks);
+  });
+
+  it("counts a failed check that names no row as a blocker, with what to do and a re-check", async () => {
+    report = blockedReport("pair");
+    report.areas = [];
+    report.rows = [];
+    report.validation = {
+      state: "failed",
+      finished_at: null,
+      error: {
+        reason: "the agent did not pass this environment's checks",
+        fix: {
+          type: "pair_failed",
+          action: "Re-check these versions. If it fails again, rebuild.",
+          would: "These versions pass their check together",
+          recheck: { scope: "pair", method: "POST", path: "/x/" },
+        },
+      },
+    };
+    render(<Section picks={picks} />);
+    expect(screen.getByText("· 1 blocker to fix")).toBeVisible();
+    expect(screen.getByText("Versions work together")).toBeVisible();
+    // The note leaves the reason to the line.
+    expect(
+      screen.getByText("Last check failed · runs wait until a check passes"),
+    ).toBeVisible();
+    expect(screen.getByText("10 blocked")).toBeVisible();
+
+    // The only blocker starts open.
+    expect(
+      screen.getByText("Re-check these versions. If it fails again, rebuild."),
+    ).toBeVisible();
     await userEvent.click(
       screen.getByRole("button", { name: "Re-check this pair" }),
     );
@@ -312,7 +400,6 @@ describe("ReadyToRunSection", () => {
       />,
     );
 
-    await userEvent.click(screen.getByRole("button", { name: /^Details for/ }));
     await userEvent.click(
       screen.getByRole("button", { name: "Retry the agent's start" }),
     );
@@ -350,7 +437,6 @@ describe("ReadyToRunSection", () => {
       <Section onOpenAgentVersions={onOpenAgentVersions} />,
     );
 
-    await userEvent.click(details());
     expect(
       screen.queryByRole("button", { name: "Open agent versions" }),
     ).toBeNull();
@@ -402,6 +488,24 @@ describe("ReadyToRunSection", () => {
       { group: "builder", rows: ["tool_routing"], picks: {} },
       expect.anything(),
     );
+  });
+
+  it("spins the button that sent the fix and holds the line's own until it lands", async () => {
+    report = groupedReport();
+    const { rerender } = render(<Section />);
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "Details for Tools wired to the test world",
+      }),
+    );
+    const send = screen.getByRole("button", { name: "Fix with builder chat" });
+    await userEvent.click(send);
+    fixPending = true;
+    rerender(<Section />);
+    expect(send).toContainElement(screen.getByRole("progressbar"));
+    expect(
+      screen.getByRole("button", { name: "Fix just this one" }),
+    ).toBeDisabled();
   });
 
   it("says where a fix saved from these versions put its changes", () => {

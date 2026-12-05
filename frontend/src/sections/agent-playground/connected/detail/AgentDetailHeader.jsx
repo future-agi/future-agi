@@ -13,7 +13,7 @@ import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { paths } from "src/routes/paths";
 import PlatformLogo from "src/sections/simulate/environments/components/PlatformLogo";
 import { PLATFORM_LOGOS } from "src/sections/simulate/environments/components/platformLogos";
-import { sourceLabel } from "../connectedAgentLabels";
+import { isProviderSource, sourceLabel } from "../connectedAgentLabels";
 import AddVersionDialog from "./AddVersionDialog";
 import SyncAgentDialog from "./SyncAgentDialog";
 import UploadVersionDialog from "./UploadVersionDialog";
@@ -71,10 +71,11 @@ function NewVersionButton({ agent }) {
       {
         onSuccess: (data) => {
           const label = data.version.version_name_display;
+          const current = isProviderSource(agent.source)
+            ? `${label} already matches what's on ${sourceLabel(agent.source)}`
+            : `${label} is already at the latest commit`;
           enqueueSnackbar(
-            data.up_to_date
-              ? `${label} is already at the latest commit`
-              : `${label} created; it is being checked`,
+            data.up_to_date ? current : `${label} created; it is being checked`,
             { variant: data.up_to_date ? "info" : "success" },
           );
         },

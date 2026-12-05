@@ -75,6 +75,30 @@ not a running application database. The `agentic-eval` job in `backend-ci.yml`
 runs this command with frozen dependencies, uploads its JUnit report, and feeds
 the required **Backend Tests Pass** gate. A collection error fails that job.
 
+### Extended overlay CI calibration
+
+The internal Extended overlay job is separate from the required **Backend
+Tests Pass** check. Its report uses local receipts and publishes only aggregate
+counts and, where applicable, salted hashes. Do not copy raw overlay results,
+node IDs, or module paths into a public change or workflow log.
+
+For the one-time hosted bootstrap, the report step explicitly sets
+`OVERLAY_BOOTSTRAP=1`. Use the hosted dev-overlay report to commit the sorted
+failure hashes to `.github/ee-overlay-known-failures.txt`, the collected count
+as a positive integer to `.github/ee-overlay-collected-floor.txt`, and the
+sorted module hashes to `.github/ee-overlay-expected-modules.txt`. Commit all
+three together and remove the bootstrap flag in the same change. None of the
+files may be missing in enforcement mode; an empty failure list is valid only
+when no tests fail. Main pushes test a different overlay revision and publish
+counts in the step summary without applying the dev baseline.
+
+When an overlay test fails unexpectedly, the EE lane owns the fix or a reviewed
+addition to the failure list. When a known failure stops failing, remove its
+hash in the same change. Review disappearing module hashes even if the overall
+count is stable. To raise the collected floor, verify the larger collection in
+a complete hosted dev-overlay run, then commit the new minimum and include any
+new eligible module hashes in the reviewed module inventory.
+
 ### Collector and deployment contracts
 
 Do **not** run the full collector suite on a shared host: it includes fixed-port
@@ -470,7 +494,7 @@ CI covers frontend, sharded backend pytest, Go collector tests/builds, deploymen
 | Workflow                           | Trigger                                                                                                                                                                   | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `frontend-feature.yml`             | push to `feat/*`, `fix/*`, `chore/*`, `docs/*`, `refactor/*`, `test/*`, `perf/*`                                                                                          | Branch-name validation, type check, unit tests, build verification                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `frontend-develop.yml`             | Frontend or workflow changes on pushes to `develop`/`dev` and PRs to any branch; `merge_group`, schedule, manual dispatch                                                 | Quality checks, full test suite and build; Lighthouse on PRs, coverage on pushes, schedule and dispatch. On `merge_group`, quality/tests and build run only if the diff from the landed merge base to the group head touches `frontend/**` or the workflow itself.                                                                                                                                                                                                   |
+| `frontend-develop.yml`             | Frontend or workflow changes on pushes to `develop`/`dev`; every PR to any branch; `merge_group`, schedule, manual dispatch                                               | Quality checks, full test suite and build; Lighthouse on PRs, coverage on pushes, schedule and dispatch. On PRs and `merge_group`, quality/tests and build run only if the diff to the head touches `frontend/**` or the workflow itself: from the PR's merge base with its base branch, or from the landed merge base for a group. `Frontend Develop Pass` always reports.                                                                                         |
 | `frontend-main.yml`                | push to `main`                                                                                                                                                            | Full suite with coverage + production build                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `frontend-deploy-*.yaml`           | manual or on main                                                                                                                                                         | Environment-specific deploys (EU, GCP, prod, dev CDN)                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `admin-pr-approval.yml`  | admin PRs into dev; admin hotfix branches into main                                                                                                                       | Approves with the devflow approver App token (environment `devflow-approver`), never GITHUB_TOKEN                                                                                                                                                                                                                                                                                                                                                                     |

@@ -1,8 +1,16 @@
 import PropTypes from "prop-types";
-import { useEffect, useReducer } from "react";
-import { OUTBOUND_PHONE_UNSUPPORTED } from "src/api/simulate-environments/preflightPayload";
+import { useEffect, useMemo, useReducer } from "react";
+import { Link as RouterLink } from "react-router-dom";
+import {
+  OUTBOUND_PHONE_UNSUPPORTED,
+  PROVIDER_TO_CONNECTOR,
+  e164,
+} from "src/api/simulate-environments/preflightPayload";
+import { useConnectedAgent } from "src/api/agents/agentConnect";
+import { useDebounce } from "src/hooks/use-debounce";
+import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
 import { readBuildDraft, saveBuildDraft } from "../buildDrawer/buildDraft";
-import { Box, Stack, Typography } from "@mui/material";
+import { Box, Link, Stack, Typography } from "@mui/material";
 import { AGENT_TYPES } from "src/sections/agents/constants";
 import Field from "../components/Field";
 import Label from "../components/Label";
@@ -18,6 +26,8 @@ import { DEFAULT_SCENARIOS, isValidScenarioCount } from "./scenarioCountRules";
 import RuntimePreflight from "./RuntimePreflight";
 import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
 import ParallelismField from "./ParallelismField";
+import BuildTestField from "../buildDrawer/forms/shared/BuildTestField";
+import BuildSourceFields from "../buildDrawer/forms/shared/BuildSourceFields";
 import usePanelBuild from "../hooks/usePanelBuild";
 import useSimulationAccess from "../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../workspace/workspace.constants";
@@ -45,6 +55,7 @@ const initial = {
   inboundCalls: true,
   agentSpeaksFirst: false,
   systemPrompt: "",
+  testFocus: "",
   scenarioCount: DEFAULT_SCENARIOS,
 };
 
@@ -55,6 +66,28 @@ function reducer(s, a) {
 }
 
 const UNSAVED_FIELDS = ["key", "apiSecret"];
+
+const LOOKUP_CONNECTORS = ["vapi", "retell", "retell_chat", "livekit"];
+
+// What the connected-agent lookup is asked: the assistant, or a LiveKit agent's
+// name and URL, and the number a phone test dials. Null until they are filled.
+const connectedQueryOf = ({ chosen, promptOnly, id, livekitUrl, phoneNumber }) => {
+  const connector = PROVIDER_TO_CONNECTOR[chosen?.id];
+  if (promptOnly || !LOOKUP_CONNECTORS.includes(connector) || !id.trim()) {
+    return null;
+  }
+  const phone = phoneNumber ? { phone_number: phoneNumber } : {};
+  if (connector === "livekit") {
+    if (!livekitUrl.trim()) return null;
+    return {
+      connector,
+      agent_name: id.trim(),
+      livekit_url: livekitUrl.trim(),
+      ...phone,
+    };
+  }
+  return { connector, assistant_id: id.trim(), ...phone };
+};
 
 const withoutSecrets = (form) =>
   Object.fromEntries(
@@ -131,6 +164,28 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
     ? phoneNumberError(COUNTRY_BY_ISO[countryIso]?.dial, contactNumber)
     : null;
   const hasPrompt = !!systemPrompt.trim();
+  const lookupPhone =
+    agentType === AGENT_TYPES.VOICE && simMode === "phone"
+      ? e164({
+          countryCode: COUNTRY_BY_ISO[countryIso]?.dial,
+          number: contactNumber,
+        })
+      : "";
+  const connectedKey = useDebounce(
+    JSON.stringify(
+      connectedQueryOf({
+        chosen,
+        promptOnly,
+        id,
+        livekitUrl,
+        phoneNumber: lookupPhone,
+      }),
+    ),
+    400,
+  );
+  const connectedQuery = useMemo(() => JSON.parse(connectedKey), [connectedKey]);
+  const { data: connectedAgent } = useConnectedAgent(connectedQuery);
+  const connected = connectedQuery ? connectedAgent : null;
   const routingFields = [id, livekitUrl, key, apiSecret].map((value) => value.trim());
   const routingStarted = livekitPhone && routingFields.some(Boolean);
   const routingComplete = livekitPhone && routingFields.every(Boolean);
@@ -149,18 +204,23 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
         : null;
   const credsOk = promptOnly
     ? hasPrompt && (!routingStarted || routingComplete)
-    : !!id.trim() && !!key.trim() &&
-      (!isLiveKit || (!!apiSecret.trim() && !!livekitUrl.trim() && hasPrompt));
+    : !!id.trim() &&
+      (!!connected || !!key.trim()) &&
+      (!isLiveKit ||
+        ((!!connected || !!apiSecret.trim()) && !!livekitUrl.trim() && hasPrompt));
   const canGo = !!chosen && credsOk && phoneOk && !legacyOutboundPhone;
 
   const buildSource = () => ({
     kind: "platform",
+    testFocus: form.testFocus.trim(),
     agentType,
     provider: chosen?.id,
     scenarioCount: Number(scenarioCount) || undefined,
     ...(promptOnly
       ? { agentMode: "prompt", prompt: systemPrompt.trim() }
-      : { agentId: id.trim(), apiKey: key.trim() }),
+      : connected
+        ? { agentId: id.trim(), secret_refs: connected.secretRefs }
+        : { agentId: id.trim(), apiKey: key.trim() }),
     ...(livekitPhone ? { preflightOnlyCredentials: true } : {}),
     ...(routingComplete
       ? {
@@ -172,7 +232,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
       : {}),
     ...(isLiveKit && !livekitPhone
       ? {
-          apiSecret: apiSecret.trim(),
+          ...(connected ? {} : { apiSecret: apiSecret.trim() }),
           livekitUrl: livekitUrl.trim(),
           prompt: systemPrompt.trim(),
         }
@@ -286,6 +346,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                     value={id} onChange={set("id")}
                     autoComplete="new-password"
                     mono
+                    helper={chosen.idHelper}
                   />
                   <Field
                     label="LiveKit URL"
@@ -295,7 +356,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                   />
                   <Field
                     label={chosen.keyLabel || "API key"}
-                    placeholder="sk-…"
+                    placeholder={chosen.keyPlaceholder || "sk-…"}
                     value={key} onChange={set("key")}
                     type="password"
                     autoComplete="new-password"
@@ -322,6 +383,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                 value={id} onChange={set("id")}
                 autoComplete="new-password"
                 mono
+                helper={chosen.idHelper}
               />
               {isLiveKit && (
                 <Field
@@ -332,27 +394,45 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                   mono
                 />
               )}
-              <Field
-                label={chosen.keyLabel || "API key"}
-                required
-                placeholder="sk-…"
-                value={key} onChange={set("key")}
-                type="password"
-                autoComplete="new-password"
-                mono
-                helper="Stored encrypted; used only to invoke the agent on your behalf."
-              />
+              {connected ? (
+                <Typography
+                  data-testid="connected-agent-keys"
+                  sx={{ typography: "s3", color: "text.subtitle" }}
+                >
+                  {"This agent is connected already, so the environment runs with the keys stored on "}
+                  <Link
+                    component={RouterLink}
+                    to={`${CONNECTED_AGENTS_PATH}/${connected.id}/overview`}
+                  >
+                    {connected.name || "the connected agent"}
+                  </Link>
+                  {". Change them there."}
+                </Typography>
+              ) : (
+                <Field
+                  label={chosen.keyLabel || "API key"}
+                  required
+                  placeholder={chosen.keyPlaceholder || "sk-…"}
+                  value={key} onChange={set("key")}
+                  type="password"
+                  autoComplete="new-password"
+                  mono
+                  helper="Stored encrypted; used only to invoke the agent on your behalf."
+                />
+              )}
               {isLiveKit && (
                 <>
-                  <Field
-                    label="LiveKit API secret"
-                    required
-                    placeholder="secret…"
-                    value={apiSecret} onChange={set("apiSecret")}
-                    type="password"
-                    autoComplete="new-password"
-                    mono
-                  />
+                  {!connected && (
+                    <Field
+                      label="LiveKit API secret"
+                      required
+                      placeholder="secret…"
+                      value={apiSecret} onChange={set("apiSecret")}
+                      type="password"
+                      autoComplete="new-password"
+                      mono
+                    />
+                  )}
                   <Field
                     label="System prompt"
                     required
@@ -394,6 +474,10 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
         enabled={build.parallelismEnabled}
         admitted={build.admittedParallelism}
       />
+      <BuildTestField value={form.testFocus} onChange={set("testFocus")} />
+      {canEdit && build.sources && (
+        <BuildSourceFields sources={build.sources} disabled={build.committing} />
+      )}
       <RuntimePreflight
         status={build.status}
         canRun={canEdit && canGo}
@@ -408,7 +492,8 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
         onDismiss={build.creditExhaustion.onDismiss}
       />
       <ContinueRow
-        disabled={!canEdit || !build.readyToSubmit || !isValidScenarioCount(scenarioCount)}
+        label={build.sources?.selection ? "Review sources" : "Build environment"}
+        disabled={!canEdit || !build.readyToSubmit || build.sources?.blocked || !isValidScenarioCount(scenarioCount)}
         busy={build.committing}
         hint={!canEdit ? WORKSPACE_COPY.viewer.create : build.status === "done" ? "Resolve the failed preflight checks above to continue" : "Run preflight to check your setup before building"}
         onClick={build.commitBuild}

@@ -113,6 +113,15 @@ describe("historyTimeline", () => {
     );
     expect(entry.originLine).toBe("Pushed · 5fa416d");
   });
+
+  it("names a version of a prebuilt release in words, never its code", () => {
+    const [entry] = timelineEntries(
+      toVersions({
+        suite: [v("r", "v2", "2026-12-01T10:00:00", { origin: "release" })],
+      }),
+    );
+    expect(entry.originLine).toBe("From a prebuilt release");
+  });
 });
 
 
