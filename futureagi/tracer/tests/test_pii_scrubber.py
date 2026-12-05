@@ -228,6 +228,89 @@ class TestFindPii:
         ):
             assert find_pii(["john@example.com"]) is None
 
+    def test_underscore_separated_suffix_leaves_identifier_unredacted_and_redacts_email(
+        self,
+    ):
+        from tracer.utils.pii_scrubber import find_pii, redact
+
+        # Control: the old base-36 (mx96y18z) and all-digit hex (19987654321) suffixes at
+        # these instants trip Presidio PERSON and PHONE_NUMBER recognizers on this model.
+        old_base36_ask = (
+            "e2e-sim55-refund-0-mx96y18z: my refund never arrived, "
+            "write to e2e-sim55-0-mx96y18z@example.com"
+        )
+        old_hex_ask = (
+            "User: e2e-ask-0-19987654321-a: my refund never arrived, "
+            "write to e2e-0-19987654321@example.com\n"
+            "Agent: I have issued a second refund."
+        )
+        old_results = find_pii([old_base36_ask, old_hex_ask])
+        assert old_results is not None
+        assert any(
+            f.entity == "PERSON" and f.value == "mx96y18z" for f in old_results[0]
+        )
+        assert "e2e-sim55-refund-0-mx96y18z" not in redact(
+            old_base36_ask, old_results[0]
+        )
+        assert any(
+            f.entity == "PHONE_NUMBER" and f.value == "0-19987654321"
+            for f in old_results[1]
+        )
+
+        # Same two millisecond instants plus phone-, card-, and IP-shaped digit runs.
+        instants = (
+            1796401288403,
+            1758913184545,
+            1415555013400,
+            4111111111111,
+            1998765432100,
+            1921680010010,
+        )
+        cases: list[tuple[str, str | None, str]] = []
+        for worker in (0, 12):
+            worker_token = "_".join(str(worker))
+            for ms in instants:
+                suffix = f"{worker_token}-{'_'.join(str(ms))}"
+                refund = f"e2e-sim55-refund-{suffix}"
+                sim55_email = f"e2e-sim55-{suffix}@example.com"
+                cases.append(
+                    (
+                        refund,
+                        sim55_email,
+                        f"{refund}: my refund never arrived, write to {sim55_email}",
+                    )
+                )
+                epoch_name = f"e2e-sim52-{suffix}-0"
+                cases.append(
+                    (
+                        epoch_name,
+                        None,
+                        f"User: {epoch_name}: where is my parcel?\nAgent: It left the depot today.",
+                    )
+                )
+                observe_ask = f"e2e-ask-a-{suffix}"
+                observe_email = f"e2e-{suffix}@example.com"
+                cases.append(
+                    (
+                        observe_ask,
+                        observe_email,
+                        f"{observe_ask}: my refund never arrived, write to {observe_email}",
+                    )
+                )
+                reply = f"e2e-reply-0-{suffix}"
+                cases.append((reply, None, reply))
+
+        results = find_pii([text for _, _, text in cases])
+        assert results is not None
+        for (token, email, text), found in zip(cases, results, strict=True):
+            expected = [("EMAIL_ADDRESS", email)] if email is not None else []
+            assert [(f.entity, f.value) for f in found] == expected
+            redacted = redact(text, found)
+            assert token in redacted
+            if email is not None:
+                assert email not in redacted
+                assert "<EMAIL_ADDRESS>" in redacted
+
 
 # ---------------------------------------------------------------------------
 # find_pii_basic — the fixed-shape stand-in for a server without Presidio
