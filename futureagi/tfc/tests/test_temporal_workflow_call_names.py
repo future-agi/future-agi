@@ -3,12 +3,14 @@
 Temporal resolves these names only when the call runs: a workflow that names an activity no worker
 registers fails each such call at run time, after its retries, and nothing at start-up says so. This
 reads the modules of every workflow the worker registers and checks each name they call against the
-worker's own registry.
+worker's own registry. A module that makes such a call but defines no registered workflow (a helper
+a workflow calls into) is not read, so it fails the first test until it is.
 """
 
 import ast
 import inspect
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -29,6 +31,33 @@ NAMES_CHOSEN_AT_RUN_TIME = {
     # The SQL workbench runs the activity its input names on its own queue.
     ("tfc.temporal.sql_workbench", "run"),
 }
+
+
+def _files_calling_workflow_functions(root):
+    """Source files under `root` that call `workflow.<an activity or child-workflow call>`.
+
+    Interceptors call methods of the same names on another object (`self.next.execute_activity`);
+    only calls on the `workflow` module count. Tests and migrations are left out."""
+    calls = ACTIVITY_CALLS | CHILD_WORKFLOW_CALLS
+    found = set()
+    for path in root.rglob("*.py"):
+        parts = set(path.relative_to(root).parts)
+        if parts & {"tests", "migrations", ".venv"} or path.name.startswith("test_"):
+            continue
+        try:
+            tree = ast.parse(path.read_text())
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+        if any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in calls
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "workflow"
+            for node in ast.walk(tree)
+        ):
+            found.add(path.resolve())
+    return found
 
 
 def _activity_name(obj):
@@ -208,6 +237,7 @@ def registry():
         "workflow": {_workflow_name(w) for w in workflows} - {None},
         "named": named,
         "unread": unread,
+        "read_files": {Path(inspect.getsourcefile(m)).resolve() for m in modules},
     }
 
 
@@ -217,6 +247,42 @@ def test_the_worker_registers_workflows_and_activities_and_their_calls_are_read(
     assert registry["workflows"]
     assert registry["activity"]
     assert {kind for _, kind, _, _ in registry["named"]} == {"activity", "workflow"}
+    import tfc
+
+    backend = Path(tfc.__file__).resolve().parent.parent
+    calling = _files_calling_workflow_functions(backend)
+    assert calling & registry["read_files"]
+    not_read = calling - registry["read_files"]
+    assert sorted(str(p.relative_to(backend)) for p in not_read) == []
+
+
+def test_a_helper_module_that_calls_an_activity_is_found(tmp_path):
+    """The check above, on a tree with a workflow module, a helper it calls into and an interceptor."""
+    (tmp_path / "flows").mkdir()
+    (tmp_path / "flows" / "workflows.py").write_text(
+        "from temporalio import workflow\n"
+        "from flows import helpers\n"
+        "@workflow.defn\n"
+        "class Flow:\n"
+        "    @workflow.run\n"
+        "    async def run(self):\n"
+        "        await helpers.grade()\n"
+    )
+    (tmp_path / "flows" / "helpers.py").write_text(
+        "from temporalio import workflow\n"
+        "async def grade():\n"
+        '    await workflow.execute_activity("grade_activity", {})\n'
+    )
+    (tmp_path / "flows" / "interceptor.py").write_text(
+        "class Outbound:\n"
+        "    async def execute_activity(self, input):\n"
+        "        return await self.next.execute_activity(input)\n"
+    )
+    read = {(tmp_path / "flows" / "workflows.py").resolve()}
+
+    assert _files_calling_workflow_functions(tmp_path) - read == {
+        (tmp_path / "flows" / "helpers.py").resolve()
+    }
 
 
 def test_every_name_a_registered_workflow_calls_is_registered(registry):
