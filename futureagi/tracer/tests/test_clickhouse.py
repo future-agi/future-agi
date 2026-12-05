@@ -2717,10 +2717,11 @@ class TestTimeSeriesQueryBuilder:
     # so the states become unreadable and the query degrades to a full scan.
 
     def test_agg_query_filters_on_the_hour_key_expression(self):
-        """The window predicate must sit on the states' own key expression.
+        """The whole-hour predicate must sit on the states' own key expression.
 
-        This is also the boundary the retired rollup used (`hour >= from AND
-        hour < to`), so which rows land in which bucket does not change.
+        Whole hours are bounded by the start rounded up and the end rounded
+        down to the hour; the partial hours at either edge are read from raw
+        rows, so the window is `[start, end)` rather than hour-floored.
         """
         from tracer.services.clickhouse.query_builders import TimeSeriesQueryBuilder
 
@@ -2728,8 +2729,14 @@ class TestTimeSeriesQueryBuilder:
             project_id="test-project-id", filters=[], interval="hour"
         )
         query, _ = builder.build()
-        assert "toStartOfHour(start_time) >= %(start_date)s" in query
-        assert "toStartOfHour(start_time) < %(end_date)s" in query
+        start = "toDateTime(%(start_date)s, 'UTC')"
+        end = "toDateTime(%(end_date)s, 'UTC')"
+        aligned_start = f"toStartOfHour({start} + toIntervalSecond(3599))"
+        aligned_end = f"toStartOfHour({end})"
+        assert f"toStartOfHour(start_time) >= {aligned_start}" in query
+        assert f"toStartOfHour(start_time) < {aligned_end}" in query
+        assert f"start_time < least({aligned_start}, {end})" in query
+        assert f"start_time >= greatest({aligned_end}, {aligned_start})" in query
         assert "start_time >= %(start_date)s" not in query
 
     def test_agg_query_does_not_filter_on_is_deleted(self):
