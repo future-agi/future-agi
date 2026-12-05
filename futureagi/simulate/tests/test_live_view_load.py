@@ -90,11 +90,10 @@ FULL_SCALE_TURN_ROUNDS = 4
 FULL_SCALE_BATCH_SIZE = 75
 FULL_SCALE_WS_SUBSCRIBERS = 200
 FULL_SCALE_RECONNECTING_SUBSCRIBERS = 20
-FULL_SCALE_SNAPSHOT_SAMPLES = 20
 FULL_SCALE_TARGET_EVENTS_PER_SECOND = 285.0
 FULL_SCALE_MIN_THROUGHPUT_EPS = 250.0  # 500 concurrent trials x 1 turn / 2 s
 FULL_SCALE_MAX_STEADY_BACKLOG = 1000
-FULL_SCALE_MIN_CONCURRENT_SNAPSHOTS = 5
+FULL_SCALE_MIN_CONCURRENT_SNAPSHOTS = 10
 FULL_SCALE_HTTP_WORKERS = 3
 FULL_SCALE_WS_WORKERS = 2
 FULL_SCALE_FANOUT_TIMEOUT_SECONDS = 30.0
@@ -105,7 +104,7 @@ CI_SCALE_TURN_ROUNDS = 3
 CI_SCALE_BATCH_SIZE = 10
 CI_SCALE_WS_SUBSCRIBERS = 10
 CI_SCALE_RECONNECTING_SUBSCRIBERS = 4
-CI_SCALE_SNAPSHOT_SAMPLES = 5
+CI_SCALE_MIN_CONCURRENT_SNAPSHOTS = 3
 CI_SCALE_TARGET_EVENTS_PER_SECOND = 40.0
 CI_SCALE_MAX_STEADY_BACKLOG = 60
 
@@ -151,7 +150,8 @@ class LoadRunMetrics:
     reconnecting_subscriber_count: int
     total_live_events: int
     achieved_events_per_second: float
-    concurrent_snapshot_samples: int
+    concurrent_cold_snapshot_samples: int
+    concurrent_warm_snapshot_samples: int
     max_steady_subscriber_backlog: int
     ingest_latencies_ms: tuple[float, ...]
     snapshot_cold_latencies_ms: tuple[float, ...]
@@ -612,7 +612,6 @@ async def run_live_view_load_scenario(
     batch_size: int,
     subscriber_count: int,
     reconnecting_subscriber_count: int,
-    snapshot_samples: int,
     target_events_per_second: float,
     fanout_timeout_seconds: float = FULL_SCALE_FANOUT_TIMEOUT_SECONDS,
 ) -> LoadRunMetrics:
@@ -768,7 +767,9 @@ async def run_live_view_load_scenario(
                 assert body["rejected"] == [], body["rejected"][:3]
                 return elapsed_ms
 
-            def get_snapshot(invalidate_first: bool) -> tuple[float, dict[str, Any]]:
+            def get_snapshot(
+                invalidate_first: bool,
+            ) -> tuple[float, float, float, dict[str, Any]]:
                 if invalidate_first:
                     invalidate_live_run_snapshot(seeded.execution.id)
                 started = time.perf_counter()
@@ -776,9 +777,10 @@ async def run_live_view_load_scenario(
                     snapshot_url,
                     HTTP_X_WORKSPACE_ID=str(seeded.workspace.id),
                 )
-                elapsed_ms = (time.perf_counter() - started) * 1000.0
+                ended = time.perf_counter()
+                elapsed_ms = (ended - started) * 1000.0
                 assert response.status_code == 200, response.content[:300]
-                return elapsed_ms, response.json()
+                return started, ended, elapsed_ms, response.json()
 
             # Warm lazy DRF view imports and initial heartbeat before starting the clock.
             await loop.run_in_executor(
@@ -792,11 +794,12 @@ async def run_live_view_load_scenario(
                 await asyncio.sleep(0.01)
 
             ingest_latencies_ms: list[float] = []
-            snapshot_cold_latencies_ms: list[float] = []
-            snapshot_warm_latencies_ms: list[float] = []
-            concurrent_snapshot_samples = 0
+            raw_cold_samples: list[tuple[float, float, float]] = []
+            raw_warm_samples: list[tuple[float, float, float]] = []
             max_steady_subscriber_backlog = 0
             ingested_seq = 1
+            ingest_started_at = 0.0
+            ingest_ended_at = 0.0
             stream_elapsed_seconds = 0.0
 
             disconnect_trigger = asyncio.Event()
@@ -804,12 +807,16 @@ async def run_live_view_load_scenario(
             ingestion_finished = asyncio.Event()
 
             async def producer_task() -> None:
-                nonlocal ingested_seq, stream_elapsed_seconds
-                stream_started_at = time.perf_counter()
+                nonlocal \
+                    ingested_seq, \
+                    ingest_started_at, \
+                    ingest_ended_at, \
+                    stream_elapsed_seconds
+                ingest_started_at = time.perf_counter()
                 events_scheduled = 0
                 try:
                     for batch in scheduled_batches:
-                        scheduled_at = stream_started_at + (
+                        scheduled_at = ingest_started_at + (
                             events_scheduled / target_events_per_second
                         )
                         delay = scheduled_at - time.perf_counter()
@@ -826,31 +833,27 @@ async def run_live_view_load_scenario(
                         if ingested_seq >= reconnect_trigger_seq:
                             reconnect_trigger.set()
                 finally:
+                    ingest_ended_at = time.perf_counter()
                     stream_elapsed_seconds = max(
-                        time.perf_counter() - stream_started_at, 1e-6
+                        ingest_ended_at - ingest_started_at, 1e-6
                     )
                     disconnect_trigger.set()
                     reconnect_trigger.set()
                     ingestion_finished.set()
 
             async def snapshot_sampler_task() -> None:
-                nonlocal concurrent_snapshot_samples
                 await disconnect_trigger.wait()
-                while (
-                    not ingestion_finished.is_set()
-                    or len(snapshot_cold_latencies_ms) < snapshot_samples
-                ):
-                    during_ingestion = not ingestion_finished.is_set()
-                    cold_ms, _ = await loop.run_in_executor(
+                while not ingestion_finished.is_set():
+                    cold_start, cold_end, cold_ms, _ = await loop.run_in_executor(
                         snapshot_executor, get_snapshot, True
                     )
-                    warm_ms, _ = await loop.run_in_executor(
+                    raw_cold_samples.append((cold_start, cold_end, cold_ms))
+                    if ingestion_finished.is_set():
+                        break
+                    warm_start, warm_end, warm_ms, _ = await loop.run_in_executor(
                         snapshot_executor, get_snapshot, False
                     )
-                    snapshot_cold_latencies_ms.append(cold_ms)
-                    snapshot_warm_latencies_ms.append(warm_ms)
-                    if during_ingestion:
-                        concurrent_snapshot_samples += 1
+                    raw_warm_samples.append((warm_start, warm_end, warm_ms))
                     if not ingestion_finished.is_set():
                         await asyncio.sleep(0.05)
 
@@ -979,7 +982,7 @@ async def run_live_view_load_scenario(
             ):
                 await asyncio.sleep(0.05)
 
-            _, latest_snapshot = await loop.run_in_executor(
+            _, _, _, latest_snapshot = await loop.run_in_executor(
                 snapshot_executor, get_snapshot, True
             )
             serializer = LiveRunSnapshotSerializer(data=latest_snapshot)
@@ -1035,6 +1038,17 @@ async def run_live_view_load_scenario(
                 for sub in reconnecting_subscribers
             )
 
+            concurrent_cold_latencies_ms = tuple(
+                elapsed_ms
+                for req_start, req_end, elapsed_ms in raw_cold_samples
+                if ingest_started_at <= req_start and req_end <= ingest_ended_at
+            )
+            concurrent_warm_latencies_ms = tuple(
+                elapsed_ms
+                for req_start, req_end, elapsed_ms in raw_warm_samples
+                if ingest_started_at <= req_start and req_end <= ingest_ended_at
+            )
+
             return LoadRunMetrics(
                 trial_count=trial_count,
                 subscriber_count=subscriber_count,
@@ -1042,11 +1056,12 @@ async def run_live_view_load_scenario(
                 reconnecting_subscriber_count=reconnecting_subscriber_count,
                 total_live_events=total_live_events,
                 achieved_events_per_second=timed_event_count / stream_elapsed_seconds,
-                concurrent_snapshot_samples=concurrent_snapshot_samples,
+                concurrent_cold_snapshot_samples=len(concurrent_cold_latencies_ms),
+                concurrent_warm_snapshot_samples=len(concurrent_warm_latencies_ms),
                 max_steady_subscriber_backlog=max_steady_subscriber_backlog,
                 ingest_latencies_ms=tuple(ingest_latencies_ms),
-                snapshot_cold_latencies_ms=tuple(snapshot_cold_latencies_ms),
-                snapshot_warm_latencies_ms=tuple(snapshot_warm_latencies_ms),
+                snapshot_cold_latencies_ms=concurrent_cold_latencies_ms,
+                snapshot_warm_latencies_ms=concurrent_warm_latencies_ms,
                 steady_subscribers_complete=steady_complete,
                 reconnected_subscribers_complete=reconnected_complete,
                 raw_rest_catchup_valid_count=raw_rest_valid_count,
@@ -1141,7 +1156,6 @@ async def run_live_view_load_scenario_multiworker(
     batch_size: int,
     subscriber_count: int,
     reconnecting_subscriber_count: int,
-    snapshot_samples: int,
     target_events_per_second: float,
     http_workers: int = FULL_SCALE_HTTP_WORKERS,
     ws_workers: int = FULL_SCALE_WS_WORKERS,
@@ -1472,7 +1486,7 @@ async def run_live_view_load_scenario_multiworker(
 
                 async def get_snapshot(
                     invalidate_first: bool,
-                ) -> tuple[float, dict[str, Any]]:
+                ) -> tuple[float, float, float, dict[str, Any]]:
                     if invalidate_first:
                         await sync_to_async(invalidate_live_run_snapshot)(
                             seeded.execution.id
@@ -1485,9 +1499,10 @@ async def run_live_view_load_scenario_multiworker(
                             headers=user_http_headers,
                         ) as response:
                             body = await response.json()
-                            elapsed_ms = (time.perf_counter() - started) * 1000.0
+                            ended = time.perf_counter()
+                            elapsed_ms = (ended - started) * 1000.0
                             assert response.status == 200, body
-                            return elapsed_ms, body
+                            return started, ended, elapsed_ms, body
                     finally:
                         inflight_by_pod[pod_index] -= 1
 
@@ -1526,11 +1541,12 @@ async def run_live_view_load_scenario_multiworker(
                 )
 
                 ingest_latencies_ms: list[float] = []
-                snapshot_cold_latencies_ms: list[float] = []
-                snapshot_warm_latencies_ms: list[float] = []
-                concurrent_snapshot_samples = 0
+                raw_cold_samples: list[tuple[float, float, float]] = []
+                raw_warm_samples: list[tuple[float, float, float]] = []
                 max_steady_subscriber_backlog = 0
                 ingested_seq = 1
+                ingest_started_at = 0.0
+                ingest_ended_at = 0.0
                 stream_elapsed_seconds = 0.0
                 reconnect_started_ingest_seq = 0
                 reconnect_finished_ingest_seq = 0
@@ -1541,12 +1557,16 @@ async def run_live_view_load_scenario_multiworker(
                 ingestion_finished = asyncio.Event()
 
                 async def producer_task() -> None:
-                    nonlocal ingested_seq, stream_elapsed_seconds
-                    stream_started_at = time.perf_counter()
+                    nonlocal \
+                        ingested_seq, \
+                        ingest_started_at, \
+                        ingest_ended_at, \
+                        stream_elapsed_seconds
+                    ingest_started_at = time.perf_counter()
                     events_scheduled = 0
                     try:
                         for batch in scheduled_batches:
-                            scheduled_at = stream_started_at + (
+                            scheduled_at = ingest_started_at + (
                                 events_scheduled / target_events_per_second
                             )
                             delay = scheduled_at - time.perf_counter()
@@ -1561,29 +1581,25 @@ async def run_live_view_load_scenario_multiworker(
                             if ingested_seq >= reconnect_trigger_seq:
                                 reconnect_trigger.set()
                     finally:
+                        ingest_ended_at = time.perf_counter()
                         stream_elapsed_seconds = max(
-                            time.perf_counter() - stream_started_at, 1e-6
+                            ingest_ended_at - ingest_started_at, 1e-6
                         )
                         disconnect_trigger.set()
                         reconnect_trigger.set()
                         ingestion_finished.set()
 
                 async def snapshot_sampler_task() -> None:
-                    nonlocal concurrent_snapshot_samples
                     await disconnect_trigger.wait()
-                    while (
-                        not ingestion_finished.is_set()
-                        or len(snapshot_cold_latencies_ms) < snapshot_samples
-                    ):
-                        during_ingestion = not ingestion_finished.is_set()
-                        cold_ms, _ = await get_snapshot(True)
-                        warm_ms, _ = await get_snapshot(False)
-                        snapshot_cold_latencies_ms.append(cold_ms)
-                        snapshot_warm_latencies_ms.append(warm_ms)
-                        if during_ingestion:
-                            concurrent_snapshot_samples += 1
+                    while not ingestion_finished.is_set():
+                        cold_start, cold_end, cold_ms, _ = await get_snapshot(True)
+                        raw_cold_samples.append((cold_start, cold_end, cold_ms))
+                        if ingestion_finished.is_set():
+                            break
+                        warm_start, warm_end, warm_ms, _ = await get_snapshot(False)
+                        raw_warm_samples.append((warm_start, warm_end, warm_ms))
                         if not ingestion_finished.is_set():
-                            await asyncio.sleep(0.20)
+                            await asyncio.sleep(0.15)
 
                 async def reconnect_task() -> None:
                     nonlocal reconnect_started_ingest_seq
@@ -1648,7 +1664,7 @@ async def run_live_view_load_scenario_multiworker(
                     )
                 )
 
-                _, latest_snapshot = await get_snapshot(True)
+                _, _, _, latest_snapshot = await get_snapshot(True)
                 serializer = LiveRunSnapshotSerializer(data=latest_snapshot)
                 assert serializer.is_valid(), serializer.errors
                 assert latest_snapshot["cursor"] == str(total_live_events)
@@ -1688,6 +1704,17 @@ async def run_live_view_load_scenario_multiworker(
                 )
             )
 
+            concurrent_cold_latencies_ms = tuple(
+                elapsed_ms
+                for req_start, req_end, elapsed_ms in raw_cold_samples
+                if ingest_started_at <= req_start and req_end <= ingest_ended_at
+            )
+            concurrent_warm_latencies_ms = tuple(
+                elapsed_ms
+                for req_start, req_end, elapsed_ms in raw_warm_samples
+                if ingest_started_at <= req_start and req_end <= ingest_ended_at
+            )
+
             return LoadRunMetrics(
                 trial_count=trial_count,
                 subscriber_count=subscriber_count,
@@ -1695,11 +1722,12 @@ async def run_live_view_load_scenario_multiworker(
                 reconnecting_subscriber_count=reconnecting_subscriber_count,
                 total_live_events=total_live_events,
                 achieved_events_per_second=timed_event_count / stream_elapsed_seconds,
-                concurrent_snapshot_samples=concurrent_snapshot_samples,
+                concurrent_cold_snapshot_samples=len(concurrent_cold_latencies_ms),
+                concurrent_warm_snapshot_samples=len(concurrent_warm_latencies_ms),
                 max_steady_subscriber_backlog=max_steady_subscriber_backlog,
                 ingest_latencies_ms=tuple(ingest_latencies_ms),
-                snapshot_cold_latencies_ms=tuple(snapshot_cold_latencies_ms),
-                snapshot_warm_latencies_ms=tuple(snapshot_warm_latencies_ms),
+                snapshot_cold_latencies_ms=concurrent_cold_latencies_ms,
+                snapshot_warm_latencies_ms=concurrent_warm_latencies_ms,
                 steady_subscribers_complete=steady_complete,
                 reconnected_subscribers_complete=reconnected_complete,
                 raw_rest_catchup_valid_count=raw_rest_valid_count,
@@ -2181,14 +2209,22 @@ def test_scaled_live_view_load_and_reconnect_gap_resync() -> None:
             batch_size=CI_SCALE_BATCH_SIZE,
             subscriber_count=CI_SCALE_WS_SUBSCRIBERS,
             reconnecting_subscriber_count=CI_SCALE_RECONNECTING_SUBSCRIBERS,
-            snapshot_samples=CI_SCALE_SNAPSHOT_SAMPLES,
             target_events_per_second=CI_SCALE_TARGET_EVENTS_PER_SECOND,
             fanout_timeout_seconds=15.0,
         )
     )
     assert metrics.trial_count == CI_SCALE_SCENARIO_COUNT * CI_SCALE_TRIALS_PER_SCENARIO
     assert metrics.achieved_events_per_second > 0.0
-    assert metrics.concurrent_snapshot_samples >= 1
+    assert metrics.concurrent_cold_snapshot_samples >= CI_SCALE_MIN_CONCURRENT_SNAPSHOTS
+    assert metrics.concurrent_warm_snapshot_samples >= CI_SCALE_MIN_CONCURRENT_SNAPSHOTS
+    assert (
+        len(metrics.snapshot_cold_latencies_ms)
+        == metrics.concurrent_cold_snapshot_samples
+    )
+    assert (
+        len(metrics.snapshot_warm_latencies_ms)
+        == metrics.concurrent_warm_snapshot_samples
+    )
     assert metrics.max_steady_subscriber_backlog <= CI_SCALE_MAX_STEADY_BACKLOG
     assert metrics.steady_subscribers_complete == metrics.steady_subscriber_count
     assert (
@@ -2220,7 +2256,6 @@ def test_full_scale_500_trials_200_ws_subscribers_load_and_reconnect() -> None:
             batch_size=FULL_SCALE_BATCH_SIZE,
             subscriber_count=FULL_SCALE_WS_SUBSCRIBERS,
             reconnecting_subscriber_count=FULL_SCALE_RECONNECTING_SUBSCRIBERS,
-            snapshot_samples=FULL_SCALE_SNAPSHOT_SAMPLES,
             target_events_per_second=FULL_SCALE_TARGET_EVENTS_PER_SECOND,
             http_workers=FULL_SCALE_HTTP_WORKERS,
             ws_workers=FULL_SCALE_WS_WORKERS,
@@ -2241,13 +2276,16 @@ def test_full_scale_500_trials_200_ws_subscribers_load_and_reconnect() -> None:
         f"Ingest latency:        p50={metrics.ingest_p50_ms:.1f}ms | "
         f"p95={metrics.ingest_p95_ms:.1f}ms | max={metrics.ingest_max_ms:.1f}ms "
         f"(budget < {INGEST_P95_BUDGET_MS:.0f}ms)\n"
-        f"Snapshot COLD latency: p50={metrics.snapshot_cold_p50_ms:.1f}ms | "
+        f"Snapshot COLD latency (concurrent-only): "
+        f"p50={metrics.snapshot_cold_p50_ms:.1f}ms | "
         f"p95={metrics.snapshot_cold_p95_ms:.1f}ms "
-        f"(concurrent_samples={metrics.concurrent_snapshot_samples}, "
+        f"(concurrent_samples={metrics.concurrent_cold_snapshot_samples}, "
         f"budget < {SNAPSHOT_P95_BUDGET_MS:.0f}ms)\n"
-        f"Snapshot WARM latency: p50={metrics.snapshot_warm_p50_ms:.1f}ms | "
+        f"Snapshot WARM latency (concurrent-only): "
+        f"p50={metrics.snapshot_warm_p50_ms:.1f}ms | "
         f"p95={metrics.snapshot_warm_p95_ms:.1f}ms "
-        f"(budget < {SNAPSHOT_P95_BUDGET_MS:.0f}ms)\n"
+        f"(concurrent_samples={metrics.concurrent_warm_snapshot_samples}, "
+        f"budget < {SNAPSHOT_P95_BUDGET_MS:.0f}ms)\n"
         f"WS fanout complete:    steady={metrics.steady_subscribers_complete}/"
         f"{metrics.steady_subscriber_count} | "
         f"reconnected={metrics.reconnected_subscribers_complete}/"
@@ -2263,7 +2301,20 @@ def test_full_scale_500_trials_200_ws_subscribers_load_and_reconnect() -> None:
     assert metrics.trial_count == 500
     assert metrics.subscriber_count == 200
     assert metrics.achieved_events_per_second >= FULL_SCALE_MIN_THROUGHPUT_EPS
-    assert metrics.concurrent_snapshot_samples >= FULL_SCALE_MIN_CONCURRENT_SNAPSHOTS
+    assert (
+        metrics.concurrent_cold_snapshot_samples >= FULL_SCALE_MIN_CONCURRENT_SNAPSHOTS
+    )
+    assert (
+        metrics.concurrent_warm_snapshot_samples >= FULL_SCALE_MIN_CONCURRENT_SNAPSHOTS
+    )
+    assert (
+        len(metrics.snapshot_cold_latencies_ms)
+        == metrics.concurrent_cold_snapshot_samples
+    )
+    assert (
+        len(metrics.snapshot_warm_latencies_ms)
+        == metrics.concurrent_warm_snapshot_samples
+    )
     assert metrics.max_steady_subscriber_backlog <= FULL_SCALE_MAX_STEADY_BACKLOG
     assert (
         metrics.steady_subscribers_complete
