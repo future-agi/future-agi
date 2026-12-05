@@ -53,12 +53,13 @@ test('Update CI and Collector CI resolve the landed base as API Contracts does',
       name,
     );
   }
-  // Merge groups are never cancelled; only a pull request push cancels its own run.
+  // Collector merge groups are keyed per commit and never cancelled; only a pull
+  // request push cancels its own run (scripts/merge-group-supersede.test.mjs).
   assert.equal(
     collector.concurrency['cancel-in-progress'],
     "${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.run_attempt == '1' }}",
   );
-  assert.equal(update.concurrency['cancel-in-progress'], "${{ github.event_name == 'pull_request' }}");
+  assert.equal(update.concurrency['cancel-in-progress'], "${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}");
   // A change to either workflow, or to what the collector input guard below
   // reads, starts this self-test.
   const harness = load('e2e-harness-selftest.yml');
