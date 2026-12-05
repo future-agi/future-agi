@@ -1278,10 +1278,7 @@ class EditAgentDefinitionView(APIView):
         except AgentDefinition.DoesNotExist:
             return self._gm.not_found("Agent definition not found")
         except serializers.ValidationError as error:
-            return Response(
-                {"error": "Invalid request payload", "details": error.detail},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return self._gm.bad_request(error.detail)
         except ObservabilityRefused as error:
             return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
         except CredentialsNeedReentry as error:
