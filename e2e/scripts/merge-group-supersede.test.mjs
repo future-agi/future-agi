@@ -8,7 +8,8 @@ import { parse } from 'yaml';
 // a workflow's concurrency group is that ref, the new commit's first run must
 // supersede the stale run instead of queueing behind it, so cancel-in-progress
 // adds a first-attempt merge_group term to the pull request rule. A manual re-run
-// (attempt 2+) never cancels, so it cannot drop the live entry's check.
+// (attempt 2+) never cancels, but it joins the same group and can displace a run
+// still pending there, so merge-group runs are never re-run by hand.
 // Every other merge-group workflow is classified below and never gains it.
 const dir = new URL('../../.github/workflows/', import.meta.url);
 const flat = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
@@ -18,11 +19,14 @@ const BY_REF = ['backend-ci.yml', 'e2e-ci.yml', 'images-ci.yml', 'model-serving-
 // Already cancel on their ref-keyed group.
 const CANCEL_ALWAYS = ['python-lint.yml', 'python-types.yml'];
 // Key merge groups per commit or per run, so a re-entered group never waits:
-// the exact fragment of the group expression that a merge group resolves to.
+// their whole group expressions, pinned exactly.
 const PER_COMMIT_OR_RUN = {
-  'api-contracts.yml': "format('run-{0}', github.run_id)",
-  'fi-collector-ci.yml': 'github.event.merge_group.head_sha',
-  'frontend-develop.yml': 'github.event.merge_group.head_sha',
+  'api-contracts.yml':
+    "api-contracts-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
+  'fi-collector-ci.yml':
+    "fi-collector-ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || github.event.merge_group.head_sha || format('run-{0}', github.run_id) }}",
+  'frontend-develop.yml':
+    "frontend-develop-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.event.merge_group.head_sha || github.run_id }}",
 };
 // No concurrency of their own: backend-queue-ci.yml calls backend-ci.yml, whose
 // group applies; skills-e2e-journeys.yml is called by e2e-ci.yml, inside its group.
@@ -56,9 +60,9 @@ test('every merge-group workflow is classified, and only the ref-keyed ones canc
   const inQueue = Object.keys(workflows).filter(inMergeGroups).sort();
   assert.deepEqual(inQueue, [...classified].sort(), 'classify each merge-group workflow here');
   for (const name of CANCEL_ALWAYS) assert.equal(workflows[name].concurrency['cancel-in-progress'], true, name);
-  for (const [name, fragment] of Object.entries(PER_COMMIT_OR_RUN)) {
+  for (const [name, group] of Object.entries(PER_COMMIT_OR_RUN)) {
     const { concurrency } = workflows[name];
-    assert.ok(flat(concurrency.group).includes(fragment), `${name}: ${flat(concurrency.group)}`);
+    assert.equal(flat(concurrency.group), group, name);
     assert.ok(!flat(concurrency['cancel-in-progress']).includes('merge_group'), name);
   }
   for (const name of NO_CONCURRENCY) assert.equal(workflows[name].concurrency, undefined, name);
