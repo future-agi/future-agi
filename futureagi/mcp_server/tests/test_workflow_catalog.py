@@ -102,6 +102,127 @@ OPERATIONS = [
         "GET",
         "/simulate/v3/test-executions/{test_execution_id}/calls/",
     ),
+    ("find_connected_agent", "GET", "/simulate/agents/connected/"),
+    (
+        "check_agent_version_compatibility",
+        "GET",
+        "/simulate/agent-definitions/{agent_id}/versions/{version_id}/compatibility/",
+    ),
+    (
+        "get_agent_connect_availability",
+        "GET",
+        "/simulate/agents/connect/availability/",
+    ),
+    (
+        "get_agent_version_code_tree",
+        "GET",
+        "/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/tree/",
+    ),
+    (
+        "get_agent_version_code_file",
+        "GET",
+        "/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/file/",
+    ),
+    (
+        "list_agent_version_code_changes",
+        "GET",
+        "/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/changes/",
+    ),
+    (
+        "compare_agent_version_code",
+        "GET",
+        "/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/compare/",
+    ),
+    (
+        "get_agent_version_code_patches",
+        "GET",
+        "/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/compare/patches/",
+    ),
+    (
+        "get_environment_design_review",
+        "GET",
+        "/simulate/api/harness-environments/{id}/design-review/",
+    ),
+    (
+        "edit_environment_design",
+        "POST",
+        "/simulate/api/harness-environments/{environment_id}/design-review/edits/",
+    ),
+    (
+        "undo_environment_design_edit",
+        "DELETE",
+        "/simulate/api/harness-environments/{id}/design-review/edits/{edit_id}/",
+    ),
+    (
+        "get_environment_design_impact",
+        "GET",
+        "/simulate/api/harness-environments/{environment_id}/design-review/impact/",
+    ),
+    (
+        "approve_environment_design",
+        "POST",
+        "/simulate/api/harness-environments/{id}/design-review/approve/",
+    ),
+    (
+        "retry_environment_design_source",
+        "POST",
+        "/simulate/api/harness-environments/{id}/design-review/sources/retry/",
+    ),
+    (
+        "remove_environment_design_source",
+        "POST",
+        "/simulate/api/harness-environments/{id}/design-review/sources/remove/",
+    ),
+    (
+        "discard_environment_design",
+        "POST",
+        "/simulate/api/harness-environments/{id}/design-review/discard/",
+    ),
+    (
+        "get_scratch_design_edits",
+        "GET",
+        "/simulate/api/harness-environments/{id}/design-edits/",
+    ),
+    (
+        "edit_scratch_design",
+        "POST",
+        "/simulate/api/harness-environments/{id}/design-edits/edits/",
+    ),
+    (
+        "undo_scratch_design_edit",
+        "DELETE",
+        "/simulate/api/harness-environments/{id}/design-edits/edits/{edit_id}/",
+    ),
+    (
+        "get_scratch_design_impact",
+        "GET",
+        "/simulate/api/harness-environments/{id}/design-edits/impact/",
+    ),
+    (
+        "approve_scratch_design",
+        "POST",
+        "/simulate/api/harness-environments/{id}/design-edits/approve/",
+    ),
+    (
+        "retry_environment_build",
+        "POST",
+        "/simulate/api/harness-environments/{id}/build/retry/",
+    ),
+    (
+        "list_environment_scenario_tags",
+        "GET",
+        "/simulate/api/harness-environments/{environment_id}/scenario-tags/",
+    ),
+    (
+        "change_environment_scenario_tags",
+        "POST",
+        "/simulate/api/harness-environments/{environment_id}/scenario-tags/change/",
+    ),
+    (
+        "set_scenario_tags",
+        "PUT",
+        "/simulate/api/harness-environments/{environment_id}/scenario-tags/scenarios/{scenario_key}/",
+    ),
     ("update_eval_task", "PATCH", "/tracer/eval-task/update_eval_task/"),
     ("pause_eval_task", "POST", "/tracer/eval-task/pause_eval_task/"),
     ("resume_eval_task", "POST", "/tracer/eval-task/unpause_eval_task/"),
@@ -116,7 +237,8 @@ def test_workflow_tools_reuse_existing_operations(name, method, path):
     assert tool.is_available()
     concrete = path
     for field in tool.request["parameters"]["path"]:
-        concrete = concrete.replace("{" + field + "}", str(uuid4()))
+        value = uuid4().hex if field == "edit_id" else str(uuid4())
+        concrete = concrete.replace("{" + field + "}", value)
     match = resolve(concrete)
     view = match.func
     actions = getattr(view, "actions", {})
