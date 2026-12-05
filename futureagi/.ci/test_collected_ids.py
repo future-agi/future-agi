@@ -3020,7 +3020,9 @@ class WorkflowTest(unittest.TestCase):
             "      - name: Compare the shards' collection records\n", 1
         )[1].split("\n      - ", 1)[0]
         self.assertIn("futureagi/.ci/check_collected_ids.py --legs ", compare)
-        self.assertTrue(compare.rstrip().endswith('"$RUNNER_TEMP"/collected/*/'), compare)
+        self.assertTrue(
+            compare.rstrip().endswith('"$RUNNER_TEMP"/collected/*/'), compare
+        )
         strict = job.split("  terminal-parity:\n", 1)[1]
         self.assertIn("check_collected_ids.py --terminal", strict)
         self.assertIn(
