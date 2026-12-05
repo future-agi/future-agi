@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid as _uuid
+from collections.abc import Coroutine
 from typing import Any, Awaitable, Callable, Optional
 
 import structlog
@@ -39,6 +40,12 @@ SendCallback = Callable[[dict], Awaitable[None]]
 
 # Sentinel pushed onto the event queue when the worker thread is done.
 _DONE = object()
+
+# Same text Falcon's own loop gives a tool call once the workspace can no
+# longer be used.
+_WORKSPACE_REFUSAL = "Access denied to this workspace"
+# How long the worker thread waits for the socket's workspace check.
+_WORKSPACE_CHECK_TIMEOUT_S = 30.0
 
 
 def _resolve_cluster(
@@ -204,12 +211,18 @@ async def run_cluster_rca(
     context_info: Optional[dict],
     user_message: str,
     send_callback: SendCallback,
+    workspace_check: Callable[[], Coroutine[Any, Any, bool]] | None = None,
 ) -> Optional[dict]:
     """Run the cluster-RCA agent and stream it over Falcon's socket.
 
     Returns an assistant-message result dict (same shape as ``AgentLoop.run``)
     on success, or ``None`` if no cluster could be resolved from context — in
     which case the caller should fall through to the normal Falcon loop.
+
+    ``workspace_check`` is the chat socket's workspace check. The agent runs
+    it before every tool call, and the run runs it again just before it
+    persists. When it fails, the run stops, nothing is persisted or posted to
+    a linked issue, and the reply is the workspace refusal.
     """
     ctx = context_info or {}
     label = ctx.get("entity_id") or ctx.get("cluster_id")
@@ -337,9 +350,32 @@ async def run_cluster_rca(
             )
         loop.call_soon_threadsafe(events_q.put_nowait, (event_type, payload))
 
+    # Set by the worker thread when the workspace check ended the run.
+    workspace_refused = False
+
+    def workspace_allows() -> bool:
+        """The socket's workspace check, run from the worker thread.
+
+        The check is async, so it runs on the event loop. A timeout or an
+        error counts as a refusal.
+        """
+        if workspace_check is None:
+            return True
+        try:
+            allowed = asyncio.run_coroutine_threadsafe(workspace_check(), loop).result(
+                timeout=_WORKSPACE_CHECK_TIMEOUT_S
+            )
+        except Exception:
+            logger.exception(
+                "cluster_rca_bridge_workspace_check_failed", cluster_id=cluster_uuid
+            )
+            return False
+        return bool(allowed)
+
     def run_agent() -> Any:
         from ee.agenthub.cluster_rca.agent import ClusterAnalysisAgent
 
+        nonlocal workspace_refused
         try:
             agent = ClusterAnalysisAgent(
                 cluster_id=cluster_uuid,
@@ -347,25 +383,39 @@ async def run_cluster_rca(
                 question=user_message or None,
                 on_event=on_event,
                 stop_event=stop_event,
+                workspace_check=workspace_allows,
             )
             result = agent.run()
-            # Persist from the thread so the run survives the consumer
-            # coroutine being cancelled by a client disconnect mid-run.
-            #
-            # The gate inside refuses only a run whose synthesis is the
-            # deterministic last-resort text: that restates the evidence rather
-            # than concluding it, so writing it here would overwrite an earlier
-            # completed diagnosis and posting it would hand a linked ticket a
-            # finished-looking result the run never reached. A synthesis the
-            # model wrote itself — even one a budget pushed it to write — is a
-            # diagnosis and persists as it always has.
-            try:
-                close_old_connections()
-                persist_run_result(cluster_uuid, result, error_count, trace)
-            except Exception:
-                logger.exception(
-                    "cluster_rca_bridge_persist_failed", cluster_id=cluster_uuid
+            # The workspace can go away during the run. A run the agent ended
+            # on the workspace check, or one whose workspace is gone by now,
+            # writes nothing to the cluster and posts nothing.
+            if (
+                getattr(result, "terminated_reason", None) == "workspace_unavailable"
+                or not workspace_allows()
+            ):
+                workspace_refused = True
+                logger.info(
+                    "cluster_rca_bridge_skipped_persist_workspace_unavailable",
+                    cluster_id=cluster_uuid,
                 )
+            else:
+                # Persist from the thread so the run survives the consumer
+                # coroutine being cancelled by a client disconnect mid-run.
+                #
+                # The gate inside refuses only a run whose synthesis is the
+                # deterministic last-resort text: that restates the evidence
+                # rather than concluding it, so writing it here would overwrite
+                # an earlier completed diagnosis and posting it would hand a
+                # linked ticket a finished-looking result the run never reached.
+                # A synthesis the model wrote itself — even one a budget pushed
+                # it to write — is a diagnosis and persists as it always has.
+                try:
+                    close_old_connections()
+                    persist_run_result(cluster_uuid, result, error_count, trace)
+                except Exception:
+                    logger.exception(
+                        "cluster_rca_bridge_persist_failed", cluster_id=cluster_uuid
+                    )
             # On an explicit Stop the consumer coroutine is cancelled before it
             # can bill, so the partial spend would go un-billed. Bill it here
             # from the thread (same reasoning as thread-side persistence above).
@@ -473,14 +523,37 @@ async def run_cluster_rca(
             "title": None,
         }
 
+    cost_usd = getattr(result, "cost_usd", 0.0) or 0.0
+
+    if workspace_refused:
+        # Nothing was persisted; the reply carries the refusal, not the
+        # synthesis. The spend so far is still returned for billing.
+        await send_callback(
+            RcaErrorEvent(
+                message_id=assistant_message_id, error=_WORKSPACE_REFUSAL
+            ).to_frame()
+        )
+        return {
+            "id": assistant_message_id,
+            "content": "",
+            "tool_calls": tool_calls_log,
+            "completion_card": None,
+            "model_used": "cluster-rca",
+            "mode": "cluster_rca",
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cost_usd": cost_usd,
+            "title": None,
+            # Read by AgentLoop.run: the reply ended on the workspace check.
+            "workspace_unavailable": True,
+        }
+
     # Persistence already happened in the worker thread (run_agent) — the
     # coroutine only formats the chat message and closes the stream.
     synthesis_obj = result.synthesis
     content = ""
     if synthesis_obj is not None:
         content = _format_synthesis_message(synthesis_obj)
-
-    cost_usd = getattr(result, "cost_usd", 0.0) or 0.0
 
     # Don't send our own 'done' — the consumer sends the canonical one with
     # mode/model/token fields that the FE expects.

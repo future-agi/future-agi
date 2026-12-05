@@ -192,12 +192,14 @@ class TestRunClusterRcaPersistsThroughTheWorker:
 
         return _FakeAgent
 
-    def _drive(self, result):
+    def _drive(self, result, workspace_check=None, agent_class=None, frames=None):
         """Run ``run_cluster_rca`` for a resolved cluster and report what landed.
 
         Returns ``(cluster, rca_at_before, rca_trace_before, posted)``, where
         ``posted`` records every ``post_rca_comment_to_linked_issue`` call so
         a test can assert the linked-issue path itself, not just the row.
+        ``frames`` (a list) collects every frame sent; the run's reply dict is
+        left on ``self.reply``.
         """
         import asyncio
         from types import SimpleNamespace as _NS
@@ -213,6 +215,8 @@ class TestRunClusterRcaPersistsThroughTheWorker:
             return str(cluster.id), str(cluster.project_id), 12
 
         async def send_callback(frame):
+            if frames is not None:
+                frames.append(frame)
             return None
 
         ctx = _NS(organization=object(), workspace=object())
@@ -223,14 +227,14 @@ class TestRunClusterRcaPersistsThroughTheWorker:
             # so the stand-in has to be patched there, not on the bridge.
             patch(
                 "ee.agenthub.cluster_rca.agent.ClusterAnalysisAgent",
-                self._fake_agent_class(result),
+                agent_class or self._fake_agent_class(result),
             ),
             patch(
                 "tracer.utils.feed.post_rca_comment_to_linked_issue",
                 lambda cluster_pk: posted.append(cluster_pk) or True,
             ),
         ):
-            asyncio.run(
+            reply = asyncio.run(
                 _fb.run_cluster_rca(
                     tool_context=ctx,
                     context_info={
@@ -239,8 +243,10 @@ class TestRunClusterRcaPersistsThroughTheWorker:
                     },
                     user_message="/cluster-rca",
                     send_callback=send_callback,
+                    workspace_check=workspace_check,
                 )
             )
+        self.reply = reply
 
         cluster.refresh_from_db()
         return cluster, before_at, before_trace, posted
@@ -343,3 +349,144 @@ class TestRunClusterRcaPersistsThroughTheWorker:
         assert cluster.rca_confidence == "L"
         assert cluster.rca_failures_at_run == 12
         assert posted == [str(cluster.id)], "the carve-out did not notify"
+
+
+class TestWorkspaceCheckThroughTheBridge:
+    """The chat socket's workspace check, driven through ``run_cluster_rca``.
+
+    The check is async, as the socket's is: the worker thread runs it on the
+    event loop before each tool call and again just before it persists.
+    """
+
+    @staticmethod
+    def _check(answers):
+        """Async check answering from ``answers``, then False; counts calls."""
+        calls = []
+
+        async def check():
+            calls.append(True)
+            return answers.pop(0) if answers else False
+
+        check.calls = calls
+        return check
+
+    @staticmethod
+    def _submitted_result():
+        from ee.agenthub.cluster_rca.constants import Confidence as _Conf
+        from ee.agenthub.cluster_rca.types import (
+            ClusterAnalysisResult as _Res,
+        )
+        from ee.agenthub.cluster_rca.types import (
+            ClusterSynthesis as _Syn,
+        )
+
+        return _Res(
+            cluster_id="E-x",
+            synthesis=_Syn(
+                synthesis="Auth pool exhaustion causes the timeout.",
+                fix="Enlarge the pool.",
+                confidence=_Conf.MEDIUM,
+            ),
+            terminated_reason="synthesis_submitted",
+            investigation_complete=True,
+            synthesis_is_last_resort=False,
+        )
+
+    @staticmethod
+    def _refusal_frames(frames):
+        return [
+            f
+            for f in frames
+            if f.get("type") == "error"
+            and f["data"].get("error") == "Access denied to this workspace"
+        ]
+
+    @pytest.mark.django_db(transaction=True)
+    def test_check_failing_after_the_first_tool_stops_the_run_and_writes_nothing(
+        self,
+    ):
+        """The real agent loop: one tool runs, then the check fails."""
+        from ee.agenthub.cluster_rca.tests import test_persist_gate as _pg
+
+        harness = TestRunClusterRcaPersistsThroughTheWorker()
+        executed = []
+        model_calls = []
+
+        def _agent(**kwargs):
+            agent = _pg.TestAgentFlagsTheTextItProduced._loop_agent()
+            agent.max_turns = 5
+            agent.on_event = kwargs["on_event"]
+            agent._stop_event = kwargs["stop_event"]
+            agent._workspace_check = kwargs["workspace_check"]
+
+            def _execute_tool(name, args):
+                executed.append(name)
+                if name == "submit_synthesis":
+                    return agent._tool_submit_synthesis(**args)
+                return {"items": [], "total_count": 0}
+
+            agent._execute_tool = _execute_tool
+            return agent
+
+        def _model(_client, **kwargs):
+            model_calls.append(kwargs)
+            return _pg.TestAgentFlagsTheTextItProduced._reply(
+                tool_calls=[
+                    _pg._call("call-1", "list", '{"dimension": "traces"}'),
+                    _pg._call("call-2", "submit_synthesis", _pg._SUBMIT_ARGS),
+                ]
+            )
+
+        frames: list[dict] = []
+        check = self._check([True])
+        with patch("ee.agenthub.cluster_rca.agent.call_llm_raw", side_effect=_model):
+            cluster, before_at, before_trace, posted = harness._drive(
+                None, workspace_check=check, agent_class=_agent, frames=frames
+            )
+
+        assert executed == ["list"], "a tool ran after the workspace check failed"
+        assert len(model_calls) == 1, "the model was called again"
+        assert cluster.rca_synthesis == "Earlier completed root cause."
+        assert cluster.rca_at == before_at
+        assert cluster.rca_trace == before_trace
+        assert posted == [], "the linked issue was posted to"
+        assert self._refusal_frames(frames), "the refusal was not sent"
+        assert harness.reply["content"] == ""
+        assert harness.reply["workspace_unavailable"] is True
+
+    @pytest.mark.django_db(transaction=True)
+    def test_check_failing_before_persist_writes_nothing(self):
+        """A finished run whose workspace is gone by persist time."""
+        harness = TestRunClusterRcaPersistsThroughTheWorker()
+        frames: list[dict] = []
+        check = self._check([])
+
+        cluster, before_at, before_trace, posted = harness._drive(
+            self._submitted_result(), workspace_check=check, frames=frames
+        )
+
+        assert len(check.calls) == 1, "the persist-time check did not run"
+        assert cluster.rca_synthesis == "Earlier completed root cause."
+        assert cluster.rca_at == before_at
+        assert cluster.rca_trace == before_trace
+        assert posted == []
+        assert self._refusal_frames(frames)
+        assert harness.reply["content"] == ""
+        assert harness.reply["workspace_unavailable"] is True
+
+    @pytest.mark.django_db(transaction=True)
+    def test_check_passing_persists_as_before(self):
+        harness = TestRunClusterRcaPersistsThroughTheWorker()
+        frames: list[dict] = []
+        check = self._check([True])
+
+        cluster, _before_at, _before_trace, posted = harness._drive(
+            self._submitted_result(), workspace_check=check, frames=frames
+        )
+
+        assert len(check.calls) == 1
+        assert cluster.rca_synthesis == "Auth pool exhaustion causes the timeout."
+        assert posted == [str(cluster.id)]
+        assert not self._refusal_frames(frames)
+        assert "workspace_unavailable" not in harness.reply
+        assert "Auth pool exhaustion" in harness.reply["content"]

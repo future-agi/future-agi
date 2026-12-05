@@ -68,7 +68,9 @@ class ClusterAnalysisResult:
         # What the result carries, by exit: "synthesis_submitted" (the model
         # concluded), "stopped" (an explicit user Stop, no synthesis),
         # "synthesis_forced" (a loop exit it was salvaged from, by far the
-        # most common being a plain "stop"), "error". The pre-rewrite loop
+        # most common being a plain "stop"), "error", "workspace_unavailable"
+        # (the caller's workspace check refused a tool call; nothing is forced
+        # and the bridge persists nothing). The pre-rewrite loop
         # exits "stop", "max_turns", "cost_ceiling" and "converged" all
         # become "synthesis_forced" when a synthesis was salvaged, and stay as
         # they are when it was not; "error" stays "error" either way, so the
