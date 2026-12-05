@@ -30,7 +30,7 @@ Changes to any path, field name, type, nullability, enum member, status code, or
 
 | `agent.type_stage`               | Connectors / Sources                                         | Notes                                                              |
 | -------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------ |
-| `call`                           | `vapi`, `retell`, `livekit`, `phone`                         | Voice call player; Listen live supported for `vapi` only           |
+| `call`                           | `vapi`, `retell`, `livekit`, `phone`                         | Voice call player; Listen live supported via Vapi (`listen_url`) and additive LiveKit `call_monitor` (`provider="livekit"`, `room_name`, `livekit_url`) |
 | `chat`                           | `github`, `archive`, `remote`, `hosted_agent`, `retell_chat` | Chat thread with inline tool calls; fallback for unknown connector |
 | `tool_log`                       | `mcp_client`                                                 | Tabular tool-call log                                              |
 | _(wrapped in participant lanes)_ | Any agent with `agent.multi_agent = true`                    | Worker lanes + handoff moments wrap the stage view above           |
@@ -224,7 +224,7 @@ Rules:
 - **Contiguous platform-assigned `seq`:** `seq` is a **1-based per-run counter assigned by the platform inside the event-ingest transaction** (using a row-locked counter via `select_for_update` on the run/job) and is **strictly contiguous across `LiveViewEventType` events** (`1, 2, 3, ...`), spanning retries and resumes on the same run. It is NEVER copied from the guest's per-attempt `sequence` (which has gaps because `log` events are excluded and restarts from `1` on each attempt).
 - **Cursor representation:** `cursor` is `str(seq)` of the last event in the stream/page (or `""` when empty). Clients still treat `cursor` as an opaque string verbatim when calling `?after=<cursor>`.
 - Only `LiveViewEventType` events are returned; `log` events are excluded.
-- `call_monitor` events returned here NEVER contain `listen_url` (stored/served redacted: `{scenario_key, provider, expires_at, redacted: true}`).
+- `call_monitor` events returned here NEVER contain `listen_url`, `room_name`, or `livekit_url` (stored/served redacted: `{scenario_key, provider, expires_at, redacted: true}`; inbound guest events accept either `provider="vapi"` with `listen_url` or additive `provider="livekit"` with `room_name` + `livekit_url`).
 
 ### 4.3 Per-Trial Live Evidence
 
@@ -275,7 +275,7 @@ Response `200` (`LiveTrialEvidenceResponseSerializer`):
 
 Rules:
 
-- While the trial is active (`final: false`), `turns` come from ingested `scenario_turn` events, `recording` is `null`, and `listen` carries `{available: true, url: "wss://..."}` ONLY for authenticated workspace members on a connected Vapi call whose cached URL has not expired.
+- While the trial is active (`final: false`), `turns` come from ingested `scenario_turn` events, `recording` is `null`, and `listen` carries either `{available: true, mode: "vapi_ws", provider: "vapi", url: "wss://...", expires_at}` (from Vapi `call_monitor` with `listen_url`) or `{available: true, mode: "livekit", provider: "livekit", livekit_url: "wss://...", livekit_token: "<short-lived hidden viewer JWT>", expires_at}` (from additive LiveKit `call_monitor` with `provider="livekit"`, `room_name`, `livekit_url`) ONLY for authenticated workspace members on a connected call whose cached monitor has not expired.
 - Once the result receipt lands (`final: true`), `turns` are projected from the receipt transcript (overriding live events), `subgoals`/`evals`/`recording` populate as available, and `listen` becomes `{available: false, url: null, reason: "call_ended"}`.
 
 ---
@@ -450,7 +450,7 @@ Response `200` (`RunCostResponseSerializer`):
   `operation_id`: `simulate_v3_shared_run_retrieve`
   - Feature-flag gating: resolves the owning `TestExecution.organization` from `token` before checking `live_view_enabled(org=execution.organization)` so share links work during org-allowlist rollout (`SIMULATE_LIVE_VIEW_ORG_IDS`). Invalid, expired, revoked, or disabled-org tokens all return `404`.
   - Response `200` (`SharedRunReportResponseSerializer`): finished results only (`test_execution_id`, `environment_name`, `ordinal`, `status`, `started_at`, `ended_at`, `versions`, `counts`, `critical`, `stops`, `trials` [max 500 in v1], `shared_at`, `expires_at`).
-  - **Security invariant:** NEVER exposes `listen_live`, `listen`, `listen_url`, secrets, credentials, internal job payloads, or mutation controls (Stop / Run again / Retry). Revoked or expired tokens return `404`.
+  - **Security invariant:** NEVER exposes `listen_live`, `listen`, `listen_url`, `livekit_url`, `livekit_token`, `room_name`, secrets, credentials, internal job payloads, or mutation controls (Stop / Run again / Retry). Revoked or expired tokens return `404`.
 
 ### 6.8 Run Plan Additions (`GET /simulate/api/harness-environments/{id}/run-plan/` — extended)
 
@@ -464,7 +464,7 @@ Response `200` (`RunCostResponseSerializer`):
 
 ## 7. Security & Privacy Rules (Normative)
 
-1. **Vapi `listen_url` containment:** capability URLs are cached in Redis only (TTL ≤ call length, max 3600 s), deleted on trial end/cancel, redacted before DB write on `HostedHarnessEvent`, and NEVER written to logs, Sentry, `/live/events/`, WebSocket frames, or share responses.
+1. **Live monitor containment (`listen_url` / LiveKit `room_name` + `livekit_url` + viewer token):** capability URLs and LiveKit monitor handles are cached in Redis only (TTL ≤ call length, max 3600 s), deleted on trial end/cancel, redacted before DB write on `HostedHarnessEvent`, and NEVER written to logs, Sentry, `/live/events/`, WebSocket frames, or share responses.
 2. **Public share containment:** `GET /simulate/v3/shared-runs/{token}/` renders finished results only, contains no PII beyond what results already display, no listen URLs, no secrets, and no mutating actions.
 3. **Org & workspace isolation:** every authenticated REST endpoint and the WebSocket consumer enforce organization + workspace membership checks; viewers may read live views and cost/resume-plan but cannot start runs, stop runs, create run groups, or create/revoke share links.
 4. **Failure honesty:** per §3, completed-but-unscorable trials map to `state: "done"`, `verdict: "unmeasured"` (`counts.not_scored`, not resumable); incomplete non-agent failures (stop, `connectivity` / `infrastructure` / `environment` / `simulator` / `platform_sync`, and unrecovered `provider_rate_limited`) map to `state: "interrupted"`, `verdict: null` (`counts.interrupted`, resumable); never-started trials map to `state: "not_started"`, `verdict: null` (`counts.not_started`, resumable). All non-agent failures carry clear plain-English `ended_reason.text` and are never billed or counted against the agent.
