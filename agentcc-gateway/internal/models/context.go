@@ -163,6 +163,37 @@ type RequestContext struct {
 	// Per-org model fallback chains: model → ordered fallback models.
 	OrgModelFallbacks map[string][]string
 
+	// FallbackModel is the fallback model chosen while the provider was
+	// resolved, before the pre-plugins ran. The pre-plugins check Model, so
+	// Engine.Process applies each plugin's model check to this model as well,
+	// right after that plugin's own request check. A model fallback taken
+	// after a failed provider call sets it too. Spend is charged to it when
+	// set. A field, not Metadata, because a caller can write Metadata.
+	FallbackModel string
+
+	// FallbackCandidates are the fallback models, in chain order, that
+	// Engine.Process may put in FallbackModel's place when a plugin refuses
+	// it. Only a handler that resolves the provider again for the model it
+	// finds there sets them.
+	FallbackCandidates []string
+
+	// FallbackRefusal is the error a request fails with when no fallback model
+	// is admitted: the error the requested model failed to resolve with. The
+	// refusal itself names the fallback model, which the caller did not ask for.
+	FallbackRefusal error
+
+	// FallbackUnbound is set by Engine.Process when a plugin refused the
+	// fallback model chosen before the pre-plugins ran, or the provider
+	// resolved for it, and another candidate took its place. The provider
+	// resolved for that fallback is then not called directly; the handler
+	// resolves and checks a provider again for each fallback it tries.
+	FallbackUnbound bool
+
+	// RefusedFallbackProvider is the provider resolved for that fallback when
+	// a plugin refused the provider itself. The handler does not call it for
+	// any fallback model in the same request.
+	RefusedFallbackProvider string
+
 	// CustomMetadataKeys lists the Metadata keys that came from the caller's
 	// x-agentcc-metadata header. Metadata also holds ~120 internal keys written
 	// by plugins, so this is the only reliable way to tell caller-supplied
@@ -259,6 +290,11 @@ func (rc *RequestContext) Release() {
 	rc.DecisionResponse = nil
 	rc.OrgModelMap = nil
 	rc.OrgModelFallbacks = nil
+	rc.FallbackModel = ""
+	rc.FallbackCandidates = nil
+	rc.FallbackRefusal = nil
+	rc.FallbackUnbound = false
+	rc.RefusedFallbackProvider = ""
 	rc.GuardrailResults = rc.GuardrailResults[:0]
 	rc.RequestHeaders = nil
 	rc.TranslationDrops = nil
