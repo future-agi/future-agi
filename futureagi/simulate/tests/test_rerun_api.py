@@ -3280,3 +3280,86 @@ def test_the_put_back_reads_the_calls_verdicts_under_their_lock(
     assert locked_after_the_dispatch
     call_execution.refresh_from_db()
     assert call_execution.eval_outputs == {"eval1": {"score": 0.9}}
+
+
+@pytest.mark.parametrize("route", ["chosen-calls", "whole-runs"])
+def test_a_placeholder_another_request_put_in_an_emptied_slot_stays_with_its_flags(
+    route, auth_client, run_test, test_execution, call_execution
+):
+    def another_request_queues_then_reply_times_out(**_kwargs):
+        call = CallExecution.objects.get(id=call_execution.id)
+        # What every placeholder writer writes in one go: the slot pending, the call started and not complete.
+        call.eval_outputs = {"eval1": {"status": "pending"}}
+        call.call_metadata = {
+            **call.call_metadata,
+            "eval_started": True,
+            "eval_completed": False,
+        }
+        call.save(update_fields=["eval_outputs", "call_metadata"])
+        raise TimeoutError("temporal dispatch timed out")
+
+    url, body = _eval_only_rerun_of(route, run_test, test_execution, call_execution)
+    with patch(
+        "simulate.temporal.client.rerun_call_executions",
+        side_effect=another_request_queues_then_reply_times_out,
+    ):
+        response = auth_client.post(url, body, format="json")
+
+    assert response.status_code == status.HTTP_200_OK
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs == {"eval1": {"status": "pending"}}
+    assert call_execution.call_metadata["eval_started"] is True
+    assert call_execution.call_metadata["eval_completed"] is False
+    assert call_execution.call_metadata["rerun_dispatch_failed"] == (
+        "temporal dispatch timed out"
+    )
+
+
+@pytest.mark.parametrize("route", ["chosen-calls", "whole-runs"])
+def test_tool_outputs_written_after_the_rerun_began_are_not_written_back(
+    route, auth_client, run_test, test_execution, call_execution
+):
+    call_execution.tool_outputs = {"lookup": {"score": 0.2}}
+    call_execution.save(update_fields=["tool_outputs"])
+    fresh = {"lookup": {"score": 1.0, "output": "the tool evaluation's own"}}
+
+    def tool_evaluation_writes_then_reply_times_out(**_kwargs):
+        CallExecution.objects.filter(id=call_execution.id).update(tool_outputs=fresh)
+        raise TimeoutError("temporal dispatch timed out")
+
+    url, body = _eval_only_rerun_of(route, run_test, test_execution, call_execution)
+    with patch(
+        "simulate.temporal.client.rerun_call_executions",
+        side_effect=tool_evaluation_writes_then_reply_times_out,
+    ):
+        response = auth_client.post(url, body, format="json")
+
+    assert response.status_code == status.HTTP_200_OK
+    call_execution.refresh_from_db()
+    assert call_execution.tool_outputs == fresh
+
+
+@pytest.mark.parametrize("route", ["chosen-calls", "whole-runs"])
+def test_when_nothing_touched_the_call_every_emptied_slot_gets_its_row_back(
+    route, auth_client, run_test, test_execution, call_execution
+):
+    harness = {"source": "harness", "score": 1.0, "output": "sub-goal met"}
+    before = {"eval1": {"score": 0.9}, "eval2": {"score": 0.1}, "h1": harness}
+    call_execution.eval_outputs = before
+    call_execution.save(update_fields=["eval_outputs"])
+
+    url, body = _eval_only_rerun_of(route, run_test, test_execution, call_execution)
+    with patch(
+        "simulate.temporal.client.rerun_call_executions",
+        side_effect=TimeoutError("temporal dispatch timed out"),
+    ):
+        response = auth_client.post(url, body, format="json")
+
+    assert response.status_code == status.HTTP_200_OK
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs == before
+    assert call_execution.call_metadata["eval_started"] is True
+    assert call_execution.call_metadata["eval_completed"] is True
+    assert call_execution.call_metadata["rerun_dispatch_failed"] == (
+        "temporal dispatch timed out"
+    )
