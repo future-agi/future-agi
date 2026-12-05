@@ -88,8 +88,11 @@ class SimulateEvalResult(BaseModel):
     claimed_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
 
-    # On a replaced verdict: one id per request that replaced verdicts, so a
-    # request whose old slots are put back finds exactly its own rows.
+    # On a replaced verdict: names the request that replaced it, made inside
+    # that request. The unique constraint below is keyed on it (one kept
+    # verdict per request, call and question) and the origin check requires it
+    # on a replaced row. No code reads it; a person reads it to see what one
+    # request replaced.
     replacement_id = models.UUIDField(null=True, blank=True)
     # The slot exactly as it was, and when and by whom it was replaced. Nobody
     # is named when a job, not a person, regraded it. No screen or endpoint
