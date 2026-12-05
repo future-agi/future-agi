@@ -49,6 +49,7 @@ import { useErrorFeedStore } from "../store";
 
 const NO_PROJECTS_TITLE = "No Observe projects in this workspace.";
 const NO_ERRORS_TITLE = "No errors — everything looks good!";
+const NO_MATCHING_ERRORS_TITLE = "No errors match your filters";
 const FEED_FAILED_TITLE = "Couldn't load the Error Feed";
 
 const emptyPage = {
@@ -142,6 +143,31 @@ describe("ErrorFeedView empty and failure states", () => {
     expect(await screen.findByText(NO_ERRORS_TITLE)).toBeInTheDocument();
     expect(screen.queryByText(NO_PROJECTS_TITLE)).not.toBeInTheDocument();
   });
+
+  it.each([
+    ["source", { selectedSource: "eval" }, { source: "eval" }],
+    ["fix layer", { selectedFixLayer: "tools" }, { fix_layer: "tools" }],
+  ])(
+    "shows the filtered empty copy when a %s filter matches nothing",
+    async (_label, storeState, params) => {
+      fetchAllObserveProjects.mockResolvedValue([
+        { id: "p-1", name: "Checkout bot" },
+      ]);
+      axiosGet.mockResolvedValue(emptyPage);
+      useErrorFeedStore.setState(storeState);
+
+      renderPage();
+
+      expect(
+        await screen.findByText(NO_MATCHING_ERRORS_TITLE),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(NO_ERRORS_TITLE)).not.toBeInTheDocument();
+      expect(axiosGet).toHaveBeenCalledWith(
+        "/tracer/feed/issues/",
+        expect.objectContaining({ params: expect.objectContaining(params) }),
+      );
+    },
+  );
 
   it("lets feed rows win over an empty project picker", async () => {
     fetchAllObserveProjects.mockResolvedValue([]);
