@@ -435,7 +435,14 @@ class TestAll13ScriptsEndToEnd:
         assert len(events) == report.events_sent
         assert [event.sequence for event in events] == list(range(1, len(events) + 1))
         for event in events:
-            if event.accepted:
+            if not event.accepted:
+                continue
+            if event.event_type == str(EventType.CALL_MONITOR):
+                assert event.payload.get("redacted") is True
+                assert "listen_url" not in event.payload
+                assert "livekit_token" not in event.payload
+                assert event.digest != canonical_digest(event.payload)
+            else:
                 assert event.digest == canonical_digest(event.payload)
         assert HostedHarnessManifest.no_workspace_objects.filter(
             attempt_id=report.attempt_id
