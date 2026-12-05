@@ -1366,6 +1366,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "physical row and carry no attribute"
             ),
         ),
+        "trace_count_state_source": filed(
+            PROJECT_SET,
+            why=(
+                "hourly trace-count states of the dashboard's project ids: the "
+                "rollup for whole hours, root spans for the partial edge hours"
+            ),
+        ),
     },
     "tracer.services.clickhouse.query_builders.latest_filter_predicates": {
         "latest_span_membership_source_sql": filed(
@@ -2816,6 +2823,7 @@ TOKEN_FILES = {
     "tracer/services/simulation_project.py": "creates the project, opens it for a run",
     "tracer/tasks/dataset.py": "org-wide export scopes its span reads to every project of the org",
     "tracer/services/skill_load_via_projects.py": "the skill-load via kill switch places every requested project, hidden ones included, so a denied source is denied everywhere",
+    "tracer/queries/error_analysis.py": "scopes error analysis to the request's projects, simulation ones included, as the project join it replaced did",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"

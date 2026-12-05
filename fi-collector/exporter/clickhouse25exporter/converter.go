@@ -497,6 +497,9 @@ func collectTraceWithIO(ids *curatedwriter.Batch, row map[string]any, rawProject
 	if sid, ok := row["trace_session_id"].(string); ok {
 		t.SessionID = sid // nil (no session) stays "" → NULL
 	}
+	if vid, ok := row["project_version_id"].(string); ok {
+		t.ProjectVersionID = vid
+	}
 	ids.AddTrace(t)
 }
 
@@ -742,6 +745,10 @@ func spanToRow(
 		"_version":          versionNanos,
 		"is_deleted":        uint8(0),
 	}
+	// Only the auth stamp populates this; raw SDK input stays in resource_attrs.
+	versionID, _ := resourceAttrs["fi.project_version_id"].(string)
+	versionID, _ = canonicalUUID(versionID)
+	row["project_version_id"] = nullableUUID(versionID)
 	return row, identity, input, output, nil
 }
 
@@ -1093,6 +1100,14 @@ var (
 		"gen_ai.output.messages",
 	}
 )
+
+// InputContentKeys returns a copy of the keys whose value can be written to
+// the input column, so the request size scan can stay in step with them.
+func InputContentKeys() []string { return append([]string(nil), inputContentKeys...) }
+
+// OutputContentKeys returns a copy of the keys whose value can be written to
+// the output column, so the request size scan can stay in step with them.
+func OutputContentKeys() []string { return append([]string(nil), outputContentKeys...) }
 
 // contentValueWithSource returns the first non-empty value among keys along
 // with the winning key name and whether a non-string overflow object/slice was
