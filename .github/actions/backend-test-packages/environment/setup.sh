@@ -5,13 +5,20 @@ case "$PROFILE" in
   tuned) export UV_COMPILE_BYTECODE=false UV_LINK_MODE=hardlink ;;
   *) echo 'Unknown backend setup profile' >&2; exit 2 ;;
 esac
+# SERVICES=false only in the shard-env job, which builds the environment for
+# the run's shards (venv.sh) and starts no services.
+services=${SERVICES:-true}
+case "$services" in
+  true|false) ;;
+  *) echo 'Unknown SERVICES value' >&2; exit 2 ;;
+esac
 compose() {
   local started=$SECONDS status=0
   docker compose -f docker-compose.test.yml -p futureagi-test up -d --wait --wait-timeout 180 || status=$?
   printf 'Service startup and health: %ss (exit %s)\n' "$((SECONDS-started))" "$status"
   return "$status"
 }
-if [[ $PROFILE != baseline ]]; then
+if [[ $services == true && $PROFILE != baseline ]]; then
   # Same shell owns the only `up`, so wait returns its actual exit status.
   compose > "$RUNNER_TEMP/compose-health.log" 2>&1 &
   service_pid=$!
@@ -23,7 +30,9 @@ sync_status=0
 uv sync --frozen --all-extras --no-install-package en-core-web-sm || sync_status=$?
 sync_seconds=$((SECONDS - sync_start))
 health_status=0
-if [[ $PROFILE == baseline ]]; then
+if [[ $services == false ]]; then
+  echo 'Service startup and health: not started (environment build only)' > "$RUNNER_TEMP/compose-health.log"
+elif [[ $PROFILE == baseline ]]; then
   compose > "$RUNNER_TEMP/compose-health.log" 2>&1 || health_status=$?
 else
   wait "$service_pid" || health_status=$?

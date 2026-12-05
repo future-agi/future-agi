@@ -462,10 +462,13 @@ jobs:
     # "pytest shard N" and "metrics shard N" share these steps; the changes
     # job builds the matrix (suite, splits, marker term, timeout per leg).
     name: ${{ matrix.name }} shard ${{ matrix.group }}
-    # shard-runner is read only for its output. It is skipped unless a merge
-    # group opted in through a repository variable, so the condition names
-    # changes and plan itself: the same outcome as their implicit success().
-    needs: [changes, plan, shard-runner]
+    # shard-env (this run's prepared Python environment, see that job) and
+    # shard-runner are read only for their outputs. shard-runner is skipped
+    # unless a merge group opted in through a repository variable, and a
+    # failed or skipped shard-env only means each shard installs its own, so
+    # the condition names changes and plan itself: the same outcome as their
+    # implicit success().
+    needs: [changes, plan, shard-env, shard-runner]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' }}
     permissions:
       contents: read
@@ -574,6 +577,9 @@ jobs:
       - uses: ./.github/actions/backend-test-packages/environment
         with:
           profile: ${{ inputs.backend_setup || 'baseline' }}
+          prepared: ${{ needs.shard-env.outputs.artifact }}
+          prepared-key: ${{ needs.shard-env.outputs.key }}
+          prepared-sha256: ${{ needs.shard-env.outputs.sha256 }}
           # The same setup steps on either pool. Off the hosted pool (the guard
           # above ran) the uv cache is off, neither restored nor saved, and the
           # apt packages cache under an mq-bs- key that no hosted, dev, main,
@@ -1169,6 +1175,104 @@ jobs:
           assert activity_count > 0, "no temporal activities registered"
           print(f"temporal activity registry OK: {activity_count} activities")
           EOF
+
+  shard-env:
+    # The baseline shard Python environment (frozen uv.lock, all extras),
+    # built once per run beside plan instead of once in every shard, and handed
+    # to the shards as an artifact of this run. Each shard uses it only when
+    # it was built under the shard's own key (uv.lock, pyproject.toml, uv.toml,
+    # uv, Python, runner image, workspace, the setup scripts), and still runs
+    # the same frozen `uv sync` and lock wheel install on it; any mismatch or
+    # failure installs as before (environment/venv.sh). A per-run artifact,
+    # not a cache: queue refs cannot read dev's caches. No secret and no
+    # private package here, so the artifact holds only public packages.
+    # Not a dependency of "Backend Tests Pass". The build, pack, upload and
+    # report are continue-on-error, so a failed build only costs the shards
+    # their own install. A failed checkout, post step, timeout or lost runner
+    # still fails this job (the run shows red), but the shards' condition
+    # names only changes and plan, so they still run and install their own.
+    # The job timeout sits well above every step cap together (pinned in
+    # .ci/test_shard_env.py) so its own timeout is never the cause. Its `if:`
+    # is the backend term of the shards' own, so it runs whenever they do.
+    # Paired timing runs (workflow_dispatch, inputs.backend_setup set) build
+    # nothing, so every profile there still measures the full install.
+    name: Prepare the shard Python environment
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ steps.handoff.outputs.artifact }}
+      key: ${{ steps.handoff.outputs.key }}
+      # The archive's digest travels here, not inside the artifact; a shard
+      # unpacks only bytes with this sha256 (venv.sh restore).
+      sha256: ${{ steps.handoff.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build the baseline environment (no services, no private package)
+        id: env
+        if: ${{ !inputs.backend_setup }}
+        continue-on-error: true
+        timeout-minutes: 12
+        uses: ./.github/actions/backend-test-packages/environment
+        with:
+          profile: ${{ inputs.backend_setup || 'baseline' }}
+          build: "true"
+      - name: Pack it with its key
+        id: pack
+        # uv and the Python version it asks for come from the build step
+        # (setup-uv, and setup.sh through GITHUB_ENV).
+        if: steps.env.outcome == 'success' && steps.env.outputs.key != ''
+        continue-on-error: true
+        timeout-minutes: 4
+        working-directory: futureagi
+        env:
+          KEY: ${{ steps.env.outputs.key }}
+        run: bash "$GITHUB_WORKSPACE/.github/actions/backend-test-packages/environment/venv.sh" pack "$RUNNER_TEMP/shard-venv"
+      - name: Hand it to this run's shards
+        id: upload
+        if: steps.pack.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 6
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: backend-shard-venv
+          path: ${{ runner.temp }}/shard-venv/
+          if-no-files-found: error
+          overwrite: true
+          # Only this run's shards use it; a later re-run of a failed shard
+          # installs as before. A day keeps 3-4 GB per run from piling up.
+          retention-days: 1
+          compression-level: 0
+      - name: Name the artifact only once it is uploaded
+        id: handoff
+        if: steps.upload.outcome == 'success'
+        env:
+          KEY: ${{ steps.env.outputs.key }}
+          SHA256: ${{ steps.pack.outputs.sha256 }}
+        run: printf 'artifact=backend-shard-venv\nkey=%s\nsha256=%s\n' "$KEY" "$SHA256" >> "$GITHUB_OUTPUT"
+      - name: Report the handoff and the free disk
+        # A lost saving shows here, not only as one line on every shard.
+        id: report
+        if: ${{ !inputs.backend_setup }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          BUILT: ${{ steps.env.outcome }}
+          KEYED: ${{ steps.env.outputs.key != '' }}
+          PACKED: ${{ steps.pack.outcome }}
+          UPLOADED: ${{ steps.upload.outcome }}
+          HANDED: ${{ steps.handoff.outcome }}
+        run: |
+          df -h "$RUNNER_TEMP" "$GITHUB_WORKSPACE" >> "$GITHUB_STEP_SUMMARY" || true
+          if [[ $HANDED != success ]]; then
+            printf '::warning title=Shard environment::Not handed to the shards (build %s, keyed %s, pack %s, upload %s); every shard installs its own.\n' \
+              "$BUILT" "$KEYED" "$PACKED" "$UPLOADED"
+          fi
 
   code-executor-base-pin:
     # futureagi/code-executor/Dockerfile builds FROM the base image tag it

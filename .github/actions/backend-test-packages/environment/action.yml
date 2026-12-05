@@ -14,18 +14,79 @@ runs:
     - uses: ./.github/actions/backend-test-packages
       with:
         cache-key-prefix: ${{ inputs.apt-cache-prefix }}
-    - shell: bash
+    # The key of the baseline environment: every input that decides what
+    # `uv sync` puts in futureagi/.venv on this runner (venv.sh); none when
+    # the runner has no system Python 3.12.3. The other profiles always
+    # install. So do paired timing runs (workflow_dispatch): shard-env builds
+    # nothing for them, so baseline is offered nothing and still measures
+    # the full install beside overlap and tuned. Off-pool merge-queue shards
+    # (apt-cache-prefix set) never take an environment built on a hosted
+    # runner, and their image may not export ImageVersion, so they have no key.
+    - id: key
+      if: inputs.profile == 'baseline' && inputs.apt-cache-prefix == ''
+      shell: bash
+      working-directory: futureagi
+      env:
+        PROFILE: ${{ inputs.profile }}
+        UV_PYTHON: '3.12.3'
+      run: bash "$GITHUB_ACTION_PATH/venv.sh" key >> "$GITHUB_OUTPUT"
+    # The run's prepared environment, fetched only when it was built under
+    # exactly this job's key. A failed fetch leaves no .venv: the steps below
+    # then install it here, as every shard did before.
+    - id: fetch
+      if: inputs.build != 'true' && inputs.prepared != '' && steps.key.outputs.key != '' && steps.key.outputs.key == inputs.prepared-key
+      continue-on-error: true
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        name: ${{ inputs.prepared }}
+        path: ${{ runner.temp }}/shard-venv
+    # Runs whenever there is a key, so a shard always says whether it used
+    # the prepared environment and, if one was offered, why not.
+    - id: restore
+      if: inputs.build != 'true' && steps.key.outputs.key != ''
+      shell: bash
+      working-directory: futureagi
+      env:
+        KEY: ${{ steps.key.outputs.key }}
+        OFFERED: ${{ inputs.prepared }}
+        OFFERED_KEY: ${{ inputs.prepared-key }}
+        OFFERED_SHA256: ${{ inputs.prepared-sha256 }}
+        FETCHED: ${{ steps.fetch.outcome }}
+        UV_PYTHON: '3.12.3'
+      run: bash "$GITHUB_ACTION_PATH/venv.sh" restore "$RUNNER_TEMP/shard-venv"
+    # The same frozen sync either way: on a restored environment it finds
+    # nothing to change, otherwise it installs everything as before.
+    - if: inputs.build != 'true' || steps.key.outputs.key != ''
+      shell: bash
       working-directory: futureagi
       env:
         PROFILE: ${{ inputs.profile }}
         UV_CACHE_HIT: ${{ steps.uv.outputs.cache-hit }}
         UV_PYTHON: '3.12.3'
+        SERVICES: ${{ inputs.build != 'true' }}
       run: bash "$GITHUB_ACTION_PATH/setup.sh"
-    - uses: ./.github/actions/backend-test-packages/lock-wheels
+    - if: inputs.build != 'true'
+      uses: ./.github/actions/backend-test-packages/lock-wheels
 inputs:
   profile:
     description: Baseline (copy/eager, serial health), overlap, or tuned (hardlink/lazy, overlapped health).
     default: baseline
+  build:
+    description: >-
+      'true' only in the shard-env job: build the baseline environment without
+      services or lock wheels, and output its key, for the caller to pack.
+    default: "false"
+  prepared:
+    description: The run's prepared environment artifact (shard-env job output); empty installs here.
+    default: ""
+  prepared-key:
+    description: The key that environment was built under; it is used only when it equals this job's key.
+    default: ""
+  prepared-sha256:
+    description: >-
+      The sha256 of that environment's archive (shard-env job output, not part
+      of the artifact); it is unpacked only when its bytes have this digest.
+    default: ""
   uv-cache:
     # Off-pool merge-queue shards pass "false": no uv cache restore or save.
     description: Whether setup-uv restores and saves its cache ("true" or "false").
@@ -34,3 +95,7 @@ inputs:
     # Off-pool merge-queue shards pass "mq-bs-", a key no other run asks for.
     description: Prefix for the apt package cache key; empty keeps the shared key.
     default: ""
+outputs:
+  key:
+    description: The baseline environment key on this runner; empty for other profiles or without a system Python 3.12.3.
+    value: ${{ steps.key.outputs.key }}
