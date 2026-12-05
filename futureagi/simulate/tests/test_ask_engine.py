@@ -1468,22 +1468,22 @@ def test_a_question_key_longer_than_the_column_is_refused_before_anything_is_wri
 
 
 @pytest.mark.django_db
-def test_a_repeated_question_saves_a_new_template_for_now(
+def test_a_repeated_question_reuses_its_template(
     organization, workspace, user, selection, gate_passes, queued
 ):
-    """Today each ask saves its own template; reusing one is plan row 9."""
+    """Asking the same typed question twice reuses the saved library template."""
     first = _launch(selection, organization, workspace, user)
     second = _launch(selection, organization, workspace, user)
 
     assert (
         first.questions[0]["eval_template_id"]
-        != second.questions[0]["eval_template_id"]
+        == second.questions[0]["eval_template_id"]
     )
     assert (
         EvalTemplate.objects.filter(
             organization=organization, eval_tags__contains=[TEMPLATE_TAG]
         ).count()
-        == 2
+        == 1
     )
 
 

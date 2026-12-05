@@ -54,6 +54,7 @@
     { "url": "http://rebind-to-metadata", "class": "forbidden" },
     { "url": "http://100.100.100.200", "class": "forbidden" },
     { "url": "http://[fd00:ec2::254]", "class": "forbidden" },
+    { "url": "http://[fd20:ce::254]", "class": "forbidden" },
     { "url": "http://168.63.129.16", "class": "forbidden" },
     { "url": "http://0.0.0.0:8080", "class": "forbidden" },
     { "url": "http://[::]:8080", "class": "forbidden" },
