@@ -924,6 +924,16 @@ def test_an_owners_workspace_only_invite_keeps_a_pending_admin_offer(
         str(tool_context.workspace.id): Level.WORKSPACE_MEMBER,
     }
     assert not _has_active_access(account, tool_context.organization)
+    # The result reports what was written, not what was asked for.
+    [reported] = result.data["results"]
+    assert reported["organization_role"] == "Admin"
+    assert {
+        (seat["workspace"], seat["role"]) for seat in reported["workspace_roles"]
+    } == {
+        (first.name, "workspace_admin"),
+        (second.name, "workspace_admin"),
+        (tool_context.workspace.name, "workspace_member"),
+    }
 
 
 def test_an_invite_for_an_active_member_leaves_a_higher_pending_invite(
@@ -1019,6 +1029,57 @@ def test_a_merged_pending_invite_keeps_a_higher_workspace_seat(tool_context):
     }
     membership = _org_membership_of(member, tool_context.organization)
     assert (membership.level, membership.is_active) == (Level.MEMBER, True)
+    # The result reports the seat kept, not the level the request named.
+    [reported] = result.data["results"]
+    assert {
+        (seat["workspace"], seat["role"]) for seat in reported["workspace_roles"]
+    } == {
+        (tool_context.workspace.name, "workspace_admin"),
+        (other.name, "workspace_member"),
+    }
+
+
+def test_an_admins_change_to_another_inviters_pending_invite_records_the_admin(
+    tool_context,
+):
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+
+    actor = _actor_at(tool_context, "Admin")
+    member = _member_in_the_organization(tool_context)
+    other = _another_workspace(tool_context)
+    # Sent by the Owner: Member, with a workspace member seat in another
+    # workspace, all below the Admin, so the Admin may change it.
+    pending = _pending_invite_for(
+        tool_context,
+        member,
+        level=Level.MEMBER,
+        seats=[(other, Level.WORKSPACE_MEMBER)],
+        invited_by=tool_context.user,
+    )
+
+    result = run_tool("invite_users", {"emails": [member.email]}, actor)
+
+    assert not result.is_error, result.content
+    assert result.data["errors"] == [], result.content
+    pending.refresh_from_db()
+    assert pending.status == InviteStatus.ACCEPTED
+    assert OrganizationInvite.objects.filter(target_email=member.email).count() == 1
+    # The invite the Admin rewrote names the Admin as its inviter, and so do
+    # the membership and the seats its accept wrote.
+    assert pending.invited_by_id == actor.user.id
+    membership = _org_membership_of(member, tool_context.organization)
+    assert (membership.level, membership.is_active) == (Level.MEMBER, True)
+    assert membership.invited_by_id == actor.user.id
+    seats = {
+        seat.workspace_id: (seat.level, seat.is_active, seat.invited_by_id)
+        for seat in WorkspaceMembership._base_manager.filter(user=member)
+    }
+    assert seats == {
+        tool_context.workspace.id: (Level.WORKSPACE_MEMBER, True, actor.user.id),
+        other.id: (Level.WORKSPACE_MEMBER, True, actor.user.id),
+    }
 
 
 def test_an_invite_reads_the_accounts_level_under_a_row_lock(tool_context, mocker):
@@ -1064,10 +1125,12 @@ def test_an_invite_reads_the_accounts_level_under_a_row_lock(tool_context, mocke
         for i, sql in enumerate(sqls)
         if memberships in sql and sql.startswith("SELECT") and "FOR UPDATE" in sql
     ]
+    # The pending invite is inserted first, empty, and later updated with
+    # the level read; that update is the write checked here.
     invite_writes = [
         i
         for i, sql in enumerate(sqls)
-        if invites in sql and sql.startswith(("INSERT", "UPDATE"))
+        if invites in sql and sql.startswith("UPDATE")
     ]
     assert user_locks, sqls
     assert membership_locks, sqls
@@ -1080,6 +1143,167 @@ def test_an_invite_reads_the_accounts_level_under_a_row_lock(tool_context, mocke
     # And before the invite is written from the level read.
     assert user_locks[0] < invite_writes[0], sqls
     assert membership_locks[0] < invite_writes[0], sqls
+
+
+def test_an_invite_locks_a_pending_invite_before_the_membership(tool_context, mocker):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import WorkspaceMembership
+    from accounts.services import organization_access
+    from tfc.constants.levels import Level
+
+    member = _member_in_the_organization(tool_context)
+    _pending_invite_for(
+        tool_context,
+        member,
+        level=Level.MEMBER,
+        seats=[(tool_context.workspace, Level.WORKSPACE_MEMBER)],
+        invited_by=tool_context.user,
+    )
+    invites = f'"{OrganizationInvite._meta.db_table}"'
+    users = f'"{User._meta.db_table}"'
+    memberships = f'"{OrganizationMembership._meta.db_table}"'
+    seats = f'"{WorkspaceMembership._meta.db_table}"'
+    read_level = organization_access.membership_level
+    level_reads = []
+
+    with CaptureQueriesContext(connection) as queries:
+
+        def record_then_read(user, organization):
+            if user.pk == member.pk:
+                level_reads.append(len(queries.captured_queries))
+            return read_level(user, organization)
+
+        mocker.patch.object(
+            organization_access, "membership_level", side_effect=record_then_read
+        )
+        result = run_tool(
+            "invite_users", {"emails": [member.email], "role": "Member"}, tool_context
+        )
+
+    assert not result.is_error, result.content
+    assert result.data["errors"] == [], result.content
+    sqls = [q["sql"] for q in queries.captured_queries]
+
+    def row_locks(table, clause):
+        return [
+            i
+            for i, sql in enumerate(sqls)
+            if table in sql and sql.startswith("SELECT") and clause in sql
+        ]
+
+    invite_locks = row_locks(invites, "FOR UPDATE")
+    user_locks = row_locks(users, "FOR NO KEY UPDATE")
+    membership_locks = row_locks(memberships, "FOR UPDATE")
+    seat_locks = row_locks(seats, "FOR UPDATE")
+    assert invite_locks, sqls
+    assert user_locks, sqls
+    assert membership_locks, sqls
+    assert seat_locks, sqls
+    assert level_reads, sqls
+    # The pending invite before the membership, as a Members page invite
+    # takes them, so two invites for one address never each hold a lock the
+    # other waits on. The account lock between them is the tool's own.
+    assert invite_locks[0] < user_locks[0], sqls
+    assert user_locks[0] < membership_locks[0], sqls
+    # The workspace seats after the membership, and all of them before any
+    # level is read from them.
+    assert membership_locks[0] < seat_locks[0], sqls
+    assert seat_locks[0] < level_reads[0], sqls
+
+
+def test_an_invite_with_none_pending_writes_the_invite_before_the_membership(
+    tool_context, mocker
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import WorkspaceMembership
+    from accounts.services import organization_access
+    from tfc.constants.levels import Level
+
+    member = _member_in_the_organization(tool_context)
+    assert not OrganizationInvite.objects.filter(
+        organization=tool_context.organization, target_email=member.email
+    ).exists()
+    invites = f'"{OrganizationInvite._meta.db_table}"'
+    users = f'"{User._meta.db_table}"'
+    memberships = f'"{OrganizationMembership._meta.db_table}"'
+    seats = f'"{WorkspaceMembership._meta.db_table}"'
+    read_level = organization_access.membership_level
+    level_reads = []
+
+    with CaptureQueriesContext(connection) as queries:
+
+        def record_then_read(user, organization):
+            if user.pk == member.pk:
+                level_reads.append(len(queries.captured_queries))
+            return read_level(user, organization)
+
+        mocker.patch.object(
+            organization_access, "membership_level", side_effect=record_then_read
+        )
+        result = run_tool(
+            "invite_users", {"emails": [member.email], "role": "Member"}, tool_context
+        )
+
+    assert not result.is_error, result.content
+    assert result.data["errors"] == [], result.content
+    sqls = [q["sql"] for q in queries.captured_queries]
+
+    def indexes(table, start, clause=""):
+        return [
+            i
+            for i, sql in enumerate(sqls)
+            if table in sql and sql.startswith(start) and clause in sql
+        ]
+
+    invite_locks = indexes(invites, "SELECT", "FOR UPDATE")
+    invite_inserts = indexes(invites, "INSERT")
+    user_locks = indexes(users, "SELECT", "FOR NO KEY UPDATE")
+    membership_locks = indexes(memberships, "SELECT", "FOR UPDATE")
+    seat_locks = indexes(seats, "SELECT", "FOR UPDATE")
+    membership_writes = indexes(memberships, ("INSERT", "UPDATE"))
+    assert invite_locks, sqls
+    assert invite_inserts, sqls
+    assert user_locks, sqls
+    assert membership_locks, sqls
+    assert seat_locks, sqls
+    assert membership_writes, sqls
+    assert level_reads, sqls
+    # With no invite pending, the invite is still written before anything
+    # of the membership is taken, as a Members page invite writes them: the
+    # invite, then the membership. The two meet on the one pending invite,
+    # never on the membership first.
+    assert invite_locks[0] < invite_inserts[0], sqls
+    assert invite_inserts[0] < user_locks[0], sqls
+    assert invite_inserts[0] < membership_locks[0], sqls
+    assert invite_inserts[0] < membership_writes[0], sqls
+    assert user_locks[0] < membership_locks[0] < seat_locks[0], sqls
+    assert seat_locks[0] < level_reads[0], sqls
+    # One invite row only, the one written first, now carrying what was
+    # accepted.
+    [invite] = OrganizationInvite.objects.filter(
+        organization=tool_context.organization, target_email=member.email
+    )
+    assert (invite.status, invite.level, invite.accepted_by_id) == (
+        InviteStatus.ACCEPTED,
+        Level.MEMBER,
+        member.id,
+    )
+    assert invite.workspace_access == [
+        {
+            "workspace_id": str(tool_context.workspace.id),
+            "level": Level.WORKSPACE_MEMBER,
+        }
+    ]
 
 
 def test_an_invite_naming_a_workspace_of_another_organization_is_refused(
@@ -1168,8 +1392,668 @@ def test_an_invite_through_the_assistant_resends_an_expired_pending_invite(
     assert [r["status"] for r in result.data["results"]] == ["pending"]
     pending.refresh_from_db()
     assert not pending.is_expired
+    # The Owner sent it; the Admin's run, which refreshed it, is now its
+    # inviter.
+    assert pending.invited_by_id == actor.user.id
     send.assert_called_once_with(account.email, tool_context.organization, actor.user)
     assert not _has_active_access(account, tool_context.organization)
+
+
+def test_an_expired_pending_invite_above_the_inviter_is_not_refreshed(
+    tool_context, mocker
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+
+    send = mocker.patch("accounts.utils.send_invite_email")
+    actor = _actor_at(tool_context, "Admin")
+    # An active Member, so no removed-member rule applies: only the pending
+    # invite rule can refuse.
+    member = _member_in_the_organization(tool_context)
+    other = _another_workspace(tool_context)
+    # Sent by the Owner, for Admin, and expired since.
+    pending = _pending_invite_for(
+        tool_context,
+        member,
+        level=Level.ADMIN,
+        seats=[(other, Level.WORKSPACE_ADMIN)],
+        invited_by=tool_context.user,
+    )
+    OrganizationInvite.objects.filter(pk=pending.pk).update(
+        created_at=timezone.now() - timedelta(days=10)
+    )
+    pending.refresh_from_db()
+    assert pending.is_expired
+    before = (
+        pending.created_at,
+        pending.level,
+        pending.workspace_access,
+        pending.invited_by_id,
+    )
+
+    result = run_tool("invite_users", {"emails": [member.email]}, actor)
+
+    assert result.data["results"] == [], result.content
+    assert [e["email"] for e in result.data["errors"]] == [member.email]
+    assert "Already invited" in result.data["errors"][0]["error"]
+    pending.refresh_from_db()
+    # Neither refreshed nor taken over: still expired, still the Owner's.
+    assert pending.status == InviteStatus.PENDING
+    assert pending.is_expired
+    assert (
+        pending.created_at,
+        pending.level,
+        pending.workspace_access,
+        pending.invited_by_id,
+    ) == before
+    assert OrganizationInvite.objects.filter(target_email=member.email).count() == 1
+    send.assert_not_called()
+    membership = _org_membership_of(member, tool_context.organization)
+    assert (membership.level, membership.is_active) == (Level.MEMBER, True)
+    assert not WorkspaceMembership._base_manager.filter(
+        user=member, workspace=other
+    ).exists()
+
+
+def _removed_member(tool_context, org_role):
+    """A member removed from the organization whose account is still on, as
+    removal leaves one active elsewhere: the membership and seat rows
+    inactive, the membership at its last level."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+
+    member = _member_in_the_organization(
+        tool_context, legacy_role=org_role, level=Level.STRING_TO_LEVEL[org_role]
+    )
+    OrganizationMembership._base_manager.filter(
+        user=member, organization=tool_context.organization
+    ).update(is_active=False)
+    WorkspaceMembership._base_manager.filter(user=member).update(is_active=False)
+    member.refresh_from_db()
+    assert member.is_active and not member.is_deactivated
+    return member
+
+
+@pytest.mark.parametrize(
+    ("actor_role", "removed_role", "allowed"),
+    [
+        ("Admin", "Owner", False),
+        # Reactivate's rule: an Admin is not above a removed Admin.
+        ("Admin", "Admin", False),
+        ("Admin", "Member", True),
+        ("Owner", "Owner", True),
+    ],
+)
+def test_an_invite_brings_back_a_removed_member_only_as_reactivate_would(
+    tool_context, actor_role, removed_role, allowed
+):
+    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+
+    actor = _actor_at(tool_context, actor_role)
+    removed = _removed_member(tool_context, removed_role)
+
+    result = run_tool("invite_users", {"emails": [removed.email]}, actor)
+
+    membership = _org_membership_of(removed, tool_context.organization)
+    if allowed:
+        assert result.data["errors"] == [], result.content
+        assert [r["status"] for r in result.data["results"]] == ["existing"]
+        assert membership.is_active
+        return
+    assert result.data["results"] == [], result.content
+    assert [e["email"] for e in result.data["errors"]] == [removed.email]
+    assert "Reactivate on the Members page" in result.data["errors"][0]["error"]
+    assert (membership.level, membership.is_active) == (
+        Level.STRING_TO_LEVEL[removed_role],
+        False,
+    )
+    assert not OrganizationInvite.objects.filter(
+        organization=tool_context.organization, target_email=removed.email
+    ).exists()
+    assert not WorkspaceMembership._base_manager.filter(
+        user=removed, is_active=True
+    ).exists()
+
+
+@pytest.mark.parametrize(
+    ("actor_role", "removed_role"),
+    [
+        # Lower than before: an Admin comes back as Member.
+        ("Owner", "Admin"),
+        # Higher than before: a Viewer comes back as Member, which the
+        # Admin could grant any new invitee.
+        ("Admin", "Viewer"),
+    ],
+)
+def test_a_removed_member_comes_back_at_the_invites_level(
+    tool_context, actor_role, removed_role
+):
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+
+    actor = _actor_at(tool_context, actor_role)
+    removed = _removed_member(tool_context, removed_role)
+
+    # The default role, workspace member: organization Member.
+    result = run_tool("invite_users", {"emails": [removed.email]}, actor)
+
+    assert result.data["errors"] == [], result.content
+    [reported] = result.data["results"]
+    assert (reported["status"], reported["organization_role"]) == (
+        "existing",
+        "Member",
+    )
+    # The membership Reactivate would restore is active again at the
+    # invite's level, Member, not at the last level it held.
+    membership = _org_membership_of(removed, tool_context.organization)
+    assert (membership.role, membership.level, membership.is_active) == (
+        "Member",
+        Level.MEMBER,
+        True,
+    )
+    assert membership.invited_by_id == actor.user.id
+    seat = WorkspaceMembership._base_manager.get(
+        user=removed, workspace=tool_context.workspace
+    )
+    assert (seat.level, seat.is_active, seat.organization_membership_id) == (
+        Level.WORKSPACE_MEMBER,
+        True,
+        membership.id,
+    )
+    invite = OrganizationInvite.objects.get(
+        organization=tool_context.organization, target_email=removed.email
+    )
+    assert (invite.status, invite.level) == (InviteStatus.ACCEPTED, Level.MEMBER)
+
+
+def _set_inactive_row(account, organization, org_role):
+    """The account's inactive membership row here, at ``org_role``."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.levels import Level
+
+    # _base_manager sees every row, inactive ones included.
+    OrganizationMembership._base_manager.update_or_create(
+        user=account,
+        organization=organization,
+        defaults={
+            "role": org_role,
+            "level": Level.STRING_TO_LEVEL[org_role],
+            "is_active": False,
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("actor_role", "row_role", "allowed"),
+    [
+        ("Admin", "Admin", False),
+        ("Admin", "Owner", False),
+        ("Owner", "Owner", True),
+    ],
+)
+def test_a_removed_account_not_yet_activated_comes_back_as_reactivate_would(
+    tool_context, mocker, actor_role, row_role, allowed
+):
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from tfc.constants.levels import Level
+
+    send = mocker.patch("accounts.utils.send_invite_email")
+    accept = mocker.spy(OrganizationInvite, "accept")
+    actor = _actor_at(tool_context, actor_role)
+    account = _never_activated_invitee(tool_context)
+    # Its membership row inactive at row_role, with no invite pending: not
+    # waiting for an accept, so a removed member, though never activated.
+    _set_inactive_row(account, tool_context.organization, row_role)
+
+    result = run_tool("invite_users", {"emails": [account.email]}, actor)
+
+    accept.assert_not_called()
+    account.refresh_from_db()
+    assert account.is_active is False
+    membership = _org_membership_of(account, tool_context.organization)
+    assert (membership.level, membership.is_active) == (
+        Level.STRING_TO_LEVEL[row_role],
+        False,
+    )
+    invites = OrganizationInvite.objects.filter(
+        organization=tool_context.organization, target_email=account.email
+    )
+    if allowed:
+        assert result.data["errors"] == [], result.content
+        assert [r["status"] for r in result.data["results"]] == ["pending"]
+        assert [invite.status for invite in invites] == [InviteStatus.PENDING]
+        send.assert_called_once_with(
+            account.email, tool_context.organization, actor.user
+        )
+        return
+    assert result.data["results"] == [], result.content
+    assert [e["email"] for e in result.data["errors"]] == [account.email]
+    assert "Reactivate on the Members page" in result.data["errors"][0]["error"]
+    # Nothing written: not even the invite the run writes first.
+    assert not invites.exists()
+    send.assert_not_called()
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_an_inactive_row_waits_only_on_an_unexpired_pending_invite(
+    tool_context, mocker, expired
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from tfc.constants.levels import Level
+
+    send = mocker.patch("accounts.utils.send_invite_email")
+    actor = _actor_at(tool_context, "Admin")
+    # An active account with a legacy Admin role and an inactive membership
+    # row here at Admin, and the Admin's own pending invite for Admin.
+    account = _legacy_account(tool_context, "Admin")
+    _set_inactive_row(account, tool_context.organization, "Admin")
+    pending = _pending_invite_for(
+        tool_context,
+        account,
+        level=Level.ADMIN,
+        seats=[(tool_context.workspace, Level.WORKSPACE_ADMIN)],
+        invited_by=actor.user,
+    )
+    if expired:
+        OrganizationInvite.objects.filter(pk=pending.pk).update(
+            created_at=timezone.now() - timedelta(days=10)
+        )
+        pending.refresh_from_db()
+        assert pending.is_expired
+    before = (
+        pending.created_at,
+        pending.level,
+        pending.workspace_access,
+        pending.invited_by_id,
+    )
+
+    result = run_tool(
+        "invite_users", {"emails": [account.email], "role": "Admin"}, actor
+    )
+
+    pending.refresh_from_db()
+    membership = _org_membership_of(account, tool_context.organization)
+    if not expired:
+        # The row waits on the invite: the pending invite path, where the
+        # Admin may change their own Admin invite. The account is active,
+        # so the invite is accepted.
+        assert result.data["errors"] == [], result.content
+        assert [r["status"] for r in result.data["results"]] == ["existing"]
+        assert (pending.status, pending.level, pending.accepted_by_id) == (
+            InviteStatus.ACCEPTED,
+            Level.ADMIN,
+            account.id,
+        )
+        assert (membership.level, membership.is_active) == (Level.ADMIN, True)
+        return
+    # An expired invite cannot be accepted, so the row is a removed Admin,
+    # which an Admin does not bring back. The invite is left as it was.
+    assert result.data["results"] == [], result.content
+    assert [e["email"] for e in result.data["errors"]] == [account.email]
+    assert "Reactivate on the Members page" in result.data["errors"][0]["error"]
+    assert pending.status == InviteStatus.PENDING
+    assert pending.is_expired
+    assert (
+        pending.created_at,
+        pending.level,
+        pending.workspace_access,
+        pending.invited_by_id,
+    ) == before
+    assert (membership.level, membership.is_active) == (Level.ADMIN, False)
+    send.assert_not_called()
+    assert not _has_active_access(account, tool_context.organization)
+
+
+def test_a_pending_invite_in_another_case_still_makes_the_row_wait(
+    tool_context, mocker
+):
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from tfc.constants.levels import Level
+
+    send = mocker.patch("accounts.utils.send_invite_email")
+    actor = _actor_at(tool_context, "Admin")
+    account = _never_activated_invitee(tool_context)
+    _set_inactive_row(account, tool_context.organization, "Admin")
+    # The Admin's own invite for Admin, its address stored in another case.
+    pending = OrganizationInvite.objects.create(
+        organization=tool_context.organization,
+        target_email=account.email.upper(),
+        level=Level.ADMIN,
+        workspace_access=[
+            {
+                "workspace_id": str(tool_context.workspace.id),
+                "level": Level.WORKSPACE_ADMIN,
+            }
+        ],
+        invited_by=actor.user,
+    )
+    assert pending.target_email != account.email
+
+    result = run_tool(
+        "invite_users", {"emails": [account.email], "role": "Admin"}, actor
+    )
+
+    # Found whatever its case, the invite makes the Admin row a waiting one,
+    # so Reactivate's rule does not refuse the Admin. It is that invite the
+    # run changes: no second pending invite is written in lower case.
+    assert result.data["errors"] == [], result.content
+    assert [r["status"] for r in result.data["results"]] == ["pending"]
+    [invite] = OrganizationInvite.objects.filter(
+        organization=tool_context.organization,
+        target_email__iexact=account.email,
+    )
+    assert invite.pk == pending.pk
+    assert (invite.status, invite.level, invite.target_email) == (
+        InviteStatus.PENDING,
+        Level.ADMIN,
+        pending.target_email,
+    )
+    send.assert_called_once_with(account.email, tool_context.organization, actor.user)
+    assert not _has_active_access(account, tool_context.organization)
+
+
+def test_a_refused_invite_makes_no_account_for_an_address_without_one(
+    tool_context, mocker
+):
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.user import User
+    from tfc.constants.levels import Level
+
+    send = mocker.patch("accounts.utils.send_invite_email")
+    actor = _actor_at(tool_context, "Admin")
+    other = _another_workspace(tool_context)
+    email = f"gone-{uuid.uuid4().hex[:8]}@example.com"
+    # Sent by the Owner on the Members page, for Admin; the account it made
+    # has since been deleted outright.
+    pending = OrganizationInvite.objects.create(
+        organization=tool_context.organization,
+        target_email=email,
+        level=Level.ADMIN,
+        workspace_access=[
+            {"workspace_id": str(other.id), "level": Level.WORKSPACE_ADMIN}
+        ],
+        invited_by=tool_context.user,
+    )
+    before = (pending.level, pending.workspace_access, pending.invited_by_id)
+
+    result = run_tool("invite_users", {"emails": [email]}, actor)
+
+    assert result.data["results"] == [], result.content
+    assert [e["email"] for e in result.data["errors"]] == [email]
+    assert "Already invited" in result.data["errors"][0]["error"]
+    # No active account is left behind for the refused address.
+    assert not User.objects.filter(email=email).exists()
+    pending.refresh_from_db()
+    assert pending.status == InviteStatus.PENDING
+    assert (pending.level, pending.workspace_access, pending.invited_by_id) == before
+    send.assert_not_called()
+
+
+@pytest.mark.parametrize("role", ["Admin", "workspace_admin"])
+def test_an_admin_reruns_the_assistant_on_their_own_pending_invite(
+    tool_context, mocker, role
+):
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from tfc.constants.levels import Level
+
+    send = mocker.patch("accounts.utils.send_invite_email")
+    actor = _actor_at(tool_context, "Admin")
+    account = _never_activated_invitee(tool_context)
+    first = run_tool("invite_users", {"emails": [account.email], "role": role}, actor)
+    assert first.data["errors"] == [], first.content
+    other = _another_workspace(tool_context)
+
+    # The same Admin again, adding another workspace: their own invite, at
+    # their own level (Admin) or with a seat at it (workspace admin).
+    second = run_tool(
+        "invite_users",
+        {
+            "emails": [account.email],
+            "role": role,
+            "workspace_ids": [str(other.id)],
+        },
+        actor,
+    )
+
+    assert second.data["errors"] == [], second.content
+    assert [r["status"] for r in second.data["results"]] == ["pending"]
+    invite = OrganizationInvite.objects.get(
+        organization=tool_context.organization,
+        target_email=account.email,
+        status=InviteStatus.PENDING,
+    )
+    assert invite.level == (Level.ADMIN if role == "Admin" else Level.MEMBER)
+    assert {
+        entry["workspace_id"]: entry["level"] for entry in invite.workspace_access
+    } == {
+        str(tool_context.workspace.id): Level.WORKSPACE_ADMIN,
+        str(other.id): Level.WORKSPACE_ADMIN,
+    }
+    assert invite.invited_by_id == actor.user.id
+    assert send.call_count == 2
+    assert not _has_active_access(account, tool_context.organization)
+
+
+def test_an_admin_cannot_change_a_pending_invite_with_a_seat_at_their_level(
+    tool_context, mocker
+):
+    from accounts.models.organization_invite import InviteStatus
+    from tfc.constants.levels import Level
+
+    send = mocker.patch("accounts.utils.send_invite_email")
+    actor = _actor_at(tool_context, "Admin")
+    account = _never_activated_invitee(tool_context)
+    other = _another_workspace(tool_context)
+    # Sent by the Owner: organization Member, below the Admin, but Workspace
+    # Admin of another workspace, which is not below the Admin there.
+    pending = _pending_invite_for(
+        tool_context,
+        account,
+        level=Level.MEMBER,
+        seats=[(other, Level.WORKSPACE_ADMIN)],
+        invited_by=tool_context.user,
+    )
+    before = (pending.level, pending.workspace_access, pending.invited_by_id)
+
+    result = run_tool("invite_users", {"emails": [account.email]}, actor)
+
+    assert result.data["results"] == [], result.content
+    assert [e["email"] for e in result.data["errors"]] == [account.email]
+    assert "Already invited" in result.data["errors"][0]["error"]
+    pending.refresh_from_db()
+    assert pending.status == InviteStatus.PENDING
+    assert (pending.level, pending.workspace_access, pending.invited_by_id) == before
+    send.assert_not_called()
+
+
+@pytest.mark.parametrize(("actor_role", "allowed"), [("Admin", False), ("Owner", True)])
+def test_only_an_owner_changes_a_pending_invite_with_no_workspace_seats(
+    tool_context, mocker, actor_role, allowed
+):
+    from accounts.models.organization_invite import InviteStatus
+    from tfc.constants.levels import Level
+
+    send = mocker.patch("accounts.utils.send_invite_email")
+    actor = _actor_at(tool_context, actor_role)
+    account = _never_activated_invitee(tool_context)
+    # Sent by the Owner on the Members page: Member, with no workspace seats.
+    pending = _pending_invite_for(
+        tool_context,
+        account,
+        level=Level.MEMBER,
+        seats=[],
+        invited_by=tool_context.user,
+    )
+
+    result = run_tool("invite_users", {"emails": [account.email]}, actor)
+
+    pending.refresh_from_db()
+    assert (pending.status, pending.level) == (InviteStatus.PENDING, Level.MEMBER)
+    if allowed:
+        assert result.data["errors"] == [], result.content
+        assert [r["status"] for r in result.data["results"]] == ["pending"]
+        assert pending.workspace_access == [
+            {
+                "workspace_id": str(tool_context.workspace.id),
+                "level": Level.WORKSPACE_MEMBER,
+            }
+        ]
+        assert pending.invited_by_id == actor.user.id
+        send.assert_called_once_with(
+            account.email, tool_context.organization, actor.user
+        )
+    else:
+        assert result.data["results"] == [], result.content
+        assert "Already invited" in result.data["errors"][0]["error"]
+        assert pending.workspace_access == []
+        assert pending.invited_by_id == tool_context.user.id
+        send.assert_not_called()
+
+
+def test_an_admin_changes_their_own_pending_invite_with_no_workspace_seats(
+    tool_context, mocker
+):
+    from accounts.models.organization_invite import InviteStatus
+    from tfc.constants.levels import Level
+
+    send = mocker.patch("accounts.utils.send_invite_email")
+    actor = _actor_at(tool_context, "Admin")
+    account = _never_activated_invitee(tool_context)
+    # Sent by this Admin on the Members page: Member, with no workspace
+    # seats. The Owner-only rule is for invites someone else sent.
+    pending = _pending_invite_for(
+        tool_context,
+        account,
+        level=Level.MEMBER,
+        seats=[],
+        invited_by=actor.user,
+    )
+
+    result = run_tool("invite_users", {"emails": [account.email]}, actor)
+
+    assert result.data["errors"] == [], result.content
+    assert [r["status"] for r in result.data["results"]] == ["pending"]
+    pending.refresh_from_db()
+    assert (pending.status, pending.level) == (InviteStatus.PENDING, Level.MEMBER)
+    assert pending.workspace_access == [
+        {
+            "workspace_id": str(tool_context.workspace.id),
+            "level": Level.WORKSPACE_MEMBER,
+        }
+    ]
+    assert pending.invited_by_id == actor.user.id
+    send.assert_called_once_with(account.email, tool_context.organization, actor.user)
+    assert not _has_active_access(account, tool_context.organization)
+
+
+def test_an_admin_reruns_their_own_admin_invite_for_an_account_not_yet_activated(
+    tool_context, mocker
+):
+    from accounts.models.organization_invite import InviteStatus
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.levels import Level
+
+    send = mocker.patch("accounts.utils.send_invite_email")
+    actor = _actor_at(tool_context, "Admin")
+    account = _never_activated_invitee(tool_context)
+    # The Admin's own Members page invite, for Admin: the membership row
+    # waiting for the accept is at Admin. With that invite pending and not
+    # expired the row is waiting, not a removed member, so Reactivate's rule
+    # does not refuse the Admin here.
+    OrganizationMembership._base_manager.filter(
+        user=account, organization=tool_context.organization
+    ).update(role="Admin", level=Level.ADMIN)
+    pending = _pending_invite_for(
+        tool_context,
+        account,
+        level=Level.ADMIN,
+        seats=[(tool_context.workspace, Level.WORKSPACE_ADMIN)],
+        invited_by=actor.user,
+    )
+
+    result = run_tool(
+        "invite_users", {"emails": [account.email], "role": "Admin"}, actor
+    )
+
+    assert result.data["errors"] == [], result.content
+    assert [r["status"] for r in result.data["results"]] == ["pending"]
+    pending.refresh_from_db()
+    assert (pending.status, pending.level) == (InviteStatus.PENDING, Level.ADMIN)
+    assert pending.invited_by_id == actor.user.id
+    send.assert_called_once_with(account.email, tool_context.organization, actor.user)
+    assert not _has_active_access(account, tool_context.organization)
+
+
+def test_a_merged_pending_invite_drops_workspaces_a_request_could_not_name(
+    tool_context,
+):
+    from accounts.models.organization import Organization
+    from accounts.models.organization_invite import InviteStatus
+    from accounts.models.workspace import Workspace, WorkspaceMembership
+    from tfc.constants.levels import Level
+
+    member = _member_in_the_organization(tool_context)
+    kept = _another_workspace(tool_context)
+    deleted = _another_workspace(tool_context)
+    Workspace._base_manager.filter(pk=deleted.pk).update(deleted=True)
+    turned_off = _another_workspace(tool_context)
+    Workspace._base_manager.filter(pk=turned_off.pk).update(is_active=False)
+    foreign_org = Organization.objects.create(
+        name=f"Foreign Merge Org {uuid.uuid4().hex[:6]}"
+    )
+    foreign = Workspace.objects.create(
+        name=f"Foreign Merge Workspace {uuid.uuid4().hex[:6]}",
+        organization=foreign_org,
+        is_default=True,
+        is_active=True,
+        created_by=tool_context.user,
+    )
+    pending = _pending_invite_for(
+        tool_context,
+        member,
+        level=Level.MEMBER,
+        seats=[
+            (workspace, Level.WORKSPACE_MEMBER)
+            for workspace in (kept, deleted, turned_off, foreign)
+        ],
+        invited_by=tool_context.user,
+    )
+
+    result = run_tool("invite_users", {"emails": [member.email]}, tool_context)
+
+    assert not result.is_error, result.content
+    assert result.data["errors"] == [], result.content
+    pending.refresh_from_db()
+    assert pending.status == InviteStatus.ACCEPTED
+    # Only the live workspace of this organization is merged in, beside the
+    # requested one; no seat is written in the others.
+    assert {entry["workspace_id"] for entry in pending.workspace_access} == {
+        str(tool_context.workspace.id),
+        str(kept.id),
+    }
+    assert set(
+        WorkspaceMembership._base_manager.filter(user=member).values_list(
+            "workspace_id", flat=True
+        )
+    ) == {tool_context.workspace.id, kept.id}
+    [reported] = result.data["results"]
+    assert reported["organization_role"] == "Member"
+    assert sorted(reported["workspaces"]) == sorted(
+        [tool_context.workspace.name, kept.name]
+    )
 
 
 def test_an_invite_into_an_organization_the_caller_cannot_manage_is_refused(
@@ -1459,6 +2343,83 @@ def test_an_unknown_role_is_refused_before_anything_changes(tool_context):
     )
 
     assert result.error_code == "VALIDATION_ERROR", result.content
+
+
+@pytest.mark.parametrize("new_role", ["Viewer", "Admin"])
+def test_a_role_change_leaves_a_pending_invite_above_the_actor_as_it_was(
+    tool_context, new_role
+):
+    from accounts.models.organization_invite import InviteStatus
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+
+    actor = _actor_at(tool_context, "Admin")
+    # Not activated yet: its membership row waits, at Member, on the invite.
+    account = _never_activated_invitee(tool_context)
+    other = _another_workspace(tool_context)
+    # Sent by the Owner, for Admin: not below the Admin.
+    pending = _pending_invite_for(
+        tool_context,
+        account,
+        level=Level.ADMIN,
+        seats=[(other, Level.WORKSPACE_ADMIN)],
+        invited_by=tool_context.user,
+    )
+    before = (pending.level, pending.workspace_access, pending.invited_by_id)
+
+    result = run_tool(
+        "update_user_role",
+        {"user_id": str(account.id), "new_role": new_role, "level": "org"},
+        actor,
+    )
+
+    assert result.error_code == "PERMISSION_DENIED", result.content
+    assert "pending invite" in result.content
+    pending.refresh_from_db()
+    assert pending.status == InviteStatus.PENDING
+    assert (pending.level, pending.workspace_access, pending.invited_by_id) == before
+    # Nothing else the role change writes is kept either.
+    membership = _org_membership_of(account, tool_context.organization)
+    assert (membership.level, membership.is_active) == (Level.MEMBER, False)
+    account.refresh_from_db()
+    assert account.organization_role == "Member"
+    assert not WorkspaceMembership._base_manager.filter(user=account).exists()
+
+
+@pytest.mark.parametrize("new_role", ["Viewer", "Admin"])
+def test_a_role_change_records_the_actor_on_a_pending_invite_it_rewrites(
+    tool_context, new_role
+):
+    from accounts.models.organization_invite import InviteStatus
+    from tfc.constants.levels import Level
+
+    actor = _actor_at(tool_context, "Admin")
+    account = _never_activated_invitee(tool_context)
+    # Sent by the Owner: Member, with a workspace member seat, all below the
+    # Admin, so the Admin may change it.
+    pending = _pending_invite_for(
+        tool_context,
+        account,
+        level=Level.MEMBER,
+        seats=[(tool_context.workspace, Level.WORKSPACE_MEMBER)],
+        invited_by=tool_context.user,
+    )
+
+    result = run_tool(
+        "update_user_role",
+        {"user_id": str(account.id), "new_role": new_role, "level": "org"},
+        actor,
+    )
+
+    assert not result.is_error, result.content
+    pending.refresh_from_db()
+    # The role change carried over to the invite, which now names the Admin
+    # as its inviter, so its accept writes the memberships as theirs.
+    assert (pending.status, pending.level, pending.invited_by_id) == (
+        InviteStatus.PENDING,
+        Level.STRING_TO_LEVEL[new_role],
+        actor.user.id,
+    )
 
 
 # ===================================================================

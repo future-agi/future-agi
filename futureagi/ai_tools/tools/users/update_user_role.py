@@ -49,6 +49,82 @@ def _apply(org, actor, target_user, **levels) -> ToolResult | None:
     return None
 
 
+class _Refused(Exception):
+    """Carries the tool's error out of its transaction, which rolls back."""
+
+    def __init__(self, result):
+        super().__init__(result.content)
+        self.result = result
+
+
+_PENDING_INVITE_REFUSED = (
+    "This user has a pending invite you can't change here. Resend or change "
+    "it on the Members page."
+)
+
+
+def _apply_org_level(org, actor, target_user, org_level) -> ToolResult | None:
+    """An organization role change through the service the Members page uses
+    also rewrites any pending invite for the account's address: its level,
+    and for Admin or above its workspace seats. Each such invite must be one
+    the actor may change, by the rule the invite tool applies, or nothing is
+    written. Each one rewritten then records the actor as its inviter, as an
+    invite the actor writes does, so its accept writes the memberships as
+    invited by them.
+
+    The account, then its pending invites, are locked before the invites are
+    weighed, the order the service locks the account and writes the invites
+    in, so a change to either at the same time waits or is seen."""
+    from django.db import transaction
+
+    from accounts.models.organization_invite import (
+        InviteStatus,
+        OrganizationInvite,
+    )
+    from accounts.models.user import User
+    from accounts.services.organization_access import membership_level
+    from ai_tools.tools.users._pending_invites import may_replace_pending_invite
+
+    def pending_invites():
+        return OrganizationInvite.objects.filter(
+            organization=org,
+            target_email__iexact=target_user.email,
+            status=InviteStatus.PENDING,
+        )
+
+    try:
+        with transaction.atomic():
+            User.objects.select_for_update(no_key=True).filter(
+                pk=target_user.pk
+            ).first()
+            actor_level = membership_level(actor, org)
+            weighed = list(pending_invites().select_for_update().order_by("id"))
+            if not all(
+                may_replace_pending_invite(actor, actor_level, invite)
+                for invite in weighed
+            ):
+                raise _Refused(
+                    ToolResult.error(
+                        _PENDING_INVITE_REFUSED, error_code="PERMISSION_DENIED"
+                    )
+                )
+            refused = _apply(org, actor, target_user, org_level=org_level)
+            if refused is not None:
+                raise _Refused(refused)
+            rewritten = pending_invites()
+            # One written since the lock was not weighed; nothing is kept.
+            if rewritten.exclude(pk__in=[i.pk for i in weighed]).exists():
+                raise _Refused(
+                    ToolResult.error(
+                        _PENDING_INVITE_REFUSED, error_code="PERMISSION_DENIED"
+                    )
+                )
+            rewritten.update(invited_by=actor)
+    except _Refused as refusal:
+        return refusal.result
+    return None
+
+
 @register_tool
 class UpdateUserRoleTool(BaseTool):
     name = "update_user_role"
@@ -108,8 +184,8 @@ class UpdateUserRoleTool(BaseTool):
                     error_code="VALIDATION_ERROR",
                 )
             old_role = Level.to_org_string(membership_level(target_user, org))
-            refused = _apply(
-                org, actor, target_user, org_level=Level.from_string(params.new_role)
+            refused = _apply_org_level(
+                org, actor, target_user, Level.from_string(params.new_role)
             )
             if refused is not None:
                 return refused

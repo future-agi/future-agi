@@ -8,6 +8,7 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import markdown_table, section
 from ai_tools.registry import register_tool
+from ai_tools.tools.users._pending_invites import may_replace_pending_invite
 
 
 class InviteUsersInput(PydanticBaseModel):
@@ -28,32 +29,39 @@ class InviteUsersInput(PydanticBaseModel):
     )
 
 
-def _may_replace_pending_invite(actor, actor_level, invite):
-    """Whether the actor may change a pending invite someone else may have
-    sent. These are the level and seat parts of the rule a pending change sets
-    for Members page inviters below org Admin (it also checks the recorded
-    inviter's rank, which this tool does not), applied here to every inviter.
-    The invite's organization level is below the actor's (or is Viewer, on an
-    invite the actor sent),
-    and the actor could grant each of its workspace seats, at a level below
-    their own there. The actor is an organization Admin or Owner here, so
-    their level in every workspace of the organization is the higher of that
-    and Workspace Admin, as access checks resolve it."""
-    from tfc.constants.levels import Level
+class _AddressRefused(Exception):
+    """One address is refused. Raised inside its transaction, so nothing
+    written for that address is kept."""
 
-    reaches_level = invite.level < actor_level or (
-        invite.invited_by_id == actor.id and invite.level == Level.VIEWER
-    )
-    if not reaches_level:
-        return False
-    entries = invite.workspace_access or []
-    if not entries:
-        return False
-    actor_ws_level = max(actor_level, Level.WORKSPACE_ADMIN)
-    return all(
-        entry.get("level", Level.WORKSPACE_VIEWER) < actor_ws_level
-        for entry in entries
-    )
+
+def _entries_in_live_workspaces(entries, organization):
+    """The workspace entries of a pending invite that name an active, not
+    deleted workspace of this organization, the filter a requested workspace
+    passes. Others (a workspace deleted, turned off or of another
+    organization since, or an id that is not one) are left out."""
+    from accounts.models.workspace import Workspace
+
+    parsed = []
+    for entry in entries or []:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            ws_id = str(UUID(str(entry.get("workspace_id"))))
+        except ValueError:
+            continue
+        parsed.append({**entry, "workspace_id": ws_id})
+    if not parsed:
+        return []
+    live = {
+        str(ws_id)
+        for ws_id in Workspace.objects.filter(
+            id__in=[entry["workspace_id"] for entry in parsed],
+            organization=organization,
+            is_active=True,
+            deleted=False,
+        ).values_list("id", flat=True)
+    }
+    return [entry for entry in parsed if entry["workspace_id"] in live]
 
 
 def _merged_workspace_access(pending_access, requested_access):
@@ -182,7 +190,71 @@ class InviteUsersTool(BaseTool):
         for email in params.emails:
             email = email.lower().strip()
             try:
+                # Every refusal below raises inside this block, so nothing
+                # written for the address before it, an account or the
+                # pending invite written first included, is kept.
                 with transaction.atomic():
+                    # The pending invite for the address is taken first,
+                    # before the membership, as a Members page invite takes
+                    # them: it writes the invite, then the membership. When
+                    # none is pending, one is written here and filled in
+                    # below; a refusal rolls it back. Both writes then meet
+                    # on the one pending invite an address may have, and
+                    # neither holds the membership while waiting on it.
+                    # The account and seat locks after it are this tool's
+                    # own; nothing on the Members page takes them.
+                    # A pending invite is found whatever the case of its
+                    # address, as invite lookups elsewhere match it; one is
+                    # written, at the lowercased address the Members page
+                    # writes, only when none is found. So the address never
+                    # gets a second pending invite that differs in case only.
+                    locked_invites = OrganizationInvite.objects.select_for_update()
+                    held_invite = locked_invites.filter(
+                        organization=org,
+                        target_email__iexact=email,
+                        status=InviteStatus.PENDING,
+                    ).first()
+                    held_created = False
+                    if held_invite is None:
+                        held_invite, held_created = locked_invites.get_or_create(
+                            organization=org,
+                            target_email=email,
+                            status=InviteStatus.PENDING,
+                            defaults={
+                                "level": org_level,
+                                "workspace_access": [],
+                                "invited_by": inviter,
+                            },
+                        )
+                    # Only an invite pending before this run is weighed and
+                    # merged below; the one written here holds nothing yet.
+                    pending_invite = None if held_created else held_invite
+                    # Read now, before this run refreshes its expiry: whether
+                    # an invite pending before this run can still be
+                    # accepted, by the check accept() makes. An inactive
+                    # membership row is waiting for that accept only then.
+                    waiting = pending_invite is not None and not (
+                        pending_invite.is_expired
+                    )
+                    # An invite already pending, expired or not, for an
+                    # account activated or not, or for an address whose
+                    # account is gone, may hold
+                    # a higher level or other workspaces. It is changed only
+                    # when the inviter could have sent it, and then keeps
+                    # its higher level and every seat it offers. This is
+                    # decided before an account is made for the address.
+                    # This is the one gate before any write to that invite:
+                    # the merge, the expiry refresh and the accept below
+                    # all act on it only past here.
+                    if pending_invite and not may_replace_pending_invite(
+                        inviter, inviter_level, pending_invite
+                    ):
+                        raise _AddressRefused(
+                            "Already invited, with an invite you can't "
+                            "change here. Resend or change it on the "
+                            "Members page."
+                        )
+
                     # Check if user exists in organization
                     try:
                         target_user = User.objects.get(email=email, organization=org)
@@ -195,13 +267,9 @@ class InviteUsersTool(BaseTool):
                             .first()
                         )
                         if existing_user:
-                            errors.append(
-                                {
-                                    "email": email,
-                                    "error": "User already exists in another organization",
-                                }
+                            raise _AddressRefused(
+                                "User already exists in another organization"
                             )
-                            continue
 
                         # Create new user
                         password = generate_password()
@@ -219,29 +287,71 @@ class InviteUsersTool(BaseTool):
                         )
                         status = "created"
 
-                    # The account and its membership rows here are read
-                    # locked, so a role change or removal running at the
-                    # same time waits, or is seen, before the level below
-                    # is worked out from them.
+                    # The account, its membership rows here and its
+                    # workspace seats here are read locked, so a role
+                    # change, removal or seat change running at the same
+                    # time waits, or is seen, before the levels below are
+                    # worked out from them.
                     target_user = User.objects.select_for_update(
                         no_key=True
                     ).get(pk=target_user.pk)
-                    list(
+                    membership_rows = list(
                         OrganizationMembership._base_manager.select_for_update()
                         .filter(user=target_user, organization=org)
-                        .values_list("pk", flat=True)
+                        .order_by("id")
+                    )
+                    seat_rows = list(
+                        WorkspaceMembership._base_manager.select_for_update(
+                            of=("self",)
+                        )
+                        .filter(user=target_user, workspace__organization=org)
+                        .order_by("id")
                     )
 
                     if target_user.is_deactivated:
                         # As on the Members page, a deactivated account comes
                         # back only through Reactivate.
-                        errors.append(
-                            {
-                                "email": email,
-                                "error": get_error_message("CANNOT_INVITE_ADDRESS"),
-                            }
+                        raise _AddressRefused(
+                            get_error_message("CANNOT_INVITE_ADDRESS")
                         )
-                        continue
+
+                    # An inactive, not deleted membership row here is either
+                    # waiting or removed. It is waiting when an invite for
+                    # the address was pending before this run and has not
+                    # expired (read above): the row is the one that invite's
+                    # accept makes active, and that invite was weighed above
+                    # as one the inviter may change. Any other such row is a
+                    # member removed from this organization, at their last
+                    # level, whether the account is active or not yet
+                    # activated. The invite written below would make it
+                    # active, on accept here or through the link, so the
+                    # inviter must pass Reactivate's own level rule: an
+                    # Owner, or strictly above that last level (an Admin
+                    # does not bring back a removed Admin). Otherwise the
+                    # address is refused, with nothing written. One
+                    # allowed comes back at this invite's level, worked out
+                    # below as for anyone with no active membership, not at
+                    # their last level.
+                    removed = next(
+                        (
+                            row
+                            for row in membership_rows
+                            if not row.is_active and not row.deleted
+                        ),
+                        None,
+                    )
+                    if (
+                        removed is not None
+                        and not waiting
+                        and inviter_level < Level.OWNER
+                        and inviter_level <= removed.level_or_legacy
+                    ):
+                        raise _AddressRefused(
+                            "This account was removed from the organization "
+                            "at a role at or above your own. Someone above "
+                            "that role can bring it back with Reactivate on "
+                            "the Members page."
+                        )
 
                     # As for a Members page invite, accept() writes the
                     # organization and workspace memberships. This invite
@@ -265,17 +375,10 @@ class InviteUsersTool(BaseTool):
                     # not write an invite for an Owner. That address is
                     # refused, with nothing written.
                     if not can_invite_at_level(inviter_level, invite_level):
-                        errors.append(
-                            {
-                                "email": email,
-                                "error": (
-                                    "This account's organization role is "
-                                    "above what you can grant. Change it on "
-                                    "the Members page."
-                                ),
-                            }
+                        raise _AddressRefused(
+                            "This account's organization role is above what "
+                            "you can grant. Change it on the Members page."
                         )
-                        continue
 
                     requested_ws_level = Level.from_string(
                         Level.normalize_ws_role(workspace_role)
@@ -285,38 +388,17 @@ class InviteUsersTool(BaseTool):
                         for workspace in workspaces
                     ]
 
-                    # An invite already pending, for an account activated or
-                    # not, may hold a higher level or other workspaces. It
-                    # is changed only when the inviter could have sent it,
-                    # and then keeps its higher level and every seat it
-                    # offers, whether it stays pending or is accepted below.
-                    pending_invite = (
-                        OrganizationInvite.objects.select_for_update()
-                        .filter(
-                            organization=org,
-                            target_email=email,
-                            status=InviteStatus.PENDING,
-                        )
-                        .first()
-                    )
+                    # The pending invite, which the inviter may change
+                    # (checked above), keeps its higher level and its seats
+                    # in workspaces a request could name: active, not
+                    # deleted, of this organization.
                     if pending_invite:
-                        if not _may_replace_pending_invite(
-                            inviter, inviter_level, pending_invite
-                        ):
-                            errors.append(
-                                {
-                                    "email": email,
-                                    "error": (
-                                        "Already invited, with an invite "
-                                        "you can't change here. Resend or "
-                                        "change it on the Members page."
-                                    ),
-                                }
-                            )
-                            continue
                         invite_level = max(invite_level, pending_invite.level)
                         workspace_access = _merged_workspace_access(
-                            pending_invite.workspace_access, workspace_access
+                            _entries_in_live_workspaces(
+                                pending_invite.workspace_access, org
+                            ),
+                            workspace_access,
                         )
 
                     # Nor does it lower a workspace seat the account holds,
@@ -328,11 +410,8 @@ class InviteUsersTool(BaseTool):
                     # for every other caller.
                     seat_levels = {
                         str(seat.workspace_id): seat.level_or_legacy
-                        for seat in WorkspaceMembership.no_workspace_objects.filter(
-                            user=target_user,
-                            workspace__organization=org,
-                            is_active=True,
-                        )
+                        for seat in seat_rows
+                        if seat.is_active and not seat.deleted
                     }
                     workspace_access = [
                         {
@@ -345,9 +424,14 @@ class InviteUsersTool(BaseTool):
                         for entry in workspace_access
                     ]
 
+                    # The invite held above, at the address as it is stored,
+                    # which persist_pending_org_invite matches exactly. It
+                    # records this inviter as the one who sent it, also when
+                    # it rewrites an invite someone else sent, so accept()
+                    # writes the memberships as invited by this inviter.
                     invite = persist_pending_org_invite(
                         organization=org,
-                        target_email=email,
+                        target_email=held_invite.target_email,
                         org_role=Level.to_org_string(invite_level),
                         workspace_role=workspace_role,
                         workspaces=workspaces,
@@ -365,17 +449,36 @@ class InviteUsersTool(BaseTool):
                         send_invite_email(email, org, inviter)
                         status = "pending"
 
-                    ws_added = [workspace.name for workspace in workspaces]
+                    # What was written: the organization level and each
+                    # workspace seat, merged and kept as above.
+                    names = dict(
+                        Workspace.objects.filter(
+                            id__in=[entry["workspace_id"] for entry in workspace_access]
+                        ).values_list("id", "name")
+                    )
+                    written = [
+                        {
+                            "workspace": names.get(
+                                UUID(entry["workspace_id"]), entry["workspace_id"]
+                            ),
+                            "role": Level.to_ws_role(entry["level"]),
+                        }
+                        for entry in workspace_access
+                    ]
 
                     results.append(
                         {
                             "email": email,
                             "status": status,
-                            "workspaces": ws_added,
                             "role": workspace_role,
+                            "organization_role": Level.to_org_string(invite_level),
+                            "workspaces": [seat["workspace"] for seat in written],
+                            "workspace_roles": written,
                         }
                     )
 
+            except _AddressRefused as refusal:
+                errors.append({"email": email, "error": str(refusal)})
             except Exception as e:
                 errors.append({"email": email, "error": str(e)})
 
@@ -386,12 +489,17 @@ class InviteUsersTool(BaseTool):
                 [
                     r["email"],
                     r["status"],
-                    r["role"],
-                    ", ".join(r["workspaces"]),
+                    r["organization_role"],
+                    ", ".join(
+                        f"{seat['workspace']} ({seat['role']})"
+                        for seat in r["workspace_roles"]
+                    ),
                 ]
             )
 
-        table = markdown_table(["Email", "Status", "Role", "Workspaces"], rows)
+        table = markdown_table(
+            ["Email", "Status", "Organization role", "Workspaces"], rows
+        )
         content = section(
             f"Invite Results ({len(results)} succeeded, {len(errors)} failed)", table
         )
