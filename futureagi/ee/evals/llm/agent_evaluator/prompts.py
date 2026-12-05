@@ -46,7 +46,7 @@ CONTEXT_REF_BY_ROOT: dict[str, str] = {
         "metadata. Use to evaluate how the agent handled the call. The "
         "conversation itself is under `transcript` when `keys` lists "
         "it; when it does not, the conversation reached you through "
-        "the eval's inputs in the task above.\n"
+        "the eval's inputs.\n"
     ),
     "row": (
         "- **Row**: A dataset row with columns containing the data "
@@ -61,7 +61,7 @@ CONTEXT_REF_BY_ROOT: dict[str, str] = {
 # records; the environment's own grading of the call is never part of it.
 HARNESS_CALL_REF: str = (
     "- **Call `harness`**: this call was a simulated test conversation. The "
-    "eval's own criteria above decide the verdict; use `harness` as evidence "
+    "eval's own criteria decide the verdict; use `harness` as evidence "
     "only where those criteria concern what the agent did or achieved, never "
     "to add requirements they do not state. The call's `transcript` holds the "
     "conversation in order (each turn's `speaker`, `text` and, when known, "
@@ -296,7 +296,7 @@ EXPLICIT_PATH_BY_ROOT: dict[str, str] = {
         '  Path: `keys` → `get` query="call_summary" / '
         '"ended_reason" (and "transcript" when `keys` lists it) '
         "→ `search` for specific phrases. Without a `transcript` "
-        "key, the conversation is in the eval's inputs above.\n"
+        "key, the conversation is in the eval's inputs.\n"
     ),
     "row": (
         '  Path: `keys` → `get` query="<column_name>" → '
