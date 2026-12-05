@@ -36,6 +36,7 @@ from django.core.cache import cache
 from django.db import DatabaseError, InterfaceError, transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
+from httpx import TransportError
 from minio.error import MinioException, S3Error
 from urllib3.exceptions import HTTPError
 
@@ -4074,7 +4075,7 @@ class HostedHarnessGateway:
                     sandbox.fs.upload_file(
                         str(command.cmd_id).encode(), _ENTRYPOINT_COMMAND_ID_FILE
                     )
-                except Exception:
+                except (SandboxProviderError, OSError, HTTPError, TransportError):
                     # The command is running; polling recovers its id from the session.
                     logger.warning(
                         "hosted dispatch acknowledgement not saved attempt=%s",
