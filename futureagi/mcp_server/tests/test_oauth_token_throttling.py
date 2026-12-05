@@ -136,8 +136,10 @@ def test_authorization_code_attempts_are_throttled_by_ip(api_client, oauth_clien
 @override_settings(
     MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
     MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="2/min",
+    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE="2/min",
+    MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=100,
 )
-def test_refresh_token_attempts_are_throttled_by_client_id_across_ips(
+def test_wrong_secret_refresh_attempts_across_ips_do_not_use_client_budget(
     api_client, oauth_client_app
 ):
     payload = {
@@ -146,26 +148,131 @@ def test_refresh_token_attempts_are_throttled_by_client_id_across_ips(
         "client_id": oauth_client_app.client_id,
     }
 
-    first = _post_token(
+    for index in range(5):
+        response = _post_token(
+            api_client,
+            {**payload, "client_secret": f"wrong-secret-{index}"},
+            remote_addr=f"203.0.113.{21 + index}",
+        )
+        assert response.status_code == 401
+        assert response.data["error"] == "invalid_client"
+
+    # The client that holds the secret still reaches grant validation; the
+    # failed attempts above did not count toward its per-client budget.
+    authenticated = _post_token(
         api_client,
-        {**payload, "client_secret": "wrong-secret-1"},
-        remote_addr="203.0.113.21",
+        {**payload, "client_secret": CLIENT_SECRET},
+        remote_addr="198.51.100.20",
     )
-    second = _post_token(
+    assert authenticated.status_code == 400
+    assert authenticated.data["error"] == "invalid_grant"
+
+
+@override_settings(
+    MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="2/min",
+    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE="2/min",
+    MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=100,
+)
+def test_wrong_secret_code_attempts_across_ips_do_not_block_code_exchange(
+    api_client, user, workspace, oauth_client_app
+):
+    auth_code = _create_auth_code(user, workspace, oauth_client_app)
+    payload = {
+        "grant_type": "authorization_code",
+        "code": auth_code.code,
+        "client_id": oauth_client_app.client_id,
+        "redirect_uri": auth_code.redirect_uri,
+    }
+
+    for index in range(5):
+        response = _post_token(
+            api_client,
+            {**payload, "client_secret": f"wrong-secret-{index}"},
+            remote_addr=f"203.0.113.{31 + index}",
+        )
+        assert response.status_code == 401
+        assert response.data["error"] == "invalid_client"
+
+    exchange = _post_token(
         api_client,
-        {**payload, "client_secret": "wrong-secret-2"},
-        remote_addr="203.0.113.22",
+        {**payload, "client_secret": CLIENT_SECRET},
+        remote_addr="198.51.100.30",
     )
-    third = _post_token(
-        api_client,
-        {**payload, "client_secret": "wrong-secret-3"},
-        remote_addr="203.0.113.23",
-    )
+    assert exchange.status_code == 200
+    assert exchange.data["access_token"]
+    assert exchange.data["refresh_token"]
+
+
+@override_settings(
+    MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE="2/min",
+    MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=100,
+)
+def test_wrong_secret_attempts_from_one_ip_are_throttled_per_ip(
+    api_client, oauth_client_app
+):
+    payload = {
+        "grant_type": "refresh_token",
+        "refresh_token": "bad-refresh-token",
+        "client_id": oauth_client_app.client_id,
+        "client_secret": "wrong-secret",
+    }
+
+    first = _post_token(api_client, payload, remote_addr="203.0.113.60")
+    second = _post_token(api_client, payload, remote_addr="203.0.113.60")
+    third = _post_token(api_client, payload, remote_addr="203.0.113.60")
 
     assert first.status_code == 401
     assert second.status_code == 401
     assert third.status_code == 429
     assert third.data["error"] == "slow_down"
+    assert third.data["error_description"] == "Too many token requests"
+    assert int(third["Retry-After"]) > 0
+
+    # Another source address has its own failed-attempt budget.
+    other_ip = _post_token(api_client, payload, remote_addr="203.0.113.61")
+    assert other_ip.status_code == 401
+    assert other_ip.data["error"] == "invalid_client"
+
+    # Only failed client authentication is limited by this budget.
+    authenticated = _post_token(
+        api_client,
+        {**payload, "client_secret": CLIENT_SECRET},
+        remote_addr="203.0.113.60",
+    )
+    assert authenticated.status_code == 400
+    assert authenticated.data["error"] == "invalid_grant"
+
+
+@override_settings(
+    MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="2/min",
+    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=100,
+)
+def test_authenticated_client_is_throttled_by_its_own_rate_across_ips(
+    api_client, oauth_client_app
+):
+    payload = {
+        "grant_type": "refresh_token",
+        "refresh_token": "bad-refresh-token",
+        "client_id": oauth_client_app.client_id,
+        "client_secret": CLIENT_SECRET,
+    }
+
+    first = _post_token(api_client, payload, remote_addr="203.0.113.71")
+    second = _post_token(api_client, payload, remote_addr="203.0.113.72")
+    third = _post_token(api_client, payload, remote_addr="203.0.113.73")
+
+    assert first.status_code == 400
+    assert first.data["error"] == "invalid_grant"
+    assert second.status_code == 400
+    assert second.data["error"] == "invalid_grant"
+    assert third.status_code == 429
+    assert third.data["error"] == "slow_down"
+    assert third.data["error_description"] == "Too many token requests"
     assert int(third["Retry-After"]) > 0
 
 

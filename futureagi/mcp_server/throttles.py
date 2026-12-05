@@ -17,6 +17,7 @@ from rest_framework.settings import api_settings
 from rest_framework.throttling import BaseThrottle, SimpleRateThrottle
 
 from mcp_server.constants import (
+    DEFAULT_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE,
     DEFAULT_OAUTH_TOKEN_CLIENT_THROTTLE_RATE,
     DEFAULT_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT,
     DEFAULT_OAUTH_TOKEN_INVALID_ATTEMPT_WINDOW_SECONDS,
@@ -264,7 +265,11 @@ class MCPOAuthTokenIPThrottle(AtomicRateThrottle):
 
 
 class MCPOAuthTokenClientThrottle(AtomicRateThrottle):
-    """Rate-limit token exchange attempts for the same client and grant type."""
+    """Rate-limit client-authenticated token requests per client and grant type.
+
+    The token view calls this only after the client secret has been verified,
+    so callers without the secret cannot use up the shared per-client budget.
+    """
 
     scope = "mcp_oauth_token_client"
     rate_setting = "MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE"
@@ -277,3 +282,19 @@ class MCPOAuthTokenClientThrottle(AtomicRateThrottle):
 
         grant_type = request_data_value(request, "grant_type") or "unknown"
         return f"{grant_type}:{client_id}"
+
+
+class MCPOAuthTokenClientAuthFailureThrottle(AtomicRateThrottle):
+    """Rate-limit failed client authentication per client and source address.
+
+    The token view calls this only when client authentication fails, so each
+    source address has its own budget and cannot affect other callers.
+    """
+
+    scope = "mcp_oauth_token_client_auth_failure"
+    rate_setting = "MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE"
+    default_rate = DEFAULT_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE
+
+    def get_raw_ident(self, request: Request) -> str:
+        client_id = request_data_value(request, "client_id") or "unknown"
+        return f"{client_ident(request)}:{client_id}"
