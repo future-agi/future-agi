@@ -36,7 +36,8 @@
 //
 // CROSS-BATCH DUPLICATES need no handling here: RMT collapses them by version on
 // the CH side. Only WITHIN-batch dedup is done (see Batch) so one insert carries
-// one row per distinct id.
+// one row per distinct key: EndUserID / TraceSessionID for the curated
+// dimensions, and (ProjectID, ID) for traces.
 package curatedwriter
 
 import (
@@ -110,10 +111,23 @@ type Trace struct {
 	Version uint64
 }
 
+// traceKey is the traces dedup key. The `traces` RMT is ORDER BY
+// (project_id, id), so the same trace id under two projects is two rows; a
+// struct (not a joined string) keeps the two parts from colliding.
+type traceKey struct {
+	projectID string
+	id        string
+}
+
 // Batch collects the DISTINCT curated identities seen across ONE span batch,
-// deduping WITHIN the batch (one row per distinct EndUserID / TraceSessionID).
-// Cross-batch duplicates are left to the RMT's version merge — see the package
-// doc — so this only needs the within-batch set.
+// deduping WITHIN the batch: one row per distinct EndUserID, per distinct
+// TraceSessionID, and per distinct (ProjectID, ID) trace. Cross-batch
+// duplicates are left to the RMT's version merge — see the package doc — so
+// this only needs the within-batch set.
+//
+// EndUserID / TraceSessionID need no project in their key: both are
+// deterministic ids hashed over a key that starts with the project id
+// (pkg/detid), so they already differ across projects.
 //
 // Not safe for concurrent use; the converter fills one Batch per Convert call
 // on a single goroutine.
@@ -121,9 +135,9 @@ type Batch struct {
 	endUsers []EndUser
 	sessions []Session
 	traces   []Trace
-	euSeen   map[string]struct{} // dedup set keyed by EndUserID
-	sessSeen map[string]struct{} // dedup set keyed by TraceSessionID
-	trcSeen  map[string]struct{} // dedup set keyed by trace ID
+	euSeen   map[string]struct{}   // dedup set keyed by EndUserID
+	sessSeen map[string]struct{}   // dedup set keyed by TraceSessionID
+	trcSeen  map[traceKey]struct{} // dedup set keyed by (ProjectID, trace ID)
 }
 
 // NewBatch returns an empty Batch ready to collect identities.
@@ -131,7 +145,7 @@ func NewBatch() *Batch {
 	return &Batch{
 		euSeen:   make(map[string]struct{}),
 		sessSeen: make(map[string]struct{}),
-		trcSeen:  make(map[string]struct{}),
+		trcSeen:  make(map[traceKey]struct{}),
 	}
 }
 
@@ -164,20 +178,25 @@ func (b *Batch) AddSession(s Session) {
 }
 
 // AddTrace records a distinct trace (first-occurrence wins). One entry per
-// trace_id within a batch; cross-batch duplicates collapse on the RMT by Version.
+// (ProjectID, ID) pair within a batch, matching the `traces` RMT key
+// (project_id, id): the same trace id exported to two projects keeps one row
+// per project. Cross-batch duplicates collapse on the RMT by Version.
 func (b *Batch) AddTrace(t Trace) {
 	if t.ID == "" {
 		return
 	}
-	if _, dup := b.trcSeen[t.ID]; dup {
+	k := traceKey{projectID: t.ProjectID, id: t.ID}
+	if _, dup := b.trcSeen[k]; dup {
 		return
 	}
-	b.trcSeen[t.ID] = struct{}{}
+	b.trcSeen[k] = struct{}{}
 	b.traces = append(b.traces, t)
 }
 
-// Merge folds another batch's distinct identities into this one (deduping
-// across both by id). Used by the server to accumulate ALL payloads received
+// Merge folds another batch's distinct identities into this one, deduping
+// across both with the same keys as the Add* methods (EndUserID,
+// TraceSessionID, and (ProjectID, ID) for traces); first occurrence wins and
+// insertion order is kept. Used by the server to accumulate ALL payloads received
 // between flushes into ONE drain-scoped batch, so each drain emits at most one
 // end_users + one trace_sessions + one traces insert — bounding the best-effort
 // latency and avoiding many tiny RMT parts (CH "too many parts") at 100K
