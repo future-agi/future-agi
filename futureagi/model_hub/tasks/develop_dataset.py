@@ -13,6 +13,7 @@ from model_hub.utils.compare_cleanup import (
     sweep_local_compare_root,
     sweep_remote_compare_prefixes,
 )
+from model_hub.utils.workspace_scope import knowledge_base_visible
 
 # Activity-aware stub: invocations raise a Temporal non-retryable
 # ApplicationError (these tasks run inside Temporal evaluation activities).
@@ -48,7 +49,6 @@ from model_hub.serializers.develop_dataset import ColumnSerializer
 from model_hub.utils.kb_helpers import is_kb_deleted_or_cancelled
 from model_hub.utils.kb_indexer import KB_TABLE_NAME, KBIndexer
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
-from model_hub.utils.workspace_scope import knowledge_base_visible
 from tfc.temporal import temporal_activity
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 
