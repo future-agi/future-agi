@@ -578,6 +578,15 @@ def continued_payload(organization, job: HostedHarnessJob) -> dict[str, Any]:
     return payload
 
 
+def with_design_attempt(metadata, attempt_id):
+    """`metadata` naming the attempt its design control process runs for: agent-learning-kit's
+    `DesignJob` requires it, and the design's result and markers carry it back."""
+    return {
+        **metadata,
+        "design": {**metadata["design"], "attempt_id": str(attempt_id)},
+    }
+
+
 @dataclass(frozen=True)
 class DesignLaunch:
     """What the gateway puts in a design job's sandbox, and the process it runs there."""
@@ -589,10 +598,7 @@ class DesignLaunch:
     documents: tuple = ()
 
     def guest_metadata(self, metadata, attempt_id):
-        return {
-            **metadata,
-            "design": {**metadata["design"], "attempt_id": str(attempt_id)},
-        }
+        return with_design_attempt(metadata, attempt_id)
 
     def controller_job(self, shared):
         metadata = shared["metadata"]
