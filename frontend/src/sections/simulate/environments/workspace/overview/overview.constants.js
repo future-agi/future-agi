@@ -145,6 +145,8 @@ export const AGENT_SUMMARY_COPY = {
   copied: "Copied to clipboard",
   copyFailed: "Couldn't copy the prompt",
   connect: "Connect agent",
+  tracingNudge:
+    "Link a tracing project on the agent's page to see its traces with each run.",
 };
 
 // The environment shape Overview reads. Local PropTypes.shape (Phase-2 owns the
@@ -194,6 +196,8 @@ export const ENV_SHAPE = PropTypes.shape({
       }),
     ),
   }),
+  benchmarkRelease: PropTypes.object,
+  upstreamUpdate: PropTypes.object,
 });
 
 export const ENV_STATE_SHAPE = PropTypes.shape({
@@ -271,7 +275,7 @@ export const CHECKLIST_COPY = {
   title: "Next steps",
   subtitle: (done, total) =>
     `${done} of ${total} complete, ${total - done} left to run your first simulation`,
-  connectSubtitle: "Connect the agent this environment tests to run it",
+  connectSubtitle: "Connect your agent to start testing.",
   created: {
     title: "Environment created",
     body: (name) => `${name} is set up and ready for configuration.`,
@@ -372,8 +376,7 @@ export const versionLine = (defaults) => {
     defaults?.agent?.label && `agent ${defaults.agent.label}`,
     repo,
     source.commit_sha?.slice(0, 7),
-    defaults?.environment?.label &&
-      `environment ${defaults.environment.label}`,
+    defaults?.environment?.label && `environment ${defaults.environment.label}`,
     defaults?.suite?.label && `scenarios ${defaults.suite.label}`,
   ]
     .filter(Boolean)

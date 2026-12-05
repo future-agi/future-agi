@@ -286,15 +286,23 @@ export default function ScenariosStep({
   const evidenceImportsQuery = useEvidenceImports(evidenceEnvId);
   const draftImports = useMemo(
     () =>
-      Array.isArray(evidenceImportsQuery.data)
-        ? evidenceImportsQuery.data
-        : [],
+      Array.isArray(evidenceImportsQuery.data) ? evidenceImportsQuery.data : [],
     [evidenceImportsQuery.data],
   );
   const setQualityReview = useSetScenarioQualityReview(env?.id ?? null);
   const { canEdit } = useSimulationAccess();
-  // A composition's suite is a sealed release; the amend route cannot change it, its chat can.
-  const editHint = env?.composition ? SCENARIOS_COPY.compositionEditHint : null;
+  const benchmarkLocked = Boolean(env?.benchmarkRelease?.isLocked);
+  const lockedRepeats =
+    benchmarkLocked && env?.benchmarkRelease?.repeats > 0
+      ? env.benchmarkRelease.repeats
+      : null;
+  // A locked public benchmark freezes its tasks completely; a composition's suite
+  // is a sealed release where the amend route cannot change it, only its chat can.
+  const editHint = benchmarkLocked
+    ? "Locked public benchmark release — tasks cannot be added, edited, or archived."
+    : env?.composition
+      ? SCENARIOS_COPY.compositionEditHint
+      : null;
   const held = locked || Boolean(lockReason);
   // Its rows can still be selected, to run some of them.
   const rowsLocked = held || !canEdit;
@@ -693,7 +701,7 @@ export default function ScenariosStep({
       enqueueSnackbar(DRAFTS_COPY.saveToRunSelected, { variant: "info" });
       return;
     }
-    onStartRun?.(keys, k || trials);
+    onStartRun?.(keys, lockedRepeats ?? (k || trials));
   };
 
   // Mirror the predicate selection into the workspace builder chat. include-mode
@@ -854,7 +862,9 @@ export default function ScenariosStep({
       });
       surfaceValidationOutcome(response, 1);
     } catch {
-      enqueueSnackbar(LIFECYCLE_COPY.validate.startFailed, { variant: "error" });
+      enqueueSnackbar(LIFECYCLE_COPY.validate.startFailed, {
+        variant: "error",
+      });
     }
   };
 
@@ -867,7 +877,9 @@ export default function ScenariosStep({
       const response = await validateMutation.mutateAsync({});
       surfaceValidationOutcome(response, validatableNotProvedCount);
     } catch {
-      enqueueSnackbar(LIFECYCLE_COPY.validate.startFailed, { variant: "error" });
+      enqueueSnackbar(LIFECYCLE_COPY.validate.startFailed, {
+        variant: "error",
+      });
     }
   };
 
@@ -1535,22 +1547,22 @@ export default function ScenariosStep({
                     <>
                       {env?.id &&
                         (versioningEnabled || namedSuites.length > 0) && (
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          color="inherit"
-                          onClick={() => setTagsAndSuitesOpen(true)}
-                          startIcon={
-                            <Iconify icon="solar:folder-linear" width={14} />
-                          }
-                          sx={{
-                            ...scenarioToolbarButtonSx,
-                            [SCENARIO_TOOLBAR_COMPACT]: { px: 0.75 },
-                          }}
-                        >
-                          Suites
-                        </Button>
-                      )}
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="inherit"
+                            onClick={() => setTagsAndSuitesOpen(true)}
+                            startIcon={
+                              <Iconify icon="solar:folder-linear" width={14} />
+                            }
+                            sx={{
+                              ...scenarioToolbarButtonSx,
+                              [SCENARIO_TOOLBAR_COMPACT]: { px: 0.75 },
+                            }}
+                          >
+                            Suites
+                          </Button>
+                        )}
                       <CoverageMatrix
                         jobId={env?.id}
                         search={debouncedQuery}
@@ -1585,7 +1597,9 @@ export default function ScenariosStep({
                       {env?.id &&
                         (versioningEnabled || draftImports.length > 0) && (
                           <NeedsReviewMenu
-                            notProvedCount={pageData.proofCounts?.not_proved ?? 0}
+                            notProvedCount={
+                              pageData.proofCounts?.not_proved ?? 0
+                            }
                             validatableCount={validatableNotProvedCount}
                             validating={Boolean(runningValidation?.job_id)}
                             onReviewNotProved={handleFilterNotProved}
@@ -1635,7 +1649,11 @@ export default function ScenariosStep({
                           : undefined
                       }
                       onClear={sel.clear}
-                      onTag={held || !env?.id ? undefined : setTagAnchor}
+                      onTag={
+                        held || benchmarkLocked || !env?.id
+                          ? undefined
+                          : setTagAnchor
+                      }
                       onBulkMustPass={
                         editLocked || !canEditMustPass || showingArchived
                           ? undefined
@@ -1664,7 +1682,7 @@ export default function ScenariosStep({
                           : openBulkPromote
                       }
                       onEditInChat={
-                        rowsLocked ? undefined : () => focusBuilderChat()
+                        editLocked ? undefined : () => focusBuilderChat()
                       }
                       onRun={
                         canRun && onStartRun ? handleRunSelected : undefined
@@ -1672,8 +1690,9 @@ export default function ScenariosStep({
                       runBlockedReason={
                         onStartRun && !canRun ? runBlockedReason : undefined
                       }
-                      trials={trials}
-                      onTrialsChange={setTrials}
+                      trials={lockedRepeats ?? trials}
+                      lockedRepeats={lockedRepeats}
+                      onTrialsChange={lockedRepeats ? undefined : setTrials}
                       composition={env?.composition}
                       matching={{
                         mode: sel.mode,
@@ -1781,7 +1800,9 @@ export default function ScenariosStep({
               mustPassFilterActive={mustPassFilterActive}
               onToggleMustPassFilter={handleToggleMustPassFilter}
               onFilterNotProved={hasStates ? handleFilterNotProved : undefined}
-              showValidateControls={Boolean(!rowsLocked && env?.id && pageData.proofCounts)}
+              showValidateControls={Boolean(
+                !rowsLocked && env?.id && pageData.proofCounts,
+              )}
               reproveCount={reproveCount}
             />
 
@@ -1820,7 +1841,9 @@ export default function ScenariosStep({
                 onArchiveRow={
                   pageData.proofCounts ? archiveRowAction : undefined
                 }
-                onFilterNotProved={hasStates ? handleFilterNotProved : undefined}
+                onFilterNotProved={
+                  hasStates ? handleFilterNotProved : undefined
+                }
                 mustPassDisabled={amend.isPending}
                 page={page}
                 onPageChange={setPage}
@@ -2025,7 +2048,9 @@ export default function ScenariosStep({
             locked={editLocked}
             savingScenarioKey={savingQualityKey}
             errorMessage={qualityError}
-            onUpdateReview={(payload) => void handleUpdateQualityReview(payload)}
+            onUpdateReview={(payload) =>
+              void handleUpdateQualityReview(payload)
+            }
             onOpenScenario={(scenarioKey) => {
               const target = pageData.rows.find(
                 (row) => row.scenarioKey === scenarioKey,
