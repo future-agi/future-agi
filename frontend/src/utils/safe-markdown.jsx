@@ -143,7 +143,7 @@ export function safeInlineStyle(style) {
 
 // True inside a rendered link, where a blocked image must not add a second
 // <a>: nested links are invalid HTML and the inner one would take the click.
-const InsideLinkContext = createContext(false);
+export const InsideLinkContext = createContext(false);
 
 function SafeLink({ node, href, target, rel, ping, children, ...rest }) {
   if (!isAllowedLinkHref(href)) return <span>{children}</span>;

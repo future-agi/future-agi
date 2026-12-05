@@ -4,6 +4,7 @@
 
 ### Bug Fixes
 
+- **falcon:** Dashboard links in Falcon replies and expanded tool results now open inside the app without reloading the page, so the Falcon sidebar and the page you are on stay as they are. Other links open in a new tab with an external-link mark, and unsafe links show as plain text.
 - **falcon:** Falcon now links a dataset to its dataset page instead of an address that opened the not-found page.
 - **falcon:** When connector sign-in setup fails while saving, or sign-in is denied or fails in its window, Falcon's Customize panel and the connector settings page now show the reason on that connector without a manual reload. Only messages from the sign-in window the page opened are used, and a completed sign-in refreshes the connector it was started for.
 - **falcon:** When the browser blocks the connector sign-in window, or it is closed before sign-in finishes, Falcon's Customize panel and the connector settings page now say so and offer a Continue sign-in button that reopens the same sign-in page. Saving a connector now leaves it open in the panel.
