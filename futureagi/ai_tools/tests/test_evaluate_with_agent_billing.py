@@ -295,6 +295,31 @@ class TestCharge:
         assert len(gateway.models) == 2
         billing.emit.assert_not_called()
 
+    def test_orchestrator_turns_with_and_without_reported_totals(
+        self, tool_context, gateway, billing
+    ):
+        trace = make_trace(tool_context)
+        target = {
+            "target_type": "trace",
+            "target_id": str(trace.id),
+            "depth": "overview",
+        }
+        submit = _reply(_tool_call("submit_result", _SUBMIT), 20, 4)
+        del submit["usage"]["total_tokens"]
+        gateway.replies.extend(
+            [
+                _reply(_SCOUT_BRIEF),
+                _reply(_tool_call("inspect_data", target), 10, 2),
+                submit,
+            ]
+        )
+
+        result = _evaluate(trace, tool_context)
+
+        assert not result.is_error, result.content
+        assert _the_event(billing.emit).properties["total_tokens"] == 36
+        assert _priced_tokens(billing.price) == {"turing_small": (30, 6)}
+
     def test_total_only_usage_emits_the_minimum_without_inventing_a_split(
         self, tool_context, gateway, billing
     ):
