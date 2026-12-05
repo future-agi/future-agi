@@ -723,6 +723,23 @@ def issue_diagnosis(
     }
 
 
+# The longest diagnosis override a launch takes (IssueLaunch.diagnosis_override).
+_OVERRIDE_MAX = 4000
+
+
+def issue_rca(issue: TraceErrorGroup | None) -> dict[str, str | None]:
+    """The issue's last root-cause analysis: its synthesis, which the epoch's request
+    carries, and its proposed fix, which starts Run Epoch's suggested change (cut to
+    what an override takes). Each None when blank; both None for an issue of
+    sessions."""
+    if issue is None or _groups_sessions(issue):
+        return {"synthesis": None, "fix": None}
+    return {
+        "synthesis": (issue.rca_synthesis or "").strip() or None,
+        "fix": (issue.rca_fix or "").strip()[:_OVERRIDE_MAX].strip() or None,
+    }
+
+
 def issue_fit_warnings(
     issue: TraceErrorGroup,
     environment: HostedHarnessJob | None,

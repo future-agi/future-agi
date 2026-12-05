@@ -195,6 +195,9 @@ class FixRequest(BaseModel):
     recheck: RecheckSpec | None = None
     # Optional user-edited diagnosis text carried from an Error Feed issue into the Epoch.
     diagnosis_override: str | None = None
+    # The root cause the Error Feed issue's last root-cause analysis found, carried
+    # beside the diagnosis when the Epoch started from that issue.
+    rca_synthesis: str | None = None
     # When continued after out_of_budget: previous budget and new total lineage budget (USD).
     continued_from_budget_usd: float | None = Field(default=None, gt=0)
     lineage_budget_usd: float | None = Field(default=None, gt=0)

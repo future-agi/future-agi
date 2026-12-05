@@ -48,6 +48,7 @@ from simulate.selectors.agent_fix_issue import (
     environment_blocker,
     import_open_job,
     issue_job_phase,
+    issue_rca,
     issue_scenarios,
     issue_scenarios_max,
     jobs_of_epochs,
@@ -687,6 +688,8 @@ def advance_issue_job(job_id: str) -> bool:
         launch = IssueLaunch.model_validate(job.launch)
         # A test-split case is never must-pass: the search would learn from it.
         test = locked_test_keys(run)
+        # The issue's last root-cause analysis, as the feed shows the issue now.
+        rca = issue_rca(live_issue(job.evidence_import.source_issue))
         try:
             fix_run = launch_fix_run(
                 run,
@@ -705,6 +708,7 @@ def advance_issue_job(job_id: str) -> bool:
                 cost_limit_usd=launch.cost_limit_usd,
                 diagnosis_override=launch.diagnosis_override,
                 notify_user_ids=launch.notify_user_ids,
+                rca_synthesis=rca["synthesis"],
             )
         except Exception as exc:
             # A plan limit is a refusal like any other, not an outage to retry.

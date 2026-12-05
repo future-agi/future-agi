@@ -149,6 +149,7 @@ def launch_fix_run(
     cost_limit_usd: float | None = None,
     diagnosis_override: str | None = None,
     notify_user_ids: Sequence[str] = (),
+    rca_synthesis: str | None = None,
 ) -> AgentFixRun:
     """Start fixing the agent of a finished run on the scenarios the user chose; without
     ``max_minutes``, within the time the launch form suggests for the run's suite,
@@ -309,6 +310,7 @@ def launch_fix_run(
         # tracing may still have had none of its calls measured.
         measured_automatically=bool(usage) and measured_automatically(source_run),
         diagnosis_override=(diagnosis_override or "").strip() or None,
+        rca_synthesis=(rca_synthesis or "").strip() or None,
     )
     # The engine's model calls bill AI credits. Each check run checks its call rail when it starts.
     require_agent_fix_usage(str(environment.organization_id))
