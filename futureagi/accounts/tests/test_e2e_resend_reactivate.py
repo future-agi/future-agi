@@ -1604,9 +1604,11 @@ class TestFirstActivationStillWorks:
         assert invitee.activated_at is not None
         assert _has_active_membership(invitee, org)
 
-    def test_new_invitee_with_an_expired_invite_still_activates(
+    def test_new_invitee_with_an_expired_invite_is_refused_and_stays_inactive(
         self, owner_client, org, default_ws
     ):
+        # An expired invitation is refused even for a first activation, and
+        # nothing is turned on: the invitee needs a fresh invitation.
         email = "first_time_late@test.com"
         _invite_user(owner_client, [email], Level.MEMBER, _member_access(default_ws))
         OrganizationInvite.objects.filter(organization=org, target_email=email).update(
@@ -1618,11 +1620,12 @@ class TestFirstActivationStillWorks:
             _accept_url(invitee, _invite_token(invitee)), ACCEPT_BODY, format="json"
         )
 
-        assert resp.status_code == status.HTTP_200_OK, resp.content
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+        assert b"This invitation has been cancelled or expired." in resp.content
         invitee.refresh_from_db()
-        assert invitee.is_active is True
-        assert invitee.activated_at is not None
-        assert _has_active_membership(invitee, org)
+        assert invitee.is_active is False
+        assert invitee.activated_at is None
+        assert not _has_active_membership(invitee, org)
 
     def test_unstamped_invitee_without_history_still_accepts(
         self, owner, org, default_ws
