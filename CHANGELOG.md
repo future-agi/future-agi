@@ -4,6 +4,8 @@
 
 ### Bug Fixes
 
+- **evals:** Updating an evaluation's grading settings through the API now saves a new default version in the same transaction unless marked as a draft, and saving a version aligns the evaluation with that version.
+- **evals:** Editing one dataset column's evaluation no longer changes the evaluation's default version for everyone else.
 - **evals:** Versions of an evaluation now keep its choices and whether several may be picked; restoring a version or setting it as the default restores them.
 - **integrations:** GitHub connection views now use only the organization and workspace the request is signed in to, and no longer fall back to another organization of the user when none is set.
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
