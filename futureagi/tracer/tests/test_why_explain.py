@@ -661,6 +661,50 @@ def test_a_comparison_with_a_non_finite_p_or_gap_is_not_checked():
         assert result["confidence"] == explain.TIMING_ONLY
 
 
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf, None])
+@pytest.mark.parametrize("side", ["with", "without"])
+def test_a_session_count_that_is_not_finite_leaves_the_change_unchecked(side, bad):
+    cmp = compared(-35.0)
+    cmp[side]["n"] = bad
+    result = one_cause(prompt=cmp)
+    assert states(result)["prompt"] == explain.NOT_TESTED
+    assert result["cause_event_id"] is None
+    assert result["confidence"] == explain.TIMING_ONLY
+    assert result["odds"] is None
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf, None])
+@pytest.mark.parametrize("side", ["with", "without"])
+def test_a_group_value_that_is_not_finite_is_left_out_of_the_text(side, bad):
+    cmp = compared(-35.0)
+    cmp[side]["value"] = bad
+    # The comparison's own gap still holds.
+    result = one_cause(prompt=cmp)
+    assert states(result)["prompt"] == explain.CAUSE
+    assert check(result, "same_days")["text"] == (
+        "Sessions that had it differ by -35, same days, 840 vs 160 sessions."
+    )
+    # With no gap of its own, there is nothing to compare.
+    del cmp["effect"]
+    result = one_cause(prompt=cmp)
+    assert states(result)["prompt"] == explain.NOT_TESTED
+    assert result["confidence"] == explain.TIMING_ONLY
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf, None, -1.5])
+@pytest.mark.parametrize("side", ["with", "without"])
+def test_a_half_width_that_is_not_valid_keeps_the_p_value(side, bad):
+    cmp = compared(-35.0)
+    cmp["with"]["ci"] = cmp["without"]["ci"] = 2.0
+    cmp[side]["ci"] = bad
+    result = one_cause(prompt=cmp)
+    assert states(result)["prompt"] == explain.CAUSE
+    assert result["odds"] == {"p": 1e-6, "bucket": "< 1 in 10,000"}
+    # A half-width of zero is still a half-width.
+    cmp[side]["ci"] = 0.0
+    assert one_cause(prompt=cmp)["odds"]["range"] == pytest.approx(2.0)
+
+
 def test_without_an_effect_the_gap_is_with_minus_without():
     # With 56 and without 91 on a drop: the gap points the way it moved.
     no_effect = compared(-35.0)
@@ -900,6 +944,29 @@ def test_parts_that_each_explain_under_half_are_partly():
     assert verdict["sentence"].endswith("but they explain only part of the drop.")
     assert result["confidence"] == explain.LIKELY
     assert [step["d"] for step in result["waterfall"][1:3]] == [-10.0, -8.0]
+
+
+@pytest.mark.parametrize(
+    ("gap", "shown"),
+    [(-29.94, "29.9"), (-29.96, "30"), (-29.98, "30"), (-29.999, "30")],
+)
+def test_a_partial_sentence_reads_the_points_its_headline_prints(gap, shown):
+    # Two equal parts, each just under half of the drop of 30; from a gap of
+    # -29.96 on, together they print as the whole change.
+    each = compared(gap, n_with=500, n_without=500)
+    comparisons = {PROMPT["id"]: each, MODEL["id"]: each}
+    result = explain.explain(change(), sources(), [MODEL, PROMPT], comparisons)
+    verdict = result["verdict"]
+    assert verdict["kind"] == explain.PARTIAL
+    assert verdict["headline"].endswith(f" · {shown} of 30 points")
+    if shown == "30":
+        assert "only part" not in verdict["sentence"]
+        assert verdict["sentence"].endswith(
+            "together they explain the drop, but none explains half of it."
+        )
+    else:
+        assert verdict["sentence"].endswith("but they explain only part of the drop.")
+    assert adds_up(result)
 
 
 def test_parts_that_tie_go_to_the_first_change_whatever_the_input_order():

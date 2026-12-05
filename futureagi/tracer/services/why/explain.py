@@ -186,11 +186,19 @@ def _sides(cmp: dict) -> list[dict]:
     return [cmp.get(side) or {} for side in SIDES]
 
 
+def _finite(value: object) -> bool:
+    """A real number that is not NaN or infinite; None and the rest are not."""
+    return isinstance(value, int | float) and math.isfinite(value)
+
+
 def _gap(cmp: dict | None) -> float | None:
     """The gap between the groups, the reweighted one when they are not
-    alike. None unless both sides have sessions and the p and gap are
-    finite."""
-    if not cmp or not all(side.get("n") for side in _sides(cmp)):
+    alike. None unless both sides have a finite count of sessions above zero
+    and the p and gap are finite."""
+    if not cmp:
+        return None
+    sides = _sides(cmp)
+    if not all(_finite(side.get("n")) and side["n"] > 0 for side in sides):
         return None
     p = cmp.get("p")
     if p is None or not math.isfinite(p):
@@ -201,10 +209,9 @@ def _gap(cmp: dict | None) -> float | None:
     elif cmp.get("effect") is not None:
         gap = float(cmp["effect"])
     else:
-        with_value, without_value = (side.get("value") for side in _sides(cmp))
-        if with_value is None or without_value is None:
+        if not all(_finite(side.get("value")) for side in sides):
             return None
-        gap = float(with_value - without_value)
+        gap = float(sides[0]["value"] - sides[1]["value"])
     return gap if math.isfinite(gap) else None
 
 
@@ -245,13 +252,15 @@ def _chance(p: float | None, **extra) -> dict | None:
 
 def _pair_odds(cmp: dict) -> dict | None:
     """The comparison's p as a bucket, plus the likely range and each side's
-    half-width when both sides carry one."""
+    half-width when both sides carry one. A half-width that is missing,
+    negative, NaN or infinite drops the range, never the p."""
     cis = [side.get("ci") for side in _sides(cmp)]
-    with_ci, without_ci = cis
     extra: dict = {}
-    if isinstance(with_ci, int | float) and isinstance(without_ci, int | float):
-        extra["range"] = math.hypot(with_ci, without_ci)
-        extra["half_widths"] = dict(zip(SIDES, cis, strict=True))
+    if all(_finite(ci) and ci >= 0 for ci in cis):
+        width = math.hypot(*cis)
+        if math.isfinite(width):
+            extra["range"] = width
+            extra["half_widths"] = dict(zip(SIDES, cis, strict=True))
     return _chance(float(cmp["p"]), **extra)
 
 
@@ -426,7 +435,8 @@ def _verdict(
     # A cause verdict counts only the cause; a partial one every part.
     counted = leads[:1] if kind == CAUSE else leads
     explained = sum(parts.get(event["id"], 0.0) for event in counted)
-    points = f"{_num(abs(explained))} of {_num(abs(delta))} points"
+    shown_part, shown_change = _num(abs(explained)), _num(abs(delta))
+    points = f"{shown_part} of {shown_change} points"
     if kind == NOISE:
         headline = "Not a real change"
         sentence = f"{metric[:1].upper()}{metric[1:]} stays within its normal "
@@ -448,7 +458,9 @@ def _verdict(
     elif kind == PARTIAL:
         headline = _named(leads, points)
         sentence = f"Sessions that had {_labels(leads)} differ from sessions on "
-        if math.isclose(explained, delta):
+        # Read from the numbers the headline prints, so a headline that shows
+        # the whole change never sits next to "only part".
+        if shown_part == shown_change:
             sentence += "the same days that did not; together they explain the "
             sentence += f"{move}, but none explains half of it."
         else:
@@ -557,7 +569,7 @@ def _checks(kind, fits, leads, roles, lead_cmp, band, at, delta, idle) -> list[d
         # The two groups' values and sizes; the p-value reads as the odds.
         got, other = _sides(lead_cmp)
         text = f"Sessions that had it differ by {_num(_gap(lead_cmp) or 0.0, True)}"
-        if got.get("value") is not None and other.get("value") is not None:
+        if _finite(got.get("value")) and _finite(other.get("value")):
             text = f"With it {_num(got['value'])} vs without {_num(other['value'])}"
         text += f", same days, {_num(got['n'])} vs {_num(other['n'])} sessions."
         balanced = (lead_cmp.get("balance") or {}).get("balanced")
