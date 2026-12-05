@@ -380,7 +380,7 @@
     {
       "pattern": "fi-collector/pkg/auth/pii_settings_pg_test.go",
       "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): each subtest gets a disposable database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. The ALTER TABLE ... DROP COLUMN and DROP TABLE statements run there through pgx to prove the PII setting read falls back when a link column or table is missing; they are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
-      "sha256": "cf223922d2adee0986181592b24d9bc20c9330ad407775297949e729b1d265a7"
+      "sha256": "1433220333e203b5f56306923575850292ab86f097706c78f216d29f715242a1"
     },
     {
       "pattern": "fi-collector/pkg/auth/project_version_pg_test.go",
