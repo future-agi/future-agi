@@ -2513,6 +2513,7 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
                 ],
                 trials=1,
                 idempotency_key=key,
+                apply_policy=False,
             )
         if run.state == HostedHarnessJob.State.QUEUED:
             retry = run.payload["retry"]
