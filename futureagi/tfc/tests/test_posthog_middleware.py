@@ -4,7 +4,9 @@ The frontend calls ``posthog.identify(user.id)``; if the backend used the
 email instead, api_request and $pageview would land on two separate persons.
 Unauthenticated 401/403 responses go to a separate, anonymous
 ``api_request_rejected`` event with no user, organisation, credential, raw
-path or query data; ``api_request`` itself is unchanged.
+path or query data; ``api_request`` itself is unchanged. Rejected events are
+rate-limited per (route template, status code) and report how many were
+dropped since the last one sent.
 
 No database or network needed.
 """
@@ -17,7 +19,11 @@ from django.contrib.auth.models import AnonymousUser
 from django.http import HttpResponse
 from django.test import RequestFactory
 
-from tfc.middleware.posthog_middleware import PostHogMiddleware
+from tfc.middleware.posthog_middleware import (
+    PostHogMiddleware,
+    RejectedEventLimiter,
+    _canonical_method,
+)
 
 
 def _authenticated_user():
@@ -69,6 +75,7 @@ REJECTED_KEYS = {
     "duration_ms",
     "auth_scheme",
     "environment",
+    "suppressed_since_last",
     "$process_person_profile",
 }
 FORBIDDEN_KEYS = {
@@ -116,6 +123,7 @@ def _assert_rejected_shape(capture, status_code, auth_scheme):
     assert props["auth_scheme"] == auth_scheme
     assert props["method"] == "GET"
     assert props["environment"] == "test-env"
+    assert props["suppressed_since_last"] == 0
     assert props["$process_person_profile"] is False
     # No credential material or query text anywhere in the call.
     rendered = repr(call)
@@ -252,3 +260,260 @@ def test_authenticated_401_stays_on_api_request(monkeypatch):
     capture.assert_called_once()
     assert capture.call_args.args[0] == "api_request"
     assert capture.call_args.kwargs["properties"]["status_code"] == 401
+
+
+# --- Rate limit on api_request_rejected -------------------------------------
+
+
+class _FakeClock:
+    def __init__(self, start=1000.0):
+        self.now = start
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
+def _routed_request(route, method="get"):
+    request = getattr(RequestFactory(), method)(f"/x/{route}/")
+    request.user = AnonymousUser()
+    request.resolver_match = SimpleNamespace(
+        route=route, view_name=route, url_name=route
+    )
+    return request
+
+
+def _rejected_calls(capture):
+    return [c for c in capture.call_args_list if c.args[0] == "api_request_rejected"]
+
+
+def test_rejected_events_are_capped_per_key_and_report_suppressed(monkeypatch):
+    from analytics.posthog_util import PostHogTracker
+
+    monkeypatch.setenv("POSTHOG_API_KEY", "phc_test")
+    capacity, period = 5, 60.0
+    clock = _FakeClock()
+    response = HttpResponse(status=401)
+    with patch("analytics.posthog_util.Posthog") as client:
+        middleware = PostHogMiddleware(lambda r: response)
+        middleware._tracker = PostHogTracker()
+        middleware._rejected_limiter = RejectedEventLimiter(
+            capacity=capacity, period_s=period, max_keys=16, clock=clock
+        )
+        extra = 3
+        for _ in range(capacity + extra):
+            middleware._capture_api_event(_routed_request("r/a"), response, 1.0)
+        capture = client.return_value.capture
+        sent = _rejected_calls(capture)
+        assert len(sent) == capacity
+        assert all(c.kwargs["properties"]["suppressed_since_last"] == 0 for c in sent)
+
+        # A full period refills the bucket; the next event carries the count.
+        clock.advance(period)
+        middleware._capture_api_event(_routed_request("r/a"), response, 1.0)
+        sent = _rejected_calls(capture)
+        assert len(sent) == capacity + 1
+        assert sent[-1].kwargs["properties"]["suppressed_since_last"] == extra
+        assert isinstance(sent[-1].kwargs["properties"]["suppressed_since_last"], int)
+
+        # The count is reset once reported.
+        middleware._capture_api_event(_routed_request("r/a"), response, 1.0)
+        sent = _rejected_calls(capture)
+        assert sent[-1].kwargs["properties"]["suppressed_since_last"] == 0
+
+
+def test_rejected_cap_with_default_capacity(monkeypatch):
+    from analytics.posthog_util import PostHogTracker
+    from tfc.middleware.posthog_middleware import REJECTED_BUCKET_CAPACITY
+
+    monkeypatch.setenv("POSTHOG_API_KEY", "phc_test")
+    clock = _FakeClock()
+    response = HttpResponse(status=403)
+    with patch("analytics.posthog_util.Posthog") as client:
+        middleware = PostHogMiddleware(lambda r: response)
+        middleware._tracker = PostHogTracker()
+        middleware._rejected_limiter = RejectedEventLimiter(clock=clock)
+        for _ in range(REJECTED_BUCKET_CAPACITY + 1):
+            middleware._capture_api_event(_routed_request("r/b"), response, 1.0)
+        sent = _rejected_calls(client.return_value.capture)
+    assert len(sent) == REJECTED_BUCKET_CAPACITY
+
+
+def test_rejected_buckets_are_separate_per_route_and_status(monkeypatch):
+    from analytics.posthog_util import PostHogTracker
+
+    monkeypatch.setenv("POSTHOG_API_KEY", "phc_test")
+    clock = _FakeClock()
+    with patch("analytics.posthog_util.Posthog") as client:
+        middleware = PostHogMiddleware(lambda r: HttpResponse(status=401))
+        middleware._tracker = PostHogTracker()
+        middleware._rejected_limiter = RejectedEventLimiter(
+            capacity=2, period_s=60.0, max_keys=16, clock=clock
+        )
+        for route, status in (("r/a", 401), ("r/a", 403), ("r/b", 401)):
+            for _ in range(5):
+                middleware._capture_api_event(
+                    _routed_request(route), HttpResponse(status=status), 1.0
+                )
+        sent = _rejected_calls(client.return_value.capture)
+
+    keys = [
+        (c.kwargs["properties"]["route"], c.kwargs["properties"]["status_code"])
+        for c in sent
+    ]
+    assert keys.count(("r/a", 401)) == 2
+    assert keys.count(("r/a", 403)) == 2
+    assert keys.count(("r/b", 401)) == 2
+    assert len(sent) == 6
+
+
+def test_rejected_limiter_bounds_burst_across_rotating_routes_and_statuses():
+    max_keys, capacity = 8, 3
+    limiter = RejectedEventLimiter(
+        capacity=capacity, period_s=60.0, max_keys=max_keys, clock=_FakeClock()
+    )
+    # Before any refill, even returning routes can spend only the initial tokens.
+    sent = 0
+    for _ in range(capacity + 2):
+        for i in range(1000):
+            for status in (401, 403):
+                allowed, _ = limiter.acquire((f"route-{i}", status))
+                sent += allowed
+                assert len(limiter) <= max_keys
+    assert len(limiter) == max_keys
+    assert sent == max_keys * capacity + capacity
+
+
+def test_rejected_limiter_keeps_resident_keys_and_pending_counts():
+    clock = _FakeClock()
+    limiter = RejectedEventLimiter(capacity=1, period_s=60.0, max_keys=2, clock=clock)
+    a, b = ("r/a", 401), ("r/b", 403)
+    assert limiter.acquire(a) == (True, 0)
+    assert limiter.acquire(b) == (True, 0)
+    assert limiter.acquire(a) == (False, 0)
+
+    clock.advance(60.0)
+    # Even with both resident buckets refilled, a new key uses overflow.
+    assert limiter.acquire_key(("r/c", 401)) == (True, 0, "__overflow__")
+    assert limiter.acquire_key(b) == (True, 0, b)
+    assert limiter.acquire_key(a) == (True, 1, a)
+    assert len(limiter) == 2
+
+
+def test_rejected_overflow_events_are_labelled_and_report_suppressed(monkeypatch):
+    from analytics.posthog_util import PostHogTracker
+
+    monkeypatch.setenv("POSTHOG_API_KEY", "phc_test")
+    clock = _FakeClock()
+    response = HttpResponse(status=401)
+    with patch("analytics.posthog_util.Posthog") as client:
+        middleware = PostHogMiddleware(lambda r: response)
+        middleware._tracker = PostHogTracker()
+        middleware._rejected_limiter = RejectedEventLimiter(
+            capacity=1, period_s=60.0, max_keys=1, clock=clock
+        )
+        capture = client.return_value.capture
+
+        middleware._capture_api_event(_routed_request("r/a"), response, 1.0)
+        middleware._capture_api_event(_routed_request("r/b"), response, 1.0)
+        sent = _rejected_calls(capture)
+        assert [c.kwargs["properties"]["route"] for c in sent] == [
+            "r/a",
+            "__overflow__",
+        ]
+        props = sent[-1].kwargs["properties"]
+        assert set(props) == REJECTED_KEYS
+        assert props["view_name"] == ""
+        assert props["url_name"] == ""
+        assert props["suppressed_since_last"] == 0
+
+        # A different status has no separate overflow allowance.
+        forbidden = HttpResponse(status=403)
+        for route, reply in (("r/c", forbidden), ("r/d", response), ("r/e", forbidden)):
+            middleware._capture_api_event(_routed_request(route), reply, 1.0)
+        assert len(_rejected_calls(capture)) == 2
+
+        clock.advance(60.0)
+        middleware._capture_api_event(_routed_request("r/f"), forbidden, 1.0)
+        sent = _rejected_calls(capture)
+        assert len(sent) == 3
+        props = sent[-1].kwargs["properties"]
+        assert props["route"] == "__overflow__"
+        assert props["status_code"] == 403
+        assert props["suppressed_since_last"] == 3
+
+        clock.advance(60.0)
+        middleware._capture_api_event(_routed_request("r/b"), response, 1.0)
+        sent = _rejected_calls(capture)
+        assert len(sent) == 4
+        assert sent[-1].kwargs["properties"]["suppressed_since_last"] == 0
+
+
+def test_rejected_limiter_default_key_bound_over_first_period():
+    from tfc.middleware.posthog_middleware import REJECTED_BUCKET_MAX_KEYS
+
+    clock = _FakeClock()
+    # With one token per bucket, no bucket regains a whole token before t=60.
+    limiter = RejectedEventLimiter(capacity=1, period_s=60.0, clock=clock)
+    sent = 0
+    for elapsed in (0, 30, 29):
+        clock.advance(elapsed)
+        for i in range(REJECTED_BUCKET_MAX_KEYS * 3):
+            allowed, _ = limiter.acquire((f"route-{i}", 401 if i % 2 else 403))
+            sent += allowed
+            assert len(limiter) <= REJECTED_BUCKET_MAX_KEYS
+        assert sent == REJECTED_BUCKET_MAX_KEYS + 1
+    assert len(limiter) == REJECTED_BUCKET_MAX_KEYS
+
+
+def test_rejected_limiter_partial_refill():
+    clock = _FakeClock()
+    limiter = RejectedEventLimiter(capacity=2, period_s=60.0, max_keys=4, clock=clock)
+    key = ("r/a", 401)
+    assert limiter.acquire(key) == (True, 0)
+    assert limiter.acquire(key) == (True, 0)
+    assert limiter.acquire(key) == (False, 0)
+    assert limiter.acquire(key) == (False, 0)
+    # Half a period refills one token (2 per 60 s).
+    clock.advance(30.0)
+    assert limiter.acquire(key) == (True, 2)
+    assert limiter.acquire(key) == (False, 0)
+
+
+def test_canonical_method_mapping():
+    for raw, expected in (
+        ("GET", "GET"),
+        ("get", "GET"),
+        ("Post", "POST"),
+        ("put", "PUT"),
+        ("patch", "PATCH"),
+        ("delete", "DELETE"),
+        ("head", "HEAD"),
+        ("options", "OPTIONS"),
+        ("PROPFIND", "OTHER"),
+        ("trace", "OTHER"),
+        ("GÉT", "OTHER"),
+        ("", "OTHER"),
+        (None, "OTHER"),
+    ):
+        assert _canonical_method(raw) == expected
+
+
+def test_rejected_event_reports_odd_method_as_other(monkeypatch):
+    request = RequestFactory().generic("PROPFIND", "/sdk/api/v1/get-evals/")
+    request.user = AnonymousUser()
+    capture = _run_capture(monkeypatch, request, HttpResponse(status=401))
+
+    capture.assert_called_once()
+    assert capture.call_args.kwargs["properties"]["method"] == "OTHER"
+
+
+def test_rejected_event_lowercase_method_is_canonical(monkeypatch):
+    request = _anonymous_request("/sdk/api/v1/get-evals/")
+    request.method = "patch"
+    capture = _run_capture(monkeypatch, request, HttpResponse(status=401))
+
+    capture.assert_called_once()
+    assert capture.call_args.kwargs["properties"]["method"] == "PATCH"
