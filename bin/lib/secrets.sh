@@ -36,14 +36,10 @@ fill_secret() { # var, generator
   fi
 }
 
-INSTALL_SECRETS=(
-  SECRET_KEY
-  PG_PASSWORD
-  MINIO_ROOT_PASSWORD
-  AGENTCC_INTERNAL_API_KEY
-  AGENTCC_ADMIN_TOKEN
-  CH_PASSWORD
-)
+# What bin/install generates comes from deploy/secrets-manifest.toml, through
+# the generated bin/lib/secrets-manifest.sh (scripts/secrets_manifest.py).
+. "$(dirname "${BASH_SOURCE[0]}")/secrets-manifest.sh"
+INSTALL_SECRETS=("${MANIFEST_FRESH_SECRETS[@]}")
 
 # The password this project's clickhouse container runs with: empty when its
 # environment has none, as on installs whose release ignored CH_PASSWORD.
