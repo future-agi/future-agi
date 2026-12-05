@@ -41,92 +41,90 @@ export default function InlineBuildCatalog({ onPickWay, covered = false }) {
         pb: 4,
       }}
     >
-      <Box sx={{ maxWidth: 960 }}>
-        {view === "worlds" ? (
-          <>
-            <Stack
-              direction="row"
-              alignItems="center"
-              spacing={1.5}
-              sx={{ mb: 2.5 }}
+      {view === "worlds" ? (
+        <>
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1.5}
+            sx={{ mb: 2.5 }}
+          >
+            <IconButton
+              aria-label="Back to build environment"
+              onClick={() => setView("catalog")}
+              size="small"
+              sx={{ color: "text.secondary", flexShrink: 0 }}
             >
-              <IconButton
-                aria-label="Back to build environment"
-                onClick={() => setView("catalog")}
-                size="small"
-                sx={{ color: "text.secondary", flexShrink: 0 }}
-              >
-                <Iconify icon="solar:alt-arrow-left-linear" width={18} />
-              </IconButton>
-              <Box flex={1} minWidth={0}>
-                <Typography sx={{ ...T14, fontWeight: 600 }}>
-                  Ready environments
-                  {!worldsLoading && !worldsError && (
-                    <Box
-                      component="span"
-                      sx={{
-                        color: "text.secondary",
-                        fontWeight: 500,
-                        ml: 0.75,
-                      }}
-                    >
-                      {worlds.length}
-                    </Box>
-                  )}
-                </Typography>
-                <Typography noWrap sx={{ ...T12, color: "text.secondary" }}>
-                  Tables, tools, rules and scenarios, ready made. Use one with
-                  your agent, or customize a copy.
-                </Typography>
-              </Box>
-            </Stack>
-            <WorldsBrowser
-              worlds={worlds}
-              isLoading={worldsLoading}
-              error={worldsError}
-              onRetry={() => refetchWorlds()}
-              onOpenWorld={(w, tab) => pick(worldItem(w, tab))}
-            />
-          </>
-        ) : (
-          <>
-            <Stack
-              direction="row"
-              alignItems="center"
-              spacing={1.5}
-              sx={{ mb: 2.5 }}
+              <Iconify icon="solar:alt-arrow-left-linear" width={18} />
+            </IconButton>
+            <Box flex={1} minWidth={0}>
+              <Typography sx={{ ...T14, fontWeight: 600 }}>
+                Ready environments
+                {!worldsLoading && !worldsError && (
+                  <Box
+                    component="span"
+                    sx={{
+                      color: "text.secondary",
+                      fontWeight: 500,
+                      ml: 0.75,
+                    }}
+                  >
+                    {worlds.length}
+                  </Box>
+                )}
+              </Typography>
+              <Typography noWrap sx={{ ...T12, color: "text.secondary" }}>
+                Tables, tools, rules and scenarios, ready made. Use one with
+                your agent, or customize a copy.
+              </Typography>
+            </Box>
+          </Stack>
+          <WorldsBrowser
+            worlds={worlds}
+            isLoading={worldsLoading}
+            error={worldsError}
+            onRetry={() => refetchWorlds()}
+            onOpenWorld={(w, tab) => pick(worldItem(w, tab))}
+          />
+        </>
+      ) : (
+        <>
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1.5}
+            sx={{ mb: 2.5 }}
+          >
+            <Box flex={1} minWidth={0}>
+              <Typography sx={{ ...T14, fontWeight: 600 }}>
+                Build your first environment
+              </Typography>
+              <Typography noWrap sx={{ ...T12, color: "text.secondary" }}>
+                Choose a setup option below, or start from scratch.
+              </Typography>
+            </Box>
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              onClick={() => pick(SCRATCH_ITEM)}
+              startIcon={
+                <Iconify icon="solar:document-add-linear" width={14} />
+              }
+              sx={{ ...BTN_SX, flexShrink: 0 }}
             >
-              <Box flex={1} minWidth={0}>
-                <Typography sx={{ ...T14, fontWeight: 600 }}>
-                  Build your first environment
-                </Typography>
-                <Typography noWrap sx={{ ...T12, color: "text.secondary" }}>
-                  Choose a setup option below, or start from scratch.
-                </Typography>
-              </Box>
-              <Button
-                size="small"
-                variant="contained"
-                color="primary"
-                onClick={() => pick(SCRATCH_ITEM)}
-                startIcon={
-                  <Iconify icon="solar:document-add-linear" width={14} />
-                }
-                sx={{ ...BTN_SX, flexShrink: 0 }}
-              >
-                Build from scratch
-              </Button>
-            </Stack>
-            <DrawerCatalog
-              items={availableItems}
-              availabilityNote={availabilityNote}
-              covered={covered}
-              onPick={pick}
-              onBrowseWorlds={() => setView("worlds")}
-            />
-          </>
-        )}
-      </Box>
+              Build from scratch
+            </Button>
+          </Stack>
+          <DrawerCatalog
+            items={availableItems}
+            availabilityNote={availabilityNote}
+            covered={covered}
+            onPick={pick}
+            onBrowseWorlds={() => setView("worlds")}
+          />
+        </>
+      )}
     </Box>
   );
 }
