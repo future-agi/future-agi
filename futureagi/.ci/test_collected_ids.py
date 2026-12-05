@@ -340,7 +340,8 @@ class LegsCheckTest(unittest.TestCase):
             {**self.PLAN, "suites": {"metrics": self.PLAN["suites"]["metrics"]}}
         )
         self.assert_fails(
-            self.check(main_2={"plan": other}), "the shards used 2 different shard plans"
+            self.check(main_2={"plan": other}),
+            "the shards used 2 different shard plans",
         )
         self.assert_fails(
             self.check(main_2={"copy": other}),
@@ -366,7 +367,7 @@ class LegsCheckTest(unittest.TestCase):
     def test_without_the_plan_every_shard_holds_the_same_record(self):
         # Receipts that name no selection come from shards that collected the
         # whole suite: the original equal-records check, unchanged.
-        everything = {leg: self.TESTS for leg in self.LAYOUT}
+        everything = dict.fromkeys(self.LAYOUT, self.TESTS)
         whole = {f"{s}_{g}": {"selection": None} for s, g in self.LAYOUT}
         code, out = self.check(everything, **whole)
         self.assertEqual(code, 0, out)
@@ -2392,7 +2393,9 @@ class PluginProtocolTest(unittest.TestCase):
                 timeout=60,
             )
             stored = json.loads(durations.read_text())
-            self.assertEqual(set(stored), {"test_a.py::test_one", "test_b.py::test_two"})
+            self.assertEqual(
+                set(stored), {"test_a.py::test_one", "test_b.py::test_two"}
+            )
             self.assertEqual(stored["test_b.py::test_two"], 4.0)
 
     def test_a_shard_plan_that_does_not_fit_the_leg_stops_the_run(self):
@@ -2418,11 +2421,16 @@ class PluginProtocolTest(unittest.TestCase):
                 (leg[:1], "go together"),
                 (leg[:3] + ["--ci-shard-splits=3"], "2 legs for main, the matrix 3"),
                 (leg[:2] + ["--ci-shard-group=3"] + leg[3:], "is not 1..2"),
-                (leg[:1] + ["--ci-shard-suite=metrics"] + leg[2:], "no suite 'metrics'"),
+                (
+                    leg[:1] + ["--ci-shard-suite=metrics"] + leg[2:],
+                    "no suite 'metrics'",
+                ),
             ):
                 with self.subTest(message=message):
                     result = self.pytest_run(root, *args, check=False, timeout=60)
-                    self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+                    self.assertEqual(
+                        result.returncode, 4, result.stdout + result.stderr
+                    )
                     self.assertIn(message, result.stdout + result.stderr)
             plan_path.write_text('{"schema": 1, "suites": {"main": {"splits": 0}}}')
             result = self.pytest_run(root, *leg, check=False, timeout=60)
@@ -2770,9 +2778,7 @@ class WorkflowTest(unittest.TestCase):
             inventory,
         )
         self.assertIn('--arg selection "$selection" --arg plan "$plan_sha"', shard)
-        self.assertIn(
-            'cp "$plan" "$RUNNER_TEMP/shard-receipt/shard-plan.json"', shard
-        )
+        self.assertIn('cp "$plan" "$RUNNER_TEMP/shard-receipt/shard-plan.json"', shard)
 
     @staticmethod
     def selection_script():
@@ -2942,7 +2948,9 @@ class WorkflowTest(unittest.TestCase):
 
     def test_the_plan_job_publishes_one_plan_from_the_floored_timings(self):
         plan = WORKFLOW.split("  plan:\n", 1)[1].split("\n  test:\n", 1)[0]
-        self.assertIn("      shard_plan: ${{ steps.shard-plan.outputs.sha256 }}\n", plan)
+        self.assertIn(
+            "      shard_plan: ${{ steps.shard-plan.outputs.sha256 }}\n", plan
+        )
         step = plan.split(
             "      - name: Assign each leg its test files from the pinned timings\n", 1
         )[1].split("\n      - ", 1)[0]
@@ -2979,7 +2987,9 @@ class WorkflowTest(unittest.TestCase):
             temp = pathlib.Path(temp)
             fake = temp / "bin"
             fake.mkdir()
-            (fake / "python3").write_text("#!/bin/sh\necho planner failed >&2\nexit 1\n")
+            (fake / "python3").write_text(
+                "#!/bin/sh\necho planner failed >&2\nexit 1\n"
+            )
             (fake / "python3").chmod(0o755)
             output = temp / "github_output"
             output.write_text("")
@@ -3006,11 +3016,11 @@ class WorkflowTest(unittest.TestCase):
             "    if: ${{ !cancelled() && needs.test.result != 'skipped' }}\n", job
         )
         self.assertIn('"$RUNNER_TEMP"/collected/*/collected-ids.txt', job)
-        compare = job.split("      - name: Compare the shards' collection records\n", 1)[
-            1
-        ].split("\n      - ", 1)[0]
+        compare = job.split(
+            "      - name: Compare the shards' collection records\n", 1
+        )[1].split("\n      - ", 1)[0]
         self.assertIn("futureagi/.ci/check_collected_ids.py --legs ", compare)
-        self.assertIn('"$RUNNER_TEMP"/collected/*/\n', compare)
+        self.assertTrue(compare.rstrip().endswith('"$RUNNER_TEMP"/collected/*/'), compare)
         strict = job.split("  terminal-parity:\n", 1)[1]
         self.assertIn("check_collected_ids.py --terminal", strict)
         self.assertIn(

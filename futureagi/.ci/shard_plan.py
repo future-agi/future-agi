@@ -115,7 +115,8 @@ def metrics_rule(root):
             isinstance(node, ast.Assign)
             and len(node.targets) == 1
             and isinstance(node.targets[0], ast.Name)
-            and node.targets[0].id in ("METRICS_SUITE_MODULES", "NOT_METRICS_SUITE_MODULES")
+            and node.targets[0].id
+            in ("METRICS_SUITE_MODULES", "NOT_METRICS_SUITE_MODULES")
         ):
             found[node.targets[0].id] = ast.literal_eval(node.value)
     try:
@@ -337,7 +338,11 @@ def matrix_splits(shards):
         suite, count, group = leg.get("suite"), leg.get("splits"), leg.get("group")
         if suite not in SUITES:
             raise ValueError(f"unknown suite {suite!r}")
-        if type(count) is not int or count < 1 or splits.setdefault(suite, count) != count:
+        if (
+            type(count) is not int
+            or count < 1
+            or splits.setdefault(suite, count) != count
+        ):
             raise ValueError(f"{suite}: inconsistent leg count {count!r}")
         groups.setdefault(suite, []).append(group)
     for suite, count in splits.items():
@@ -390,9 +395,18 @@ def validate(plan):
             if not isinstance(path, str) or not path or not _leg(leg, legs):
                 raise ValueError(f"{suite}: {path!r} -> {leg!r}")
         for path, part in split.items():
-            if not isinstance(path, str) or not path or path in files or not isinstance(part, dict):
+            if (
+                not isinstance(path, str)
+                or not path
+                or path in files
+                or not isinstance(part, dict)
+            ):
                 raise ValueError(f"{suite}: split file {path!r}")
-            home, its_legs, items = part.get("home"), part.get("legs"), part.get("items")
+            home, its_legs, items = (
+                part.get("home"),
+                part.get("legs"),
+                part.get("items"),
+            )
             if (
                 not _leg(home, legs)
                 or not isinstance(its_legs, list)
@@ -401,7 +415,10 @@ def validate(plan):
                 or home not in its_legs
                 or not isinstance(items, dict)
                 or not all(
-                    isinstance(key, str) and DIGEST.fullmatch(key) and _leg(leg, legs) and leg in its_legs
+                    isinstance(key, str)
+                    and DIGEST.fullmatch(key)
+                    and _leg(leg, legs)
+                    and leg in its_legs
                     for key, leg in items.items()
                 )
             ):
@@ -457,7 +474,14 @@ def main(argv=None):
         plan, loads = build(root, json.loads(shards), read_durations(durations_path))
         text = serialize(plan)
         validate(json.loads(text))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, SyntaxError) as exc:
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        SyntaxError,
+    ) as exc:
         sys.stderr.write(f"shard plan: {exc}\n")
         return 1
     directory = os.path.dirname(out)

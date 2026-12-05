@@ -239,7 +239,9 @@ def partition_problems(directories, receipts):
     (digest,) = plans
     for directory in directories:
         if file_digest(directory / "shard-plan.json") != digest:
-            problems.append(f"{directory.name}: its shard plan does not match its receipt")
+            problems.append(
+                f"{directory.name}: its shard plan does not match its receipt"
+            )
     if problems:
         return problems, 0
     plan = shard_plan.load(directories[0] / "shard-plan.json")
@@ -303,7 +305,9 @@ def partition_problems(directories, receipts):
         expected = collections.Counter(_keys(reference))
         for key in sorted(expected - union, key=labels.__getitem__):
             problems.append(f"{suite}: no shard collected {labels[key]}")
-        for key, count in sorted((union - expected).items(), key=lambda kv: labels[kv[0]]):
+        for key, count in sorted(
+            (union - expected).items(), key=lambda kv: labels[kv[0]]
+        ):
             problems.append(
                 f"{suite}: {labels[key]} was collected {count} more time(s) than the unsharded collection holds it"
             )

@@ -145,9 +145,7 @@ class FallbackLegTest(unittest.TestCase):
 class PlanTest(unittest.TestCase):
     def setUp(self):
         self.tree = Tree(self)
-        self.plan, self.loads = shard_plan.build(
-            str(self.tree.root), MATRIX, DURATIONS
-        )
+        self.plan, self.loads = shard_plan.build(str(self.tree.root), MATRIX, DURATIONS)
         self.files = shard_plan.test_files(str(self.tree.root), DURATIONS)
 
     def test_the_files_are_those_on_disk_and_those_with_a_time(self):
@@ -163,7 +161,9 @@ class PlanTest(unittest.TestCase):
         rule = shard_plan.metrics_rule(str(self.tree.root))
         self.assertEqual(shard_plan.suite_of(BUSY, rule), "metrics")
         self.assertEqual(
-            shard_plan.suite_of("tracer/tests/test_metric_filters_comprehensive.py", rule),
+            shard_plan.suite_of(
+                "tracer/tests/test_metric_filters_comprehensive.py", rule
+            ),
             "main",
         )
         self.assertEqual(
@@ -180,7 +180,9 @@ class PlanTest(unittest.TestCase):
             legs = range(1, entry["splits"] + 1)
             for path in [*self.files, UNKNOWN]:
                 with self.subTest(suite=suite, path=path):
-                    collecting = [g for g in legs if shard_plan.collects(entry, path, g)]
+                    collecting = [
+                        g for g in legs if shard_plan.collects(entry, path, g)
+                    ]
                     part = entry["split"].get(path)
                     if part is None:
                         self.assertEqual(len(collecting), 1)
@@ -210,9 +212,7 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(long, 1)
         beside = [p for p, g in metrics["files"].items() if g == long]
         self.assertEqual(len(beside), 1)
-        self.assertEqual(
-            own_files(self.tree.root, self.plan)["metrics", long], beside
-        )
+        self.assertEqual(own_files(self.tree.root, self.plan)["metrics", long], beside)
         self.assertAlmostEqual(
             self.loads["metrics"][long - 1], 1230.0 + 150.0 / len(self.files)
         )
@@ -303,7 +303,9 @@ class PlanTest(unittest.TestCase):
         for (suite, group), paths in own_files(self.tree.root, plan).items():
             with self.subTest(suite=suite, leg=group):
                 self.assertTrue(paths)
-        self.assertEqual(shard_plan.validate(json.loads(shard_plan.serialize(plan))), plan)
+        self.assertEqual(
+            shard_plan.validate(json.loads(shard_plan.serialize(plan))), plan
+        )
 
     def test_a_suite_with_fewer_own_files_than_legs_has_no_plan(self):
         (self.tree.root / "ee/tests/agentic_eval/test_other.py").unlink()
@@ -355,12 +357,16 @@ class ValidateTest(unittest.TestCase):
             "unknown suite": lambda p: p["suites"].update(other=metrics(p)),
             "leg count": lambda p: metrics(p).update(splits=0),
             "bool leg count": lambda p: metrics(p).update(splits=True),
-            "leg out of range": lambda p: metrics(p)["files"].update({"a/test_a.py": 4}),
+            "leg out of range": lambda p: metrics(p)["files"].update(
+                {"a/test_a.py": 4}
+            ),
             "bool leg": lambda p: metrics(p)["files"].update({"a/test_a.py": True}),
             "empty path": lambda p: metrics(p)["files"].update({"": 1}),
             "split and whole": lambda p: metrics(p)["files"].update({BUSY: 1}),
             "home outside legs": lambda p: part(p).update(home=3, legs=[1, 2]),
-            "legs unsorted": lambda p: part(p).update(legs=list(reversed(part(p)["legs"]))),
+            "legs unsorted": lambda p: part(p).update(
+                legs=list(reversed(part(p)["legs"]))
+            ),
             "item key": lambda p: part(p)["items"].update({"x" * 24: 1}),
             # Its items run in legs 1, 2 and 3; leg 1 alone cannot collect them.
             "item outside legs": lambda p: part(p).update(home=1, legs=[1]),
@@ -408,7 +414,13 @@ class CommandTest(unittest.TestCase):
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             code = shard_plan.main(
-                ["plan", str(self.tree.root), json.dumps(shards), str(durations), str(self.out)]
+                [
+                    "plan",
+                    str(self.tree.root),
+                    json.dumps(shards),
+                    str(durations),
+                    str(self.out),
+                ]
             )
         return code, stdout.getvalue(), stderr.getvalue()
 
