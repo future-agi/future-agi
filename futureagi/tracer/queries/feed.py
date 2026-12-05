@@ -1669,14 +1669,23 @@ def _insight_distribution_shift(
     )
 
 
-def _insight_missing_tool(trace_ids: list[str]) -> PatternInsight | None:
+def _insight_missing_tool(
+    trace_ids: list[str], *, project_id: str | None
+) -> PatternInsight | None:
     """A tool the agent had available but didn't use — the most actionable
-    scanner signal ("the missing step")."""
-    if not trace_ids:
+    scanner signal ("the missing step").
+
+    Reads only ``project_id``'s reports (the issue's own project): the same
+    trace id can carry a report from another project or another organization.
+    No project means no reports."""
+    if not trace_ids or not project_id:
         return None
     reports = list(
         TraceInvestigationReport.objects.filter(
-            trace_id__in=trace_ids, is_current=True, deleted=False
+            project_id=project_id,
+            trace_id__in=trace_ids,
+            is_current=True,
+            deleted=False,
         ).values_list("id", flat=True)
     )
     tools_by_report: dict = {}
@@ -1761,9 +1770,16 @@ def _insight_judge_phrase(cluster_id: str, project_id: str) -> PatternInsight | 
     )
 
 
-def _scanner_key_moments(trace_ids: list[str]) -> list[KeyMoment]:
-    """Deduped key moments from current investigation reports (max 8)."""
+def _scanner_key_moments(
+    trace_ids: list[str], *, project_id: str | None
+) -> list[KeyMoment]:
+    """Deduped key moments from current investigation reports (max 8).
+
+    Only ``project_id``'s reports count (see ``_insight_missing_tool``)."""
+    if not trace_ids or not project_id:
+        return []
     rows = TraceInvestigationKeyMoment.objects.filter(
+        report__project_id=project_id,
         report__trace_id__in=trace_ids,
         report__is_current=True,
         report__deleted=False,
@@ -1825,7 +1841,7 @@ def _fetch_pattern_summary(
             )
     # Scanner-only builders (no passing counterpart for briefs / scan meta).
     if is_scanner:
-        candidates.append(_insight_missing_tool(trace_ids))
+        candidates.append(_insight_missing_tool(trace_ids, project_id=project_id))
         candidates.append(_insight_brief_phrase(cluster_id, project_id))
     else:
         candidates.append(_insight_judge_phrase(cluster_id, project_id))
@@ -1834,7 +1850,9 @@ def _fetch_pattern_summary(
     firing.sort(key=lambda c: c.effect, reverse=True)
     insights = firing[:4]
 
-    key_moments = _scanner_key_moments(trace_ids) if is_scanner else []
+    key_moments = (
+        _scanner_key_moments(trace_ids, project_id=project_id) if is_scanner else []
+    )
     return PatternSummary(insights=insights, key_moments=key_moments)
 
 
@@ -3747,6 +3765,7 @@ def _fetch_co_occurring_issues(
 
     # Hydrate with cluster metadata
     cluster_rows = TraceErrorGroup.objects.filter(
+        project_id=project_id,
         cluster_id__in=[cid for cid, _, _ in top],
         deleted=False,
         target_type="error_feed",
