@@ -2766,6 +2766,78 @@ class TestUserRoleUpdateMembershipSync:
             {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_ADMIN}
         ]
 
+    def test_pending_invitee_promoted_to_admin_gets_every_workspace_on_invite(
+        self, auth_client, user, organization, workspace, second_workspace
+    ):
+        target, invite = self._pending_invitee(
+            organization,
+            workspace,
+            user,
+            "pending-promote@futureagi.com",
+            "Member",
+            Level.WORKSPACE_MEMBER,
+        )
+
+        response = self._post(auth_client, target, OrganizationRoles.ADMIN, workspace)
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        invite.refresh_from_db()
+        assert invite.level == Level.ADMIN
+        levels = {
+            entry["workspace_id"]: entry["level"] for entry in invite.workspace_access
+        }
+        assert levels == {
+            str(workspace.id): Level.WORKSPACE_ADMIN,
+            str(second_workspace.id): Level.WORKSPACE_ADMIN,
+        }
+
+    def test_owner_demotion_counts_owner_without_membership_row(
+        self, auth_client, user, organization, workspace
+    ):
+        # The actor's membership row says Owner while their account field
+        # says Admin; the target is an Owner recorded only on the account.
+        User.objects.filter(id=user.id).update(
+            organization_role=OrganizationRoles.ADMIN
+        )
+        target = User.objects.create_user(
+            email="account-only-owner@futureagi.com",
+            password="memberpassword123",
+            name="account-only-owner",
+            organization=organization,
+            organization_role=OrganizationRoles.OWNER,
+            is_active=True,
+        )
+
+        response = self._post(auth_client, target, OrganizationRoles.ADMIN, workspace)
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert _org_membership(target, organization).level == Level.ADMIN
+
+    def test_owner_demotion_counts_other_owner_without_membership_row(
+        self, user, organization
+    ):
+        from accounts.services import member_role_service
+
+        # The only Owner membership row is the target's; the other Owner is
+        # recorded only on the account.
+        User.objects.create_user(
+            email="account-only-owner-2@futureagi.com",
+            password="memberpassword123",
+            name="account-only-owner",
+            organization=organization,
+            organization_role=OrganizationRoles.OWNER,
+            is_active=True,
+        )
+
+        member_role_service.change_org_role(
+            organization=organization,
+            actor_level=Level.OWNER,
+            target_user=user,
+            new_level=Level.ADMIN,
+        )
+
+        assert _org_membership(user, organization).level == Level.ADMIN
+
     def test_org_role_change_of_a_deactivated_member_is_refused(
         self, auth_client, organization, workspace
     ):

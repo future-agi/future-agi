@@ -20,6 +20,7 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import set_workspace_context
+from tfc.utils.error_codes import get_error_message
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -1711,12 +1712,12 @@ class TestOrgRoleUpdateWorkspaceAccess:
         )
         assert invite.level == Level.ADMIN
 
-    # The invite rewrite must honor the actor's revoke scope, exactly like the
-    # active-membership revoke: a workspace-admin org-member dropping a workspace
-    # they don't administer must NOT have it stripped from the pending invite
-    # (it would otherwise vanish on accept — an out-of-scope revocation).
+    # A workspace-admin org-member may change a pending invite only when they
+    # administer every workspace it lists. An invite that also lists a
+    # workspace they don't administer is left as it is, together with the
+    # target's seats, so nothing outside their scope is dropped.
 
-    def test_scoped_actor_preserves_out_of_scope_workspace_on_invite(
+    def test_scoped_actor_cannot_rewrite_invite_listing_unmanaged_workspace(
         self, organization, workspace, second_workspace
     ):
         # Actor: org MEMBER, workspace admin in ``workspace`` (A) only.
@@ -1751,8 +1752,10 @@ class TestOrgRoleUpdateWorkspaceAccess:
             status=InviteStatus.PENDING,
         )
 
-        # Desired set omits B; the actor doesn't administer B, so B must survive
-        # on both the active membership and the invite.
+        original_access = list(invite.workspace_access)
+
+        # Desired set omits B; the actor doesn't administer B, so the invite
+        # is not theirs to change.
         resp = self._update_role(
             actor_client,
             {
@@ -1764,12 +1767,401 @@ class TestOrgRoleUpdateWorkspaceAccess:
             },
         )
 
-        assert resp.status_code == status.HTTP_200_OK, resp.json()
-        # Active membership: B preserved (outside the actor's revoke scope).
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+        # Active memberships: both kept at their levels.
         active = self._ws_member_ids(target, organization)
-        assert second_workspace.id in active
-        # Invite: B preserved too, so accept() won't silently drop it.
+        assert {workspace.id, second_workspace.id} <= active
+        seat = WorkspaceMembership._base_manager.get(user=target, workspace=workspace)
+        assert seat.level == Level.WORKSPACE_MEMBER
+        # Invite: unchanged, so accept() grants what it listed before.
         invite.refresh_from_db()
-        invite_ws_ids = {entry["workspace_id"] for entry in invite.workspace_access}
-        assert str(workspace.id) in invite_ws_ids
-        assert str(second_workspace.id) in invite_ws_ids
+        assert invite.workspace_access == original_access
+        assert invite.invited_by_id == actor.id
+
+
+# ===================================================================
+# TestOrgRoleUpdateWorkspaceGrantScope
+# ===================================================================
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestOrgRoleUpdateWorkspaceGrantScope:
+    """Workspace grants on ``MemberRoleUpdateAPIView`` by an actor below org
+    Admin: only in workspaces they administer, and only below their own
+    level there."""
+
+    @pytest.fixture
+    def second_workspace(self, organization, user):
+        return Workspace.objects.create(
+            name="Grant Scope Second",
+            organization=organization,
+            is_active=True,
+            created_by=user,
+        )
+
+    @pytest.fixture
+    def ws_admin(self, organization, workspace):
+        """Org Member who is workspace admin of ``workspace`` only."""
+        actor = _make_user(
+            organization, "scope-actor@futureagi.com", "Member", Level.MEMBER
+        )
+        _add_ws_membership(actor, workspace, organization, Level.WORKSPACE_ADMIN)
+        return actor
+
+    @pytest.fixture
+    def ws_admin_client(self, ws_admin, workspace):
+        return _make_client(ws_admin, workspace)
+
+    def _update_role(self, client, payload):
+        return client.post(ORG_ROLE_URL, payload, format="json")
+
+    def _seat(self, target, workspace):
+        return WorkspaceMembership._base_manager.filter(
+            user=target, workspace=workspace
+        ).first()
+
+    def _refused_by_service(self, resp):
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+        assert get_error_message("ROLE_ASSIGN_FORBIDDEN") in str(resp.json())
+
+    def _pending_target(self, organization, email, inviter, invite_level, entries):
+        """An org Viewer awaiting an invite accept: inactive org row, inactive
+        seats at the entry levels, and a pending invite listing ``entries``
+        (``[(workspace, level)]``)."""
+        target = _make_user(organization, email, "Viewer", Level.VIEWER)
+        for ws, level in entries:
+            _add_ws_membership(target, ws, organization, level)
+        OrganizationMembership.no_workspace_objects.filter(
+            user=target, organization=organization
+        ).update(is_active=False)
+        WorkspaceMembership._base_manager.filter(user=target).update(is_active=False)
+        invite = OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=target.email,
+            status=InviteStatus.PENDING,
+            level=invite_level,
+            workspace_access=[
+                {"workspace_id": str(ws.id), "level": level} for ws, level in entries
+            ],
+            invited_by=inviter,
+        )
+        return target, invite
+
+    def test_ws_admin_cannot_grant_unmanaged_workspace(
+        self, ws_admin_client, organization, workspace, second_workspace
+    ):
+        target = _make_user(
+            organization, "scope-target-1@futureagi.com", "Viewer", Level.VIEWER
+        )
+
+        resp = self._update_role(
+            ws_admin_client,
+            {
+                "user_id": str(target.id),
+                "org_level": Level.VIEWER,
+                "workspace_access": [
+                    {
+                        "workspace_id": str(workspace.id),
+                        "level": Level.WORKSPACE_VIEWER,
+                    },
+                    {
+                        "workspace_id": str(second_workspace.id),
+                        "level": Level.WORKSPACE_ADMIN,
+                    },
+                ],
+            },
+        )
+
+        self._refused_by_service(resp)
+        # Nothing is written, not even the entry for the managed workspace.
+        assert self._seat(target, second_workspace) is None
+        assert self._seat(target, workspace) is None
+
+    def test_ws_admin_cannot_add_unmanaged_workspace_to_pending_invite(
+        self, ws_admin, ws_admin_client, organization, workspace, second_workspace
+    ):
+        # An invite the actor could otherwise change: theirs, below their
+        # level, listing only the workspace they administer.
+        target, invite = self._pending_target(
+            organization,
+            "scope-pending-1@futureagi.com",
+            ws_admin,
+            Level.VIEWER,
+            [(workspace, Level.WORKSPACE_VIEWER)],
+        )
+        original_access = list(invite.workspace_access)
+
+        resp = self._update_role(
+            ws_admin_client,
+            {
+                "user_id": str(target.id),
+                "org_level": Level.VIEWER,
+                "workspace_access": [
+                    {
+                        "workspace_id": str(workspace.id),
+                        "level": Level.WORKSPACE_VIEWER,
+                    },
+                    {
+                        "workspace_id": str(second_workspace.id),
+                        "level": Level.WORKSPACE_ADMIN,
+                    },
+                ],
+            },
+        )
+
+        self._refused_by_service(resp)
+        invite.refresh_from_db()
+        assert invite.workspace_access == original_access
+        assert self._seat(target, second_workspace) is None
+        assert self._seat(target, workspace).is_active is False
+
+    def test_ws_admin_cannot_set_level_in_unmanaged_workspace_directly(
+        self, ws_admin, ws_admin_client, organization, workspace, second_workspace
+    ):
+        from accounts.services import member_role_service
+
+        target = _make_user(
+            organization, "scope-target-2@futureagi.com", "Viewer", Level.VIEWER
+        )
+
+        # Over the endpoint the body workspace_id is also what the permission
+        # check reads.
+        resp = self._update_role(
+            ws_admin_client,
+            {
+                "user_id": str(target.id),
+                "ws_level": Level.WORKSPACE_VIEWER,
+                "workspace_id": str(second_workspace.id),
+            },
+        )
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+
+        # The service refuses it on its own as well.
+        set_workspace_context(workspace=workspace, organization=organization)
+        with pytest.raises(member_role_service.MemberRoleUpdateError) as exc_info:
+            member_role_service.update_member_role(
+                organization=organization,
+                actor=ws_admin,
+                target_user_id=target.id,
+                ws_level=Level.WORKSPACE_VIEWER,
+                workspace_id=second_workspace.id,
+            )
+        assert exc_info.value.code == "ROLE_ASSIGN_FORBIDDEN"
+        assert exc_info.value.status_code == status.HTTP_403_FORBIDDEN
+        assert self._seat(target, second_workspace) is None
+
+    @pytest.mark.parametrize(
+        "current_level, new_level, allowed",
+        [
+            (Level.WORKSPACE_VIEWER, Level.WORKSPACE_MEMBER, True),
+            (Level.WORKSPACE_MEMBER, Level.WORKSPACE_ADMIN, False),
+            (Level.WORKSPACE_ADMIN, Level.WORKSPACE_VIEWER, False),
+        ],
+    )
+    @pytest.mark.parametrize("form", ["workspace_access", "ws_level"])
+    def test_ws_admin_level_rule_in_managed_workspace(
+        self,
+        ws_admin_client,
+        organization,
+        workspace,
+        form,
+        current_level,
+        new_level,
+        allowed,
+    ):
+        target = _make_user(
+            organization, "scope-target-3@futureagi.com", "Viewer", Level.VIEWER
+        )
+        _add_ws_membership(target, workspace, organization, current_level)
+        if form == "workspace_access":
+            payload = {
+                "user_id": str(target.id),
+                "org_level": Level.VIEWER,
+                "workspace_access": [
+                    {"workspace_id": str(workspace.id), "level": new_level}
+                ],
+            }
+        else:
+            payload = {
+                "user_id": str(target.id),
+                "ws_level": new_level,
+                "workspace_id": str(workspace.id),
+            }
+
+        resp = self._update_role(ws_admin_client, payload)
+
+        if allowed:
+            assert resp.status_code == status.HTTP_200_OK, resp.json()
+            assert self._seat(target, workspace).level == new_level
+        else:
+            self._refused_by_service(resp)
+            assert self._seat(target, workspace).level == current_level
+
+    def test_org_admin_grants_unmanaged_workspace_as_before(
+        self, organization, workspace, second_workspace
+    ):
+        admin = _make_user(
+            organization, "scope-org-admin@futureagi.com", "Admin", Level.ADMIN
+        )
+        target = _make_user(
+            organization, "scope-target-4@futureagi.com", "Viewer", Level.VIEWER
+        )
+
+        resp = self._update_role(
+            _make_client(admin, workspace),
+            {
+                "user_id": str(target.id),
+                "org_level": Level.VIEWER,
+                "workspace_access": [
+                    {
+                        "workspace_id": str(second_workspace.id),
+                        "level": Level.WORKSPACE_ADMIN,
+                    }
+                ],
+            },
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        seat = self._seat(target, second_workspace)
+        assert seat.is_active is True
+        assert seat.level == Level.WORKSPACE_ADMIN
+
+    def test_org_admin_edit_keeps_pending_inviter(
+        self, user, organization, workspace, second_workspace
+    ):
+        admin = _make_user(
+            organization, "scope-org-admin-2@futureagi.com", "Admin", Level.ADMIN
+        )
+        target, invite = self._pending_target(
+            organization,
+            "scope-pending-2@futureagi.com",
+            user,
+            Level.VIEWER,
+            [(second_workspace, Level.WORKSPACE_ADMIN)],
+        )
+
+        resp = self._update_role(
+            _make_client(admin, workspace),
+            {
+                "user_id": str(target.id),
+                "org_level": Level.VIEWER,
+                "workspace_access": [
+                    {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
+                ],
+            },
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        invite.refresh_from_db()
+        assert invite.workspace_access == [
+            {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
+        ]
+        assert invite.invited_by_id == user.id
+
+    def test_ws_admin_cannot_edit_admin_invite_listing_unmanaged_workspace(
+        self, user, ws_admin_client, organization, workspace, second_workspace
+    ):
+        target, invite = self._pending_target(
+            organization,
+            "scope-pending-3@futureagi.com",
+            user,
+            Level.VIEWER,
+            [
+                (workspace, Level.WORKSPACE_VIEWER),
+                (second_workspace, Level.WORKSPACE_VIEWER),
+            ],
+        )
+        original_access = list(invite.workspace_access)
+
+        # The requested entry alone is one the actor may set.
+        resp = self._update_role(
+            ws_admin_client,
+            {
+                "user_id": str(target.id),
+                "org_level": Level.VIEWER,
+                "workspace_access": [
+                    {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
+                ],
+            },
+        )
+
+        self._refused_by_service(resp)
+        invite.refresh_from_db()
+        assert invite.workspace_access == original_access
+        assert invite.invited_by_id == user.id
+        assert self._seat(target, workspace).level == Level.WORKSPACE_VIEWER
+
+    @pytest.mark.parametrize(
+        "invite_level, entry_level",
+        [
+            # A workspace admin entry, the actor's own level there.
+            (Level.VIEWER, Level.WORKSPACE_ADMIN),
+            # The actor's own org level.
+            (Level.MEMBER, Level.WORKSPACE_VIEWER),
+        ],
+    )
+    def test_ws_admin_cannot_edit_admin_invite_at_or_above_own_level(
+        self,
+        user,
+        ws_admin_client,
+        organization,
+        workspace,
+        invite_level,
+        entry_level,
+    ):
+        target, invite = self._pending_target(
+            organization,
+            "scope-pending-4@futureagi.com",
+            user,
+            invite_level,
+            [(workspace, entry_level)],
+        )
+        original_access = list(invite.workspace_access)
+
+        # An org level change only; no workspace entry is requested.
+        resp = self._update_role(
+            ws_admin_client,
+            {"user_id": str(target.id), "org_level": Level.VIEWER},
+        )
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+        invite.refresh_from_db()
+        assert invite.level == invite_level
+        assert invite.workspace_access == original_access
+        assert invite.invited_by_id == user.id
+
+    @pytest.mark.parametrize("form", ["workspace_access", "ws_level"])
+    def test_ws_admin_edit_of_admin_invite_records_actor_as_inviter(
+        self, user, ws_admin, ws_admin_client, organization, workspace, form
+    ):
+        target, invite = self._pending_target(
+            organization,
+            "scope-pending-5@futureagi.com",
+            user,
+            Level.VIEWER,
+            [(workspace, Level.WORKSPACE_VIEWER)],
+        )
+        if form == "workspace_access":
+            payload = {
+                "user_id": str(target.id),
+                "org_level": Level.VIEWER,
+                "workspace_access": [
+                    {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
+                ],
+            }
+        else:
+            payload = {
+                "user_id": str(target.id),
+                "ws_level": Level.WORKSPACE_MEMBER,
+                "workspace_id": str(workspace.id),
+            }
+
+        resp = self._update_role(ws_admin_client, payload)
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        invite.refresh_from_db()
+        assert invite.workspace_access == [
+            {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
+        ]
+        assert invite.invited_by_id == ws_admin.id
