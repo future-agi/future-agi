@@ -51,13 +51,22 @@ export default function ImagineTab({
   const { mutate: createSavedView, isPending: isSaving } =
     useCreateSavedView(projectId);
 
-  // Load saved widgets when tab changes (savedViewId changes)
-  const prevViewIdRef = useRef(savedViewId);
+  // Load saved widgets when the view changes. The store outlives this tab (it
+  // unmounts while another drawer tab is shown), so on mount compare against
+  // the view whose widgets the store holds. After that, track this tab's own
+  // view: another mounted tab writing the shared store must not make this one
+  // reload, or two tabs on different views would keep replacing each other.
+  const prevViewIdRef = useRef(undefined);
   useEffect(() => {
-    const viewChanged = savedViewId !== prevViewIdRef.current;
-    prevViewIdRef.current = savedViewId;
+    const viewId = savedViewId ?? null;
+    const prevViewId =
+      prevViewIdRef.current === undefined
+        ? (useImagineStore.getState()._savedViewId ?? null)
+        : prevViewIdRef.current;
+    prevViewIdRef.current = viewId;
+    if (viewId === prevViewId && widgets.length > 0) return;
 
-    if (savedWidgets?.length && (viewChanged || widgets.length === 0)) {
+    if (savedWidgets?.length) {
       replaceAll(savedWidgets);
     }
     if (savedConversationId) {
