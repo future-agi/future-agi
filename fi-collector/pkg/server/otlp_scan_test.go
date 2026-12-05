@@ -189,7 +189,9 @@ func randValue(r *rand.Rand, v pcommon.Value, depth int) {
 }
 
 func randAttrs(r *rand.Rand, m pcommon.Map) {
-	keys := []string{"input.value", "output.value", "user.id", "session.id", "user.metadata", "service.name", "fi.project_id"}
+	keys := []string{"input.value", "output.value", "span.input", "gen_ai.prompt", "gen_ai.input.messages",
+		"span.output", "gen_ai.completion", "gen_ai.output.messages",
+		"user.id", "session.id", "user.metadata", "service.name", "fi.project_id"}
 	for n := r.Intn(6); n > 0; n-- {
 		k := randString(r)
 		if r.Intn(3) == 0 {

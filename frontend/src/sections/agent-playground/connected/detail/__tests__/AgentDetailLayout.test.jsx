@@ -39,6 +39,16 @@ vi.mock("src/utils/axios", () => ({
 const auth = { role: "Owner" };
 vi.mock("src/auth/hooks", () => ({ useAuthContext: () => auth }));
 
+let epochsAllowed = true;
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useFeatureAllowed: (feature) => ({
+    allowed: feature === "fix_my_agent" ? epochsAllowed : true,
+    isLoading: false,
+    isError: false,
+  }),
+}));
+
 const enqueueSnackbar = vi.fn();
 vi.mock("notistack", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -76,7 +86,9 @@ const renderAt = (url) => {
                 path="environments"
                 element={<Tab name="environments" />}
               />
+              <Route path="epochs" element={<Tab name="epochs" />} />
               <Route path="constraints" element={<Tab name="constraints" />} />
+              <Route path="connections" element={<Tab name="connections" />} />
             </Route>
             <Route path="*" element={<div data-testid="elsewhere" />} />
           </Routes>
@@ -134,6 +146,7 @@ beforeEach(() => {
   axios.delete.mockReset();
   enqueueSnackbar.mockReset();
   auth.role = "Owner";
+  epochsAllowed = true;
 });
 
 describe("agentDetailTabs", () => {
@@ -398,22 +411,41 @@ describe("AgentDetailLayout", () => {
     ).toBeInTheDocument();
   });
 
-  it("hides Constraints when fix_my_agent is not entitled, and hides Improvements and Connections", async () => {
-    serve(HOSTED, { epochsAllowed: false });
+  it("shows Connections and hides Epochs and Constraints when fix_my_agent is not allowed", async () => {
+    epochsAllowed = false;
+    serve(HOSTED);
     renderAt(`${base(HOSTED)}/overview`);
     await screen.findByRole("tab", { name: "Overview" });
-    ["Constraints", "Improvements", "Connections"].forEach((name) => {
+    expect(
+      screen.getByRole("tab", { name: "Connections" }),
+    ).toBeInTheDocument();
+    ["Epochs", "Constraints", "Improvements"].forEach((name) => {
       expect(
         screen.queryByRole("tab", { name: new RegExp(name) }),
       ).not.toBeInTheDocument();
     });
   });
 
-  it("shows Constraints tab when fix_my_agent is entitled and navigates to it", async () => {
-    serve(CODE, { epochsAllowed: true });
+  it("opens Connections on a hosted agent", async () => {
+    serve(HOSTED);
+    renderAt(`${base(HOSTED)}/connections`);
+    await screen.findByTestId("tab-connections");
+    expect(currentLocation.pathname).toBe(`${base(HOSTED)}/connections`);
+  });
+
+  it("shows the Epochs tab when fix_my_agent is allowed and opens it by path", async () => {
+    serve(HOSTED);
+    renderAt(`${base(HOSTED)}/overview?v=v1-id`);
+    fireEvent.click(await screen.findByRole("tab", { name: "Epochs" }));
+    await screen.findByTestId("tab-epochs");
+    expect(currentLocation.pathname).toBe(`${base(HOSTED)}/epochs`);
+    expect(currentLocation.search).toBe("?v=v1-id");
+  });
+
+  it("shows the Constraints tab when fix_my_agent is allowed and navigates to it", async () => {
+    serve(CODE);
     renderAt(`${base(CODE)}/overview`);
-    const tab = await screen.findByRole("tab", { name: "Constraints" });
-    fireEvent.click(tab);
+    fireEvent.click(await screen.findByRole("tab", { name: "Constraints" }));
     await screen.findByTestId("tab-constraints");
     expect(currentLocation.pathname).toBe(`${base(CODE)}/constraints`);
   });
@@ -482,6 +514,18 @@ describe("AgentDetailLayout", () => {
     renderAt(`${base(HOSTED)}/overview?v=v1-id`);
     fireEvent.click(await screen.findByRole("tab", { name: "Definition" }));
     await screen.findByTestId("tab-definition");
+    expect(currentLocation.search).toBe("?v=v1-id");
+  });
+
+  it("drops tab-local filters and keeps only ?v= when leaving the Epochs tab", async () => {
+    serve(HOSTED);
+    renderAt(
+      `${base(HOSTED)}/epochs?v=v1-id&environment=env-1&status=ready&search=flight&page=2`,
+    );
+    await screen.findByTestId("tab-epochs");
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    await screen.findByTestId("tab-overview");
+    expect(currentLocation.pathname).toBe(`${base(HOSTED)}/overview`);
     expect(currentLocation.search).toBe("?v=v1-id");
   });
 

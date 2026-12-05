@@ -93,6 +93,11 @@ export const mapAgentDetail = (raw) => ({
   name: raw.agent_name,
   assistantId: raw.assistant_id || null,
   provider: raw.provider || null,
+  apiKey: raw.api_key || null,
+  websocketUrl: raw.websocket_url || null,
+  livekitUrl: raw.livekit_url || null,
+  livekitAgentName: raw.livekit_agent_name || null,
+  livekitApiKey: raw.livekit_api_key || null,
   createdAt: raw.created_at ?? null,
   activeVersionId: raw.active_version?.id ?? null,
   activeVersionNumber: raw.active_version?.version_number ?? null,
@@ -307,7 +312,7 @@ const listAgentEnvironments = async (agentId) => {
   }
 };
 
-export function useAgentEnvironments(agentId) {
+export function useAgentEnvironments(agentId, { enabled = true } = {}) {
   return useQuery({
     queryKey: ["agents", "environments", agentId],
     queryFn: () => listAgentEnvironments(agentId),
@@ -324,7 +329,7 @@ export function useAgentEnvironments(agentId) {
         policy: toPolicy(e.agent_policy),
         lastRun: e.last_run ? toRun(e.last_run) : null,
       })),
-    enabled: !!agentId,
+    enabled: !!agentId && enabled,
   });
 }
 
@@ -400,6 +405,19 @@ export function useUpdateAgentConstraints(agentId) {
         queryKey: agentDetailQueryKey(agentId),
       });
     },
+  });
+}
+
+export function useEditAgentConnection(agentId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body) =>
+      axios.put(endpoints.agentDefinitions.edit(agentId), body),
+    onSuccess: () =>
+      Promise.all([
+        invalidateVersions(queryClient, agentId),
+        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+      ]),
   });
 }
 
@@ -514,7 +532,11 @@ export function useChangeVersion(agentId) {
       ).data,
     // The values sent are not kept once the form is gone.
     gcTime: 0,
-    onSuccess: () => invalidateVersions(queryClient, agentId),
+    onSuccess: () =>
+      Promise.all([
+        invalidateVersions(queryClient, agentId),
+        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+      ]),
   });
 }
 
