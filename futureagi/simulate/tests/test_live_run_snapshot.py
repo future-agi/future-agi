@@ -2110,3 +2110,139 @@ def test_cached_snapshot_overlays_fresh_heartbeat_liveness_without_invalidating_
         2.0, abs=0.05
     )
     assert cached_snapshot["run"]["last_event_at"] != initial_last_event_at
+
+
+def test_write_liveness_cache_uses_atomic_redis_lua_eval_and_prevents_regression(
+    organization, workspace
+):
+    from simulate.selectors.live_run import (
+        _LIVENESS_UPDATE_LUA,
+        _read_liveness_cache,
+        _write_liveness_cache,
+    )
+
+    execution_id = str(uuid.uuid4())
+    t_old = datetime(2026, 12, 5, 10, 0, 10, tzinfo=UTC)
+    t_new = datetime(2026, 12, 5, 10, 0, 25, 123456, tzinfo=UTC)
+
+    class _FakeAtomicRedisClient:
+        def __init__(self) -> None:
+            self.hashes: dict[str, dict[str, str]] = {}
+            self.ttls: dict[str, int] = {}
+            self.eval_calls: list[tuple[str, int, tuple[str, ...]]] = []
+            self._lock = threading.Lock()
+
+        def eval(self, script: str, numkeys: int, *args: str):
+            assert script == _LIVENESS_UPDATE_LUA
+            assert numkeys == 1
+            key, ts_arg, iso_arg, cursor_arg, ttl_arg = args
+            self.eval_calls.append((script, numkeys, args))
+            incoming_ts_us = int(ts_arg)
+            incoming_cursor = int(cursor_arg)
+            with self._lock:
+                bucket = self.hashes.setdefault(key, {})
+                cur_ts_us = int(bucket.get("ts_us", "-1"))
+                cur_cursor = int(bucket.get("cursor", "-1"))
+                if incoming_ts_us >= 0 and incoming_ts_us > cur_ts_us and iso_arg:
+                    bucket["ts_us"] = ts_arg
+                    bucket["last_event_at"] = iso_arg
+                if incoming_cursor > 0 and incoming_cursor > cur_cursor:
+                    bucket["cursor"] = cursor_arg
+                self.ttls[key] = int(ttl_arg)
+                return [bucket.get("last_event_at", ""), bucket.get("cursor", "")]
+
+        def hmget(self, key: str, *fields: str):
+            with self._lock:
+                bucket = self.hashes.get(key, {})
+                return [
+                    bucket[f].encode("utf-8") if f in bucket else None for f in fields
+                ]
+
+    fake_redis = _FakeAtomicRedisClient()
+    with patch(
+        "simulate.selectors.live_run._get_liveness_redis_client",
+        return_value=fake_redis,
+    ):
+        _write_liveness_cache(
+            execution_id,
+            last_event_at=t_new.isoformat().replace("+00:00", "Z"),
+            cursor=12,
+        )
+        # Older out-of-order write must NEVER regress last_event_at or cursor.
+        _write_liveness_cache(
+            execution_id,
+            last_event_at=t_old.isoformat().replace("+00:00", "Z"),
+            cursor=9,
+        )
+        read_back = _read_liveness_cache(execution_id)
+
+    assert len(fake_redis.eval_calls) == 2
+    assert read_back == {
+        "last_event_at": t_new.isoformat().replace("+00:00", "Z"),
+        "cursor": 12,
+    }
+
+
+def test_write_liveness_cache_local_lock_prevents_overlapping_callback_regression():
+    from django.core.cache.backends.locmem import LocMemCache
+
+    from simulate.selectors.live_run import (
+        _read_liveness_cache,
+        _write_liveness_cache,
+    )
+
+    execution_id = str(uuid.uuid4())
+    t_base = datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC)
+    t_old = datetime(2026, 12, 5, 10, 0, 10, tzinfo=UTC)
+    t_new = datetime(2026, 12, 5, 10, 0, 25, tzinfo=UTC)
+
+    local_cache = LocMemCache(f"liveness-lock-test-{uuid.uuid4().hex}", {})
+    orig_get = local_cache.get
+    first_reader_entered = threading.Event()
+    release_first_reader = threading.Event()
+    get_call_count = 0
+
+    def _delayed_first_get(key, *args, **kwargs):
+        nonlocal get_call_count
+        result = orig_get(key, *args, **kwargs)
+        if execution_id in str(key):
+            get_call_count += 1
+            if get_call_count == 1:
+                first_reader_entered.set()
+                release_first_reader.wait(timeout=2.0)
+        return result
+
+    errors: list[BaseException] = []
+
+    def _run_write(ts: datetime, cursor: int) -> None:
+        try:
+            _write_liveness_cache(
+                execution_id,
+                last_event_at=ts.isoformat().replace("+00:00", "Z"),
+                cursor=cursor,
+            )
+        except BaseException as exc:  # pragma: no cover
+            errors.append(exc)
+
+    with patch("simulate.selectors.live_run.cache", local_cache):
+        _write_liveness_cache(
+            execution_id,
+            last_event_at=t_base.isoformat().replace("+00:00", "Z"),
+            cursor=1,
+        )
+        with patch.object(local_cache, "get", side_effect=_delayed_first_get):
+            older_thread = threading.Thread(target=_run_write, args=(t_old, 5))
+            newer_thread = threading.Thread(target=_run_write, args=(t_new, 10))
+            older_thread.start()
+            assert first_reader_entered.wait(timeout=2.0)
+            newer_thread.start()
+            threading.Event().wait(0.05)
+            release_first_reader.set()
+            older_thread.join(timeout=5.0)
+            newer_thread.join(timeout=5.0)
+
+        assert not errors
+        assert _read_liveness_cache(execution_id) == {
+            "last_event_at": t_new.isoformat().replace("+00:00", "Z"),
+            "cursor": 10,
+        }

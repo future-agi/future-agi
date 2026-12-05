@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import logging
+import threading
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any, TypedDict, cast
 
@@ -416,9 +417,87 @@ def invalidate_live_run_snapshot(
     )
 
 
+_UTC_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_LIVENESS_LOCAL_LOCK = threading.Lock()
+_LIVENESS_UPDATE_LUA = """
+local key = KEYS[1]
+local incoming_ts_us = tonumber(ARGV[1]) or -1
+local incoming_iso = ARGV[2] or ""
+local incoming_cursor = tonumber(ARGV[3]) or -1
+local ttl = tonumber(ARGV[4]) or 300
+
+local cur_ts_us = tonumber(redis.call("HGET", key, "ts_us")) or -1
+local cur_cursor = tonumber(redis.call("HGET", key, "cursor")) or -1
+
+local changed = false
+if incoming_ts_us >= 0 and incoming_ts_us > cur_ts_us and incoming_iso ~= "" then
+    redis.call("HSET", key, "ts_us", ARGV[1], "last_event_at", incoming_iso)
+    changed = true
+end
+if incoming_cursor > 0 and incoming_cursor > cur_cursor then
+    redis.call("HSET", key, "cursor", ARGV[3])
+    changed = true
+end
+if changed or redis.call("EXISTS", key) == 1 then
+    redis.call("EXPIRE", key, ttl)
+end
+return {
+    redis.call("HGET", key, "last_event_at") or "",
+    redis.call("HGET", key, "cursor") or "",
+}
+"""
+
+
+def _timestamp_to_epoch_us(value: datetime | None) -> int | None:
+    if value is None:
+        return None
+    aware = (
+        value.astimezone(UTC) if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    )
+    return (aware - _UTC_EPOCH) // timedelta(microseconds=1)
+
+
+def _decode_redis_str(raw: object) -> str | None:
+    if isinstance(raw, bytes):
+        decoded = raw.decode("utf-8", errors="ignore")
+        return decoded or None
+    if isinstance(raw, str):
+        return raw or None
+    return None
+
+
+def _get_liveness_redis_client(*, write: bool = True) -> Any | None:
+    client_wrapper = getattr(cache, "client", None)
+    get_client = getattr(client_wrapper, "get_client", None)
+    if not callable(get_client):
+        return None
+    return get_client(write=write)
+
+
+def _redis_liveness_raw_key(liveness_key: str) -> str:
+    make_key = getattr(cache, "make_key", None)
+    if callable(make_key):
+        return str(make_key(liveness_key))
+    return liveness_key
+
+
 def _read_liveness_cache(test_execution_id: str) -> dict[str, Any] | None:
     liveness_key = live_run_liveness_cache_key(test_execution_id)
     try:
+        redis_client = _get_liveness_redis_client(write=False)
+        if redis_client is not None:
+            raw_key = _redis_liveness_raw_key(liveness_key)
+            raw_iso, raw_cursor = redis_client.hmget(raw_key, "last_event_at", "cursor")
+            last_event_at = _decode_redis_str(raw_iso)
+            cursor_text = _decode_redis_str(raw_cursor)
+            parsed_cursor = (
+                int(cursor_text)
+                if cursor_text is not None and cursor_text.isdigit()
+                else None
+            )
+            if last_event_at is None and parsed_cursor is None:
+                return None
+            return {"last_event_at": last_event_at, "cursor": parsed_cursor}
         raw = cache.get(liveness_key)
     except Exception:
         logger.warning(
@@ -437,32 +516,59 @@ def _write_liveness_cache(
     cursor: int | None,
 ) -> None:
     liveness_key = live_run_liveness_cache_key(test_execution_id)
-    existing = _read_liveness_cache(test_execution_id) or {}
-    merged_last_event_at = existing.get("last_event_at")
-    if isinstance(last_event_at, str) and last_event_at:
-        incoming_dt = _parse_timestamp(last_event_at)
-        existing_dt = _parse_timestamp(merged_last_event_at)
-        if incoming_dt is not None and (
-            existing_dt is None or incoming_dt > existing_dt
-        ):
-            merged_last_event_at = last_event_at
-
-    existing_cursor = existing.get("cursor")
-    merged_cursor = (
-        existing_cursor
-        if isinstance(existing_cursor, int) and not isinstance(existing_cursor, bool)
-        else None
+    incoming_dt = _parse_timestamp(last_event_at)
+    incoming_ts_us = _timestamp_to_epoch_us(incoming_dt)
+    incoming_cursor = (
+        cursor
+        if isinstance(cursor, int) and not isinstance(cursor, bool) and cursor > 0
+        else -1
     )
-    if isinstance(cursor, int) and not isinstance(cursor, bool) and cursor > 0:
-        if merged_cursor is None or cursor > merged_cursor:
-            merged_cursor = cursor
 
     try:
-        cache.set(
-            liveness_key,
-            {"last_event_at": merged_last_event_at, "cursor": merged_cursor},
-            timeout=LIVE_RUN_SNAPSHOT_TERMINAL_TTL_SECONDS,
-        )
+        redis_client = _get_liveness_redis_client(write=True)
+        if redis_client is not None:
+            raw_key = _redis_liveness_raw_key(liveness_key)
+            redis_client.eval(
+                _LIVENESS_UPDATE_LUA,
+                1,
+                raw_key,
+                str(incoming_ts_us if incoming_ts_us is not None else -1),
+                last_event_at if incoming_ts_us is not None and last_event_at else "",
+                str(incoming_cursor),
+                str(LIVE_RUN_SNAPSHOT_TERMINAL_TTL_SECONDS),
+            )
+            return
+
+        with _LIVENESS_LOCAL_LOCK:
+            raw_existing = cache.get(liveness_key)
+            existing = raw_existing if isinstance(raw_existing, dict) else {}
+            merged_last_event_at = existing.get("last_event_at")
+            if (
+                incoming_dt is not None
+                and isinstance(last_event_at, str)
+                and last_event_at
+            ):
+                existing_dt = _parse_timestamp(merged_last_event_at)
+                if existing_dt is None or incoming_dt > existing_dt:
+                    merged_last_event_at = last_event_at
+
+            existing_cursor = existing.get("cursor")
+            merged_cursor = (
+                existing_cursor
+                if isinstance(existing_cursor, int)
+                and not isinstance(existing_cursor, bool)
+                else None
+            )
+            if incoming_cursor > 0 and (
+                merged_cursor is None or incoming_cursor > merged_cursor
+            ):
+                merged_cursor = incoming_cursor
+
+            cache.set(
+                liveness_key,
+                {"last_event_at": merged_last_event_at, "cursor": merged_cursor},
+                timeout=LIVE_RUN_SNAPSHOT_TERMINAL_TTL_SECONDS,
+            )
     except Exception:
         logger.warning(
             "live_run_liveness_cache_write_failed",
