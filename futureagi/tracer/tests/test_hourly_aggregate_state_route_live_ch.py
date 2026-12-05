@@ -287,7 +287,9 @@ def _widget_statement(project_id, window_start, window_end) -> str:
     analytics = _CapturingAnalytics()
     config = {
         "project_ids": [str(project_id)],
-        "time_range": {"start": window_start, "end": window_end},
+        # The keys the dashboard reads; any other shape falls back to the
+        # last 30 days ending now, whose partial last hour is read from rows.
+        "time_range": {"custom_start": window_start, "custom_end": window_end},
         "granularity": "day",
         "metrics": [
             {
