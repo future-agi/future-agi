@@ -4,6 +4,7 @@
 
 ### Bug Fixes
 
+- **sdk:** A standalone evaluation now returns its graded answer with `skipped_step` when saving the row, starting error localization, or attaching the result to a span fails after charging, instead of failing with a 500. A batched evaluation that stops before grading or charging an item now includes `completed_results` and `failed_index` on its 500 response, matching 400, 402, and 429 batch stops.
 - **evals:** Versions of an evaluation now keep its choices and whether several may be picked; restoring a version or setting it as the default restores them.
 - **integrations:** GitHub connection views now use only the organization and workspace the request is signed in to, and no longer fall back to another organization of the user when none is set.
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
