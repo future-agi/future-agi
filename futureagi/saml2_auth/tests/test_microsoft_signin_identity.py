@@ -613,6 +613,32 @@ def test_inactive_existing_user_without_link_is_refused(
 
 
 @pytest.mark.django_db
+def test_inactive_account_on_any_proven_address_refuses_sign_up(
+    identity_server, existing_user
+):
+    # Two proven addresses: the sign-in name has no account, and Graph mail
+    # belongs to an inactive account. The sign-in is refused; no new account is
+    # made beside the inactive one and nothing is linked.
+    existing_user.is_active = False
+    existing_user.save(update_fields=["is_active"])
+    identity_server["domains"] = [DOMAIN]
+    identity_server["profile"] = {
+        "displayName": PROFILE,
+        "mail": EMAIL,
+        "userPrincipalName": SIGN_IN_NAME,
+    }
+    identity_server["issue"](
+        claims={"preferred_username": SIGN_IN_NAME}, omit=("email",)
+    )
+    before, users = AuthToken.objects.count(), User.objects.count()
+    client, response = _callback()
+    _assert_refused(client, response, before, GENERIC)
+    assert User.objects.count() == users
+    assert not User.objects.filter(email__iexact=SIGN_IN_NAME).exists()
+    assert not MicrosoftIdentityLink.objects.exists()
+
+
+@pytest.mark.django_db
 def test_link_to_another_user_is_refused(identity_server, existing_user, monkeypatch):
     other = User.objects.create_user(
         email=f"ms-other@{DOMAIN}",

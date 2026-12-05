@@ -1179,11 +1179,14 @@ def _microsoft_email(claims, profile, domains):
     looked up by it, so an unproven address never changes which address is
     used or whether the sign-in is refused. The first proven candidate that
     matches an active user is used, so a work account whose sign-in name
-    differs from its mail still finds its account. With no match, the first
-    proven candidate is used for sign-up. With no proven candidate, the
-    address is None and no account has been looked up.
+    differs from its mail still finds its account. With no active match, a
+    proven candidate that belongs to an inactive account refuses the sign-in
+    (a new account is never made beside it). Otherwise the first proven
+    candidate is used for sign-up. With no proven candidate, the address is
+    None and no account has been looked up.
     """
     first = (None, None)
+    inactive = False
     seen = set()
     for email, source in _microsoft_addresses(claims, profile):
         # The first source of an address carries every proof a later one could.
@@ -1192,13 +1195,17 @@ def _microsoft_email(claims, profile, domains):
         seen.add(email.lower())
         if not _microsoft_domain_proven(claims, email, source, domains):
             continue
-        user = User.objects.filter(email__iexact=email, is_active=True).first()
-        if user is not None:
+        user = User.objects.filter(email__iexact=email).order_by("-is_active").first()
+        if user is not None and user.is_active:
             return email, user
+        if user is not None:
+            inactive = True
         if first[0] is None:
             first = (email, None)
     if not seen:
         raise Exception("Email not found in Microsoft account.")
+    if inactive:
+        raise Exception("User is no longer active.")
     return first
 
 
