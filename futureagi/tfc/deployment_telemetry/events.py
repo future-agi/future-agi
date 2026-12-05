@@ -8,8 +8,12 @@ six-hour aggregate heartbeat remains the reconciliation/liveness signal.
 from __future__ import annotations
 
 import hashlib
+import json
+import os
+import stat
 import threading
-from datetime import UTC, datetime
+import time
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -17,6 +21,7 @@ import structlog
 from django.db import close_old_connections
 from django.utils import timezone
 
+from tfc.deployment_telemetry.buffer import _refuse, _trusted
 from tfc.deployment_telemetry.config import (
     detect_deployment_type,
     get_telemetry_buffer_dir,
@@ -78,6 +83,21 @@ EVENT_PROPERTY_KEYS = frozenset(
         "version",
     }
 )
+_GONE_PAUSE_SECONDS = 6 * 3600
+_CLIENT_BACKOFF = (60, 6 * 3600)
+_SERVER_BACKOFF = (30, 3600)
+# The receiver answered and called the batch itself invalid; resending the same
+# bytes can never succeed, so the batch is dropped instead of retried.
+_DROP_STATUSES = frozenset({400, 413, 422})
+# An endpoint or proxy that rejects every batch must not empty the outbox: after
+# this many consecutive drops the next rejected batch is kept and delivery
+# pauses for _GONE_PAUSE_SECONDS, which allows at most this many drops per pause
+# window. Any 2xx resets the count.
+MAX_CONSECUTIVE_DROPS = 3
+PRUNE_WHILE_PAUSED_SECONDS = 600
+_COOLDOWN_CACHE_TTL = 30.0
+_cooldown_cache: tuple[str, float, datetime | None] | None = None
+_last_paused_flush: float | None = None
 _flush_lock = threading.Lock()
 _flush_thread_lock = threading.Lock()
 _flush_thread: threading.Thread | None = None
@@ -162,6 +182,213 @@ def _store_event(event: dict) -> bool:
         return False
 
 
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _cooldown_dir():
+    """The ownership-checked events directory, or None when it is not trusted."""
+    directory = get_telemetry_buffer_dir() / "events"
+    if not _trusted(directory):
+        _refuse(directory)
+        return None
+    return directory
+
+
+def _cooldown_name(instance_id) -> str:
+    # Per install: two installs may share one buffer directory.
+    return f"events-cooldown-{instance_id}.json"
+
+
+def _cooldown_path(instance_id):
+    return get_telemetry_buffer_dir() / "events" / _cooldown_name(instance_id)
+
+
+def _max_window(status) -> int:
+    client_error = isinstance(status, int) and 400 <= status < 500
+    return _GONE_PAUSE_SECONDS if client_error else _SERVER_BACKOFF[1]
+
+
+def _read_cooldown(instance_id) -> dict | None:
+    """Read the pause file; None if absent, bad, or not a regular file."""
+    directory = _cooldown_dir()
+    if directory is None:
+        return None
+    try:
+        fd = os.open(
+            directory / _cooldown_name(instance_id),
+            os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+        )
+        with os.fdopen(fd, encoding="utf-8") as file:
+            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                return None
+            state = json.loads(file.read(4096))
+        datetime.fromisoformat(state["until"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return state if isinstance(state, dict) else None
+
+
+def _parse_time(value) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(value)
+    except (ValueError, TypeError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _cooldown_until(instance_id, fresh: bool = False) -> datetime | None:
+    """Cooldown end, cached ~30s per process unless ``fresh`` is set.
+
+    Each file carries the ``written_at`` it was created with.  A file whose
+    ``until`` is further than one window past ``written_at`` (or that has no
+    ``written_at``, or one in the future) is treated as expired, so a stale or
+    tampered file can never pause delivery longer than one window.
+    """
+    global _cooldown_cache
+    key = str(_cooldown_path(instance_id))
+    cached = _cooldown_cache
+    in_date = cached and time.monotonic() - cached[1] < _COOLDOWN_CACHE_TTL
+    if cached and in_date and cached[0] == key and not fresh:
+        return cached[2]
+    until = None
+    state = _read_cooldown(instance_id)
+    if state is not None:
+        until = _parse_time(state["until"])
+        written_at = _parse_time(state.get("written_at"))
+        window = timedelta(seconds=_max_window(state.get("last_status")))
+        if (
+            until is None
+            or written_at is None
+            or written_at > _now() + timedelta(seconds=60)
+            or until > written_at + window
+        ):
+            until = None
+    _cooldown_cache = (key, time.monotonic(), until)
+    return until
+
+
+def _events_paused(instance_id, fresh: bool = False) -> bool:
+    until = _cooldown_until(instance_id, fresh)
+    return until is not None and _now() < until
+
+
+def _clear_cooldown(instance_id) -> None:
+    global _cooldown_cache
+    _cooldown_cache = None
+    try:
+        directory = _cooldown_dir()
+        if directory is not None:
+            (directory / _cooldown_name(instance_id)).unlink(missing_ok=True)
+    except OSError:
+        logger.warning("deployment_telemetry_cooldown_clear_failed", exc_info=True)
+
+
+def _cooldown_seconds(status: int | None, retry_after: float | None, failures: int):
+    if status in (404, 410):
+        return _GONE_PAUSE_SECONDS
+    if status == 429:
+        seconds = retry_after if retry_after and retry_after > 0 else 60
+        return min(seconds, _GONE_PAUSE_SECONDS)
+    client_error = status is not None and 400 <= status < 500
+    base, cap = _CLIENT_BACKOFF if client_error else _SERVER_BACKOFF
+    return min(base * 2 ** min(failures - 1, 20), cap)
+
+
+def _drop_count(state: dict) -> int:
+    try:
+        return min(max(int(state.get("drops", 0)), 0), MAX_CONSECUTIVE_DROPS)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _write_cooldown(
+    instance_id, *, seconds: float, failures: int, drops: int, status
+) -> None:
+    """Persist the per-install delivery state. Caller holds the flush lock."""
+    global _cooldown_cache
+    directory = _cooldown_dir()
+    if directory is None:
+        _cooldown_cache = None
+        return
+    # One clock read: until must be exactly written_at + seconds, or a pause as
+    # long as its window would read as over-window and expire at once.
+    now = _now()
+    state = {
+        "written_at": now.isoformat(),
+        "until": (now + timedelta(seconds=seconds)).isoformat(),
+        "failures": failures,
+        "drops": drops,
+        "last_status": status,
+    }
+    path = directory / _cooldown_name(instance_id)
+    tmp = directory / f".{path.name}.{os.getpid()}.{uuid4().hex}.tmp"
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            file.write(json.dumps(state))
+        os.replace(tmp, path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        logger.warning("deployment_telemetry_cooldown_write_failed", exc_info=True)
+    _cooldown_cache = None
+
+
+def _start_cooldown(instance_id, response) -> None:
+    """Persist a pause after a failed POST. Caller holds the flush lock."""
+    previous = _read_cooldown(instance_id) or {}
+    try:
+        failures = min(max(int(previous.get("failures", 0)), 0), 32) + 1
+    except (TypeError, ValueError, OverflowError):
+        failures = 1
+    seconds = _cooldown_seconds(response.status_code, response.retry_after, failures)
+    _write_cooldown(
+        instance_id,
+        seconds=seconds,
+        failures=failures,
+        drops=_drop_count(previous),
+        status=response.status_code,
+    )
+
+
+def _handle_rejected_batch(instance_id, response, paths) -> None:
+    """The receiver called the batch invalid: drop it, but only a bounded number
+    of times in a row. Caller holds the flush lock."""
+    drops = _drop_count(_read_cooldown(instance_id) or {})
+    if drops >= MAX_CONSECUTIVE_DROPS:
+        # Keep the batch. The count restarts, so the next window drops at most
+        # MAX_CONSECUTIVE_DROPS batches before pausing again.
+        _write_cooldown(
+            instance_id,
+            seconds=_GONE_PAUSE_SECONDS,
+            failures=0,
+            drops=0,
+            status=response.status_code,
+        )
+        logger.warning(
+            "deployment_telemetry_events_drop_limit_reached",
+            status_code=response.status_code,
+            count=len(paths),
+        )
+        return
+    for path in paths:
+        delete_event(path)
+    # Not a pause (until is now): only the failure count resets and the drop
+    # count advances.
+    _write_cooldown(
+        instance_id,
+        seconds=0,
+        failures=0,
+        drops=drops + 1,
+        status=response.status_code,
+    )
+    logger.warning(
+        "deployment_telemetry_events_dropped",
+        status_code=response.status_code,
+        count=len(paths),
+    )
+
+
 def _flush_events() -> int:
     if telemetry_is_disabled() or not is_self_hosted_deployment():
         return 0
@@ -172,10 +399,17 @@ def _flush_events() -> int:
             state = DeploymentTelemetryState.objects.values(
                 "instance_id", "instance_secret"
             ).first()
-            if not state or not state["instance_secret"]:
+            if not state:
                 return 0
             instance_id = str(state["instance_id"])
+            # Cap and age out the outbox even for an install with no secret.
             prune_events(instance_id=instance_id)
+            if not state["instance_secret"]:
+                return 0
+            # Re-read the file under the lock: another process may have just
+            # recorded a pause that this process's cache has not seen.
+            if _events_paused(instance_id, fresh=True):
+                return 0
             events = []
             paths = []
             for path in pending_events(EVENT_BATCH_SIZE, instance_id=instance_id):
@@ -203,8 +437,13 @@ def _flush_events() -> int:
             response = TelemetryClient(secret=state["instance_secret"]).post(
                 EVENT_ENDPOINT, payload
             )
-            if not response.ok:
+            if not response.ok and response.status_code in _DROP_STATUSES:
+                _handle_rejected_batch(instance_id, response, paths)
                 return 0
+            if not response.ok:
+                _start_cooldown(instance_id, response)
+                return 0
+            _clear_cooldown(instance_id)
             for path in paths:
                 delete_event(path)
             return len(paths)
@@ -237,11 +476,19 @@ def _background_flush() -> None:
             _flush_thread = None
 
 
-def _schedule_flush() -> None:
-    global _flush_thread
+def _schedule_flush(instance_id) -> None:
+    global _flush_thread, _last_paused_flush
+    paused = _events_paused(instance_id)
     with _flush_thread_lock:
         if _flush_thread and _flush_thread.is_alive():
             return
+        if paused:
+            # Still run a flush now and then so the outbox keeps being pruned.
+            now = time.monotonic()
+            last = _last_paused_flush
+            if last is not None and now - last < PRUNE_WHILE_PAUSED_SECONDS:
+                return
+            _last_paused_flush = now
         _flush_thread = threading.Thread(
             target=_background_flush,
             name="deployment-telemetry-events",
@@ -280,7 +527,7 @@ def record_event(event_name: str, **kwargs) -> bool:
     event = build_event(event_name, instance_id=instance_id, **kwargs)
     stored = _store_event(event)
     if stored:
-        _schedule_flush()
+        _schedule_flush(instance_id)
     return stored
 
 
@@ -294,7 +541,7 @@ def record_event_for_instance(instance_id: UUID, event_name: str, **kwargs) -> b
         )
     stored = _store_event(build_event(event_name, instance_id=instance_id, **kwargs))
     if stored:
-        _schedule_flush()
+        _schedule_flush(instance_id)
     return stored
 
 
