@@ -194,6 +194,8 @@ class HarnessEnvironmentFieldsSerializer(serializers.Serializer):
     # Whether the environment follows its agent's production version or stays
     # pinned to the one above.
     agent_policy = serializers.ChoiceField(choices=("follow", "pinned"))
+    benchmark_release = serializers.DictField(allow_null=True, required=False)
+    upstream_update = serializers.DictField(allow_null=True, required=False)
     last_updated = serializers.DateTimeField(allow_null=True)
     created_at = serializers.DateTimeField()
 
@@ -1318,7 +1320,6 @@ class HarnessEnvironmentDetailSerializer(serializers.Serializer):
         allow_null=True,
         help_text="edit: the cast is edited on the Actors tab; list: its actors are listed read-only; null: no tab.",
     )
-    composition = HarnessCompositionSerializer(allow_null=True)
 
 
 class HarnessScenarioFaultSerializer(serializers.Serializer):
@@ -2243,6 +2244,8 @@ class HarnessVersionsSerializer(serializers.Serializer):
     environment = HarnessVersionSerializer(many=True)
     suite = HarnessVersionSerializer(many=True)
     locked_versions = HarnessLockedVersionSerializer(many=True)
+    benchmark_release = serializers.DictField(allow_null=True, required=False)
+    upstream_update = serializers.DictField(allow_null=True, required=False)
 
 
 class HarnessLockVersionSerializer(StrictInputSerializer):
