@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { test, expect } from '../../lib/fixtures';
+import { test, expect } from './live-view-fixture';
 import { flowAnnotation } from '../../lib/flow-meta';
 import {
   attachSnapshotSampleMonitor,
@@ -48,6 +48,20 @@ import {
 } from './fixtures';
 
 const SCENARIO_COUNT = 52;
+// voice_vapi_happy.yaml deterministically exercises all 4 trial outcome buckets across 52 trials:
+// 44 passed, 6 failed, 1 inconclusive (not_scored), and Trial 3 errored (simulator_stalled -> interrupted).
+const VOICE_VAPI_HAPPY_EXPECTED_COUNTS = {
+  total: SCENARIO_COUNT,
+  queued: 0,
+  running: 0,
+  grading: 0,
+  done: 51,
+  passed: 44,
+  failed: 6,
+  not_scored: 1,
+  interrupted: 1,
+  not_started: 0,
+} as const;
 const FINISHED_SCENARIO_NAME = 'Eligible refund request';
 const RUNNING_SCENARIO_NAME = 'Cancel annual subscription';
 
@@ -522,9 +536,11 @@ test(
         expect(wsFramesReceived).toBe(wsFramesBeforeBlock);
         expect(verifiedSecondHeader!.done).toBeGreaterThan(baselineRenderedDone);
 
-        await expect(page.getByText(new RegExp(`(?:${SCENARIO_COUNT - 1}|${SCENARIO_COUNT}) evaluated of ${SCENARIO_COUNT} requested`))).toBeVisible({
-          timeout: 180_000,
-        });
+        const evaluatedSummary = page.getByTestId('run-results-evaluated-requested');
+        await expect(evaluatedSummary).toHaveText(
+          `${VOICE_VAPI_HAPPY_EXPECTED_COUNTS.done} evaluated of ${SCENARIO_COUNT} requested`,
+          { timeout: 180_000 },
+        );
         await expect(page).toHaveURL(new RegExp(expectedExecutionUrl), {
           timeout: UI_READY_TIMEOUT_MS,
         });
@@ -552,9 +568,15 @@ test(
           60_000,
         );
         assertSnapshotInvariants(terminalSnapshot, 'voice-happy-terminal');
-        expect(terminalSnapshot.run.counts.total).toBe(SCENARIO_COUNT);
-        expect(terminalSnapshot.run.counts.done + terminalSnapshot.run.counts.interrupted).toBe(SCENARIO_COUNT);
-        expect(terminalSnapshot.run.counts.done).toBeGreaterThanOrEqual(SCENARIO_COUNT - 1);
+        expect(terminalSnapshot.run.counts).toEqual(VOICE_VAPI_HAPPY_EXPECTED_COUNTS);
+        // Verify Trial 3 is the exact intentional simulator_stalled trial and all other 51 trials completed cleanly.
+        expect(terminalSnapshot.trials).toHaveLength(SCENARIO_COUNT);
+        expect(terminalSnapshot.trials[3].state).toBe(LiveTrialState.INTERRUPTED);
+        expect(terminalSnapshot.trials[3].verdict).toBeNull();
+        const nonInterruptedTrials = terminalSnapshot.trials.filter((_, idx) => idx !== 3);
+        expect(nonInterruptedTrials.every((trial) => trial.state === LiveTrialState.DONE)).toBe(
+          true,
+        );
 
         const eventsResponse = await actor.api.get<LiveRunEventsResponse>(
           LIVE_VIEW_PATHS.liveEvents(testExecutionId),
@@ -806,7 +828,15 @@ test(
 
     await test.step('ui: run completes and hands off in place to results with Cost drawer', async () => {
       controller.advanceSnapshot();
-      await expect(page.getByText(LIVE_VIEW_COPY.chipCompleted).first()).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+      await expect(page.getByTestId('run-results-status-chip')).toHaveText(LIVE_VIEW_COPY.chipCompleted, {
+        timeout: UI_READY_TIMEOUT_MS,
+      });
+      await expect(page.getByTestId('run-results-evaluated-requested')).toHaveText(
+        `${SCENARIO_COUNT} evaluated of ${SCENARIO_COUNT} requested`,
+        { timeout: UI_READY_TIMEOUT_MS },
+      );
+      expect(snapshotCompleted.run.counts.done).toBe(SCENARIO_COUNT);
+      expect(snapshotCompleted.run.counts.interrupted).toBe(0);
       await expect(page).toHaveURL(new RegExp(targetUrl), { timeout: UI_READY_TIMEOUT_MS });
       await page.getByRole('button', { name: LIVE_VIEW_COPY.creditsProvisional }).click({ timeout: UI_READY_TIMEOUT_MS });
       await expect(page.getByText(/Vapi call minutes/i)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });

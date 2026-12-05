@@ -24,8 +24,11 @@ const FORBIDDEN_CAPABILITY_KEYS = new Set([
   'callmonitorurl',
 ]);
 
-const CAPABILITY_WS_PATTERN =
-  /wss?:\/\/[^\s"'<>]*(?:listen|vapi|livekit|monitor|token=|auth=|sig=)/i;
+const CAPABILITY_URL_PATTERN =
+  /(?:wss?:\/\/[^\s"'<>]*(?:listen|vapi|livekit|monitor|control|token=|auth=|sig=)|https?:\/\/[^\s"'<>]*(?:\/(?:listen|monitor|control)(?:\/|[?&#]|$)|(?:listen|monitor|control)\.[a-z0-9.-]+\/|[?&](?:listen_url|monitor_url|control_url|livekit_token|access_token|sig)=))/i;
+
+const CAPABILITY_KEY_TEXT_PATTERN =
+  /(?:^|[\s{"',])(?:listen_?url|livekit_?token|livekit_?api_?key|livekit_?api_?secret|monitor_?url|control_?url|call_?monitor_?url)(?:["']?\s*[:=])/i;
 
 const JWT_CANDIDATE_PATTERN =
   /(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{2,})(?![A-Za-z0-9_-])/g;
@@ -139,8 +142,8 @@ export function validateNoListenUrlLeaked(payload, label = 'payload', forbiddenS
   );
 
   const inspectString = (value, path) => {
-    if (CAPABILITY_WS_PATTERN.test(value)) {
-      throw new Error(`${label} (${path}): leaked capability WebSocket URL`);
+    if (CAPABILITY_URL_PATTERN.test(value)) {
+      throw new Error(`${label} (${path}): leaked capability URL`);
     }
     if (containsJwtToken(value)) {
       throw new Error(`${label} (${path}): leaked JWT capability token`);
@@ -178,6 +181,33 @@ export function validateNoListenUrlLeaked(payload, label = 'payload', forbiddenS
   walk(payload, '$');
   const serialized = JSON.stringify(payload) ?? '';
   inspectString(serialized, '$serialized');
+}
+
+export function validateNoCapabilityLeakInText(
+  text,
+  label = 'text',
+  forbiddenSentinels = [],
+  options = {},
+) {
+  const { checkJwt = true, checkCapabilityKeys = true } = options;
+  const sentinels = forbiddenSentinels.filter(
+    (sentinel) => typeof sentinel === 'string' && sentinel.length > 0,
+  );
+  const content = String(text ?? '');
+  for (const sentinel of sentinels) {
+    if (content.includes(sentinel)) {
+      throw new Error(`${label}: leaked forbidden sentinel`);
+    }
+  }
+  if (CAPABILITY_URL_PATTERN.test(content)) {
+    throw new Error(`${label}: leaked capability URL`);
+  }
+  if (checkCapabilityKeys && CAPABILITY_KEY_TEXT_PATTERN.test(content)) {
+    throw new Error(`${label}: leaked forbidden capability key`);
+  }
+  if (checkJwt && containsJwtToken(content)) {
+    throw new Error(`${label}: leaked JWT capability token`);
+  }
 }
 
 export function createSnapshotMonitorController(expectedPath) {

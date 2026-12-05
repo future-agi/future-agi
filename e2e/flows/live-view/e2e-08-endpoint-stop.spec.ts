@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { test, expect } from '../../lib/fixtures';
+import { test, expect } from './live-view-fixture';
 import { flowAnnotation } from '../../lib/flow-meta';
 import {
   attachSnapshotSampleMonitor,
@@ -99,14 +99,20 @@ test(
         expect(settledSnapshot.run.stop?.status).toBe(StopStatus.REQUESTED);
         expect(settledSnapshot.run.stop?.confirmed_at).toBeNull();
 
-        await expect(page.getByText(LIVE_VIEW_COPY.chipStopRequested).first()).toBeVisible({
+        const resultsStatusChip = page.getByTestId('run-results-status-chip');
+        await expect(resultsStatusChip).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(resultsStatusChip).toHaveText(LIVE_VIEW_COPY.chipStopRequested, {
           timeout: UI_READY_TIMEOUT_MS,
         });
+        await expect(resultsStatusChip).not.toHaveText(LIVE_VIEW_COPY.chipStopUnconfirmed);
         await expect(page.getByText(LIVE_VIEW_COPY.endpointCantBeConfirmedLine).first()).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
         await expect(page.getByText(LIVE_VIEW_COPY.chipStopped, { exact: true })).toHaveCount(0);
         await waitForTerminalResultsLoaded(page, { expectedScenarioKeys: ['case-001'] });
+        await expect(page.getByText('Cancelling the run')).toHaveCount(0, {
+          timeout: UI_READY_TIMEOUT_MS,
+        });
         await captureUiReviewScreenshot(page, testInfo, 'endpoint-stop-not-confirmed');
         await monitor.assertClean({ minSamples: 1 });
       } finally {
@@ -191,7 +197,11 @@ test(
     await page.getByRole('button', { name: LIVE_VIEW_COPY.stopButton }).click({ timeout: UI_READY_TIMEOUT_MS });
     await page.getByRole('button', { name: LIVE_VIEW_COPY.stopConfirmAction, exact: true }).click();
 
-    await expect(page.getByText(LIVE_VIEW_COPY.chipStopRequested)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+    const mockResultsStatusChip = page.getByTestId('run-results-status-chip');
+    await expect(mockResultsStatusChip).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+    await expect(mockResultsStatusChip).toHaveText(LIVE_VIEW_COPY.chipStopRequested, {
+      timeout: UI_READY_TIMEOUT_MS,
+    });
     await expect(page.getByText(LIVE_VIEW_COPY.endpointCantBeConfirmedLine)).toBeVisible({
       timeout: UI_READY_TIMEOUT_MS,
     });

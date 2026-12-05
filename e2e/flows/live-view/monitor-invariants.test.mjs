@@ -4,6 +4,7 @@ import test from 'node:test';
 
 import {
   createSnapshotMonitorController,
+  validateNoCapabilityLeakInText,
   validateNoListenUrlLeaked,
 } from './snapshot-invariants.mjs';
 
@@ -136,7 +137,7 @@ test('rejects livekit_token, listen_url, JWTs, capability URLs, and sentinels', 
   );
   assert.throws(
     () => validateNoListenUrlLeaked({ payload: { url: sentinel } }, 'sentinel', [sentinel]),
-    /leaked capability WebSocket URL|leaked forbidden sentinel/,
+    /leaked capability URL|leaked forbidden sentinel/,
   );
 });
 
@@ -196,5 +197,38 @@ test('rejects signed HS256 JWT with short empty-object payload {}', () => {
   assert.throws(
     () => validateNoListenUrlLeaked({ events: [{ arbitrary: shortPayloadJwt }] }, 'short-jwt'),
     /JWT/i,
+  );
+});
+
+test('rejects camelCase controlUrl/monitorUrl and https listen/monitor/control URLs', () => {
+  assert.throws(
+    () => validateNoListenUrlLeaked({ payload: { controlUrl: 'https://example.com/ok' } }, 'camel-control'),
+    /forbidden capability key/,
+  );
+  assert.throws(
+    () => validateNoListenUrlLeaked({ payload: { monitorUrl: 'https://example.com/ok' } }, 'camel-monitor'),
+    /forbidden capability key/,
+  );
+  assert.throws(
+    () => validateNoListenUrlLeaked({ payload: { ref: 'https://aws.vapi.ai/call/c1/control' } }, 'https-control'),
+    /leaked capability URL/,
+  );
+  assert.throws(
+    () => validateNoListenUrlLeaked({ payload: { ref: 'https://monitor.vapi.example/calls/c1' } }, 'https-monitor'),
+    /leaked capability URL/,
+  );
+  assert.doesNotThrow(() =>
+    validateNoListenUrlLeaked(
+      { payload: { recording: 'https://storage.example/recordings/combined.mp4' } },
+      'benign-https',
+    ),
+  );
+  assert.throws(
+    () => validateNoCapabilityLeakInText('<div>wss://monitor.vapi.ai/listen/abc</div>', 'dom', ['wss://monitor.vapi.ai/listen/abc']),
+    /leaked forbidden sentinel/,
+  );
+  assert.throws(
+    () => validateNoCapabilityLeakInText('{"controlUrl":"https://example.com"}', 'console'),
+    /leaked forbidden capability key/,
   );
 });

@@ -10,6 +10,7 @@ import { resolveBackendContainer, runSeedScript, seedSuffix } from '../../lib/si
 import {
   createSnapshotMonitorController,
   validateLiveCountsInvariant,
+  validateNoCapabilityLeakInText,
   validateNoListenUrlLeaked,
   validateSnapshotInvariants,
 } from './snapshot-invariants.mjs';
@@ -841,7 +842,9 @@ export function triggerFakeGuestRun(options: TriggerFakeGuestOptions): FakeGuest
   const speed = options.speed ?? 4;
   const localPython = process.env.LIVE_VIEW_BACKEND_PYTHON;
   const backendDir = process.env.LIVE_VIEW_BACKEND_DIR;
-  const baseUrl = options.baseUrl ?? (localPython ? E2E.apiUrl : 'http://127.0.0.1:8000');
+  const baseUrl =
+    options.baseUrl ??
+    (localPython ? E2E.apiUrl : '${HARNESS_FAKE_GUEST_BASE_URL:-http://127.0.0.1:8000}');
   const manageArgs = [
     'manage.py',
     'simulate_fake_guest',
@@ -1080,15 +1083,43 @@ export function setJobExternalActionTools(jobId: string, tools: string[]): void 
   });
 }
 
-export function setOrgLiveViewDisabled(organizationId: string, disabled: boolean): void {
-  runLiveViewSeedScript({
+export interface LiveViewFlagToggleResult {
+  organizationId: string;
+  disabled: boolean;
+  globalDisabled: boolean;
+  liveViewFlagUnpatched: boolean;
+  settingsEnabled: boolean;
+  effectiveAllowed: boolean;
+}
+
+export function setOrgLiveViewDisabled(
+  organizationId: string,
+  disabled: boolean,
+  options?: { globalDisabled?: boolean },
+): LiveViewFlagToggleResult {
+  return runLiveViewSeedScript({
     SEED_SUFFIX: seedSuffix(),
     LIVE_VIEW_SEED_OPTIONS: JSON.stringify({
       action: 'set_org_live_view_disabled',
       organization_id: organizationId,
       disabled,
+      global_disabled: options?.globalDisabled ?? false,
     }),
-  });
+  }) as LiveViewFlagToggleResult;
+}
+
+export function setOrgLiveViewEnabled(
+  organizationId: string,
+  enabled: boolean,
+): LiveViewFlagToggleResult {
+  return runLiveViewSeedScript({
+    SEED_SUFFIX: seedSuffix(),
+    LIVE_VIEW_SEED_OPTIONS: JSON.stringify({
+      action: 'set_org_live_view_enabled',
+      organization_id: organizationId,
+      enabled,
+    }),
+  }) as LiveViewFlagToggleResult;
 }
 
 /** Counts real child HostedHarnessJob and TestExecution rows for an environment (E2E-11). */
@@ -1141,6 +1172,12 @@ export interface T17LeakInspectionResult {
   logBytes: number;
   logLeaks: number;
   logFindings: string[];
+  backendLogPath: string;
+  workerLogChecked: boolean;
+  workerLogBytes: number;
+  workerLogLeaks: number;
+  workerLogFindings: string[];
+  workerLogPath: string | null;
   anonymousStatus: number;
   anonymousContainsSentinel: boolean;
   crossOrgStatus: number;
@@ -1225,14 +1262,25 @@ export async function waitForTerminalResultsLoaded(
   }
 }
 
-/** Verifies T17 across persisted events, backend logs, anonymous access, and cross-org access. */
+/** Verifies T17 across persisted events, per-run backend/worker logs, anonymous access, and cross-org access. */
 export function inspectT17Leaks(options: {
   executionId: string;
   trialId: string;
   sentinel: string;
   baseUrl?: string;
-  logPath?: string;
+  backendLogPath?: string;
+  workerLogPath?: string;
+  requireWorkerLog?: boolean;
 }): T17LeakInspectionResult {
+  const isLocalBackend = Boolean(process.env.LIVE_VIEW_BACKEND_PYTHON);
+  const backendLogPath =
+    options.backendLogPath ??
+    process.env.LIVE_VIEW_BACKEND_LOG_PATH ??
+    (isLocalBackend ? '' : '/tmp/futureagi-e2e-backend.log');
+  const workerLogPath =
+    options.workerLogPath ??
+    process.env.LIVE_VIEW_WORKER_LOG_PATH ??
+    (isLocalBackend ? '' : '/tmp/futureagi-e2e-worker.log');
   return runLiveViewSeedScript({
     SEED_SUFFIX: seedSuffix(),
     LIVE_VIEW_SEED_OPTIONS: JSON.stringify({
@@ -1240,10 +1288,218 @@ export function inspectT17Leaks(options: {
       execution_id: options.executionId,
       trial_id: options.trialId,
       sentinel: options.sentinel,
-      base_url: options.baseUrl ?? E2E.apiUrl,
-      log_path: options.logPath ?? '/tmp/lvq2-backend.log',
+      base_url: options.baseUrl ?? (isLocalBackend ? E2E.apiUrl : ''),
+      backend_log_path: backendLogPath,
+      worker_log_path: workerLogPath,
+      require_worker_log: options.requireWorkerLog ?? false,
     }),
   }) as T17LeakInspectionResult;
+}
+
+export interface LiveT17BrowserAuditResult {
+  domBytes: number;
+  consoleMessagesChecked: number;
+  localStorageKeysChecked: number;
+  sessionStorageKeysChecked: number;
+  responsesChecked: number;
+  authorizedTrialResponsesChecked: number;
+}
+
+export interface LiveT17BrowserAuditHandle {
+  assertNoBrowserLeaks: (label: string) => Promise<LiveT17BrowserAuditResult>;
+  dispose: () => void;
+}
+
+const AUTH_TOKEN_STORAGE_KEYS = new Set(['accessToken', 'refreshToken']);
+
+/**
+ * Attaches live T17 browser listeners (console + all HTTP response bodies) and
+ * audits live DOM (`page.content()`), console, localStorage, sessionStorage, and
+ * captured HTTP responses while a call is actively live or on a public share page.
+ */
+export function attachLiveT17BrowserAudit(
+  page: Page,
+  options: {
+    executionId: string;
+    sentinel: string;
+    allowAuthorizedTrialPath?: boolean;
+  },
+): LiveT17BrowserAuditHandle {
+  const { executionId, sentinel, allowAuthorizedTrialPath = false } = options;
+  const authorizedTrialPrefix = `/simulate/v3/test-executions/${executionId}/live/trials/`;
+  const consoleMessages: string[] = [];
+  const capturedResponses: Array<{
+    url: string;
+    pathname: string;
+    contentType: string;
+    cacheControl: string;
+    bodyText: string;
+  }> = [];
+  const pendingReads = new Set<Promise<void>>();
+
+  const onConsole = (message: { text: () => string }) => {
+    consoleMessages.push(message.text());
+  };
+
+  const onResponse = (response: Response) => {
+    const contentType = (response.headers()['content-type'] ?? '').toLowerCase();
+    if (
+      contentType.startsWith('image/') ||
+      contentType.startsWith('font/') ||
+      contentType.startsWith('audio/') ||
+      contentType.startsWith('video/') ||
+      contentType.includes('octet-stream') ||
+      contentType.includes('wasm')
+    ) {
+      return;
+    }
+    let pathname = '';
+    try {
+      pathname = new URL(response.url()).pathname;
+    } catch {
+      return;
+    }
+    const readPromise = (async () => {
+      try {
+        const bodyText = await response.text();
+        capturedResponses.push({
+          url: response.url(),
+          pathname,
+          contentType,
+          cacheControl: response.headers()['cache-control'] ?? '',
+          bodyText,
+        });
+      } catch {
+        // Ignore aborted responses during navigation/teardown.
+      }
+    })();
+    pendingReads.add(readPromise);
+    readPromise.finally(() => pendingReads.delete(readPromise));
+  };
+
+  page.on('console', onConsole);
+  page.on('response', onResponse);
+
+  const assertNoBrowserLeaks = async (label: string): Promise<LiveT17BrowserAuditResult> => {
+    while (pendingReads.size > 0) {
+      await Promise.allSettled(Array.from(pendingReads));
+    }
+
+    const domHtml = await page.content();
+    validateNoCapabilityLeakInText(domHtml, `${label}:dom`, [sentinel], {
+      checkJwt: false,
+      checkCapabilityKeys: false,
+    });
+
+    for (let index = 0; index < consoleMessages.length; index += 1) {
+      validateNoCapabilityLeakInText(
+        consoleMessages[index],
+        `${label}:console[${index}]`,
+        [sentinel],
+      );
+    }
+
+    const storageSnapshot = await page.evaluate(() => {
+      const readStorage = (storage: Storage): Array<[string, string]> => {
+        const entries: Array<[string, string]> = [];
+        for (let idx = 0; idx < storage.length; idx += 1) {
+          const key = storage.key(idx);
+          if (key !== null) {
+            entries.push([key, storage.getItem(key) ?? '']);
+          }
+        }
+        return entries;
+      };
+      return {
+        localStorage: readStorage(window.localStorage),
+        sessionStorage: readStorage(window.sessionStorage),
+      };
+    });
+
+    for (const [key, value] of storageSnapshot.localStorage) {
+      validateNoCapabilityLeakInText(
+        `${key}=${value}`,
+        `${label}:localStorage.${key}`,
+        [sentinel],
+        { checkJwt: !AUTH_TOKEN_STORAGE_KEYS.has(key), checkCapabilityKeys: true },
+      );
+    }
+    for (const [key, value] of storageSnapshot.sessionStorage) {
+      validateNoCapabilityLeakInText(
+        `${key}=${value}`,
+        `${label}:sessionStorage.${key}`,
+        [sentinel],
+        { checkJwt: !AUTH_TOKEN_STORAGE_KEYS.has(key), checkCapabilityKeys: true },
+      );
+    }
+
+    let authorizedTrialResponsesChecked = 0;
+    for (const entry of capturedResponses) {
+      const isAuthorizedTrialEndpoint =
+        allowAuthorizedTrialPath && entry.pathname.startsWith(authorizedTrialPrefix);
+      if (isAuthorizedTrialEndpoint) {
+        authorizedTrialResponsesChecked += 1;
+        if (entry.contentType.includes('application/json')) {
+          expect(
+            entry.cacheControl.toLowerCase(),
+            `${label}: authorized trial response ${entry.pathname} must carry Cache-Control: no-store`,
+          ).toContain('no-store');
+          try {
+            const parsed = JSON.parse(entry.bodyText) as Record<string, unknown>;
+            const sanitized: Record<string, unknown> = { ...parsed };
+            if (sanitized.listen && typeof sanitized.listen === 'object') {
+              const listenObj = { ...(sanitized.listen as Record<string, unknown>) };
+              delete listenObj.url;
+              sanitized.listen = listenObj;
+            }
+            validateNoListenUrlLeaked(
+              sanitized,
+              `${label}:authorized-trial-non-listen:${entry.pathname}`,
+              [sentinel],
+            );
+          } catch (err) {
+            if (err instanceof SyntaxError) continue;
+            throw err;
+          }
+        }
+        continue;
+      }
+
+      if (entry.bodyText.includes(sentinel)) {
+        throw new Error(`${label}: leaked sentinel in HTTP response ${entry.pathname}`);
+      }
+      if (
+        entry.contentType.includes('application/json') &&
+        !entry.pathname.startsWith('/accounts/token') &&
+        !entry.pathname.startsWith('/accounts/e2e/')
+      ) {
+        try {
+          const parsed = JSON.parse(entry.bodyText) as unknown;
+          validateNoListenUrlLeaked(parsed, `${label}:http:${entry.pathname}`, [sentinel]);
+        } catch (err) {
+          if (err instanceof SyntaxError) continue;
+          throw err;
+        }
+      }
+    }
+
+    return {
+      domBytes: domHtml.length,
+      consoleMessagesChecked: consoleMessages.length,
+      localStorageKeysChecked: storageSnapshot.localStorage.length,
+      sessionStorageKeysChecked: storageSnapshot.sessionStorage.length,
+      responsesChecked: capturedResponses.length,
+      authorizedTrialResponsesChecked,
+    };
+  };
+
+  return {
+    assertNoBrowserLeaks,
+    dispose: () => {
+      page.off('console', onConsole);
+      page.off('response', onResponse);
+    },
+  };
 }
 
 /** Reads the real baseline reproduce run + AgentFixRun created by Run Epoch from an issue (E2E-16). */

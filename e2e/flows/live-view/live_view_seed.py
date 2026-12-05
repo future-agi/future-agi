@@ -19,17 +19,29 @@ from typing import Any
 T17_CAPABILITY_KEYS = frozenset(
     {
         "listen_url",
+        "listenurl",
         "livekit_token",
+        "livekittoken",
         "livekit_api_key",
+        "livekitapikey",
         "livekit_api_secret",
+        "livekitapisecret",
         "monitor_url",
+        "monitorurl",
         "control_url",
+        "controlurl",
         "call_monitor_url",
+        "callmonitorurl",
     }
 )
+T17_KEY_NORMALIZE_RE = re.compile(r"[^a-z0-9]")
 T17_JWT_CANDIDATE_RE = re.compile(
     r"(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{2,})(?![A-Za-z0-9_-])"
 )
+
+
+def _normalize_capability_key(key: str) -> str:
+    return T17_KEY_NORMALIZE_RE.sub("", key.strip().lower())
 
 
 def _decode_base64url_json_dict(segment: str) -> dict[str, Any] | None:
@@ -58,11 +70,18 @@ def _contains_jwt(text: str) -> bool:
 
 
 T17_CAPABILITY_URL_RE = re.compile(
-    r"wss?://[^\s\"'<>]*(?:listen|monitor|control|livekit|[?&](?:token|access_token|sig)=)[^\s\"'<>]*",
+    r"(?:"
+    r"wss?://[^\s\"'<>]*(?:listen|monitor|control|livekit|vapi|[?&](?:token|access_token|auth|sig)=)[^\s\"'<>]*"
+    r"|"
+    r"https?://[^\s\"'<>]*(?:/(?:listen|monitor|control)(?:/|[?&#]|$)|(?:listen|monitor|control)\.[a-z0-9.-]+/|[?&](?:listen_url|monitor_url|control_url|livekit_token|access_token|sig)=)[^\s\"'<>]*"
+    r")",
     re.IGNORECASE,
 )
 T17_CAPABILITY_KEY_TEXT_RE = re.compile(
-    r"(?:^|[\s{\"',])(?:listen_url|livekit_token|livekit_api_key|livekit_api_secret|monitor_url|control_url|call_monitor_url)(?:[\"']?\s*[:=])",
+    r"(?:^|[\s{\"',])(?:"
+    r"listen_?url|livekit_?token|livekit_?api_?key|livekit_?api_?secret|"
+    r"monitor_?url|control_?url|call_?monitor_?url"
+    r")(?:[\"']?\s*[:=])",
     re.IGNORECASE,
 )
 
@@ -73,13 +92,13 @@ def find_capability_leaks_in_value(
     sentinels: tuple[str, ...] = (),
     path: str = "$",
 ) -> list[str]:
-    """Recursively detect capability keys, capability WS URLs, JWTs under any key, and explicit sentinels."""
+    """Recursively detect capability keys (snake/camel), capability WS/HTTPS URLs, JWTs, and explicit sentinels."""
     findings: list[str] = []
     if isinstance(value, dict):
         for raw_key, nested in value.items():
             key_str = str(raw_key)
             nested_path = f"{path}.{key_str}"
-            if key_str.lower() in T17_CAPABILITY_KEYS:
+            if _normalize_capability_key(key_str) in T17_CAPABILITY_KEYS:
                 findings.append(f"forbidden_key:{nested_path}")
             findings.extend(
                 find_capability_leaks_in_value(
@@ -128,15 +147,36 @@ def inspect_log_file_for_leaks(
     log_path: str | Path,
     *,
     sentinels: tuple[str, ...] = (),
+    required_execution_id: str | None = None,
+    required_any_of: tuple[str, ...] = (),
+    log_label: str = "backend",
 ) -> tuple[int, list[str]]:
-    """Require a readable, non-empty backend log file and scan it for any T17 capability leaks."""
+    """Require a readable, non-empty log file covering this execution and scan it for T17 leaks."""
     path_obj = Path(log_path)
     if not path_obj.is_file():
-        raise RuntimeError(f"T17 audit requires readable backend log file: {path_obj}")
+        raise RuntimeError(
+            f"T17 audit requires readable {log_label} log file: {path_obj}"
+        )
     raw_bytes = path_obj.read_bytes()
     if not raw_bytes or not raw_bytes.strip():
-        raise RuntimeError(f"T17 audit requires non-empty backend log file: {path_obj}")
+        raise RuntimeError(
+            f"T17 audit requires non-empty {log_label} log file: {path_obj}"
+        )
     text = raw_bytes.decode("utf-8", errors="replace")
+    lines = text.splitlines()
+    if required_execution_id and not any(
+        required_execution_id in line for line in lines
+    ):
+        raise RuntimeError(
+            f"T17 audit {log_label} log file {path_obj} does not contain any lines referencing execution_id={required_execution_id}"
+        )
+    required_tokens = tuple(token for token in required_any_of if token)
+    if required_tokens and not any(
+        any(token in line for token in required_tokens) for line in lines
+    ):
+        raise RuntimeError(
+            f"T17 audit {log_label} log file {path_obj} does not contain any lines referencing {required_tokens}"
+        )
     return len(raw_bytes), find_capability_leaks_in_text(text, sentinels=sentinels)
 
 
@@ -843,16 +883,61 @@ def _update_job_script(options: dict[str, Any]) -> dict[str, Any]:
 
 
 def _set_org_live_view_disabled(options: dict[str, Any]) -> dict[str, Any]:
+    from django.conf import settings
     from django.core.cache import cache
+    from simulate.services import live_view_flag
 
     org_id = str(options["organization_id"])
     disabled = bool(options.get("disabled", True))
+    global_disabled = bool(options.get("global_disabled", False))
     cache_key = f"e2e:live_view_disabled_org:{org_id}"
+    global_key = "e2e:live_view_global_disabled"
     if disabled:
         cache.set(cache_key, True, timeout=3600)
     else:
         cache.delete(cache_key)
-    return {"organizationId": org_id, "disabled": disabled}
+    if global_disabled:
+        cache.set(global_key, True, timeout=3600)
+    else:
+        cache.delete(global_key)
+    return {
+        "organizationId": org_id,
+        "disabled": disabled,
+        "globalDisabled": global_disabled,
+        "liveViewFlagUnpatched": (
+            live_view_flag.live_view_enabled.__module__
+            == "simulate.services.live_view_flag"
+        ),
+        "settingsEnabled": bool(getattr(settings, "SIMULATE_LIVE_VIEW_ENABLED", False)),
+        "effectiveAllowed": bool(live_view_flag.live_view_enabled(org=org_id)),
+    }
+
+
+def _set_org_live_view_enabled(options: dict[str, Any]) -> dict[str, Any]:
+    from django.conf import settings
+    from django.core.cache import cache
+    from simulate.services import live_view_flag
+
+    org_id = str(options["organization_id"])
+    enabled = bool(options.get("enabled", True))
+    enabled_key = f"e2e:live_view_enabled_org:{org_id}"
+    disabled_key = f"e2e:live_view_disabled_org:{org_id}"
+    if enabled:
+        cache.delete(disabled_key)
+        cache.set(enabled_key, True, timeout=7200)
+    else:
+        cache.delete(enabled_key)
+    return {
+        "organizationId": org_id,
+        "disabled": not enabled,
+        "globalDisabled": False,
+        "liveViewFlagUnpatched": (
+            live_view_flag.live_view_enabled.__module__
+            == "simulate.services.live_view_flag"
+        ),
+        "settingsEnabled": bool(getattr(settings, "SIMULATE_LIVE_VIEW_ENABLED", False)),
+        "effectiveAllowed": bool(live_view_flag.live_view_enabled(org=org_id)),
+    }
 
 
 def _count_env_runs(options: dict[str, Any]) -> dict[str, Any]:
@@ -1017,16 +1102,36 @@ def _settle_blocker_preflight(options: dict[str, Any]) -> dict[str, Any]:
 
 
 def _inspect_t17_leaks(options: dict[str, Any]) -> dict[str, Any]:
+    import time
     import urllib.error
     import urllib.request
 
-    from simulate.models import HostedHarnessEvent
+    from simulate.models import HostedHarnessEvent, HostedHarnessJob
 
     execution_id = str(options["execution_id"])
     trial_id = str(options["trial_id"])
     sentinel = str(options["sentinel"])
-    base_url = str(options.get("base_url") or "http://127.0.0.1:8199").rstrip("/")
-    log_path = str(options.get("log_path") or "/tmp/lvq2-backend.log")
+    base_url = str(
+        options.get("base_url")
+        or os.environ.get("HARNESS_FAKE_GUEST_BASE_URL")
+        or "http://127.0.0.1:8000"
+    ).rstrip("/")
+    backend_log_path = str(
+        options.get("backend_log_path")
+        or options.get("log_path")
+        or os.environ.get("LIVE_VIEW_BACKEND_LOG_PATH")
+        or ""
+    ).strip()
+    if not backend_log_path:
+        raise RuntimeError(
+            "T17 audit requires backend_log_path or LIVE_VIEW_BACKEND_LOG_PATH env var"
+        )
+    worker_log_path = str(
+        options.get("worker_log_path")
+        or os.environ.get("LIVE_VIEW_WORKER_LOG_PATH")
+        or ""
+    ).strip()
+    require_worker_log = bool(options.get("require_worker_log", False))
 
     sentinels = (sentinel,)
     persisted_events = list(
@@ -1046,8 +1151,56 @@ def _inspect_t17_leaks(options: dict[str, Any]) -> dict[str, Any]:
             leaked_event_ids.append(str(row["event_id"]))
             event_findings.extend(row_findings)
 
-    log_bytes, log_findings = inspect_log_file_for_leaks(log_path, sentinels=sentinels)
+    log_bytes, log_findings = inspect_log_file_for_leaks(
+        backend_log_path,
+        sentinels=sentinels,
+        required_execution_id=execution_id,
+        log_label="backend",
+    )
     log_leaks = len(log_findings)
+
+    job_id = (
+        HostedHarnessJob.no_workspace_objects.filter(test_execution_id=execution_id)
+        .values_list("id", flat=True)
+        .first()
+    )
+    worker_log_checked = False
+    worker_log_bytes = 0
+    worker_log_findings: list[str] = []
+    if worker_log_path:
+        worker_path_obj = Path(worker_log_path)
+        if require_worker_log or (
+            worker_path_obj.is_file() and worker_path_obj.stat().st_size > 0
+        ):
+            required_worker_tokens = (
+                tuple(
+                    token
+                    for token in (execution_id, str(job_id) if job_id else "")
+                    if token
+                )
+                if require_worker_log
+                else ()
+            )
+            if require_worker_log and required_worker_tokens:
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    if worker_path_obj.is_file() and worker_path_obj.stat().st_size > 0:
+                        raw_worker_log = worker_path_obj.read_text(
+                            encoding="utf-8", errors="replace"
+                        )
+                        if any(
+                            token in raw_worker_log for token in required_worker_tokens
+                        ):
+                            break
+                    time.sleep(0.1)
+            worker_log_bytes, worker_log_findings = inspect_log_file_for_leaks(
+                worker_path_obj,
+                sentinels=sentinels,
+                required_any_of=required_worker_tokens,
+                log_label="worker",
+            )
+            worker_log_checked = True
+    worker_log_leaks = len(worker_log_findings)
 
     trial_url = (
         f"{base_url}/simulate/v3/test-executions/{execution_id}/live/trials/{trial_id}/"
@@ -1115,13 +1268,20 @@ def _inspect_t17_leaks(options: dict[str, Any]) -> dict[str, Any]:
     outsider_org_id = str(info_json["organization"]["id"])
     outsider_ws_id = str(info_json["default_workspace_id"])
 
-    cross_org_status, cross_org_body = _http_get(
-        {
-            "Authorization": f"Bearer {access_token}",
-            "X-Organization-Id": outsider_org_id,
-            "X-Workspace-Id": outsider_ws_id,
-        }
-    )
+    from django.core.cache import cache as _cache
+
+    _outsider_flag_key = f"e2e:live_view_enabled_org:{outsider_org_id}"
+    _cache.set(_outsider_flag_key, True, timeout=300)
+    try:
+        cross_org_status, cross_org_body = _http_get(
+            {
+                "Authorization": f"Bearer {access_token}",
+                "X-Organization-Id": outsider_org_id,
+                "X-Workspace-Id": outsider_ws_id,
+            }
+        )
+    finally:
+        _cache.delete(_outsider_flag_key)
 
     return {
         "persistedEventsCount": len(persisted_events),
@@ -1131,6 +1291,12 @@ def _inspect_t17_leaks(options: dict[str, Any]) -> dict[str, Any]:
         "logBytes": log_bytes,
         "logLeaks": log_leaks,
         "logFindings": log_findings,
+        "backendLogPath": backend_log_path,
+        "workerLogChecked": worker_log_checked,
+        "workerLogBytes": worker_log_bytes,
+        "workerLogLeaks": worker_log_leaks,
+        "workerLogFindings": worker_log_findings,
+        "workerLogPath": worker_log_path or None,
         "anonymousStatus": anon_status,
         "anonymousContainsSentinel": sentinel in anon_body,
         "crossOrgStatus": cross_org_status,
@@ -1264,6 +1430,8 @@ def main() -> None:
         result = _replay_job(options)
     elif action == "set_org_live_view_disabled":
         result = _set_org_live_view_disabled(options)
+    elif action == "set_org_live_view_enabled":
+        result = _set_org_live_view_enabled(options)
     elif action == "count_env_runs":
         result = _count_env_runs(options)
     elif action == "settle_blocker_preflight":

@@ -94,6 +94,9 @@ services:
       # Ask's cost confirm appears above this many rows (5,000 in production,
       # tfc/settings/settings.py); OBS-E2E-064 reaches it with four traces.
       INSTANT_EVAL_CONFIRM_ROWS: "3"
+      LIVE_VIEW_BACKEND_LOG_PATH: ${LIVE_VIEW_BACKEND_LOG_PATH:-/tmp/futureagi-e2e-backend.log}
+      LIVE_VIEW_WORKER_LOG_PATH: ${LIVE_VIEW_WORKER_LOG_PATH:-/tmp/futureagi-e2e-worker.log}
+      HARNESS_FAKE_GUEST_BASE_URL: ${HARNESS_FAKE_GUEST_BASE_URL:-http://127.0.0.1:80}
   worker:
     # Async code evals use the same isolated executor as the playground.
     networks: [default, link-public]
@@ -116,6 +119,7 @@ services:
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       # Metric activities re-check the rollout flag at execution (see backend).
       METRICS_ENABLED: "1"
+      LIVE_VIEW_WORKER_LOG_PATH: ${LIVE_VIEW_WORKER_LOG_PATH:-/tmp/futureagi-e2e-worker.log}
     depends_on:
       metrics-schema-bootstrap:
         condition: service_completed_successfully

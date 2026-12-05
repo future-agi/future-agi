@@ -7,6 +7,12 @@ export function validateNoListenUrlLeaked(
   label?: string,
   forbiddenSentinels?: string[],
 ): void;
+export function validateNoCapabilityLeakInText(
+  text: string,
+  label?: string,
+  forbiddenSentinels?: string[],
+  options?: { checkJwt?: boolean; checkCapabilityKeys?: boolean },
+): void;
 
 export interface SnapshotMonitorController {
   samples: LiveRunSnapshot[];
