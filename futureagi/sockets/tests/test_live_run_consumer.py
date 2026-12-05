@@ -673,6 +673,16 @@ def test_t6_dropped_ws_seq_and_reconnect_catch_up_via_live_events_endpoint_witho
             frame = message.get("frame")
             if isinstance(frame, dict) and frame.get("seq") == 2:
                 return None
+            frames = message.get("frames")
+            if isinstance(frames, list):
+                kept = [
+                    item
+                    for item in frames
+                    if not (isinstance(item, dict) and item.get("seq") == 2)
+                ]
+                if not kept:
+                    return None
+                return await original_group_send(group, {**message, "frames": kept})
             return await original_group_send(group, message)
 
         events_by_seq: dict[int, dict[str, Any]] = {}
