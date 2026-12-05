@@ -109,6 +109,12 @@ REASON_CHARS = 300
 # The default budget's room over the worst-case hold: a check run holds its actual cost
 # once that is more than the estimate.
 BUDGET_HEADROOM = Decimal("1.25")
+# What a coding agent is told to do once a run has nothing left for it to fix. Its key
+# may start a run, but none of the routes it fixes with read a run a key started.
+PERSON_RUNS_AGAIN = (
+    "Ask a person to run the environment again, in the Future AGI app or with their"
+    " own key, then fix the new run."
+)
 
 
 def outside_attempts(source_run: HostedHarnessJob) -> QuerySet[AgentFixRun]:
@@ -144,14 +150,21 @@ def used_attempts(source_run: HostedHarnessJob) -> list[AgentFixRun]:
     ]
 
 
-def attempts_used(attempts: int) -> HostedHarnessError | None:
-    """The refusal once a run has had all its outside attempts; None before."""
+def attempts_used(
+    attempts: int, *, reader: CodingAgentReader | None = None
+) -> HostedHarnessError | None:
+    """The refusal once a run has had all its outside attempts; None before. A coding
+    agent (``reader``) is told a person must start the new run (PERSON_RUNS_AGAIN)."""
     if attempts < OUTSIDE_ATTEMPTS_MAX:
         return None
+    then = (
+        PERSON_RUNS_AGAIN
+        if reader is not None
+        else "Run the environment again, then fix the new run."
+    )
     return HostedHarnessError(
         "fix_attempts_used",
-        f"This run has had its {OUTSIDE_ATTEMPTS_MAX} attempts. Run the environment"
-        " again, then fix the new run.",
+        f"This run has had its {OUTSIDE_ATTEMPTS_MAX} attempts. {then}",
         status_code=409,
     )
 
@@ -323,7 +336,8 @@ def epoch_cases(request: Mapping[str, Any], ran: Iterable[str]) -> set[str]:
 def _held_from(scope: FixRequest, readable: Readable | None) -> FixRequest:
     """``scope`` holding back its targets its caller cannot read (``readable``), and
     protecting none of the other cases it cannot read. Refused when every target is
-    held back, as the coding agent would have nothing to fix."""
+    held back, as the coding agent would have nothing to fix: only a coding agent reads
+    this refusal, so it says a person must start the new run (PERSON_RUNS_AGAIN)."""
     if readable is None:
         return scope.model_copy(update={"held_back_scenario_keys": []})
     held = [key for key in scope.target_scenario_keys if key not in readable]
@@ -331,7 +345,7 @@ def _held_from(scope: FixRequest, readable: Readable | None) -> FixRequest:
         raise HostedHarnessError(
             "fix_targets_held_back",
             "Every failing case of this run is held back from your coding agent, so it"
-            " has nothing to fix. Run the environment again, then fix the new run.",
+            f" has nothing to fix. {PERSON_RUNS_AGAIN}",
             status_code=422,
         )
     return scope.model_copy(
@@ -618,7 +632,7 @@ def coding_agent_brief(
         files = sorted(archive_files(run_source_archive(source_run)))
     except HostedHarnessError as exc:
         blocked = blocked or LaunchBlocked(code=exc.code, message=exc.message)
-    if blocked is None and (refused := attempts_used(used)):
+    if blocked is None and (refused := attempts_used(used, reader=reader)):
         blocked = LaunchBlocked(code=refused.code, message=refused.message)
     held_back = set(request.held_back_scenario_keys) if request else set()
     scenarios = {one.key: one for one in options.scenarios}
