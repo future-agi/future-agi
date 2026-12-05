@@ -1,0 +1,1138 @@
+"""Tests covering versioned eval switch parity across runner, tracer, prompt, playground, and SDK callers."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+from django.db import OperationalError, connection
+from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
+
+from accounts.models.organization import Organization
+from accounts.models.user import User
+from accounts.models.workspace import Workspace
+from evaluations.engine import instance as instance_module
+from evaluations.engine.instance import resolve_version
+from evaluations.engine.runner import EvalResult
+from model_hub.models.choices import CellStatus, OwnerChoices, SourceChoices
+from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.models.evals_metric import (
+    EvalTemplate,
+    EvalTemplateVersion,
+    UserEvalMetric,
+)
+from model_hub.services.eval_template_as_of import (
+    TemplateCopyNotSaveable,
+    is_template_version_copy,
+)
+from model_hub.views import prompt_template as prompt_template_module
+from model_hub.views import separate_evals as separate_evals_module
+from model_hub.views.eval_runner import EvaluationRunner
+from model_hub.views.utils import evals as evals_module
+from model_hub.views.utils.evals import run_eval_func
+from sdk.utils import evaluations as sdk_evaluations_module
+from tfc.constants.api_calls import APICallStatusChoices
+from tfc.constants.roles import OrganizationRoles
+from tracer.utils import eval as tracer_eval_module
+
+SETTING_NAME = "EVAL_BUILD_FROM_VERSION_ENABLED"
+
+
+def _make_org_ws_user(prefix: str):
+    tag = uuid.uuid4().hex[:8]
+    org = Organization.objects.create(name=f"{prefix}-org-{tag}")
+    user = User.objects.create_user(
+        email=f"{prefix}-{tag}@example.invalid",
+        password="testpassword123",
+        name=f"{prefix} tester",
+        organization=org,
+        organization_role=OrganizationRoles.OWNER,
+    )
+    workspace = Workspace.objects.create(
+        name=f"{prefix}-ws-{tag}",
+        organization=org,
+        is_default=True,
+        is_active=True,
+        created_by=user,
+    )
+    return org, workspace, user
+
+
+def _fail_version_reads():
+    table = f'"{EvalTemplateVersion._meta.db_table}"'
+
+    def wrapper(execute, sql, params, many, context):
+        if table in sql:
+            raise OperationalError("synthetic version lookup outage")
+        return execute(sql, params, many, context)
+
+    return connection.execute_wrapper(wrapper)
+
+
+class _RecordingEvaluator:
+    cost = {"total_cost": 0}
+    token_usage = {}
+
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+        self.run_kwargs = None
+
+    def run(self, **kwargs):
+        self.run_kwargs = kwargs
+        return SimpleNamespace(
+            eval_results=[
+                {
+                    "data": "Yes",
+                    "failure": False,
+                    "reason": "ok",
+                    "runtime": 0.01,
+                    "model": self.kwargs.get("model", "turing_large"),
+                    "metrics": None,
+                    "metadata": None,
+                }
+            ]
+        )
+
+
+def _patch_run_eval_func_side_effects(monkeypatch, captured_logs):
+    def _fake_log_and_deduct(organization, api_call_type, config=None, **_kw):
+        captured_logs.append(
+            {"api_call_type": api_call_type, "config": dict(config or {})}
+        )
+        return SimpleNamespace(
+            log_id="log-caller-001",
+            config=json.dumps(config or {}, default=str),
+            status=APICallStatusChoices.PROCESSING.value,
+            input_token_count=0,
+            save=MagicMock(),
+        )
+
+    monkeypatch.setattr(
+        evals_module,
+        "log_and_deduct_cost_for_api_request",
+        _fake_log_and_deduct,
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.metering.check_usage",
+        lambda *_a, **_kw: SimpleNamespace(allowed=True),
+    )
+    monkeypatch.setattr(
+        "model_hub.services.ground_truth_service.GroundTruthService.inject_context",
+        lambda *_a, **_kw: None,
+    )
+    monkeypatch.setattr(
+        "model_hub.services.ground_truth_service.GroundTruthService.resolve_preview_examples",
+        lambda *_a, **_kw: [],
+    )
+    monkeypatch.setattr(
+        "model_hub.views.eval_runner.EvaluationRunner._feedback_examples",
+        lambda *_a, **_kw: [],
+    )
+
+
+# =============================================================================
+# 1. run_eval_func switch-OFF must not overlay version snapshot in runner
+# =============================================================================
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_run_eval_func_runner_effective_config_respects_switch_state(
+    monkeypatch, enabled
+):
+    org, workspace, user = _make_org_ws_user("evalfunc-off")
+    row_config = {
+        "eval_type_id": "CustomPromptEvaluator",
+        "output": "Pass/Fail",
+        "required_keys": ["row_input"],
+        "rule_prompt": "ROW {{row_input}}",
+        "model": "turing_large",
+    }
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"evalfunc-off-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config=dict(row_config),
+        criteria="ROW {{row_input}}",
+        model="turing_large",
+        pass_threshold=0.5,
+        visible_ui=True,
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["v1_input"],
+            "rule_prompt": "V1 {{v1_input}}",
+            "model": "turing_large",
+        },
+        criteria="V1 {{v1_input}}",
+        model="turing_large",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    captured_logs = []
+    created = []
+    _patch_run_eval_func_side_effects(monkeypatch, captured_logs)
+
+    class _SpyEvaluator(_RecordingEvaluator):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            created.append(self)
+
+    monkeypatch.setattr(
+        evals_module, "CustomPromptEvaluator", _SpyEvaluator, raising=False
+    )
+    monkeypatch.setattr(
+        "evaluations.engine.registry.get_eval_class",
+        lambda _eval_id: _SpyEvaluator,
+    )
+
+    with override_settings(**{SETTING_NAME: enabled}):
+        run_eval_func(
+            {"config": {}, "params": {}},
+            {"row_input": "alpha", "v1_input": "beta"},
+            template,
+            org,
+            model="turing_large",
+            workspace=workspace,
+            source="eval_playground",
+        )
+
+    assert len(created) == 1
+    expected_keys = ["v1_input"] if enabled else ["row_input"]
+    assert created[0].run_kwargs["required_keys"] == expected_keys
+    assert captured_logs[0]["config"]["version_id"] == str(v1.id)
+    assert captured_logs[0]["config"]["version_number"] == v1.version_number
+
+
+# =============================================================================
+# 2. Observe/Tracer span, trace, and session paths + loud stamping errors
+# =============================================================================
+
+
+@pytest.mark.django_db
+def test_tracer_stamp_eval_version_propagates_database_error():
+    org, workspace, user = _make_org_ws_user("tracer-stamp-err")
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"tracer-stamp-err-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator", "output": "Pass/Fail"},
+        model="turing_large",
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot=template.config,
+        criteria="",
+        model="turing_large",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    with _fail_version_reads(), pytest.raises(OperationalError):
+        tracer_eval_module._stamp_eval_version({}, template)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("path", ["span", "trace", "session"])
+def test_tracer_paths_switch_on_use_version_for_validation_billing_dual_write_and_single_resolution(
+    monkeypatch, path
+):
+    org, workspace, user = _make_org_ws_user(f"tracer-{path}")
+    # Draft row: Jev model, Pass/Fail output, draft-only required key.
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"tracer-{path}-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["draft_only_key"],
+            "rule_prompt": "ROW {{draft_only_key}}",
+            "model": "jev-latest",
+        },
+        criteria="ROW {{draft_only_key}}",
+        model="jev-latest",
+        visible_ui=True,
+    )
+    # Saved default V1: Turing Large, numeric score output, `input` required key.
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "score",
+            "required_keys": ["input"],
+            "rule_prompt": "V1 {{input}}",
+            "model": "turing_large",
+        },
+        criteria="V1 {{input}}",
+        model="turing_large",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    project = SimpleNamespace(
+        id=uuid.uuid4(),
+        organization=org,
+        workspace=workspace,
+        config=[],
+        save=MagicMock(),
+    )
+    project_version = SimpleNamespace(id=uuid.uuid4(), config=[], save=MagicMock())
+    trace = SimpleNamespace(
+        id=uuid.uuid4(), project=project, project_id=project.id, session=None
+    )
+    span = SimpleNamespace(
+        id=str(uuid.uuid4()),
+        trace=trace,
+        trace_id=trace.id,
+        project=project,
+        project_id=project.id,
+        project_version=project_version,
+    )
+    session = SimpleNamespace(id=uuid.uuid4(), project=project, project_id=project.id)
+    custom_cfg = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="tracer-cfg",
+        eval_template=template,
+        model=None,
+        kb_id=None,
+        project_id=project.id,
+        config={},
+        error_localizer=False,
+    )
+
+    resolve_calls = []
+    real_resolve = instance_module.resolve_version
+
+    def spy_resolve(*args, **kwargs):
+        resolved = real_resolve(*args, **kwargs)
+        resolve_calls.append(resolved)
+        return resolved
+
+    validated_templates = []
+    billed_calls = []
+    run_eval_requests = []
+    persisted_rows = []
+
+    def spy_validate(tpl, run_params, **kwargs):
+        validated_templates.append(tpl)
+        return None, dict(run_params)
+
+    def fake_log_and_deduct(organization, api_call_type, config=None, **kwargs):
+        billed_calls.append(
+            {"api_call_type": api_call_type, "config": dict(config or {})}
+        )
+        return SimpleNamespace(
+            log_id=uuid.uuid4(),
+            config=json.dumps(config or {}, default=str),
+            status=APICallStatusChoices.PROCESSING.value,
+            save=MagicMock(),
+        )
+
+    def fake_run_eval(request):
+        run_eval_requests.append(request)
+        return EvalResult(
+            value=0.8,
+            data={"score": 0.8},
+            reason="good",
+            failure=False,
+            runtime=0.01,
+            model_used="turing_large",
+            metrics=[{"value": 0.8}],
+            metadata={},
+            output_type="score",
+        )
+
+    monkeypatch.setattr(instance_module, "resolve_version", spy_resolve)
+    monkeypatch.setattr(
+        "model_hub.utils.eval_input_validation.validate_eval_inputs", spy_validate
+    )
+    monkeypatch.setattr(
+        tracer_eval_module, "log_and_deduct_cost_for_api_request", fake_log_and_deduct
+    )
+    monkeypatch.setattr(
+        tracer_eval_module, "_inject_ground_truth", lambda rp, *_, **__: rp
+    )
+    monkeypatch.setattr(
+        tracer_eval_module, "_collect_run_warnings", lambda *_, **__: []
+    )
+    monkeypatch.setattr(tracer_eval_module, "_emit_eval_billing", lambda *_, **__: None)
+    monkeypatch.setattr(
+        tracer_eval_module,
+        "_persist_eval_logger",
+        lambda kw: persisted_rows.append(dict(kw)) or SimpleNamespace(id=uuid.uuid4()),
+    )
+    monkeypatch.setattr("evaluations.engine.run_eval", fake_run_eval)
+    monkeypatch.setattr(tracer_eval_module, "run_eval", fake_run_eval, raising=False)
+    monkeypatch.setattr(
+        "tracer.services.eval_tasks.entries.in_engine_write_mode", lambda: True
+    )
+    monkeypatch.setattr(
+        tracer_eval_module.CustomEvalConfig.objects,
+        "using",
+        lambda *_: SimpleNamespace(get=lambda **_: custom_cfg),
+    )
+
+    with override_settings(**{SETTING_NAME: 1}):
+        if path == "span":
+            tracer_eval_module._execute_evaluation(
+                span.id,
+                custom_cfg.id,
+                None,
+                "observe",
+                run_params={"input": "hello"},
+                observation_span=span,
+            )
+        elif path == "trace":
+            tracer_eval_module._execute_evaluation_for_trace(
+                trace=trace,
+                anchor_span=span,
+                custom_eval_config=custom_cfg,
+                eval_task_id=None,
+                run_params={"input": "hello"},
+            )
+        else:
+            tracer_eval_module._execute_evaluation_for_session(
+                trace_session=session,
+                custom_eval_config=custom_cfg,
+                eval_task_id=None,
+                run_params={"input": "hello"},
+            )
+
+    assert resolve_calls == [v1]
+    assert len(validated_templates) == 1
+    assert is_template_version_copy(validated_templates[0])
+    assert validated_templates[0].config["required_keys"] == ["input"]
+    assert len(billed_calls) == 1
+    assert billed_calls[0]["api_call_type"] == "turing_large_evaluator"
+    assert billed_calls[0]["config"]["version_id"] == str(v1.id)
+    assert billed_calls[0]["config"]["version_number"] == v1.version_number
+    assert len(run_eval_requests) == 1
+    assert is_template_version_copy(run_eval_requests[0].eval_template)
+    assert len(persisted_rows) == 1
+    assert persisted_rows[0]["output_float"] == 0.8
+
+
+@pytest.mark.django_db
+def test_tracer_span_experiment_project_config_and_error_localizer_use_version_copy(
+    monkeypatch,
+):
+    org, workspace, user = _make_org_ws_user("tracer-exp-el")
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"tracer-exp-el-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "model": "turing_large",
+        },
+        choices=["DraftOnly"],
+        pass_threshold=0.95,
+        model="turing_large",
+        visible_ui=True,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "choices",
+            "required_keys": ["input"],
+            "model": "turing_large",
+        },
+        choices=["V1ChoiceA", "V1ChoiceB"],
+        choice_scores={"V1ChoiceA": 1.0, "V1ChoiceB": 0.0},
+        pass_threshold=0.4,
+        criteria="V1 criteria",
+        model="turing_large",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    project = SimpleNamespace(
+        id=uuid.uuid4(),
+        organization=org,
+        workspace=workspace,
+        config=[],
+        save=MagicMock(),
+    )
+    project_version = SimpleNamespace(id=uuid.uuid4(), config=[], save=MagicMock())
+    trace = SimpleNamespace(
+        id=uuid.uuid4(), project=project, project_id=project.id, session=None
+    )
+    span = SimpleNamespace(
+        id=str(uuid.uuid4()),
+        trace=trace,
+        trace_id=trace.id,
+        project=project,
+        project_id=project.id,
+        project_version=project_version,
+    )
+    custom_cfg = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="exp-cfg",
+        eval_template=template,
+        model="turing_large",
+        kb_id=None,
+        project_id=project.id,
+        config={},
+        error_localizer=True,
+    )
+
+    el_calls = []
+    monkeypatch.setattr(tracer_eval_module, "log_and_deduct_cost_for_api_request", None)
+    monkeypatch.setattr(
+        tracer_eval_module, "_inject_ground_truth", lambda rp, *_, **__: rp
+    )
+    monkeypatch.setattr(
+        tracer_eval_module, "_collect_run_warnings", lambda *_, **__: []
+    )
+    monkeypatch.setattr(tracer_eval_module, "_emit_eval_billing", lambda *_, **__: None)
+    monkeypatch.setattr(
+        tracer_eval_module,
+        "_persist_eval_logger",
+        lambda kw: SimpleNamespace(id=uuid.uuid4()),
+    )
+    monkeypatch.setattr(
+        "evaluations.engine.run_eval",
+        lambda req: EvalResult(
+            value={"score": 0.0, "choice": "V1ChoiceB"},
+            data="V1ChoiceB",
+            reason="failed",
+            failure=True,
+            runtime=0.01,
+            model_used="turing_large",
+            metrics=[],
+            metadata={},
+            output_type="choices",
+        ),
+    )
+    monkeypatch.setattr(
+        "tracer.services.eval_tasks.entries.in_engine_write_mode", lambda: True
+    )
+    monkeypatch.setattr(
+        tracer_eval_module.CustomEvalConfig.objects,
+        "using",
+        lambda *_: SimpleNamespace(get=lambda **_: custom_cfg),
+    )
+    monkeypatch.setattr(
+        "model_hub.tasks.user_evaluation.trigger_error_localization_for_span",
+        lambda **kw: el_calls.append(kw),
+    )
+
+    with override_settings(**{SETTING_NAME: 1}):
+        tracer_eval_module._execute_evaluation(
+            span.id,
+            custom_cfg.id,
+            None,
+            "experiment",
+            run_params={"input": "hello"},
+            observation_span=span,
+        )
+
+    registered_names = [entry["name"] for entry in project.config]
+    assert "Avg. V1ChoiceA (exp-cfg)" in registered_names
+    assert "Avg. V1ChoiceB (exp-cfg)" in registered_names
+    assert all("DraftOnly" not in name for name in registered_names)
+    assert len(el_calls) == 1
+    assert is_template_version_copy(el_calls[0]["eval_template"])
+    assert el_calls[0]["eval_template"].pass_threshold == 0.4
+
+
+# =============================================================================
+# 3. prompt_template.py direct EvaluationRunner path uses version model/config
+# =============================================================================
+
+
+@pytest.mark.django_db
+def test_prompt_template_run_evaluation_uses_version_model_not_draft_row_model(
+    monkeypatch,
+):
+    org, workspace, user = _make_org_ws_user("prompt-tpl")
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"prompt-tpl-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "ROW {{input}}",
+            "model": "gpt-4o-mini",
+        },
+        criteria="ROW {{input}}",
+        model="gpt-4o-mini",
+        visible_ui=True,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "V1 {{input}}",
+            "model": "turing_flash",
+        },
+        criteria="V1 {{input}}",
+        model="turing_flash",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    created = []
+
+    class _SpyEvaluator(_RecordingEvaluator):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            created.append(self)
+
+    monkeypatch.setattr(
+        "evaluations.engine.registry.get_eval_class", lambda _id: _SpyEvaluator
+    )
+    monkeypatch.setattr(
+        instance_module, "_get_credentials", lambda *_a, **_kw: ("sk-test", "openai")
+    )
+    monkeypatch.setattr(
+        prompt_template_module, "log_and_deduct_cost_for_api_request", None
+    )
+    monkeypatch.setattr(
+        "model_hub.services.ground_truth_service.GroundTruthService.inject_context",
+        lambda *_a, **_kw: None,
+    )
+    monkeypatch.setattr(
+        "model_hub.views.eval_runner.EvaluationRunner._feedback_examples",
+        lambda *_a, **_kw: [],
+    )
+    monkeypatch.setattr(
+        prompt_template_module,
+        "model_to_dict",
+        lambda _obj: {"id": str(uuid.uuid4())},
+    )
+    monkeypatch.setattr(
+        prompt_template_module.PromptVersion.objects,
+        "filter",
+        lambda **_kw: SimpleNamespace(
+            order_by=lambda *_a: SimpleNamespace(
+                first=lambda: SimpleNamespace(id=uuid.uuid4())
+            )
+        ),
+    )
+
+    view = prompt_template_module.PromptTemplateViewSet()
+    monkeypatch.setattr(view, "_setup_eval_params", lambda **_kw: {"input": "hello"})
+
+    fake_prompt = SimpleNamespace(
+        id=uuid.uuid4(), workspace=workspace, workspace_id=workspace.id
+    )
+    fake_eval = SimpleNamespace(
+        eval_template=template,
+        config={},
+        kb_id=None,
+        mapping={"input": "input"},
+        prompt_template=fake_prompt,
+    )
+
+    with override_settings(**{SETTING_NAME: 1}):
+        view.run_evaluation(
+            evaluation=fake_eval,
+            response="assistant reply",
+            messages=[{"role": "user", "content": "hi"}],
+            variable_combination={},
+            organization_id=org.id,
+            template=fake_prompt,
+        )
+
+    assert len(created) == 1
+    assert created[0].kwargs["model"] == "turing_flash"
+    assert created[0].kwargs["rule_prompt"] == "V1 {{input}}"
+
+
+# =============================================================================
+# 4. Dataset error localizer reads self.eval_template (version copy)
+# =============================================================================
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "row_enabled, version_enabled, expected_called",
+    [
+        (False, True, True),
+        (True, False, False),
+    ],
+)
+def test_dataset_error_localizer_uses_versioned_copy_not_live_row(
+    monkeypatch, row_enabled, version_enabled, expected_called
+):
+    org, workspace, user = _make_org_ws_user("ds-el-ver")
+    dataset = Dataset.objects.create(
+        name="ds-el-ver", organization=org, workspace=workspace
+    )
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"ds-el-ver-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "ROW {{input}}",
+            "model": "turing_large",
+        },
+        criteria="ROW {{input}}",
+        model="turing_large",
+        pass_threshold=0.9,
+        error_localizer_enabled=row_enabled,
+        visible_ui=True,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "V1 {{input}}",
+            "model": "turing_large",
+        },
+        criteria="V1 {{input}}",
+        model="turing_large",
+        pass_threshold=0.35,
+        error_localizer_enabled=version_enabled,
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+    metric = UserEvalMetric.objects.create(
+        name="ds-el-metric",
+        dataset=dataset,
+        organization=org,
+        workspace=workspace,
+        template=template,
+        error_localizer=False,
+        config={"mapping": {}},
+    )
+    col = Column.objects.create(
+        name="score",
+        dataset=dataset,
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(metric.id),
+        data_type="text",
+    )
+    row = Row.objects.create(dataset=dataset, order=0)
+    Cell.objects.create(
+        dataset=dataset,
+        row=row,
+        column=col,
+        value="Failed",
+        status=CellStatus.PASS.value,
+    )
+
+    el_calls = []
+    monkeypatch.setattr(
+        "model_hub.tasks.user_evaluation.trigger_error_localization_for_column",
+        lambda **kw: el_calls.append(kw),
+    )
+
+    with override_settings(**{SETTING_NAME: 1}):
+        runner = EvaluationRunner(
+            user_eval_metric_id=metric.id, is_only_eval=True, update_metric_status=False
+        )
+        runner.load_user_eval_metric()
+        monkeypatch.setattr(runner, "_handle_api_call", lambda *_a, **_kw: None)
+        monkeypatch.setattr(runner, "_emit_cell_usage", lambda *_a, **_kw: None)
+        monkeypatch.setattr(
+            runner,
+            "_run_evaluation",
+            lambda *_a, **_kw: (
+                SimpleNamespace(
+                    eval_results=[
+                        {
+                            "data": "Failed",
+                            "failure": True,
+                            "reason": "no",
+                            "runtime": 0.01,
+                            "model": "turing_large",
+                            "metrics": None,
+                            "metadata": None,
+                        }
+                    ]
+                ),
+                ["input"],
+                ["val"],
+                {},
+                _RecordingEvaluator(),
+                None,
+            ),
+        )
+        runner._process_eval_result(row, {})
+
+    assert len(el_calls) == (1 if expected_called else 0)
+    if expected_called:
+        passed_tpl = el_calls[0]["eval_template"]
+        assert is_template_version_copy(passed_tpl)
+        assert passed_tpl.error_localizer_enabled is True
+        assert passed_tpl.pass_threshold == 0.35
+        assert passed_tpl.criteria == "V1 {{input}}"
+        with pytest.raises(TemplateCopyNotSaveable):
+            passed_tpl.save()
+
+
+# =============================================================================
+# 5. TraceEvalView and EvalPlayGroundAPIView use versioned copy when switch ON
+# =============================================================================
+
+
+@pytest.mark.django_db
+def test_trace_eval_view_switch_on_maps_and_scores_from_version_not_draft_row(
+    organization, workspace, user, monkeypatch
+):
+    from model_hub.models.ai_model import AIModel
+    from tracer.models.project import Project
+    from tracer.models.trace import Trace
+
+    project = Project.objects.create(
+        name="trace-eval-switch-proj",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    trace = Trace.objects.create(
+        project=project,
+        input={"input": "hello from trace"},
+        output={"output": "world"},
+    )
+    # Draft row has different required_keys, choice_scores, and pass_threshold.
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"trace-eval-switch-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "choices",
+            "required_keys": ["draft_key"],
+            "rule_prompt": "ROW {{draft_key}}",
+            "model": "turing_large",
+        },
+        criteria="ROW {{draft_key}}",
+        model="turing_large",
+        output_type_normalized="deterministic",
+        choices=["Yes", "No"],
+        choice_scores={"Yes": 0.1, "No": 0.0},
+        pass_threshold=0.95,
+        visible_ui=True,
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "choices",
+            "required_keys": ["input"],
+            "rule_prompt": "V1 {{input}}",
+            "model": "turing_large",
+        },
+        criteria="V1 {{input}}",
+        model="turing_large",
+        output_type_normalized="deterministic",
+        choices=["Yes", "No"],
+        choice_scores={"Yes": 0.8, "No": 0.0},
+        pass_threshold=0.5,
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    seen_calls = []
+
+    def fake_run_eval_func(runtime_config, mapping, tpl, org, *args, **kwargs):
+        seen_calls.append(
+            {
+                "mapping": dict(mapping),
+                "template": tpl,
+                "resolved_version": kwargs.get("resolved_version"),
+            }
+        )
+        return {"output": {"output": "Yes", "reason": "ok"}}
+
+    monkeypatch.setattr(evals_module, "run_eval_func", fake_run_eval_func)
+
+    request = SimpleNamespace(
+        data={"trace_id": str(trace.id), "model": "turing_large"},
+        organization=organization,
+        user=user,
+    )
+    with override_settings(**{SETTING_NAME: 1}):
+        resp = separate_evals_module.TraceEvalView().post(request, template.id)
+
+    assert resp.status_code == 200, resp.data
+    result = resp.data["result"]
+    assert result["status"] == "completed"
+    assert result["score"] == 0.8
+    assert result["passed"] is True
+    assert len(seen_calls) == 1
+    assert seen_calls[0]["mapping"] == {"input": "hello from trace"}
+    assert seen_calls[0]["resolved_version"] == v1
+    assert is_template_version_copy(seen_calls[0]["template"])
+
+
+@pytest.mark.django_db
+def test_eval_playground_view_switch_on_validates_against_version_not_draft_row(
+    auth_client, organization, workspace, user, monkeypatch
+):
+    # Draft row rejects threshold=1 (minimum=10); saved V1 permits minimum=0.
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"pg-switch-val-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "ROW {{input}}",
+            "model": "gpt-4o-mini",
+            "function_params_schema": {
+                "threshold": {"type": "number", "minimum": 10},
+            },
+        },
+        criteria="ROW {{input}}",
+        model="gpt-4o-mini",
+        visible_ui=True,
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "V1 {{input}}",
+            "model": "gpt-4o-mini",
+            "function_params_schema": {
+                "threshold": {"type": "number", "minimum": 0},
+            },
+        },
+        criteria="V1 {{input}}",
+        model="gpt-4o-mini",
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    seen_calls = []
+    seen_jev_templates = []
+
+    def fake_run_eval_func(runtime_config, mapping, tpl, org, *args, **kwargs):
+        seen_calls.append(
+            {
+                "template": tpl,
+                "resolved_version": kwargs.get("resolved_version"),
+                "use_working_copy": kwargs.get("use_working_copy"),
+            }
+        )
+        return {
+            "output": "Passed",
+            "ran_working_copy": bool(kwargs.get("use_working_copy")),
+        }
+
+    def spy_validate_jev_binding(tpl, **kwargs):
+        seen_jev_templates.append(tpl)
+        return None
+
+    monkeypatch.setattr(separate_evals_module, "run_eval_func", fake_run_eval_func)
+    monkeypatch.setattr(
+        "model_hub.utils.jev_templates.validate_jev_binding", spy_validate_jev_binding
+    )
+
+    with override_settings(**{SETTING_NAME: 1}):
+        resp = auth_client.post(
+            "/model-hub/eval-playground/",
+            {
+                "template_id": str(template.id),
+                "model": "gpt-4o-mini",
+                "mapping": {"input": "hello"},
+                "config": {"params": {"threshold": 1}},
+                "use_working_copy": False,
+            },
+            format="json",
+        )
+
+    assert resp.status_code == 200, resp.data
+    assert len(seen_jev_templates) == 1
+    assert is_template_version_copy(seen_jev_templates[0])
+    assert len(seen_calls) == 1
+    assert seen_calls[0]["resolved_version"] == v1
+    assert is_template_version_copy(seen_calls[0]["template"])
+
+
+# =============================================================================
+# 6. resolve_version prefers live vN over soft-deleted vN deterministically
+# =============================================================================
+
+
+@pytest.mark.django_db
+def test_resolve_version_prefers_live_row_over_soft_deleted_same_version_number():
+    org, workspace, user = _make_org_ws_user("live-over-del")
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"live-over-del-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator", "output": "Pass/Fail"},
+        model="turing_large",
+    )
+    # Insert soft-deleted V1 first so natural insertion order returns it ahead of live V1.
+    EvalTemplateVersion.objects.create(
+        eval_template=template,
+        version_number=1,
+        is_default=False,
+        deleted=True,
+        config_snapshot={"rule_prompt": "deleted-v1"},
+        organization=org,
+        workspace=workspace,
+        created_by=user,
+    )
+    live_v1 = EvalTemplateVersion.objects.create(
+        eval_template=template,
+        version_number=1,
+        is_default=False,
+        deleted=False,
+        config_snapshot={"rule_prompt": "live-v1"},
+        organization=org,
+        workspace=workspace,
+        created_by=user,
+    )
+    EvalTemplateVersion.objects.create(
+        eval_template=template,
+        version_number=2,
+        is_default=True,
+        deleted=False,
+        config_snapshot={"rule_prompt": "default-v2"},
+        organization=org,
+        workspace=workspace,
+        created_by=user,
+    )
+
+    with CaptureQueriesContext(connection) as captured:
+        resolved = resolve_version(template, version_number=1, organization=org)
+
+    assert resolved == live_v1
+    assert any(
+        "ORDER BY" in q["sql"].upper() and "DELETED" in q["sql"].upper()
+        for q in captured.captured_queries
+    )
+
+
+# =============================================================================
+# 7. SDK _run_protect reads required_keys from version copy when switch ON
+# =============================================================================
+
+
+@pytest.mark.django_db
+def test_sdk_run_protect_switch_on_reads_required_keys_from_version(monkeypatch):
+    org, workspace, user = _make_org_ws_user("sdk-protect")
+    eval_id = 987654
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"sdk-protect-{uuid.uuid4().hex[:8]}",
+        eval_id=eval_id,
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.SYSTEM.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "ProtectEvaluator",
+            "required_keys": ["draft_key"],
+            "output": "Pass/Fail",
+        },
+        visible_ui=True,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={
+            "eval_type_id": "ProtectEvaluator",
+            "required_keys": ["v1_key"],
+            "output": "Pass/Fail",
+        },
+        criteria="",
+        model="protect",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    seen_requests = []
+    monkeypatch.setattr(
+        sdk_evaluations_module,
+        "_log_and_deduct_cost_for_standalone_eval",
+        lambda *_a, **_kw: None,
+    )
+
+    def fake_run_eval(request):
+        seen_requests.append(request)
+        return EvalResult(
+            value="Passed",
+            data="Passed",
+            reason="ok",
+            failure=False,
+            runtime=0.01,
+            model_used="protect",
+            metrics=[],
+            metadata={},
+            output_type="Pass/Fail",
+        )
+
+    with (
+        override_settings(**{SETTING_NAME: 1}),
+        patch("evaluations.engine.run_eval", side_effect=fake_run_eval),
+    ):
+        sdk_evaluations_module._run_protect(
+            inputs={"input": "hello"},
+            config={},
+            protect_flash=False,
+            eval_id=eval_id,
+            user=user,
+            sdk_uuid=str(uuid.uuid4()),
+            workspace=workspace,
+        )
+
+    assert len(seen_requests) == 1
+    assert seen_requests[0].inputs["v1_key"] == "hello"
+    assert "draft_key" not in seen_requests[0].inputs
+    assert is_template_version_copy(seen_requests[0].eval_template)
