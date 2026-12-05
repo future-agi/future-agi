@@ -754,11 +754,18 @@ class EvalOrchestrator:
             elif any(seg in lower for seg in ("/documents/", ".pdf")):
                 self._collect_media("document", url)
 
-    def _tool_search_data(self, keyword: str, scope: str = "all") -> dict:
+    def _tool_search_data(self, keyword: str = "", scope: str = "all") -> dict:
         """
         Search across input data for a keyword.
         Mirrors JudgeAgent._tool_search_spans() but scope-aware.
         """
+        if not isinstance(keyword, str) or not keyword.strip():
+            return {
+                "error": "Provide a non-blank string for keyword.",
+                "matches": [],
+                "count": 0,
+            }
+
         from tracer.models.observation_span import ObservationSpan
 
         results = []

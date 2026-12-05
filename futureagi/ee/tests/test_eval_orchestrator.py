@@ -345,6 +345,29 @@ class TestOrchestratorToolDispatch(unittest.TestCase):
         self.assertIn("error", result)
         self.orch._tool_inspect_data = original  # restore
 
+    @patch("tracer.models.observation_span.ObservationSpan.objects.filter")
+    def test_search_data_rejects_invalid_keywords_without_a_query(self, span_filter):
+        cases = [
+            {},
+            {"scope": "outputs"},
+            {"keyword": ""},
+            {"keyword": "   "},
+            {"keyword": None},
+            {"keyword": 42},
+        ]
+        for args in cases:
+            with self.subTest(args=args):
+                result = self.orch._execute_tool("search_data", args)
+                self.assertEqual(
+                    result,
+                    {
+                        "error": "Provide a non-blank string for keyword.",
+                        "matches": [],
+                        "count": 0,
+                    },
+                )
+                span_filter.assert_not_called()
+
     def test_search_kb_only_reaches_the_connected_kb(self):
         orch = _make_orchestrator(kb_id=_CONNECTED_KB_ID)
         with patch("model_hub.utils.kb_indexer.KBIndexer") as indexer:
