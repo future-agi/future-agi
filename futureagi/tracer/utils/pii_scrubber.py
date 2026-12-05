@@ -436,7 +436,7 @@ def _without_overlaps(text: str, hits) -> list[PiiFinding]:
 # values and subtypes are MIME tokens, which hold no ";", ",", "=", "@" or
 # whitespace, so a bare ";base64" can never be read as a parameter. The payload
 # is the standard base64 alphabet with at most two "=" of padding; its length
-# is checked in ``_is_media_data_uri``. No run of characters can take the
+# is checked in ``_media_payload_start``. No run of characters can take the
 # character that ends it, so each run is possessive (giving one back never
 # helps), each parameter ends at a ";" and the match is linear in the length
 # of the text.
@@ -568,8 +568,8 @@ def _dumps_json(value: Any) -> str:
 def _scrub_value(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
     if isinstance(value, str):
         # Inline media: only a string that is wholly one base64 data URI. Its
-        # payload is kept as sent; the part before it (type and parameters,
-        # such as a file name) is scanned like any other text.
+        # payload is kept as sent; the part before it (its type and parameters)
+        # is scanned like any other text.
         payload_start = _media_payload_start(value)
         if payload_start is not None:
             header = value[:payload_start]

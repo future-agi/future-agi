@@ -1695,18 +1695,18 @@ class TestMediaDataUris:
         assert [call.args[0] for call in scanned.call_args_list] == [header]
 
     @pytest.mark.parametrize("strict", [False, True], ids=["best-effort", "strict"])
-    def test_a_name_in_the_data_uri_parameters_is_redacted(self, strict):
+    def test_a_number_in_the_data_uri_parameters_is_scanned(self, strict):
         from tracer.utils import pii_scrubber
 
-        uri = f"data:image/png;name=Jane.Doe;base64,{MEDIA_PAYLOAD}"
+        uri = f"data:image/png;tel=+1-415-555-0123;base64,{MEDIA_PAYLOAD}"
 
         def scan(text, *, strict):
-            return text.replace("Jane.Doe", "<PERSON>")
+            return text.replace("+1-415-555-0123", "<PHONE_NUMBER>")
 
         with mock.patch.object(pii_scrubber, "scrub_pii_in_string", side_effect=scan):
             result = pii_scrubber.scrub_pii_in_value(uri, strict=strict)
 
-        assert result == f"data:image/png;name=<PERSON>;base64,{MEDIA_PAYLOAD}"
+        assert result == f"data:image/png;tel=<PHONE_NUMBER>;base64,{MEDIA_PAYLOAD}"
 
     @pytest.mark.parametrize("strict", [False, True], ids=["best-effort", "strict"])
     @pytest.mark.parametrize(
