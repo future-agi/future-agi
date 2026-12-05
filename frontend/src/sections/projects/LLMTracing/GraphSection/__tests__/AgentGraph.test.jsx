@@ -16,13 +16,33 @@ import {
   buildTraceGraph,
 } from "src/components/traceDetail/buildTraceGraph";
 
+import {
+  AGENT_NODE_HEIGHT,
+  AGENT_NODE_WIDTH,
+  SENTINEL_HEIGHT,
+  SENTINEL_WIDTH,
+  layoutRanksep,
+} from "../agentGraphLayout";
+
+// The props AgentGraph last handed React Flow.
+const reactFlowProps = vi.hoisted(() => ({ last: null }));
+
 // Handle needs a React Flow store and node id, so it is stubbed to let
-// AgentNode render on its own. Everything else stays real; no test here
-// queries handles or edges in the DOM.
-vi.mock("@xyflow/react", async (importOriginal) => ({
-  ...(await importOriginal()),
-  Handle: () => null,
-}));
+// AgentNode render on its own. ReactFlow is wrapped only to record its props
+// and still renders the real component. Everything else stays real; no test
+// here queries handles or edges in the DOM.
+vi.mock("@xyflow/react", async (importOriginal) => {
+  const actual = await importOriginal();
+  const { createElement } = await import("react");
+  return {
+    ...actual,
+    Handle: () => null,
+    ReactFlow: (props) => {
+      reactFlowProps.last = props;
+      return createElement(actual.ReactFlow, props);
+    },
+  };
+});
 
 const canonicalNode = (id, type = "agent", metrics = {}) => ({
   id,
@@ -572,21 +592,18 @@ describe("buildFlowData places Stop on dagre's rank axis", () => {
 });
 
 // ---------------------------------------------------------------------------
-// #1379: React Flow places a node by its top-left corner, so each Dagre
-// center must be shifted by that node's own half-size, and siblings in the
-// trace detail (TB) need room for their labels.
+// #1379: dagre gives box centers, and nodes render 80-144 px wide depending
+// on the label, so no fixed size turns a center into every node's top-left
+// corner. buildFlowData returns the centers and React Flow centers each node
+// on its position. Siblings in the trace detail (TB) need room for labels.
 // ---------------------------------------------------------------------------
 
-describe("buildFlowData centers every node on its own Dagre box (#1379)", () => {
-  // The boxes layoutGraph gives Dagre: Start/Stop pills and regular nodes.
-  const SENTINEL_BOX = { width: 50, height: 32 };
-  const NODE_BOX = { width: 140, height: 44 };
-  const boxOf = (node) =>
+describe("AgentGraph centers every node on its dagre position (#1379)", () => {
+  // The layout boxes layoutGraph gives dagre, by node type.
+  const layoutBox = (node) =>
     node.data.type === "start" || node.data.type === "end"
-      ? SENTINEL_BOX
-      : NODE_BOX;
-  const center = (node, axis) =>
-    node.position[axis] + boxOf(node)[axis === "x" ? "width" : "height"] / 2;
+      ? { x: SENTINEL_WIDTH, y: SENTINEL_HEIGHT }
+      : { x: AGENT_NODE_WIDTH, y: AGENT_NODE_HEIGHT };
   const sentinel = (id, type) =>
     canonicalNode(id, type, {
       span_count: 0,
@@ -594,42 +611,102 @@ describe("buildFlowData centers every node on its own Dagre box (#1379)", () => 
       total_tokens: 0,
       total_cost: 0,
     });
+  const linearGraph = () => ({
+    nodes: [
+      sentinel("__start__", "start"),
+      canonicalNode("agent:root"),
+      sentinel("__end__", "end"),
+    ],
+    edges: [
+      canonicalEdge("__start__", "agent:root"),
+      canonicalEdge("agent:root", "__end__"),
+    ],
+    path_edges: [],
+  });
+  const byId = (nodes) =>
+    Object.fromEntries(nodes.map((node) => [node.id, node]));
+
+  // Sizes nodes render at in the browser, which differ from the layout boxes:
+  // the Start/Stop pills are about 44-59 x 20 px; a regular node is 80 px
+  // wide with a short label, 144 px with a long one, and about 38 px tall.
+  const RENDERED = {
+    x: { start: 44, end: 59, root: [80, 144] },
+    y: { start: 20, end: 20, root: [38, 44] },
+  };
+
+  // Where React Flow draws a node's center along one axis: it puts the
+  // node's origin point (React Flow's default is the top-left) on position.
+  const drawnCenter = (node, origin, axis, size) =>
+    node.position[axis] - origin[axis === "x" ? 0 : 1] * size + size / 2;
 
   it.each([
     ["TB", "x"],
     ["LR", "y"],
   ])(
-    "puts Start and Stop on the same axis as the flow (%s)",
+    "draws Start and Stop centered on the flow axis at any rendered node size (%s)",
     (direction, cross) => {
-      const flow = buildFlowData(
-        {
-          nodes: [
-            sentinel("__start__", "start"),
-            canonicalNode("agent:root"),
-            sentinel("__end__", "end"),
-          ],
-          edges: [
-            canonicalEdge("__start__", "agent:root"),
-            canonicalEdge("agent:root", "__end__"),
-          ],
-        },
-        direction,
+      reactFlowProps.last = null;
+      render(
+        <AgentGraph
+          data={linearGraph()}
+          direction={direction}
+          isLoading={false}
+          isError={false}
+        />,
       );
-      const byId = Object.fromEntries(
-        flow.nodes.map((node) => [node.id, node]),
-      );
+      const { nodes, nodeOrigin = [0, 0] } = reactFlowProps.last;
+      const at = byId(nodes);
+      const sizes = RENDERED[cross];
+
+      sizes.root.forEach((rootSize) => {
+        const axis = drawnCenter(at["agent:root"], nodeOrigin, cross, rootSize);
+        const start = drawnCenter(at.__start__, nodeOrigin, cross, sizes.start);
+        const stop = drawnCenter(at.__end__, nodeOrigin, cross, sizes.end);
+        expect(Math.abs(start - axis)).toBeLessThanOrEqual(0.5);
+        expect(Math.abs(stop - axis)).toBeLessThanOrEqual(0.5);
+      });
+    },
+  );
+
+  it.each([
+    ["TB", "x"],
+    ["LR", "y"],
+  ])(
+    "returns dagre centers: Start, root and Stop share one cross coordinate (%s)",
+    (direction, cross) => {
+      const flow = buildFlowData(linearGraph(), direction);
+      const at = byId(flow.nodes);
 
       flow.nodes.forEach((node) => {
         expect(Number.isFinite(node.position.x)).toBe(true);
         expect(Number.isFinite(node.position.y)).toBe(true);
       });
-      const axis = center(byId["agent:root"], cross);
-      expect(center(byId.__start__, cross)).toBeCloseTo(axis);
-      expect(center(byId.__end__, cross)).toBeCloseTo(axis);
+      expect(at.__start__.position[cross]).toBeCloseTo(
+        at["agent:root"].position[cross],
+      );
+      expect(at.__end__.position[cross]).toBeCloseTo(
+        at["agent:root"].position[cross],
+      );
     },
   );
 
-  it("leaves room between sibling nodes in the trace detail layout (TB)", () => {
+  it.each([
+    ["TB", "y"],
+    ["LR", "x"],
+  ])(
+    "keeps a full rank gap on the edges into and out of the sentinels (%s)",
+    (direction, main) => {
+      const at = byId(buildFlowData(linearGraph(), direction).nodes);
+      const near = (node) => node.position[main] - layoutBox(node)[main] / 2;
+      const far = (node) => node.position[main] + layoutBox(node)[main] / 2;
+      const ranksep = layoutRanksep(direction);
+
+      expect(near(at["agent:root"]) - far(at.__start__)).toBeCloseTo(ranksep);
+      expect(near(at.__end__) - far(at["agent:root"])).toBeCloseTo(ranksep);
+    },
+  );
+
+  it("leaves at least 60 px between sibling nodes in the trace detail layout (TB)", () => {
     const siblings = ["tool:lookup", "chain:plan", "llm:draft"];
     const flow = buildFlowData(
       {
@@ -646,9 +723,9 @@ describe("buildFlowData centers every node on its own Dagre box (#1379)", () => 
     const row = flow.nodes.filter((node) => siblings.includes(node.id));
 
     expect(new Set(row.map((node) => node.position.y)).size).toBe(1);
-    const lefts = row.map((node) => node.position.x).sort((a, b) => a - b);
-    lefts.slice(1).forEach((left, index) => {
-      const gap = left - (lefts[index] + NODE_BOX.width);
+    const centers = row.map((node) => node.position.x).sort((a, b) => a - b);
+    centers.slice(1).forEach((center, index) => {
+      const gap = center - centers[index] - AGENT_NODE_WIDTH;
       expect(gap).toBeGreaterThanOrEqual(60);
     });
   });
