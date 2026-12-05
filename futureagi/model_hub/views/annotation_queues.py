@@ -7969,11 +7969,12 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 return self._gm.bad_request("Annotator is not a member of this queue.")
 
         delegated = annotator.pk != request.user.pk
+        # Only rework open for the annotator the scores are written for
+        # (request.user unless delegated) lifts the review hold.
         if (
             queue.requires_review
             and item.review_status == "pending_review"
-            and not _has_open_rework_for_user(item, request.user)
-            and not (delegated and _has_open_rework_for_user(item, annotator))
+            and not _has_open_rework_for_user(item, annotator)
         ):
             return self._gm.bad_request(
                 "This item is waiting for review. It can be edited after a "

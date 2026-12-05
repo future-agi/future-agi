@@ -443,6 +443,64 @@ class TestImportReviewGate:
         assert score.annotator_id == member.id
         assert score.score_source == "imported"
 
+    def test_pending_review_delegated_import_with_open_rework_for_target_can_import(
+        self, user, organization, workspace, client_for
+    ):
+        queue, item, label = _create_queue_item(
+            organization,
+            workspace,
+            user,
+            requires_review=True,
+            review_status="pending_review",
+        )
+        manager = _workspace_member(organization, workspace)
+        _add_queue_role(queue, manager, AnnotatorRole.MANAGER.value)
+        annotator = _workspace_member(organization, workspace)
+        _add_queue_role(queue, annotator, AnnotatorRole.ANNOTATOR.value)
+        _request_changes_thread(item, organization, workspace, user, target=annotator)
+
+        resp = client_for(manager).post(
+            _import_url(queue.id, item.id),
+            {"annotator_id": str(annotator.id), **_payload(label)},
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        score = _scores(item, label).get()
+        assert score.annotator_id == annotator.id
+        assert score.score_source == "imported"
+
+    def test_pending_review_delegated_import_ignores_importer_rework(
+        self, user, organization, workspace, client_for
+    ):
+        """Only the delegated annotator's open rework lifts the review hold.
+
+        Here the open rework is addressed to the importing manager, not to
+        the annotator the scores would be written for.
+        """
+        queue, item, label = _create_queue_item(
+            organization,
+            workspace,
+            user,
+            requires_review=True,
+            review_status="pending_review",
+        )
+        manager = _workspace_member(organization, workspace)
+        _add_queue_role(queue, manager, AnnotatorRole.MANAGER.value)
+        annotator = _workspace_member(organization, workspace)
+        _add_queue_role(queue, annotator, AnnotatorRole.ANNOTATOR.value)
+        _request_changes_thread(item, organization, workspace, user, target=manager)
+
+        resp = client_for(manager).post(
+            _import_url(queue.id, item.id),
+            {"annotator_id": str(annotator.id), **_payload(label)},
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+        assert PENDING_REVIEW_MESSAGE in str(resp.data)
+        assert not _scores(item, label).exists()
+
     def test_rework_targeted_at_another_annotator_is_forbidden(
         self, user, organization, workspace, client_for
     ):
