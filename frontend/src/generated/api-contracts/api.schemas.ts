@@ -14265,6 +14265,7 @@ export interface LegacyKnowledgeBaseFilesResultApi {
   status: string;
   status_count: number;
   total_rows: number;
+  matching_file_ids: string[];
 }
 
 export interface LegacyKnowledgeBaseFilesResponseApi {
@@ -14274,9 +14275,7 @@ export interface LegacyKnowledgeBaseFilesResponseApi {
 
 export interface LegacyKnowledgeBaseFileDeleteRequestApi {
   kb_id?: string;
-  delete_all?: boolean;
   file_ids?: string[];
-  excluded_file_ids?: string[];
   file_names?: string[];
 }
 

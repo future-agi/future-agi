@@ -386,6 +386,16 @@ def _request_workspace_filter(request, field_name="workspace"):
     return Q(**{field_name: workspace})
 
 
+def _has_request_workspace(request, org):
+    """Whether the request names a workspace of ``org``.
+
+    Mirrors the knowledge-base download authorization. Without a workspace,
+    ``_request_workspace_filter`` matches every workspace in the organization.
+    """
+    workspace = getattr(request, "workspace", None)
+    return workspace is not None and workspace.organization_id == org.id
+
+
 def _cached_comparison_matches_selection(
     metadata, dataset_id, dataset_ids, base_column_name
 ):
@@ -16957,8 +16967,17 @@ class ExistingKnowledgeBaseView(APIView):
                 return self._gm.bad_request(
                     get_error_message("MISSING_KNOWLEDGE_BASE_ID_OR_ORGANIZATION")
                 )
+            # matching_file_ids drives bulk deletion, so never list without a
+            # workspace scope.
+            if not _has_request_workspace(request, org):
+                return self._gm.bad_request(
+                    "Select a workspace to manage knowledge base files."
+                )
             kb = KnowledgeBaseFile.objects.prefetch_related("files").filter(
-                id=kb_id, organization=org, deleted=False
+                _request_workspace_filter(request),
+                id=kb_id,
+                organization=org,
+                deleted=False,
             )
 
             if not kb:
@@ -17087,6 +17106,9 @@ class ExistingKnowledgeBaseView(APIView):
                 "status": kb_status,
                 "status_count": count,
                 "total_rows": len(data),
+                # Every file matching the current search, across all pages, so a
+                # "select all" can delete exactly this set and nothing else.
+                "matching_file_ids": [entry["id"] for entry in data],
             }
 
             return self._gm.success_response(response)
@@ -17111,7 +17133,6 @@ class ExistingKnowledgeBaseView(APIView):
             kb_id = request.data.get("kb_id", None)
             delete_all = request.data.get("delete_all", False)
             file_ids = request.data.get("file_ids", [])
-            excluded_file_ids = request.data.get("excluded_file_ids", [])
             file_names = request.data.get("file_names", [])
 
             if not kb_id or not org:
@@ -17119,9 +17140,22 @@ class ExistingKnowledgeBaseView(APIView):
                     get_error_message("MISSING_KNOWLEDGE_BASE_ID_OR_ORGANIZATION")
                 )
 
+            # A KB-wide delete ignores any search the caller had applied, so
+            # callers must name the exact files to delete.
+            if delete_all:
+                return self._gm.bad_request("Select the files to delete.")
+
+            # Without a workspace the filter below would match the whole
+            # organization.
+            if not _has_request_workspace(request, org):
+                return self._gm.bad_request(
+                    "Select a workspace to manage knowledge base files."
+                )
+
             kb = (
                 KnowledgeBaseFile.objects.prefetch_related("files")
                 .filter(
+                    _request_workspace_filter(request),
                     id=kb_id,
                     organization=org,
                     deleted=False,
@@ -17135,36 +17169,29 @@ class ExistingKnowledgeBaseView(APIView):
 
             kb_files = kb.files.exclude(status=StatusType.DELETING.value)
 
-            # Case 1: Delete all files except excluded ones
-            if delete_all:
-                deleted_files = kb_files
-                if excluded_file_ids:
-                    deleted_files = deleted_files.exclude(id__in=excluded_file_ids)
-            # Case 2: Delete specific files by IDs or names
-            else:
-                if file_ids:
-                    deleted_files = kb_files.filter(id__in=file_ids)
-                    found_file_ids = {
-                        str(file_id)
-                        for file_id in deleted_files.values_list("id", flat=True)
-                    }
-                    requested_file_ids = {str(file_id) for file_id in file_ids}
-                    if found_file_ids != requested_file_ids:
-                        return self._gm.bad_request(
-                            get_error_message("INVALID_FILES_PROVIDED")
-                        )
-                elif file_names:
-                    deleted_files = kb_files.filter(name__in=file_names)
-                    found_file_names = set(deleted_files.values_list("name", flat=True))
-                    requested_file_names = set(file_names)
-                    if found_file_names != requested_file_names:
-                        return self._gm.bad_request(
-                            get_error_message("INVALID_FILES_PROVIDED")
-                        )
-                else:
+            if file_ids:
+                deleted_files = kb_files.filter(id__in=file_ids)
+                found_file_ids = {
+                    str(file_id)
+                    for file_id in deleted_files.values_list("id", flat=True)
+                }
+                requested_file_ids = {str(file_id) for file_id in file_ids}
+                if found_file_ids != requested_file_ids:
                     return self._gm.bad_request(
-                        get_error_message("MISSING_FILE_IDS_OR_NAMES")
+                        get_error_message("INVALID_FILES_PROVIDED")
                     )
+            elif file_names:
+                deleted_files = kb_files.filter(name__in=file_names)
+                found_file_names = set(deleted_files.values_list("name", flat=True))
+                requested_file_names = set(file_names)
+                if found_file_names != requested_file_names:
+                    return self._gm.bad_request(
+                        get_error_message("INVALID_FILES_PROVIDED")
+                    )
+            else:
+                return self._gm.bad_request(
+                    get_error_message("MISSING_FILE_IDS_OR_NAMES")
+                )
 
             deleted_file_ids = list(deleted_files.values_list("id", flat=True))
             Files.objects.filter(id__in=deleted_file_ids).update(

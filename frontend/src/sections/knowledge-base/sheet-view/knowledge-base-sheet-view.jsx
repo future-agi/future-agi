@@ -16,6 +16,9 @@ import CreateKnowledgeBaseDrawer from "../CreateKnowledgeBase/CreateKnowledgeBas
 import EditKnowledgeBaseNameDialog from "./edit-knowledge-base-name-dialog";
 import UseInEnvironmentDialog from "../UseInEnvironmentDialog";
 import SyntheticDataDrawer from "src/sections/develop/AddRowDrawer/CreateSyntheticData";
+import { narrowToLoaded, withoutFile } from "./utils";
+
+const NO_FILES = [];
 
 const tabOptions = [
   {
@@ -33,9 +36,15 @@ const tabOptions = [
 
 export default function KnowledgeBaseSheetView() {
   const gridRef = useRef(null);
-  const [selectedAll, setSelectedAll] = useState(false);
+  // The latest list response for the search on screen:
+  // { generation, knowledgeId, search, ids, total }. Written only by the
+  // grid, and null from the moment another search or knowledge base starts
+  // loading.
+  const loadedResult = useRef(null);
+  // The files chosen for deletion, or null when none are (see ./utils). Its
+  // ids never include a file outside the loaded result.
+  const [selection, setSelection] = useState(null);
   const [openDeleteDialog, setOpenDeleteDialog] = useState(false);
-  const [selectedFiles, setSelectedFiles] = useState([]);
   const [searchQuery, setSearchQuery] = useState("");
   const debouncedSearchQuery = useDebounce(searchQuery.trim(), 300);
   const { knowledgeId } = useParams();
@@ -53,8 +62,46 @@ export default function KnowledgeBaseSheetView() {
   const [syntheticDataDrawerOpen, setSyntheticDataDrawerOpen] = useState(false);
   const [environmentSelection, setEnvironmentSelection] = useState(null);
   const allRowSelected = useRef(false);
-  const [totalRows, setTotalRows] = useState(0);
-  const [excludingIds, setExcludingIds] = useState(new Set());
+  const selectedIds = selection?.ids ?? NO_FILES;
+  // Files are listed only when every selected one is loaded.
+  const selectedFiles =
+    selection?.rows.length === selectedIds.length ? selection.rows : NO_FILES;
+  const selectedAll = Boolean(selection?.all);
+
+  // The one check behind every way of choosing files, and behind the delete
+  // itself: the loaded result belongs to this knowledge base and to the
+  // search both loaded and typed, which differ while the search debounces.
+  const canActOnSelection = () => {
+    const loaded = loadedResult.current;
+    return (
+      Boolean(loaded) &&
+      loaded.knowledgeId === knowledgeId &&
+      loaded.search === debouncedSearchQuery &&
+      loaded.search === searchQuery.trim()
+    );
+  };
+
+  const clearSelection = () => {
+    gridRef.current?.api?.deselectAll();
+    setSelection(null);
+  };
+
+  // A refresh of the same search can only narrow the selection to the files
+  // it still lists.
+  const onResultLoaded = (loaded) =>
+    setSelection((current) => narrowToLoaded(current, loaded));
+
+  // A selection belongs to one knowledge base and one search; drop it when either changes.
+  useEffect(() => {
+    gridRef.current?.api?.deselectAll();
+    setSelection(null);
+    setOpenDeleteDialog(false);
+  }, [searchQuery, debouncedSearchQuery, knowledgeId]);
+
+  // However the selection empties, no row stays checked.
+  useEffect(() => {
+    if (!selection) gridRef.current?.api?.deselectAll();
+  }, [selection]);
 
   const currentTab = searchParams.get("tab") || tabOptions[0]?.value;
 
@@ -79,20 +126,13 @@ export default function KnowledgeBaseSheetView() {
   const handleRemoveSelectedFile = (rowId) => {
     if (!rowId) return;
 
-    const gridApi = gridRef.current?.api;
-    if (!gridApi) return;
-
-    if (selectedFiles?.length === 1) {
-      gridApi.deselectAll();
+    if (!withoutFile(selection, rowId)) {
+      clearSelection();
       setOpenDeleteDialog(false);
-      setSelectedFiles([]);
+      return;
     }
-
-    gridApi.forEachNode((node) => {
-      if (node.isSelected() && node.data.id === rowId) {
-        node.setSelected(false); // Deselect this specific row
-      }
-    });
+    gridRef.current?.api?.getRowNode?.(rowId)?.setSelected(false);
+    setSelection((current) => withoutFile(current, rowId));
   };
 
   const { mutate: deleteSelectedFiles, isPending: isDeleting } = useMutation({
@@ -105,41 +145,36 @@ export default function KnowledgeBaseSheetView() {
       }),
     onSuccess: (_, variables) => {
       allRowSelected.current = false;
-      const filesLength = variables?.delete_all
-        ? totalRows - Array.from(excludingIds).length
-        : variables?.file_ids?.length ?? 0;
+      const filesLength = variables?.file_ids?.length ?? 0;
       const message =
         filesLength === 1
           ? "One file has been deleted."
           : `${filesLength} files have been deleted.`;
 
-      gridRef.current?.api?.deselectAll();
-      setSelectedFiles([]);
-      setSelectedAll(false);
+      clearSelection();
       gridRef.current?.api?.refreshServerSide();
       enqueueSnackbar(message, { variant: "success" });
       setOpenDeleteDialog(false);
     },
   });
 
-  const onDeleteFiles = async () => {
-    const deletePayload = {};
-    const ids = selectedFiles.map((file) => file.id);
-
-    if (ids.length === 0 && !selectedAll) {
+  // Delete exactly the selected ids, and only while every one of them is in
+  // the loaded result of the search on screen; never ask the server to
+  // delete the whole knowledge base.
+  const onDeleteFiles = () => {
+    const listed = new Set(loadedResult.current?.ids);
+    if (
+      !canActOnSelection() ||
+      selectedIds.length === 0 ||
+      !selectedIds.every((id) => listed.has(id))
+    ) {
+      clearSelection();
+      setOpenDeleteDialog(false);
       enqueueSnackbar("No files selected.", { variant: "warning" });
       return;
     }
 
-    if (selectedAll) {
-      deletePayload["delete_all"] = true;
-      deletePayload["excluded_file_ids"] = Array.from(excludingIds);
-    } else {
-      deletePayload["delete_all"] = false;
-      deletePayload["file_ids"] = ids;
-    }
-
-    deleteSelectedFiles(deletePayload);
+    deleteSelectedFiles({ file_ids: [...selectedIds] });
   };
 
   const refreshGrid = () => {
@@ -180,10 +215,9 @@ export default function KnowledgeBaseSheetView() {
 
         {/* search and action buttons */}
         <Actions
-          excludingIds={Array.from(excludingIds)}
-          setTotalRows={setTotalRows}
+          excludingIds={NO_FILES}
           selectedAll={selectedAll}
-          totalRows={totalRows}
+          totalRows={selectedIds.length}
           allRowSelected={allRowSelected}
           setOpenEditDialog={setOpenEditDialog}
           knowledgeId={knowledgeId}
@@ -191,10 +225,8 @@ export default function KnowledgeBaseSheetView() {
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
           setOpenDeleteDialog={setOpenDeleteDialog}
-          setSelectedFiles={setSelectedFiles}
+          onClearSelection={clearSelection}
           selectedFiles={selectedFiles}
-          setSelectedAll={setSelectedAll}
-          gridRef={gridRef}
           sx={{}}
           setOpenAddRow={() => setOpenAddRow(true)}
           handleOpenSyntheticDrawer={handleOpenSyntheticDrawer}
@@ -226,26 +258,26 @@ export default function KnowledgeBaseSheetView() {
 
         <ShowComponent condition={currentTab === "name"}>
           <SheetTableView
-            totalRows={totalRows}
-            setExcludingIds={setExcludingIds}
-            setTotalRows={setTotalRows}
             setIsFetchingData={setIsFetchingData}
             setStatus={setStatus}
             setLastUpdatedDate={setLastUpdatedDate}
             knowledgeId={knowledgeId}
             debouncedSearchQuery={debouncedSearchQuery}
             ref={gridRef}
-            setSelectedFiles={setSelectedFiles}
-            setSelectedAll={setSelectedAll}
-            selectedAll={selectedAll}
+            loadedResult={loadedResult}
+            selection={selection}
+            setSelection={setSelection}
+            canActOnSelection={canActOnSelection}
+            clearSelection={clearSelection}
+            onResultLoaded={onResultLoaded}
             status={status?.status}
           />
         </ShowComponent>
       </Box>
       <ConfirmDelete
-        excludingIds={Array.from(excludingIds)}
+        excludingIds={NO_FILES}
         selectedAll={selectedAll}
-        totalRows={totalRows}
+        totalRows={selectedIds.length}
         onConfirm={onDeleteFiles}
         isLoading={isDeleting}
         selectedFiles={selectedFiles}

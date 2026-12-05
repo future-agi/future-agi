@@ -28180,25 +28180,18 @@ export const ModelHubKnowledgeBaseFilesCreateResponse = zod.object({
     status: zod.string().min(1),
     status_count: zod.number(),
     total_rows: zod.number(),
+    matching_file_ids: zod.array(zod.string().uuid()),
   }),
 });
 
-export const modelHubKnowledgeBaseFilesDeleteBodyDeleteAllDefault = false;
 export const modelHubKnowledgeBaseFilesDeleteBodyFileIdsDefault = [];
-export const modelHubKnowledgeBaseFilesDeleteBodyExcludedFileIdsDefault = [];
 export const modelHubKnowledgeBaseFilesDeleteBodyFileNamesDefault = [];
 
 export const ModelHubKnowledgeBaseFilesDeleteBody = zod.object({
   kb_id: zod.string().uuid().optional(),
-  delete_all: zod
-    .boolean()
-    .default(modelHubKnowledgeBaseFilesDeleteBodyDeleteAllDefault),
   file_ids: zod
     .array(zod.string().uuid())
     .default(modelHubKnowledgeBaseFilesDeleteBodyFileIdsDefault),
-  excluded_file_ids: zod
-    .array(zod.string().uuid())
-    .default(modelHubKnowledgeBaseFilesDeleteBodyExcludedFileIdsDefault),
   file_names: zod
     .array(zod.string().min(1))
     .default(modelHubKnowledgeBaseFilesDeleteBodyFileNamesDefault),
