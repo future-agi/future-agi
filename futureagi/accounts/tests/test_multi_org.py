@@ -332,6 +332,42 @@ class TestGetOrganizationRole:
         """Legacy user falls back to user.organization_role."""
         assert legacy_user.get_organization_role(org_alpha) == OrganizationRoles.ADMIN
 
+    def test_cached_session_follows_legacy_role_change(self, legacy_user, org_alpha):
+        from unittest.mock import patch
+
+        from django.utils import timezone
+
+        from accounts.authentication import decode_token, generate_encrypted_message
+        from accounts.models.auth_token import AuthToken, AuthTokenType
+        from accounts.services.member_role_service import change_org_role
+
+        row = AuthToken.objects.create(
+            user=legacy_user,
+            auth_type=AuthTokenType.ACCESS,
+            last_used_at=timezone.now(),
+        )
+        token = generate_encrypted_message(
+            {"user_id": str(legacy_user.pk), "id": str(row.pk)}
+        )
+        cached_user = User.objects.select_related("organization").get(pk=legacy_user.pk)
+        change_org_role(
+            organization=org_alpha,
+            actor_level=Level.OWNER,
+            target_user=legacy_user,
+            new_level=Level.VIEWER,
+        )
+
+        with patch("accounts.authentication.cache") as cache:
+            cache.get.return_value = {
+                "token": token,
+                "user": cached_user,
+                "non_saml_v1": True,
+            }
+            authenticated, _, _ = decode_token(token)
+
+        assert authenticated.get_membership_level(org_alpha) == Level.VIEWER
+        assert not authenticated.has_global_workspace_access(org_alpha)
+
     def test_no_role_for_unrelated_org(self, owner_user, org_beta):
         assert owner_user.get_organization_role(org_beta) is None
 
@@ -343,6 +379,38 @@ class TestGetOrganizationRole:
             name="Orphan User",
         )
         assert user.get_organization_role() is None
+
+    def test_role_follows_level_when_role_text_is_higher(self, member_user, org_alpha):
+        """The integer level decides the role, not older role text."""
+        from accounts.utils import resolve_org_role
+
+        OrganizationMembership.no_workspace_objects.filter(
+            user=member_user, organization=org_alpha
+        ).update(role=OrganizationRoles.ADMIN)
+
+        assert member_user.get_organization_role(org_alpha) == OrganizationRoles.MEMBER
+        assert resolve_org_role(member_user, org_alpha) == OrganizationRoles.MEMBER
+        assert member_user.get_membership_level(org_alpha) == Level.MEMBER
+
+    def test_role_follows_level_when_role_text_is_lower(self, owner_user, org_alpha):
+        from accounts.utils import resolve_org_role
+
+        OrganizationMembership.no_workspace_objects.filter(
+            user=owner_user, organization=org_alpha
+        ).update(role=OrganizationRoles.MEMBER_VIEW_ONLY)
+
+        assert owner_user.get_organization_role(org_alpha) == OrganizationRoles.OWNER
+        assert resolve_org_role(owner_user, org_alpha) == OrganizationRoles.OWNER
+
+    def test_role_text_used_when_level_unset(self, member_user, org_alpha):
+        from accounts.utils import resolve_org_role
+
+        OrganizationMembership.no_workspace_objects.filter(
+            user=member_user, organization=org_alpha
+        ).update(role=OrganizationRoles.ADMIN, level=None)
+
+        assert member_user.get_organization_role(org_alpha) == OrganizationRoles.ADMIN
+        assert resolve_org_role(member_user, org_alpha) == OrganizationRoles.ADMIN
 
 
 # ---------------------------------------------------------------------------

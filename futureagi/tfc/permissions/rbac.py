@@ -13,6 +13,7 @@ from rest_framework.serializers import UUIDField
 from tfc.constants.levels import Level
 from tfc.permissions.utils import (
     VIEWER_READ_ONLY_CODE,
+    can_manage_level,
     get_effective_workspace_level,
     get_org_membership,
     is_read_only_user,
@@ -133,15 +134,10 @@ class CanManageTargetUser(BasePermission):
             # Let the view handle non-existent users with a proper 400 error
             return True
 
-        actor_level = actor_membership.level_or_legacy
-        target_level = target_membership.level_or_legacy
-
-        # Owner can manage other Owners
-        if actor_level >= Level.OWNER:
-            return True
-
-        # Everyone else: strictly above
-        return actor_level > target_level
+        # Owner can manage other Owners; everyone else only strictly lower levels.
+        return can_manage_level(
+            actor_membership.level_or_legacy, target_membership.level_or_legacy
+        )
 
 
 # ---------------------------------------------------------------------------

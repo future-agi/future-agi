@@ -1212,8 +1212,16 @@ def decrypt_message(encrypted_message: str) -> dict[str, Any]:
         raise AuthenticationFailed("Invalid token format") from ex
 
 
-def _touch_non_saml_access_token(token_id, user_id, now):
-    """One-query liveness check; even a poisoned cache cannot authorize SAML."""
+def _touch_non_saml_access_token(token_id, user_id, now, *, cached_user=None):
+    """Check liveness and, on a cache hit, the account's current role and org."""
+    account_fields = (
+        {
+            "user__organization_id": cached_user.organization_id,
+            "user__organization_role": cached_user.organization_role,
+        }
+        if cached_user is not None
+        else {}
+    )
     return (
         AuthToken.objects.filter(
             id=token_id,
@@ -1223,6 +1231,7 @@ def _touch_non_saml_access_token(token_id, user_id, now):
             is_active=True,
             last_used_at__gte=now
             - timedelta(minutes=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES),
+            **account_fields,
         )
         .exclude(auth_origin=AuthTokenOrigin.SAML)
         .update(last_used_at=now)
@@ -1337,7 +1346,9 @@ def decode_token(token: str, *, transport: str = "http"):
                 and str(user.pk) == str(user_id)
                 and user.is_active
                 and cache_data.get("token") == token
-                and _touch_non_saml_access_token(token_id, user_id, now)
+                and _touch_non_saml_access_token(
+                    token_id, user_id, now, cached_user=user
+                )
             ):
                 if "organization" not in user._state.fields_cache:
                     user = User.objects.select_related("organization").get(pk=user.pk)

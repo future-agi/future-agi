@@ -62,6 +62,7 @@ from accounts.serializers.contracts import (
     UserIdsRequestSerializer,
 )
 from accounts.serializers.user import UpdateUserSerializer
+from accounts.services import member_role_service
 from accounts.services.token_service import issue_tokens
 from accounts.services.two_factor_challenge import clear_account_limits
 from accounts.utils import (
@@ -69,6 +70,7 @@ from accounts.utils import (
     build_password_reset_link,
     first_signup,
     refresh_pending_invite_expiration,
+    resolve_org_role,
 )
 from accounts.views.workspace_management import clear_user_redis_cache
 from analytics.utils import (
@@ -86,6 +88,7 @@ from tfc.settings.settings import RECAPTCHA_ENABLED, RECAPTCHA_SECRET_KEY, ssl
 from tfc.utils.api_contracts import validated_api_request
 from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 from tfc.utils.email import email_delivery_configured, email_helper
+from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.install_setup import manage_py_command
 
@@ -1468,42 +1471,32 @@ def update_user(request):
         current_org = (
             getattr(request, "organization", None) or request.user.organization
         )
-        _membership = None
-        if current_org:
-            from accounts.models.organization_membership import OrganizationMembership
-
-            _membership = OrganizationMembership.no_workspace_objects.filter(
-                user=request.user, organization=current_org, is_active=True
-            ).first()
-        _org_role = _membership.role if _membership else request.user.organization_role
+        _org_role = resolve_org_role(request.user, current_org) if current_org else None
         if _org_role != OrganizationRoles.OWNER:
             return _gm.bad_request("Only owners can change roles in organization")
 
-        # Prevent demoting the last owner
-        if data["organization_role"] != OrganizationRoles.OWNER:
-            owner_count = User.objects.filter(
-                organization=user.organization,
-                organization_role=OrganizationRoles.OWNER,
-                is_active=True,
-            ).count()
-            if owner_count <= 1 and user.organization_role == OrganizationRoles.OWNER:
+        new_role = data["organization_role"]
+        if new_role not in Level.LEVEL_TO_ORG_STRING.values():
+            return _gm.bad_request("Invalid organization role.")
+
+        # The membership role and level change together, with the
+        # last-owner rule applied to the membership the access checks read.
+        try:
+            member_role_service.change_org_role(
+                organization=current_org,
+                actor_level=Level.OWNER,
+                target_user=user,
+                new_level=Level.from_string(new_role),
+            )
+        except member_role_service.MemberRoleUpdateError as exc:
+            # An owner passes the rank checks, so the refusals left are the
+            # last-owner rule and a deactivated membership.
+            if exc.code == "LAST_OWNER_DEMOTE":
                 return _gm.bad_request("Cannot demote the last owner.")
-        user.organization_role = data["organization_role"]
-        update_fields.append("organization_role")
+            return _gm.bad_request(get_error_message(exc.code))
 
     if update_fields:
         user.save(update_fields=update_fields)
-
-    if "organization_role" in data:
-        from accounts.models.organization_membership import OrganizationMembership
-
-        new_level = Level.STRING_TO_LEVEL.get(data["organization_role"])
-        if new_level is not None:
-            OrganizationMembership.objects.filter(
-                user=user,
-                organization=user.organization,
-                is_active=True,
-            ).update(level=new_level)
 
     return _gm.success_response("User updated successfully.")
 

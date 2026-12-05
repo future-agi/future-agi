@@ -48,6 +48,7 @@ class InviteUsersTool(BaseTool):
             Workspace,
             WorkspaceMembership,
         )
+        from accounts.services.member_role_service import set_member_workspace_role
         from accounts.services.organization_access import (
             is_organization_admin,
             membership_level,
@@ -120,7 +121,10 @@ class InviteUsersTool(BaseTool):
                 )
             workspace_role = RoleMapping.get_workspace_role(role)
         else:
-            workspace_role = role
+            workspace_role = Level.normalize_ws_role(role)
+            if workspace_role not in Level.LEVEL_TO_WS_ROLE.values():
+                return ToolResult.validation_error("Invalid workspace role.")
+        workspace_level = Level.from_string(workspace_role)
 
         results = []
         errors = []
@@ -178,9 +182,8 @@ class InviteUsersTool(BaseTool):
                         if existing_deleted:
                             existing_deleted.deleted = False
                             existing_deleted.is_active = True
-                            existing_deleted.role = workspace_role
                             existing_deleted.invited_by = inviter
-                            existing_deleted.save()
+                            membership, created = existing_deleted, False
                         else:
                             membership, created = (
                                 WorkspaceMembership.no_workspace_objects.get_or_create(
@@ -188,14 +191,20 @@ class InviteUsersTool(BaseTool):
                                     user=target_user,
                                     defaults={
                                         "role": workspace_role,
+                                        "level": workspace_level,
                                         "invited_by": inviter,
                                         "is_active": True,
                                     },
                                 )
                             )
-                            if not created:
-                                membership.role = workspace_role
-                                membership.save()
+                        if not created:
+                            set_member_workspace_role(
+                                organization=org,
+                                target_user=target_user,
+                                membership=membership,
+                                role=workspace_role,
+                                level=workspace_level,
+                            )
 
                         ws_added.append(workspace.name)
 

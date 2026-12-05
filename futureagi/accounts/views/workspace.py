@@ -6,6 +6,8 @@ from django.contrib.auth.tokens import (
     default_token_generator,
 )
 from django.db import transaction
+from django.db.models import Q
+from django.db.models.functions import Lower
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from rest_framework.permissions import IsAuthenticated
@@ -27,10 +29,19 @@ from accounts.serializers.contracts import (
     WorkspaceUpdateRequestSerializer,
     WorkspaceUpdateResponseSerializer,
 )
-from accounts.services.workspace_membership import create_workspace_membership
+from accounts.services.member_role_service import (
+    assign_pending_workspace_seat,
+    pending_workspace_invitees,
+    set_member_workspace_role,
+)
+from accounts.services.workspace_membership import (
+    create_workspace_membership,
+    is_legacy_org_account,
+)
 from accounts.utils import generate_password, resolve_org, resolve_org_role
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.permissions.utils import can_assign_workspace_level
 from tfc.settings import settings
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.email import email_helper
@@ -678,20 +689,18 @@ class WorkspaceMembershipView(APIView):
             OrganizationRoles.ADMIN,
         ]
 
-        has_workspace_permission = False
+        actor_ws_level = 0
         if not has_org_permission:
-            try:
-                workspace_membership = WorkspaceMembership.no_workspace_objects.get(
-                    workspace=workspace, user=user, is_active=True
+            actor_seat = (
+                WorkspaceMembership.no_workspace_objects.select_for_update()
+                .filter(workspace=workspace, user=user, is_active=True)
+                .first()
+            )
+            actor_ws_level = actor_seat.level_or_legacy if actor_seat else 0
+            if actor_ws_level < Level.WORKSPACE_ADMIN:
+                return self._gm.forbidden_response(
+                    get_error_message("UNAUTHORIZED_ACCESS")
                 )
-                has_workspace_permission = (
-                    workspace_membership.role == OrganizationRoles.WORKSPACE_ADMIN
-                )
-            except WorkspaceMembership.DoesNotExist:
-                pass
-
-        if not (has_org_permission or has_workspace_permission):
-            return self._gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
 
         users_data = request.validated_data.get("users", [])
         if not isinstance(users_data, list):
@@ -706,6 +715,7 @@ class WorkspaceMembershipView(APIView):
         ]
         added_users = []
         errors = []
+        assignments = []
 
         for user_data in users_data:
             user_email = user_data.get("email", "").lower()
@@ -715,11 +725,50 @@ class WorkspaceMembershipView(APIView):
                 errors.append({"email": user_email, "error": "Email is required"})
                 continue
 
+            if not isinstance(user_role, str) or user_role not in Level.STRING_TO_LEVEL:
+                errors.append({"email": user_email, "error": "Invalid role"})
+                continue
+            ws_level = Level.get_default_ws_level(Level.from_string(user_role))
+            assignments.append((user_email, user_role, ws_level))
+
+        emails = [email for email, _, _ in assignments]
+        pending = pending_workspace_invitees(organization, emails)
+        if any(row.user.is_deactivated for row in pending.values()):
+            return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
+        seats = (
+            WorkspaceMembership._base_manager.select_for_update(of=("self",))
+            .annotate(email_lower=Lower("user__email"))
+            .filter(
+                Q(is_active=True, deleted=False)
+                | Q(user_id__in=[row.user_id for row in pending.values()]),
+                workspace=workspace,
+                email_lower__in=emails,
+            )
+            .order_by("pk")
+        )
+        existing_seats = {seat.user_id: seat for seat in seats}
+        if not has_org_permission and not can_assign_workspace_level(
+            actor_ws_level,
+            max((level for _, _, level in assignments), default=0),
+            max((seat.level_or_legacy for seat in existing_seats.values()), default=0),
+        ):
+            return self._gm.forbidden_response(
+                get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
+            )
+
+        for user_email, user_role, ws_level in assignments:
+            ws_role = Level.to_ws_role(ws_level)
+            account_created = False
             try:
                 # Find user in organization
-                target_user = User.objects.filter(
-                    email=user_email, organization=organization
-                ).first()
+                waiting_membership = pending.get(user_email)
+                target_user = (
+                    waiting_membership.user
+                    if waiting_membership is not None
+                    else User.objects.filter(
+                        email=user_email, organization=organization
+                    ).first()
+                )
 
                 if not target_user:
                     # Check if user is invited to organization
@@ -832,6 +881,7 @@ class WorkspaceMembershipView(APIView):
                                     is_active=False,  # User needs to activate account
                                     config={"defaultWorkspaceId": str(workspace.id)},
                                 )
+                                account_created = True
 
                                 # Set password
                                 target_user.set_password(password)
@@ -872,48 +922,59 @@ class WorkspaceMembershipView(APIView):
                                 continue
 
                 # Check if user is already in workspace
-                existing_membership = WorkspaceMembership.no_workspace_objects.filter(
-                    workspace=workspace, user=target_user, is_active=True
-                ).first()
+                existing_membership = existing_seats.get(target_user.pk)
 
-                if existing_membership:
-                    # Update role if different
-                    if existing_membership.role != user_role:
-                        existing_membership.role = user_role
-                        existing_membership.save()
-                        added_users.append(
-                            {
-                                "email": target_user.email,
-                                "name": target_user.name,
-                                "role": user_role,
-                                "action": "role_updated",
-                            }
-                        )
-                    else:
-                        added_users.append(
-                            {
-                                "email": target_user.email,
-                                "name": target_user.name,
-                                "role": user_role,
-                                "action": "already_member",
-                            }
-                        )
+                if existing_membership is None:
+                    action = "added"
+                elif (existing_membership.role, existing_membership.level) != (
+                    ws_role,
+                    ws_level,
+                ):
+                    action = "role_updated"
                 else:
-                    # Add user to workspace
-                    create_workspace_membership(
+                    action = "already_member"
+
+                if waiting_membership is not None:
+                    existing_seats[target_user.pk] = assign_pending_workspace_seat(
+                        org_membership=waiting_membership,
+                        workspace=workspace,
+                        seat=existing_membership,
+                        level=ws_level,
+                        actor=user,
+                    )
+                elif existing_membership is None:
+                    link = {}
+                    if not account_created and is_legacy_org_account(
+                        target_user, organization
+                    ):
+                        # An existing account read from the legacy user fields
+                        # keeps its org role: no Viewer org membership is
+                        # created in its place.
+                        link["organization_membership"] = None
+                    existing_seats[target_user.pk] = create_workspace_membership(
                         workspace=workspace,
                         user=target_user,
-                        role=user_role,
+                        role=ws_role,
+                        level=ws_level,
                         invited_by=user,
+                        **link,
                     )
-                    added_users.append(
-                        {
-                            "email": target_user.email,
-                            "name": target_user.name,
-                            "role": user_role,
-                            "action": "added",
-                        }
+                elif action == "role_updated":
+                    set_member_workspace_role(
+                        organization=organization,
+                        target_user=target_user,
+                        membership=existing_membership,
+                        role=ws_role,
+                        level=ws_level,
                     )
+                added_users.append(
+                    {
+                        "email": target_user.email,
+                        "name": target_user.name,
+                        "role": user_role,
+                        "action": action,
+                    }
+                )
 
             except Exception as e:
                 errors.append(

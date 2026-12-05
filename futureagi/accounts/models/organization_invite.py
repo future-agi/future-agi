@@ -122,6 +122,28 @@ class OrganizationInvite(BaseModel):
         from accounts.models.workspace import Workspace, WorkspaceMembership
 
         with transaction.atomic():
+            # Read the invite again under a lock, so a workspace seat recorded
+            # on it after this object was loaded is granted too, and a second
+            # accept waits and then finds it no longer pending. The
+            # membership rows and then the workspace rows are locked first,
+            # in the order the workspace invite, add and role paths take
+            # them, so those paths and this one cannot deadlock.
+            list(
+                OrganizationMembership.all_objects.select_for_update().filter(
+                    user=user, organization=self.organization
+                )
+            )
+            list(
+                WorkspaceMembership._base_manager.select_for_update(of=("self",))
+                .filter(user=user, workspace__organization=self.organization)
+                .order_by("pk")
+            )
+            current = type(self)._base_manager.select_for_update().get(pk=self.pk)
+            if current.status != InviteStatus.PENDING:
+                raise ValueError("This invite is no longer pending.")
+            self.level = current.level
+            self.workspace_access = current.workspace_access
+
             # 1. Create or update org membership
             # Use all_objects to include soft-deleted rows — BaseModel.delete()
             # only sets deleted=True, leaving the DB row and unique constraint

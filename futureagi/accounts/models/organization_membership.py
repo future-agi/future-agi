@@ -80,6 +80,21 @@ class OrganizationMembership(BaseModel):
             return self.level
         return Level.STRING_TO_LEVEL.get(self.role, 0)
 
+    @property
+    def effective_role(self):
+        """
+        Return the organization role string that matches ``level_or_legacy``.
+
+        The integer level is the authority once it is set, so role checks and
+        level checks always agree. The stored ``role`` text is used only when
+        ``level`` is not yet backfilled (or holds a value with no role name).
+        """
+        if self.level is not None:
+            role = Level.LEVEL_TO_ORG_STRING.get(self.level)
+            if role is not None:
+                return role
+        return self.role
+
     def save(self, *args, **kwargs):
         # Ensure user is added to invited_organizations ManyToMany field
         if self.is_active and self.pk is None:  # New active membership

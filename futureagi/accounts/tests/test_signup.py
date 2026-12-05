@@ -627,6 +627,135 @@ class TestUpdateUserRoles:
             "result": "Cannot demote the last owner.",
         }
 
+    def test_role_change_updates_membership_role_and_level(
+        self, owner_client, organization
+    ):
+        """The membership role text and level move together."""
+        from accounts.models import User
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.utils import resolve_org_role
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        target = User.objects.create_user(
+            email="role-sync@test.com",
+            password="testpassword123",
+            name="Role Sync User",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+            is_active=True,
+        )
+        OrganizationMembership.objects.create(
+            user=target,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+
+        response = owner_client.post(
+            "/accounts/update-user/",
+            {"user_id": str(target.id), "organization_role": OrganizationRoles.ADMIN},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        membership = OrganizationMembership.objects.get(
+            user=target, organization=organization
+        )
+        assert membership.level == Level.ADMIN
+        assert membership.role == OrganizationRoles.ADMIN
+        assert resolve_org_role(target, organization) == OrganizationRoles.ADMIN
+        target.refresh_from_db()
+        assert target.organization_role == OrganizationRoles.ADMIN
+
+    def test_workspace_role_is_not_an_organization_role(
+        self, owner_client, organization
+    ):
+        """Only organization roles are accepted, so the level stays as it was."""
+        from accounts.models import User
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        target = User.objects.create_user(
+            email="ws-role@test.com",
+            password="testpassword123",
+            name="Workspace Role User",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+            is_active=True,
+        )
+        OrganizationMembership.objects.create(
+            user=target,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+
+        response = owner_client.post(
+            "/accounts/update-user/",
+            {
+                "user_id": str(target.id),
+                "organization_role": OrganizationRoles.WORKSPACE_ADMIN,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        membership = OrganizationMembership.objects.get(
+            user=target, organization=organization
+        )
+        assert membership.level == Level.MEMBER
+        assert membership.role == OrganizationRoles.MEMBER
+        target.refresh_from_db()
+        assert target.organization_role == OrganizationRoles.MEMBER
+
+    def test_role_change_of_a_deactivated_member_is_refused(
+        self, owner_client, organization
+    ):
+        """A deactivated membership is reactivated before its role changes."""
+        from accounts.models import User
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+        from tfc.utils.error_codes import get_error_message
+
+        target = User.objects.create_user(
+            email="deactivated-role@test.com",
+            password="testpassword123",
+            name="Deactivated Role User",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+            is_active=True,
+        )
+        OrganizationMembership.objects.create(
+            user=target,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=False,
+        )
+
+        response = owner_client.post(
+            "/accounts/update-user/",
+            {"user_id": str(target.id), "organization_role": OrganizationRoles.ADMIN},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["message"] == get_error_message(
+            "MEMBER_DEACTIVATED_ROLE_UPDATE"
+        )
+        membership = OrganizationMembership.no_workspace_objects.get(
+            user=target, organization=organization
+        )
+        assert membership.level == Level.MEMBER
+        assert membership.role == OrganizationRoles.MEMBER
+        target.refresh_from_db()
+        assert target.organization_role == OrganizationRoles.MEMBER
+
     def test_cannot_update_user_different_org(self, auth_client, other_org_user):
         """Cannot update user from different organization (IDOR prevention)."""
         original_state = (

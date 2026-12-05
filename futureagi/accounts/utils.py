@@ -106,7 +106,7 @@ def resolve_org_role(user, organization):
         user=user, organization=organization, is_active=True
     ).first()
     if mem:
-        return mem.role
+        return mem.effective_role
 
     # Fallback: legacy field (only for truly legacy accounts)
     # Users with deactivated memberships should NOT get this fallback.

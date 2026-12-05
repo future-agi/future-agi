@@ -526,7 +526,7 @@ def test_a_demotion_through_the_assistant_takes_away_admin_access(tool_context):
     from tfc.constants.roles import OrganizationRoles
 
     actor = _acting_context(
-        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+        tool_context, legacy_role=OrganizationRoles.OWNER, level=Level.OWNER
     )
     target = _member_in_the_organization(
         tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
@@ -550,6 +550,114 @@ def test_a_demotion_through_the_assistant_takes_away_admin_access(tool_context):
     )
     refused = run_tool("create_api_key", {"name": "after demotion"}, as_target)
     assert refused.error_code == "PERMISSION_DENIED", refused.content
+
+
+def test_a_demotion_through_the_assistant_lowers_admin_workspace_seats(tool_context):
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import Workspace, WorkspaceMembership
+    from accounts.tests.test_rbac_regressions import _make_workspace_user
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.OWNER, level=Level.OWNER
+    )
+    target = _make_workspace_user(
+        tool_context.organization,
+        tool_context.workspace,
+        org_role=OrganizationRoles.ADMIN,
+        org_level=Level.ADMIN,
+        ws_role=OrganizationRoles.WORKSPACE_ADMIN,
+        ws_level=Level.WORKSPACE_ADMIN,
+        prefix="tool-admin-seats",
+    )
+    second_workspace = Workspace.objects.create(
+        name=f"second-{uuid.uuid4().hex[:6]}",
+        organization=tool_context.organization,
+        is_default=False,
+        is_active=True,
+        created_by=tool_context.user,
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        workspace=second_workspace,
+        user=target,
+        role=OrganizationRoles.WORKSPACE_ADMIN,
+        level=Level.WORKSPACE_ADMIN,
+        organization_membership=OrganizationMembership.no_workspace_objects.get(
+            user=target, organization=tool_context.organization
+        ),
+        is_active=True,
+    )
+
+    result = run_tool(
+        "update_user_role",
+        {"user_id": str(target.id), "new_role": "Member", "level": "org"},
+        actor,
+    )
+
+    assert not result.is_error, result.content
+    seats = WorkspaceMembership._base_manager.filter(
+        user=target, workspace__organization=tool_context.organization
+    )
+    assert {seat.workspace_id for seat in seats} == {
+        tool_context.workspace.id,
+        second_workspace.id,
+    }
+    for seat in seats:
+        assert seat.level == Level.WORKSPACE_MEMBER
+        assert seat.role == OrganizationRoles.WORKSPACE_MEMBER
+        assert seat.is_active is True
+
+
+def test_an_admin_cannot_change_the_role_of_another_admin(tool_context):
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    peer = _member_in_the_organization(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+
+    result = run_tool(
+        "update_user_role",
+        {"user_id": str(peer.id), "new_role": "Viewer", "level": "org"},
+        actor,
+    )
+
+    assert result.error_code == "PERMISSION_DENIED", result.content
+    membership = OrganizationMembership.no_workspace_objects.get(
+        user=peer, organization=tool_context.organization
+    )
+    assert (membership.level, membership.role) == (Level.ADMIN, "Admin")
+
+
+def test_reinviting_workspace_member_applies_viewer_access(tool_context):
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+
+    workspace = tool_context.workspace
+    target = _member_in_the_organization(tool_context)
+    seat = WorkspaceMembership.no_workspace_objects.get(
+        workspace=workspace, user=target
+    )
+    seat.role = "workspace_admin"
+    seat.level = Level.WORKSPACE_ADMIN
+    seat.save()
+    assert target.can_write_to_workspace(workspace)
+
+    result = run_tool(
+        "invite_users",
+        {"emails": [target.email], "role": "workspace_viewer"},
+        tool_context,
+    )
+
+    assert not result.is_error, result.content
+    seat.refresh_from_db()
+    assert (seat.role, seat.level) == ("workspace_viewer", Level.WORKSPACE_VIEWER)
+    assert not target.can_write_to_workspace(workspace)
 
 
 def test_a_workspace_role_change_through_the_assistant_moves_its_level(tool_context):
@@ -578,6 +686,97 @@ def test_a_workspace_role_change_through_the_assistant_moves_its_level(tool_cont
         user=target, workspace=tool_context.workspace
     )
     assert (seat.role, seat.level) == ("workspace_viewer", Level.WORKSPACE_VIEWER)
+
+
+def test_a_workspace_seat_lowered_by_the_assistant_stays_lowered_after_invite_accept(
+    tool_context,
+):
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    target = _member_in_the_organization(tool_context)
+    OrganizationMembership.no_workspace_objects.filter(
+        user=target, organization=tool_context.organization
+    ).update(is_active=False)
+    WorkspaceMembership._base_manager.filter(
+        user=target, workspace=tool_context.workspace
+    ).update(
+        is_active=False,
+        level=Level.WORKSPACE_ADMIN,
+        role=OrganizationRoles.WORKSPACE_ADMIN,
+    )
+    invite = OrganizationInvite.objects.create(
+        organization=tool_context.organization,
+        target_email=target.email,
+        status=InviteStatus.PENDING,
+        level=Level.MEMBER,
+        workspace_access=[
+            {
+                "workspace_id": str(tool_context.workspace.id),
+                "level": Level.WORKSPACE_ADMIN,
+            }
+        ],
+        invited_by=tool_context.user,
+    )
+
+    result = run_tool(
+        "add_workspace_member",
+        {
+            "workspace_id": str(tool_context.workspace.id),
+            "user_id": str(target.id),
+            "role": "workspace_viewer",
+        },
+        actor,
+    )
+
+    assert not result.is_error, result.content
+    invite.refresh_from_db()
+    assert invite.workspace_access == [
+        {
+            "workspace_id": str(tool_context.workspace.id),
+            "level": Level.WORKSPACE_VIEWER,
+        }
+    ]
+    invite.accept(target)
+    seat = WorkspaceMembership._base_manager.get(
+        user=target, workspace=tool_context.workspace
+    )
+    assert (seat.role, seat.level) == ("workspace_viewer", Level.WORKSPACE_VIEWER)
+
+
+def test_add_workspace_member_refuses_a_role_that_is_not_a_workspace_role(
+    tool_context,
+):
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    target = _member_in_the_organization(tool_context)
+
+    result = run_tool(
+        "add_workspace_member",
+        {
+            "workspace_id": str(tool_context.workspace.id),
+            "user_id": str(target.id),
+            "role": "Owner",
+        },
+        actor,
+    )
+
+    assert result.error_code == "VALIDATION_ERROR", result.content
+    seat = WorkspaceMembership._base_manager.get(
+        user=target, workspace=tool_context.workspace
+    )
+    assert (seat.role, seat.level) == ("workspace_member", Level.WORKSPACE_MEMBER)
 
 
 def test_an_unknown_role_is_refused_before_anything_changes(tool_context):

@@ -37,6 +37,19 @@ def resolve_org_membership(user, organization):
     )
 
 
+def is_legacy_org_account(user, organization):
+    """Whether ``user``'s role in ``organization`` is read from the legacy user
+    fields: the account belongs to ``organization`` and has no membership row
+    there of any kind, deleted or inactive included."""
+    if user is None or organization is None:
+        return False
+    if user.organization_id != organization.id:
+        return False
+    return not OrganizationMembership._base_manager.filter(
+        user=user, organization=organization
+    ).exists()
+
+
 def ensure_org_membership(user, organization, *, invited_by=None):
     """Return an active ``OrganizationMembership``, creating a minimal one if absent.
 

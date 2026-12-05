@@ -35,6 +35,7 @@ from tfc.permissions.rbac import (
 )
 from tfc.permissions.utils import (
     can_invite_at_level,
+    can_manage_level,
     get_effective_workspace_level,
     get_org_membership,
 )
@@ -411,6 +412,28 @@ class TestCanInviteAtLevel:
     def test_self_invite_allowed_at_all_levels(self):
         for level in (Level.VIEWER, Level.MEMBER, Level.ADMIN, Level.OWNER):
             assert can_invite_at_level(level, level) is True
+
+
+# ── can_manage_level ────────────────────────────────────────────────────────
+
+
+class TestCanManageLevel:
+    """Pure-function tests: Owners manage anyone, others only lower levels."""
+
+    def test_owner_can_manage_every_level(self):
+        for level in (Level.VIEWER, Level.MEMBER, Level.ADMIN, Level.OWNER):
+            assert can_manage_level(Level.OWNER, level) is True
+
+    def test_admin_can_manage_lower_levels(self):
+        assert can_manage_level(Level.ADMIN, Level.MEMBER) is True
+        assert can_manage_level(Level.ADMIN, Level.VIEWER) is True
+
+    def test_admin_cannot_manage_admin_or_owner(self):
+        assert can_manage_level(Level.ADMIN, Level.ADMIN) is False
+        assert can_manage_level(Level.ADMIN, Level.OWNER) is False
+
+    def test_member_cannot_manage_member(self):
+        assert can_manage_level(Level.MEMBER, Level.MEMBER) is False
 
 
 # ── get_effective_workspace_level ───────────────────────────────────────────

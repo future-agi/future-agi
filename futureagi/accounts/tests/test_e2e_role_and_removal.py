@@ -341,6 +341,30 @@ class TestAdminRoleUpdates:
         resp = self._update_role(admin_client, target, Level.MEMBER)
         assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
 
+    # DENY: the role a pending invite grants on accept counts as the rank
+
+    @pytest.mark.parametrize("invited_level", [Level.OWNER, Level.ADMIN])
+    def test_admin_cannot_change_a_pending_invitee_at_or_above_own_level(
+        self, admin_client, user, organization, workspace, invited_level
+    ):
+        target = _make_user(
+            organization, "pending-rank@futureagi.com", "Viewer", Level.VIEWER
+        )
+        invite = OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=target.email,
+            status=InviteStatus.PENDING,
+            level=invited_level,
+            invited_by=user,
+        )
+
+        resp = self._update_role(admin_client, target, Level.MEMBER)
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+        invite.refresh_from_db()
+        assert invite.level == invited_level
+        self._assert_org_level(target, organization, Level.VIEWER)
+
 
 # ===================================================================
 # TestMemberViewerRoleUpdates
@@ -1110,6 +1134,155 @@ class TestOrgRoleUpdateWorkspaceAccess:
             user=target, workspace=workspace, is_active=True
         )
         assert ws1_mem.level == Level.WORKSPACE_MEMBER
+
+    # Demotion from Admin with the workspace_access key omitted keeps every
+    # workspace but lowers the admin seats to the new role's default.
+
+    def test_demote_admin_without_workspace_access_lowers_admin_seats(
+        self, auth_client, organization, workspace, second_workspace
+    ):
+        target = _make_user(
+            organization, "wsacc-demote-omit@futureagi.com", "Admin", Level.ADMIN
+        )
+        _add_ws_membership(target, workspace, organization, Level.WORKSPACE_ADMIN)
+        _add_ws_membership(
+            target, second_workspace, organization, Level.WORKSPACE_ADMIN
+        )
+
+        resp = self._update_role(
+            auth_client,
+            {"user_id": str(target.id), "org_level": Level.VIEWER},
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        assert self._ws_member_ids(target, organization) == {
+            workspace.id,
+            second_workspace.id,
+        }
+        for ws in (workspace, second_workspace):
+            seat = WorkspaceMembership._base_manager.get(user=target, workspace=ws)
+            assert seat.level == Level.WORKSPACE_VIEWER
+            assert seat.role == Level.to_ws_role(Level.WORKSPACE_VIEWER)
+
+    def test_demote_admin_with_ws_level_sets_that_workspace_and_lowers_others(
+        self, auth_client, organization, workspace, second_workspace
+    ):
+        target = _make_user(
+            organization, "wsacc-demote-one@futureagi.com", "Admin", Level.ADMIN
+        )
+        _add_ws_membership(target, workspace, organization, Level.WORKSPACE_ADMIN)
+        _add_ws_membership(
+            target, second_workspace, organization, Level.WORKSPACE_ADMIN
+        )
+
+        resp = self._update_role(
+            auth_client,
+            {
+                "user_id": str(target.id),
+                "org_level": Level.MEMBER,
+                "ws_level": Level.WORKSPACE_ADMIN,
+                "workspace_id": str(workspace.id),
+            },
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        kept = WorkspaceMembership._base_manager.get(user=target, workspace=workspace)
+        assert kept.level == Level.WORKSPACE_ADMIN
+        other = WorkspaceMembership._base_manager.get(
+            user=target, workspace=second_workspace
+        )
+        assert other.level == Level.WORKSPACE_MEMBER
+        assert other.is_active is True
+
+    def test_demote_pending_admin_without_workspace_access_lowers_invite_access(
+        self, auth_client, user, organization, workspace, second_workspace
+    ):
+        target = _make_user(
+            organization, "wsacc-demote-invited@futureagi.com", "Admin", Level.ADMIN
+        )
+        _add_ws_membership(target, workspace, organization, Level.WORKSPACE_ADMIN)
+        OrganizationMembership.no_workspace_objects.filter(
+            user=target, organization=organization
+        ).update(is_active=False)
+        WorkspaceMembership._base_manager.filter(user=target).update(is_active=False)
+        invite = OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=target.email,
+            status=InviteStatus.PENDING,
+            level=Level.ADMIN,
+            workspace_access=[
+                {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_ADMIN},
+                {
+                    "workspace_id": str(second_workspace.id),
+                    "level": Level.WORKSPACE_ADMIN,
+                },
+            ],
+            invited_by=user,
+        )
+
+        resp = self._update_role(
+            auth_client,
+            {"user_id": str(target.id), "org_level": Level.MEMBER},
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        invite.refresh_from_db()
+        assert invite.level == Level.MEMBER
+        assert [entry["level"] for entry in invite.workspace_access] == [
+            Level.WORKSPACE_MEMBER,
+            Level.WORKSPACE_MEMBER,
+        ]
+        pending_seat = WorkspaceMembership._base_manager.get(
+            user=target, workspace=workspace
+        )
+        assert pending_seat.is_active is False
+        assert pending_seat.level == Level.WORKSPACE_MEMBER
+
+        invite.accept(target)
+
+        for ws in (workspace, second_workspace):
+            seat = WorkspaceMembership._base_manager.get(user=target, workspace=ws)
+            assert seat.level == Level.WORKSPACE_MEMBER
+
+    def test_pending_invitee_ws_level_change_carries_to_invite_accept(
+        self, auth_client, user, organization, workspace
+    ):
+        target = _make_user(
+            organization, "wsacc-pending-ws@futureagi.com", "Viewer", Level.VIEWER
+        )
+        _add_ws_membership(target, workspace, organization, Level.WORKSPACE_ADMIN)
+        OrganizationMembership.no_workspace_objects.filter(
+            user=target, organization=organization
+        ).update(is_active=False)
+        WorkspaceMembership._base_manager.filter(user=target).update(is_active=False)
+        invite = OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=target.email,
+            status=InviteStatus.PENDING,
+            level=Level.VIEWER,
+            workspace_access=[
+                {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_ADMIN}
+            ],
+            invited_by=user,
+        )
+
+        resp = self._update_role(
+            auth_client,
+            {
+                "user_id": str(target.id),
+                "ws_level": Level.WORKSPACE_VIEWER,
+                "workspace_id": str(workspace.id),
+            },
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        invite.refresh_from_db()
+        assert invite.workspace_access == [
+            {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_VIEWER}
+        ]
+        invite.accept(target)
+        seat = WorkspaceMembership._base_manager.get(user=target, workspace=workspace)
+        assert seat.level == Level.WORKSPACE_VIEWER
 
     # When the request targets one workspace via ws_level/workspace_id AND
     # lists a *different* workspace in workspace_access, Block 1's revoke step

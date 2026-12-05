@@ -32,7 +32,9 @@ class AddWorkspaceMemberTool(BaseTool):
     ) -> ToolResult:
         from accounts.models.user import User
         from accounts.models.workspace import Workspace, WorkspaceMembership
+        from accounts.services import member_role_service
         from accounts.services.organization_access import is_organization_admin
+        from tfc.constants.levels import Level
 
         org = context.organization
         actor = context.user
@@ -43,6 +45,14 @@ class AddWorkspaceMemberTool(BaseTool):
                 "Only Owner or Admin roles can add members to workspaces.",
                 error_code="PERMISSION_DENIED",
             )
+
+        # Only a workspace role is accepted; its level is written with it.
+        ws_role = Level.normalize_ws_role(params.role)
+        if ws_role not in set(Level.LEVEL_TO_WS_ROLE.values()):
+            return ToolResult.validation_error(
+                "Role must be workspace_admin, workspace_member or workspace_viewer."
+            )
+        ws_level = Level.from_string(ws_role)
 
         # Validate workspace
         try:
@@ -65,12 +75,19 @@ class AddWorkspaceMemberTool(BaseTool):
             deleted=True,
         ).first()
 
+        # Changes to an existing membership also update a pending invite's entry
+        # for this workspace, which the invite accept applies.
         if existing_deleted:
             existing_deleted.deleted = False
             existing_deleted.is_active = True
-            existing_deleted.role = params.role
             existing_deleted.invited_by = actor
-            existing_deleted.save()
+            member_role_service.set_member_workspace_role(
+                organization=org,
+                target_user=target_user,
+                membership=existing_deleted,
+                role=ws_role,
+                level=ws_level,
+            )
             action = "re-added"
         else:
             membership, created = (
@@ -78,7 +95,8 @@ class AddWorkspaceMemberTool(BaseTool):
                     workspace=workspace,
                     user=target_user,
                     defaults={
-                        "role": params.role,
+                        "role": ws_role,
+                        "level": ws_level,
                         "invited_by": actor,
                         "is_active": True,
                     },
@@ -88,9 +106,14 @@ class AddWorkspaceMemberTool(BaseTool):
                 action = "added"
             else:
                 old_role = membership.role
-                membership.role = params.role
                 membership.is_active = True
-                membership.save()
+                member_role_service.set_member_workspace_role(
+                    organization=org,
+                    target_user=target_user,
+                    membership=membership,
+                    role=ws_role,
+                    level=ws_level,
+                )
                 action = f"updated (role changed from {old_role})"
 
         info = key_value_block(

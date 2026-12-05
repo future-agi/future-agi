@@ -375,7 +375,7 @@ class User(AbstractBaseUser, PermissionsMixin):
 
         membership = self.get_membership(target_org)
         if membership:
-            return membership.role
+            return membership.effective_role
 
         # Fallback: legacy field (only for truly legacy accounts)
         # Users with deactivated memberships should NOT get this fallback.

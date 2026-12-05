@@ -771,6 +771,33 @@ class TestWorkspaceMembersAddAPI:
             == before_count
         )
 
+    @pytest.mark.parametrize(
+        "old_role",
+        [OrganizationRoles.WORKSPACE_ADMIN, OrganizationRoles.WORKSPACE_VIEWER],
+    )
+    def test_readding_member_applies_viewer_access(
+        self, auth_client, workspace, member_user, old_role
+    ):
+        seat = WorkspaceMembership.no_workspace_objects.get(
+            workspace=workspace, user=member_user
+        )
+        seat.role = old_role
+        seat.level = Level.WORKSPACE_ADMIN
+        seat.save()
+        assert member_user.can_write_to_workspace(workspace)
+
+        response = auth_client.post(
+            f"/accounts/workspaces/{workspace.id}/members/",
+            {"users": [{"email": member_user.email, "role": "workspace_viewer"}]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.json()["result"]["added_users"][0]["action"] == "role_updated"
+        seat.refresh_from_db()
+        assert (seat.role, seat.level) == ("workspace_viewer", Level.WORKSPACE_VIEWER)
+        assert not member_user.can_write_to_workspace(workspace)
+
     def test_add_existing_member_updates_role(
         self, auth_client, workspace, member_user
     ):

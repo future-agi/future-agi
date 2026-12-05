@@ -440,7 +440,7 @@ class SecretKeyAPIViewSet(ViewSet):
                 if _current_org
                 else None
             )
-            _role = _mem.role if _mem else request.user.organization_role
+            _role = _mem.effective_role if _mem else request.user.organization_role
             if _role not in RolePermissions.OWNER_ROLES:
                 return self._gm.bad_request(get_error_message("UNAUTHORIZED_ACCESS"))
 
