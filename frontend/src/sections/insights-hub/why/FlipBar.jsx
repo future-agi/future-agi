@@ -2,6 +2,11 @@ import React from "react";
 import PropTypes from "prop-types";
 import { Box, IconButton, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import {
+  FLIP_PARTS as PARTS,
+  countText as number,
+  flipHeading,
+} from "./whyBehaviour";
 
 // Matched pairs, one before and one after the change, as one stacked bar:
 // how many went worse, how many better and how many stayed unchanged, with a
@@ -9,12 +14,7 @@ import Iconify from "src/components/iconify";
 // on is in the ⓘ. For a new eval the same runs were scored twice, so the bar
 // says so and keeps to neutral fills: neither side is a failure of the agent.
 // The page draws it only from saved counts; without them there is no bar.
-
-const PARTS = [
-  { key: "worse", word: "worse" },
-  { key: "better", word: "better" },
-  { key: "same", word: "unchanged" },
-];
+// Its words are counted in the section's word cap (flipWords).
 
 const COLORS = {
   cause: {
@@ -29,16 +29,12 @@ const COLORS = {
   },
 };
 
-const number = (n) => n.toLocaleString("en-US");
-
 export default function FlipBar({ flips, measurement = false }) {
   const colors = measurement ? COLORS.measurement : COLORS.cause;
   const parts = PARTS.filter((part) => flips[part.key] > 0);
   const items = PARTS.map((part) => `${number(flips[part.key])} ${part.word}`);
   const summary = items.join(", ");
-  const heading = measurement
-    ? `${number(flips.pairs)} runs re-scored with both versions`
-    : `${number(flips.pairs)} matched pairs`;
+  const heading = flipHeading(flips, measurement);
   return (
     <Box data-testid="why-flip-bar" sx={{ maxWidth: 720 }}>
       <Stack direction="row" alignItems="center" gap={0.5}>

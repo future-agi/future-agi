@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   MAX_TURNS,
+  PATH_TOGGLE,
   WORD_CAP,
   behaviourOf,
   dumbbellOf,
   examplePairOf,
+  flipWords,
   flipsOf,
   foldPath,
   hotColor,
@@ -19,6 +21,7 @@ import {
   shortText,
   showsPairs,
 } from "../whyBehaviour";
+import { countWords } from "../whyApi";
 import {
   EXAMPLE_PAIR,
   FLIPS,
@@ -330,6 +333,62 @@ describe("the word cap", () => {
     });
     expect(foldPath(long)).toBe(true);
     expect(foldPath({ ...long, path: null })).toBe(false);
+  });
+
+  it("counts the flip bar's heading and each part above zero", () => {
+    const flips = flipsOf({ flips: FLIPS });
+    // "200 matched pairs", "61 worse", "4 better", "135 unchanged".
+    expect(flipWords(flips)).toBe(9);
+    // "200 runs re-scored with both versions" and the same three parts.
+    expect(flipWords(flips, true)).toBe(12);
+    // A part at zero has no legend item: "3 matched pairs", "3 worse".
+    const one = flipsOf({ flips: { worse: 3, better: 0, same: 0 } });
+    expect(flipWords(one)).toBe(5);
+    expect(flipWords(null)).toBe(0);
+  });
+
+  it("folds the saved path when the flip bar would pass the cap", () => {
+    const model = behaviourOf({ behaviour: behaviour() });
+    const flips = flipsOf({ flips: FLIPS });
+    // The saved rows and path with the flip bar come to 37 words.
+    expect(
+      restingRowWords(model.rows) +
+        pathWords(model.path, model.sides) +
+        flipWords(flips),
+    ).toBeGreaterThan(WORD_CAP);
+    expect(foldPath(model)).toBe(false);
+    expect(foldPath(model, flipWords(flips))).toBe(true);
+    expect(foldPath(model, flipWords(flips, true))).toBe(true);
+  });
+
+  it("keeps the saved path open with the flip bar when all of it fits", () => {
+    // One row and the saved path come to 17 words; the flip bar adds 9, or
+    // 12 with a new eval's heading, and the total stays within the cap.
+    const model = behaviourOf({
+      behaviour: behaviour({ summary: { rows: [ROWS[0]] } }),
+    });
+    const flips = flipsOf({ flips: FLIPS });
+    const base =
+      restingRowWords(model.rows) + pathWords(model.path, model.sides);
+    expect(base).toBe(17);
+    expect(base + flipWords(flips, true)).toBeLessThanOrEqual(WORD_CAP);
+    expect(foldPath(model, flipWords(flips))).toBe(false);
+    expect(foldPath(model, flipWords(flips, true))).toBe(false);
+    // Exactly at the cap still fits; one word past it folds.
+    expect(foldPath(model, WORD_CAP - base)).toBe(false);
+    expect(foldPath(model, WORD_CAP - base + 1)).toBe(true);
+  });
+
+  it("keeps the worst case with the flip bar within the cap once folded", () => {
+    // Long labels on every row, "+n more", a new eval's longer heading and
+    // all three parts, with the path folded to its button.
+    const rows = rowsOf(
+      ROWS.map((row) => ({ ...row, label: `${row.label} with many words` })),
+    );
+    const flips = flipsOf({ flips: { worse: 1200, better: 1100, same: 1300 } });
+    expect(
+      restingRowWords(rows) + countWords(PATH_TOGGLE) + flipWords(flips, true),
+    ).toBeLessThanOrEqual(WORD_CAP);
   });
 });
 

@@ -518,6 +518,61 @@ describe("The flip bar and the example pair", () => {
     });
   });
 
+  it.each([
+    // The saved rows and path with the flip bar would come to 37 words.
+    ["the saved rows and path", "agent", undefined],
+    ["a new eval's longer heading", "measurement", undefined],
+    [
+      "long labels everywhere on a new eval",
+      "measurement",
+      ROWS.map((row) => ({ ...row, label: `${row.label} of every run here` })),
+    ],
+  ])(
+    "keeps the rows, the path and the flip bar within 35 words at rest (%s)",
+    (_l, family, rowsIn) => {
+      state.query = withResult({
+        family,
+        behaviour: behaviour({ summary: rowsIn ? { rows: rowsIn } : {} }),
+        flips: FLIPS,
+      });
+      renderPage();
+      const words =
+        wordsIn(screen.getByTestId("why-behaviour-block")) +
+        wordsIn(screen.getByTestId("why-flip-bar"));
+      expect(words).toBeLessThanOrEqual(35);
+      // The path folds behind its button; the rows and the bar stay whole.
+      expect(screen.getByRole("button", { name: "Top path" })).toBeVisible();
+      expect(screen.queryByTestId("why-path-diff")).toBeNull();
+      expect(rows()).toHaveLength(3);
+      expect(screen.getByTestId("why-flip-same")).toHaveTextContent(
+        "135 unchanged",
+      );
+    },
+  );
+
+  it.each([
+    ["a cause", "agent"],
+    ["a new eval's longer heading", "measurement"],
+  ])(
+    "keeps the path open beside the flip bar when all of it fits (%s)",
+    (_l, family) => {
+      // One row and the saved path leave room for the whole flip bar.
+      state.query = withResult({
+        family,
+        behaviour: behaviour({ summary: { rows: [ROWS[0]] } }),
+        flips: FLIPS,
+      });
+      renderPage();
+      expect(screen.getByTestId("why-flip-bar")).toBeInTheDocument();
+      expect(screen.getByTestId("why-path-diff")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Top path" })).toBeNull();
+      const words =
+        wordsIn(screen.getByTestId("why-behaviour-block")) +
+        wordsIn(screen.getByTestId("why-flip-bar"));
+      expect(words).toBeLessThanOrEqual(35);
+    },
+  );
+
   it("draws the flip bar even when the snapshot has no behaviour rows", () => {
     state.query = withResult({ flips: FLIPS });
     renderPage();

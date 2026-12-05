@@ -10,6 +10,7 @@ import PathDiff from "./PathDiff";
 import {
   behaviourOf,
   examplePairOf,
+  flipWords,
   flipsOf,
   foldPath,
   sectionOf,
@@ -34,6 +35,7 @@ export default function BehaviourSection({ result, worse = null }) {
   const flips = pairs ? flipsOf(result) : null;
   const example = pairs ? examplePairOf(result) : null;
   if (!model && !flips && !example) return null;
+  const measurement = result?.family === "measurement";
 
   const toggle = section.folded ? (
     <IconButton
@@ -81,7 +83,7 @@ export default function BehaviourSection({ result, worse = null }) {
                 <PathDiff
                   path={model.path}
                   sides={model.sides}
-                  folded={foldPath(model)}
+                  folded={foldPath(model, flipWords(flips, measurement))}
                 />
               )}
               {model.reason && (
@@ -95,12 +97,7 @@ export default function BehaviourSection({ result, worse = null }) {
               )}
             </Stack>
           )}
-          {flips && (
-            <FlipBar
-              flips={flips}
-              measurement={result?.family === "measurement"}
-            />
-          )}
+          {flips && <FlipBar flips={flips} measurement={measurement} />}
           {example && <ExamplePair pair={example} />}
         </Stack>
       )}

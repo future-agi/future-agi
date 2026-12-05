@@ -13,7 +13,7 @@ const isObject = (value) =>
 
 /** Rows shown at rest; the rest sit behind "+n more". */
 export const VISIBLE_ROWS = 3;
-/** Words at rest in the rows and the path together. */
+/** Words at rest in the rows, the path and the flip bar together. */
 export const WORD_CAP = 35;
 /** Words a row label or a step shows before it is cut. */
 export const LABEL_WORDS = 3;
@@ -322,15 +322,17 @@ export function pathWords(path, sides) {
 }
 
 /**
- * Whether the path starts folded behind PATH_TOGGLE, so the rows and the
- * path stay within WORD_CAP words at rest. The rows alone stay well under it:
- * three labels of at most three words, three value pairs ("vs" adds a word
- * each on a new mix of requests) and "+n more".
+ * Whether the path starts folded behind PATH_TOGGLE, so the rows, the path
+ * and `extra` (the flip bar's words, when it is drawn) stay within WORD_CAP
+ * words at rest. The path is the part that folds: the rows alone stay well
+ * under the cap (three labels of at most three words, three value pairs, "vs"
+ * adding a word each on a new mix of requests, and "+n more"), and with the
+ * flip bar and PATH_TOGGLE they still fit.
  */
-export function foldPath(model) {
+export function foldPath(model, extra = 0) {
   if (!model?.path) return false;
   const rows = restingRowWords(model.rows, model.groups === true);
-  return rows + pathWords(model.path, model.sides) > WORD_CAP;
+  return rows + pathWords(model.path, model.sides) + extra > WORD_CAP;
 }
 
 // ---------------------------------------------------------------- pairs
@@ -361,6 +363,38 @@ export function flipsOf(result) {
     same,
     matchedOn: isText(flips.matched_on) ? flips.matched_on : "",
   };
+}
+
+/** The flip bar's parts in legend order, each with the word after its count. */
+export const FLIP_PARTS = Object.freeze([
+  { key: "worse", word: "worse" },
+  { key: "better", word: "better" },
+  { key: "same", word: "unchanged" },
+]);
+
+/** A whole count as the flip bar writes it: "1,200". */
+export const countText = (n) => n.toLocaleString("en-US");
+
+/**
+ * The flip bar's heading: "200 matched pairs", or for a new eval, whose same
+ * runs were scored twice, "200 runs re-scored with both versions".
+ */
+export const flipHeading = (flips, measurement = false) =>
+  measurement
+    ? `${countText(flips.pairs)} runs re-scored with both versions`
+    : `${countText(flips.pairs)} matched pairs`;
+
+/**
+ * The words the flip bar shows at rest: its heading, and a count and a word
+ * for each part above zero. 0 with no flip counts.
+ */
+export function flipWords(flips, measurement = false) {
+  if (!flips) return 0;
+  return FLIP_PARTS.filter((part) => flips[part.key] > 0).reduce(
+    (total, part) =>
+      total + countWords(`${countText(flips[part.key])} ${part.word}`),
+    countWords(flipHeading(flips, measurement)),
+  );
 }
 
 /** The role's word in a transcript; an unknown role shows no word. */
