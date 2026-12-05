@@ -313,3 +313,25 @@ def test_a_key_holding_a_dot_is_read_by_its_quoted_path():
         "y",
         "x",
     ]
+
+
+def test_top_level_keys_holding_a_dot_are_listed_by_a_path_that_reads_them():
+    data = {"a.b": "z", "plain": "y"}
+
+    listed = re.findall(r"- `([^`]+)`", _act(data, "keys", None).content)
+
+    assert sorted(_body(_read(data, one)) for one in listed) == ["y", "z"]
+
+
+def test_keys_on_a_list_path_points_to_its_first_item():
+    data = {"turns": [{"text": "first"}, {"text": "second"}]}
+
+    query = re.search(r"query='([^']+)'", _act(data, "keys", "turns").content).group(1)
+
+    assert json.loads(_body(_read(data, query))) == {"text": "first"}
+
+
+def test_a_list_of_many_tiny_items_is_read_in_windows_that_fit():
+    data = {"n": list(range(50_000))}
+
+    _read_whole(data, "n")

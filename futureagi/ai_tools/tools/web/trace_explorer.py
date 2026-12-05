@@ -255,7 +255,7 @@ class TraceExplorerTool(BaseTool):
             lines = ["## Keys", ""]
             for k in sorted(data.keys(), key=str):
                 v = data[k]
-                name = _key_path(path, str(k)) if path else str(k)
+                name = _key_path(path or "", str(k))
                 if isinstance(v, list):
                     lines.append(f"- `{name}`: list[{len(v)} items]")
                 elif isinstance(v, dict):
@@ -269,8 +269,8 @@ class TraceExplorerTool(BaseTool):
             return ToolResult(content="\n".join(lines), data={"key_count": len(data)})
         if isinstance(data, list):
             return ToolResult(
-                content=f"Top-level is a list of {len(data)} items. "
-                f"Use action='get' query='[0]' to read the first entry.",
+                content=f"{f'`{path}`' if path else 'Top-level'} is a list of {len(data)} items. "
+                f"Use action='get' query='{path or ''}[0]' to read the first entry.",
                 data={"length": len(data)},
             )
         return ToolResult(
@@ -862,9 +862,10 @@ def _render(value) -> str:
 
 
 def _key_path(path: str, key: str) -> str:
-    """The path that reads ``key`` under ``path``: dotted, or in quotes when the key holds ".", "[" or "]"."""
+    """The path that reads ``key`` under ``path`` (the top level when empty): dotted, or in quotes when the key
+    holds ".", "[", "]" or a quote."""
     if key and not any(mark in key for mark in (".", "[", "]", '"', "'")):
-        return f"{path}.{key}"
+        return f"{path}.{key}" if path else key
     quote = "'" if '"' in key else '"'
     return f"{path}[{quote}{key}{quote}]"
 
@@ -872,7 +873,8 @@ def _key_path(path: str, key: str) -> str:
 def _window(value: list, low: int) -> int:
     """The end of the longest run of whole items from ``low`` whose read, rendered as `get` renders it, fits in
     one read; ``low`` + 1 when even one item does not."""
-    fits, high = low + 1, len(value)
+    # Every item takes at least one character of a read, so no read holds more than GET_MAX_CHARS items.
+    fits, high = low + 1, min(len(value), low + GET_MAX_CHARS)
     while fits < high:
         mid = (fits + high + 1) // 2
         if len(_render(value[low:mid])) <= GET_MAX_CHARS:
