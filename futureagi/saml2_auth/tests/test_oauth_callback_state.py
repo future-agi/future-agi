@@ -32,7 +32,12 @@ from accounts.models.organization import Organization
 from accounts.models.user import User
 from saml2_auth import oauth_state, views
 from saml2_auth.models import MicrosoftIdentityLink
-from saml2_auth.oauth_state import OAUTH_BROWSER_COOKIE, OAUTH_LOGIN_TTL_SECONDS
+from saml2_auth.oauth_state import (
+    OAUTH_BROWSER_COOKIE,
+    OAUTH_BROWSER_COOKIE_SECURE,
+    OAUTH_LOGIN_TTL_SECONDS,
+    browser_cookie_name,
+)
 from saml2_auth.tests.oauth_helpers import LOGIN_PATH, start_oauth_login
 
 GOOGLE_CLIENT = "synthetic-google-client"
@@ -270,20 +275,70 @@ def test_sign_in_started_in_the_same_browser_completes(providers, owner, provide
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("provider", PROVIDERS)
-def test_sign_in_start_sets_a_browser_cookie(providers, provider):
+@pytest.mark.parametrize(
+    ("env_type", "name", "secure"),
+    [
+        ("test", OAUTH_BROWSER_COOKIE, ""),
+        ("production", OAUTH_BROWSER_COOKIE_SECURE, True),
+    ],
+)
+def test_sign_in_start_sets_a_browser_cookie(
+    providers, settings, provider, env_type, name, secure
+):
+    settings.ENV_TYPE = env_type
+    assert browser_cookie_name() == name
     response = APIClient().get(LOGIN_PATH, {"provider": provider})
     assert response.status_code == 200
     url = response.json()["result"]["url"]
-    cookie = response.cookies[OAUTH_BROWSER_COOKIE]
+    names = {OAUTH_BROWSER_COOKIE, OAUTH_BROWSER_COOKIE_SECURE}
+    assert names & set(response.cookies) == {name}
+    cookie = response.cookies[name]
     assert cookie["httponly"] is True
     assert cookie["samesite"] == "Lax"
-    assert cookie["path"] == "/saml2_auth/"
+    assert cookie["secure"] == secure
+    # Path=/ so the cookie also reaches a callback published under a path
+    # prefix, and no Domain, as the __Host- prefix requires.
+    assert cookie["path"] == "/"
+    assert cookie["domain"] == ""
     assert int(cookie["max-age"]) == OAUTH_LOGIN_TTL_SECONDS
     # The browser value stays in the cookie; only a random state travels.
     assert cookie.value not in url
     state = parse_qs(urlparse(url).query)["state"][0]
     assert state != cookie.value
     assert len(state) >= 32
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_secure_cookie_sign_in_completes_and_reads_only_the_host_cookie(
+    providers, owner, settings, provider
+):
+    settings.ENV_TYPE = "production"
+    client = APIClient()
+    state = _start(client, provider, providers)["state"]
+    value = client.cookies[OAUTH_BROWSER_COOKIE_SECURE].value
+    # The same value under the plain name, as another subdomain could set it,
+    # is not read where the __Host- cookie is expected.
+    other = APIClient()
+    other.cookies[OAUTH_BROWSER_COOKIE] = value
+    _assert_refused(_callback(other, provider, state))
+    assert providers.token_exchanges() == []
+    _signed_in(_callback(client, provider, state))
+    assert len(providers.token_exchanges()) == 1
+
+
+@pytest.mark.django_db
+def test_a_cookie_value_with_a_trailing_newline_is_not_reused(providers):
+    client = APIClient()
+    start_oauth_login(client, "google")
+    name = browser_cookie_name()
+    issued = client.cookies[name].value
+    client.cookies[name] = issued + "\n"
+    response = client.get(LOGIN_PATH, {"provider": "google"})
+    assert response.status_code == 200
+    replaced = response.cookies[name].value
+    assert replaced not in (issued, issued + "\n")
+    assert len(replaced) == 43
 
 
 @pytest.mark.django_db
@@ -429,7 +484,7 @@ def test_microsoft_sign_in_still_declines_an_onboarding_token(providers):
         {"provider": "microsoft", "onboarding_token": "synthetic-onboarding-token"},
     )
     assert response.status_code == 400
-    assert OAUTH_BROWSER_COOKIE not in response.cookies
+    assert browser_cookie_name() not in response.cookies
 
 
 @pytest.mark.django_db

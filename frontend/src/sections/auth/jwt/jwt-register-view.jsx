@@ -33,6 +33,7 @@ import SvgColor from "src/components/svg-color";
 import { RouterLink } from "src/routes/components";
 import RegionSelect from "src/components/RegionSelect";
 import RightSectionAuth from "./RightSectionAuth";
+import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
 import { getSignupFieldErrors } from "src/utils/errorUtils";
 import { isWorkEmail } from "src/utils/workEmail";
@@ -378,10 +379,10 @@ export default function JwtRegisterView() {
         endpoints.auth.service(provider, onboarding_gcp_token),
         { withCredentials: true },
       );
+      // The URL's query carries the sign-in's state, so log the host only.
       logger.debug("Service provider response:", {
         provider,
-        response: response.data,
-        url: response.data?.result?.url,
+        host: redirectHostForLog(response.data?.result?.url),
       });
       localStorage.setItem("signupProvider", provider);
 

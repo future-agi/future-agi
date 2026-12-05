@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import html
 import json
 import ssl
 import tempfile
@@ -113,7 +114,10 @@ class ProviderTests(unittest.TestCase):
                 self.assertIn(b"Authorize synthetic identity", response.read())
                 approved = self.request("/approve", {"scenario": scenario})
                 self.assertEqual(approved.status, 302)
-                code = parse_qs(urlsplit(approved.headers["Location"]).query)["code"][0]
+                query = parse_qs(urlsplit(approved.headers["Location"]).query)
+                # No state was sent, so none comes back.
+                self.assertNotIn("state", query)
+                code = query["code"][0]
                 payload = {
                     "code": code,
                     "client_id": CLIENT,
@@ -133,6 +137,42 @@ class ProviderTests(unittest.TestCase):
                     with self.assertRaises(jwt.PyJWTError):
                         verify(token, keys, tokens["access_token"])
                 self.assertEqual(self.request("/token", payload).status, 400)
+
+    def test_state_is_handed_back_to_the_callback(self):
+        # Like Google: the state sent to /auth comes back unchanged on the
+        # redirect to the callback, through the consent form.
+        for state in ("synthetic-state_AZaz09-value", 'synthetic "state" <&> value'):
+            with self.subTest(state=state):
+                response = self.request(
+                    "/scenario",
+                    {"email": "e2e-provider-selftest@futureagi.com", "mode": "valid"},
+                )
+                self.assertEqual(response.status, 201)
+                scenario = json.load(response)["scenario"]
+                response = self.request(
+                    "/auth?"
+                    + urlencode(
+                        {
+                            "client_id": CLIENT,
+                            "redirect_uri": CALLBACK,
+                            "response_type": "code",
+                            "state": state,
+                        }
+                    ),
+                    headers={"Cookie": "e2e_google_scenario=" + scenario},
+                )
+                self.assertEqual(response.status, 200)
+                page = response.read().decode()
+                self.assertIn(f'name="state" value="{html.escape(state)}"', page)
+                approved = self.request(
+                    "/approve", {"scenario": scenario, "state": state}
+                )
+                self.assertEqual(approved.status, 302)
+                location = approved.headers["Location"]
+                self.assertTrue(location.startswith(CALLBACK + "?"))
+                query = parse_qs(urlsplit(location).query)
+                self.assertEqual(query["state"], [state])
+                self.assertEqual(len(query["code"]), 1)
 
     def test_refuses_non_fixture_inputs(self):
         for data in (

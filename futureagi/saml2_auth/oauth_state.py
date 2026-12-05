@@ -27,18 +27,33 @@ logger = structlog.get_logger(__name__)
 
 # Long enough to pick an account and approve consent at the provider.
 OAUTH_LOGIN_TTL_SECONDS = 600
+# Where the cookie is Secure it carries the __Host- prefix, so browsers accept
+# it only from this host itself (Secure, Path=/, no Domain): another subdomain
+# cannot set it. The plain name is used only where Secure is off.
 OAUTH_BROWSER_COOKIE = "fai_oauth_b"
-OAUTH_COOKIE_PATH = "/saml2_auth/"
+OAUTH_BROWSER_COOKIE_SECURE = "__Host-fai_oauth_b"
+# Path=/ so the cookie is also sent when the API is published under a path
+# prefix (for example /api/saml2_auth/...).
+OAUTH_COOKIE_PATH = "/"
 
 _STATE_KEY_PREFIX = "oauth_login_state:"
 _USED_KEY_PREFIX = "oauth_login_state_used:"
 # secrets.token_urlsafe(32) is 43 URL-safe characters.
-_BROWSER_VALUE = re.compile(r"^[A-Za-z0-9_-]{43}$")
+_BROWSER_VALUE = re.compile(r"[A-Za-z0-9_-]{43}")
 _MAX_STATE_LENGTH = 128
 
 
 class OAuthStateRefused(Exception):
     """The callback does not belong to a sign-in this browser started."""
+
+
+def _cookie_secure():
+    return settings.ENV_TYPE not in {"local", "test", "development"}
+
+
+def browser_cookie_name():
+    """The browser cookie's name in this environment."""
+    return OAUTH_BROWSER_COOKIE_SECURE if _cookie_secure() else OAUTH_BROWSER_COOKIE
 
 
 @dataclass(frozen=True)
@@ -49,12 +64,12 @@ class OAuthLoginStart:
 
     def set_cookie(self, response):
         response.set_cookie(
-            OAUTH_BROWSER_COOKIE,
+            browser_cookie_name(),
             self.browser_value,
             max_age=OAUTH_LOGIN_TTL_SECONDS,
             httponly=True,
             samesite="Lax",
-            secure=settings.ENV_TYPE not in {"local", "test", "development"},
+            secure=_cookie_secure(),
             path=OAUTH_COOKIE_PATH,
         )
 
@@ -89,8 +104,8 @@ def begin_oauth_login(request, provider, onboarding_token=""):
     a well-formed cookie keeps it, so two sign-ins started in two tabs of the
     same browser both complete.
     """
-    browser_value = request.COOKIES.get(OAUTH_BROWSER_COOKIE, "")
-    if not _BROWSER_VALUE.match(browser_value):
+    browser_value = request.COOKIES.get(browser_cookie_name(), "")
+    if not _BROWSER_VALUE.fullmatch(browser_value):
         browser_value = _random_value()
     state = _random_value()
     nonce = new_nonce() if provider == "microsoft" else ""
@@ -131,7 +146,7 @@ def consume_oauth_login(request, provider, state):
         _refuse(provider, "provider_mismatch")
     if not _now() < entry.get("expires_at", 0):
         _refuse(provider, "state_expired")
-    browser_value = request.COOKIES.get(OAUTH_BROWSER_COOKIE, "")
+    browser_value = request.COOKIES.get(browser_cookie_name(), "")
     if not browser_value or not hmac.compare_digest(
         _digest(browser_value), entry.get("browser_hash", "")
     ):

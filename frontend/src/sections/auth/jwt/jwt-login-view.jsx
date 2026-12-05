@@ -41,6 +41,7 @@ import {
   startAuthentication,
 } from "@simplewebauthn/browser";
 import RightSectionAuth from "./RightSectionAuth";
+import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
 import {
   useDeploymentMode,
@@ -421,10 +422,10 @@ export default function JwtLoginView() {
         endpoints.auth.service(provider),
         { withCredentials: true },
       );
+      // The URL's query carries the sign-in's state, so log the host only.
       logger.debug("Service provider response:", {
         provider,
-        response: response.data,
-        url: response.data?.result?.url,
+        host: redirectHostForLog(response.data?.result?.url),
       });
 
       if (response.data?.result?.url) {
@@ -435,7 +436,6 @@ export default function JwtLoginView() {
         ) {
           localStorage.setItem("redirectUrl", returnTo);
         }
-        logger.debug(response.data?.result?.url);
         window.location.href = response.data.result.url;
       } else {
         logger.error("Missing URL in response:", response.data);

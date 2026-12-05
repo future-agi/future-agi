@@ -738,9 +738,6 @@ class Auth0LoginView(APIView):
 
         onboarding_token = request.validated_query_data.get("onboarding_token") or ""
 
-        if provider not in ("google", "github", "microsoft"):
-            return self._gm.bad_request("Not Implemented")
-
         # Marketplace sign-up runs through resolve_sso_user, which the
         # Microsoft callback does not use, so it would build a second free
         # organization and strand the paid one.
@@ -749,42 +746,41 @@ class Auth0LoginView(APIView):
                 "Marketplace sign-up supports Google and GitHub sign-in"
             )
 
-        # The state ties the callback to this browser. A Marketplace
-        # customer's onboarding token is kept with it on the server, so they
-        # still land in the organization the procurement account created.
-        login = begin_oauth_login(request, provider, onboarding_token)
-
         if provider == "google":
+            authorize_url = f"https://{AUTH0_DOMAIN}/auth"
             params = {
                 "response_type": "code",
                 "client_id": AUTH0_CLIENT_ID,
                 "redirect_uri": AUTH0_CALLBACK_URL,
                 "scope": "openid profile email",
-                "state": login.state,
             }
-            auth_url = f"https://{AUTH0_DOMAIN}/auth?" + urllib.parse.urlencode(params)
         elif provider == "github":
+            authorize_url = f"{GITHUB_OAUTH_URL}/authorize"
             params = {
                 "client_id": GITHUB_CLIENT_ID,
                 "redirect_uri": GITHUB_CALLBACK_URL,
                 "scope": "user:email",  # adjust scopes as needed
-                "state": login.state,
             }
-            auth_url = f"{GITHUB_OAUTH_URL}/authorize?" + urllib.parse.urlencode(params)
-            logger.info("oauth_redirect_started", provider="github")
-        else:
+        elif provider == "microsoft":
+            authorize_url = f"{MICROSOFT_OAUTH_URL}/authorize"
             params = {
                 "client_id": MICROSOFT_CLIENT_ID,
                 "redirect_uri": MICROSOFT_CALLBACK_URL,
                 "response_type": "code",
                 "scope": "openid profile email User.Read",
-                "state": login.state,
-                "nonce": login.nonce,
             }
-            auth_url = f"{MICROSOFT_OAUTH_URL}/authorize?" + urllib.parse.urlencode(
-                params
-            )
-            logger.info("oauth_redirect_started", provider="microsoft")
+        else:
+            return self._gm.bad_request("Not Implemented")
+
+        # The state ties the callback to this browser. A Marketplace
+        # customer's onboarding token is kept with it on the server, so they
+        # still land in the organization the procurement account created.
+        login = begin_oauth_login(request, provider, onboarding_token)
+        params["state"] = login.state
+        if provider == "microsoft":
+            params["nonce"] = login.nonce
+        auth_url = f"{authorize_url}?" + urllib.parse.urlencode(params)
+        logger.info("oauth_redirect_started", provider=provider)
         response = self._gm.success_response({"url": auth_url})
         login.set_cookie(response)
         return response
