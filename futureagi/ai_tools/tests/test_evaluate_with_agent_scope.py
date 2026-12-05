@@ -52,6 +52,13 @@ def allow_agentic_eval_feature():
         yield
 
 
+@pytest.fixture(autouse=True)
+def allow_ai_credits():
+    allowed = SimpleNamespace(allowed=True, reason="", error_code="")
+    with patch("ee.usage.services.metering.check_usage", return_value=allowed):
+        yield
+
+
 @pytest.fixture
 def model_clients():
     """Stub every model client the scout and the orchestrator can build."""
