@@ -27,6 +27,10 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from simulate.models.call_log_entry import CallLogEntry
+from simulate.services.regrade_snapshot import (
+    GRADING_SNAPSHOT_KEY,
+    build_grading_snapshot,
+)
 
 # from simulate.services.call_monitor import CallMonitor
 try:
@@ -320,7 +324,11 @@ from simulate.utils.test_execution_utils import (
     generate_simulator_agent_prompt,
     is_fix_check_run,
 )
-from simulate.utils.verdicts import has_stored_verdict
+from simulate.utils.verdicts import (
+    has_stored_verdict,
+    held_harness_result,
+    store_eval_row,
+)
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE, APICallStatusChoices
 from tfc.settings.settings import VAPI_INDIAN_PHONE_NUMBER_ID
 from tfc.temporal.drop_in import temporal_activity
@@ -760,6 +768,9 @@ class TestExecutor:
                     simulator_agent=simulator_agent,
                     agent_definition=agent_definition,
                     agent_version=agent_version,
+                    execution_metadata={
+                        GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
+                    },
                 )
             except Exception as e:
                 logger.error(f"Error creating TestExecution record: {str(e)}")
@@ -4619,16 +4630,26 @@ class TestExecutor:
                 # the judge when enable_tool_evaluation is on -- but only for
                 # an explicit (harness) dispatch, not a native run test's
                 # undispatched call.
+                test_execution = call_execution.test_execution
+                test_execution.refresh_from_db(fields=["status"])
                 if (
                     run_test.enable_tool_evaluation
                     and eval_config_ids is not None
                     and not is_fix_check_run(call_execution.test_execution_id)
+                    and test_execution.status
+                    not in (
+                        TestExecution.ExecutionStatus.CANCELLED,
+                        TestExecution.ExecutionStatus.CANCELLING,
+                    )
+                    and call_execution.status
+                    not in (
+                        CallExecution.CallStatus.FAILED,
+                        CallExecution.CallStatus.CANCELLED,
+                    )
                 ):
                     try:
                         mark_eval_progress(call_execution)
-                        self._run_tool_evaluation(
-                            call_execution, call_execution.test_execution
-                        )
+                        self._run_tool_evaluation(call_execution, test_execution)
                     except Exception as e:
                         logger.error(
                             f"Error running tool evaluation for call {call_execution.id}: {str(e)}"
@@ -4825,7 +4846,12 @@ class TestExecutor:
         if not removed:
             return
         for config_id in removed:
-            outputs.pop(config_id, None)
+            # A harness result the placeholder holds goes back in place; only a bare placeholder is dropped.
+            held = held_harness_result(outputs[config_id])
+            if held is not None:
+                outputs[config_id] = held
+            else:
+                outputs.pop(config_id, None)
         call_execution.eval_outputs = outputs
         call_execution.save(update_fields=["eval_outputs"])
 
@@ -4849,16 +4875,21 @@ class TestExecutor:
                 and outputs[key].get("status") == "pending"
             ):
                 continue
-            outputs[key] = {
-                "reason": "Grading could not be started.",
-                "error": "error",
-                "name": eval_config.name,
-                "timestamp": timezone.now().isoformat(),
-                "output": None,
-                "output_type": derive_kpi_output_type(eval_config.eval_template),
-                "status": StatusType.FAILED.value,
-            }
-            failed = True
+            # A harness result the placeholder holds is put back instead of the failure.
+            if store_eval_row(
+                outputs,
+                key,
+                {
+                    "reason": "Grading could not be started.",
+                    "error": "error",
+                    "name": eval_config.name,
+                    "timestamp": timezone.now().isoformat(),
+                    "output": None,
+                    "output_type": derive_kpi_output_type(eval_config.eval_template),
+                    "status": StatusType.FAILED.value,
+                },
+            ):
+                failed = True
         if failed:
             call_execution.eval_outputs = outputs
             call_execution.save(update_fields=["eval_outputs"])
@@ -4881,8 +4912,12 @@ class TestExecutor:
         for eval_config in eval_configs:
             if skip_existing and has_stored_verdict(call_execution, eval_config.id):
                 continue
-            outputs[str(eval_config.id)] = build_skipped_eval_output_payload(
-                eval_name=eval_config.name, reason=reason
+            store_eval_row(
+                outputs,
+                str(eval_config.id),
+                build_skipped_eval_output_payload(
+                    eval_name=eval_config.name, reason=reason
+                ),
             )
 
         def _close_eval_side(metadata):
@@ -4900,18 +4935,22 @@ class TestExecutor:
             )
 
     def _mark_eval_left_to_the_harness(self, call_execution, eval_config) -> None:
-        """Mark a harness result column the platform can't grade as skipped."""
+        """Mark a harness result column the platform can't grade as skipped, unless the harness's own result
+        is there."""
         call_execution.eval_outputs = call_execution.eval_outputs or {}
-        call_execution.eval_outputs[str(eval_config.id)] = (
+        written = store_eval_row(
+            call_execution.eval_outputs,
+            str(eval_config.id),
             build_skipped_eval_output_payload(
                 eval_name=eval_config.name,
                 reason=(
                     "The harness scores this evaluation during the call. "
                     "Only rerunning the call refreshes it."
                 ),
-            )
+            ),
         )
-        call_execution.save(update_fields=["eval_outputs"])
+        if written:
+            call_execution.save(update_fields=["eval_outputs"])
 
     def _mark_processing_skipped_for_eval_rerun(
         self,
@@ -4956,11 +4995,13 @@ class TestExecutor:
                     f"{call_execution.id} - skipped payload not written"
                 )
                 continue
-            call_execution.eval_outputs[str(eval_config.id)] = (
+            store_eval_row(
+                call_execution.eval_outputs,
+                str(eval_config.id),
                 build_skipped_eval_output_payload(
                     eval_name=eval_config.name,
                     reason=reason,
-                )
+                ),
             )
 
         update_fields = ["call_metadata", "eval_outputs"]
@@ -5556,12 +5597,14 @@ class TestExecutor:
                             "timestamp": timezone.now().isoformat(),
                             "output": None,
                             "output_type": derive_kpi_output_type(eval_template),
+                            "status": StatusType.FAILED.value,
                         }
-                        call_execution.eval_outputs[str(eval_config.id)] = error_result
-                        call_execution.eval_outputs[str(eval_config.id)]["status"] = (
-                            StatusType.FAILED.value
-                        )
-                        call_execution.save(update_fields=["eval_outputs"])
+                        if store_eval_row(
+                            call_execution.eval_outputs,
+                            str(eval_config.id),
+                            error_result,
+                        ):
+                            call_execution.save(update_fields=["eval_outputs"])
                         raise ValueError(error_message)
 
             # A recording variable that resolved empty (e.g. stereo on a
@@ -5662,13 +5705,17 @@ class TestExecutor:
                 eval_reason = eval_result.get("reason", "")
 
                 # Store the evaluation result with eval_config.id as key
-                call_execution.eval_outputs[str(eval_config.id)] = {
-                    "output": eval_output,
-                    "reason": eval_reason,
-                    "output_type": eval_result.get("output_type"),
-                    "name": eval_config.name,
-                    "status": StatusType.COMPLETED.value,
-                }
+                store_eval_row(
+                    call_execution.eval_outputs,
+                    str(eval_config.id),
+                    {
+                        "output": eval_output,
+                        "reason": eval_reason,
+                        "output_type": eval_result.get("output_type"),
+                        "name": eval_config.name,
+                        "status": StatusType.COMPLETED.value,
+                    },
+                )
                 call_execution.save(update_fields=["eval_outputs"])
 
                 from model_hub.services.error_localizer_service import (
@@ -5706,16 +5753,20 @@ class TestExecutor:
                 # must still close, and the person must see why.
                 if not call_execution.eval_outputs:
                     call_execution.eval_outputs = {}
-                call_execution.eval_outputs[str(eval_config.id)] = {
-                    "reason": REASON_EVAL_NO_RESULT,
-                    "error": "error",
-                    "name": eval_config.name,
-                    "timestamp": timezone.now().isoformat(),
-                    "output": None,
-                    "output_type": derive_kpi_output_type(eval_template),
-                    "status": StatusType.FAILED.value,
-                }
-                call_execution.save(update_fields=["eval_outputs"])
+                if store_eval_row(
+                    call_execution.eval_outputs,
+                    str(eval_config.id),
+                    {
+                        "reason": REASON_EVAL_NO_RESULT,
+                        "error": "error",
+                        "name": eval_config.name,
+                        "timestamp": timezone.now().isoformat(),
+                        "output": None,
+                        "output_type": derive_kpi_output_type(eval_template),
+                        "status": StatusType.FAILED.value,
+                    },
+                ):
+                    call_execution.save(update_fields=["eval_outputs"])
                 logger.warning(
                     "simulate_eval_no_result",
                     call_execution_id=str(call_execution.id),
@@ -5739,12 +5790,12 @@ class TestExecutor:
                 "timestamp": timezone.now().isoformat(),
                 "output": None,
                 "output_type": derive_kpi_output_type(eval_config.eval_template),
+                "status": StatusType.FAILED.value,
             }
-            call_execution.eval_outputs[str(eval_config.id)] = error_result
-            call_execution.eval_outputs[str(eval_config.id)]["status"] = (
-                StatusType.FAILED.value
-            )
-            call_execution.save(update_fields=["eval_outputs"])
+            if store_eval_row(
+                call_execution.eval_outputs, str(eval_config.id), error_result
+            ):
+                call_execution.save(update_fields=["eval_outputs"])
 
             eval_config.status = StatusType.FAILED.value
             eval_config.save(update_fields=["status", "updated_at"])
@@ -6409,24 +6460,55 @@ def run_new_evals_on_call_executions_task(call_execution_ids, eval_config_ids):
         close_old_connections()
 
         # Validate that call executions exist
-        call_executions = CallExecution.objects.filter(id__in=call_execution_ids)
+        call_executions = list(
+            CallExecution.objects.filter(id__in=call_execution_ids).select_related(
+                "test_execution__run_test"
+            )
+        )
 
-        if not call_executions.exists():
+        if not call_executions:
             logger.error(f"No call executions found for IDs: {call_execution_ids}")
             return results
 
         # Validate that eval configs exist
         eval_configs = SimulateEvalConfig.objects.filter(id__in=eval_config_ids)
+        has_eval_configs = bool(eval_config_ids) and eval_configs.exists()
 
-        if not eval_configs.exists():
-            logger.error(f"No eval configs found for IDs: {eval_config_ids}")
-            # The evals were removed after the request wrote their
-            # placeholders; with no grader to come, the calls settle here.
-            for call_execution in call_executions:
+        if not has_eval_configs:
+            # Specific eval_config_ids were asked for, but all were removed
+            # after placeholders were written; settle the calls so they do not
+            # stay EVALUATING forever.
+            if eval_config_ids:
+                logger.error(f"No eval configs found for IDs: {eval_config_ids}")
+                for call_execution in call_executions:
+                    _settle_grading_that_never_ran(
+                        call_execution, eval_config_ids, eval_configs
+                    )
+                return results
+            # Tool-only re-grade passes eval_config_ids=[] with
+            # enable_tool_evaluation=True on the run test. Dispatch those calls
+            # so _run_simulate_evaluations reaches _run_tool_evaluation; settle
+            # any call whose run test still has tool evaluation turned off.
+            tool_only_calls = [
+                call_execution
+                for call_execution in call_executions
+                if call_execution.test_execution.run_test.enable_tool_evaluation
+            ]
+            skipped_calls = [
+                call_execution
+                for call_execution in call_executions
+                if not call_execution.test_execution.run_test.enable_tool_evaluation
+            ]
+            for call_execution in skipped_calls:
                 _settle_grading_that_never_ran(
                     call_execution, eval_config_ids, eval_configs
                 )
-            return results
+            if not tool_only_calls:
+                logger.error(
+                    f"No eval configs found for IDs: {eval_config_ids} and tool evaluation is disabled"
+                )
+                return results
+            call_executions = tool_only_calls
 
         # Note: eval_started flag should be updated in bulk before calling this task (in the view)
         # Dispatch individual tasks for each call execution using the unified evaluation task
