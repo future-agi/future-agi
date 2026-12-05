@@ -130,6 +130,7 @@ func TestMetricsGolden(t *testing.T) {
 	want := map[string]parsedMetric{
 		"fi_collector_usage_events_enabled":                    {kind: "gauge", value: 1},
 		"fi_collector_start_time_seconds":                      {kind: "gauge", value: 1700000000},
+		"fi_collector_session_id_non_scalar_total":             {kind: "counter", value: 0},
 		"fi_collector_writer_dead_letter_write_failures_total": {kind: "counter", value: 2},
 		"fi_collector_writer_rows_lost_total":                  {kind: "counter", value: 9},
 		"fi_collector_writer_rows_accepted_total":              {kind: "counter", value: 15},
@@ -183,6 +184,7 @@ func TestMetricsWithUsageEventsDisabled(t *testing.T) {
 	}
 	metrics, order := parseExposition(t, rec.Body.String())
 	if want := []string{"fi_collector_usage_events_enabled", "fi_collector_start_time_seconds",
+		"fi_collector_session_id_non_scalar_total",
 		"fi_collector_writer_dead_letter_write_failures_total", "fi_collector_writer_rows_lost_total",
 		"fi_collector_writer_rows_accepted_total", "fi_collector_writer_rows_inserted_total",
 		"fi_collector_writer_rows_dead_lettered_total", "fi_collector_writer_curated_rows_dead_lettered_total",
