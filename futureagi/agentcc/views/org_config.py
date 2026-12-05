@@ -20,7 +20,7 @@ from agentcc.serializers.org_config import (
     AgentccOrgConfigSerializer,
     AgentccOrgConfigWriteSerializer,
 )
-from agentcc.services.config_push import validate_org_config
+from agentcc.services.config_push import GATEWAY_SYNC_WARNING, validate_org_config
 from agentcc.services.outbound_settings import (
     Lookups,
     alerting_settings_error,
@@ -32,9 +32,7 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
-_GATEWAY_SYNC_WARNING = (
-    "Config saved but gateway sync failed. Changes will apply on next gateway restart."
-)
+_GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
 
 
 class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
