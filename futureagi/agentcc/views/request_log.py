@@ -31,7 +31,10 @@ from agentcc.serializers.request_log import (
     AgentccRequestLogSerializer,
     AgentccSessionSerializer,
 )
-from agentcc.serializers.request_queries import GatewayRequestLogQuerySerializer
+from agentcc.serializers.request_queries import (
+    GatewayRequestLogQuerySerializer,
+    GatewayRequestLogStatusQuerySerializer,
+)
 from agentcc.services.export import MAX_EXPORT_ROWS, export_csv, export_json
 from agentcc.services.request_log_metadata import TAG_SEPARATOR, get_metadata_values
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
@@ -155,15 +158,10 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         for key, values in tag_values.items():
             queryset = queryset.filter(_metadata_matches_any(key, values))
 
-        # Status code filter (single or range)
-        parsed = []
-        for code in _parse_csv(params.get("status_code")):
-            try:
-                parsed.append(int(code))
-            except (ValueError, TypeError):
-                pass
-        if parsed:
-            queryset = queryset.filter(status_code__in=parsed)
+        if "status_code" in params:
+            queryset = queryset.filter(
+                status_code__in=self.request.validated_query_data["status_code"]
+            )
 
         min_status_code = _parse_int(params.get("min_status_code"))
         if min_status_code is not None:
@@ -280,6 +278,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             logger.exception("request_log_list_error", error=str(e))
             return self._gm.bad_request(str(e))
 
+    @validated_request(query_serializer=GatewayRequestLogStatusQuerySerializer)
     def retrieve(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
@@ -290,6 +289,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             logger.exception("request_log_retrieve_error", error=str(e))
             return self._gm.not_found("Request log not found")
 
+    @validated_request(query_serializer=GatewayRequestLogStatusQuerySerializer)
     @action(detail=False, methods=["get"])
     def search(self, request):
         """Full-text search across model, provider, error_message, request_id."""
@@ -343,6 +343,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             logger.exception("request_log_metadata_values_error", error=str(e))
             return self._gm.bad_request("Could not load filter options")
 
+    @validated_request(query_serializer=GatewayRequestLogStatusQuerySerializer)
     @action(detail=False, methods=["get"])
     def sessions(self, request):
         """Aggregate request logs by session_id."""
@@ -395,6 +396,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             logger.exception("request_log_sessions_error", error=str(e))
             return self._gm.bad_request(str(e))
 
+    @validated_request(query_serializer=GatewayRequestLogStatusQuerySerializer)
     @action(
         detail=False,
         methods=["get"],
@@ -417,6 +419,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             logger.exception("request_log_session_detail_error", error=str(e))
             return self._gm.bad_request(str(e))
 
+    @validated_request(query_serializer=GatewayRequestLogStatusQuerySerializer)
     @action(detail=False, methods=["get"])
     def export(self, request):
         """Export filtered request logs as CSV or JSON."""

@@ -1664,11 +1664,43 @@ class TestRequestLogAdvancedFilters:
         data = response.json()
         assert data["count"] == 2
 
-    def test_filter_by_status_code_multi(self, auth_client, sample_logs):
+    def test_filter_by_status_code_single(self, auth_client, sample_logs):
         response = auth_client.get("/agentcc/request-logs/?status_code=429")
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
         assert data["count"] == 1
+
+    @pytest.mark.parametrize("value", ["5xx", "429,5xx", "99", "600", "429,,500", ""])
+    def test_invalid_status_code_list(self, auth_client, sample_logs, value):
+        response = auth_client.get("/agentcc/request-logs/", {"status_code": value})
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "status_code" in response.json()["details"]
+
+    @pytest.mark.parametrize("value", ["429,500", " 429 , 500 "])
+    def test_filter_by_status_code_multi(
+        self, auth_client, organization, workspace, value
+    ):
+        for code in (200, 429, 500):
+            AgentccRequestLog.objects.create(
+                organization=organization, workspace=workspace, status_code=code
+            )
+        response = auth_client.get("/agentcc/request-logs/", {"status_code": value})
+        assert response.status_code == status.HTTP_200_OK
+        results = response.json()["results"]
+        assert sorted(row["status_code"] for row in results) == [429, 500]
+
+    @pytest.mark.parametrize(
+        "path", ["search/", "sessions/", "sessions/sess-A/", "export/", "{log_id}/"]
+    )
+    def test_invalid_status_code_on_filtered_actions(
+        self, auth_client, sample_logs, path
+    ):
+        path = path.format(log_id=sample_logs[0].pk)
+        response = auth_client.get(
+            f"/agentcc/request-logs/{path}", {"status_code": "429,5xx", "q": "req-"}
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "status_code" in response.json()["details"]
 
     def test_filter_by_status_code_range(self, auth_client, sample_logs):
         response = auth_client.get(
