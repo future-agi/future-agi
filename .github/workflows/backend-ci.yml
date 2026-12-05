@@ -1353,7 +1353,7 @@ jobs:
         with:
           name: contract-drift-report
           path: ${{ runner.temp }}/contract-drift-report.json
-          retention-days: 7
+          retention-days: 1
           overwrite: true
           if-no-files-found: ignore
 

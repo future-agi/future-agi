@@ -269,27 +269,47 @@ def redact_string(value):
     return "x" * min(len(value), MAX_REDACTED_LENGTH)
 
 
-def redact_key(key, index):
-    """A UUID-shaped object key (a map keyed by id) as a distinct fixed UUID.
+# A key matching this is a field name (schema) and is kept; any other key
+# (all digits, hex or UUID-like, spaces or other characters) is data, for
+# example a map keyed by id, and is replaced (ruling gilfoyle-1205-r28-drift-
+# policy). The contract checks only the values of such maps.
+SCHEMA_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+# Hex or UUID-like keys are ids even when they look like identifiers.
+HEX_KEY = re.compile(r"[0-9a-fA-F-]{8,}")
 
-    Map keys that are ids are data, not schema; the contract checks only the
-    values of such maps, so a fixed UUID per position keeps the shape and
-    the keys distinct. Every other key is schema and is kept.
+
+def redact_keys(keys):
+    """Each key mapped to itself if it is a schema key, else k1, k2, ...
+
+    Placeholders are numbered within the object, so they stay distinct and
+    the object keeps its size; a placeholder never collides with a kept key.
     """
-    if isinstance(key, str) and UUID_SHAPE.fullmatch(key):
-        return REDACTED_UUID[:24] + f"{index:012d}"
-    return key
+    kept = {
+        key
+        for key in keys
+        if isinstance(key, str)
+        and SCHEMA_KEY.fullmatch(key)
+        and not HEX_KEY.fullmatch(key)
+    }
+    mapping, number = {}, 0
+    for key in keys:
+        if key in kept:
+            mapping[key] = key
+            continue
+        number += 1
+        while f"k{number}" in kept:
+            number += 1
+        mapping[key] = f"k{number}"
+    return mapping
 
 
 def redact(value):
-    """value with its shape kept and every string redacted."""
+    """value with its shape kept, every string and data key redacted."""
     if isinstance(value, str):
         return redact_string(value)
     if isinstance(value, dict):
-        return {
-            redact_key(key, index): redact(item)
-            for index, (key, item) in enumerate(value.items())
-        }
+        names = redact_keys(list(value))
+        return {names[key]: redact(item) for key, item in value.items()}
     if isinstance(value, list):
         return [redact(item) for item in value]
     return value  # number, boolean or null

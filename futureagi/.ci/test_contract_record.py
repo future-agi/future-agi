@@ -277,20 +277,39 @@ class PathTest(unittest.TestCase):
 
 
 class RedactionTest(unittest.TestCase):
-    def test_id_keyed_maps_keep_distinct_uuid_keys_but_no_raw_ids(self):
-        first = "0b8a6c1e-2f3d-4a5b-9c8d-7e6f5a4b3c2d"
-        second = "1c9b7d2f-3e4a-4b6c-8d9e-8f7a6b5c4d3e"
-        body = {"table": [{first: {"value": "a"}, second: {"value": "b"}}]}
-        redacted = record.redact(body)
-        keys = list(redacted["table"][0])
-        self.assertEqual(len(keys), 2)
-        self.assertNotEqual(keys[0], keys[1])
-        for key in keys:
-            self.assertRegex(key, record.UUID_SHAPE)
-        text = json.dumps(redacted)
-        self.assertNotIn(first, text)
-        self.assertNotIn(second, text)
-        # Keys that are schema (field names) stay as written.
+    def test_data_keys_become_distinct_placeholders_and_schema_keys_stay(self):
+        uuid_key = "0b8a6c1e-2f3d-4a5b-9c8d-7e6f5a4b3c2d"
+        body = {
+            "table": [
+                {
+                    uuid_key: {"value": "a"},
+                    "1c9b7d2f-3e4a-4b6c-8d9e-8f7a6b5c4d3e": {"value": "b"},
+                    "12345": 1,
+                    "deadbeefcafe": 2,
+                    "Jane Doe": 3,
+                    "jane@example.com": 4,
+                    "k1": 5,
+                    "field_name": 6,
+                    "camelCase2": 7,
+                }
+            ]
+        }
+        row = record.redact(body)["table"][0]
+        self.assertEqual(len(row), 9)
+        # Schema keys, including one that looks like a placeholder, are kept.
+        for key in ("k1", "field_name", "camelCase2"):
+            self.assertIn(key, row)
+        self.assertEqual(row["k1"], 5)
+        placeholders = [key for key in row if key not in ("k1", "field_name", "camelCase2")]
+        self.assertEqual(len(placeholders), 6)
+        self.assertEqual(len(set(placeholders)), 6)
+        for key in placeholders:
+            self.assertRegex(key, r"^k\d+$")
+        text = json.dumps(row)
+        for raw in (uuid_key, "12345", "deadbeefcafe", "Jane Doe", "jane@example.com"):
+            self.assertNotIn(raw, text)
+        # Values under replaced keys are still redacted, not dropped.
+        self.assertIn({"value": "x"}, row.values())
         self.assertEqual(record.redact({"table": []}), {"table": []})
 
     def test_each_string_shape_is_redacted(self):
@@ -838,7 +857,8 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertIn("pattern: contract-responses-*\n", drift)
         self.assertIn("node scripts/contract-drift-replay.mjs", drift)
-        self.assertIn("retention-days: 7\n", drift)
+        self.assertIn("retention-days: 1\n", drift)
+        self.assertNotIn("retention-days: 7", drift)
         for action in ("upload-artifact", "download-artifact", "setup-node"):
             refs = re.findall(rf"uses: actions/{action}@(\S+)", drift)
             self.assertTrue(refs, action)
