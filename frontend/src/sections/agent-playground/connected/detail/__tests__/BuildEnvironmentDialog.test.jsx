@@ -395,7 +395,7 @@ describe("BuildEnvironmentDialog", () => {
     expect(screen.getByTestId("build-env-version")).toHaveValue("v1");
   });
 
-  it("blocks building when unlinked, places the project note below preflight, and resolves the real server-assigned project after inline create", async () => {
+  it("enables building when unlinked, places the optional project note below preflight, and resolves the real server-assigned project after inline create", async () => {
     preflight.current = {
       data: {
         ok: true,
@@ -414,8 +414,7 @@ describe("BuildEnvironmentDialog", () => {
     const unlinked = { ...AGENT, observeProject: null };
     renderDialog(vi.fn(), unlinked);
 
-    expect(buildButton()).toBeDisabled();
-    await expectSubmitTooltip("Link a tracing project first");
+    expect(buildButton()).toBeEnabled();
 
     const preflightCard = screen.getByTestId("build-env-preflight");
     const note = screen.getByTestId("agent-project-note");
@@ -424,6 +423,7 @@ describe("BuildEnvironmentDialog", () => {
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(note).toHaveTextContent("Support has no tracing project");
+    expect(note).toHaveTextContent("You can still build without one.");
 
     fireEvent.click(screen.getByRole("button", { name: "Create support" }));
     expect(mockLinkMutate).toHaveBeenCalledWith(
@@ -444,6 +444,19 @@ describe("BuildEnvironmentDialog", () => {
     );
   });
 
+  it("submits a build when the agent has no tracing project", async () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    mockCreateJob.mockResolvedValue({ job: { job_id: "job-unlinked" } });
+    const onClose = renderDialog(vi.fn(), { ...AGENT, observeProject: null });
+
+    expect(buildButton()).toBeEnabled();
+    fireEvent.click(buildButton());
+
+    await waitFor(() => expect(mockCreateJob).toHaveBeenCalledTimes(1));
+    expect(mockNavigate.mock.calls[0][0]).toContain("job-unlinked");
+    expect(onClose).toHaveBeenCalled();
+  });
+
   it("fails closed on write controls when auth role is undefined or viewer", () => {
     auth.role = undefined;
     preflight.current = { data: { ok: true, checks: [] } };
@@ -454,6 +467,7 @@ describe("BuildEnvironmentDialog", () => {
     expect(
       screen.getByRole("button", { name: "Pick existing" }),
     ).toBeDisabled();
+    expect(buildButton()).toBeDisabled();
   });
 
   it("offers an optional observability switch for linked hosted Vapi/Retell agents with observability off", () => {

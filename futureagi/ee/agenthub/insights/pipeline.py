@@ -771,9 +771,14 @@ def _read_with_agent_v2(run, units, attributes, engine, save):
 
 def retry_failed(run_id: str) -> list[int]:
     """Put units that failed on a transient model error back in the queue,
-    once, so a brief provider hiccup doesn't shrink the report."""
+    once, so a brief provider hiccup doesn't shrink the report.
+
+    Only a live run's units are retried: a deleted run keeps its rows, but
+    nothing may queue or bill work for them again."""
     _, InsightUnit = _models()
-    failed = InsightUnit.objects.filter(run_id=run_id, status="failed")
+    failed = InsightUnit.objects.filter(
+        run_id=run_id, run__deleted=False, status="failed"
+    )
     pks = list(failed.values_list("pk", flat=True))
     if pks:
         InsightUnit.objects.filter(pk__in=pks).update(status="pending", error="")
