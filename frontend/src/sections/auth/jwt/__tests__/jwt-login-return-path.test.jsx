@@ -87,7 +87,7 @@ vi.mock("src/components/hook-form", async () => {
   };
 });
 
-async function signIn() {
+function renderLogin() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -96,6 +96,10 @@ async function signIn() {
       <JwtLoginView />
     </QueryClientProvider>,
   );
+}
+
+async function signIn() {
+  renderLogin();
   const user = userEvent.setup();
   await user.type(screen.getByLabelText("Email address"), "user@example.com");
   await user.type(screen.getByLabelText("Password"), "password");
@@ -147,5 +151,48 @@ describe("login return path", () => {
     expect(mocks.push).toHaveBeenCalledWith(returnTo);
     expect(localStorage.getItem("initial-render")).toBe("done");
     expect(localStorage.getItem("redirectUrl")).toBeNull();
+  });
+});
+
+describe("login UTM params", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+  });
+
+  it("renders the sign-in form when returnTo is a lone percent sign", () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/auth/jwt/login?returnTo=%25&utm_source=a",
+    );
+    renderLogin();
+
+    expect(
+      screen.getByRole("button", { name: "Continue", exact: true }),
+    ).toBeInTheDocument();
+    expect(localStorage.getItem("utm_params")).toBe("utm_source=a");
+  });
+
+  it("keeps UTM keys from an in-app returnTo path", () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/auth/jwt/login?returnTo=%2Fx%3Futm_source%3Da",
+    );
+    renderLogin();
+
+    expect(localStorage.getItem("utm_params")).toBe("utm_source=a");
+  });
+
+  it("keeps UTM keys when returnTo has a literal percent sign", () => {
+    const returnTo = encodeURIComponent("/x?utm_source=a&d=50%");
+    window.history.replaceState({}, "", `/auth/jwt/login?returnTo=${returnTo}`);
+    renderLogin();
+
+    expect(
+      screen.getByRole("button", { name: "Continue", exact: true }),
+    ).toBeInTheDocument();
+    expect(localStorage.getItem("utm_params")).toBe("utm_source=a");
   });
 });

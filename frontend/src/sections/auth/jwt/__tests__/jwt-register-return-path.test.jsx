@@ -83,13 +83,13 @@ vi.mock("src/components/hook-form", async () => {
   };
 });
 
-function openRegisterAt(returnTo) {
-  window.history.replaceState(
-    {},
-    "",
-    `/auth/jwt/register?returnTo=${encodeURIComponent(returnTo)}`,
-  );
+function openRegisterAtSearch(search) {
+  window.history.replaceState({}, "", `/auth/jwt/register${search}`);
   render(<JwtRegisterView />);
+}
+
+function openRegisterAt(returnTo) {
+  openRegisterAtSearch(`?returnTo=${encodeURIComponent(returnTo)}`);
 }
 
 async function signUpSelfHosted() {
@@ -172,5 +172,37 @@ describe("register return path", () => {
       expect(localStorage.getItem("initial-render")).toBe("done");
       expect(localStorage.getItem("redirectUrl")).toBeNull();
     });
+  });
+});
+
+describe("register UTM params", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    mocks.mode.isOSS = false;
+  });
+
+  it("renders the sign-up form when returnTo is a lone percent sign", () => {
+    openRegisterAtSearch("?returnTo=%25&utm_source=a");
+
+    expect(
+      screen.getByRole("button", { name: "Continue with SSO/SAML" }),
+    ).toBeInTheDocument();
+    expect(localStorage.getItem("utm_params")).toBe("utm_source=a");
+  });
+
+  it("keeps UTM keys from an in-app returnTo path", () => {
+    openRegisterAtSearch("?returnTo=%2Fx%3Futm_source%3Da");
+
+    expect(localStorage.getItem("utm_params")).toBe("utm_source=a");
+  });
+
+  it("keeps UTM keys when returnTo has a literal percent sign", () => {
+    openRegisterAt("/x?utm_source=a&d=50%");
+
+    expect(
+      screen.getByRole("button", { name: "Continue with SSO/SAML" }),
+    ).toBeInTheDocument();
+    expect(localStorage.getItem("utm_params")).toBe("utm_source=a");
   });
 });
