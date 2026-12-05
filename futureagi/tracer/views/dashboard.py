@@ -109,6 +109,7 @@ from tracer.services.clickhouse.query_builders.dataset_dashboard import (
 from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
     ERROR_RATE_MERGE_EXPRESSION,
     hourly_aggregate_state_source,
+    trace_count_state_source,
 )
 from tracer.services.clickhouse.query_builders.simulation_dashboard import (
     _STRING_DIMENSION_METRICS,
@@ -1834,13 +1835,14 @@ def _read_dashboard_rollup_fast_path(
                     "LIMIT %(result_limit)s"
                 )
             elif source == "trace_count_rollup":
+                # Same window split as the span states: whole hours from the
+                # rollup, partial edge hours from raw root spans, so both
+                # sources of one widget cover the same [start, end).
+                from_clause = trace_count_state_source("project_id IN %(project_ids)s")
                 query = (
                     f"SELECT {bucket_fn}(hour) AS time_bucket,\n"
                     f"       {select_values}\n"
-                    "FROM trace_count_rollup\n"
-                    "PREWHERE project_id IN %(project_ids)s\n"
-                    "WHERE hour >= %(start_date)s\n"
-                    "  AND hour < %(end_date)s\n"
+                    f"FROM {from_clause}\n"
                     "GROUP BY time_bucket\n"
                     "ORDER BY time_bucket\n"
                     "LIMIT %(result_limit)s"
