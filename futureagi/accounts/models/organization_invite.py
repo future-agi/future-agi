@@ -122,6 +122,14 @@ class OrganizationInvite(BaseModel):
         from accounts.models.workspace import Workspace, WorkspaceMembership
 
         with transaction.atomic():
+            # The checks above read this instance, which may be stale. Decide
+            # again on the invite as read under lock, so an invite cancelled
+            # or accepted since then is refused here.
+            if not self.lock_for_accept(user):
+                raise ValueError("This invite is no longer pending.")
+            if self.is_expired:
+                raise ValueError("This invite has expired.")
+
             # 1. Create or update org membership
             # Use all_objects to include soft-deleted rows — BaseModel.delete()
             # only sets deleted=True, leaving the DB row and unique constraint
@@ -176,6 +184,34 @@ class OrganizationInvite(BaseModel):
             self.status = InviteStatus.ACCEPTED
             self.accepted_by = user
             self.save(update_fields=["status", "accepted_by"])
+
+    def lock_for_accept(self, user):
+        # Must run inside a transaction; the locks are held until it ends.
+        # Lock order matches invite cancel: the account row, then the user's
+        # membership rows in this organization, then this invite. The invite
+        # is then reloaded from the locked row (status, level,
+        # workspace_access, created_at and invited_by included). Returns
+        # whether it is still pending.
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.user import User
+
+        list(
+            User.objects.select_for_update(no_key=True)
+            .filter(pk=user.pk)
+            .values_list("pk", flat=True)
+        )
+        list(
+            OrganizationMembership._base_manager.select_for_update()
+            .filter(user_id=user.pk, organization_id=self.organization_id)
+            .values_list("pk", flat=True)
+        )
+        try:
+            self.refresh_from_db(
+                from_queryset=type(self)._base_manager.select_for_update()
+            )
+        except type(self).DoesNotExist:
+            return False
+        return self.status == InviteStatus.PENDING and not self.deleted
 
     # ------------------------------------------------------------------
     # Helpers

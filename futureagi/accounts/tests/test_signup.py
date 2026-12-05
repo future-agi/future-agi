@@ -1794,6 +1794,140 @@ class TestAcceptInvitationEdgeCases:
         target_user.refresh_from_db()
         assert target_user.is_active is False
 
+    def test_invitation_cancelled_after_the_link_checks_rejected(self, api_client, db):
+        """POST rejected when the invite is cancelled after the view's first
+        checks: nothing is written and no membership turns on."""
+        from django.utils import timezone
+
+        from accounts.models.organization import Organization
+        from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        org = Organization.objects.create(name="Cancelled Mid-Accept Org")
+        target_user = self._create_inactive_user(
+            db, "invite-cancelled-mid-accept@test.com", org
+        )
+        invite = OrganizationInvite.objects.create(
+            target_email=target_user.email,
+            organization=org,
+            level=Level.MEMBER,
+            invited_by=target_user,
+            status=InviteStatus.PENDING,
+        )
+        OrganizationMembership._base_manager.update_or_create(
+            user=target_user,
+            organization=org,
+            defaults={
+                "role": OrganizationRoles.MEMBER,
+                "level": Level.MEMBER,
+                "is_active": False,
+            },
+        )
+        uid, token = self._make_invite_token(target_user)
+
+        real_check_token = default_token_generator.check_token
+        calls = []
+
+        def check_token_then_cancel(user, link_token):
+            calls.append(user.pk)
+            if len(calls) == 2:
+                # The view's second check runs inside its transaction, before
+                # it reads the invite: a cancel committed here.
+                cancelled = OrganizationInvite._base_manager.filter(pk=invite.pk)
+                cancelled.update(status=InviteStatus.CANCELLED)
+                memberships = OrganizationMembership._base_manager.filter(
+                    user=target_user, organization=org
+                )
+                memberships.update(
+                    is_active=False, deleted=True, deleted_at=timezone.now()
+                )
+            return real_check_token(user, link_token)
+
+        with patch.object(
+            default_token_generator,
+            "check_token",
+            side_effect=check_token_then_cancel,
+        ):
+            response = api_client.post(
+                f"/accounts/accept-invitation/{uid}/{token}/",
+                {"new_password": "SecurePass123!", "repeat_password": "SecurePass123!"},
+                format="json",
+            )
+
+        assert len(calls) == 2
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "cancelled or expired" in response.json()["message"].lower()
+        target_user.refresh_from_db()
+        assert target_user.is_active is False
+        assert (
+            OrganizationInvite._base_manager.get(pk=invite.pk).status
+            == InviteStatus.CANCELLED
+        )
+        active = OrganizationMembership._base_manager.filter(
+            user=target_user, organization=org, is_active=True
+        )
+        assert not active.exists()
+
+    def test_invitation_cancelled_after_the_invite_read_rejected(self, api_client, db):
+        """POST rejected when the invite is cancelled after the view read it as
+        pending and before it locked it."""
+        from accounts.models.organization import Organization
+        from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        org = Organization.objects.create(name="Cancelled Before Lock Org")
+        target_user = self._create_inactive_user(
+            db, "invite-cancelled-before-lock@test.com", org
+        )
+        invite = OrganizationInvite.objects.create(
+            target_email=target_user.email,
+            organization=org,
+            level=Level.MEMBER,
+            invited_by=target_user,
+            status=InviteStatus.PENDING,
+        )
+        OrganizationMembership._base_manager.update_or_create(
+            user=target_user,
+            organization=org,
+            defaults={
+                "role": OrganizationRoles.MEMBER,
+                "level": Level.MEMBER,
+                "is_active": False,
+            },
+        )
+        uid, token = self._make_invite_token(target_user)
+
+        real_lock_for_accept = OrganizationInvite.lock_for_accept
+
+        def cancel_then_lock(locked_invite, user):
+            cancelled = OrganizationInvite._base_manager.filter(pk=locked_invite.pk)
+            cancelled.update(status=InviteStatus.CANCELLED)
+            return real_lock_for_accept(locked_invite, user)
+
+        with patch.object(OrganizationInvite, "lock_for_accept", cancel_then_lock):
+            response = api_client.post(
+                f"/accounts/accept-invitation/{uid}/{token}/",
+                {"new_password": "SecurePass123!", "repeat_password": "SecurePass123!"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "cancelled or expired" in response.json()["message"].lower()
+        target_user.refresh_from_db()
+        assert target_user.is_active is False
+        assert (
+            OrganizationInvite._base_manager.get(pk=invite.pk).status
+            == InviteStatus.CANCELLED
+        )
+        active = OrganizationMembership._base_manager.filter(
+            user=target_user, organization=org, is_active=True
+        )
+        assert not active.exists()
+
     def test_no_pending_invitation_rejected(self, api_client, db):
         """POST rejected when no OrganizationInvite record exists at all."""
         from accounts.models.organization import Organization

@@ -1164,25 +1164,30 @@ def accept_invitation_mail(request, uidb64, token):
             if user.is_deactivated or not link_still_valid:
                 return _gm.bad_request("Invitation link is invalid or has expired.")
 
+            # Lock and re-read the invite, in the order invite cancel locks,
+            # so an invite cancelled since the check above is refused here,
+            # before anything is written.
+            invite = OrganizationInvite.objects.filter(
+                target_email__iexact=user.email,
+                organization=org,
+                status=InviteStatus.PENDING,
+            ).first()
+            if invite is None or not invite.lock_for_accept(user):
+                return _gm.bad_request("This invitation has been cancelled or expired.")
+
             user.password = make_password(new_password)
             user.is_active = True
             user.save()  # this consumes the token
 
             # Accept the invite — activates OrganizationMembership and
             # WorkspaceMembership records created during dual-write.
-            invite = OrganizationInvite.objects.filter(
-                target_email__iexact=user.email,
-                organization=org,
-                status=InviteStatus.PENDING,
-            ).first()
-            if invite:
-                try:
-                    invite.accept(user)
-                except ValueError:
-                    invite.status = InviteStatus.EXPIRED
-                    invite.save(update_fields=["status"])
-                    _activate_memberships(user)
-            else:
+            try:
+                invite.accept(user)
+            except ValueError:
+                # Still pending under the lock above, so only the validity
+                # window can refuse it here.
+                invite.status = InviteStatus.EXPIRED
+                invite.save(update_fields=["status"])
                 _activate_memberships(user)
 
         # Set selected org so the auth layer picks it up on first request.
