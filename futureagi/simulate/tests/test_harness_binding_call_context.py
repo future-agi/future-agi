@@ -1,7 +1,8 @@
-"""Only the evals the harness binds itself turn `data_injection.call_context` on.
+"""Bindings made on a harness environment's run turn `data_injection.call_context` on.
 
-A person's own binding and the eval template itself are never changed; the flag goes where the
-reader looks first (`run_config.data_injection` when the template has one, else `data_injection`).
+The harness's picks and a person's add by name both pass the flag; a live binding and the eval template
+itself are never changed, and the flag goes where the reader looks first (`run_config.data_injection`
+when the template has one, else `data_injection`).
 """
 
 import pytest
@@ -98,15 +99,18 @@ def test_a_revived_harness_binding_keeps_the_flag(organization, workspace):
 def test_the_harness_choosing_an_eval_a_person_bound_leaves_it_unchanged(
     organization, workspace
 ):
-    # A person's eval and the harness's pick of the same template share one binding row. The person's binding
-    # never gains the call context (it carries their call's phone number and recording link) because the
-    # harness picked the same eval afterwards.
+    # A person's eval and the harness's pick of the same template share one binding row. A live binding keeps
+    # the config it was saved with (here the person unticked the call context) when the harness picks the
+    # same eval afterwards.
     template = _template("conversation_coherence", ["conversation"], tags=("Agents",))
     run_test = _run_test(organization, workspace, "chosen-again")
     before = harness_evals.add_selected_eval(
         run_test, "conversation_coherence", "voice"
     )
-    before.config = {**before.config, "threshold": 0.7}
+    before.config = {
+        **{k: v for k, v in before.config.items() if k != "data_injection"},
+        "threshold": 0.7,
+    }
     before.save(update_fields=["config"])
     kept = (dict(before.config), dict(before.mapping))
 
@@ -121,10 +125,10 @@ def test_the_harness_choosing_an_eval_a_person_bound_leaves_it_unchanged(
 
 
 @pytest.mark.django_db
-def test_a_person_adding_an_eval_binds_without_the_flag(organization, workspace):
+def test_a_person_adding_an_eval_by_name_binds_with_the_flag(organization, workspace):
     _template("no_misselling", ["conversation"], tags=("Conversation",))
     run_test = _run_test(organization, workspace, "person-adds")
 
     config = harness_evals.add_selected_eval(run_test, "no_misselling", "voice")
 
-    assert "data_injection" not in config.config
+    assert config.config["data_injection"] == {"call_context": True}

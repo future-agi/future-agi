@@ -627,6 +627,29 @@ def _with_call_context(config: dict[str, Any] | None) -> dict[str, Any]:
     return bound
 
 
+def _chose_data_injection(config: dict[str, Any]) -> bool:
+    run_config = config.get("run_config")
+    return config.get("data_injection") is not None or (
+        isinstance(run_config, dict) and run_config.get("data_injection") is not None
+    )
+
+
+def with_hosted_call_context(
+    run_test_id, config: dict[str, Any] | None
+) -> dict[str, Any]:
+    """The config a new binding on ``run_test_id`` is stored with: call context on by default for hosted calls.
+
+    Any eval a person adds to a harness environment's run (before or after it ran, one by one or as a group)
+    grades hosted calls, so it gets each call's scenario context like the harness's own picks do. A request that
+    chose its data injection, ticked or unticked, keeps exactly that, and any other run test is unchanged.
+    Only for creating a binding: a binding that already exists is never changed here.
+    """
+    config = config if isinstance(config, dict) else {}
+    if _chose_data_injection(config) or not is_harness_run_test(run_test_id):
+        return config
+    return _with_call_context(config)
+
+
 def bind_eval_config(
     run_test: RunTest,
     template: EvalTemplate,
@@ -641,9 +664,9 @@ def bind_eval_config(
     deleted and therefore invisible to the default manager, which would create
     rather than find it and collide on the primary key.
 
-    ``harness_context`` is for the evals the harness binds itself: the binding turns
-    ``data_injection.call_context`` on, so the eval sees each hosted call's scenario
-    (``simulate.services.harness_call_context``). A person's own binding never sets it.
+    ``harness_context`` turns ``data_injection.call_context`` on in a new or revived binding, so the eval sees
+    each hosted call's scenario (``simulate.services.harness_call_context``). Both callers grade a harness
+    environment's hosted calls, the harness's own picks and a person's add by name, and pass it.
     """
     config_id = uuid.uuid5(_SELECTED_EVAL_NAMESPACE, f"{run_test.id}:{template.id}")
     existing = SimulateEvalConfig.all_objects.filter(id=config_id).first()
@@ -677,8 +700,8 @@ def bind_eval_config(
         existing.save(
             update_fields=["deleted", "deleted_at", "mapping", "config", "updated_at"]
         )
-    # A live binding is never changed here: it may be a person's own eval on the same template, and the call
-    # context (which carries the call's phone number and recording link) is only for bindings the harness made.
+    # A live binding is never changed here: it may be a person's own eval on the same template, saved with the
+    # data injection they chose.
     return existing
 
 
@@ -972,7 +995,7 @@ def add_selected_eval(
                 f"an environment runs at most {MOST_SELECTED_EVALS} evals; "
                 "remove one before adding another",
             )
-        return bind_eval_config(run_test, template, mapping)
+        return bind_eval_config(run_test, template, mapping, harness_context=True)
 
 
 def runnable_eval_configs(run_test_id) -> QuerySet[SimulateEvalConfig]:

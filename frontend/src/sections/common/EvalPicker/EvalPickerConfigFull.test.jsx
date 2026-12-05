@@ -929,3 +929,50 @@ describe("EvalPickerConfigFull — no-variables copy outside the environment", (
     expect(screen.queryByText(NO_INPUTS_TOOLTIP)).toBeNull();
   });
 });
+
+describe("EvalPickerConfigFull — host default context options", () => {
+  const renderWithDefaults = ({ initialEval = null, evalData } = {}) =>
+    render(
+      <EvalPickerProvider
+        source="simulation"
+        sourceId="run-test-1"
+        existingEvals={[]}
+        onEvalAdded={() => {}}
+        onClose={() => {}}
+        initialEval={initialEval}
+        defaultContextOptions={["call_context"]}
+      >
+        <EvalPickerConfigFull
+          evalData={evalData || { id: "tpl-1", templateId: "tpl-1" }}
+          onBack={() => {}}
+          onSave={() => {}}
+          isSaving={false}
+        />
+      </EvalPickerProvider>,
+    );
+
+  it("starts a new eval with the host's context options ticked", async () => {
+    renderWithDefaults();
+    await waitFor(() =>
+      expect(capturedProps.instruction?.activeContextOptions).toEqual([
+        "call_context",
+      ]),
+    );
+  });
+
+  it("keeps an edited eval's own options instead of the host's", async () => {
+    const saved = {
+      id: "tpl-1",
+      templateId: "tpl-1",
+      userEvalId: "c1",
+      name: "toxicity",
+      config: { run_config: { data_injection: { full_row: true } } },
+    };
+    renderWithDefaults({ initialEval: saved, evalData: saved });
+    await waitFor(() =>
+      expect(capturedProps.instruction?.activeContextOptions).toEqual([
+        "dataset_row",
+      ]),
+    );
+  });
+});

@@ -168,6 +168,7 @@ from simulate.services.harness_evals import (
     is_harness_run_test,
     is_regrading_a_finished_harness_run,
     runnable_eval_config_ids,
+    with_hosted_call_context,
 )
 from simulate.services.harness_run_evals import stamp_eval_queued
 from simulate.services.harness_versioning.read import run_version_labels
@@ -5225,9 +5226,12 @@ class AddEvalConfigView(APIView):
                     simulate_eval = SimulateEvalConfig.objects.create(
                         eval_template=eval_template,
                         name=eval_name,
-                        config=normalize_eval_runtime_config(
-                            eval_template.config,
-                            eval_config_data.get("config", {}),
+                        config=with_hosted_call_context(
+                            run_test.id,
+                            normalize_eval_runtime_config(
+                                eval_template.config,
+                                eval_config_data.get("config", {}),
+                            ),
                         ),
                         mapping=eval_config_data.get("mapping", {}),
                         run_test=run_test,
