@@ -32,6 +32,50 @@ class StandaloneEvaluationError(Exception):
     pass
 
 
+class StandaloneEvalRequestError(ValueError):
+    """A failure outside the engine run that maps to a typed HTTP error.
+
+    Carries only a status, a code and a fixed generic message; never provider
+    or internal error text. Subclasses ValueError so callers that already
+    treat the old ValueError as a generic failure (the v1 protect path) behave
+    as before.
+    """
+
+    def __init__(self, status_code, code, message):
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+
+
+def _mark_log_row_error(api_call_log_row, reason):
+    """Best effort: end the cost row in ERROR, never leave it PROCESSING.
+
+    Used on every failure after the row exists. It must not raise, so the
+    caller's own exception (typed 400 or logged 500) is what the client sees.
+    """
+    if api_call_log_row is None:
+        return
+    try:
+        api_call_log_row.status = APICallStatusChoices.ERROR.value
+        raw_config = api_call_log_row.config
+        config_dict = json.loads(raw_config) if isinstance(raw_config, str) else {}
+        if not isinstance(config_dict, dict):
+            config_dict = {}
+        config_dict.update({"output": {"output": None, "reason": reason}})
+        api_call_log_row.config = json.dumps(config_dict, default=str)
+        api_call_log_row.save()
+    except Exception:
+        logger.exception("Standalone Eval | Could not record error on cost row")
+        try:
+            # Config could not be rewritten; still move the status off
+            # PROCESSING.
+            api_call_log_row.status = APICallStatusChoices.ERROR.value
+            api_call_log_row.save()
+        except Exception:
+            logger.exception("Standalone Eval | Could not save ERROR status")
+
+
 def _log_and_deduct_cost_for_standalone_eval(
     user,
     eval_template,
@@ -86,6 +130,18 @@ def _log_and_deduct_cost_for_standalone_eval(
         raise_if_rate_limited(api_call_log_row)
 
         if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
+            if api_call_log_row.status in (
+                APICallStatusChoices.INSUFFICIENT_CREDITS.value,
+                APICallStatusChoices.RESOURCE_LIMIT.value,
+            ):
+                # A metering refusal, not a server fault.
+                raise StandaloneEvalRequestError(
+                    402,
+                    api_call_log_row.status,
+                    "Evaluation not allowed: usage or credit limit reached.",
+                )
+            # Any other non-processing status is an unexpected metering state:
+            # a server fault, left as a logged 500.
             raise ValueError(f"API call not allowed: {api_call_log_row.status}")
 
     # NOTE: No pre-eval UsageEvent emission. The cost isn't known until the
@@ -142,8 +198,14 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
 
     eval_type_id = eval_template.config.get("eval_type_id")
     if not eval_type_id:
-        raise ValueError(
-            f"eval_type_id not found in EvalTemplate config for {eval_template.name}"
+        # A template configuration error, raised before any cost row exists.
+        logger.warning(
+            "Standalone Eval | eval_type_id missing", template_id=str(eval_template.id)
+        )
+        raise StandaloneEvalRequestError(
+            400,
+            "eval_template_misconfigured",
+            "This evaluation template is not configured to run.",
         )
     # The SDK wraps user eval_config in {"params": {...}} (see
     # ConfigureEvaluationsSerializer / normalize_eval_runtime_config), so look
@@ -231,54 +293,56 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
 
         logger.exception(f"Standalone Eval | Failed: user: {user.id}, error: {e}")
 
-        if api_call_log_row is not None:
-            api_call_log_row.status = APICallStatusChoices.ERROR.value
-            config_dict = json.loads(api_call_log_row.config)
-            config_dict.update(
-                {
-                    "output": {
-                        "output": None,
-                        "reason": jev_error_message(e) or str(e),
-                    },
-                }
-            )
-            api_call_log_row.config = json.dumps(config_dict)
-            api_call_log_row.save()
+        # Best effort: a failure recording the error must not turn the typed
+        # engine failure below into a 500.
+        _mark_log_row_error(api_call_log_row, jev_error_message(e) or str(e))
 
         raise StandaloneEvaluationError(e)  # noqa: B904
 
     # --- Update cost log with result (caller-side) ---
-    eval_result = {
-        "data": result.data,
-        "failure": result.failure,
-        "reason": result.reason,
-        "runtime": result.runtime,
-        "model": result.model_used,
-        "metrics": result.metrics,
-        "metadata": result.metadata,
-        "output": result.output_type,
-        "value": result.value,
-    }
+    # Any failure here (serialisation, save) must leave the cost row in ERROR,
+    # not PROCESSING. It is a server fault, so it still surfaces as a logged 500.
+    try:
+        eval_result = {
+            "data": result.data,
+            "failure": result.failure,
+            "reason": result.reason,
+            "runtime": result.runtime,
+            "model": result.model_used,
+            "metrics": result.metrics,
+            "metadata": result.metadata,
+            "output": result.output_type,
+            "value": result.value,
+        }
 
-    output_payload = {
-        "output": eval_result.get("value", ""),
-        "reason": eval_result.get("reason", ""),
-    }
-    if partial_input_warning:
-        output_payload["warnings"] = [partial_input_warning]
-        eval_result["warnings"] = [partial_input_warning]
+        output_payload = {
+            "output": eval_result.get("value", ""),
+            "reason": eval_result.get("reason", ""),
+        }
+        if partial_input_warning:
+            output_payload["warnings"] = [partial_input_warning]
+            eval_result["warnings"] = [partial_input_warning]
 
-    if api_call_log_row is not None:
-        config_dict = json.loads(api_call_log_row.config)
-        config_dict.update(
-            {
-                "input": eval_result.get("data", {}),
-                "output": output_payload,
-            }
+        if api_call_log_row is not None:
+            config_dict = json.loads(api_call_log_row.config)
+            config_dict.update(
+                {
+                    "input": eval_result.get("data", {}),
+                    "output": output_payload,
+                }
+            )
+            # default=str: results may hold sets, Decimals, datetimes, etc.
+            api_call_log_row.config = json.dumps(config_dict, default=str)
+            api_call_log_row.status = APICallStatusChoices.SUCCESS.value
+            api_call_log_row.save()
+    except Exception as e:
+        logger.exception(
+            f"Standalone Eval | Failed recording result: user: {user.id}, error: {e}"
         )
-        api_call_log_row.config = json.dumps(config_dict)
-        api_call_log_row.status = APICallStatusChoices.SUCCESS.value
-        api_call_log_row.save()
+        _mark_log_row_error(
+            api_call_log_row, "The evaluation result could not be recorded."
+        )
+        raise
 
     # Dual-write: emit cost-based usage event for new billing system.
     # The pre-eval emit in _log_and_deduct_cost_for_standalone_eval has no
