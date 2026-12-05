@@ -33,6 +33,7 @@ from rest_framework.response import Response
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
+from accounts.models.workspace import WorkspaceMembership
 from model_hub.models.annotation_queues import (
     FULL_ACCESS_QUEUE_ROLES,
     SOURCE_TYPE_FK_MAP,
@@ -197,6 +198,16 @@ QUEUE_ITEM_WORKFLOW_FIELDS = frozenset(
         "reserved_by",
         "reservation_expires_at",
     }
+)
+
+# Queue-item fields that hold a user. Generic item create/update accept a user
+# here only when they are an active member of the queue's organization (and of
+# its workspace when the queue has one).
+QUEUE_ITEM_USER_FIELDS = ("assigned_to", "reserved_by", "reviewed_by")
+# One message for every refused id (malformed, unknown, inactive or a member
+# of another organization), so the response does not say which case applied.
+QUEUE_ITEM_USER_NOT_MEMBER = (
+    "One or more users are not active members of this queue's workspace."
 )
 
 # Shared per-request batch cap for filter-mode bulk add. Larger exact selections
@@ -2741,6 +2752,56 @@ def _queue_members_from_ids(queue_id, user_ids):
     ]
 
 
+def _queue_active_member_user_ids(queue, user_ids):
+    """Return the ids in ``user_ids`` that are active members of the queue's
+    organization and, for a workspace-scoped queue, of its workspace.
+
+    Same rule as the annotator check in ``AnnotationQueueSerializer.validate``:
+    a workspace row counts only alongside an active membership of the
+    organization.
+    """
+    if not user_ids:
+        return set()
+    org_member_ids = OrganizationMembership.no_workspace_objects.filter(
+        organization_id=queue.organization_id,
+        is_active=True,
+    ).values("user_id")
+    users = User.objects.filter(id__in=user_ids, is_active=True).filter(
+        id__in=org_member_ids
+    )
+    if queue.workspace_id:
+        workspace_member_ids = WorkspaceMembership.no_workspace_objects.filter(
+            workspace_id=queue.workspace_id,
+            is_active=True,
+        ).values("user_id")
+        users = users.filter(id__in=workspace_member_ids)
+    return {str(user_id) for user_id in users.values_list("id", flat=True)}
+
+
+def _queue_item_user_fields_error(queue, data):
+    """Return an error message when ``data`` sets a queue-item user field to
+    someone who is not an active member of the queue, else ``None``.
+
+    Runs before the serializer resolves the ids, so a malformed id, an unknown
+    id and a user of another organization all get the same message. Null or
+    blank values still clear the field.
+    """
+    if not isinstance(data, Mapping):
+        return None
+    requested = set()
+    for field in QUEUE_ITEM_USER_FIELDS:
+        value = data.get(field)
+        if value is None or value == "":
+            continue
+        try:
+            requested.add(str(uuid.UUID(str(value))))
+        except (TypeError, ValueError, AttributeError):
+            return QUEUE_ITEM_USER_NOT_MEMBER
+    if requested - _queue_active_member_user_ids(queue, requested):
+        return QUEUE_ITEM_USER_NOT_MEMBER
+    return None
+
+
 def _restore_archived_default_queue(queue):
     """Un-soft-delete a previously archived default queue and reset its
     automation rules so they don't all fire at once on first scheduler tick.
@@ -4953,6 +5014,9 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         denied = self._require_queue_manager(queue, request)
         if denied is not None:
             return denied
+        user_field_error = _queue_item_user_fields_error(queue, request.data)
+        if user_field_error:
+            return self._gm.bad_request(user_field_error)
         return super().create(request, *args, **kwargs)
 
     def _soft_delete_items_and_children(self, items_qs):
@@ -5010,6 +5074,9 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     f"{', '.join(workflow_fields)}. Use the review, complete or "
                     "release actions instead."
                 )
+        user_field_error = _queue_item_user_fields_error(item.queue, request.data)
+        if user_field_error:
+            return self._gm.bad_request(user_field_error)
         return super().update(request, *args, **kwargs)
 
     def destroy(self, request, *args, **kwargs):
@@ -7907,12 +7974,14 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                         workspace_memberships__deleted=False,
                     )
                 else:
+                    # Without a workspace an active membership of the
+                    # organization is required; ``User.organization`` alone
+                    # does not count.
                     user_qs = user_qs.filter(
-                        Q(organization=request.organization)
-                        | Q(
-                            organization_memberships__organization=request.organization,
-                            organization_memberships__is_active=True,
-                        )
+                        pk__in=OrganizationMembership.no_workspace_objects.filter(
+                            organization=request.organization,
+                            is_active=True,
+                        ).values("user_id")
                     )
                 annotator = user_qs.distinct().get()
             except User.DoesNotExist:
