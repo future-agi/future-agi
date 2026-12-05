@@ -84,6 +84,8 @@ def identity_server(signing_keys, settings, monkeypatch, tmp_path):
         "provider": "google",
         "exchange_access_token": True,
         "email": EMAIL,
+        # OAuth error code in the token response; off unless a test sets it.
+        "token_error": None,
     }
 
     def signed_claims(*, claims=None, name=True, omit=()):
@@ -144,6 +146,8 @@ def identity_server(signing_keys, settings, monkeypatch, tmp_path):
             tokens = {"id_token": state["id_token"], "error_description": PROFILE}
             if state["exchange_access_token"]:
                 tokens["access_token"] = ACCESS_TOKEN
+            if state["token_error"]:
+                tokens["error"] = state["token_error"]
             self.send_json(state["status"], tokens)
 
         def do_GET(self):
@@ -443,6 +447,7 @@ def test_personal_email_signup_redirects_with_work_email_message(
     assert query["denied"] == ["true"]
     reason = urlsafe_base64_decode(query["reason"][0])
     assert reason == WORK_EMAIL_REQUIRED_MESSAGE.encode()
+    assert query["reason_code"] == ["work_email_required"]
     assert "sso_token" not in query
     assert AuthToken.objects.count() == before
     assert User.objects.count() == users
@@ -805,3 +810,277 @@ def test_request_logging_preserves_non_sso_queries_and_callback_input():
     assert CallbackRequestMiddleware.format_request(ordinary) == (
         "GET /health/?detail=true"
     )
+
+
+class _RecordingLogger:
+    """Stands in for the views logger and records level, event and fields."""
+
+    def __init__(self):
+        self.calls = []
+
+    def _record(self, level):
+        def log(event, **fields):
+            self.calls.append((level, event, fields))
+
+        return log
+
+    def __getattr__(self, level):
+        return self._record(level)
+
+
+@pytest.fixture
+def view_log(monkeypatch):
+    recorder = _RecordingLogger()
+    monkeypatch.setattr(views, "logger", recorder)
+    return recorder
+
+
+def _logged(view_log, level):
+    return [(event, fields) for lvl, event, fields in view_log.calls if lvl == level]
+
+
+def _denial_message(response):
+    assert response.status_code == 302
+    query = parse_qs(urlparse(response["Location"]).query)
+    assert query["denied"] == ["true"]
+    assert "sso_token" not in query
+    return urlsafe_base64_decode(query["reason"][0]).decode()
+
+
+def _reason_code(response):
+    return parse_qs(urlparse(response["Location"]).query).get("reason_code")
+
+
+def _denied(provider, reason):
+    return [("oauth_callback_denied", {"provider": provider, "reason": reason})]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "query,reason,message",
+    [
+        (
+            {"error": "access_denied"},
+            "authorization_cancelled",
+            views.OAUTH_CANCELLED_MESSAGE,
+        ),
+        ({}, "code_missing", views.OAUTH_FAILED_MESSAGE),
+    ],
+    ids=["cancelled", "no-code"],
+)
+def test_google_callback_without_code_is_a_denial_not_an_error(
+    identity_server, view_log, query, reason, message
+):
+    # Google returns error=access_denied without a code when the user cancels
+    # the consent screen. That is the user's choice, not a server fault.
+    before = AuthToken.objects.count()
+    response = APIClient().get(reverse("auth0_callback"), query)
+    assert _denial_message(response) == message
+    assert _reason_code(response) == [reason]
+    assert _logged(view_log, "error") == []
+    assert _logged(view_log, "warning") == _denied("auth0", reason)
+    assert AuthToken.objects.count() == before
+    assert identity_server["requests"] == []
+    assert "synthetic-error-marker" not in repr(view_log.calls)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "error,logged_code",
+    [("server_error", "server_error"), ("synthetic-error-marker", "other")],
+    ids=["rfc-code", "unknown-code"],
+)
+def test_google_callback_authorize_error_stays_an_error(
+    identity_server, view_log, error, logged_code
+):
+    # An authorize error other than a cancelled consent is a provider or
+    # configuration fault, so it must still reach the error tracker.
+    before = AuthToken.objects.count()
+    response = APIClient().get(reverse("auth0_callback"), {"error": error})
+    assert _denial_message(response) == views.OAUTH_FAILED_MESSAGE
+    assert _reason_code(response) == ["oauth_callback_failed"]
+    assert _logged(view_log, "warning") == []
+    assert _logged(view_log, "error") == [
+        ("oauth_authorize_failed", {"provider": "auth0", "error_code": logged_code})
+    ]
+    assert AuthToken.objects.count() == before
+    assert identity_server["requests"] == []
+    assert "synthetic-error-marker" not in repr(view_log.calls)
+
+
+@pytest.mark.django_db
+def test_google_callback_reused_code_is_a_denial_not_an_error(
+    identity_server, google_user, view_log
+):
+    # A reloaded or repeated callback presents a code Google already spent.
+    identity_server["status"] = 400
+    identity_server["token_error"] = "invalid_grant"
+    before = AuthToken.objects.count()
+    client, response = _callback()
+    assert _denial_message(response) == views.OAUTH_CODE_REJECTED_MESSAGE
+    assert _reason_code(response) == ["code_rejected"]
+    assert "_auth_user_id" not in client.session
+    assert AuthToken.objects.count() == before
+    assert _logged(view_log, "error") == []
+    assert _logged(view_log, "warning") == _denied("auth0", "code_rejected")
+    assert PROFILE not in repr(view_log.calls)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "status,token_error",
+    [(400, None), (400, "invalid_client"), (401, "invalid_grant"), (503, None)],
+)
+def test_google_token_exchange_faults_stay_errors_titled_by_stage(
+    identity_server, google_user, view_log, status, token_error
+):
+    identity_server["status"] = status
+    identity_server["token_error"] = token_error
+    before = AuthToken.objects.count()
+    client, response = _callback()
+    _assert_denied(client, response, before)
+    assert _logged(view_log, "warning") == []
+    assert _logged(view_log, "error") == [
+        (
+            "oauth_token_exchange_failed",
+            {"provider": "auth0", "status_code": status},
+        )
+    ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("callback", ["auth0_callback", "github-callback"])
+def test_inactive_account_is_a_denial_not_an_error(
+    identity_server, google_user, view_log, callback
+):
+    User.objects.filter(pk=google_user.pk).update(is_active=False)
+    before = AuthToken.objects.count()
+    response = APIClient().get(reverse(callback), {"code": CODE})
+    assert _denial_message(response) == views.OAUTH_ACCOUNT_INACTIVE_MESSAGE
+    assert _reason_code(response) == ["account_inactive"]
+    assert AuthToken.objects.count() == before
+    provider = "auth0" if callback == "auth0_callback" else "github"
+    assert _logged(view_log, "error") == []
+    assert _logged(view_log, "warning") == _denied(provider, "account_inactive")
+    assert EMAIL not in repr(view_log.calls)
+
+
+@pytest.mark.django_db
+def test_marketplace_state_for_existing_account_is_a_denial_not_an_error(
+    identity_server, google_user, view_log
+):
+    from accounts import gcp_marketplace_utils as marketplace
+
+    marker = "synthetic-onboarding-marker"
+    before = AuthToken.objects.count()
+    response = APIClient().get(
+        reverse("auth0_callback"),
+        {"code": CODE, "state": marketplace.encode_oauth_state(marker)},
+    )
+    assert _denial_message(response) == views.OAUTH_ACCOUNT_EXISTS_MESSAGE
+    assert _reason_code(response) == ["account_exists"]
+    assert AuthToken.objects.count() == before
+    assert _logged(view_log, "error") == []
+    assert _logged(view_log, "warning") == _denied("auth0", "account_exists")
+    assert marker not in repr(view_log.calls)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("case", list(UNVERIFIED_EMAIL))
+def test_google_unverified_email_is_a_denial_not_an_error(
+    identity_server, google_user, view_log, case
+):
+    identity_server["issue"](**UNVERIFIED_EMAIL[case])
+    before = AuthToken.objects.count()
+    client, response = _callback()
+    _assert_denied(client, response, before)
+    assert _reason_code(response) == ["email_unverified"]
+    assert _logged(view_log, "error") == []
+    assert _logged(view_log, "warning") == _denied("auth0", "email_unverified")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "invalid,error_class",
+    [("audience", "InvalidAudienceError"), ("expired", "ExpiredSignatureError")],
+)
+def test_google_identity_faults_stay_errors_titled_by_stage(
+    identity_server, google_user, view_log, invalid, error_class
+):
+    claims = {
+        "audience": {"aud": "another-client"},
+        "expired": {"exp": int(time.time()) - 60},
+    }[invalid]
+    identity_server["issue"](claims=claims)
+    before = AuthToken.objects.count()
+    client, response = _callback()
+    _assert_denied(client, response, before)
+    assert _logged(view_log, "warning") == []
+    assert _logged(view_log, "error") == [
+        (
+            "oauth_identity_rejected",
+            {"provider": "auth0", "error_class": error_class},
+        )
+    ]
+
+
+@pytest.mark.django_db
+def test_google_profile_fault_stays_an_error_titled_by_stage(
+    identity_server, google_user, view_log
+):
+    identity_server["issue"](name=False)
+    identity_server["profile_status"] = 503
+    before = AuthToken.objects.count()
+    client, response = _callback()
+    _assert_denied(client, response, before)
+    assert _logged(view_log, "error") == [
+        (
+            "oauth_profile_exchange_failed",
+            {"provider": "auth0", "status_code": 503},
+        )
+    ]
+
+
+@pytest.mark.django_db
+def test_google_token_response_without_id_token_is_logged(
+    identity_server, google_user, view_log
+):
+    # Used to redirect with no log line at all.
+    identity_server["id_token"] = None
+    before = AuthToken.objects.count()
+    response = APIClient().get(reverse("auth0_callback"), {"code": CODE})
+    assert _denial_message(response) == views.OAUTH_FAILED_MESSAGE
+    assert _reason_code(response) == ["oauth_callback_failed"]
+    assert AuthToken.objects.count() == before
+    assert _logged(view_log, "error") == [
+        ("oauth_id_token_missing", {"provider": "auth0"})
+    ]
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        "oauth_callback_failed",
+        "oauth_token_exchange_failed",
+        "oauth_identity_rejected",
+        "oauth_profile_exchange_failed",
+        "oauth_id_token_missing",
+        "oauth_authorize_failed",
+    ],
+)
+def test_callback_error_events_keep_their_error_tracker_title(event):
+    # Without this every callback error was titled "Structured log", which
+    # hid which stage failed.
+    from tfc.logging import sentry
+
+    record = logging.LogRecord(
+        "saml2_auth.views",
+        logging.ERROR,
+        __file__,
+        1,
+        {"event": event, "provider": "auth0", "error_class": "ValueError"},
+        (),
+        None,
+    )
+    title = sentry._record_title({"logger": "saml2_auth.views"}, record, False)
+    assert title == event
