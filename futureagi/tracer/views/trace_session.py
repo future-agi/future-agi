@@ -1127,6 +1127,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
         # Mark as deleted in the CH trace_sessions RMT: INSERT a row with
         # is_deleted=1 and a newer version so FINAL picks it up.
+        from tracer.services.clickhouse.v2.cluster_runtime import durable_insert
         from tracer.services.clickhouse.v2.curated_writer import (
             _TRACE_SESSION_COLUMNS,
             _get_client,
@@ -1144,8 +1145,13 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 now,  # version — newer than the live row
                 1,  # is_deleted
             ]
-            client.insert(
-                "trace_sessions", [row], column_names=list(_TRACE_SESSION_COLUMNS)
+            # Cluster mode: the same per-statement quorum/foreground policy as
+            # every other Python write (single node: the unchanged insert).
+            durable_insert(
+                client,
+                "trace_sessions",
+                [row],
+                column_names=list(_TRACE_SESSION_COLUMNS),
             )
         except Exception as e:
             _reset_client()

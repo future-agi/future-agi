@@ -41,6 +41,9 @@ HOSTED_ENV_TYPES = frozenset({"prod", "production", "staging"})
 OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
     {
         "ch25_apply_schema",
+        "ch25_cluster_schema",
+        # --backfill writes into the (new) cluster database; other modes read.
+        "ch25_cluster_migrate",
         "ch25_remove_pg",
         "backfill_harness_agent_prompts",
         "backfill_legacy_scans",
@@ -206,6 +209,109 @@ def explicit_management_mutation_authorized(argv: list[str]) -> bool:
     return explicit_local_mode
 
 
+# Closed option vocabularies, independent of argparse's abbreviation support.
+# Adding a command flag requires an explicit startup-admission decision here.
+_CLUSTER_COMMAND_OPTIONS = {
+    "ch25_cluster_schema": ({"--apply"}, set(), set()),
+    "ch25_cluster_health": (
+        {"--json", "--no-schema"},
+        {
+            "--fail-on",
+            "--threshold",
+            "--sample-seconds",
+            "--diagnose-skew",
+            "--window-hours",
+            "--top",
+        },
+        {"--threshold"},
+    ),
+    "ch25_cluster_migrate": (
+        {"--plan", "--backfill", "--reconcile", "--cutover-check", "--rollback-plan"},
+        {
+            "--source-host",
+            "--source-port",
+            "--source-user",
+            "--source-password-env",
+            "--source-database",
+            "--project-id",
+            "--table",
+            "--since",
+            "--until",
+            "--window-hours",
+            "--batch-rows",
+            "--checkpoint",
+            "--watermark",
+        },
+        {"--project-id", "--table"},
+    ),
+}
+
+
+def _cluster_command_mode(argv: list[str]) -> str | None:
+    """Classify only reviewed, unambiguous argv as read or write; else deny.
+
+    This is admission, not argument validation or write authorization. Values
+    are validated again by the real command. No environment variable can extend
+    this vocabulary, and no help/read flag can mask a write or unknown option.
+    """
+    command = _management_command(argv)
+    if command not in _CLUSTER_COMMAND_OPTIONS:
+        return None
+    options = argv[argv.index(command) + 1 :]
+    if options in (["--help"], ["-h"]):
+        return "read"
+    switches, values, repeatable = _CLUSTER_COMMAND_OPTIONS[command]
+    switches = switches | {"--no-color", "--force-color"}
+    values = values | {"--verbosity", "-v"}
+    seen = set()
+    pending = iter(options)
+    for token in pending:
+        flag, equals, raw_value = token.partition("=")
+        value: str | None = raw_value
+        if flag in seen and flag not in repeatable:
+            return None
+        seen.add(flag)
+        if flag in switches:
+            if equals:
+                return None
+        elif flag in values:
+            if not equals:
+                value = next(pending, None)
+            # Only explicit empty migration timestamps reach argument validation.
+            # Missing/flag-shaped values remain unknown; this never masks writes.
+            empty_timestamp = command == "ch25_cluster_migrate" and flag in {
+                "--since",
+                "--until",
+                "--watermark",
+            }
+            if (
+                value is None
+                or value.startswith("-")
+                or (not value and not empty_timestamp)
+            ):
+                return None
+        else:
+            return None
+    modes = seen & _CLUSTER_COMMAND_OPTIONS["ch25_cluster_migrate"][0]
+    if len(modes) > 1:
+        return None
+    return "write" if seen & {"--apply", "--backfill"} else "read"
+
+
+def _cluster_discovery_or_help(argv: list[str]) -> bool:
+    command = _management_command(argv)
+    if command not in {"help", "--help", "-h"}:
+        return False
+    options = argv[argv.index(command) + 1 :]
+    if command in {"--help", "-h"}:
+        return not options
+    return (
+        not options
+        or options == ["--commands"]
+        or (len(options) == 1 and options[0] in _CLUSTER_COMMAND_OPTIONS)
+    )
+
+
 def _is_uuid(value: str) -> bool:
     try:
         uuid.UUID(value)
@@ -246,6 +352,8 @@ def guarded_management_command(argv: list[str]) -> str | None:
     if os.getenv("SERVICE_TYPE") == SEARCH_ATTRIBUTE_REGISTRAR_SERVICE_TYPE:
         return command
     if command is None or command in STARTUP_SAFE_MANAGEMENT_COMMANDS:
+        return None
+    if _cluster_discovery_or_help(argv) or _cluster_command_mode(argv) == "read":
         return None
     if command == "harness_versions_backfill" and _harness_backfill_check_only(
         argv[argv.index(command) + 1 :]
@@ -307,7 +415,13 @@ class ModelHubConfig(AppConfig):
 
         startup_db_mutations_disabled()
         if command := guarded_management_command(sys.argv):
-            if not explicit_management_mutation_authorized(sys.argv):
+            unknown_cluster_mode = (
+                command in _CLUSTER_COMMAND_OPTIONS
+                and _cluster_command_mode(sys.argv) is None
+            )
+            if unknown_cluster_mode or not explicit_management_mutation_authorized(
+                sys.argv
+            ):
                 if command == SEARCH_ATTRIBUTE_REGISTRATION_COMMAND:
                     raise RuntimeError(
                         f"{command} is disabled during mutation-free startup. "
@@ -321,7 +435,9 @@ class ModelHubConfig(AppConfig):
                     "STARTUP_DB_MUTATION_MODE=operator, or via the explicit "
                     "local migration mode (NO_STARTUP_DB_MUTATIONS=false outside "
                     "a hosted deployment, as ./bin/dev manage runs), which also "
-                    f"allows {sorted(LOCAL_DEVELOPER_COMMANDS)}"
+                    f"allows {sorted(LOCAL_DEVELOPER_COMMANDS)}. "
+                    "Cluster commands require exact reviewed options; use the "
+                    "command's --help alone (no abbreviations, mixed modes or '--')."
                 )
             if command == "migrate":
                 post_migrate.connect(

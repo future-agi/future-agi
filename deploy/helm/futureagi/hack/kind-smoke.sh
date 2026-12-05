@@ -113,6 +113,23 @@ kubectl -n "$ns" create secret generic smoke-admin \
   --from-literal=password="$admin_password" \
   --dry-run=client -o yaml | kubectl apply -f -
 
+# Exercise the real lookup, without scheduling a second set of CH/Keeper pods.
+# Keep every topology value identical. Only the storage mode and external
+# endpoint change. Materialize just the bundled chart's actual identity CM.
+say "upgrading a bundled cluster to external in place is refused"
+probe="cluster-guard-$RANDOM"
+probe_args=("$probe" "$chart" -n "$ns" -f "$values_dir/examples/bundled.yaml" -f "$values_dir/examples/clickhouse-cluster.yaml")
+helm template "${probe_args[@]}" -s templates/datastores/clickhouse-cluster.yaml >"$work/cluster.yaml"
+awk '/^---$/{if (cm) print doc; cm=0; doc=""; next} /^kind: ConfigMap$/{cm=1} {doc=doc $0 "\n"} END{if (cm) print doc}' "$work/cluster.yaml" >"$work/cluster-cm.yaml"
+[ "$(kubectl -n "$ns" create -f "$work/cluster-cm.yaml" -o jsonpath='{.kind}')" = ConfigMap ] || fail "missing bundled identity ConfigMap"
+if helm template "${probe_args[@]}" --is-upgrade --dry-run=server \
+  --set clickhouse.mode=external --set clickhouse.external.host=staged.example --set clickhouse.existingSecret=staged \
+  >"$work/external.txt" 2>&1; then
+  fail "an external mode change removed bundled ClickHouse workloads"
+fi
+grep -qF 'cannot replace this bundled ClickHouse cluster' "$work/external.txt" || fail "wrong cluster upgrade refusal"
+kubectl -n "$ns" delete -f "$work/cluster-cm.yaml"
+
 say "install (bundled datastores)"
 helm upgrade --install "$release" "$chart" --namespace "$ns" \
   -f "$values_dir/examples/bundled.yaml" \
