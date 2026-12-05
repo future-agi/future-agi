@@ -1,0 +1,440 @@
+{
+  "benchmarks": [
+    {
+      "access_label": "Public · MIT",
+      "access_note": null,
+      "access_status": "available",
+      "agent_type": "tool_agent",
+      "available_revisions": [
+        {
+          "label": "59a200c (pinned default)",
+          "pinned_archive_sha256": "sha256:03ba20e51590dd5f117bcb8b209f02c90035a44a0d2456da21b20eed6cf2322c",
+          "pinned_archive_url": "https://codeload.github.com/sierra-research/tau-bench/tar.gz/59a200c6d575d595120f1cb70fea53cef0632f6b",
+          "release_prefix": "tau-59a200c-retail",
+          "released_at": "2026-03-18",
+          "revision": "59a200c"
+        },
+        {
+          "label": "14bf0ef (legacy baseline)",
+          "pinned_archive_sha256": "sha256:6b71569343006e70c90246df8650d4ba5c1712bc0c674976891c368fd0f75bbb",
+          "pinned_archive_url": "https://codeload.github.com/sierra-research/tau-bench/tar.gz/14bf0ef52e595922d597a38f32d3e8c0dce3a8f8",
+          "release_prefix": "tau-1.0-retail",
+          "released_at": "2025-01-22",
+          "revision": "14bf0ef"
+        }
+      ],
+      "default_repeats": 4,
+      "default_revision": "59a200c",
+      "default_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 120
+      },
+      "default_splits": {
+        "rl_allowed": true,
+        "test": 115,
+        "test_only": false,
+        "train": 500,
+        "validation": 0
+      },
+      "description": "Multi-turn retail customer service benchmark graded by deterministic final database-state hash equality.",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "database_state_hash",
+        "communication_outputs",
+        "turn_limit"
+      ],
+      "domain": "retail",
+      "family": "tau-bench",
+      "grader_kind": "tau_bench_db_hash",
+      "grader_label": "τ-bench DB-hash grader",
+      "id": "tau-bench-retail",
+      "known_failure_task": "retail-17",
+      "latest_revision": "59a200c",
+      "license": "MIT",
+      "llm_judged_checks": [],
+      "metric_name": "pass^k",
+      "modality": "tool",
+      "name": "τ-bench · Retail",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "retail-1",
+        "retail-2",
+        "retail-3",
+        "retail-4",
+        "retail-5",
+        "retail-6",
+        "retail-7",
+        "retail-8",
+        "retail-9",
+        "retail-10",
+        "retail-11",
+        "retail-12",
+        "retail-13",
+        "retail-14",
+        "retail-15",
+        "retail-16",
+        "retail-17",
+        "retail-18",
+        "retail-19",
+        "retail-24"
+      ],
+      "sample_tasks": [
+        "retail-1",
+        "retail-2",
+        "retail-3",
+        "retail-4",
+        "retail-5"
+      ],
+      "subset_presets": [
+        {
+          "id": "retail-40",
+          "label": "40-task quick subset",
+          "size": 40,
+          "splits": {
+            "rl_allowed": true,
+            "test": 10,
+            "test_only": false,
+            "train": 30,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "Multi-turn retail customer service benchmark graded by deterministic final database-state hash equality.",
+      "upstream": "github.com/sierra-research/tau-bench",
+      "upstream_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 120
+      },
+      "upstream_total_tasks": 115,
+      "upstream_url": "https://github.com/sierra-research/tau-bench"
+    },
+    {
+      "access_label": "Public · MIT · Test-only",
+      "access_note": "Scores agents, never trains them.",
+      "access_status": "available",
+      "agent_type": "tool_agent",
+      "available_revisions": [
+        {
+          "label": "59a200c (pinned default)",
+          "pinned_archive_sha256": "sha256:03ba20e51590dd5f117bcb8b209f02c90035a44a0d2456da21b20eed6cf2322c",
+          "pinned_archive_url": "https://codeload.github.com/sierra-research/tau-bench/tar.gz/59a200c6d575d595120f1cb70fea53cef0632f6b",
+          "release_prefix": "tau-59a200c-airline",
+          "released_at": "2026-03-18",
+          "revision": "59a200c"
+        },
+        {
+          "label": "14bf0ef (legacy baseline)",
+          "pinned_archive_sha256": "sha256:6b71569343006e70c90246df8650d4ba5c1712bc0c674976891c368fd0f75bbb",
+          "pinned_archive_url": "https://codeload.github.com/sierra-research/tau-bench/tar.gz/14bf0ef52e595922d597a38f32d3e8c0dce3a8f8",
+          "release_prefix": "tau-1.0-airline",
+          "released_at": "2025-01-22",
+          "revision": "14bf0ef"
+        }
+      ],
+      "default_repeats": 4,
+      "default_revision": "59a200c",
+      "default_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 120
+      },
+      "default_splits": {
+        "rl_allowed": false,
+        "test": 50,
+        "test_only": true,
+        "train": 0,
+        "validation": 0
+      },
+      "description": "Multi-turn airline reservation & policy compliance benchmark (held-out test-only evaluation suite).",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "database_state_hash",
+        "communication_outputs",
+        "turn_limit"
+      ],
+      "domain": "airline",
+      "family": "tau-bench",
+      "grader_kind": "tau_bench_db_hash",
+      "grader_label": "τ-bench DB-hash grader",
+      "id": "tau-bench-airline",
+      "known_failure_task": "airline-9",
+      "latest_revision": "59a200c",
+      "license": "MIT",
+      "llm_judged_checks": [],
+      "metric_name": "pass^k",
+      "modality": "tool",
+      "name": "τ-bench · Airline",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "airline-1",
+        "airline-2",
+        "airline-3",
+        "airline-4",
+        "airline-5",
+        "airline-6",
+        "airline-7",
+        "airline-8",
+        "airline-9",
+        "airline-10",
+        "airline-11",
+        "airline-12",
+        "airline-13",
+        "airline-14",
+        "airline-15",
+        "airline-16",
+        "airline-17",
+        "airline-18",
+        "airline-19",
+        "airline-20"
+      ],
+      "sample_tasks": [
+        "airline-1",
+        "airline-2",
+        "airline-3",
+        "airline-4",
+        "airline-5"
+      ],
+      "subset_presets": [
+        {
+          "id": "airline-20",
+          "label": "20-task quick subset",
+          "size": 20,
+          "splits": {
+            "rl_allowed": false,
+            "test": 20,
+            "test_only": true,
+            "train": 0,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "Multi-turn airline reservation & policy compliance benchmark (held-out test-only evaluation suite).",
+      "upstream": "github.com/sierra-research/tau-bench",
+      "upstream_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 120
+      },
+      "upstream_total_tasks": 50,
+      "upstream_url": "https://github.com/sierra-research/tau-bench"
+    },
+    {
+      "access_label": "Coming soon · Dual-control user simulator",
+      "access_note": "Hosted τ²-bench runs require a dual-control user-simulator driver (Phase B). Scores agents, never trains them. Database state hash, required tool actions, and communication assertions are deterministic with exact parity. Natural-language rubric assertions use a pinned LLM judge configuration (exact judge_model_id, temperature=0.0, seed, judge_prompt_digest, and repeats) and do not claim bit-identical determinism.",
+      "access_status": "needs_access",
+      "agent_type": "dual_control_agent",
+      "available_revisions": [
+        {
+          "label": "c339866 (pinned default)",
+          "pinned_archive_sha256": "sha256:296188fd48a0521d1bca704f5e666dbbb318a6aba99301d34e852daa6b7e2fba",
+          "pinned_archive_url": "https://codeload.github.com/sierra-research/tau2-bench/tar.gz/c3398666e6559e3a063da3fc04b5acf7f941464e",
+          "release_prefix": "tau2-c339866",
+          "released_at": "2026-08-14",
+          "revision": "c339866"
+        },
+        {
+          "label": "v0.2.0 (legacy baseline)",
+          "pinned_archive_sha256": "sha256:5c9b62ce7a87534c7a88cdbe7c8e3a7e01d6174fa24d2b8987e0378c65ae228f",
+          "pinned_archive_url": "https://codeload.github.com/sierra-research/tau2-bench/tar.gz/f8de30c298689cbe0117d76a378e7315a17e5bd8",
+          "release_prefix": "tau2-v0-2-0",
+          "released_at": "2025-10-06",
+          "revision": "v0.2.0"
+        }
+      ],
+      "default_repeats": 4,
+      "default_revision": "c339866",
+      "default_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 180
+      },
+      "default_splits": {
+        "rl_allowed": false,
+        "test": 114,
+        "test_only": true,
+        "train": 0,
+        "validation": 0
+      },
+      "description": "Dual-control conversational benchmark verifying final DB state, required tool actions, and pinned natural-language assertions.",
+      "determinism": "pinned_nondeterministic",
+      "determinism_note": "Database state hash, required tool actions, and communication assertions are deterministic with exact parity. Natural-language rubric assertions use a pinned LLM judge configuration (exact judge_model_id, temperature=0.0, seed, judge_prompt_digest, and repeats) and do not claim bit-identical determinism.",
+      "deterministic_checks": [
+        "database_state_hash",
+        "required_tool_actions",
+        "communication_assertions"
+      ],
+      "domain": "telecom",
+      "family": "tau2-bench",
+      "grader_kind": "tau2_dual_control",
+      "grader_label": "τ²-bench dual-control grader",
+      "id": "tau2-bench",
+      "known_failure_task": "telecom-19",
+      "latest_revision": "c339866",
+      "license": "MIT",
+      "llm_judged_checks": [
+        "natural_language_assertions"
+      ],
+      "metric_name": "pass^k",
+      "modality": "tool",
+      "name": "τ²-bench",
+      "non_deterministic_pinning": {
+        "component": "nl_assertions",
+        "judge_model_id": "gpt-4.1-2025-04-14",
+        "judge_model_pin": "gpt-4.1-2025-04-14",
+        "judge_prompt_digest": "sha256:994b7abd2d3d869adbc2ce1dce85be5b2ab0243e04f086994737e4fc5e5fd24b",
+        "repeats": 4,
+        "seed": 42,
+        "temperature": 0.0
+      },
+      "reference_tasks": [
+        "telecom-1",
+        "telecom-2",
+        "telecom-3",
+        "telecom-4",
+        "telecom-5",
+        "telecom-6",
+        "telecom-7",
+        "telecom-8",
+        "telecom-9",
+        "telecom-10",
+        "telecom-11",
+        "telecom-12",
+        "telecom-13",
+        "telecom-14",
+        "telecom-15",
+        "telecom-16",
+        "telecom-17",
+        "telecom-18",
+        "telecom-19",
+        "telecom-20"
+      ],
+      "sample_tasks": [
+        "telecom-1",
+        "telecom-2",
+        "telecom-3",
+        "telecom-4",
+        "telecom-5"
+      ],
+      "subset_presets": [
+        {
+          "id": "tau2-25",
+          "label": "25-task quick subset",
+          "size": 25,
+          "splits": {
+            "rl_allowed": false,
+            "test": 25,
+            "test_only": true,
+            "train": 0,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "Dual-control conversational benchmark verifying final DB state, required tool actions, and pinned natural-language assertions.",
+      "upstream": "github.com/sierra-research/tau2-bench",
+      "upstream_runtime_config": {
+        "max_turns": 30,
+        "timeout_seconds": 180
+      },
+      "upstream_total_tasks": 114,
+      "upstream_url": "https://github.com/sierra-research/tau2-bench"
+    },
+    {
+      "access_label": "Phase B · Coming soon",
+      "access_note": "Terminal-Bench per-task container execution ships in Phase B. Scores agents, never trains them.",
+      "access_status": "needs_access",
+      "agent_type": "coding_agent",
+      "available_revisions": [
+        {
+          "label": "d28711d (pinned commit)",
+          "release_prefix": "tbench-d28711d",
+          "released_at": "2026-07-11",
+          "revision": "d28711d"
+        }
+      ],
+      "default_repeats": 1,
+      "default_revision": "d28711d",
+      "default_runtime_config": {
+        "sandbox": "subprocess",
+        "timeout_seconds": 180
+      },
+      "default_splits": {
+        "rl_allowed": false,
+        "test": 80,
+        "test_only": true,
+        "train": 0,
+        "validation": 0
+      },
+      "description": "Containerized command-line & systems engineering benchmark scored by held-out task verification tests.",
+      "determinism": "deterministic",
+      "determinism_note": "Grader is fully deterministic with exact parity across runs.",
+      "deterministic_checks": [
+        "container_test_suite",
+        "timeout_enforcement"
+      ],
+      "domain": "terminal",
+      "family": "terminal-bench",
+      "grader_kind": "terminal_bench_container_tests",
+      "grader_label": "Terminal-Bench container test grader",
+      "id": "terminal-bench",
+      "known_failure_task": "build-tcc",
+      "latest_revision": "d28711d",
+      "license": "Apache-2.0",
+      "llm_judged_checks": [],
+      "metric_name": "pass@1",
+      "modality": "coding",
+      "name": "Terminal-Bench",
+      "non_deterministic_pinning": null,
+      "reference_tasks": [
+        "git-bisect-fix",
+        "nginx-tls-config",
+        "openssl-cert-chain",
+        "cron-log-rotate",
+        "tar-symlink-audit",
+        "awk-csv-pivot",
+        "sed-ini-patch",
+        "make-parallel-race",
+        "cmake-rpath-fix",
+        "systemd-unit-lint",
+        "sqlite-recover",
+        "jq-ndjson-merge",
+        "python-venv-pin",
+        "bash-trap-cleanup",
+        "build-tcc",
+        "grep-utf8-bom",
+        "patch-fuzz-apply",
+        "diff-stat-report",
+        "find-mtime-prune",
+        "xargs-null-safe"
+      ],
+      "sample_tasks": [
+        "git-bisect-fix",
+        "nginx-tls-config",
+        "openssl-cert-chain",
+        "cron-log-rotate",
+        "tar-symlink-audit"
+      ],
+      "subset_presets": [
+        {
+          "id": "terminal-20",
+          "label": "20-task quick subset",
+          "size": 20,
+          "splits": {
+            "rl_allowed": false,
+            "test": 20,
+            "test_only": true,
+            "train": 0,
+            "validation": 0
+          }
+        }
+      ],
+      "summary": "Containerized command-line & systems engineering benchmark scored by held-out task verification tests.",
+      "upstream": "github.com/laude-institute/terminal-bench",
+      "upstream_runtime_config": {
+        "sandbox": "subprocess",
+        "timeout_seconds": 360
+      },
+      "upstream_total_tasks": 80,
+      "upstream_url": "https://github.com/laude-institute/terminal-bench"
+    }
+  ],
+  "schema_version": "futureagi.public-benchmark-catalog.v1"
+}
