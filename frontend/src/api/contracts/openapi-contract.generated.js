@@ -64749,6 +64749,30 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           readOnly: true,
         },
+        invalid: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
+        },
+        missing: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
+        },
+        credential_files: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
+        },
       },
     },
     AgentCodeChangesResponse: {
@@ -68721,6 +68745,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
           maxItems: 200,
+        },
+        files: {
+          description:
+            "Credential files staged through secret-files/, by their refs.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/SecretReference",
+          },
+          maxItems: 10,
         },
       },
     },
@@ -90014,6 +90047,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "effective_parallelism",
         "resource_profile",
         "snapshot",
+        "rejected",
+        "credential_files",
       ],
       type: "object",
       properties: {
@@ -90051,6 +90086,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
         snapshot: {
           title: "Snapshot",
           type: "object",
+        },
+        rejected: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        credential_files: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        agent_definition_id: {
+          title: "Agent definition id",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -126393,6 +126447,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SecretReference: {
+      required: ["manager", "key", "purpose"],
+      type: "object",
+      properties: {
+        manager: {
+          title: "Manager",
+          type: "string",
+          enum: ["platform-vault", "platform-config"],
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        purpose: {
+          title: "Purpose",
+          type: "string",
+          enum: ["target_provider", "simulator_provider", "source_checkout"],
+        },
+      },
+    },
     AgentVersionToolChange: {
       type: "object",
       properties: {
@@ -126430,6 +126513,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
         },
         missing: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        invalid: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        files: {
           type: "array",
           items: {
             type: "string",
@@ -146264,35 +146361,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/HarnessScenarioTrialOutcome",
           },
-        },
-      },
-    },
-    SecretReference: {
-      required: ["manager", "key", "purpose"],
-      type: "object",
-      properties: {
-        manager: {
-          title: "Manager",
-          type: "string",
-          enum: ["platform-vault", "platform-config"],
-        },
-        key: {
-          title: "Key",
-          type: "string",
-          maxLength: 255,
-          minLength: 1,
-        },
-        version: {
-          title: "Version",
-          type: "string",
-          maxLength: 255,
-          minLength: 1,
-          "x-nullable": true,
-        },
-        purpose: {
-          title: "Purpose",
-          type: "string",
-          enum: ["target_provider", "simulator_provider", "source_checkout"],
         },
       },
     },

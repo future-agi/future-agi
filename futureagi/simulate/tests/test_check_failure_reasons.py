@@ -25,6 +25,46 @@ def test_missing_credentials_are_named():
     }
 
 
+def test_missing_credential_files_are_marked_as_files():
+    failure = check_failure(
+        _failed(
+            {
+                "missing": ["GOOGLE_APPLICATION_CREDENTIALS_JSON", "LIVEKIT_URL"],
+                "checks": [
+                    {
+                        "id": "credential_files",
+                        "label": "Credential files",
+                        "status": "failed",
+                        "missing": ["GOOGLE_APPLICATION_CREDENTIALS_JSON"],
+                    }
+                ],
+            }
+        )
+    )
+
+    assert failure["missing"] == [
+        "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+        "LIVEKIT_URL",
+    ]
+    assert failure["files"] == ["GOOGLE_APPLICATION_CREDENTIALS_JSON"]
+
+
+def test_a_file_the_scan_requires_is_marked_without_its_check():
+    failure = check_failure(
+        _failed(
+            {
+                "missing": ["GOOGLE_APPLICATION_CREDENTIALS_JSON"],
+                "source_scan": {
+                    "required_files": ["GOOGLE_APPLICATION_CREDENTIALS_JSON"]
+                },
+                "checks": [],
+            }
+        )
+    )
+
+    assert failure["files"] == ["GOOGLE_APPLICATION_CREDENTIALS_JSON"]
+
+
 def test_another_failed_check_is_named_by_its_label():
     failure = check_failure(
         _failed(
