@@ -27,7 +27,7 @@ from simulate.serializers.agent_prompt_optimiser import (
     AgentPromptOptimiserRunStepSerializer,
 )
 from simulate.utils.agent_optimiser import get_full_test_execution_data
-from simulate.utils.llm import get_api_key_for_model
+from simulate.utils.llm import get_credentials_for_model
 
 
 def fetch_agent_level_issues_from_run(optimiser_run: AgentOptimiserRun) -> list[dict]:
@@ -309,7 +309,7 @@ def run_agent_prompt_optimiser(prompt_optimiser_run_id: str) -> None:
     workspace = test_execution.run_test.workspace
     workspace_id = workspace.id if workspace else None
 
-    api_key = get_api_key_for_model(
+    api_key, api_key_provider = get_credentials_for_model(
         model_name=prompt_optimiser_run.model,
         organization_id=organization.id,
         workspace_id=workspace_id,
@@ -330,6 +330,7 @@ def run_agent_prompt_optimiser(prompt_optimiser_run_id: str) -> None:
             prompt_optimiser_run_id
         ),
         api_key=api_key,
+        api_key_provider=api_key_provider,
     )
 
     # Convert the Pydantic model to a dictionary
