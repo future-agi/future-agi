@@ -39,6 +39,7 @@ import {
   tracesUnreadable,
   guardsError,
   launchError,
+  mustPassSummaryLine,
   reviewSentence,
   testSplitKeys,
   variationsNote,
@@ -348,6 +349,10 @@ export function LaunchFixSetup({
   ) : null;
   const sourceRun = options.source_run;
   const lockNote = heldBackNote(options);
+  const mustPassLine = mustPassSummaryLine(
+    options.must_pass_summary,
+    protectedKeys.length,
+  );
   const startDisabled = !!blockedReason || !!error || launch.isPending;
   // No agent when neither the run nor its environment has an agent version: the
   // refusal says what to do, and there is no version to name.
@@ -481,6 +486,14 @@ export function LaunchFixSetup({
               {picking ? "Hide cases" : "Choose cases"}
             </Link>
           </Stack>
+          {mustPassLine ? (
+            <Typography
+              sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
+              data-testid="epoch-must-pass-summary"
+            >
+              {mustPassLine}
+            </Typography>
+          ) : null}
           {heldBack.pending && targets.length ? (
             <Typography
               sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}

@@ -1286,6 +1286,27 @@ class TestBuildFromEnvironmentVersion:
         }
         _no_values(json.dumps(job.payload))
 
+    def test_a_build_of_a_version_keeps_its_connector_whatever_the_scan_finds(
+        self, client, user, workspace, gates
+    ):
+        # Made on ``auto``: its own admission's scan found no voice provider.
+        first = _job(_post(client, workspace, _body(values={"VAPI_API_KEY": "v-1"})))
+        definition = first.agent_version.agent_definition
+        assert definition.agent_type == "text"
+        side = _side(first.agent_version_id)
+        assert "VAPI_API_KEY" in service.version_credential_names(side)
+        agents = _definitions(user.organization).count()
+        gates.scan.return_value = (["vapi"], [], 3)
+
+        job = _job(_post(client, workspace, _from_version(first)))
+
+        # The build is not settled apart from the version it builds, so the agent
+        # it names is bound and no other is made.
+        assert job.agent_version_id == first.agent_version_id
+        assert job.payload["agent"]["connector"] == side.agent_payload["connector"]
+        assert job.payload["agent"]["connector"] == "auto"
+        assert _definitions(user.organization).count() == agents
+
     def test_a_version_of_another_agent_is_refused(
         self, client, user, workspace, gates
     ):
@@ -1785,19 +1806,34 @@ class TestOneAgentPerRepository:
         assert again.created is False
         assert again.definition.id == job.agent_version.agent_definition_id
 
+    def test_a_build_on_the_default_branch_naming_no_entry_is_the_agents_page_agent(
+        self, client, user, workspace, gates
+    ):
+        body = _repo(values=VALUES)
+        del body["source"]["ref"]
+        with patch(
+            "simulate.services.agent_connect._default_branch", return_value="main"
+        ):
+            job = _job(_post(client, workspace, body))
+            again = _connected_from_agents_page(user, workspace, entry="agent.py")
+
+        assert again.created is False
+        assert again.definition.id == job.agent_version.agent_definition_id
+        assert _definitions(user.organization).count() == 1
+
     @pytest.mark.parametrize(
-        "other",
+        ("base_entry", "other"),
         [
-            {"subfolder": "billing"},
-            {"entry": "billing/agent.py"},
-            {"ref": "dev"},
+            (None, {"subfolder": "billing"}),
+            ("support/agent.py", {"entry": "billing/agent.py"}),
+            (None, {"ref": "dev"}),
         ],
         ids=["folder", "entry", "branch"],
     )
     def test_another_folder_entry_or_branch_gets_its_own_agent(
-        self, client, user, workspace, gates, other
+        self, client, user, workspace, gates, base_entry, other
     ):
-        base = _job(_post(client, workspace, _repo(values=VALUES)))
+        base = _job(_post(client, workspace, _repo(values=VALUES, entry=base_entry)))
         entry = other.pop("entry", None)
 
         job = _job(_post(client, workspace, _repo(values=VALUES, entry=entry, **other)))
@@ -1857,6 +1893,96 @@ class TestOneAgentPerRepository:
         job = _job(_post(client, workspace, body))
 
         assert job.agent_version_id == named.version.id
+
+    @staticmethod
+    def _named_legacy(user, workspace, names):
+        """An Agents-page agent whose version's row is legacy: names, no values."""
+        named = _connected_from_agents_page(user, workspace)
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=named.version.id
+        ).update(
+            preflight_status="legacy",
+            credential_blob=None,
+            credential_names=list(names),
+            credential_fingerprints={},
+        )
+        AgentDefinition.no_workspace_objects.filter(id=named.definition.id).update(
+            found_checked_at=named.definition.created_at
+        )
+        body = _repo()
+        body["metadata"]["agent_definition_id"] = str(named.definition.id)
+        return named, body
+
+    def test_a_named_legacy_version_with_credential_names_is_refused(
+        self, client, user, workspace, gates
+    ):
+        names = [
+            "LIVEKIT_URL",
+            "ANTHROPIC_API_KEY",
+            "LIVEKIT_API_SECRET",
+            "DEEPGRAM_API_KEY",
+            "LIVEKIT_API_KEY",
+        ]
+        _named, body = self._named_legacy(user, workspace, names)
+        jobs = HostedHarnessJob.no_workspace_objects.count()
+        conversations = HostedHarnessConversation.no_workspace_objects.count()
+        versions = AgentVersion.objects.count()
+        agents = _definitions(user.organization).count()
+
+        response = _post(client, workspace, body)
+
+        assert response.status_code == 422, response.content
+        refusal = response.json()
+        assert refusal["error"] == "credential_missing"
+        assert refusal["names"] == sorted(names)
+        assert "saved before credentials" in refusal["message"]
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
+        assert HostedHarnessConversation.no_workspace_objects.count() == conversations
+        assert AgentVersion.objects.count() == versions
+        assert _definitions(user.organization).count() == agents
+
+    def test_a_reused_legacy_version_with_credential_names_is_refused(
+        self, client, user, workspace, gates
+    ):
+        names = [
+            "LIVEKIT_URL",
+            "ANTHROPIC_API_KEY",
+            "LIVEKIT_API_SECRET",
+            "DEEPGRAM_API_KEY",
+            "LIVEKIT_API_KEY",
+        ]
+        # The repository's connected agent is found, not named: the build takes it
+        # through its source, so it is reused and its production version is built.
+        self._named_legacy(user, workspace, names)
+        body = _repo()
+        assert "agent_definition_id" not in body["metadata"]
+        jobs = HostedHarnessJob.no_workspace_objects.count()
+        conversations = HostedHarnessConversation.no_workspace_objects.count()
+        versions = AgentVersion.objects.count()
+        agents = _definitions(user.organization).count()
+
+        response = _post(client, workspace, body)
+
+        assert response.status_code == 422, response.content
+        refusal = response.json()
+        assert refusal["error"] == "credential_missing"
+        assert refusal["names"] == sorted(names)
+        assert "saved before credentials" in refusal["message"]
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
+        assert HostedHarnessConversation.no_workspace_objects.count() == conversations
+        assert AgentVersion.objects.count() == versions
+        assert _definitions(user.organization).count() == agents
+
+    def test_a_named_legacy_version_without_credential_names_is_bound(
+        self, client, user, workspace, gates
+    ):
+        named, body = self._named_legacy(user, workspace, [])
+
+        job = _job(_post(client, workspace, body))
+
+        assert job.agent_version_id == named.version.id
+        assert job.payload["metadata"]["agent_definition_owner"] == "connected"
+        assert job.payload["agent"]["secret_refs"] == {}
 
     def test_with_readings_off_the_environment_keeps_its_own_agent(
         self, client, user, workspace, gates, settings

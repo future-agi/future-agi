@@ -687,6 +687,9 @@ def record_draft(
     from simulate.services.hosted_harness_conversation import (
         require_checkpoint_scenarios,
     )
+    from simulate.services.public_benchmarks import assert_benchmark_mutable
+
+    assert_benchmark_mutable(environment)
 
     wanted = set(DRAFT_PIECES if pieces is None else pieces)
     checked = wanted | set(checked or ())
@@ -1514,10 +1517,19 @@ def require_source_scenario_pair(
             409,
             piece="suite",
         )
-    latest = (
-        generations.order_by("-basis__environment__revision")
-        .values("state", "basis", "result")
-        .first()
+    from simulate.services.harness_source_generation import refused_before_generation
+
+    # A generation refused for unsaved scenario edits before any paid call generated
+    # nothing to pair with, so Save of those edits is not held for it.
+    latest = next(
+        (
+            one
+            for one in generations.order_by("-basis__environment__revision").values(
+                "state", "error", "basis", "result"
+            )
+            if not refused_before_generation(one)
+        ),
+        None,
     )
     if latest is None:
         return
@@ -1681,6 +1693,9 @@ def save_drafts(
     is gated by readiness, not by Validate: its runs measure the cases it adds.
     """
     pieces = set(requests)
+    from simulate.services.public_benchmarks import assert_benchmark_mutable
+
+    assert_benchmark_mutable(environment)
     with transaction.atomic():
         locked = lock_environment(environment)
         replayed = replayed_save(locked, idempotency_key, pieces)
@@ -1989,8 +2004,14 @@ def draft_rows(environment: HostedHarnessJob):
                 **scenario_fields(document, pair["key"]),
             )
         one.draft_change = pair.get("change")
-        # What the unsaved case cites, so the list can show its sources before it is saved.
+        # Carry unsaved citations, must-pass, and negative controls onto draft rows before Save.
         one.draft_sources = list(document.get("sources") or [])
+        one.draft_must_pass = document.get("must_pass") is True
+        one.draft_negative_controls = [
+            dict(control)
+            for control in document.get("negative_controls") or []
+            if isinstance(control, Mapping)
+        ]
         shown.append(one)
     shown.draft = {"id": str(draft.id), "revision": draft.revision}
     return shown

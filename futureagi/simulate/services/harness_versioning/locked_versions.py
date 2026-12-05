@@ -376,6 +376,11 @@ def select_split(
     production follows the run's bundle, which the lock doesn't freeze. A split with
     none left to play is refused. A repeated request passes the ``locked_version`` its
     run recorded, which counts even once unlocked or relocked."""
+    if split == TaskSplit.TRAIN:
+        from simulate.services.public_benchmarks import assert_benchmark_rl_allowed
+
+        assert_benchmark_rl_allowed(environment)
+
     environment_version = pins.environment_version if pins is not None else None
     suite_version = pins.suite_version if pins is not None else None
     if pins is None and composition_of(environment) is not None:
@@ -480,6 +485,33 @@ def run_locked_version(run: HostedHarnessJob) -> LockedVersionSplits | None:
     if run.environment_version_id is None or run.suite_version_id is None:
         return None
     return pair_locked_version(run.environment_version_id, run.suite_version_id)
+
+
+def earlier_test_keys(run: HostedHarnessJob) -> frozenset[str]:
+    """The run's scenarios an earlier lock put in its test split. A scenario keeps the
+    split it got at the first lock that included it, and a later lock tests it again,
+    so on a run whose own pair isn't locked these still stay out of what an Epoch
+    learns from."""
+    if run.suite_version_id is None:
+        return frozenset()
+    return frozenset(
+        HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=run.suite_version_id,
+            scenario_id__in=HarnessTaskSplit.no_workspace_objects.filter(
+                split=TaskSplit.TEST
+            ).values("scenario_id"),
+        ).values_list("scenario_key", flat=True)
+    )
+
+
+def run_test_keys(
+    run: HostedHarnessJob, locked_version: LockedVersionSplits | None
+) -> frozenset[str]:
+    """The run's scenarios an Epoch must never learn from: its locked version's test
+    split, or off one, those an earlier lock tested."""
+    if locked_version is not None:
+        return locked_version.test_keys
+    return earlier_test_keys(run)
 
 
 def locked_version_splits(locked_version_id: UUID) -> LockedVersionSplits:
@@ -679,6 +711,14 @@ def unlock_version(
     environment: HostedHarnessJob, locked_version_id: UUID, *, user: User
 ) -> HostedHarnessJob:
     """Unlock a locked version. Its versions, its splits and the scores on it stay as they are."""
+    from simulate.services.public_benchmarks import is_public_benchmark_environment
+
+    if is_public_benchmark_environment(environment):
+        raise HostedHarnessError(
+            "benchmark_release_immutable",
+            "Public benchmark releases are locked and immutable.",
+            status_code=409,
+        )
     require_unlock_admin(environment, user)
     with transaction.atomic():
         locked = lock_environment(environment)

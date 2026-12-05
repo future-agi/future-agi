@@ -348,6 +348,55 @@ class WorkflowWiringTest(unittest.TestCase):
             self.environment.index("setup.sh"), self.environment.index(self.ACTION)
         )
 
+    def test_a_failed_lock_check_regenerates_the_files_as_a_pr_artifact(self):
+        job = self.jobs["slim-smoke"]
+        steps = job.split("\n      - ")
+        names = [step.split("\n", 1)[0] for step in steps]
+        lock = steps[names.index("name: uv.lock matches pyproject.toml and uv.toml")]
+        check = steps[
+            names.index("name: Requirements exports match uv.lock (drift check)")
+        ]
+        relock = steps[names.index("name: Re-lock and re-export the dependency files")]
+        upload = next(s for s in steps if "name: dependency-lock-patch\n" in s)
+        self.assertIn("id: lock-check\n", lock)
+        self.assertIn("id: export-check\n", check)
+        # Only after a lock or export failure, and only on a same-repository PR
+        # run by this workflow: not forks, the merge queue or Retarget proof.
+        condition = (
+            "        if: failure() && (steps.lock-check.outcome == 'failure'"
+            " || steps.export-check.outcome == 'failure')"
+            " && github.event_name == 'pull_request'"
+            " && github.workflow == 'Backend CI'"
+            " && github.event.pull_request.head.repo.full_name == github.repository\n"
+        )
+        self.assertIn(condition, relock)
+        self.assertIn(condition, upload)
+        # The re-export runs the check's commands, to the committed paths, so
+        # the generated headers match the committed ones.
+        check = re.sub(r"\s*\\\n\s*", " ", check)
+        for path in ("requirements.txt", "ee/requirements.txt"):
+            header = (ROOT / "futureagi" / path).read_text().splitlines()[1]
+            command = header.removeprefix("#    ")
+            self.assertNotEqual(command, header)
+            self.assertIn(f"\n          {command} >/dev/null\n", relock)
+            self.assertIn(command.split(" -o ", 1)[0] + ' -o "$RUNNER_TEMP/', check)
+        self.assertIn("\n          uv lock\n", relock)
+        self.assertIn("files=(uv.lock requirements.txt ee/requirements.txt)\n", relock)
+        self.assertIn(
+            'git diff --binary -- "${files[@]}"'
+            ' > "$RUNNER_TEMP/dependency-lock.patch"\n',
+            relock,
+        )
+        self.assertRegex(upload, r"^uses: actions/upload-artifact@[0-9a-f]{40} ")
+        for setting in (
+            "path: ${{ runner.temp }}/dependency-lock.patch\n",
+            "if-no-files-found: ignore\n",
+            "retention-days: 7\n",
+        ):
+            self.assertIn(setting, upload)
+        self.assertLess(job.index(relock), job.index(upload))
+        self.assertLess(job.index(upload), job.index("name: Boot Django"))
+
     def test_jobs_using_the_environment_action_get_the_artifact_from_plan(self):
         for name in ("test", "migrated-database"):
             self.assertRegex(self.jobs[name], r"\n    needs: \[[^\]]*\bplan\b")

@@ -1042,29 +1042,21 @@ class AgentLoop:
                 "action_label": "Go to prompts",
                 "path_prefix": "/dashboard/workbench/",
             },
-            "create_scenario": {
-                "title": "Scenario created",
-                "action_label": "Go to scenario",
-                "path_prefix": "/dashboard/simulate/scenarios/",
-                "detail_path": "/dashboard/simulate/scenarios/{id}",
-            },
             "create_agent": {
                 "title": "Agent definition created",
                 "action_label": "Go to agent definition",
                 "path_prefix": "/dashboard/simulate/agent-definitions/",
                 "detail_path": "/dashboard/simulate/agent-definitions/{id}",
             },
-            "create_agent_version": {
-                "title": "Agent version created",
-                "action_label": "Go to agent",
-                "path_prefix": "/dashboard/agents/",
-                "detail_path": "/dashboard/agents/playground/{id}",
+            "create_environment_build": {
+                "title": "Environment build started",
+                "action_label": "Go to environments",
+                "path_prefix": "/dashboard/simulate/environments",
             },
-            "create_simulation_test": {
-                "title": "Run test created",
-                "action_label": "Go to test",
-                "path_prefix": "/dashboard/simulate/test/",
-                "detail_path": "/dashboard/simulate/test/{id}",
+            "create_environment_agent_version": {
+                "title": "Agent version created",
+                "action_label": "Go to environments",
+                "path_prefix": "/dashboard/simulate/environments",
             },
             # Dashboards are routed at /dashboard/dashboards/:dashboardId, a
             # sibling of observe rather than a child of it (see

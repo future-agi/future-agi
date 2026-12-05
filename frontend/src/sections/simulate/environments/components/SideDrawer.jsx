@@ -30,10 +30,11 @@ export default function SideDrawer({
   keepMounted = false,
   hideClose = false,
   beside = false,
+  overlay = false,
   children,
 }) {
   const [host, setHost] = useState(null);
-  const covered = useDrawerCovered(open);
+  const covered = useDrawerCovered(open, { overlay });
   const reduce = usePrefersReducedMotion();
   // Nothing keeps focus in a drawer beside the page: a button that disables itself when pressed drops it to the body,
   // where the drawer's own Escape never fires.
@@ -125,5 +126,7 @@ SideDrawer.propTypes = {
   // For a drawer whose header places its own close button.
   hideClose: PropTypes.bool,
   beside: PropTypes.bool,
+  // Slide over the current drawer while keeping it visible underneath.
+  overlay: PropTypes.bool,
   children: PropTypes.node,
 };
