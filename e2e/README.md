@@ -888,9 +888,14 @@ run recorded this head on this base (a subset run records no tested merge candid
 `E2E_PR_SUBSET` is set to `on`, both of these are preconditions, not options:**
 
 1. The repository owner makes "CI ran on this base" a required check on `main`.
-2. A canary on a disposable pull request into `dev` with a subset green shows, with the evidence
-   kept: after a retarget to `main` the pull request cannot merge ("CI ran on this base" red);
-   after a title edit it still cannot; after a push (a full run on `main`) it can.
+2. A canary on a disposable pull request into `dev` with a subset green is retargeted to `main`,
+   with the evidence kept. The subset green alone must never let it merge. Either outcome is
+   valid; record which one happened, with the run ids:
+   - **Retarget proof's `candidate` job fails** (GitHub delivered a stale merge): "CI ran on this
+     base" is red, stays red after a title edit, and turns green only after a push runs the full
+     suites on `main`.
+   - **Retarget proof runs:** "CI ran on this base" stays red or pending until both of its full
+     runs (`retarget-backend` and `retarget-e2e`) pass on `main`, then turns green with no push.
 
 To stop the subset, set the variable to anything but `on`. Before deleting it or disabling the
 merge queue, list open pull requests whose head carries a green subset verdict (the
