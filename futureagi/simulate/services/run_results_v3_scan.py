@@ -977,6 +977,7 @@ def scan_call_values(
                     "result_attack": UNGROUPED,
                     "result_task": UNGROUPED,
                     "result_outcome": outcome,
+                    "result_failure_domain": failure_domain or None,
                     "result_environment_error": bool(
                         hosted
                         and outcome == "error"
