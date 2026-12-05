@@ -77,22 +77,34 @@ redis.call('EXPIRE', window_key, math.max(duration * 2, 1))
 return {1, '0'}
 """
 
-# Read-only companion of _SINGLE_WINDOW_LUA. It counts the entries the
-# admitting script would keep after pruning (scores above now - duration,
-# passed in as an exclusive bound) and changes nothing.
-_SINGLE_WINDOW_PEEK_LUA = """
+# Reserving variant of _SINGLE_WINDOW_LUA, with the same window and refusal.
+# The caller names the member, so _SINGLE_WINDOW_RELEASE_LUA can take that
+# one slot back later.
+#
+# Returns {allowed, retry_after}: 1 = reserved, 0 = refused (retry_after is
+# the seconds until the oldest entry leaves the window).
+_SINGLE_WINDOW_RESERVE_LUA = """
 local window_key = KEYS[1]
-local floor      = ARGV[1]
+local now        = tonumber(ARGV[1])
 local limit      = tonumber(ARGV[2])
-local now        = ARGV[3]
+local duration   = tonumber(ARGV[3])
+local member     = ARGV[4]
 
-if redis.call('ZCOUNT', window_key, floor, '+inf') >= limit then
-  local oldest = redis.call(
-    'ZRANGEBYSCORE', window_key, floor, '+inf', 'WITHSCORES', 'LIMIT', 0, 1
-  )
-  return {0, tostring(oldest[2] or now)}
+redis.call('ZREMRANGEBYSCORE', window_key, '-inf', now - duration)
+if redis.call('ZCARD', window_key) >= limit then
+  local oldest = redis.call('ZRANGE', window_key, 0, 0, 'WITHSCORES')
+  local oldest_at = tonumber(oldest[2]) or now
+  return {0, math.max(math.floor(duration - (now - oldest_at)) + 1, 1)}
 end
-return {1, '0'}
+
+redis.call('ZADD', window_key, now, member)
+redis.call('EXPIRE', window_key, math.max(duration * 2, 1))
+return {1, 0}
+"""
+
+# Gives back one slot taken by _SINGLE_WINDOW_RESERVE_LUA, by member name.
+_SINGLE_WINDOW_RELEASE_LUA = """
+return redis.call('ZREM', KEYS[1], ARGV[1])
 """
 
 _MINUTE_EXCEEDED, _DAY_EXCEEDED, _ALLOWED = 0, 1, 2
@@ -303,34 +315,63 @@ def check_sliding_window(
     return _check_single_locked(window_key, limit, duration, resolved_now)
 
 
-def peek_sliding_window(
+def reserve_sliding_window(
     window_key: str,
     limit: int,
     duration: int,
     now: float | None = None,
-) -> tuple[bool, float]:
-    """Report whether ``check_sliding_window`` would admit one more request.
+) -> tuple[bool, str | None, int]:
+    """Atomically take one named slot in a bounded sliding window.
 
     Uses the same window (entries newer than ``now - duration``) and the same
-    ``>= limit`` refusal, but records nothing and prunes nothing.
-    Returns ``(allowed, oldest_timestamp)``.
+    ``>= limit`` refusal as ``check_sliding_window``. The returned member
+    names the slot for ``release_sliding_window``.
+    Returns ``(allowed, member, retry_after)``; member is None when refused.
     """
     resolved_now = time.time() if now is None else now
+    member = uuid.uuid4().hex
     try:
-        script = _redis_script(_SINGLE_WINDOW_PEEK_LUA)
+        script = _redis_script(_SINGLE_WINDOW_RESERVE_LUA)
         if script is not None:
-            allowed, oldest = script(
+            allowed, retry_after = script(
                 keys=[window_key],
-                args=[f"({resolved_now - duration!r}", limit, repr(resolved_now)],
+                args=[resolved_now, limit, duration, member],
             )
-            return bool(int(allowed)), float(oldest or 0)
+            if int(allowed):
+                return True, member, 0
+            return False, None, max(int(retry_after), 1)
+    except (ConnectionInterrupted, RedisError) as exc:
+        _fallback_or_raise("redis_script_execution_failed", exc)
+    allowed, oldest = _check_single_locked(window_key, limit, duration, resolved_now)
+    if allowed:
+        return True, member, 0
+    return False, None, max(int(duration - (resolved_now - oldest)) + 1, 1)
+
+
+def release_sliding_window(
+    window_key: str,
+    member: str,
+    reserved_at: float,
+    duration: int,
+) -> None:
+    """Give back a slot taken by ``reserve_sliding_window``.
+
+    Redis removes the named member. The locked fallback stores timestamps
+    only, so it removes one entry recorded at ``reserved_at``. A slot that
+    has already left the window is left alone.
+    """
+    try:
+        script = _redis_script(_SINGLE_WINDOW_RELEASE_LUA)
+        if script is not None:
+            script(keys=[window_key], args=[member])
+            return
     except (ConnectionInterrupted, RedisError) as exc:
         _fallback_or_raise("redis_script_execution_failed", exc)
     with _fallback_lock:
-        timestamps = _prune_window(window_key, duration, resolved_now)
-    if len(timestamps) >= limit:
-        return False, min(timestamps)
-    return True, 0.0
+        timestamps = _prune_window(window_key, duration, time.time())
+        if reserved_at in timestamps:
+            timestamps.remove(reserved_at)
+            cache.set(window_key, timestamps, timeout=max(duration * 2, 1))
 
 
 def check_rate_limit(organization_id: str, tier: str) -> None:

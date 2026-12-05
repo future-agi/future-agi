@@ -23,6 +23,7 @@ from mcp_server.models.oauth_client import MCPOAuthClient
 from mcp_server.models.oauth_code import MCPOAuthCode
 from mcp_server.oauth_utils import hash_client_secret, verify_client_secret
 from mcp_server.throttles import (
+    MCPOAuthTokenClientAuthFailureGlobalThrottle,
     MCPOAuthTokenIPThrottle,
     _invalid_attempt_key,
     get_invalid_attempt_lockout_wait,
@@ -460,6 +461,220 @@ def test_new_address_is_refused_while_client_failure_budget_is_used_up(
     assert int(response["Retry-After"]) > 0
 
 
+def test_client_failure_budget_reserves_only_ten_of_twelve_slots():
+    factory = APIRequestFactory()
+
+    def token_request(remote_addr):
+        raw_request = factory.post(
+            TOKEN_URL,
+            {"grant_type": "refresh_token", "client_id": "same-client"},
+            format="json",
+            REMOTE_ADDR=remote_addr,
+        )
+        return MCPOAuthTokenView().initialize_request(raw_request)
+
+    budgets = [MCPOAuthTokenClientAuthFailureGlobalThrottle() for _ in range(12)]
+    granted = [
+        budget.reserve_request(token_request(f"203.0.113.{150 + index}"), None)
+        for index, budget in enumerate(budgets)
+    ]
+
+    assert granted == [True] * 10 + [False] * 2
+    assert all(budget.wait() > 0 for budget in budgets[10:])
+
+    # Giving back one slot lets exactly one more request reserve.
+    budgets[0].release_reservation()
+    assert MCPOAuthTokenClientAuthFailureGlobalThrottle().reserve_request(
+        token_request("203.0.113.170"), None
+    )
+    assert not MCPOAuthTokenClientAuthFailureGlobalThrottle().reserve_request(
+        token_request("203.0.113.171"), None
+    )
+
+
+@override_settings(
+    MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=100,
+)
+def test_parallel_wrong_secrets_get_at_most_ten_secret_checks(oauth_client_app):
+    """Twelve requests from new addresses all arrive before any check ends."""
+    factory = APIRequestFactory()
+    view = MCPOAuthTokenView.as_view()
+    payload = {
+        "grant_type": "refresh_token",
+        "refresh_token": "bad-refresh-token",
+        "client_id": oauth_client_app.client_id,
+        "client_secret": "wrong-secret",
+    }
+    pending = [f"203.0.113.{180 + index}" for index in range(12)]
+    statuses = []
+
+    def send_next():
+        request = factory.post(
+            TOKEN_URL, payload, format="json", REMOTE_ADDR=pending.pop(0)
+        )
+        statuses.append(view(request).status_code)
+
+    def verify_after_the_rest_arrive(secret, secret_hash):
+        # Every remaining request reaches the view while this check is still
+        # running, so all twelve reserve before any check finishes.
+        while pending:
+            send_next()
+        return verify_client_secret(secret, secret_hash)
+
+    with patch(
+        "mcp_server.views.oauth.verify_client_secret",
+        side_effect=verify_after_the_rest_arrive,
+    ) as verify:
+        send_next()
+
+    assert verify.call_count <= 10
+    assert sorted(statuses) == [401] * 10 + [429] * 2
+
+
+@override_settings(
+    MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=100,
+)
+def test_both_grants_share_one_client_failure_budget(api_client, oauth_client_app):
+    code_payload = {
+        "grant_type": "authorization_code",
+        "code": "bad-code",
+        "client_id": oauth_client_app.client_id,
+        "redirect_uri": "https://example.com/callback",
+    }
+    for index in range(10):
+        response = _post_token(
+            api_client,
+            {**code_payload, "client_secret": f"wrong-secret-{index}"},
+            remote_addr=f"203.0.113.{200 + index}",
+        )
+        assert response.status_code == 401
+        assert response.data["error"] == "invalid_client"
+
+    with patch(
+        "mcp_server.views.oauth.verify_client_secret", wraps=verify_client_secret
+    ) as verify:
+        refresh = _post_token(
+            api_client,
+            {
+                "grant_type": "refresh_token",
+                "refresh_token": "bad-refresh-token",
+                "client_id": oauth_client_app.client_id,
+                "client_secret": "wrong-secret",
+            },
+            remote_addr="203.0.113.210",
+        )
+
+    assert verify.call_count == 0
+    assert refresh.status_code == 429
+    assert refresh.data["error"] == "slow_down"
+    assert int(refresh["Retry-After"]) > 0
+
+
+@override_settings(
+    MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=100,
+)
+def test_correct_secret_from_new_address_gives_back_its_failure_slot(
+    api_client, oauth_client_app
+):
+    payload = {
+        "grant_type": "refresh_token",
+        "refresh_token": "bad-refresh-token",
+        "client_id": oauth_client_app.client_id,
+    }
+    for index in range(9):
+        response = _post_token(
+            api_client,
+            {**payload, "client_secret": f"wrong-secret-{index}"},
+            remote_addr=f"203.0.113.{220 + index}",
+        )
+        assert response.status_code == 401
+
+    signed_in = _post_token(
+        api_client,
+        {**payload, "client_secret": CLIENT_SECRET},
+        remote_addr="198.51.100.60",
+    )
+    assert signed_in.status_code == 400
+    assert signed_in.data["error"] == "invalid_grant"
+
+    # The sign-in above gave its slot back, so a tenth failure still fits.
+    tenth = _post_token(
+        api_client,
+        {**payload, "client_secret": "wrong-secret-9"},
+        remote_addr="203.0.113.230",
+    )
+    assert tenth.status_code == 401
+    assert tenth.data["error"] == "invalid_client"
+
+    refused = _post_token(
+        api_client,
+        {**payload, "client_secret": "wrong-secret-10"},
+        remote_addr="203.0.113.231",
+    )
+    assert refused.status_code == 429
+    assert refused.data["error"] == "slow_down"
+
+
+@override_settings(
+    MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=100,
+)
+def test_known_address_wrong_secret_is_refused_while_client_failure_budget_is_used_up(
+    api_client, oauth_client_app
+):
+    payload = {
+        "grant_type": "refresh_token",
+        "refresh_token": "bad-refresh-token",
+        "client_id": oauth_client_app.client_id,
+    }
+    known_address = "198.51.100.70"
+
+    signed_in = _post_token(
+        api_client,
+        {**payload, "client_secret": CLIENT_SECRET},
+        remote_addr=known_address,
+    )
+    assert signed_in.status_code == 400
+    assert signed_in.data["error"] == "invalid_grant"
+
+    _use_up_client_failure_budget(api_client, payload)
+
+    with (
+        patch(
+            "mcp_server.views.oauth.record_invalid_token_attempt",
+            wraps=record_invalid_token_attempt,
+        ) as record,
+        patch(
+            "mcp_server.views.oauth.verify_client_secret", wraps=verify_client_secret
+        ) as verify,
+    ):
+        response = _post_token(
+            api_client,
+            {**payload, "client_secret": "wrong-secret"},
+            remote_addr=known_address,
+        )
+
+    # The known address gets its secret checked, and the failure is recorded
+    # for the lockout before the used-up shared budget refuses it.
+    assert verify.call_count == 1
+    assert record.call_count == 1
+    assert response.status_code == 429
+    assert response.data["error"] == "slow_down"
+    assert response.data["error_description"] == "Too many token requests"
+    assert int(response["Retry-After"]) > 0
+
+
 @override_settings(
     MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
     MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
@@ -568,6 +783,51 @@ def test_redis_throttle_script_counts_concurrent_requests_atomically():
     try:
         with ThreadPoolExecutor(max_workers=callers) as workers:
             assert sum(workers.map(allow, range(callers))) == 2
+    finally:
+        client.delete(key)
+
+
+@pytest.mark.skipif(not os.environ.get("REDIS_URL"), reason="needs Redis")
+def test_redis_reserve_script_refuses_at_limit_and_release_frees_a_slot():
+    import redis
+
+    client = redis.Redis.from_url(os.environ["REDIS_URL"])
+    client.ping()
+    reserve = client.register_script(rate_limiter._SINGLE_WINDOW_RESERVE_LUA)
+    release = client.register_script(rate_limiter._SINGLE_WINDOW_RELEASE_LUA)
+    key = f"mcp_oauth_test:{uuid.uuid4().hex}"
+    now = time.time()
+    limit, duration = 3, 60
+
+    def reserve_one():
+        member = uuid.uuid4().hex
+        allowed, retry_after = reserve(
+            keys=[key],
+            args=[now, limit, duration, member],
+        )
+        return int(allowed) == 1, member, int(retry_after)
+
+    try:
+        # An entry exactly at now - duration is outside the window.
+        client.zadd(key, {"expired": now - duration})
+        members = []
+        for _ in range(limit):
+            allowed, member, _retry_after = reserve_one()
+            assert allowed
+            members.append(member)
+        assert client.zscore(key, "expired") is None
+        assert client.zcard(key) == limit
+
+        allowed, _member, retry_after = reserve_one()
+        assert not allowed
+        assert retry_after == duration + 1
+        assert client.zcard(key) == limit
+
+        assert int(release(keys=[key], args=[members[0]])) == 1
+        assert client.zcard(key) == limit - 1
+        allowed, _member, _retry_after = reserve_one()
+        assert allowed
+        assert client.zcard(key) == limit
     finally:
         client.delete(key)
 
@@ -795,6 +1055,47 @@ def test_oauth_endpoint_fails_closed_when_redis_is_unavailable(api_client, monke
         },
     )
 
+    assert response.status_code == 429
+    assert response.data["error"] == "slow_down"
+    assert response.data["error_description"] == (
+        "Token throttling temporarily unavailable"
+    )
+    assert int(response["Retry-After"]) == 60
+
+
+@override_settings(
+    MCP_RATE_LIMIT_ALLOW_LOCAL_FALLBACK=False,
+    MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
+)
+def test_client_failure_reservation_fails_closed_when_redis_is_unavailable(
+    api_client, oauth_client_app, monkeypatch
+):
+    def failing_script(**kwargs):
+        raise RedisError("redis unavailable")
+
+    def redis_script(lua):
+        # Only the reservation fails; the IP throttle uses the locked window.
+        if lua == rate_limiter._SINGLE_WINDOW_RESERVE_LUA:
+            return failing_script
+        return None
+
+    monkeypatch.setattr(rate_limiter, "_redis_script", redis_script)
+
+    with patch(
+        "mcp_server.views.oauth.verify_client_secret", wraps=verify_client_secret
+    ) as verify:
+        response = _post_token(
+            api_client,
+            {
+                "grant_type": "refresh_token",
+                "refresh_token": "bad-refresh-token",
+                "client_id": oauth_client_app.client_id,
+                "client_secret": CLIENT_SECRET,
+            },
+        )
+
+    assert verify.call_count == 0
     assert response.status_code == 429
     assert response.data["error"] == "slow_down"
     assert response.data["error_description"] == (

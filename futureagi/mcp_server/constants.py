@@ -103,7 +103,8 @@ DEFAULT_OAUTH_TOKEN_CLIENT_THROTTLE_RATE = "10/min"
 DEFAULT_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE = "10/min"
 # Failed client authentication, counted per client_id across all addresses.
 DEFAULT_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_GLOBAL_THROTTLE_RATE = "10/min"
-# How long an address that authenticated a client skips the shared failure cap.
+# How long an address that authenticated a client has its secret checked
+# without first reserving a slot in the shared failure cap.
 DEFAULT_OAUTH_TOKEN_CLIENT_KNOWN_SOURCE_TTL_SECONDS = 86400
 DEFAULT_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT = 5
 DEFAULT_OAUTH_TOKEN_INVALID_ATTEMPT_WINDOW_SECONDS = 300

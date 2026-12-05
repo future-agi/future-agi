@@ -27,7 +27,11 @@ from mcp_server.constants import (
     DEFAULT_OAUTH_TOKEN_IP_THROTTLE_RATE,
 )
 from mcp_server.exceptions import RateLimitBackendUnavailableError
-from mcp_server.rate_limiter import check_sliding_window, peek_sliding_window
+from mcp_server.rate_limiter import (
+    check_sliding_window,
+    release_sliding_window,
+    reserve_sliding_window,
+)
 from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 
 logger = structlog.get_logger(__name__)
@@ -244,6 +248,7 @@ class AtomicRateThrottle(SimpleRateThrottle):
     rate_setting: str = ""
     default_rate: str = ""
     _wait: int | None = None
+    _reservation: str | None = None
 
     def get_rate(self) -> str | None:
         return _setting(self.rate_setting, self.default_rate)
@@ -280,8 +285,9 @@ class AtomicRateThrottle(SimpleRateThrottle):
         self._wait = max(int(self.duration - (self.now - oldest)) + 1, 1)
         return False
 
-    def peek_request(self, request: Request, view: object) -> bool:
-        """Return what ``allow_request`` would decide, without counting."""
+    def reserve_request(self, request: Request, view: object) -> bool:
+        """Count this request like ``allow_request``, as a slot it can give back."""
+        self._reservation = None
         if self.rate is None:
             return True
 
@@ -290,18 +296,32 @@ class AtomicRateThrottle(SimpleRateThrottle):
             return True
 
         self.now = self.timer()
-        allowed, oldest = peek_sliding_window(
+        allowed, self._reservation, wait = reserve_sliding_window(
             self.key,
             self.num_requests,
             self.duration,
             now=self.now,
         )
-        if allowed:
-            self._wait = None
-            return True
+        self._wait = None if allowed else wait
+        return allowed
 
-        self._wait = max(int(self.duration - (self.now - oldest)) + 1, 1)
-        return False
+    def release_reservation(self) -> None:
+        """Give back the slot taken by ``reserve_request``.
+
+        A backend error is logged, not raised. The slot then stays counted
+        until it leaves the window, which only over-counts.
+        """
+        member, self._reservation = self._reservation, None
+        if member is None:
+            return
+        try:
+            release_sliding_window(self.key, member, self.now, self.duration)
+        except (RateLimitBackendUnavailableError, ConnectionInterrupted, RedisError):
+            logger.warning(
+                "mcp_oauth_token_throttle_release_failed",
+                throttle_scope=self.scope,
+                exc_info=True,
+            )
 
     def wait(self) -> int | None:
         return self._wait
@@ -355,12 +375,14 @@ class MCPOAuthTokenClientAuthFailureThrottle(AtomicRateThrottle):
 
 
 class MCPOAuthTokenClientAuthFailureGlobalThrottle(AtomicRateThrottle):
-    """Cap failed client authentication per client and grant type.
+    """Cap failed client authentication per client.
 
-    The budget is shared by every source address, so spreading repeated failed
-    sign-ins over many addresses does not raise how many secrets get checked.
-    The token view consumes it only when client authentication fails, and
-    peeks at it (without counting) before checking a secret.
+    The budget is shared by every source address and both grant types, so
+    spreading repeated failed sign-ins over many addresses or grants does not
+    raise how many secrets get checked. The token view reserves a slot before
+    checking a secret from an address that has not authenticated this client
+    before, and gives it back when the secret is correct. Other addresses are
+    counted only when client authentication fails.
     """
 
     scope = "mcp_oauth_token_client_auth_failure_global"
@@ -368,6 +390,4 @@ class MCPOAuthTokenClientAuthFailureGlobalThrottle(AtomicRateThrottle):
     default_rate = DEFAULT_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_GLOBAL_THROTTLE_RATE
 
     def get_raw_ident(self, request: Request) -> str:
-        grant_type = request_data_value(request, "grant_type") or "unknown"
-        client_id = request_data_value(request, "client_id") or "unknown"
-        return f"{grant_type}:{client_id}"
+        return request_data_value(request, "client_id") or "unknown"
