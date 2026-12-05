@@ -38901,6 +38901,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               format: "uuid",
             },
           },
+          agent_definition_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
           search: {
             required: false,
             schema: {
@@ -64243,6 +64250,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Description",
           type: "string",
           default: "",
+        },
+        system_prompt: {
+          title: "System prompt",
+          description:
+            "The agent's system prompt, for LiveKit and phone connects only, where it is used in place of description. Ignored for every other agent. Scenarios are written from it; the live agent is never changed.",
+          type: "string",
+          default: "",
+          maxLength: 65536,
         },
         provider: {
           title: "Provider",

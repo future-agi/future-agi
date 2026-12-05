@@ -72642,12 +72642,20 @@
         "/simulate/api/agent-fix-runs/": {
             "get": {
                 "operationId": "simulate_api_agent-fix-runs_list",
-                "description": "A user's epochs: an environment's, or without ``environment_id``, those\nof every environment in the workspace; newest first.",
+                "description": "A user's epochs: an environment's, an agent's, or those of every\nenvironment in the workspace; newest first.",
                 "parameters": [
                     {
                         "name": "environment_id",
                         "in": "query",
                         "description": "The environment whose epochs to list; left out, the epochs of every environment in the workspace.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "agent_definition_id",
+                        "in": "query",
+                        "description": "The agent whose epochs to list; left out, the epochs of every agent in the workspace.",
                         "required": false,
                         "type": "string",
                         "format": "uuid"
@@ -183102,6 +183110,13 @@
                     "title": "Description",
                     "type": "string",
                     "default": ""
+                },
+                "system_prompt": {
+                    "title": "System prompt",
+                    "description": "The agent's system prompt, for LiveKit and phone connects only, where it is used in place of description. Ignored for every other agent. Scenarios are written from it; the live agent is never changed.",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 65536
                 },
                 "provider": {
                     "title": "Provider",

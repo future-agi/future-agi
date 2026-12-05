@@ -466,18 +466,28 @@ def _create_evaluation(
     custom_eval_name,
     span_id,
     organization=None,
+    *,
+    workspace=None,
 ):
     """
     Create an evaluation object in the database to store the result of the evaluation.
     This result can be retrieved later for analysis.
     """
+    from tfc.middleware.workspace_context import get_current_organization
+
     status = (
         StatusChoices.COMPLETED if not result.get("failure") else StatusChoices.FAILED
     )
 
+    # The request's organization and workspace, as the async path stores: the
+    # span check, result lookup and inline eval all use them.
     evaluation = Evaluation.objects.create(
         user=user,
-        organization=_run_organization(user, organization),
+        organization=_run_organization(
+            user,
+            organization if organization is not None else get_current_organization(),
+        ),
+        workspace=workspace,
         eval_template=eval_template,
         input_data=inputs,
         eval_config=eval_config,
@@ -539,6 +549,7 @@ def _run_standalone_eval(
         custom_eval_name,
         span_id,
         organization=organization,
+        workspace=workspace,
     )
     formatted_result = _format_standalone_eval_result(
         eval_template, result, evaluation.id

@@ -54843,6 +54843,9 @@ export const simulateAgentDefinitionsCreateCreateBodyAgentNameMax = 255;
 
 export const simulateAgentDefinitionsCreateCreateBodyInboundDefault = true;
 export const simulateAgentDefinitionsCreateCreateBodyDescriptionDefault = ``;
+export const simulateAgentDefinitionsCreateCreateBodySystemPromptDefault = ``;
+export const simulateAgentDefinitionsCreateCreateBodySystemPromptMax = 65536;
+
 export const simulateAgentDefinitionsCreateCreateBodyObservabilityEnabledDefault =
   false;
 export const simulateAgentDefinitionsCreateCreateBodyLivekitUrlMax = 500;
@@ -54877,6 +54880,13 @@ export const SimulateAgentDefinitionsCreateCreateBody = zod.object({
   description: zod
     .string()
     .default(simulateAgentDefinitionsCreateCreateBodyDescriptionDefault),
+  system_prompt: zod
+    .string()
+    .max(simulateAgentDefinitionsCreateCreateBodySystemPromptMax)
+    .default(simulateAgentDefinitionsCreateCreateBodySystemPromptDefault)
+    .describe(
+      "The agent's system prompt, for LiveKit and phone connects only, where it is used in place of description. Ignored for every other agent. Scenarios are written from it; the live agent is never changed.",
+    ),
   provider: zod.string().optional(),
   api_key: zod.string().optional(),
   assistant_id: zod.string().optional(),
@@ -60371,8 +60381,8 @@ export const SimulateApiAgentFixIssuesStopResponse = zod.object({
 });
 
 /**
- * A user's epochs: an environment's, or without ``environment_id``, those
-of every environment in the workspace; newest first.
+ * A user's epochs: an environment's, an agent's, or those of every
+environment in the workspace; newest first.
  */
 export const simulateApiAgentFixRunsListQuerySearchMax = 255;
 
@@ -60385,6 +60395,13 @@ export const SimulateApiAgentFixRunsListQueryParams = zod.object({
     .optional()
     .describe(
       "The environment whose epochs to list; left out, the epochs of every environment in the workspace.",
+    ),
+  agent_definition_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "The agent whose epochs to list; left out, the epochs of every agent in the workspace.",
     ),
   search: zod
     .string()
