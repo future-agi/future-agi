@@ -82,7 +82,7 @@ class TestEvalLoaderChHydration:
         )
         seed_ch_trace(trace)
         with eval_read_source("clickhouse"):
-            t = get_trace(str(trace.id))
+            t = get_trace(str(trace.id), project_id=str(project.id))
         assert str(t.id) == str(trace.id)
         assert t.name == "t"
         assert t.input == {"q": "hi"}

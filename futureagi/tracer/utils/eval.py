@@ -2880,7 +2880,8 @@ def _find_anchor_span(trace: Trace):
     from django.db.models import Case, IntegerField, When
 
     return (
-        trace.observation_spans.annotate(
+        trace.observation_spans.filter(project_id=trace.project_id)
+        .annotate(
             _root_rank=Case(
                 When(parent_span_id__isnull=True, then=0),
                 default=1,
@@ -3240,7 +3241,13 @@ def _ordered_trace_spans(trace: Trace) -> list:
             key=lambda s: (s.start_time is None, s.start_time, str(s.id)),
         )
     else:
-        spans = list(trace.observation_spans.order_by("start_time", "id"))
+        # Pinned to the trace's project: spans of another project can name the
+        # same trace id.
+        spans = list(
+            trace.observation_spans.filter(project_id=trace.project_id).order_by(
+                "start_time", "id"
+            )
+        )
     if memo is not None:
         memo[memo_key] = spans
     return spans
