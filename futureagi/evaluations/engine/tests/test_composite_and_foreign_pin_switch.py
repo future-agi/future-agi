@@ -22,6 +22,7 @@ from model_hub.models.evals_metric import (
     EvalTemplateVersion,
     UserEvalMetric,
 )
+from model_hub.utils import composite_execution
 from model_hub.utils.composite_execution import execute_composite_children_sync
 from model_hub.views.eval_runner import EvaluationRunner
 from model_hub.views.utils import evals as evals_module
@@ -1004,6 +1005,16 @@ def test_composite_versionless_child_runs_from_row(monkeypatch):
     captured_logs = []
     created = _patch_eval_side_effects(monkeypatch, captured_logs)
 
+    resolve_calls = []
+    real_resolve = instance_module.resolve_version
+
+    def spy_resolve(*args, **kwargs):
+        resolved = real_resolve(*args, **kwargs)
+        resolve_calls.append(resolved)
+        return resolved
+
+    monkeypatch.setattr(instance_module, "resolve_version", spy_resolve)
+
     with override_settings(**{SETTING_NAME: 1}):
         outcome = execute_composite_children_sync(
             parent=parent,
@@ -1019,6 +1030,7 @@ def test_composite_versionless_child_runs_from_row(monkeypatch):
     assert len(created) == 1
     assert created[0].kwargs["model"] == "turing_small"
     assert created[0].kwargs["rule_prompt"] == "ROW ONLY {{input}}"
+    assert len(resolve_calls) == 1
 
 
 @pytest.mark.django_db
@@ -1081,8 +1093,9 @@ def test_composite_and_external_switch_off_read_row_and_make_no_composite_versio
     captured_logs = []
     created = _patch_eval_side_effects(monkeypatch, captured_logs, return_data="Yes")
 
-    # With switch OFF, composite_execution itself makes no version lookup;
-    # only run_eval_func resolves once for usage-log stamping.
+    # With switch OFF, composite_execution itself makes no version lookup of
+    # its own that can fail; only run_eval_func resolves once for usage-log
+    # stamping (preserving base behavior).
     resolve_calls = []
     real_resolve = instance_module.resolve_version
 
@@ -1092,6 +1105,14 @@ def test_composite_and_external_switch_off_read_row_and_make_no_composite_versio
         return resolved
 
     monkeypatch.setattr(instance_module, "resolve_version", spy_resolve)
+
+    with override_settings(**{SETTING_NAME: 0}):
+        prepared_tpl, prepared_ver = composite_execution.prepare_composite_child(
+            link, org=org
+        )
+    assert prepared_tpl is link.child
+    assert prepared_ver is None
+    assert resolve_calls == []
 
     with override_settings(**{SETTING_NAME: 0}):
         outcome = execute_composite_children_sync(
@@ -1156,3 +1177,138 @@ def test_composite_and_external_switch_off_read_row_and_make_no_composite_versio
     ):
         external_eval_module._execute_composite_on_external_platform(ext_cfg)
     assert resolve_calls == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_dataset_rerun_foreign_pin_fails_before_queuing_rows(monkeypatch, caplog):
+    """Batch dataset rerun must reject a foreign pin instead of passing its version_number."""
+    from model_hub.models.choices import CellStatus, SourceChoices, StatusType
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+    from model_hub.views import develop_dataset as dataset_views
+
+    org, workspace, user = _make_org_ws_user("rerun-foreign-pin")
+    dataset = Dataset.objects.create(
+        name="rerun-foreign-ds", organization=org, workspace=workspace
+    )
+    tpl_a = EvalTemplate.no_workspace_objects.create(
+        name=f"rerun-tpl-a-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="A",
+        model="gpt-4o-mini",
+        visible_ui=True,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=tpl_a,
+        config_snapshot={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="A v1",
+        model="gpt-4o-mini",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=False,
+    )
+    tpl_a_v2 = EvalTemplateVersion.objects.create_version(
+        eval_template=tpl_a,
+        config_snapshot={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="A v2",
+        model="gpt-4o-mini",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    tpl_b = EvalTemplate.no_workspace_objects.create(
+        name=f"rerun-tpl-b-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="B",
+        model="gpt-4o-mini",
+        visible_ui=True,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=tpl_b,
+        config_snapshot={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="B v1",
+        model="gpt-4o-mini",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=False,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=tpl_b,
+        config_snapshot={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="B v2",
+        model="turing_large",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    metric = UserEvalMetric.objects.create(
+        name="rerun-foreign-metric",
+        dataset=dataset,
+        organization=org,
+        workspace=workspace,
+        template=tpl_b,
+        pinned_version=tpl_a_v2,
+        config={"mapping": {}},
+        status=StatusType.RUNNING.value,
+    )
+    column = Column.objects.create(
+        name="rerun-foreign-col",
+        dataset=dataset,
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(metric.id),
+        data_type="text",
+    )
+    row = Row.objects.create(dataset=dataset, order=0)
+    Cell.objects.create(
+        dataset=dataset,
+        row=row,
+        column=column,
+        value="",
+        status=CellStatus.RUNNING.value,
+    )
+
+    submitted_rows = []
+    monkeypatch.setattr(
+        dataset_views,
+        "_run_dataset_evaluation_row",
+        lambda metric_id, row_id, runner_args: submitted_rows.append(
+            (metric_id, row_id, dict(runner_args))
+        ),
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.metering.check_usage",
+        lambda *a, **k: SimpleNamespace(allowed=True),
+        raising=False,
+    )
+    monkeypatch.setattr(dataset_views, "get_mixpanel_properties", lambda **k: {})
+    monkeypatch.setattr(dataset_views, "track_mixpanel_event", lambda *a, **k: None)
+
+    with override_settings(**{SETTING_NAME: 1}):
+        dataset_views.run_evaluation_task._original_func(
+            {
+                "metric_ids": [str(metric.id)],
+                "row_ids": [str(row.id)],
+            }
+        )
+
+    assert submitted_rows == [], (
+        f"Foreign pin must fail rerun setup before queueing rows, got {submitted_rows!r}"
+    )
+    metric.refresh_from_db()
+    assert metric.status == StatusType.FAILED.value
+    cell = Cell.objects.get(dataset=dataset, row=row, column=column)
+    assert cell.status == CellStatus.ERROR.value
+    assert "ForeignTemplatePinError" in caplog.text

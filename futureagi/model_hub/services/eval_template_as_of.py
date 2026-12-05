@@ -1,4 +1,5 @@
 import copy
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -78,6 +79,27 @@ FIELDS_NOT_HELD_BY_THE_VERSION: dict[str, str] = {
 
 class TemplateCopyNotSaveable(Exception):
     """Raised when code tries to save or delete a template-as-of-version copy."""
+
+
+class ForeignTemplatePinError(ValueError):
+    """Raised when a pinned version belongs to a different eval template."""
+
+
+def validate_pinned_version_template(version, template_id) -> None:
+    """Raise ForeignTemplatePinError if ``version`` belongs to another template."""
+    if version is None or template_id is None:
+        return
+    pin_template_id = getattr(version, "eval_template_id", None)
+    if not isinstance(pin_template_id, (uuid.UUID, int, str)) or not isinstance(
+        template_id, (uuid.UUID, int, str)
+    ):
+        return
+    if str(pin_template_id) != str(template_id):
+        raise ForeignTemplatePinError(
+            f"Pinned version {getattr(version, 'id', None)} "
+            f"(v{getattr(version, 'version_number', None)}) belongs to "
+            f"template {pin_template_id}, not template {template_id}."
+        )
 
 
 def _refuse_write(*args, **kwargs):

@@ -30,6 +30,48 @@ from model_hub.utils.scoring import determine_pass_fail, score_eval_output
 logger = logging.getLogger(__name__)
 
 PER_CHILD_ERROR_LOCALIZER_ENABLED = False
+_UNSET = object()
+
+
+def _live_pinned_version(link: CompositeEvalChild):
+    pinned = getattr(link, "pinned_version", None)
+    if pinned is not None and not getattr(pinned, "deleted", False):
+        return pinned
+    return None
+
+
+def prepare_composite_child(
+    link: CompositeEvalChild,
+    *,
+    org=None,
+) -> tuple[EvalTemplate, Any]:
+    """Return ``(effective_child_template, resolved_version)`` for one child.
+
+    When building from saved versions is disabled, makes no version lookup of
+    its own and returns ``(link.child, live_pin)``. When enabled, resolves the
+    version once (a live pin wins; otherwise the child's default version) and
+    returns a read-only ``template_as_of_version`` copy alongside that version.
+    """
+    from evaluations.engine import instance as eval_instance_module
+    from evaluations.engine.version_switch import build_from_version_enabled
+    from model_hub.services.eval_template_as_of import (
+        template_as_of_version,
+        validate_pinned_version_template,
+    )
+
+    live_pin = _live_pinned_version(link)
+    if not build_from_version_enabled():
+        return link.child, live_pin
+
+    if live_pin is not None:
+        validate_pinned_version_template(live_pin, getattr(link.child, "pk", None))
+        resolved_version = live_pin
+    else:
+        resolved_version = eval_instance_module.resolve_version(
+            link.child, organization=org
+        )
+    effective_child = template_as_of_version(link.child, resolved_version)
+    return effective_child, resolved_version
 
 
 @dataclass
@@ -69,26 +111,33 @@ def _link_run_config(link: CompositeEvalChild) -> dict[str, Any]:
 
 
 def resolve_child_binding(
-    link: CompositeEvalChild, config: dict[str, Any], model: str | None
+    link: CompositeEvalChild,
+    config: dict[str, Any],
+    model: str | None,
+    *,
+    child_template: EvalTemplate | None = None,
 ) -> tuple[dict[str, Any], str | None]:
     """The runtime config and model a composite child runs with.
 
-    The child's pinned version snapshot, then its link config, go over the
+    The child's live pinned version snapshot, then its link config, go over the
     composite's runtime `config`. Its model is the link's `run_config` → link
-    config → pinned version → child template → `model`.
+    config → live pinned version → child template → `model`.
     """
+    from model_hub.services.eval_template_as_of import is_template_version_copy
+
     runtime_config = dict(config) if config else {}
 
-    # Version pinning: if this child is pinned, snapshot overrides the
-    # template's live config/criteria/model for this run only.
-    if link.pinned_version:
-        version = link.pinned_version
-        if version.config_snapshot:
-            runtime_config.update(version.config_snapshot)
-        if version.criteria:
-            runtime_config["criteria"] = version.criteria
-        if version.model:
-            runtime_config["model"] = version.model
+    # Version pinning: if this child has a live pin, its snapshot overrides the
+    # template's live config/criteria/model for this run only. A soft-deleted
+    # pin counts as no pin anywhere in the loop.
+    live_pin = _live_pinned_version(link)
+    if live_pin is not None:
+        if live_pin.config_snapshot:
+            runtime_config.update(live_pin.config_snapshot)
+        if live_pin.criteria:
+            runtime_config["criteria"] = live_pin.criteria
+        if live_pin.model:
+            runtime_config["model"] = live_pin.model
 
     link_config = link.config or {}
     if link_config:
@@ -101,12 +150,20 @@ def resolve_child_binding(
                 **link_params,
             }
 
-    pinned_model = link.pinned_version.model if link.pinned_version else None
+    target_child = child_template if child_template is not None else link.child
+    if is_template_version_copy(target_child):
+        child_model = (getattr(target_child, "config", None) or {}).get(
+            "model"
+        ) or getattr(target_child, "model", None)
+    else:
+        child_model = getattr(target_child, "model", None)
+
+    pinned_model = live_pin.model if live_pin is not None else None
     effective_model = (
         _link_run_config(link).get("model")
         or link_config.get("model")
         or pinned_model
-        or link.child.model
+        or child_model
         or model
         or None
     )
@@ -131,6 +188,7 @@ def _execute_child(
     call_context: dict | None,
     error_localizer: bool,
     source: str,
+    resolved_version: Any = _UNSET,
 ) -> CompositeChildResult:
     """Run a single child eval and return a normalized result row.
 
@@ -140,13 +198,20 @@ def _execute_child(
     from model_hub.views.utils.evals import run_eval_func
 
     try:
-        runtime_config, effective_model = resolve_child_binding(link, config, model)
+        runtime_config, effective_model = resolve_child_binding(
+            link, config, model, child_template=child_template
+        )
         effective_error_localizer = bool(
             error_localizer
             or (
                 PER_CHILD_ERROR_LOCALIZER_ENABLED
                 and _link_run_config(link).get("error_localizer_enabled")
             )
+        )
+        effective_resolved_version = (
+            _live_pinned_version(link)
+            if resolved_version is _UNSET
+            else resolved_version
         )
 
         result = run_eval_func(
@@ -164,10 +229,7 @@ def _execute_child(
             trace_context=trace_context,
             session_context=session_context,
             call_context=call_context,
-            # A pinned child ran the snapshot above, so its usage log must be
-            # stamped with the pinned version — not the template default that
-            # run_eval_func would otherwise resolve.
-            resolved_version=link.pinned_version if link.pinned_version else None,
+            resolved_version=effective_resolved_version,
         )
 
         # None: unscoreable children fall through to the exclusion branch below.
@@ -353,6 +415,7 @@ def execute_composite_children_sync(
     error_localizer: bool = False,
     source: str = "composite_eval",
     weight_overrides: dict[str, float] | None = None,
+    prepared_children: dict[str, tuple[EvalTemplate, Any]] | None = None,
 ) -> CompositeRunOutcome:
     """Run every child of a composite against shared inputs and aggregate.
 
@@ -378,16 +441,26 @@ def execute_composite_children_sync(
     - Providing resolved (non-template) mapping values. For dataset-row
       callers that means inputs already pulled from cells.
     """
+    from model_hub.services.eval_template_as_of import is_template_version_copy
+
     _start_time = time.time()
     weights = resolve_child_weights(child_links, weight_overrides)
 
+    resolved_children: dict[str, tuple[EvalTemplate, Any]] = {}
     child_results: list[CompositeChildResult] = []
     for link in child_links:
+        child_key = str(link.child_id)
+        if prepared_children is not None and child_key in prepared_children:
+            effective_child, resolved_version = prepared_children[child_key]
+        else:
+            effective_child, resolved_version = prepare_composite_child(link, org=org)
+        resolved_children[child_key] = (effective_child, resolved_version)
         child_results.append(
             _execute_child(
-                child_template=link.child,
+                child_template=effective_child,
+                resolved_version=resolved_version,
                 link=link,
-                weight=weights[str(link.child_id)],
+                weight=weights[child_key],
                 mapping=mapping,
                 config=config or {},
                 model=model,
@@ -409,14 +482,19 @@ def execute_composite_children_sync(
     summary: str | None = None
 
     if parent.aggregation_enabled:
-        threshold_map = {
-            str(link.child_id): resolve_pass_threshold(
-                eval_template=link.child,
+        threshold_map: dict[str, float] = {}
+        for link in child_links:
+            child_key = str(link.child_id)
+            effective_child, resolved_version = resolved_children[child_key]
+            threshold_map[child_key] = resolve_pass_threshold(
+                eval_template=effective_child,
                 runtime_config=link.config or {},
-                resolved_version=link.pinned_version,
+                resolved_version=(
+                    None
+                    if is_template_version_copy(effective_child)
+                    else resolved_version
+                ),
             )
-            for link in child_links
-        }
         scores_and_weights: list[tuple[float, float]] = []
         child_thresholds: list[float] = []
         for cr in child_results:

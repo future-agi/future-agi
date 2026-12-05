@@ -1085,6 +1085,7 @@ class EvaluationRunner:
         from model_hub.services.eval_template_as_of import (
             is_template_version_copy,
             template_as_of_version,
+            validate_pinned_version_template,
         )
 
         use_working_copy = bool(getattr(self, "use_working_copy", False))
@@ -1095,10 +1096,8 @@ class EvaluationRunner:
 
         resolved_version = getattr(self, "_resolved_version", None)
         template_pk = getattr(template, "pk", None)
-        if (
-            resolved_version is None
-            or getattr(resolved_version, "eval_template_id", None) != template_pk
-        ):
+        validate_pinned_version_template(resolved_version, template_pk)
+        if resolved_version is None:
             version_number = getattr(self, "version_number", None)
             metric = getattr(self, "user_eval_metric", None)
             if version_number is not None:
@@ -1122,6 +1121,7 @@ class EvaluationRunner:
                 resolved_version = EvalTemplateVersion.objects.resolve_for_metric(
                     metric
                 )
+                validate_pinned_version_template(resolved_version, template_pk)
                 if resolved_version:
                     self.version_number = resolved_version.version_number
             else:

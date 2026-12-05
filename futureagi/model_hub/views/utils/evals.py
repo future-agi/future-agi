@@ -92,6 +92,7 @@ def run_eval_func(
     from model_hub.services.eval_template_as_of import (
         is_template_version_copy,
         template_as_of_version,
+        validate_pinned_version_template,
     )
 
     build_from_version = build_from_version_enabled()
@@ -99,8 +100,12 @@ def run_eval_func(
     if not use_working_copy:
         passed_version = kwargs.get("resolved_version")
         if passed_version is not None and not getattr(passed_version, "deleted", False):
+            if build_from_version:
+                validate_pinned_version_template(
+                    passed_version, getattr(template, "pk", None)
+                )
             tracked_version = passed_version
-        else:
+        elif not is_template_version_copy(template):
             tracked_version = eval_instance_module.resolve_version(
                 template, organization=org
             )

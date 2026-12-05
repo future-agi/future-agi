@@ -160,17 +160,29 @@ def _execute_composite_on_external_platform(config: ExternalEvalConfig):
         )
 
     from evaluations.engine.instance import reject_unknown_jev_model
-    from model_hub.utils.composite_execution import resolve_child_binding
+    from model_hub.utils.composite_execution import (
+        prepare_composite_child,
+        resolve_child_binding,
+    )
     from model_hub.utils.jev_templates import binding_model
 
     # An unknown Jev model on any child fails before anything is logged,
-    # billed or run.
+    # billed or run. Carry the prepared copies into execution so each child
+    # resolves its version at most once per composite run.
+    prepared_children = {}
     for link in child_links:
+        effective_child, resolved_version = prepare_composite_child(
+            link, org=config.organization
+        )
+        prepared_children[str(link.child_id)] = (effective_child, resolved_version)
         runtime_config, model = resolve_child_binding(
-            link, config.config or {}, config.model
+            link,
+            config.config or {},
+            config.model,
+            child_template=effective_child,
         )
         reject_unknown_jev_model(
-            binding_model(link.child, model=model, runtime_config=runtime_config)
+            binding_model(effective_child, model=model, runtime_config=runtime_config)
         )
     # Each child bills itself through run_eval_func (a Jev child at the flat Jev
     # fee once it succeeds), so the composite adds no event of its own, as on
@@ -188,6 +200,7 @@ def _execute_composite_on_external_platform(config: ExternalEvalConfig):
         workspace=config.workspace,
         model=config.model,
         source="external_composite",
+        prepared_children=prepared_children,
     )
 
     value = (

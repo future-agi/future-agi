@@ -303,6 +303,15 @@ def process_single_evaluation(user_eval_metric):
     }
     version = EvalTemplateVersion.objects.resolve_for_metric(user_eval_metric)
     if version:
+        from evaluations.engine.version_switch import build_from_version_enabled
+        from model_hub.services.eval_template_as_of import (
+            validate_pinned_version_template,
+        )
+
+        if build_from_version_enabled():
+            validate_pinned_version_template(
+                version, getattr(user_eval_metric, "template_id", None)
+            )
         source_configs["version_id"] = str(version.id)
         source_configs["version_number"] = version.version_number
 

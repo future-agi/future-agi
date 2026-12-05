@@ -13015,6 +13015,17 @@ def run_evaluation_task(evaluation_data):
                     # the template default (resolve_for_metric).
                     version = EvalTemplateVersion.objects.resolve_for_metric(metric)
                     if version:
+                        from evaluations.engine.version_switch import (
+                            build_from_version_enabled,
+                        )
+                        from model_hub.services.eval_template_as_of import (
+                            validate_pinned_version_template,
+                        )
+
+                        if build_from_version_enabled():
+                            validate_pinned_version_template(
+                                version, getattr(metric, "template_id", None)
+                            )
                         # Pin queued runners to the same immutable version we
                         # stamp below. Re-resolving the default in each row's
                         # constructor can execute a newly activated version.
