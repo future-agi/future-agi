@@ -20,4 +20,14 @@ class Migration(migrations.Migration):
                 null=True,
             ),
         ),
+        migrations.AddField(
+            model_name="evaltemplateversion",
+            name="previous_default_version_id",
+            field=models.UUIDField(
+                blank=True,
+                default=None,
+                help_text="Default version UUID replaced by an automated alignment pass; NULL for normal user-created versions.",
+                null=True,
+            ),
+        ),
     ]

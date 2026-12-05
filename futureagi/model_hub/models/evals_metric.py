@@ -586,6 +586,7 @@ class EvalTemplateVersionManager(models.Manager):
         choices=_UNSET,
         multi_choice=_UNSET,
         created_source=None,
+        previous_default_version_id=None,
     ):
         """
         Create a new version for an eval template.
@@ -664,6 +665,7 @@ class EvalTemplateVersionManager(models.Manager):
                 choices=choices,
                 multi_choice=multi_choice,
                 created_source=created_source,
+                previous_default_version_id=previous_default_version_id,
             )
 
             return version
@@ -830,6 +832,15 @@ class EvalTemplateVersion(ModelBaseModel):
         default=None,
         help_text=(
             "Origin marker for automated passes (such as 'alignment_pass'); "
+            "NULL for normal user-created versions."
+        ),
+    )
+    previous_default_version_id = models.UUIDField(
+        null=True,
+        blank=True,
+        default=None,
+        help_text=(
+            "Default version UUID replaced by an automated alignment pass; "
             "NULL for normal user-created versions."
         ),
     )

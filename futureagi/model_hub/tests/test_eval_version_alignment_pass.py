@@ -1778,3 +1778,218 @@ def test_system_template_pinned_blank_counted_by_report_gate_and_untouched_by_pa
 
     after_sec4a = build_report()["versions_that_blank"]
     assert after_sec4a["row_has_value"]["pinned"] == 2
+
+
+def test_step_a_records_previous_default_version_id_and_undo_restores_rolled_back_default(
+    organization, workspace, user
+):
+    from django.db import transaction
+    from django.utils import timezone
+
+    t = _make_template(
+        organization,
+        workspace,
+        name="align-undo-rolled-back-default",
+        criteria="Current row criteria {{response}}",
+    )
+    v1 = _create_version(
+        t,
+        user,
+        organization,
+        workspace,
+        criteria="Version 1 criteria {{response}}",
+    )
+    v2 = _create_version(
+        t,
+        user,
+        organization,
+        workspace,
+        criteria="Version 2 criteria {{response}}",
+    )
+    # Simulate Set default rolling default back to older v1 while v2 has higher version_number.
+    EvalTemplateVersion.objects.filter(eval_template=t).update(is_default=False)
+    EvalTemplateVersion.objects.filter(pk=v1.pk).update(is_default=True)
+    assert EvalTemplateVersion.objects.get_default(t).id == v1.id
+
+    json_out = io.StringIO()
+    call_command(
+        "align_eval_versions",
+        "--write",
+        "--template-id",
+        str(t.id),
+        "--json",
+        stdout=json_out,
+    )
+    raw_json = json_out.getvalue()
+    rep = json.loads(raw_json)
+    assert rep["templates_aligned"]["count"] == 1
+
+    v3 = EvalTemplateVersion.objects.get_default(t)
+    assert v3 is not None
+    assert v3.version_number == 3
+    assert v3.is_default is True
+    assert v3.created_source == "alignment_pass"
+    assert v3.previous_default_version_id == v1.id
+
+    # Counts-only rule stays intact: no template or version IDs in output.
+    for uid in (t.id, v1.id, v2.id, v3.id):
+        assert str(uid) not in raw_json
+
+    v1.refresh_from_db()
+    v2.refresh_from_db()
+    assert v1.is_default is False
+    assert v2.is_default is False
+    assert v1.previous_default_version_id is None
+    assert v2.previous_default_version_id is None
+
+    # Execute documented undo plan: soft-delete alignment_pass version and restore
+    # previous_default_version_id so v1 (not higher-numbered v2) becomes default again.
+    with transaction.atomic():
+        pass_versions = list(
+            EvalTemplateVersion.objects.select_for_update().filter(
+                eval_template=t,
+                created_source="alignment_pass",
+                deleted=False,
+            )
+        )
+        assert [v.id for v in pass_versions] == [v3.id]
+        prev_default_id = pass_versions[0].previous_default_version_id
+        assert prev_default_id == v1.id
+        EvalTemplateVersion.objects.filter(pk=v3.pk).update(
+            deleted=True,
+            deleted_at=timezone.now(),
+            is_default=False,
+        )
+        restored = EvalTemplateVersion.objects.filter(
+            pk=prev_default_id,
+            eval_template=t,
+            deleted=False,
+        ).update(is_default=True)
+        assert restored == 1
+
+    restored_default = EvalTemplateVersion.objects.get_default(t)
+    assert restored_default is not None
+    assert restored_default.id == v1.id
+
+
+def test_cross_template_binding_pin_is_classified_by_version_template_and_filled_on_write(
+    organization, workspace, user
+):
+    from model_hub.services.eval_version_alignment_pass import run_alignment_pass
+    from model_hub.services.eval_version_drift_report import get_pinned_version_ids
+
+    ds = Dataset.no_workspace_objects.create(
+        name="align-cross-template-pin-ds",
+        organization=organization,
+        workspace=workspace,
+    )
+    # Version-owning template has non-empty config and criteria.
+    t_owner = _make_template(
+        organization,
+        workspace,
+        name="align-cross-pin-owner",
+        criteria="Owner criteria {{response}}",
+    )
+    v_cross_binding_pin = _create_version(
+        t_owner,
+        user,
+        organization,
+        workspace,
+        config_snapshot={},
+        criteria="",
+    )
+    v_cross_child_pin = _create_version(
+        t_owner,
+        user,
+        organization,
+        workspace,
+        config_snapshot={},
+        criteria="",
+    )
+    _create_version(t_owner, user, organization, workspace)
+
+    # Binding / child target template is a DIFFERENT row with empty config and criteria.
+    t_other = _make_template(
+        organization,
+        workspace,
+        name="align-cross-pin-other",
+        config={},
+        criteria="",
+    )
+    _create_version(
+        t_other,
+        user,
+        organization,
+        workspace,
+        config_snapshot={},
+        criteria="",
+    )
+
+    UserEvalMetric.objects.create(
+        name="align-cross-binding-pin",
+        template=t_other,
+        dataset=ds,
+        organization=organization,
+        workspace=workspace,
+        config={},
+        pinned_version=v_cross_binding_pin,
+    )
+    parent_comp = EvalTemplate.no_workspace_objects.create(
+        name="align-cross-pin-parent-comp",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        template_type=COMPOSITE,
+        config={},
+    )
+    CompositeEvalChild.objects.create(
+        parent=parent_comp,
+        child=t_other,
+        order=0,
+        weight=1.0,
+        pinned_version=v_cross_child_pin,
+    )
+
+    # get_pinned_version_ids(template_id=...) keys off pinned_version.eval_template_id.
+    assert get_pinned_version_ids(template_id=t_owner.id) == {
+        v_cross_binding_pin.id,
+        v_cross_child_pin.id,
+    }
+    assert get_pinned_version_ids(template_id=t_other.id) == set()
+
+    # Report section 4a classifies cross-template pins against pin.eval_template (t_owner),
+    # not against binding.template / child_link.child (t_other).
+    sec4a_before = build_report()["versions_that_blank"]
+    by_vid = {item["version_id"]: item for item in sec4a_before["items"]}
+    for pin_v in (v_cross_binding_pin, v_cross_child_pin):
+        assert by_vid[str(pin_v.id)]["template_id"] == str(t_owner.id)
+        assert by_vid[str(pin_v.id)]["row_has_value"] == [
+            "config_snapshot",
+            "criteria",
+        ]
+        assert by_vid[str(pin_v.id)]["row_is_empty_too"] == []
+    assert sec4a_before["row_has_value"]["pinned"] == 2
+
+    dry = run_alignment_pass(write=False)
+    assert dry["pinned_blanks_before"]["row_has_value"] == {
+        "total": 2,
+        "count_per_field": {"config_snapshot": 2, "criteria": 2},
+    }
+    assert dry["versions_filled"] == {
+        "count": 2,
+        "count_per_field": {"config_snapshot": 2, "criteria": 2},
+    }
+
+    live = run_alignment_pass(write=True)
+    assert live["versions_filled"] == dry["versions_filled"]
+    assert live["pinned_blanks_after"]["row_has_value"] == {
+        "total": 0,
+        "count_per_field": {},
+    }
+
+    for pin_v in (v_cross_binding_pin, v_cross_child_pin):
+        pin_v.refresh_from_db()
+        assert pin_v.config_snapshot == t_owner.config
+        assert pin_v.criteria == t_owner.criteria
+
+    assert build_report()["versions_that_blank"]["row_has_value"]["pinned"] == 0

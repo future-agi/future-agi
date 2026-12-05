@@ -195,29 +195,39 @@ def _finalize_pinned_blank_bucket(bucket: dict) -> dict:
 
 
 def _live_pinned_bindings_qs(*, template_id: uuid.UUID | None = None):
-    qs = UserEvalMetric.no_workspace_objects.filter(
-        deleted=False,
-        column_deleted=False,
-        dataset__deleted=False,
-        pinned_version__isnull=False,
-        pinned_version__deleted=False,
-        template__deleted=False,
-    ).exclude(template__template_type=COMPOSITE)
+    qs = (
+        UserEvalMetric.no_workspace_objects.filter(
+            deleted=False,
+            column_deleted=False,
+            dataset__deleted=False,
+            pinned_version__isnull=False,
+            pinned_version__deleted=False,
+            pinned_version__eval_template__deleted=False,
+            template__deleted=False,
+        )
+        .exclude(template__template_type=COMPOSITE)
+        .exclude(pinned_version__eval_template__template_type=COMPOSITE)
+    )
     if template_id is not None:
-        qs = qs.filter(template_id=template_id)
+        qs = qs.filter(pinned_version__eval_template_id=template_id)
     return qs
 
 
 def _live_pinned_children_qs(*, template_id: uuid.UUID | None = None):
-    qs = CompositeEvalChild.no_workspace_objects.filter(
-        deleted=False,
-        parent__deleted=False,
-        pinned_version__isnull=False,
-        pinned_version__deleted=False,
-        child__deleted=False,
-    ).exclude(child__template_type=COMPOSITE)
+    qs = (
+        CompositeEvalChild.no_workspace_objects.filter(
+            deleted=False,
+            parent__deleted=False,
+            pinned_version__isnull=False,
+            pinned_version__deleted=False,
+            pinned_version__eval_template__deleted=False,
+            child__deleted=False,
+        )
+        .exclude(child__template_type=COMPOSITE)
+        .exclude(pinned_version__eval_template__template_type=COMPOSITE)
+    )
     if template_id is not None:
-        qs = qs.filter(child_id=template_id)
+        qs = qs.filter(pinned_version__eval_template_id=template_id)
     return qs
 
 
@@ -548,7 +558,7 @@ def build_report() -> dict:
     pin_diff_items: list[dict] = []
 
     bindings_qs = _live_pinned_bindings_qs().select_related(
-        "template", "pinned_version"
+        "template", "pinned_version", "pinned_version__eval_template"
     )
     for binding in _iter_chunks(bindings_qs):
         pin = EvalTemplateVersion.objects.resolve_for_metric(binding)
@@ -556,7 +566,7 @@ def build_report() -> dict:
             continue
         if pin.id in pinned_version_ids:
             _record_blank_candidate(
-                blank_candidates, binding.template, pin, "binding_pin"
+                blank_candidates, pin.eval_template, pin, "binding_pin"
             )
 
         diffs = differing_graded_fields(binding.template, pin)
@@ -574,14 +584,16 @@ def build_report() -> dict:
                 }
             )
 
-    children_qs = _live_pinned_children_qs().select_related("child", "pinned_version")
+    children_qs = _live_pinned_children_qs().select_related(
+        "child", "pinned_version", "pinned_version__eval_template"
+    )
     for child_link in _iter_chunks(children_qs):
         pin = child_link.pinned_version
         if pin is None:
             continue
         if pin.id in pinned_version_ids:
             _record_blank_candidate(
-                blank_candidates, child_link.child, pin, "child_pin"
+                blank_candidates, pin.eval_template, pin, "child_pin"
             )
 
         diffs = differing_graded_fields(child_link.child, pin)

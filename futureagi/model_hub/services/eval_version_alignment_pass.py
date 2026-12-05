@@ -128,7 +128,11 @@ def _plan_version_fills(
     return updates
 
 
-def _create_aligned_version(template: EvalTemplate) -> EvalTemplateVersion:
+def _create_aligned_version(
+    template: EvalTemplate,
+    *,
+    previous_default_version_id: uuid.UUID | None = None,
+) -> EvalTemplateVersion:
     """Save ``template``'s current working copy as its newest default version."""
     cfg = copy.deepcopy(template.config) if isinstance(template.config, dict) else {}
     # create_version snapshots the seven nullable columns from eval_template
@@ -144,6 +148,7 @@ def _create_aligned_version(template: EvalTemplate) -> EvalTemplateVersion:
         organization=template.organization,
         workspace=getattr(template, "workspace", None),
         created_source=ALIGNMENT_PASS_SOURCE,
+        previous_default_version_id=previous_default_version_id,
     )
     return version
 
@@ -296,7 +301,10 @@ def _align_single_template_write(
                 unalignable = True
                 unalignable_fields = real_before
             else:
-                _create_aligned_version(locked_template)
+                _create_aligned_version(
+                    locked_template,
+                    previous_default_version_id=default_version.id,
+                )
                 aligned = True
                 aligned_fields = real_before
                 if real_after:
