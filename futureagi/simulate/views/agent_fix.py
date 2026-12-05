@@ -303,8 +303,8 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         responses={200: AgentFixRunListSerializer},
     )
     def list(self, request):
-        """A user's epochs: an environment's, or without ``environment_id``, those
-        of every environment in the workspace; newest first."""
+        """A user's epochs: an environment's, an agent's, or those of every
+        environment in the workspace; newest first."""
         query = request.validated_query_data
         workspace_environments = listed_environments(request)
         environments = workspace_environments
@@ -312,9 +312,13 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             environments = environments.filter(id=query["environment_id"])
             if not environments.exists():
                 return _not_found()
+        agent_definition_id = query.get("agent_definition_id")
         fixes = collapse_verify_chains(
             listed_epochs(
-                environments, states=query.get("state"), search=query.get("search")
+                environments,
+                states=query.get("state"),
+                search=query.get("search"),
+                agent_definition_id=agent_definition_id,
             )
         )
         paginator = _FixRunPages()
@@ -338,7 +342,10 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         response.data["environment_counts"] = {
             str(env_id): n for env_id, n in counts.items()
         }
-        response.data["environments"] = epoch_environments(workspace_environments)
+        response.data["environments"] = epoch_environments(
+            workspace_environments,
+            agent_definition_id=agent_definition_id,
+        )
         return response
 
     @validated_request(
