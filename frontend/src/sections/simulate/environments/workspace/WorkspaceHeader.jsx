@@ -51,6 +51,8 @@ export default function WorkspaceHeader({
   backed = false,
   onFork,
   onStartRun,
+  onOpenBuildLog,
+  buildLogMeta,
   selectionActive = false,
   scenarioCount: serverScenarioCount,
 }) {
@@ -240,10 +242,12 @@ export default function WorkspaceHeader({
         resumable={Boolean(env?.designApproved)}
       />
 
-      {!locked && !benchmarkLocked && (
+      {!benchmarkLocked && (
         <ForkMenu
-          onFork={onFork}
+          onFork={locked ? undefined : onFork}
           onDelete={canDelete ? () => setConfirmDelete(true) : undefined}
+          onOpenBuildLog={backed ? onOpenBuildLog : undefined}
+          buildLogMeta={buildLogMeta}
         />
       )}
 
@@ -326,6 +330,8 @@ WorkspaceHeader.propTypes = {
   onFork: PropTypes.func,
   // Starts a run — (ids, trials); the header run-all passes ids = undefined.
   onStartRun: PropTypes.func,
+  onOpenBuildLog: PropTypes.func,
+  buildLogMeta: PropTypes.string,
   // True while a scenario selection owns the primary Run; hides the header's.
   selectionActive: PropTypes.bool,
   scenarioCount: PropTypes.number,
