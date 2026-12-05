@@ -73,9 +73,12 @@ on:
       - "scripts/reclaim-runner-disk.sh"
       - ".github/workflows/standalone-ci.yml"
   workflow_dispatch:
-  # The upgrade job only.
+  # The upgrade job only. Mondays 01:53 UTC: it starts 90 minutes before
+  # update-ci.yml's daily 03:23 nightly (two long rehearsals), not at the same
+  # minute. Only the starts are apart: a run near the job's 120-minute cap can
+  # still overlap e2e-ci.yml's 02:37 nightly and that 03:23 one.
   schedule:
-    - cron: "23 3 * * 1"
+    - cron: "53 1 * * 1"
 
 permissions:
   contents: read

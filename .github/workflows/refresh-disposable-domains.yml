@@ -8,8 +8,9 @@ name: Refresh disposable-email-domains
 
 on:
   schedule:
-    # 09:00 IST (UTC+5:30) → 03:30 UTC, Thursdays.
-    - cron: "30 3 * * 4"
+    # 09:08 IST (UTC+5:30) → 03:38 UTC, Thursdays. Off :00/:30, where
+    # scheduled runs pile up and start late.
+    - cron: "38 3 * * 4"
   workflow_dispatch:
 
 permissions:
@@ -20,6 +21,7 @@ jobs:
     # Skip on forks — the app token secrets aren't available there.
     if: github.repository == 'future-agi/future-agi'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       # Minted before checkout, not after: actions/checkout persists whatever

@@ -3,10 +3,11 @@ name: PR Digest to Slack
 on:
   workflow_dispatch:
   schedule:
-    # 10:00 IST (UTC+5:30) → 04:30 UTC
-    - cron: "30 4 * * *"
-    # 18:00 IST (UTC+5:30) → 12:30 UTC
-    - cron: "30 12 * * *"
+    # 10:02 IST (UTC+5:30) → 04:32 UTC. Off :00/:30, where scheduled runs
+    # pile up and start late, and off the 10-minute sweeps (:x4, :x9).
+    - cron: "32 4 * * *"
+    # 18:02 IST (UTC+5:30) → 12:32 UTC
+    - cron: "32 12 * * *"
   # Heartbeat for the dev-flow tick (breaker, escape rate, hourly digest).
   # Scheduled runs use main's copy of this file; a push to dev uses dev's.
   push:
@@ -26,6 +27,7 @@ jobs:
     # Skip on forks — secrets aren't available there and the run would just spam Actions logs.
     if: github.repository == 'future-agi/future-agi' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       pull-requests: read
       contents: read
@@ -120,6 +122,7 @@ jobs:
   tick-tests:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:

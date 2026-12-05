@@ -10,9 +10,15 @@ on:
       - "scripts/test_verify_platform_image_tags.py"
 permissions:
   contents: read
+concurrency:
+  # A newer push to the PR cancels the older run. Reruns and any other event get
+  # their own slot, so rerunning an old SHA cannot cancel newer work.
+  group: "${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}"
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       # Only this workflow's own tests: the rest of scripts/ has its own
