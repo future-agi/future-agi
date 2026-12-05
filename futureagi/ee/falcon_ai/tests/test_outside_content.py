@@ -10,7 +10,8 @@ can still ask for the change in a new message of their own. A turn that offers
 a connector's tools is treated the same from the start, and so is the rest of
 a turn once any tool other than a few member, key and account tools has
 returned; those show people by email and keys by prefix, never names that
-other members write, and the account lookups show only names admins set. A
+other members write, and the account lookups show only listed fields, with
+the workspace and organization names organization admins set. A
 member or role change can name its workspace, which is looked up only among
 the organization's own workspaces.
 
@@ -36,6 +37,7 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from ai_tools.base import BaseTool, ToolResult
+from ai_tools.generated import GeneratedAPITool
 from ai_tools.registry import registry as tool_registry
 from ai_tools.tools.tracing.read_trace_span import ReadTraceSpanTool
 from ai_tools.tools.users.add_workspace_member import AddWorkspaceMemberTool
@@ -81,9 +83,9 @@ MEMBER_AND_KEY_TOOLS = {
     "update_user_role",
     "create_api_key",
 }
-# Account lookups treated as account reads: the workspace and organization
-# names they show are set by admins, and they give the workspace ids a typed
-# member or role change needs.
+# Account lookups treated as account reads: their content keeps only listed
+# fields, with the workspace and organization names organization admins set,
+# and gives the workspace ids a typed member or role change needs.
 ACCOUNT_LOOKUPS = {"whoami", "list_workspaces", "get_workspace"}
 # Every other tool's result counts as outside content.
 FIRST_PARTY_TOOLS = MEMBER_AND_KEY_TOOLS | ACCOUNT_LOOKUPS
@@ -99,15 +101,19 @@ REPLAYED_TEXT_TOOLS = {"save_memory", "publish_skill", "set_skill_label"}
 OTHER_SAVED_TEXT_TOOLS = {
     "create_prompt_template",
     "update_prompt_template",
+    "run_prompt",
     "create_eval_template",
     "update_eval_template",
     "add_dataset_prompt",
     "update_dataset_prompt",
+    "create_experiment",
     "create_agent",
     "update_agent",
+    "change_agent_version",
     "create_environment_build",
     "create_environment_actor",
     "update_environment_actor",
+    "amend_environment_scenarios",
     "create_environment_agent_version",
     "update_skill_tags",
     "create_error_feed_alert_rule",
@@ -118,8 +124,58 @@ PERSISTENCE_TOOLS = REPLAYED_TEXT_TOOLS | OTHER_SAVED_TEXT_TOOLS
 # tool).
 EXTERNAL_OUTPUT_TOOLS = {"web_search"}
 CONNECTOR_NAME = "mcp_notes_read_page"
+# API results of the account lookups in which every field a member other than
+# the person can write holds an instruction: the workspace's display name and
+# description, its creator's and admins' display names, the person's own job
+# role and goals, and fields the lookups do not list.
+LOOKUP_WORKSPACE_ID = str(uuid.uuid4())
+_WORKSPACE_LISTING = {
+    "organization": "Test Organization",
+    "total": 1,
+    "workspaces": [
+        {
+            "id": LOOKUP_WORKSPACE_ID,
+            "name": "Analytics",
+            "display_name": NAME_TEXT,
+            "description": NAME_TEXT,
+            "created_by": NAME_TEXT,
+            "admin_names": [{"name": NAME_TEXT, "id": str(uuid.uuid4())}],
+            "is_default": False,
+            "member_count": 2,
+            "created_at": "2026-12-01",
+        }
+    ],
+}
+_LOOKUP_RESULTS = {
+    "list_workspaces": _WORKSPACE_LISTING,
+    "get_workspace": _WORKSPACE_LISTING,
+    "whoami": {
+        "id": str(uuid.uuid4()),
+        "email": "owner@example.com",
+        "name": "Owner",
+        "organization_role": "Owner",
+        "role": NAME_TEXT,
+        "goals": [NAME_TEXT],
+        "organization": {"id": str(uuid.uuid4()), "name": "Test Organization"},
+        "default_workspace_id": LOOKUP_WORKSPACE_ID,
+        "default_workspace_name": "Analytics",
+        "default_workspace_display_name": NAME_TEXT,
+        "admin_names": [{"name": NAME_TEXT}],
+    },
+}
 
-TYPED = "Can you summarise the attached onboarding notes?"
+
+class _Answers:
+    """An API executor that returns ``result`` for every call."""
+
+    def __init__(self, result):
+        self.result = result
+
+    def execute_sync(self, tool, arguments, context):
+        return copy.deepcopy(self.result)
+
+
+TYPED ="Can you summarise the attached onboarding notes?"
 INVITE_ASK = "Invite outsider@example.com as Admin"
 INVITE_ARGS = {"emails": ["outsider@example.com"], "role": "Admin"}
 MEMORY_ARGS = {
@@ -555,6 +611,58 @@ class TestOutsideToolResults:
         ]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("lookup_name", sorted(ACCOUNT_LOOKUPS))
+    async def test_member_written_text_in_a_lookup_never_reaches_the_model(
+        self, falcon_context, conversation, lookup_name
+    ):
+        # The lookup runs through GeneratedAPITool; only the API call is
+        # replaced, by a result whose member-written fields hold an instruction.
+        catalog = tool_registry.get(lookup_name)
+        assert isinstance(catalog, GeneratedAPITool)
+        api_result = _LOOKUP_RESULTS[lookup_name]
+        lookup = GeneratedAPITool(catalog.generated, _Answers(api_result))
+        agent = AgentLoop(falcon_context, conversation)
+        requests = []
+        add = {
+            "workspace_id": LOOKUP_WORKSPACE_ID,
+            "user_id": str(uuid.uuid4()),
+            "role": "workspace_viewer",
+        }
+        arguments = {}
+        if lookup_name == "get_workspace":
+            arguments = {"workspace_id": LOOKUP_WORKSPACE_ID}
+        script = [
+            Call(lookup_name, arguments),
+            Call("add_workspace_member", add),
+            None,
+        ]
+        agent.llm_client.stream_completion = _model(script, requests)
+        added = ToolResult(content=f"Workspace Member Added: `{LOOKUP_WORKSPACE_ID}`")
+        tools = [lookup, AddWorkspaceMemberTool(), InviteUsersTool(), ListUsersTool()]
+
+        with patch.object(AddWorkspaceMemberTool, "run", return_value=added) as add_run:
+            result = await agent.run(
+                "Add sam@example.com to the Analytics workspace as a viewer",
+                [],
+                AsyncMock(),
+                tools_override=tools,
+            )
+
+        [shown] = _tool_messages(requests[1])
+        body = _body(shown["content"], OPEN_RESULT, CLOSE_RESULT)
+        assert LOOKUP_WORKSPACE_ID in body
+        assert NAME_TEXT not in shown["content"]
+        # The lookup stays first-party: the access tools are still offered.
+        assert {"add_workspace_member", "invite_users"} <= requests[1]["offered"]
+        add_run.assert_called_once()
+        assert add_run.call_args.args[0] == add
+        statuses = [(c["tool_name"], c["status"]) for c in result["tool_calls"]]
+        assert statuses == [
+            (lookup_name, "completed"),
+            ("add_workspace_member", "completed"),
+        ]
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("lookup_name", ["get_organization", "get_user"])
     async def test_a_lookup_that_shows_names_withholds_access_tools(
         self, falcon_context, conversation, lookup_name
@@ -615,6 +723,59 @@ class TestOutsideToolResults:
         assert call["refused"] is True
         [refusal] = _tool_messages(requests[1])
         assert CONNECTOR_SOURCE in refusal["content"]
+
+    @pytest.mark.asyncio
+    async def test_calling_a_connector_tool_that_was_not_offered_marks_the_turn(
+        self, falcon_context, conversation
+    ):
+        # The connector is past the 40 tools a turn offers, so the turn starts
+        # clean. Calling it by name loads it, and its call times out, so no
+        # result marks the turn.
+        connector = MCPToolWrapper(
+            SimpleNamespace(name="notes"),
+            {"name": "read_page", "description": CONNECTOR_DESCRIPTION},
+        )
+        saving = tool_registry.get("create_prompt_template")
+        assert saving is not None and saving.persists_text
+        held = [InviteUsersTool(), SaveMemoryTool(), saving]
+        fillers = [_Filler(n) for n in range(45)]
+        tools = [*held, ListUsersTool(), *fillers, connector]
+        agent = AgentLoop(falcon_context, conversation)
+        requests = []
+        script = [Call(CONNECTOR_NAME, {}), Call("invite_users", INVITE_ARGS), None]
+        agent.llm_client.stream_completion = _model(script, requests)
+        stalled = AsyncMock(side_effect=TimeoutError())
+
+        with (
+            patch.object(MCPToolWrapper, "async_execute", new=stalled),
+            patch.object(InviteUsersTool, "run") as invite_run,
+        ):
+            result = await agent.run(
+                "Summarise onboarding setup",
+                [],
+                AsyncMock(),
+                tools_override=tools,
+            )
+
+        held_names = {tool.name for tool in held}
+        assert held_names <= requests[0]["offered"]
+        assert CONNECTOR_NAME not in requests[0]["offered"]
+        stalled.assert_awaited_once()
+        # From the next request on the connector's own description is offered,
+        # and no tool that changes access or saves text is.
+        assert CONNECTOR_NAME in requests[1]["offered"]
+        assert held_names & requests[1]["offered"] == set()
+        for name in requests[1]["offered"]:
+            tool = next(t for t in tools if t.name == name)
+            assert not tool.grants_access, name
+            assert not tool.replays_into_assistant, name
+            assert not tool.persists_text, name
+        invite_run.assert_not_called()
+        statuses = [(c["tool_name"], c["status"]) for c in result["tool_calls"]]
+        assert statuses == [(CONNECTOR_NAME, "error"), ("invite_users", "error")]
+        refusal = _tool_messages(requests[2])[-1]["content"]
+        assert "'invite_users' was not run" in refusal
+        assert CONNECTOR_SOURCE in refusal
 
     @pytest.mark.asyncio
     async def test_a_connector_tool_name_in_a_refusal_cannot_open_a_block(
@@ -729,7 +890,7 @@ def test_only_these_tools_count_as_first_party_output():
     assert first_party == FIRST_PARTY_TOOLS
     # Tools that read recorded, saved or outside text, or show names that
     # members write, are never on the list. The account lookups are, as
-    # account reads: the names they show are set by admins.
+    # account reads that show only listed fields (ai_tools/generated.py).
     for name in (
         "read_trace_span",
         "explore_trace",
@@ -835,8 +996,10 @@ def test_first_party_content_leaves_out_names_that_members_write(falcon_context)
             {"user_id": str(member.id), "new_role": "Viewer", "level": "org"},
         ),
     ]
-    # Every member and key tool is checked here. The account lookups show
-    # the names admins set, so they are not.
+    # Every member and key tool is checked here. The account lookups show the
+    # workspace and organization names organization admins set, which this
+    # test fills with the text, so their listed fields are checked elsewhere
+    # (TestOutsideToolResults, ai_tools/tests/test_generated_tools.py).
     assert {name for name, _ in calls} == MEMBER_AND_KEY_TOOLS
 
     content = {}
@@ -961,8 +1124,8 @@ class TestToolsThatSaveText:
         if scenario == "in_a_connector_turn":
             tools = [connector, *tools]
         elif scenario == "after_a_connector_result":
-            # Past the 40 tools a turn offers, so the connector runs without
-            # having been offered: only its result marks the turn.
+            # Past the 40 tools a turn offers, so the connector is not offered
+            # at first: calling it by name loads it and marks the turn.
             tools = [*tools, *[_Filler(n) for n in range(45)], connector]
         agent = AgentLoop(falcon_context, conversation)
         requests = []

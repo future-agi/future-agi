@@ -14,17 +14,20 @@ running it) for the rest of a turn, depending on what outside content it has:
   text-saving tools whose text Falcon puts back into its own prompts
   (``BaseTool.replays_into_assistant``: memories, skills, skill labels): when
   the turn has an attached file or a fetched page, when it offers a connector's
-  tools (their names, descriptions and schemas come from the connector), and
-  once any tool has returned a result, unless that tool is one of the few whose
-  content holds no free text that anyone other than the person in the chat can
-  write (``BaseTool.first_party_output``: member listings by email, role and
-  id, key listings by prefix and id, and the account lookups whoami,
-  list_workspaces and get_workspace, which are treated as account reads since
-  workspace and organization names are set by admins).
+  tools or calls one it had not offered (their names, descriptions and schemas
+  come from the connector), and once any tool has returned a result, unless
+  that tool is one of the few whose content holds no free text that anyone
+  other than the person in the chat can write (``BaseTool.first_party_output``:
+  member listings by email, role and id, key listings by prefix and id, and
+  the account lookups whoami, list_workspaces and get_workspace, whose content
+  keeps only listed fields: ids, roles, levels, counts, the person's own name
+  and email, and the workspace and organization names that only organization
+  admins set).
 - Every other tool that saves text a model reads again later
   (``BaseTool.persists_text``: prompt and eval templates, dataset prompts,
-  alert rules): when the turn has an attached file or a fetched page, offers a
-  connector's tools, or once a tool whose result comes from outside the
+  experiments, agents and simulation environments, alert rules): when the turn
+  has an attached file or a fetched page, offers a connector's tools or calls
+  one it had not offered, or once a tool whose result comes from outside the
   workspace (``BaseTool.external_output``: connector tools, web search) has
   returned. They stay available after reads of the workspace's own data
   (traces, datasets, templates, knowledge bases).
@@ -91,12 +94,12 @@ def grants_access(tool: object) -> bool:
 def first_party_output(tool: object) -> bool:
     """Whether ``tool``'s content counts as the person's own account data.
 
-    It holds no text written by anyone else, or is one of the account lookups
-    (whoami, list_workspaces, get_workspace) treated as account reads because
-    the workspace and organization names they show are set by admins. Any
-    other tool's result may carry text from other members (display names, key
-    names, descriptions), end users, connectors, web pages or another
-    organization, and counts as outside content.
+    It holds no text written by anyone else. The account lookups (whoami,
+    list_workspaces, get_workspace) keep only listed fields in their content,
+    with the workspace and organization names that only organization admins
+    set. Any other tool's result may carry text from other members (display
+    names, key names, descriptions), end users, connectors, web pages or
+    another organization, and counts as outside content.
     """
     return bool(getattr(tool, "first_party_output", False))
 

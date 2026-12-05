@@ -31,7 +31,7 @@ class InviteUsersInput(PydanticBaseModel):
             "workspace_names is given, users are added to the current workspace."
         ),
     )
-    workspace_names: Optional[List[str]] = Field(
+    workspace_names: list[str] | None = Field(
         default=None,
         description=(
             "Names of workspaces in this organization to add users to, as the "

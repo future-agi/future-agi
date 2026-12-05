@@ -9,25 +9,28 @@ name a workspace by id only, never by name (see ``BaseTool.first_party_output``)
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from ai_tools.base import ToolContext, ToolResult
 
 if TYPE_CHECKING:
+    from django.db.models import QuerySet
+
     from accounts.models.workspace import Workspace
 
 # How many matching ids an ambiguous-name error lists.
 _AMBIGUOUS_IDS_SHOWN = 5
 
 
-def organization_workspaces(context: ToolContext) -> Any:
+def organization_workspaces(context: ToolContext) -> QuerySet[Workspace]:
     """The active workspaces of the caller's organization."""
     from accounts.models.workspace import Workspace
 
-    return Workspace.objects.filter(
+    workspaces: QuerySet[Workspace] = Workspace.objects.filter(
         organization=context.organization, is_active=True, deleted=False
     )
+    return workspaces
 
 
 def workspace_by_name(context: ToolContext, name: str) -> Workspace | ToolResult:

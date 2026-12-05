@@ -680,6 +680,16 @@ class AgentLoop:
                         # Auto-load the deferred tool into active list
                         self.tools.append(tool)
                         self._cached_openai_tools = None
+                        # Its name, description and schema are offered from
+                        # now on. A connector's come from the connector, so,
+                        # as for one offered at the start, a turn that loads
+                        # a connector tool (or another tool whose result comes
+                        # from outside the workspace) carries outside content
+                        # from here, whether or not the call returns.
+                        if isinstance(tool, MCPToolWrapper) or external_output(tool):
+                            self._note_outside_content(
+                                CONNECTOR_SOURCE, external=True
+                            )
                 # A tool withheld this turn resolves only to be refused.
                 if not tool:
                     tool = self._withheld_tools.get(tool_name)

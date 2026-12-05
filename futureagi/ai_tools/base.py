@@ -200,17 +200,19 @@ class BaseTool(ABC):
     # names, descriptions and invite messages are not: other members write
     # them. A tool that shows them leaves this False, or keeps them out of its
     # content. The account lookups whoami, list_workspaces and get_workspace
-    # are treated as account reads although they show workspace and
-    # organization names: those names are set by admins. Every other tool's
-    # result counts as outside content: once one has returned, Falcon withholds
-    # the access-granting tools for the rest of the turn. Keep this list short;
-    # a plain bool so catalog tools can set it per instance (ai_tools/generated.py).
+    # are treated as account reads: their content keeps only listed fields,
+    # with the workspace and organization names that only organization admins
+    # set (ai_tools/generated.py, FIRST_PARTY_CONTENT_FIELDS). Every other
+    # tool's result counts as outside content: once one has returned, Falcon
+    # withholds the access-granting tools for the rest of the turn. Keep this
+    # list short; a plain bool so catalog tools can set it per instance.
     first_party_output: bool = False
     # True for tools that store text a model reads again later (memories,
     # skills, prompt and eval templates, dataset prompts, alert rules). Falcon
     # withholds them for the rest of a turn once it carries outside content
     # from beyond the workspace: an attached file, a fetched page, connector
-    # tools on offer, or a result from a tool with ``external_output``.
+    # tools on offer or called by name, or a result from a tool with
+    # ``external_output``.
     persists_text: bool = False
     # True for the text-saving tools whose saved text Falcon puts back into
     # its own prompts (memories, skills and the label that picks a skill's
