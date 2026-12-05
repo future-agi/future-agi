@@ -66,7 +66,9 @@ beforeAll(() => {
   write("views/Panel.jsx", 'import { Card } from "@mui/material";');
   const editor = (bindings: string) =>
     [
-      ["/* eslint-disable", "no-restricted-syntax -- ds: editor theme */"].join(" "),
+      ["/* eslint-disable", "no-restricted-syntax -- ds: editor theme */"].join(
+        " ",
+      ),
       `import { ${bindings} } from "@mui/material";`,
       'export const color = "#abc";',
     ].join("\n");
@@ -214,11 +216,15 @@ it("reports new restricted imports but not ones already linted before a rename",
   }
   expect(stdout).toMatch(/Panel\.jsx:1:.*error.*instead of CardHeader/);
   for (const line of [2, 3, 4]) {
-    expect(stdout).toMatch(new RegExp(`LazyDialog\\.tsx:${line}:.*error.*bare MUI Dialog`));
+    expect(stdout).toMatch(
+      new RegExp(`LazyDialog\\.tsx:${line}:.*error.*bare MUI Dialog`),
+    );
   }
   expect(stdout).not.toContain("DialogHelpers.ts:");
   for (const line of [2, 3, 6]) {
-    expect(stdout).toMatch(new RegExp(`PackageAlias\\.tsx:${line}:.*error.*bare MUI Dialog`));
+    expect(stdout).toMatch(
+      new RegExp(`PackageAlias\\.tsx:${line}:.*error.*bare MUI Dialog`),
+    );
   }
   expect(stdout).toContain("19 design-system error(s) and 1 warning(s)");
 });
@@ -250,9 +256,17 @@ it("includes typed source files in the full design-system lint", () => {
   expect(messages("views/Preferences.tsx")).toEqual([]);
   expect(messages("views/MixedType.ts")).toEqual([]);
   expect(messages("views/MixedValue.ts")).toEqual([bareDialog]);
-  expect(messages("views/LazyDialog.tsx")).toEqual([bareDialog, bareDialog, bareDialog]);
+  expect(messages("views/LazyDialog.tsx")).toEqual([
+    bareDialog,
+    bareDialog,
+    bareDialog,
+  ]);
   expect(messages("views/DialogHelpers.ts")).toEqual([]);
-  expect(messages("views/PackageAlias.tsx")).toEqual([bareDialog, bareDialog, bareDialog]);
+  expect(messages("views/PackageAlias.tsx")).toEqual([
+    bareDialog,
+    bareDialog,
+    bareDialog,
+  ]);
   expect(messages("sections/evals/components/CodeEditor.jsx")).toEqual([
     bareDialog,
   ]);
@@ -278,17 +292,26 @@ it("rejects inline Dialog rule configuration outside shared wrappers", () => {
   const files = { ...screens, [wrapper]: screens["views/Off.tsx"] };
   try {
     for (const [file, config] of Object.entries(files)) {
-      write(file, `/* eslint ${config} */\nimport Dialog from "@mui/material/Dialog";`);
+      write(
+        file,
+        `/* eslint ${config} */\nimport Dialog from "@mui/material/Dialog";`,
+      );
     }
-    const { status, stdout, stderr } = run(process.execPath, "scripts/ds-optouts.mjs");
+    const { status, stdout, stderr } = run(
+      process.execPath,
+      "scripts/ds-optouts.mjs",
+    );
     expect(status, stderr).toBe(1);
     for (const file of Object.keys(screens)) {
-      expect(stdout).toContain(`src/${file}:1  cannot configure ds-no-bare-dialog`);
+      expect(stdout).toContain(
+        `src/${file}:1  cannot configure ds-no-bare-dialog`,
+      );
     }
     expect(stdout).not.toContain(wrapper);
     expect(stdout).toContain("2 opt-out(s), limit 81, 4 problem(s)");
   } finally {
-    for (const file of Object.keys(files)) rmSync(join(root, "src", file), { force: true });
+    for (const file of Object.keys(files))
+      rmSync(join(root, "src", file), { force: true });
   }
 });
 
@@ -298,19 +321,26 @@ it("rejects Dialog disables outside shared wrappers, even in colour exceptions",
   const files = {
     "views/Disabled.tsx": `/* eslint-disable ${rule} */\n${dialog}`,
     "views/Blanket.jsx": `// eslint-disable-next-line\n${dialog}`,
-    "sections/project/TagEditor.jsx":
-      `/* eslint-disable no-restricted-syntax,\n  ${rule} -- ds: brand */\n${dialog}`,
+    "sections/project/TagEditor.jsx": `/* eslint-disable no-restricted-syntax,\n  ${rule} -- ds: brand */\n${dialog}`,
     "components/ModalWrapper/Shared.jsx": `/* eslint-disable ${rule} */\n${dialog}`,
   };
   try {
     for (const [file, text] of Object.entries(files)) write(file, text);
-    const { status, stdout, stderr } = run(process.execPath, "scripts/ds-optouts.mjs");
+    const { status, stdout, stderr } = run(
+      process.execPath,
+      "scripts/ds-optouts.mjs",
+    );
     expect(status, stderr).toBe(1);
-    for (const file of ["views/Disabled.tsx", "views/Blanket.jsx", "sections/project/TagEditor.jsx"]) {
+    for (const file of [
+      "views/Disabled.tsx",
+      "views/Blanket.jsx",
+      "sections/project/TagEditor.jsx",
+    ]) {
       expect(stdout).toContain(`src/${file}:1  cannot disable ${rule}`);
     }
     expect(stdout).toContain("2 opt-out(s), limit 81, 3 problem(s)");
   } finally {
-    for (const file of Object.keys(files)) rmSync(join(root, "src", file), { force: true });
+    for (const file of Object.keys(files))
+      rmSync(join(root, "src", file), { force: true });
   }
 });

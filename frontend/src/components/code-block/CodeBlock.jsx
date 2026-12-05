@@ -107,8 +107,15 @@ export default function CodeBlock({
       const box = node.getBoundingClientRect();
       // The band ends on a line boundary (12px padding, 18px lines), so no line is half hidden.
       const lines = Math.ceil(Math.max(0, box.height + EDGE - PAD) / LINE);
-      const next = { width: Math.ceil(box.width) + EDGE + GAP, band: PAD + lines * LINE };
-      setReserve((current) => (current && current.width === next.width && current.band === next.band ? current : next));
+      const next = {
+        width: Math.ceil(box.width) + EDGE + GAP,
+        band: PAD + lines * LINE,
+      };
+      setReserve((current) =>
+        current && current.width === next.width && current.band === next.band
+          ? current
+          : next,
+      );
     };
     measure();
     if (typeof ResizeObserver === "undefined") return undefined;
@@ -124,7 +131,8 @@ export default function CodeBlock({
     if (!pre) return undefined;
     let alive = true;
     const check = () => {
-      if (alive) setMore(pre.scrollLeft + pre.clientWidth < pre.scrollWidth - 1);
+      if (alive)
+        setMore(pre.scrollLeft + pre.clientWidth < pre.scrollWidth - 1);
     };
     check();
     pre.addEventListener("scroll", check, { passive: true });
@@ -164,7 +172,11 @@ export default function CodeBlock({
   else
     control = (
       <Tooltip title={copied ? "Copied" : "Copy"}>
-        <IconButton size="small" onClick={copy} aria-label={ariaLabel || "Copy code"}>
+        <IconButton
+          size="small"
+          onClick={copy}
+          aria-label={ariaLabel || "Copy code"}
+        >
           <Iconify
             icon={copied ? "solar:check-read-linear" : "solar:copy-linear"}
             width={16}
@@ -186,7 +198,11 @@ export default function CodeBlock({
     codeSx = {
       // The default icon keeps its 40px; a floating button reserves its measured width.
       pr: floating ? (reserve?.width ? `${reserve.width}px` : 11) : 5,
-      ...(more && fadeMask(floating ? reserve?.width || 88 : 40, reserve?.band || PAD + 2 * LINE)),
+      ...(more &&
+        fadeMask(
+          floating ? reserve?.width || 88 : 40,
+          reserve?.band || PAD + 2 * LINE,
+        )),
     };
 
   return (
@@ -217,10 +233,25 @@ export default function CodeBlock({
           }}
         >
           {/* The code keeps its accessible name; the caption only repeats it visually. */}
-          <Typography variant="s3" color="text.secondary" aria-hidden noWrap sx={{ minWidth: 0 }}>
+          <Typography
+            variant="s3"
+            color="text.secondary"
+            aria-hidden
+            noWrap
+            sx={{ minWidth: 0 }}
+          >
             {label}
           </Typography>
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexShrink: 0 }}>{control}</Box>
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: 1,
+              flexShrink: 0,
+            }}
+          >
+            {control}
+          </Box>
         </Box>
       ) : (
         <Box

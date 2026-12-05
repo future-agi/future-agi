@@ -47,7 +47,9 @@ describe.each(["chat", "markdown"])(
     it.each(malformedRoles)(
       "does not crash when a later attribute reply has a %s role",
       (_kind, role) => {
-        expect(() => render(preview(mode, outputAttributes(role)))).not.toThrow();
+        expect(() =>
+          render(preview(mode, outputAttributes(role))),
+        ).not.toThrow();
         expect(screen.getByText(prompt)).toBeVisible();
         expect(screen.getByText(firstReply)).toBeVisible();
       },

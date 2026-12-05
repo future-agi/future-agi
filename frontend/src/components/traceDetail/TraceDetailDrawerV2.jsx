@@ -205,19 +205,38 @@ export function useTraceSkillsDetail({ traceId, projectId, enabled }) {
     queryKey: ["observe", "trace-skills-detail", projectId, traceId],
     queryFn: async ({ signal }) => {
       const url = traceSkillsEndpoint();
-      const detail = { skills: [], failed: [], contexts: [], linked_not_loaded: [], linked_version_differences: [] };
+      const detail = {
+        skills: [],
+        failed: [],
+        contexts: [],
+        linked_not_loaded: [],
+        linked_version_differences: [],
+      };
       let cursor;
       const seenCursors = new Set();
       do {
-        const response = await axios.post(url, {
-          projection: "detail", project_id: projectId, trace_id: traceId,
-          ...(cursor ? { cursor } : {}),
-        }, { signal });
+        const response = await axios.post(
+          url,
+          {
+            projection: "detail",
+            project_id: projectId,
+            trace_id: traceId,
+            ...(cursor ? { cursor } : {}),
+          },
+          { signal },
+        );
         const page = response.data.result;
-        for (const key of ["skills", "failed", "contexts", "linked_not_loaded"]) {
+        for (const key of [
+          "skills",
+          "failed",
+          "contexts",
+          "linked_not_loaded",
+        ]) {
           detail[key].push(...page[key]);
         }
-        detail.linked_version_differences.push(...(page.linked_version_differences ?? []));
+        detail.linked_version_differences.push(
+          ...(page.linked_version_differences ?? []),
+        );
         detail.coverage = page.coverage;
         cursor = page.next_cursor;
         if (cursor && (seenCursors.has(cursor) || seenCursors.size >= 100)) {
@@ -279,7 +298,14 @@ export function TraceSkillsStrip({ query, onSelectSpan }) {
   if (!chipText) return null;
   const failedCount = detail.failed.length;
   return (
-    <Box sx={{ px: 2, py: 0.75, borderBottom: "1px solid", borderColor: "divider" }}>
+    <Box
+      sx={{
+        px: 2,
+        py: 0.75,
+        borderBottom: "1px solid",
+        borderColor: "divider",
+      }}
+    >
       <Chip
         size="small"
         clickable
@@ -341,13 +367,14 @@ export function TraceSkillsStrip({ query, onSelectSpan }) {
                   {row.name || OBSERVE_SKILL_COPY.unknownSkill}
                 </Typography>
                 <Chip size="small" label={versionName(row.version)} />
-                {asked && <Chip size="small" variant="outlined" label={asked} />}
+                {asked && (
+                  <Chip size="small" variant="outlined" label={asked} />
+                )}
                 {row.evidence && (
                   <Chip
                     size="small"
                     variant="outlined"
                     label={ownName(EVIDENCE, row.evidence, row.evidence)}
-
                   />
                 )}
                 {row.agent &&
@@ -380,35 +407,37 @@ export function TraceSkillsStrip({ query, onSelectSpan }) {
                     {OBSERVE_SKILL_COPY.loadsCount(row.loads)}
                   </Typography>
                 )}
-                {row.digestStatus && <Tooltip
-                  title={
-                    row.digestStatus === "mismatch"
-                      ? CONTENTS_MISMATCH
-                      : OBSERVE_SKILL_COPY.digestVerified
-                  }
-                >
-                  <Box component="span" sx={{ display: "inline-flex" }}>
-                    <Iconify
-                      icon={
-                        row.digestStatus === "mismatch"
-                          ? "solar:danger-triangle-linear"
-                          : "solar:check-circle-linear"
-                      }
-                      width={14}
-                      sx={{
-                        color:
+                {row.digestStatus && (
+                  <Tooltip
+                    title={
+                      row.digestStatus === "mismatch"
+                        ? CONTENTS_MISMATCH
+                        : OBSERVE_SKILL_COPY.digestVerified
+                    }
+                  >
+                    <Box component="span" sx={{ display: "inline-flex" }}>
+                      <Iconify
+                        icon={
                           row.digestStatus === "mismatch"
-                            ? "warning.main"
-                            : "text.secondary",
-                      }}
-                      aria-label={
-                        row.digestStatus === "mismatch"
-                          ? CONTENTS_MISMATCH
-                          : OBSERVE_SKILL_COPY.digestVerified
-                      }
-                    />
-                  </Box>
-                </Tooltip>}
+                            ? "solar:danger-triangle-linear"
+                            : "solar:check-circle-linear"
+                        }
+                        width={14}
+                        sx={{
+                          color:
+                            row.digestStatus === "mismatch"
+                              ? "warning.main"
+                              : "text.secondary",
+                        }}
+                        aria-label={
+                          row.digestStatus === "mismatch"
+                            ? CONTENTS_MISMATCH
+                            : OBSERVE_SKILL_COPY.digestVerified
+                        }
+                      />
+                    </Box>
+                  </Tooltip>
+                )}
                 {howHref && (
                   <Typography
                     variant="caption"
@@ -447,8 +476,13 @@ export function TraceSkillsStrip({ query, onSelectSpan }) {
           ))}
         </Stack>
         {detail.versionDifferences.map((row) => (
-          <Typography key={JSON.stringify(row)} variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5, px: 1 }}>
-            {`${row.name}: loaded ${row.loaded.map(versionName).join(', ')}; ${row.context} ${versionName(row.contextVersion)} links to ${versionName(row.linked)}.`}
+          <Typography
+            key={JSON.stringify(row)}
+            variant="caption"
+            color="text.secondary"
+            sx={{ display: "block", mt: 0.5, px: 1 }}
+          >
+            {`${row.name}: loaded ${row.loaded.map(versionName).join(", ")}; ${row.context} ${versionName(row.contextVersion)} links to ${versionName(row.linked)}.`}
           </Typography>
         ))}
         {detail.linkedNotLoaded.length > 0 && detail.context && (
@@ -480,7 +514,8 @@ export function TraceSkillsStrip({ query, onSelectSpan }) {
               to={`/dashboard/skills/contexts/${detail.context.id}`}
               sx={{ color: "primary.main" }}
             >
-              {detail.context.name || OBSERVE_SKILL_COPY.shortId(detail.context.id)}
+              {detail.context.name ||
+                OBSERVE_SKILL_COPY.shortId(detail.context.id)}
               {detail.context.version != null
                 ? ` ${versionName(detail.context.version)}`
                 : ""}
@@ -490,7 +525,6 @@ export function TraceSkillsStrip({ query, onSelectSpan }) {
                 size="small"
                 variant="outlined"
                 label={`${OBSERVE_SKILL_COPY.connectedApp}: ${detail.context.bindingName || OBSERVE_SKILL_COPY.shortId(detail.context.bindingId)}`}
-
               />
             )}
           </Stack>
@@ -1278,9 +1312,10 @@ const TraceDetailDrawerV2 = ({
         sx={coveredDrawerSx(covered)}
         PaperProps={{
           sx: {
-            width: isFullscreen || isPhone
-              ? `calc(100vw - ${falconOffsetPx}px)`
-              : `${drawerWidth}vw`,
+            width:
+              isFullscreen || isPhone
+                ? `calc(100vw - ${falconOffsetPx}px)`
+                : `${drawerWidth}vw`,
             maxWidth: "100vw",
             height: "100vh",
             position: "fixed",
@@ -1606,9 +1641,10 @@ const TraceDetailDrawerV2 = ({
           sx={{
             flex: 1,
             display: "flex",
-            flexDirection: isImagineActive || viewMode === "timeline" || isPhone
-              ? "column"
-              : "row",
+            flexDirection:
+              isImagineActive || viewMode === "timeline" || isPhone
+                ? "column"
+                : "row",
             overflow: "hidden",
           }}
         >

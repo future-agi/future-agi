@@ -3,7 +3,9 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, screen } from "src/utils/test-utils";
 import ShowModelTools from "../ShowModelTools";
 
-const hookState = vi.hoisted(() => ({ value: { data: undefined, isLoading: false } }));
+const hookState = vi.hoisted(() => ({
+  value: { data: undefined, isLoading: false },
+}));
 
 // The component reads runPromptOptions?.available_tools (snake_case from the API).
 vi.mock("src/api/develop/develop-detail", () => ({

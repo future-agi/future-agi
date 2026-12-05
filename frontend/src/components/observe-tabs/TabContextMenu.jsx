@@ -56,9 +56,12 @@ const TabContextMenu = ({
           }
         },
         onError: (err) =>
-          enqueueSnackbar(getRequestErrorMessage(err, "Failed to duplicate view"), {
-            variant: "error",
-          }),
+          enqueueSnackbar(
+            getRequestErrorMessage(err, "Failed to duplicate view"),
+            {
+              variant: "error",
+            },
+          ),
       },
     );
     onClose();
@@ -131,10 +134,7 @@ const TabContextMenu = ({
 
         <Divider />
 
-        <MenuItem
-          onClick={() => setDeleteConfirmOpen(true)}
-          dense
-        >
+        <MenuItem onClick={() => setDeleteConfirmOpen(true)} dense>
           <ListItemIcon sx={{ color: "inherit" }}>
             <Iconify icon="solar:trash-bin-trash-linear" width={16} />
           </ListItemIcon>

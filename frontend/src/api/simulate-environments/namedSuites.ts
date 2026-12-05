@@ -134,7 +134,9 @@ function useRefreshAfterSuiteChange(environmentId: string) {
   const queryClient = useQueryClient();
   return () =>
     Promise.all([
-      queryClient.invalidateQueries({ queryKey: namedSuitesKey(environmentId) }),
+      queryClient.invalidateQueries({
+        queryKey: namedSuitesKey(environmentId),
+      }),
       queryClient.invalidateQueries({
         queryKey: harnessScenariosListKey(environmentId),
       }),

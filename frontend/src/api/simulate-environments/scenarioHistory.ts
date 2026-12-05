@@ -38,8 +38,7 @@ export const TRIAL_OUTCOME = {
   INCONCLUSIVE: "inconclusive",
 } as const;
 
-export type TrialOutcome =
-  (typeof TRIAL_OUTCOME)[keyof typeof TRIAL_OUTCOME];
+export type TrialOutcome = (typeof TRIAL_OUTCOME)[keyof typeof TRIAL_OUTCOME];
 
 export const SCENARIO_HISTORY_DEFAULT_LIMIT = 25;
 export const SCENARIO_RUNS_DEFAULT_LIMIT = 10;
@@ -169,7 +168,8 @@ function serializeQueryParams(params: Record<string, unknown>): string {
 export const scenarioHistoryKey = (
   environmentId: string | null | undefined,
   params: ScenarioHistoryQueryParams = {},
-) => ["harness-environment", environmentId, "scenarios-history", params] as const;
+) =>
+  ["harness-environment", environmentId, "scenarios-history", params] as const;
 
 export const scenarioRunsKey = (
   environmentId: string | null | undefined,
@@ -251,9 +251,7 @@ export function useScenarioRuns(
 ) {
   const limit = options.limit ?? SCENARIO_RUNS_DEFAULT_LIMIT;
   const enabled =
-    Boolean(environmentId) &&
-    Boolean(scenarioKey) &&
-    (options.enabled ?? true);
+    Boolean(environmentId) && Boolean(scenarioKey) && (options.enabled ?? true);
   return useQuery({
     queryKey: scenarioRunsKey(environmentId, scenarioKey, limit),
     queryFn: () =>

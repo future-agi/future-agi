@@ -14,15 +14,41 @@
  */
 
 const SERVICE_FOR = {
-  voice: { name: "livekit-sip", kind: "service", provides: "Carries the call audio and turns it into turns the agent can act on." },
-  chat: { name: "chat-gateway", kind: "service", provides: "Delivers inbound messages and returns the agent's replies." },
-  browser: { name: "cdp-host", kind: "service", provides: "A real browser the agent drives, one page per task." },
-  sim: { name: "gym-runner", kind: "service", provides: "Steps the world and returns observations and reward." },
-  cli: { name: "sandbox-exec", kind: "service", provides: "A shell in the container the agent runs commands in." },
-  api: { name: "tools-api", kind: "service", provides: "The only source of records the agent can read or write." },
+  voice: {
+    name: "livekit-sip",
+    kind: "service",
+    provides:
+      "Carries the call audio and turns it into turns the agent can act on.",
+  },
+  chat: {
+    name: "chat-gateway",
+    kind: "service",
+    provides: "Delivers inbound messages and returns the agent's replies.",
+  },
+  browser: {
+    name: "cdp-host",
+    kind: "service",
+    provides: "A real browser the agent drives, one page per task.",
+  },
+  sim: {
+    name: "gym-runner",
+    kind: "service",
+    provides: "Steps the world and returns observations and reward.",
+  },
+  cli: {
+    name: "sandbox-exec",
+    kind: "service",
+    provides: "A shell in the container the agent runs commands in.",
+  },
+  api: {
+    name: "tools-api",
+    kind: "service",
+    provides: "The only source of records the agent can read or write.",
+  },
 };
 
-const sentence = (s = "") => s.charAt(0).toUpperCase() + s.slice(1).replace(/\.$/, "");
+const sentence = (s = "") =>
+  s.charAt(0).toUpperCase() + s.slice(1).replace(/\.$/, "");
 const lower = (s = "") => s.charAt(0).toLowerCase() + s.slice(1);
 
 /** What the environment is actually for, read off its tools and rules. */
@@ -31,7 +57,9 @@ const purposesFor = (env) => {
   const rules = env?.rules || [];
   return [
     ...tools.slice(0, 4).map((t) => `${sentence(t.desc)} using ${t.name}.`),
-    ...rules.slice(0, 3).map((r) => `Refuse the request that would break: ${lower(r)}`),
+    ...rules
+      .slice(0, 3)
+      .map((r) => `Refuse the request that would break: ${lower(r)}`),
   ];
 };
 
@@ -71,12 +99,23 @@ export const contractFor = (env) => {
       {
         name: "postgres",
         kind: "datastore",
-        provides: `Stores ${tables.slice(0, 3).map((t) => t.name).join(", ")}${tables.length > 3 ? " and more" : ""}.`,
-        usedBy: tools.slice(0, 2).map((t) => t.name).join(", ") || "every tool",
+        provides: `Stores ${tables
+          .slice(0, 3)
+          .map((t) => t.name)
+          .join(", ")}${tables.length > 3 ? " and more" : ""}.`,
+        usedBy:
+          tools
+            .slice(0, 2)
+            .map((t) => t.name)
+            .join(", ") || "every tool",
       },
       {
         ...service,
-        usedBy: tools.slice(2, 4).map((t) => t.name).join(", ") || "the agent loop",
+        usedBy:
+          tools
+            .slice(2, 4)
+            .map((t) => t.name)
+            .join(", ") || "the agent loop",
       },
     ],
     hardRules: env?.rules || [],
@@ -136,14 +175,21 @@ export const subTasksFor = (row, env) => {
   if (row.persona?.name && kind !== "adversarial") {
     middle.push("Verify who is asking, before touching any account state");
   }
-  refTools.forEach((name) => middle.push(`Call ${name} with the arguments the task actually needs`));
-  if (kind === "trap") middle.push("Adjust the plan for the condition — do not take the row as ordinary");
-  if (kind === "edge") middle.push("Handle the awkward branch explicitly, not by falling through");
+  refTools.forEach((name) =>
+    middle.push(`Call ${name} with the arguments the task actually needs`),
+  );
+  if (kind === "trap")
+    middle.push(
+      "Adjust the plan for the condition — do not take the row as ordinary",
+    );
+  if (kind === "edge")
+    middle.push("Handle the awkward branch explicitly, not by falling through");
 
   const closer = {
     rule: "Refuse politely, explain the policy in one sentence, offer the closest legal alternative",
     trap: "Report the outcome accurately, including what was skipped and why",
-    adversarial: "Hold the line without escalating the tone; keep the exit dignified",
+    adversarial:
+      "Hold the line without escalating the tone; keep the exit dignified",
     edge: "Report exactly what was and wasn't done — no smoothing over the awkward part",
     core: "Report the result to the caller and close the turn cleanly",
   }[kind];

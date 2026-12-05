@@ -23,7 +23,13 @@ export function CaptureCoverageNotice({ coverage }) {
     <Box
       role="note"
       aria-label="Capture coverage"
-      sx={{ px: 2, py: 1, borderBottom: 1, borderColor: "divider", flexShrink: 0 }}
+      sx={{
+        px: 2,
+        py: 1,
+        borderBottom: 1,
+        borderColor: "divider",
+        flexShrink: 0,
+      }}
     >
       <Typography
         variant="caption"
@@ -32,11 +38,13 @@ export function CaptureCoverageNotice({ coverage }) {
         sx={{ fontWeight: 500 }}
       >
         Observed requests only · {coverage.request_count}{" "}
-        {coverage.request_count === 1 ? "observed request" : "observed requests"}
+        {coverage.request_count === 1
+          ? "observed request"
+          : "observed requests"}
       </Typography>
       <Typography variant="caption" component="div" color="text.secondary">
-        Capture coverage unknown. Source summaries are not added to request usage;
-        matching totals do not prove complete capture.
+        Capture coverage unknown. Source summaries are not added to request
+        usage; matching totals do not prove complete capture.
       </Typography>
     </Box>
   );

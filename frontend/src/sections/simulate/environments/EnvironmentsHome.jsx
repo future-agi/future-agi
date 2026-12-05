@@ -6,6 +6,8 @@ import Iconify from "src/components/iconify";
 import PageHeader from "src/components/page-header";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import useEnvironmentsTab from "./hooks/useEnvironmentsTab";
+import useSimulationAccess from "./hooks/useSimulationAccess";
+import ViewerLock from "./components/ViewerLock";
 import { resetEnvironmentsEntryState } from "./store/useEnvironmentsStore";
 import MyEnvironmentsTab from "./MyEnvironmentsTab";
 import { useMyEnvironments } from "src/api/simulate-environments/environments";
@@ -14,6 +16,8 @@ import PersonasTab from "./PersonasTab";
 import BuildEnvironmentDrawer from "./buildDrawer/BuildEnvironmentDrawer";
 import { BUILD_PARAM } from "./buildDrawer/buildDraft";
 import { ENTRY_TAB, ENVIRONMENTS_HEADER } from "./environmentOptions";
+import ImportBenchmarkDialog from "./benchmarks/ImportBenchmarkDialog";
+import { BENCHMARK_COPY } from "./benchmarks/benchmarkCopy";
 import {
   readReturnToIssue,
   saveReturnToIssue,
@@ -57,6 +61,8 @@ MyEnvironmentsLabel.propTypes = {
 
 export default function EnvironmentsHome() {
   const { tab, setTab, opensBuild } = useEnvironmentsTab();
+  const { canEdit } = useSimulationAccess();
+  const [importOpen, setImportOpen] = useState(false);
   const TabPanel = TAB_PANELS[tab];
   const [params, setParams] = useSearchParams();
   const location = useLocation();
@@ -175,17 +181,39 @@ export default function EnvironmentsHome() {
             : ENVIRONMENTS_HEADER.subtitle
         }
         actions={
-          hideHeaderBuildButton ? null : (
-            <Button
-              size="small"
-              variant="contained"
-              color="primary"
-              startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
-              onClick={() => setBuildWay("")}
-            >
-              Build environment
-            </Button>
-          )
+          <Stack
+            direction="row"
+            spacing={1}
+            alignItems="center"
+            flexWrap="wrap"
+            useFlexGap
+          >
+            <ViewerLock locked={!canEdit} title={BENCHMARK_COPY.viewerImport}>
+              <Button
+                size="small"
+                variant="outlined"
+                disabled={!canEdit}
+                startIcon={<Iconify icon="solar:import-linear" width={14} />}
+                onClick={() => setImportOpen(true)}
+                sx={{ color: "text.primary", borderColor: "divider" }}
+              >
+                {BENCHMARK_COPY.importButton}
+              </Button>
+            </ViewerLock>
+            {!hideHeaderBuildButton && (
+              <Button
+                size="small"
+                variant="contained"
+                color="primary"
+                startIcon={
+                  <Iconify icon="solar:add-circle-linear" width={14} />
+                }
+                onClick={() => setBuildWay("")}
+              >
+                Build environment
+              </Button>
+            )}
+          </Stack>
         }
       />
 
@@ -237,6 +265,12 @@ export default function EnvironmentsHome() {
           setBuildWay(null);
         }}
       />
+      {importOpen && (
+        <ImportBenchmarkDialog
+          open={importOpen}
+          onClose={() => setImportOpen(false)}
+        />
+      )}
     </Box>
   );
 }

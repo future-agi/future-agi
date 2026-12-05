@@ -7,7 +7,9 @@ import SummaryBar from "./SummaryBar";
 import BreakdownRow from "./BreakdownRow";
 
 const EvalSingleRow = ({ evalRow, onSelectSpan }) => (
-  <Box sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, p: 1 }}>
+  <Box
+    sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, p: 1 }}
+  >
     <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, pb: 0.5 }}>
       <EvalTargetGlyph targetType={evalRow.target_type} />
       <Typography variant="subtitle2" sx={{ flex: 1 }}>
@@ -25,6 +27,9 @@ const EvalSingleRow = ({ evalRow, onSelectSpan }) => (
   </Box>
 );
 
-EvalSingleRow.propTypes = { evalRow: PropTypes.object.isRequired, onSelectSpan: PropTypes.func };
+EvalSingleRow.propTypes = {
+  evalRow: PropTypes.object.isRequired,
+  onSelectSpan: PropTypes.func,
+};
 
 export default EvalSingleRow;

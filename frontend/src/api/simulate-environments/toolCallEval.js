@@ -13,7 +13,8 @@ export function useToolCallEval() {
     meta: { errorHandled: true },
     mutationFn: ({ envId, enabled }) => setToolCallEvaluation(envId, enabled),
     onSuccess: (detail, { envId }) => {
-      if (detail) queryClient.setQueryData(harnessEnvironmentKey(envId), detail);
+      if (detail)
+        queryClient.setQueryData(harnessEnvironmentKey(envId), detail);
     },
   });
 }

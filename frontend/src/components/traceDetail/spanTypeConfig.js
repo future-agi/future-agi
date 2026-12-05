@@ -112,7 +112,14 @@ export const SPAN_NAME_CONFIG = {
 export const getSpanTypeConfig = (type, name) => {
   const base = getTypeConfig(type);
   const override = SPAN_NAME_CONFIG[name];
-  return override ? { ...base, color: override.color, mdiIcon: override.mdiIcon, nameLabel: override.label } : base;
+  return override
+    ? {
+        ...base,
+        color: override.color,
+        mdiIcon: override.mdiIcon,
+        nameLabel: override.label,
+      }
+    : base;
 };
 
 /**

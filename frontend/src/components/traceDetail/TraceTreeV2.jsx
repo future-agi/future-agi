@@ -701,10 +701,13 @@ const TraceTreeV2 = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [showTimingLocal, setShowTimingLocal] = useState(false);
   const showTimingSpans = showTimingProp ?? showTimingLocal;
-  const setShowTimingSpans = useCallback((show) => {
-    setShowTimingLocal(show);
-    onTimingVisibilityChange?.(show);
-  }, [onTimingVisibilityChange]);
+  const setShowTimingSpans = useCallback(
+    (show) => {
+      setShowTimingLocal(show);
+      onTimingVisibilityChange?.(show);
+    },
+    [onTimingVisibilityChange],
+  );
   const timingIds = useMemo(() => timingSpanIds(spans || []), [spans]);
   const visibleSpans = useMemo(
     () => (showTimingSpans ? spans : withoutTimingSpans(spans || [])),

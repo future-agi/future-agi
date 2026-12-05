@@ -29,7 +29,10 @@ describe("useDownloadKnowledgeBaseFile", () => {
     const { result } = renderDownload();
     let received;
     await act(async () => {
-      received = await result.current.mutateAsync({ kbId: "collection-id", fileId: "file-id" });
+      received = await result.current.mutateAsync({
+        kbId: "collection-id",
+        fileId: "file-id",
+      });
     });
     expect(received).toBe(blob);
     expect(get).toHaveBeenCalledExactlyOnceWith(
@@ -44,8 +47,12 @@ describe("useDownloadKnowledgeBaseFile", () => {
     const get = vi.spyOn(axios, "get").mockRejectedValue(refusal);
     const { result } = renderDownload();
     await act(async () => {
-      await expect(result.current.mutateAsync({ kbId: "collection-id", fileId: "file-id" }))
-        .rejects.toBe(refusal);
+      await expect(
+        result.current.mutateAsync({
+          kbId: "collection-id",
+          fileId: "file-id",
+        }),
+      ).rejects.toBe(refusal);
     });
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(result.current.data).toBeUndefined();

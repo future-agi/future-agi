@@ -20,7 +20,11 @@ export const useGetTraceDetail = (
   return useQuery({
     // Keep the trace-ID prefix used by narrow mutation invalidations.
     queryKey: [
-      "trace-detail", traceId, projectId, testExecutionId, "capture-coverage-v1",
+      "trace-detail",
+      traceId,
+      projectId,
+      testExecutionId,
+      "capture-coverage-v1",
     ].filter(Boolean),
     queryFn: () =>
       axios.get(endpoints.project.getTrace(traceId), {

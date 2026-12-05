@@ -124,6 +124,10 @@ class HarnessReleaseSerializer(serializers.Serializer):
         required=False,
         help_text="Pinned container image provenance when built from a container image.",
     )
+    benchmark_release = serializers.DictField(
+        allow_null=True,
+        required=False,
+    )
 
 
 class HarnessReleaseListResponseSerializer(serializers.Serializer):

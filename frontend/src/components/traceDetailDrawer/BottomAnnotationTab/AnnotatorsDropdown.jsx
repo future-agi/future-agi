@@ -177,7 +177,6 @@ const AnnotatorsPopover = ({
                     width: 24,
                     height: 24,
 
-
                     padding: 1,
                     fontSize: "12px",
                   }}

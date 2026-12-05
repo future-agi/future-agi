@@ -256,7 +256,9 @@ describe("Scores API contract", () => {
         "existing_notes",
         "existing_label_notes",
       ];
-      const available = arrayItemKeys(ModelHubAnnotationQueuesForSourceResponse);
+      const available = arrayItemKeys(
+        ModelHubAnnotationQueuesForSourceResponse,
+      );
       expect(available).toEqual(expect.arrayContaining(consumed));
     });
   });

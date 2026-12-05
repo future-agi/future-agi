@@ -17,7 +17,11 @@ const hostedUS = {
     region: "us",
     available_regions: [
       { code: "us", label: "US (Ohio)", app_url: "https://app.futureagi.com" },
-      { code: "eu", label: "EU (Frankfurt)", app_url: "https://eu.futureagi.com" },
+      {
+        code: "eu",
+        label: "EU (Frankfurt)",
+        app_url: "https://eu.futureagi.com",
+      },
     ],
   },
 };
@@ -62,7 +66,10 @@ describe("RegionSelect", () => {
 
   it.each([
     ["cloud is false", { cloud: false }],
-    ["only one region is available", { available_regions: [hostedUS.result.available_regions[0]] }],
+    [
+      "only one region is available",
+      { available_regions: [hostedUS.result.available_regions[0]] },
+    ],
   ])("is hidden when %s", async (_description, overrides) => {
     axios.get.mockResolvedValue({
       data: { ...hostedUS, result: { ...hostedUS.result, ...overrides } },

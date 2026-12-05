@@ -187,7 +187,11 @@ function schemaToZod(schema, options = {}) {
 
   if (schema["x-anyOf"]) {
     return nullableIfNeeded(
-      z.union(schema["x-anyOf"].map((alternative) => schemaToZod(alternative, options))),
+      z.union(
+        schema["x-anyOf"].map((alternative) =>
+          schemaToZod(alternative, options),
+        ),
+      ),
       schema,
     );
   }

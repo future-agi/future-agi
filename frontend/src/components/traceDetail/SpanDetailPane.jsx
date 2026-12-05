@@ -28,7 +28,7 @@ import {
   formatCost,
   formatTokenCount,
 } from "src/sections/projects/LLMTracing/formatters";
-import Markdown from "react-markdown";
+import Markdown from "src/utils/safe-markdown";
 import {
   JsonView,
   allExpanded,
@@ -41,11 +41,11 @@ import { enqueueSnackbar } from "notistack";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
-import ContextTraceCaptureAction from 'src/sections/skills/contexts/ContextTraceCaptureAction';
+import ContextTraceCaptureAction from "src/sections/skills/contexts/ContextTraceCaptureAction";
 import {
   contextHintFrom,
   physicalCaptureRef,
-} from 'src/sections/skills/contexts/physical-capture-ref';
+} from "src/sections/skills/contexts/physical-capture-ref";
 import { Link as RouterLink } from "react-router-dom";
 import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
 import {
@@ -1800,7 +1800,9 @@ export function SkillSpanSection({ span, projectId, beforeFirstLoad }) {
         </Typography>
         <Stack spacing={0.5}>
           <SkillCardRow
-            label={identity.failed ? SKILL_CARD.nameAsReported : SKILL_CARD.name}
+            label={
+              identity.failed ? SKILL_CARD.nameAsReported : SKILL_CARD.name
+            }
           >
             {identity.name || OBSERVE_SKILL_COPY.unknownSkill}
           </SkillCardRow>
@@ -1825,30 +1827,48 @@ export function SkillSpanSection({ span, projectId, beforeFirstLoad }) {
               </Stack>
             </SkillCardRow>
           )}
-          {asked && <SkillCardRow label={SKILL_CARD.askedFor}>{asked}</SkillCardRow>}
-          {identity.via && <SkillCardRow label={SKILL_CARD.via}>{viaName(identity.via)}</SkillCardRow>}
+          {asked && (
+            <SkillCardRow label={SKILL_CARD.askedFor}>{asked}</SkillCardRow>
+          )}
+          {identity.via && (
+            <SkillCardRow label={SKILL_CARD.via}>
+              {viaName(identity.via)}
+            </SkillCardRow>
+          )}
           {!identity.failed && identity.evidence && (
             <SkillCardRow label={SKILL_CARD.evidence}>
               {ownName(EVIDENCE, identity.evidence, identity.evidence)}
             </SkillCardRow>
           )}
           {!identity.failed && yesNo(identity.cached) && (
-            <SkillCardRow label={SKILL_CARD.cached}>{yesNo(identity.cached)}</SkillCardRow>
+            <SkillCardRow label={SKILL_CARD.cached}>
+              {yesNo(identity.cached)}
+            </SkillCardRow>
           )}
           {!identity.failed && identity.rootFile !== null && (
             <SkillCardRow label={SKILL_CARD.rootFile}>
-              {identity.rootFile ? SKILL_CARD.rootFileYes : SKILL_CARD.rootFileNo}
+              {identity.rootFile
+                ? SKILL_CARD.rootFileYes
+                : SKILL_CARD.rootFileNo}
             </SkillCardRow>
           )}
           {!identity.failed && identity.files != null && (
-            <SkillCardRow label={SKILL_CARD.files}>{identity.files}</SkillCardRow>
+            <SkillCardRow label={SKILL_CARD.files}>
+              {identity.files}
+            </SkillCardRow>
           )}
           {!identity.failed && identity.bytes != null && (
-            <SkillCardRow label={SKILL_CARD.bytes}>{identity.bytes}</SkillCardRow>
+            <SkillCardRow label={SKILL_CARD.bytes}>
+              {identity.bytes}
+            </SkillCardRow>
           )}
           {identity.failed && (
             <SkillCardRow label={SKILL_CARD.errorType}>
-              {ownName(ERROR_TYPE_DETAIL, identity.errorType, ERROR_TYPE_DETAIL.other)}
+              {ownName(
+                ERROR_TYPE_DETAIL,
+                identity.errorType,
+                ERROR_TYPE_DETAIL.other,
+              )}
             </SkillCardRow>
           )}
           {identity.failed && (
@@ -1858,7 +1878,12 @@ export function SkillSpanSection({ span, projectId, beforeFirstLoad }) {
           )}
         </Stack>
         {(versionHref || tracesHref) && (
-          <Stack direction="row" spacing={2} sx={{ mt: 1, flexWrap: "wrap" }} useFlexGap>
+          <Stack
+            direction="row"
+            spacing={2}
+            sx={{ mt: 1, flexWrap: "wrap" }}
+            useFlexGap
+          >
             {versionHref && (
               <Typography
                 variant="caption"
@@ -1894,10 +1919,19 @@ export function SkillSpanSection({ span, projectId, beforeFirstLoad }) {
     >
       {ran.refs.length > 0 && (
         <>
-          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ fontWeight: 600 }}
+          >
             {RAN_AFTER_LOADING}
           </Typography>
-          <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: "wrap" }}>
+          <Stack
+            direction="row"
+            spacing={0.5}
+            useFlexGap
+            sx={{ flexWrap: "wrap" }}
+          >
             {ran.refs.map((ref) => (
               <Chip
                 key={ref.ref}
@@ -2203,7 +2237,8 @@ const SpanDetailPane = ({
         variant="scrollable"
         scrollButtons="auto"
         allowScrollButtonsMobile
-        sx={{ boxShadow: "none",
+        sx={{
+          boxShadow: "none",
           borderBottom: "1px solid",
           borderColor: "divider",
           "& .MuiTabs-flexContainer": { gap: 0 },
@@ -2407,52 +2442,52 @@ const SpanDetailPane = ({
               />
             )}
             <EvalsTabView
-            evals={collectAllEvalsFromEntry(entry)}
-            onSelectSpan={onSelectSpan}
-            emptyMessage="No evaluations for this span or its children"
-            showErrorLocalization={!readOnly}
-            showFixWithFalcon={!readOnly}
-            onFixWithFalcon={({ level, ev, failingEvals, allEvals }) => {
-              const traceId = span?.trace;
-              if (level === "eval" && ev) {
+              evals={collectAllEvalsFromEntry(entry)}
+              onSelectSpan={onSelectSpan}
+              emptyMessage="No evaluations for this span or its children"
+              showErrorLocalization={!readOnly}
+              showFixWithFalcon={!readOnly}
+              onFixWithFalcon={({ level, ev, failingEvals, allEvals }) => {
+                const traceId = span?.trace;
+                if (level === "eval" && ev) {
+                  openFixWithFalcon({
+                    level: "eval",
+                    context: {
+                      trace_id: traceId,
+                      span_id: ev.spanId || ev.observation_span_id || span?.id,
+                      eval_log_id: ev.eval_log_id || ev.cell_id || ev.log_id,
+                      custom_eval_config_id:
+                        ev.custom_eval_config_id || ev.eval_config_id,
+                      eval_name: ev.eval_name,
+                      score: ev.score,
+                      explanation: ev.explanation || ev.eval_explanation,
+                      span_name: ev.spanName,
+                      project_id: projectId,
+                    },
+                  });
+                  return;
+                }
+                // Span-level or trace-level — include pass/fail summary so
+                // Falcon can gate (no fabricated failures when everything passes).
+                const total = (allEvals || []).length;
+                const passCount = (allEvals || []).filter(
+                  (e) => e.score != null && e.score >= 50,
+                ).length;
                 openFixWithFalcon({
-                  level: "eval",
+                  level: isRootSpan ? "trace" : "span",
                   context: {
                     trace_id: traceId,
-                    span_id: ev.spanId || ev.observation_span_id || span?.id,
-                    eval_log_id: ev.eval_log_id || ev.cell_id || ev.log_id,
-                    custom_eval_config_id:
-                      ev.custom_eval_config_id || ev.eval_config_id,
-                    eval_name: ev.eval_name,
-                    score: ev.score,
-                    explanation: ev.explanation || ev.eval_explanation,
-                    span_name: ev.spanName,
+                    span_id: isRootSpan ? undefined : span?.id,
+                    span_name: isRootSpan ? undefined : span?.name,
+                    evals_summary: `${passCount}/${total} passed`,
+                    failing_evals: (failingEvals || []).map((e) => ({
+                      name: e.eval_name,
+                      score: e.score,
+                    })),
                     project_id: projectId,
                   },
                 });
-                return;
-              }
-              // Span-level or trace-level — include pass/fail summary so
-              // Falcon can gate (no fabricated failures when everything passes).
-              const total = (allEvals || []).length;
-              const passCount = (allEvals || []).filter(
-                (e) => e.score != null && e.score >= 50,
-              ).length;
-              openFixWithFalcon({
-                level: isRootSpan ? "trace" : "span",
-                context: {
-                  trace_id: traceId,
-                  span_id: isRootSpan ? undefined : span?.id,
-                  span_name: isRootSpan ? undefined : span?.name,
-                  evals_summary: `${passCount}/${total} passed`,
-                  failing_evals: (failingEvals || []).map((e) => ({
-                    name: e.eval_name,
-                    score: e.score,
-                  })),
-                  project_id: projectId,
-                },
-              });
-            }}
+              }}
             />
           </>
         )}

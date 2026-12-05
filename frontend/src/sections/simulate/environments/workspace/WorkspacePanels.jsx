@@ -96,17 +96,27 @@ export default function WorkspacePanels({
   // count comes with the environment, so it stands in until the list loads;
   // it can run high once loaded, since a deleted run leaves its job behind.
   const historyUnknown = runCount == null && (runsLoading || !!runsError);
-  const runsTotal = historyUnknown ? overviewCounts?.runs : runCount ?? runs.length;
+  const runsTotal = historyUnknown
+    ? overviewCounts?.runs
+    : runCount ?? runs.length;
   // A failed first read is not an empty history. Leave the requested tab open
   // so the user can retry there; a successful zero still hides the tab.
   const showRuns = runsTotal > 0 || (historyUnknown && tab === "runs");
   // Improvements appears once the environment has a fix, the same way Runs does.
   // A backed environment whose list failed to load keeps it, so the tab says why.
-  const { count: fixCount, isLoading: fixesLoading, error: fixesError } = useEnvironmentFixRuns(env?.id);
+  const {
+    count: fixCount,
+    isLoading: fixesLoading,
+    error: fixesError,
+  } = useEnvironmentFixRuns(env?.id);
   const showImprovements =
-    fixCount > 0 || (fixesLoading && tab === "improvements") || (backed && !!fixesError);
-  // Versions appears only while versioning is switched on for this environment.
-  const showVersions = Boolean(env?.versioning?.enabled);
+    fixCount > 0 ||
+    (fixesLoading && tab === "improvements") ||
+    (backed && !!fixesError);
+  // Versions appears while versioning is on or an upstream benchmark update is available.
+  const showVersions = Boolean(
+    env?.versioning?.enabled || env?.upstreamUpdate?.available,
+  );
   // Alignment exists only on a composition: a released environment bound to the agent.
   const tabs = WORKSPACE_TABS.filter(
     (t) =>
@@ -386,6 +396,7 @@ WorkspacePanels.propTypes = {
       testExecutionId: PropTypes.string,
     }),
     versioning: PropTypes.shape({ enabled: PropTypes.bool }),
+    upstreamUpdate: PropTypes.shape({ available: PropTypes.bool }),
     actorsTab: PropTypes.oneOf(["edit", "list"]),
     buildStatus: PropTypes.string,
   }).isRequired,

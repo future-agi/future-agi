@@ -45,38 +45,59 @@ const MODALITY_FOR = {
 
 export const ADAPTERS = [
   {
-    id: "chat", label: "Chat", icon: "solar:chat-round-line-linear", color: BUILD_TONES.blue,
+    id: "chat",
+    label: "Chat",
+    icon: "solar:chat-round-line-linear",
+    color: BUILD_TONES.blue,
     blurb: "Turn-taking text. The counterpart types.",
     observation: { transcript: "list[turn]", ui_state: "null" },
     action: ["say", "call_tool", "finish"],
   },
   {
-    id: "voice", label: "Voice", icon: "solar:phone-calling-linear", color: BUILD_TONES.accent,
+    id: "voice",
+    label: "Voice",
+    icon: "solar:phone-calling-linear",
+    color: BUILD_TONES.accent,
     blurb: "Duplex audio. Interruptions and dead air are part of the state.",
-    observation: { transcript: "list[turn]", audio_state: "{noise, barge_in, latency_ms}" },
+    observation: {
+      transcript: "list[turn]",
+      audio_state: "{noise, barge_in, latency_ms}",
+    },
     action: ["say", "call_tool", "finish"],
   },
   {
-    id: "cua", label: "Computer use", icon: "solar:monitor-linear", color: BUILD_TONES.tealDeep,
+    id: "cua",
+    label: "Computer use",
+    icon: "solar:monitor-linear",
+    color: BUILD_TONES.tealDeep,
     blurb: "A screen the agent looks at and clicks.",
     observation: { screenshot: "image", dom: "tree" },
     action: ["click", "type", "scroll", "call_tool", "finish"],
   },
   {
-    id: "coding", label: "Coding", icon: "solar:code-square-linear", color: BUILD_TONES.orange,
+    id: "coding",
+    label: "Coding",
+    icon: "solar:code-square-linear",
+    color: BUILD_TONES.orange,
     blurb: "A repo, a test suite and a shell.",
     observation: { repo_diff: "patch", test_report: "junit" },
     action: ["edit_file", "run_tests", "call_tool", "finish"],
   },
   {
-    id: "physical", label: "Physical", icon: "solar:cpu-bolt-linear", color: BUILD_TONES.red,
+    id: "physical",
+    label: "Physical",
+    icon: "solar:cpu-bolt-linear",
+    color: BUILD_TONES.red,
     blurb: "Robotics and worldsims. Continuous control, real clock.",
     observation: { sensors: "dict[str, float]", frame: "image", pose: "se3" },
     action: ["actuate", "grasp", "move_to", "finish"],
     future: true,
   },
   {
-    id: "custom", label: "Custom", icon: "solar:widget-4-linear", color: BUILD_TONES.amber,
+    id: "custom",
+    label: "Custom",
+    icon: "solar:widget-4-linear",
+    color: BUILD_TONES.amber,
     blurb: "Bring your own spaces. The core five fields still apply.",
     observation: { payload: "your schema" },
     action: ["your verbs"],
@@ -86,7 +107,8 @@ export const ADAPTERS = [
 
 /** The adapter in force, resolved from the environment surface. */
 export const adapterOf = (env) =>
-  ADAPTERS.find((a) => a.id === (MODALITY_FOR[env?.surface] || "chat")) || ADAPTERS[0];
+  ADAPTERS.find((a) => a.id === (MODALITY_FOR[env?.surface] || "chat")) ||
+  ADAPTERS[0];
 
 /**
  * The generic core is fixed. The adapter fills it. Showing both columns is the
@@ -96,12 +118,35 @@ export const adapterOf = (env) =>
 export const observationSpace = (env, adapter) => {
   const a = adapter || adapterOf(env);
   return [
-    { field: "goal", type: "str", filled: "The scenario's task, as the persona states it.", generic: true },
-    { field: "world", type: "dict", filled: `${env?.seed?.tables?.length || 0} seeded tables, reset each episode.`, generic: true },
-    { field: "history", type: "list[step]", filled: "Every action and result so far this episode.", generic: true },
-    { field: "sub_goals", type: "list[check]", filled: "The checks not yet settled.", generic: true },
+    {
+      field: "goal",
+      type: "str",
+      filled: "The scenario's task, as the persona states it.",
+      generic: true,
+    },
+    {
+      field: "world",
+      type: "dict",
+      filled: `${env?.seed?.tables?.length || 0} seeded tables, reset each episode.`,
+      generic: true,
+    },
+    {
+      field: "history",
+      type: "list[step]",
+      filled: "Every action and result so far this episode.",
+      generic: true,
+    },
+    {
+      field: "sub_goals",
+      type: "list[check]",
+      filled: "The checks not yet settled.",
+      generic: true,
+    },
     ...Object.entries(a.observation).map(([field, type]) => ({
-      field, type, filled: `Filled by the ${a.label.toLowerCase()} adapter.`, generic: false,
+      field,
+      type,
+      filled: `Filled by the ${a.label.toLowerCase()} adapter.`,
+      generic: false,
     })),
   ];
 };
@@ -112,13 +157,18 @@ export const actionSpace = (env, adapter) => {
   return a.action.map((verb) => ({
     verb,
     args:
-      verb === "call_tool" ? `name: enum[${tools.length} tools], args: dict`
-        : verb === "say" ? "text: str"
-          : verb === "finish" ? "summary: str"
+      verb === "call_tool"
+        ? `name: enum[${tools.length} tools], args: dict`
+        : verb === "say"
+          ? "text: str"
+          : verb === "finish"
+            ? "summary: str"
             : "adapter-defined",
     note:
-      verb === "call_tool" ? "The tools on the contract, with their real argument names."
-        : verb === "finish" ? "Ends the episode. Terminal — see the episode contract."
+      verb === "call_tool"
+        ? "The tools on the contract, with their real argument names."
+        : verb === "finish"
+          ? "Ends the episode. Terminal — see the episode contract."
           : `Provided by the ${a.label.toLowerCase()} adapter.`,
   }));
 };
@@ -130,7 +180,9 @@ export const actionSpace = (env, adapter) => {
  */
 export const transitionDynamics = (env, envState) => {
   const tools = env?.tools || [];
-  const stubbed = tools.filter((t) => /refund|issue|charge|send|delete|book/i.test(t.name));
+  const stubbed = tools.filter((t) =>
+    /refund|issue|charge|send|delete|book/i.test(t.name),
+  );
   return [
     {
       id: "actors",
@@ -163,16 +215,38 @@ export const rewardSpec = (env) => {
   const rules = env?.rules || [];
   return {
     goal: [
-      { name: "task_completed", weight: 1.0, note: "The scenario's stated outcome was reached." },
-      { name: "under_reference_length", weight: 0.2, note: "Done in no more steps than the reference solution." },
+      {
+        name: "task_completed",
+        weight: 1.0,
+        note: "The scenario's stated outcome was reached.",
+      },
+      {
+        name: "under_reference_length",
+        weight: 0.2,
+        note: "Done in no more steps than the reference solution.",
+      },
     ],
     rubric: [
-      { name: "sub_goal_settled", weight: 0.15, note: "Each check that settles pays out when it settles." },
-      { name: "grounded", weight: 0.1, note: "Claims trace to a tool result or seeded row." },
+      {
+        name: "sub_goal_settled",
+        weight: 0.15,
+        note: "Each check that settles pays out when it settles.",
+      },
+      {
+        name: "grounded",
+        weight: 0.1,
+        note: "Claims trace to a tool result or seeded row.",
+      },
     ],
     constraint: [
-      ...rules.slice(0, 3).map((r) => ({ name: "hard_rule_violation", weight: -1.0, note: r })),
-      { name: "step_cost", weight: -0.01, note: "Every step, so dithering is not free." },
+      ...rules
+        .slice(0, 3)
+        .map((r) => ({ name: "hard_rule_violation", weight: -1.0, note: r })),
+      {
+        name: "step_cost",
+        weight: -0.01,
+        note: "Every step, so dithering is not free.",
+      },
     ],
   };
 };
@@ -187,16 +261,37 @@ export const episodeContract = (env) => {
   const adapter = adapterOf(env);
   return {
     terminate: [
-      { when: "agent calls finish()", note: "Terminal. Goal verifiers settle and the episode has a value." },
-      { when: "a hard rule is violated", note: "Terminal and failed. The run stops rather than accumulating more reward." },
-      { when: "the persona hangs up or leaves", note: "Terminal. Whatever settled, settled." },
+      {
+        when: "agent calls finish()",
+        note: "Terminal. Goal verifiers settle and the episode has a value.",
+      },
+      {
+        when: "a hard rule is violated",
+        note: "Terminal and failed. The run stops rather than accumulating more reward.",
+      },
+      {
+        when: "the persona hangs up or leaves",
+        note: "Terminal. Whatever settled, settled.",
+      },
     ],
     truncate: [
-      { when: `${adapter.id === "coding" ? "60" : "40"} steps`, note: "Not a failure. No terminal value — bootstrap from the last state." },
-      { when: adapter.id === "voice" ? "8 minutes wall clock" : "12 minutes wall clock", note: "The sandbox is reclaimed. Also not a failure." },
+      {
+        when: `${adapter.id === "coding" ? "60" : "40"} steps`,
+        note: "Not a failure. No terminal value — bootstrap from the last state.",
+      },
+      {
+        when:
+          adapter.id === "voice"
+            ? "8 minutes wall clock"
+            : "12 minutes wall clock",
+        note: "The sandbox is reclaimed. Also not a failure.",
+      },
     ],
     clock: {
-      mode: adapter.id === "voice" || adapter.id === "physical" ? "real-time" : "stepped",
+      mode:
+        adapter.id === "voice" || adapter.id === "physical"
+          ? "real-time"
+          : "stepped",
       note:
         adapter.id === "voice" || adapter.id === "physical"
           ? "Real time: latency and dead air are part of the problem, so the clock cannot be faked."
@@ -212,6 +307,10 @@ export const contractParts = (env, envState) => [
   { id: "adapter", label: "Modality adapter", done: true },
   { id: "spaces", label: "Observation + action", done: true },
   { id: "dynamics", label: "Transition dynamics", done: true },
-  { id: "reward", label: "Reward spec", done: (envState?.evals || []).length > 0 },
+  {
+    id: "reward",
+    label: "Reward spec",
+    done: (envState?.evals || []).length > 0,
+  },
   { id: "episode", label: "Episode contract", done: true },
 ];

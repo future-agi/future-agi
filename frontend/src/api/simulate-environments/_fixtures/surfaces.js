@@ -114,7 +114,8 @@ export const SURFACE_LIST = [
     icon: "solar:gamepad-linear",
     color: BUILD_TONES.lilac,
     stage: "sim",
-    blurb: "A stepped world — the agent observes, acts, and is scored on reward.",
+    blurb:
+      "A stepped world — the agent observes, acts, and is scored on reward.",
     transports: ["Gym API", "MuJoCo", "Emulator"],
   },
   {
@@ -136,15 +137,27 @@ export const getSurface = (id) => SURFACE_LIST.find((s) => s.id === id) || null;
 /** Domains = the business world an environment mocks out. */
 export const DOMAINS = [
   { id: "ecommerce", label: "E-commerce", icon: "solar:cart-large-linear" },
-  { id: "support", label: "Customer support", icon: "solar:headphones-round-linear" },
+  {
+    id: "support",
+    label: "Customer support",
+    icon: "solar:headphones-round-linear",
+  },
   { id: "fintech", label: "Financial services", icon: "solar:card-linear" },
   { id: "healthcare", label: "Healthcare", icon: "solar:health-linear" },
   { id: "travel", label: "Travel & hospitality", icon: "solar:plane-linear" },
   { id: "itops", label: "IT & DevOps", icon: "solar:server-square-linear" },
   { id: "insurance", label: "Insurance", icon: "solar:shield-check-linear" },
   { id: "software", label: "Software engineering", icon: "solar:code-linear" },
-  { id: "research", label: "Research & analysis", icon: "solar:magnifer-linear" },
-  { id: "operations", label: "Back-office operations", icon: "solar:clipboard-list-linear" },
+  {
+    id: "research",
+    label: "Research & analysis",
+    icon: "solar:magnifer-linear",
+  },
+  {
+    id: "operations",
+    label: "Back-office operations",
+    icon: "solar:clipboard-list-linear",
+  },
   { id: "data", label: "Data & analytics", icon: "solar:chart-square-linear" },
   { id: "ml", label: "ML research", icon: "solar:cpu-bolt-linear" },
   { id: "hardware", label: "Hardware & chip design", icon: "solar:cpu-linear" },

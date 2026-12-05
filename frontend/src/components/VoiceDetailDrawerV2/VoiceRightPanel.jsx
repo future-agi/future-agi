@@ -93,9 +93,7 @@ const VoiceRightPanel = ({
     const tree = data?.observation_spans || data?.observation_span;
     if (!Array.isArray(tree)) return null;
     const root = tree.find(
-      (entry) =>
-        entry?.eval_rollup &&
-        !entry?.observation_span?.parent_span_id,
+      (entry) => entry?.eval_rollup && !entry?.observation_span?.parent_span_id,
     );
     return root?.eval_rollup || null;
   }, [data?.eval_rollup, data?.observation_span, data?.observation_spans]);
@@ -513,7 +511,7 @@ const VoiceRightPanel = ({
                   },
                 });
               }}
-              />
+            />
           </ShowComponent>
 
           <ShowComponent condition={currentTab === TABS.MESSAGES}>

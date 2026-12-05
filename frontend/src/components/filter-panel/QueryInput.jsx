@@ -1450,7 +1450,9 @@ const QueryInput = forwardRef(function QueryInput(
             </Box>
             {isField && (
               <Chip
-                label={sentenceCase(fieldDef?.category || fieldDef?.type || "text")}
+                label={sentenceCase(
+                  fieldDef?.category || fieldDef?.type || "text",
+                )}
                 size="small"
                 variant="outlined"
                 sx={{

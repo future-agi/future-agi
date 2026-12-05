@@ -81,15 +81,17 @@ describe("SIM-E2E-050's stubbed responses match the agent-fix-runs contracts", (
   // reads: those fields, in the list contracts' own types.
   it("the New epoch drawer's agent row, in the fields it reads", () => {
     const row = SimulateAgentDefinitionsListResponse.shape.results.element;
-    const fields = row.pick({
-      id: true,
-      agent_name: true,
-      agent_type: true,
-      source: true,
-      environment_count: true,
-      environments: true,
-      created_at: true,
-    }).strict();
+    const fields = row
+      .pick({
+        id: true,
+        agent_name: true,
+        agent_type: true,
+        source: true,
+        environment_count: true,
+        environments: true,
+        created_at: true,
+      })
+      .strict();
     expect(() => fields.parse(asContract(agentRow(ENV_A)))).not.toThrow();
   });
 

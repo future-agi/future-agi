@@ -607,7 +607,11 @@ function FilterRow({
           onChange={(e) =>
             onChange(index, { ...filter, operator: e.target.value })
           }
-          sx={{ minWidth: compact ? 104 : 110, fontSize: 12, height: rowHeight }}
+          sx={{
+            minWidth: compact ? 104 : 110,
+            fontSize: 12,
+            height: rowHeight,
+          }}
           MenuProps={{
             transitionDuration: 0,
             sx: { zIndex: (theme) => theme.zIndex.modal + 10 },
@@ -1144,7 +1148,11 @@ const FilterPanel = ({
                 startIcon={<Iconify icon="mingcute:add-line" width={14} />}
                 onClick={handleAddRow}
                 disabled={!nextAvailableField}
-                sx={compact ? { color: "text.secondary" } : { textTransform: "none", fontSize: 12, fontWeight: 500 }}
+                sx={
+                  compact
+                    ? { color: "text.secondary" }
+                    : { textTransform: "none", fontSize: 12, fontWeight: 500 }
+                }
               >
                 Add filter
               </Button>
@@ -1154,7 +1162,15 @@ const FilterPanel = ({
                   color="inherit"
                   disabled={activeFilterCount === 0}
                   onClick={handleClear}
-                  sx={compact ? { color: "text.primary" } : { textTransform: "none", fontSize: 12, color: "text.secondary" }}
+                  sx={
+                    compact
+                      ? { color: "text.primary" }
+                      : {
+                          textTransform: "none",
+                          fontSize: 12,
+                          color: "text.secondary",
+                        }
+                  }
                 >
                   Clear all
                 </Button>

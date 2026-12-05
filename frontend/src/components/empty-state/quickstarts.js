@@ -3,7 +3,8 @@
   (docs.futureagi.com) and the product's own tracing setup — keep them in step
   with the SDK. Each is { title, snippets: [{ label, code }], waiting? }.
 */
-const KEYS = 'export FI_API_KEY="your-api-key"\nexport FI_SECRET_KEY="your-secret-key"';
+const KEYS =
+  'export FI_API_KEY="your-api-key"\nexport FI_SECRET_KEY="your-secret-key"';
 
 export const QUICKSTART_DATASET = {
   title: "Or create it from code",

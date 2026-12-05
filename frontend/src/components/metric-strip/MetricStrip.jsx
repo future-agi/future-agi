@@ -10,7 +10,11 @@ import { STATUS_ROLES } from "src/utils/runStatus";
 // figures, optional change. Colour goes only on the change or a verdict hint
 // (role), never on the number itself.
 
-const DELTA = { better: "status.success.fg", worse: "status.danger.fg", flat: "text.tertiary" };
+const DELTA = {
+  better: "status.success.fg",
+  worse: "status.danger.fg",
+  flat: "text.tertiary",
+};
 
 // With `wrap` the strip goes two to a row on small screens instead of squeezing.
 export default function MetricStrip({ items, wrap = false, sx }) {
@@ -51,12 +55,22 @@ export default function MetricStrip({ items, wrap = false, sx }) {
             ...(m.onClick && { "&:hover": { bgcolor: "action.hover" } }),
           }}
         >
-          <Tooltip title={m.tooltip || ""} disableHoverListener={!m.tooltip} placement="top-start" arrow>
-            <Typography noWrap sx={{ fontSize: 12, lineHeight: "16px", color: "text.tertiary" }}>
+          <Tooltip
+            title={m.tooltip || ""}
+            disableHoverListener={!m.tooltip}
+            placement="top-start"
+            arrow
+          >
+            <Typography
+              noWrap
+              sx={{ fontSize: 12, lineHeight: "16px", color: "text.tertiary" }}
+            >
               {m.label}
             </Typography>
           </Tooltip>
-          <Box sx={{ display: "flex", alignItems: "baseline", gap: 0.75, mt: 0.5 }}>
+          <Box
+            sx={{ display: "flex", alignItems: "baseline", gap: 0.75, mt: 0.5 }}
+          >
             <Typography
               noWrap={wrap}
               sx={{
@@ -71,7 +85,11 @@ export default function MetricStrip({ items, wrap = false, sx }) {
             </Typography>
             {m.change && (
               <Typography
-                sx={{ fontSize: 12, fontWeight: 500, color: DELTA[m.trend] || "text.tertiary" }}
+                sx={{
+                  fontSize: 12,
+                  fontWeight: 500,
+                  color: DELTA[m.trend] || "text.tertiary",
+                }}
               >
                 {m.change}
               </Typography>

@@ -16,7 +16,10 @@ function NavSectionMini({ data, slotProps, ...other }) {
   return (
     <Stack component="nav" id="nav-section-mini" {...other}>
       {data.map((group, index) => (
-        <Stack key={group.subheader || index} sx={{ mt: group.subheader ? 1 : 0 }}>
+        <Stack
+          key={group.subheader || index}
+          sx={{ mt: group.subheader ? 1 : 0 }}
+        >
           {group.subheader && (
             <Box
               sx={{

@@ -152,9 +152,7 @@ it("opens a fresh socket when the refused credential is replaced", () => {
     rerender(tree());
   });
   expect(sockets).toHaveLength(2);
-  expect(tokenOf(sockets[1])).toBe(
-    "synthetic-token-2",
-  );
+  expect(tokenOf(sockets[1])).toBe("synthetic-token-2");
 });
 
 it("does not open a socket for a session without an organization", () => {
@@ -201,9 +199,7 @@ it("backs off while the server cannot complete authentication", () => {
   failHandshake();
   waitFor(5000);
   expect(sockets).toHaveLength(2);
-  expect(tokenOf(sockets[1])).toBe(
-    "synthetic-token",
-  );
+  expect(tokenOf(sockets[1])).toBe("synthetic-token");
   failHandshake();
   waitFor(9999);
   expect(sockets).toHaveLength(2);
@@ -259,9 +255,7 @@ it("keeps retrying unavailable authentication slowly after the reconnect limit",
     waitFor(1);
     expect(sockets).toHaveLength(expected);
   }
-  expect(tokenOf(sockets.at(-1))).toBe(
-    "synthetic-token",
-  );
+  expect(tokenOf(sockets.at(-1))).toBe("synthetic-token");
 
   // Once the server authenticates the socket, a later drop backs off from
   // the start again.
@@ -400,7 +394,7 @@ it("gives a replaced credential the full retry budget during an outage", () => {
   waitLongerThanEveryBackoff();
   expect(sockets).toHaveLength(14);
   expect(sockets[13].close).not.toHaveBeenCalled();
-  expect(
-    sockets.slice(11).map((s) => tokenOf(s)),
-  ).toEqual(Array(3).fill("synthetic-token-2"));
+  expect(sockets.slice(11).map((s) => tokenOf(s))).toEqual(
+    Array(3).fill("synthetic-token-2"),
+  );
 });

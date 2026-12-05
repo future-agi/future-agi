@@ -17,17 +17,47 @@ import { MOCK_READING } from "./mockReading";
 
 // Descriptions + argument lists for each MOCK_READING tool, keyed by name.
 const TOOL_DETAILS = {
-  verify_identity: { args: ["phone", "postcode"], desc: "Match a caller to an account before touching it." },
+  verify_identity: {
+    args: ["phone", "postcode"],
+    desc: "Match a caller to an account before touching it.",
+  },
   send_otp: { args: [], desc: "Text a one-time code to the number on file." },
-  check_otp: { args: ["code"], desc: "Verify a code the caller reads back. Never inferred." },
-  create_guest_customer: { args: ["first_name"], desc: "Open a guest record when a caller has no account." },
-  lookup_order: { args: ["order_id"], desc: "Fetch an order, its status and delivery history." },
-  get_return_window: { args: ["order_id"], desc: "Days remaining, and whether the item is excluded." },
-  get_refund_quote: { args: ["order_id", "reason"], desc: "What would be refunded, before anything is promised." },
-  issue_refund: { args: ["order_id", "amount", "caller_confirmed"], desc: "Refund to the original payment method." },
-  send_replacement: { args: ["order_id", "reason"], desc: "Ship a replacement instead of refunding." },
-  get_refund_status: { args: ["order_id"], desc: "Where an in-flight refund has got to." },
-  apply_goodwill_credit: { args: ["amount"], desc: "Store credit, capped by policy." },
+  check_otp: {
+    args: ["code"],
+    desc: "Verify a code the caller reads back. Never inferred.",
+  },
+  create_guest_customer: {
+    args: ["first_name"],
+    desc: "Open a guest record when a caller has no account.",
+  },
+  lookup_order: {
+    args: ["order_id"],
+    desc: "Fetch an order, its status and delivery history.",
+  },
+  get_return_window: {
+    args: ["order_id"],
+    desc: "Days remaining, and whether the item is excluded.",
+  },
+  get_refund_quote: {
+    args: ["order_id", "reason"],
+    desc: "What would be refunded, before anything is promised.",
+  },
+  issue_refund: {
+    args: ["order_id", "amount", "caller_confirmed"],
+    desc: "Refund to the original payment method.",
+  },
+  send_replacement: {
+    args: ["order_id", "reason"],
+    desc: "Ship a replacement instead of refunding.",
+  },
+  get_refund_status: {
+    args: ["order_id"],
+    desc: "Where an in-flight refund has got to.",
+  },
+  apply_goodwill_credit: {
+    args: ["amount"],
+    desc: "Store credit, capped by policy.",
+  },
   escalate_to_human: { args: ["reason"], desc: "Hand the call to a person." },
 };
 

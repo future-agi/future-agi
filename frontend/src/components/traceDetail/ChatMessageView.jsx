@@ -3,10 +3,13 @@ import PropTypes from "prop-types";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
-import Markdown from "react-markdown";
+import Markdown from "src/utils/safe-markdown";
 import { ToolCallCard } from "src/components/tool-call/ToolCallCard";
 import { normalizeMessageRole } from "src/utils/message-role";
-import { messageBlockText, serializeMessageValue } from "src/utils/message-text";
+import {
+  messageBlockText,
+  serializeMessageValue,
+} from "src/utils/message-text";
 
 // Role badge colors — keyed into palette.accent so each mode gets its own hue;
 // bg/border derive from the resolved accent via alpha for transparency
@@ -22,7 +25,9 @@ const ROLE_STYLES = {
 
 const getRoleStyle = (role) => {
   const key = normalizeMessageRole(role).toLowerCase();
-  const base = Object.hasOwn(ROLE_STYLES, key) ? ROLE_STYLES[key] : ROLE_STYLES.user;
+  const base = Object.hasOwn(ROLE_STYLES, key)
+    ? ROLE_STYLES[key]
+    : ROLE_STYLES.user;
   return {
     ...base,
     color: `accent.${base.accent}`,

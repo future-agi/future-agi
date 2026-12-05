@@ -59,7 +59,9 @@ describe("useCreatePromptDraft", () => {
     });
 
     const configuration = { model: "gpt-4o", response_format: "text" };
-    const messages = [{ role: "user", content: [{ type: "text", text: "hi" }] }];
+    const messages = [
+      { role: "user", content: [{ type: "text", text: "hi" }] },
+    ];
 
     result.current.mutate({
       configuration,

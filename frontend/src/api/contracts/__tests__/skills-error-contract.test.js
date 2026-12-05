@@ -26,14 +26,21 @@ describe.each(["/model-hub/skills/", "/model-hub/skills/testing-options/"])(
       { reason: "archive_invalid" },
       checks,
     ])("accepts documented text or structured detail %#", (detail) => {
-      expect(validateContractedResponse(response(url, detail))).toMatchObject({ ok: true });
+      expect(validateContractedResponse(response(url, detail))).toMatchObject({
+        ok: true,
+      });
     });
 
-    it.each([{ revision: "not-an-integer" }, { release_revision: [] }, ["not-an-object"], { ...checks, summary: { ...checks.summary, errors: "wrong" } }, { undocumented: true }])(
-      "rejects incorrectly typed error detail %#",
-      (detail) => {
-        expect(validateContractedResponse(response(url, detail))).toMatchObject({ ok: false });
-      },
-    );
+    it.each([
+      { revision: "not-an-integer" },
+      { release_revision: [] },
+      ["not-an-object"],
+      { ...checks, summary: { ...checks.summary, errors: "wrong" } },
+      { undocumented: true },
+    ])("rejects incorrectly typed error detail %#", (detail) => {
+      expect(validateContractedResponse(response(url, detail))).toMatchObject({
+        ok: false,
+      });
+    });
   },
 );

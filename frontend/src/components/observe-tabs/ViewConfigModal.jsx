@@ -102,9 +102,12 @@ const ViewConfigModal = ({
             onSuccess?.(res.data?.result);
           },
           onError: (err) => {
-            enqueueSnackbar(getRequestErrorMessage(err, "Failed to update view"), {
-              variant: "error",
-            });
+            enqueueSnackbar(
+              getRequestErrorMessage(err, "Failed to update view"),
+              {
+                variant: "error",
+              },
+            );
           },
         },
       );
@@ -117,9 +120,12 @@ const ViewConfigModal = ({
             onSuccess?.(res.data?.result);
           },
           onError: (err) => {
-            enqueueSnackbar(getRequestErrorMessage(err, "Failed to create view"), {
-              variant: "error",
-            });
+            enqueueSnackbar(
+              getRequestErrorMessage(err, "Failed to create view"),
+              {
+                variant: "error",
+              },
+            );
           },
         },
       );
