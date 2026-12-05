@@ -95437,6 +95437,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           default: [],
         },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        column_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          default: [],
+        },
       },
     },
     LegacyKnowledgeBaseMutationResponse: {
