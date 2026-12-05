@@ -33,7 +33,6 @@ from rest_framework.response import Response
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.models.workspace import WorkspaceMembership
 from model_hub.models.annotation_queues import (
     FULL_ACCESS_QUEUE_ROLES,
     SOURCE_TYPE_FK_MAP,
@@ -47,8 +46,10 @@ from model_hub.models.annotation_queues import (
     QueueItemNote,
     QueueItemReviewComment,
     QueueItemReviewThread,
+    active_queue_annotators,
     annotation_queue_effective_roles,
     annotation_queue_role_q,
+    annotation_queue_scope_users,
     user_has_annotation_queue_admin_access,
 )
 from model_hub.models.choices import (
@@ -832,23 +833,14 @@ def _discussion_payload(item, request, *, is_reviewer, comment=None, thread=None
 
 
 def _queue_member_user_ids(item):
-    return set(
-        AnnotationQueueAnnotator.objects.filter(
-            queue=item.queue,
-            deleted=False,
-            user__is_active=True,
-        ).values_list("user_id", flat=True)
-    )
+    return set(active_queue_annotators(item.queue).values_list("user_id", flat=True))
 
 
 def _queue_member_user_ids_for_roles(item, *roles):
     return set(
-        AnnotationQueueAnnotator.objects.filter(
-            annotation_queue_role_q(*roles),
-            queue=item.queue,
-            deleted=False,
-            user__is_active=True,
-        ).values_list("user_id", flat=True)
+        active_queue_annotators(item.queue)
+        .filter(annotation_queue_role_q(*roles))
+        .values_list("user_id", flat=True)
     )
 
 
@@ -1100,8 +1092,12 @@ def _notify_annotation_discussion(item, comment, thread=None):
     recipient_ids = _discussion_notification_recipient_ids(item, comment, thread)
     if not recipient_ids:
         return
+    # Thread participants, score owners and earlier mentions can include
+    # someone since removed from the organization or workspace; mail only
+    # users still in the queue's scope.
     recipient_emails = list(
-        User.objects.filter(id__in=recipient_ids, is_active=True)
+        annotation_queue_scope_users(item.queue)
+        .filter(id__in=recipient_ids)
         .exclude(email__isnull=True)
         .exclude(email="")
         .values_list("email", flat=True)
@@ -2650,13 +2646,11 @@ def _has_explicit_queue_role(queue_id, user, *roles):
     ).exists()
 
 
-def _queue_member_ids(queue_id):
+def _queue_member_ids(queue):
+    """Ids of queue members who are still active in the queue's scope."""
     return {
         str(user_id)
-        for user_id in AnnotationQueueAnnotator.objects.filter(
-            queue_id=queue_id,
-            deleted=False,
-        ).values_list("user_id", flat=True)
+        for user_id in active_queue_annotators(queue).values_list("user_id", flat=True)
     }
 
 
@@ -2703,7 +2697,7 @@ def _split_mention_references(raw_mentions):
     return mention_ids, mention_emails
 
 
-def _queue_member_ids_from_emails(queue_id, emails):
+def _queue_member_ids_from_emails(queue, emails):
     normalized_emails = {
         str(email).strip().lower() for email in emails if str(email).strip()
     }
@@ -2712,21 +2706,18 @@ def _queue_member_ids_from_emails(queue_id, emails):
 
     return {
         str(user_id)
-        for user_id in AnnotationQueueAnnotator.objects.filter(
-            queue_id=queue_id,
-            deleted=False,
-        )
+        for user_id in active_queue_annotators(queue)
         .annotate(user_email_lower=Lower("user__email"))
         .filter(user_email_lower__in=normalized_emails)
         .values_list("user_id", flat=True)
     }
 
 
-def _queue_members_from_ids(queue_id, user_ids):
+def _queue_members_from_ids(queue, user_ids):
     if not user_ids:
         return []
 
-    member_ids = _queue_member_ids(queue_id)
+    member_ids = _queue_member_ids(queue)
     normalized_ids = []
     seen = set()
     for user_id in user_ids:
@@ -2754,27 +2745,15 @@ def _queue_members_from_ids(queue_id, user_ids):
 
 def _queue_active_member_user_ids(queue, user_ids):
     """Return the ids in ``user_ids`` that are active members of the queue's
-    organization and, for a workspace-scoped queue, of its workspace.
+    organization and, for a workspace-scoped queue, of its workspace, with
+    organization Admins/Owners counted through their global workspace access.
 
-    Same rule as the annotator check in ``AnnotationQueueSerializer.validate``:
-    a workspace row counts only alongside an active membership of the
-    organization.
+    Same rule as ``annotation_queue_scope_users``, which ``/assign`` and the
+    other queue-member paths use too.
     """
     if not user_ids:
         return set()
-    org_member_ids = OrganizationMembership.no_workspace_objects.filter(
-        organization_id=queue.organization_id,
-        is_active=True,
-    ).values("user_id")
-    users = User.objects.filter(id__in=user_ids, is_active=True).filter(
-        id__in=org_member_ids
-    )
-    if queue.workspace_id:
-        workspace_member_ids = WorkspaceMembership.no_workspace_objects.filter(
-            workspace_id=queue.workspace_id,
-            is_active=True,
-        ).values("user_id")
-        users = users.filter(id__in=workspace_member_ids)
+    users = annotation_queue_scope_users(queue).filter(id__in=user_ids)
     return {str(user_id) for user_id in users.values_list("id", flat=True)}
 
 
@@ -6726,11 +6705,15 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         ):
             _ensure_default_queue_member_can_manage(queue, request.user)
 
-        queue_member_ids = set(
-            AnnotationQueueAnnotator.objects.filter(
-                queue_id=queue_id, deleted=False
-            ).values_list("user_id", flat=True)
+        # Adding or setting assignees needs a member who is still active in
+        # the queue's organization (and workspace). Removing accepts any queue
+        # row, so a manager can still unassign someone who has since left.
+        queue_members = AnnotationQueueAnnotator.objects.filter(
+            queue_id=queue_id, deleted=False
         )
+        if action != "remove":
+            queue_members = active_queue_annotators(queue, queue_members)
+        queue_member_ids = set(queue_members.values_list("user_id", flat=True))
         for uid in user_ids:
             if uid not in queue_member_ids and str(uid) not in {
                 str(mid) for mid in queue_member_ids
@@ -7067,7 +7050,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     f"Label {label_id} is not part of this queue."
                 )
 
-        member_ids = _queue_member_ids(queue_id)
+        member_ids = _queue_member_ids(item.queue)
         target_annotator = None
         target_annotator_id = data.get("target_annotator_id")
         if target_annotator_id:
@@ -7113,11 +7096,14 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         mention_ids, mention_emails = _split_mention_references(raw_mentions)
         mention_ids.update(_extract_mentioned_user_ids(comment))
         mention_emails.update(_extract_mentioned_emails(comment))
-        mention_ids.update(_queue_member_ids_from_emails(queue_id, mention_emails))
-        if target_annotator is not None:
+        mention_ids.update(_queue_member_ids_from_emails(item.queue, mention_emails))
+        # A reply inherits the thread's target. Mention it only while that
+        # user is still an active member, so a reply on a thread whose target
+        # has left is not refused.
+        if target_annotator is not None and str(target_annotator.id) in member_ids:
             mention_ids.add(str(target_annotator.id))
         try:
-            mentioned_users = _queue_members_from_ids(queue_id, mention_ids)
+            mentioned_users = _queue_members_from_ids(item.queue, mention_ids)
         except ValueError as exc:
             return self._gm.bad_request(str(exc))
 
@@ -7262,11 +7248,14 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         mention_ids, mention_emails = _split_mention_references(raw_mentions)
         mention_ids.update(_extract_mentioned_user_ids(next_comment))
         mention_emails.update(_extract_mentioned_emails(next_comment))
-        mention_ids.update(_queue_member_ids_from_emails(queue_id, mention_emails))
-        if comment.target_annotator_id:
-            mention_ids.add(str(comment.target_annotator_id))
+        mention_ids.update(_queue_member_ids_from_emails(item.queue, mention_emails))
+        # Keep the comment's target mentioned only while that user is still
+        # an active member, so editing a comment whose target has left works.
+        target_id = comment.target_annotator_id
+        if target_id and str(target_id) in _queue_member_ids(item.queue):
+            mention_ids.add(str(target_id))
         try:
-            mentioned_users = _queue_members_from_ids(queue_id, mention_ids)
+            mentioned_users = _queue_members_from_ids(item.queue, mention_ids)
         except ValueError as exc:
             return self._gm.bad_request(str(exc))
 
@@ -7691,13 +7680,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 deleted=False
             ).select_related("label")
         }
-        queue_member_ids = {
-            str(user_id)
-            for user_id in AnnotationQueueAnnotator.objects.filter(
-                queue_id=queue_id,
-                deleted=False,
-            ).values_list("user_id", flat=True)
-        }
+        queue_member_ids = _queue_member_ids(item.queue)
         item_scores = _scores_for_queue_item(item)
 
         label_comments = []

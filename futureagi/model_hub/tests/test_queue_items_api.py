@@ -260,22 +260,15 @@ class TestAddItems:
         annotator_client.stop_workspace_injection()
 
     def test_enabling_auto_assign_backfills_existing_items(
-        self, auth_client, queue, dataset_with_rows, organization
+        self, auth_client, queue, dataset_with_rows, organization, workspace
     ):
         """Toggling auto-assign assigns existing items to all annotator members."""
-        from accounts.models.user import User
-        from tfc.constants.roles import OrganizationRoles
-
         _, rows = dataset_with_rows
         items = [{"source_type": "dataset_row", "source_id": str(r.id)} for r in rows]
         auth_client.post(add_items_url(queue), {"items": items}, format="json")
-        auto_assigned_user = User.objects.create_user(
-            email=f"queue-auto-assign-{uuid.uuid4().hex[:8]}@futureagi.com",
-            password="testpassword123",
-            name="Queue Auto Assign Annotator",
-            organization=organization,
-            organization_role=OrganizationRoles.MEMBER,
-        )
+        # Auto-assign reaches only active members of the queue's organization
+        # and workspace.
+        auto_assigned_user = _create_org_member(organization, workspace)
         AnnotationQueueAnnotator.objects.create(
             queue_id=queue,
             user=auto_assigned_user,
@@ -983,6 +976,34 @@ def _create_org_member(organization, workspace):
     return member
 
 
+def _create_org_admin_without_workspace_row(organization):
+    """An active organization Admin with no row in any workspace. Admins reach
+    every workspace of the organization through global access."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    admin = User.objects.create_user(
+        email=f"queue-org-admin-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Queue Org Admin",
+        organization=organization,
+        organization_role=OrganizationRoles.ADMIN,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=admin,
+        organization=organization,
+        role=OrganizationRoles.ADMIN,
+        level=Level.ADMIN,
+        is_active=True,
+    )
+    assert admin.has_global_workspace_access(organization)
+    assert not WorkspaceMembership.no_workspace_objects.filter(user=admin).exists()
+    return admin
+
+
 @pytest.mark.django_db
 class TestQueueItemUserFieldMembership:
     def _add_item(self, auth_client, queue, rows):
@@ -1100,6 +1121,163 @@ class TestQueueItemUserFieldMembership:
         )
 
         assert resp.status_code == status.HTTP_200_OK, resp.data
+        item.refresh_from_db()
+        assert item.assigned_to_id is None
+
+    def test_org_admin_without_workspace_row_accepted_by_every_item_writer(
+        self, auth_client, queue, dataset_with_rows, organization
+    ):
+        """Item create, item PATCH and /assign use one rule: an active
+        organization Admin counts as a member of every workspace."""
+        _, rows = dataset_with_rows
+        admin = _create_org_admin_without_workspace_row(organization)
+
+        create_resp = auth_client.post(
+            items_url(queue),
+            self._create_payload(rows[0], "assigned_to", admin.id),
+            format="json",
+        )
+        assert create_resp.status_code == status.HTTP_201_CREATED, create_resp.data
+        created = QueueItem.no_workspace_objects.get(
+            queue_id=queue, dataset_row=rows[0]
+        )
+        assert created.assigned_to_id == admin.id
+
+        item = self._add_item(auth_client, queue, rows[1:])
+        patch_resp = auth_client.patch(
+            item_detail_url(queue, item.id),
+            {"assigned_to": str(admin.id)},
+            format="json",
+        )
+        assert patch_resp.status_code == status.HTTP_200_OK, patch_resp.data
+        item.refresh_from_db()
+        assert item.assigned_to_id == admin.id
+
+        AnnotationQueueAnnotator.objects.create(
+            queue_id=queue,
+            user=admin,
+            role=AnnotatorRole.ANNOTATOR.value,
+            roles=[AnnotatorRole.ANNOTATOR.value],
+        )
+        other = self._add_item(auth_client, queue, rows[2:])
+        assign_resp = auth_client.post(
+            assign_items_url(queue),
+            {
+                "item_ids": [str(other.id)],
+                "user_ids": [str(admin.id)],
+                "action": "add",
+            },
+            format="json",
+        )
+        assert assign_resp.status_code == status.HTTP_200_OK, assign_resp.data
+        assert QueueItemAssignment.objects.filter(
+            queue_item=other, user=admin, deleted=False
+        ).exists()
+
+    def _assert_refused_by_every_writer(self, auth_client, queue, rows, candidate):
+        """Item create, item PATCH and /assign all refuse ``candidate``, who
+        holds an annotator row on the queue."""
+        AnnotationQueueAnnotator.objects.update_or_create(
+            queue_id=queue,
+            user=candidate,
+            defaults={
+                "role": AnnotatorRole.ANNOTATOR.value,
+                "roles": [AnnotatorRole.ANNOTATOR.value],
+            },
+        )
+        create_resp = auth_client.post(
+            items_url(queue),
+            self._create_payload(rows[0], "assigned_to", candidate.id),
+            format="json",
+        )
+        assert create_resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert not QueueItem.no_workspace_objects.filter(
+            queue_id=queue, dataset_row=rows[0]
+        ).exists()
+
+        item = self._add_item(auth_client, queue, rows[1:])
+        patch_resp = auth_client.patch(
+            item_detail_url(queue, item.id),
+            {"assigned_to": str(candidate.id)},
+            format="json",
+        )
+        assert patch_resp.status_code == status.HTTP_400_BAD_REQUEST
+        assign_resp = auth_client.post(
+            assign_items_url(queue),
+            {
+                "item_ids": [str(item.id)],
+                "user_ids": [str(candidate.id)],
+                "action": "add",
+            },
+            format="json",
+        )
+        assert assign_resp.status_code == status.HTTP_400_BAD_REQUEST
+        item.refresh_from_db()
+        assert item.assigned_to_id is None
+        assert not QueueItemAssignment.objects.filter(
+            queue_item=item, user=candidate
+        ).exists()
+
+    def test_pending_invite_refused_by_every_writer(
+        self, auth_client, queue, dataset_with_rows, organization, workspace
+    ):
+        """An invited user whose memberships are not active yet."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.workspace import WorkspaceMembership
+
+        _, rows = dataset_with_rows
+        invitee = _create_org_member(organization, workspace)
+        OrganizationMembership.no_workspace_objects.filter(user=invitee).update(
+            is_active=False
+        )
+        WorkspaceMembership.no_workspace_objects.filter(user=invitee).update(
+            is_active=False
+        )
+
+        self._assert_refused_by_every_writer(auth_client, queue, rows, invitee)
+
+    def test_org_member_outside_queue_workspace_refused_by_every_writer(
+        self, auth_client, queue, dataset_with_rows, organization, user
+    ):
+        """An active organization Member (not Admin) whose only workspace row
+        is in another workspace of the same organization."""
+        from accounts.models.workspace import Workspace
+
+        _, rows = dataset_with_rows
+        other_workspace = Workspace.objects.create(
+            name="Other Workspace Same Org",
+            organization=organization,
+            is_active=True,
+            created_by=user,
+        )
+        outsider = _create_org_member(organization, other_workspace)
+
+        self._assert_refused_by_every_writer(auth_client, queue, rows, outsider)
+
+    def test_removed_member_refused_by_item_writers(
+        self, auth_client, queue, dataset_with_rows, organization, workspace
+    ):
+        """A member removed from the organization is refused like an outsider."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.workspace import WorkspaceMembership
+
+        _, rows = dataset_with_rows
+        item = self._add_item(auth_client, queue, rows)
+        member = _create_org_member(organization, workspace)
+        OrganizationMembership.no_workspace_objects.filter(
+            user=member, organization=organization
+        ).update(is_active=False)
+        WorkspaceMembership.no_workspace_objects.filter(
+            user=member, workspace=workspace
+        ).update(is_active=False)
+
+        resp = auth_client.patch(
+            item_detail_url(queue, item.id),
+            {"assigned_to": str(member.id)},
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
         item.refresh_from_db()
         assert item.assigned_to_id is None
 

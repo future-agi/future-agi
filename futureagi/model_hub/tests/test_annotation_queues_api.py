@@ -1579,6 +1579,9 @@ def _validate_annotators_without_workspace(user, organization, annotator_ids):
 @pytest.mark.django_db
 class TestAnnotatorIdsWithoutWorkspace:
     def test_refuses_user_of_another_organization(self, user, organization):
+        """Someone who left this organization for another one. Their
+        ``User.organization`` still points here and their row here is
+        inactive; only an active membership of this organization counts."""
         other_org = Organization.objects.create(
             name=f"Other Org {uuid.uuid4().hex[:8]}"
         )
@@ -1586,8 +1589,15 @@ class TestAnnotatorIdsWithoutWorkspace:
             email=f"other-org-{uuid.uuid4().hex[:8]}@futureagi.com",
             password="testpassword123",
             name="Other Org User",
-            organization=other_org,
+            organization=organization,
             organization_role=OrganizationRoles.MEMBER,
+        )
+        OrganizationMembership.no_workspace_objects.create(
+            user=outsider,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=False,
         )
         OrganizationMembership.no_workspace_objects.create(
             user=outsider,
@@ -1599,6 +1609,28 @@ class TestAnnotatorIdsWithoutWorkspace:
 
         with pytest.raises(ValidationError) as excinfo:
             _validate_annotators_without_workspace(user, organization, [outsider.id])
+
+        assert "annotator_ids" in excinfo.value.detail
+
+    def test_refuses_pending_invite(self, user, organization):
+        """An invited user whose membership is not active yet."""
+        invitee = User.objects.create_user(
+            email=f"invitee-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Invitee",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        OrganizationMembership.no_workspace_objects.create(
+            user=invitee,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=False,
+        )
+
+        with pytest.raises(ValidationError) as excinfo:
+            _validate_annotators_without_workspace(user, organization, [invitee.id])
 
         assert "annotator_ids" in excinfo.value.detail
 
