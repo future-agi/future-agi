@@ -1030,6 +1030,176 @@ class TestAgentTracingPullRequestIdempotencyAndConflicts:
         assert response.json()["code"] == "tracing_pr_already_configured"
         assert repo.write_calls == []
 
+    @pytest.mark.parametrize(
+        "pyproject",
+        [
+            (
+                b'[tool.poetry.dependencies]\npython = "^3.11"\n'
+                b'fi-instrumentation-otel = "^0.1"\n'
+            ),
+            (
+                b"[tool.poetry.group.tracing.dependencies]\n"
+                b'fi_instrumentation_otel = { version = "^0.1" }\n'
+            ),
+            (
+                b'[tool.poetry]\nname = "bot"\n\n[tool.poetry.dependencies]\n'
+                b'  "fi-instrumentation-otel" = "^0.1"\n'
+            ),
+            (
+                b'[project]\nname = "bot"\n'
+                b'dependencies = ["openai", "fi-instrumentation-otel>=0.1"]\n'
+            ),
+            (
+                b'[tool.poetry.dependencies]\npython = "^3.11"\n'
+                b'fi-instrumentation-otel.version = "^0.1"\n'
+            ),
+            (
+                b'[tool.poetry.dependencies]\npython = "^3.11"\n'
+                b'fi-instrumentation-otel . extras = ["all"]\n'
+            ),
+            (
+                b'[tool.poetry.dependencies]\npython = "^3.11"\n'
+                b'"fi-instrumentation-otel".version = "^0.1"\n'
+            ),
+            (
+                b'[tool.poetry]\nname = "bot"\n'
+                b'dependencies.fi-instrumentation-otel = "^0.1"\n'
+            ),
+            (
+                b'[tool.poetry.dependencies]\npython = "^3.11"\n\n'
+                b"[tool.poetry.dependencies.fi-instrumentation-otel]\n"
+                b'version = "^0.1"\n'
+            ),
+            (
+                b"[tool.poetry.group.tracing.dependencies.fi_instrumentation_otel]\n"
+                b'version = "^0.1"\n'
+            ),
+            (
+                b'[tool.poetry.group."my grp".dependencies.fi-instrumentation-otel]\n'
+                b'version = "^0.1"\n'
+            ),
+            (
+                b'[tool.poetry.dependencies."fi-instrumentation-otel"]\n'
+                b'version = "^0.1"\noptional = false\n'
+            ),
+            (
+                b"[tool.poetry.dev-dependencies.fi-instrumentation-otel]\n"
+                b'version = "^0.1"\n'
+            ),
+        ],
+        ids=[
+            "bare-key",
+            "group-underscore-key",
+            "quoted-key",
+            "pep621-string",
+            "dotted-version-key",
+            "dotted-extras-key-spaced",
+            "quoted-dotted-key",
+            "parent-dotted-key",
+            "sub-table",
+            "group-sub-table",
+            "quoted-group-sub-table",
+            "quoted-name-sub-table",
+            "dev-dependencies-sub-table",
+        ],
+    )
+    def test_post_merge_poetry_table_retry_returns_409_already_configured(
+        self, auth_client, organization, workspace, user, pyproject
+    ):
+        project = _create_project(organization, workspace, user, name="poetry-bot")
+        _connect_github_installation(organization, workspace, user)
+        agent = _create_code_agent(organization, workspace, production_project=project)
+        repo = _FakeGitHubRepo(
+            files={
+                "pyproject.toml": pyproject,
+                "poetry.lock": b"# poetry lock\n",
+                ".env.futureagi.example": _env_example_content("poetry-bot").encode(
+                    "utf-8"
+                ),
+            }
+        )
+
+        response = _post_tracing_pr(auth_client, agent.id, repo)
+
+        assert response.status_code == 409, response.content
+        assert response.json()["code"] == "tracing_pr_already_configured"
+        assert repo.write_calls == []
+
+    def test_poetry_repo_with_similarly_named_key_still_gets_setup_guide(
+        self, auth_client, organization, workspace, user
+    ):
+        project = _create_project(organization, workspace, user, name="poetry-bot")
+        _connect_github_installation(organization, workspace, user)
+        agent = _create_code_agent(organization, workspace, production_project=project)
+        pyproject = (
+            b"[tool.poetry.dependencies]\n"
+            b'fi-instrumentation-otel-extra = "^1.0"\n'
+            b'# fi-instrumentation-otel = "^0.1"\n'
+        )
+        repo = _FakeGitHubRepo(
+            files={"pyproject.toml": pyproject, "poetry.lock": b"# poetry lock\n"}
+        )
+
+        response = _post_tracing_pr(auth_client, agent.id, repo)
+
+        assert response.status_code == 201, response.content
+        data = response.json()
+        assert data["files_changed"] == [".env.futureagi.example", "TRACING_SETUP.md"]
+        committed = repo.committed_files_for_branch(data["branch"])
+        guide = committed["TRACING_SETUP.md"].decode("utf-8")
+        assert "poetry add fi-instrumentation-otel" in guide
+
+    @pytest.mark.parametrize(
+        "pyproject",
+        [
+            (
+                b"[tool.poetry.dependencies]\n"
+                b'fi-instrumentation-otel-extra.version = "^1.0"\n'
+            ),
+            (
+                b"[tool.poetry.dependencies]\n"
+                b'"fi-instrumentation-otel-extra".version = "^1.0"\n'
+            ),
+            (
+                b"[tool.poetry.dependencies.fi-instrumentation-otel-extra]\n"
+                b'version = "^1.0"\n'
+            ),
+            (
+                b"[tool.poetry.group.tracing.dependencies.fi-instrumentation-otel-x]\n"
+                b'version = "^1.0"\n'
+            ),
+            (
+                b'[project]\nname = "bot"\n'
+                b'dependencies = ["fi-instrumentation-otel-extra>=1.0"]\n'
+            ),
+        ],
+        ids=[
+            "dotted-key",
+            "quoted-dotted-key",
+            "sub-table",
+            "group-sub-table",
+            "pep621-string",
+        ],
+    )
+    def test_poetry_repo_with_similarly_named_package_forms_still_gets_setup_guide(
+        self, auth_client, organization, workspace, user, pyproject
+    ):
+        project = _create_project(organization, workspace, user, name="poetry-bot")
+        _connect_github_installation(organization, workspace, user)
+        agent = _create_code_agent(organization, workspace, production_project=project)
+        repo = _FakeGitHubRepo(
+            files={"pyproject.toml": pyproject, "poetry.lock": b"# poetry lock\n"}
+        )
+
+        response = _post_tracing_pr(auth_client, agent.id, repo)
+
+        assert response.status_code == 201, response.content
+        data = response.json()
+        assert data["files_changed"] == [".env.futureagi.example", "TRACING_SETUP.md"]
+        committed = repo.committed_files_for_branch(data["branch"])
+        guide = committed["TRACING_SETUP.md"].decode("utf-8")
+        assert "poetry add fi-instrumentation-otel" in guide
+
     def test_post_merge_node_retry_returns_409_already_configured_no_redundant_guide(
         self, auth_client, organization, workspace, user
     ):
