@@ -4,6 +4,11 @@ import {
   Box,
   IconButton,
   Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
   ToggleButton,
   ToggleButtonGroup,
   Typography,
@@ -15,6 +20,18 @@ import {
   GRADING_SAMPLES,
   gradingSampleOf,
 } from "../../_mock/rlGrading";
+import { CELL_SX, TABLE_SX } from "./rlFormat";
+
+/* Why this grade, in a few words. */
+const gradeWhy = (sample) => {
+  const n = sample.rules.length;
+  if (sample.grade === "Pass") return `all ${n} pass rules held`;
+  if (sample.grade === "Fail") {
+    const failed = sample.rules.filter((r) => r.state === "failed").length;
+    return `${failed} of ${n} pass rules failed`;
+  }
+  return "the grader couldn't finish, so no rule was checked";
+};
 
 const STATE = {
   held: { label: "held", color: "status.success.fg" },
@@ -22,104 +39,61 @@ const STATE = {
   unchecked: { label: "not checked", color: "text.tertiary" },
 };
 
-/* One of the three boxes: a number, a title, then its rows. */
-function Stage({ n, title, children }) {
-  return (
-    <Box
-      sx={{
-        flex: 1,
-        minWidth: 0,
-        border: 1,
-        borderColor: "divider",
-        borderRadius: 1,
-        display: "flex",
-        flexDirection: "column",
-      }}
-    >
-      <Stack
-        direction="row"
-        spacing={1}
-        alignItems="baseline"
-        sx={{ px: 1.5, py: 1, borderBottom: 1, borderColor: "divider" }}
-      >
-        <Typography
-          sx={{
-            typography: "s3",
-            color: "text.tertiary",
-            fontVariantNumeric: "tabular-nums",
-          }}
-        >
-          {n}
-        </Typography>
-        <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-          {title}
-        </Typography>
-      </Stack>
-      {children}
-    </Box>
-  );
-}
-Stage.propTypes = {
-  n: PropTypes.number.isRequired,
-  title: PropTypes.string.isRequired,
-  children: PropTypes.node,
-};
-
-const Arrow = () => (
-  <Box sx={{ display: "grid", placeItems: "center", flexShrink: 0 }}>
-    <Iconify
-      icon="solar:alt-arrow-right-linear"
-      width={16}
-      sx={{ color: "text.tertiary" }}
-    />
-  </Box>
-);
-
-const Row = ({ k, v, color, last }) => (
+/* A key-value row of the result summary. */
+const Line = ({ k, children, last }) => (
   <Stack
     direction="row"
-    alignItems="baseline"
-    justifyContent="space-between"
-    spacing={1}
+    alignItems="center"
     sx={{
       px: 1.5,
-      minHeight: 32,
-      py: 0.5,
+      minHeight: 36,
       borderBottom: last ? 0 : 1,
       borderColor: "divider",
     }}
   >
-    <Typography sx={{ typography: "s2", minWidth: 0 }}>{k}</Typography>
     <Typography
       sx={{
         typography: "s2",
-        color: color || "text.secondary",
+        color: "text.secondary",
+        width: 200,
         flexShrink: 0,
-        whiteSpace: "nowrap",
       }}
     >
-      {v}
+      {k}
     </Typography>
+    <Typography sx={{ typography: "s2", minWidth: 0 }}>{children}</Typography>
   </Stack>
 );
-Row.propTypes = {
+Line.propTypes = {
   k: PropTypes.node,
-  v: PropTypes.node,
-  color: PropTypes.string,
+  children: PropTypes.node,
   last: PropTypes.bool,
 };
 
+const GRADE_COLOR = {
+  Pass: "status.success.fg",
+  Fail: "status.danger.fg",
+  "Not scored": "text.tertiary",
+};
+
 /*
-  How grading works: one sample attempt from a train scenario, left to right:
-  each pass rule is checked, the attempt gets a grade, your trainer gets a
-  reward and the rule names. Never the reason or the evidence.
+  How grading works: one sample attempt from a train scenario. The grade and
+  the reward first, then each pass rule and its result. The trainer gets the
+  reward and each rule's name and result, never the reason or the evidence.
 */
 export default function RlGradingDrawer({ open, onClose, env, envState }) {
   const [mode, setMode] = useState("pass");
   const sample = gradingSampleOf(env, envState, mode);
-  const rewardText = sample?.reward == null ? "none" : String(sample.reward);
+  const rewardText = sample?.reward == null ? "None" : String(sample.reward);
+  /* A failed rule reads first. */
+  const rulesInOrder = sample
+    ? [...sample.rules].sort(
+        (a, b) =>
+          (a.state === "failed" ? -1 : 0) - (b.state === "failed" ? -1 : 0),
+      )
+    : [];
   return (
-    <SideDrawer open={open} onClose={onClose} width={760}>
+    <SideDrawer open={open} onClose={onClose} width={640}>
       <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
         <Stack
           direction="row"
@@ -167,57 +141,62 @@ export default function RlGradingDrawer({ open, onClose, env, envState }) {
           </ToggleButtonGroup>
 
           {sample ? (
-            <Stack direction="row" spacing={1} alignItems="stretch">
-              <Stage n={1} title="Each pass rule is checked">
-                {sample.rules.map((r, i) => (
-                  <Row
-                    key={r.id}
-                    k={
-                      <>
+            <Stack spacing={2}>
+              <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
+                <Line k="Grade">
+                  <Box
+                    component="span"
+                    sx={{ color: GRADE_COLOR[sample.grade], fontWeight: 600 }}
+                  >
+                    {sample.grade}
+                  </Box>
+                  <Box component="span" sx={{ color: "text.secondary" }}>
+                    {` · ${gradeWhy(sample)}`}
+                  </Box>
+                </Line>
+                <Line k="Reward to your trainer" last>
+                  <Box component="span" sx={{ fontWeight: 600 }}>
+                    {rewardText}
+                  </Box>
+                  <Box component="span" sx={{ color: "text.secondary" }}>
+                    {sample.reward == null
+                      ? " · never sent as 0"
+                      : ` · reward ${sample.rewardVersion} · plus each rule's name and result`}
+                  </Box>
+                </Line>
+              </Box>
+              <Table size="small" sx={TABLE_SX}>
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Pass rule</TableCell>
+                    <TableCell sx={{ width: 110 }}>Checked by</TableCell>
+                    <TableCell sx={{ width: 110 }}>Result</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {rulesInOrder.map((r) => (
+                    <TableRow key={r.id}>
+                      <TableCell
+                        sx={{ ...CELL_SX, color: "text.primary", py: 0.75 }}
+                      >
                         {r.text}
-                        <Box
-                          component="span"
-                          sx={{ color: "text.tertiary", ml: 0.75 }}
-                        >
-                          {r.by}
-                        </Box>
-                      </>
-                    }
-                    v={STATE[r.state].label}
-                    color={STATE[r.state].color}
-                    last={i === sample.rules.length - 1}
-                  />
-                ))}
-              </Stage>
-              <Arrow />
-              <Stage n={2} title="The attempt gets a grade">
-                <Row
-                  k="Grade"
-                  v={`${sample.grade}${sample.reward == null ? "" : ` · ${sample.reward}`}`}
-                  color={
-                    sample.grade === "Pass"
-                      ? "status.success.fg"
-                      : sample.grade === "Fail"
-                        ? "status.danger.fg"
-                        : "text.tertiary"
-                  }
-                  last
-                />
-              </Stage>
-              <Arrow />
-              <Stage n={3} title="Your trainer gets">
-                <Row k="Reward" v={rewardText} color="text.primary" />
-                <Row k="Reward version" v={sample.rewardVersion} />
-                {sample.rules.map((r, i) => (
-                  <Row
-                    key={r.id}
-                    k={r.text}
-                    v={STATE[r.state].label}
-                    color={STATE[r.state].color}
-                    last={i === sample.rules.length - 1}
-                  />
-                ))}
-              </Stage>
+                      </TableCell>
+                      <TableCell sx={{ ...CELL_SX, whiteSpace: "nowrap" }}>
+                        {r.by}
+                      </TableCell>
+                      <TableCell
+                        sx={{
+                          ...CELL_SX,
+                          color: STATE[r.state].color,
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {STATE[r.state].label}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
             </Stack>
           ) : (
             <Typography sx={{ typography: "s2", color: "text.tertiary" }}>

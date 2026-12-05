@@ -366,7 +366,10 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
         env={env}
         envState={envState}
       />
-      <RlTroubleDrawer open={help === "trouble"} onClose={() => setHelp(null)} />
+      <RlTroubleDrawer
+        open={help === "trouble"}
+        onClose={() => setHelp(null)}
+      />
       <RlGuideDrawer
         open={guide}
         onClose={() => setGuide(false)}
@@ -478,28 +481,16 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
   return (
     <Box ref={rootRef} sx={{ p: 2 }}>
       <Stack spacing={2}>
-        <Box>
-          <Typography sx={{ typography: "s1", fontWeight: 600 }}>
-            Train your model on this environment
+        {/* One line: who does what, and the reward. */}
+        <Stack direction="row" alignItems="center" spacing={1}>
+          <Typography noWrap sx={{ typography: "s2", color: "text.secondary" }}>
+            Your trainer calls this environment; we grade every attempt · Pass 1
+            · Fail 0 · Not scored: no reward
           </Typography>
-          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-            Your trainer calls this environment. We run the world and score
-            every attempt.
-          </Typography>
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={1}
-            sx={{ mt: 0.25 }}
-          >
-            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-              {`Reward · Pass 1 · Fail 0 · Not scored none · reward ${rewardLabelOf(locked?.rewardVersion)}`}
-            </Typography>
-            <TextLink onClick={() => openHelp("grading")}>
-              How grading works
-            </TextLink>
-          </Stack>
-        </Box>
+          <TextLink onClick={() => openHelp("grading")}>
+            How grading works
+          </TextLink>
+        </Stack>
 
         <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
           {/* The accordion's head: what is set up, in one line. */}
