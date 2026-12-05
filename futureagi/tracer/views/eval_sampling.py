@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol, cast
 from uuid import UUID
 
 from django.db.models import Manager, QuerySet
@@ -86,6 +86,10 @@ def _error(message: str, status_code: int, **headers):
         status=status_code,
         headers=headers or None,
     )
+
+
+class _ReadQueryPostMarker(Protocol):
+    _read_query_post: bool
 
 
 class SamplingPreviewMixin:
@@ -248,8 +252,9 @@ class SamplingPreviewMixin:
             return _error("Sampling preview failed unexpectedly.", 500)
         return self._gm.success_response(result)
 
-    # The POST body describes a sample to preview; it does not save a task.
-    sampling_preview._read_query_post = True
+    # Preview does not save a task. DRF's @action returns the function itself,
+    # so auth can read this application-specific marker on the routed handler.
+    cast(_ReadQueryPostMarker, sampling_preview)._read_query_post = True
 
     @action(
         detail=False,
