@@ -441,4 +441,86 @@ test('auditBrowserT17Capture catches text/plain response leaks and DOM LiveKit J
       }),
     /leaked capability URL/,
   );
+
+  // Template-literal /monitor, /listen, and /control URLs in static JS must fail.
+  for (const suffix of ['monitor', 'listen', 'control']) {
+    const assetLeakTemplateUrl = baseCapture();
+    assetLeakTemplateUrl.responses.push({
+      url: 'http://localhost:8100/assets/runtime-config.js',
+      pathname: '/assets/runtime-config.js',
+      contentType: 'application/javascript',
+      cacheControl: 'public',
+      bodyText: `const endpoint = \`https://provider.example/calls/c-1/${suffix}\`;`,
+    });
+    assert.throws(
+      () =>
+        auditBrowserT17Capture(assetLeakTemplateUrl, {
+          label: `asset-template-url-${suffix}`,
+          executionId: 'exec-1',
+          sentinel,
+          allowAuthorizedTrialPath: true,
+        }),
+      /leaked capability URL/,
+    );
+  }
+
+  // Comma-extended placeholder URL must not bypass exact placeholder matching.
+  const assetPlaceholderBypass = baseCapture();
+  assetPlaceholderBypass.responses.push({
+    url: 'http://localhost:8100/assets/runtime-config.js',
+    pathname: '/assets/runtime-config.js',
+    contentType: 'application/javascript',
+    cacheControl: 'public',
+    bodyText: 'const room = "wss://your-project.livekit.cloud,real-path";',
+  });
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(assetPlaceholderBypass, {
+        label: 'asset-placeholder-comma-bypass',
+        executionId: 'exec-1',
+        sentinel,
+        allowAuthorizedTrialPath: true,
+      }),
+    /leaked capability URL/,
+  );
+
+  // Bracket-property assignment to capability key in static JS must fail.
+  const assetBracketSecret = baseCapture();
+  assetBracketSecret.responses.push({
+    url: 'http://localhost:8100/assets/runtime-config.js',
+    pathname: '/assets/runtime-config.js',
+    contentType: 'application/javascript',
+    cacheControl: 'public',
+    bodyText: 'window["livekit_api_secret"] = "real-secret";',
+  });
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(assetBracketSecret, {
+        label: 'asset-bracket-secret',
+        executionId: 'exec-1',
+        sentinel,
+        allowAuthorizedTrialPath: true,
+      }),
+    /leaked forbidden capability key/,
+  );
+
+  // Comment between capability key and literal value in static JS must fail.
+  const assetCommentSecret = baseCapture();
+  assetCommentSecret.responses.push({
+    url: 'http://localhost:8100/assets/runtime-config.js',
+    pathname: '/assets/runtime-config.js',
+    contentType: 'application/javascript',
+    cacheControl: 'public',
+    bodyText: 'window.__CFG__ = {livekit_api_secret: /* config */ "real-secret"};',
+  });
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(assetCommentSecret, {
+        label: 'asset-comment-secret',
+        executionId: 'exec-1',
+        sentinel,
+        allowAuthorizedTrialPath: true,
+      }),
+    /leaked forbidden capability key/,
+  );
 });

@@ -318,11 +318,22 @@ def test_delimited_https_listen_monitor_control_urls_in_json_html_and_logs(
         == []
     )
 
+    template_literal_line = (
+        "const endpoint = `https://provider.example/calls/c-1/monitor`;"
+    )
+    assert any(
+        f.startswith("capability_url:")
+        for f in find_capability_leaks_in_value(
+            template_literal_line, sentinels=(SAMPLE_SENTINEL,)
+        )
+    )
+
     log_file = tmp_path / "delimited-urls.log"
     log_file.write_text(
         f"INFO exec=exec-delim-1 {json_blob}\n"
         f"INFO {html_blob}\n"
-        f"INFO {plain_log_line}\n",
+        f"INFO {plain_log_line}\n"
+        f"INFO {template_literal_line}\n",
         encoding="utf-8",
     )
     _, findings = inspect_log_file_for_leaks(
@@ -333,3 +344,4 @@ def test_delimited_https_listen_monitor_control_urls_in_json_html_and_logs(
     assert "capability_url:line:1" in findings
     assert "capability_url:line:2" in findings
     assert "capability_url:line:3" in findings
+    assert "capability_url:line:4" in findings

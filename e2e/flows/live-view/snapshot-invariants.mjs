@@ -25,21 +25,38 @@ const FORBIDDEN_CAPABILITY_KEYS = new Set([
 ]);
 
 const CAPABILITY_URL_PATTERN =
-  /(?:wss?:\/\/[^\s"'<>\]\)},;]*(?:listen|vapi|livekit|monitor|control|token=|auth=|sig=)[^\s"'<>\]\)},;]*|https?:\/\/[^\s"'<>\]\)},;]*(?:\/(?:listen|monitor|control)(?=[/?#"'\s<>\]\)},;]|$)|(?:listen|monitor|control)\.[a-z0-9.-]+\/|[?&](?:listen_url|monitor_url|control_url|livekit_token|access_token|sig)=)[^\s"'<>\]\)},;]*)/i;
+  /(?:wss?:\/\/[^\s"'`<>\]\)};]*(?:listen|vapi|livekit|monitor|control|token=|auth=|sig=)[^\s"'`<>\]\)};]*|https?:\/\/[^\s"'`<>\]\)};]*(?:\/(?:listen|monitor|control)(?=[/?#"'`\s<>\]\)},;]|$)|(?:listen|monitor|control)\.[a-z0-9.-]+\/|[?&](?:listen_url|monitor_url|control_url|livekit_token|access_token|sig)=)[^\s"'`<>\]\)};]*)/i;
 const CAPABILITY_URL_SCAN_PATTERN = new RegExp(CAPABILITY_URL_PATTERN.source, 'gi');
 const STATIC_ASSET_PLACEHOLDER_URLS = new Set([
   'wss://your-project.livekit.cloud',
   'https://api.grayswan.ai/cygnal/monitor',
 ]);
 
-const CAPABILITY_KEY_TEXT_PATTERN =
-  /(?:^|[\s{"',])(?:listen_?url|livekit_?token|livekit_?api_?key|livekit_?api_?secret|monitor_?url|control_?url|call_?monitor_?url)(?:["']?\s*[:=])/i;
-const CAPABILITY_KEY_STRING_LITERAL_SCAN_PATTERN =
-  /(?:^|[\s{"',;(.])(?:listen_?url|livekit_?token|livekit_?api_?key|livekit_?api_?secret|monitor_?url|control_?url|call_?monitor_?url)(?:["']?\s*[:=]\s*)(?:`([^`]*)`|"([^"]*)"|'([^']*)')/gi;
+const CAPABILITY_KEY_NAMES_SOURCE =
+  'listen_?url|livekit_?token|livekit_?api_?key|livekit_?api_?secret|monitor_?url|control_?url|call_?monitor_?url';
+const JS_WS_OR_COMMENT_SOURCE = '(?:\\s|/\\*[\\s\\S]*?\\*/|//[^\\n]*\\n)*';
+
+const CAPABILITY_KEY_TEXT_PATTERN = new RegExp(
+  `(?:^|[\\s{"',])(?:${CAPABILITY_KEY_NAMES_SOURCE})(?:["']?\\s*[:=])`,
+  'i',
+);
+const CAPABILITY_KEY_STRING_LITERAL_SCAN_PATTERN = new RegExp(
+  `(?:^|[\\s{"',;(.\`\\[])(?:${CAPABILITY_KEY_NAMES_SOURCE})(?:["'\`]?(?:${JS_WS_OR_COMMENT_SOURCE}\\])?${JS_WS_OR_COMMENT_SOURCE}[:=]${JS_WS_OR_COMMENT_SOURCE})(?:\`([^\`]*)\`|"([^"]*)"|'([^']*)')`,
+  'gi',
+);
 const STATIC_ASSET_HARMLESS_KEY_LABELS = new Set([
   'livekit api key',
   'livekit api secret',
 ]);
+
+function isAllowedStaticPlaceholderUrlMatch(text, matchStart, matchText) {
+  if (!STATIC_ASSET_PLACEHOLDER_URLS.has(matchText.toLowerCase())) {
+    return false;
+  }
+  const before = matchStart > 0 ? text[matchStart - 1] : '';
+  const after = text[matchStart + matchText.length] ?? '';
+  return (before === '"' || before === "'" || before === '`') && after === before;
+}
 
 function containsCapabilityUrl(text, allowStaticPlaceholders = false) {
   if (!allowStaticPlaceholders) {
@@ -48,7 +65,7 @@ function containsCapabilityUrl(text, allowStaticPlaceholders = false) {
   CAPABILITY_URL_SCAN_PATTERN.lastIndex = 0;
   let match;
   while ((match = CAPABILITY_URL_SCAN_PATTERN.exec(text)) !== null) {
-    if (!STATIC_ASSET_PLACEHOLDER_URLS.has(match[0].toLowerCase())) {
+    if (!isAllowedStaticPlaceholderUrlMatch(text, match.index, match[0])) {
       return true;
     }
   }

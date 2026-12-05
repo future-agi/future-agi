@@ -71,9 +71,9 @@ def _contains_jwt(text: str) -> bool:
 
 T17_CAPABILITY_URL_RE = re.compile(
     r"(?:"
-    r"wss?://[^\s\"'<>]*(?:listen|monitor|control|livekit|vapi|[?&](?:token|access_token|auth|sig)=)[^\s\"'<>]*"
+    r"wss?://[^\s\"'`<>]*(?:listen|monitor|control|livekit|vapi|[?&](?:token|access_token|auth|sig)=)[^\s\"'`<>]*"
     r"|"
-    r"https?://[^\s\"'<>]*(?:/(?:listen|monitor|control)(?=[/?#\"'\s<>\]\)\},;]|$)|(?:listen|monitor|control)\.[a-z0-9.-]+/|[?&](?:listen_url|monitor_url|control_url|livekit_token|access_token|sig)=)[^\s\"'<>]*"
+    r"https?://[^\s\"'`<>]*(?:/(?:listen|monitor|control)(?=[/?#\"'`\s<>\]\)\},;]|$)|(?:listen|monitor|control)\.[a-z0-9.-]+/|[?&](?:listen_url|monitor_url|control_url|livekit_token|access_token|sig)=)[^\s\"'`<>]*"
     r")",
     re.IGNORECASE,
 )
