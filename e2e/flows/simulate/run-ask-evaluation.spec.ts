@@ -75,11 +75,11 @@ interface Detail extends Summary {
 interface Refused { code: string; message: string }
 
 test(
-  'SIM-E2E-059: a person asks a saved evaluation about a finished run\'s saved call and reads the ask close',
+  'SIM-E2E-080: a person asks a saved evaluation about a finished run\'s saved call and reads the ask close',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-059',
+      id: 'SIM-E2E-080',
       area: 'simulate',
       userGoal:
         'A person with a finished run asks a configured evaluation (an existing agent eval, chosen by name) about one of its saved calls, sees what the ask would read before it starts, launches it, reads the ask close, and the run\'s own results and the evaluation do not change. API-level: no screen offers a saved evaluation to ask with yet, so the flow drives its routes and does not claim what a screen shows. This flow does not claim a verdict: the stack\'s grading transport is not the mock model, so the close is asserted without its label.',
