@@ -53,7 +53,7 @@ def _offered_template(
     execution: TestExecution,
     organization: Any,
     workspace_id: Any,
-) -> EvalTemplate:
+) -> tuple[EvalTemplate, SimulateEvalConfig | None]:
     """The template a request's ``configured_eval`` names, among the templates the run
     offer shows this workspace and no others. A run's own eval config id must belong to
     this run's run test, and name the same eval as the name sent."""
@@ -64,16 +64,15 @@ def _offered_template(
     name = str(reference["name"])
     config_id = reference.get("eval_config_id")
     template: EvalTemplate | None
+    eval_config: SimulateEvalConfig | None = None
     if config_id is not None:
-        template_id = (
-            SimulateEvalConfig.objects.filter(
-                id=config_id, run_test_id=execution.run_test_id, deleted=False
-            )
-            .values_list("eval_template_id", flat=True)
-            .first()
+        eval_config = ask_engine.scoped_eval_config(
+            config_id, run_test_id=execution.run_test_id
         )
         template = (
-            None if template_id is None else offered.filter(id=template_id).first()
+            None
+            if eval_config is None
+            else offered.filter(id=eval_config.eval_template_id).first()
         )
         if template is not None and template.name != name:
             template = None
@@ -82,7 +81,7 @@ def _offered_template(
         template = harness_evals._pick_winner(list(offered.filter(name=name)))
     if template is None:
         raise not_found
-    return template
+    return template, eval_config
 
 
 def _one_definition(
@@ -110,19 +109,20 @@ def _one_definition(
             "An eval's kinds come from its mapping. Send the mapping alone.",
         )
     reference = one["configured_eval"]
-    template = _offered_template(
+    template, eval_config = _offered_template(
         reference,
         execution=execution,
         organization=organization,
         workspace_id=workspace_id,
     )
-    # A config id sent with it only picked the template: the ask grades with the
-    # eval's own settings, not the ones this run applied, so it is not kept.
     return ask_engine.configured_eval(
         key,
         template,
         modality=run_modality(execution),
         mapping=one["mapping"],
+        eval_config=eval_config,
+        organization=organization,
+        workspace=ask_engine._workspace(workspace_id),
     )
 
 
@@ -208,7 +208,11 @@ def check_run_ask(
         refusal = None
     except LaunchRefused as refused:
         refusal = {"code": refused.code, "message": refused.message}
-    return {**shown, "refusal": refusal}
+    checked_questions = [
+        {**one, "fingerprint": definition.launch_fingerprint()}
+        for definition, one in zip(definitions, shown["questions"], strict=True)
+    ]
+    return {**shown, "questions": checked_questions, "refusal": refusal}
 
 
 def launch_key_reused() -> LaunchRefused:
@@ -334,11 +338,13 @@ def sent_questions(questions: Sequence[Mapping[str, Any]]) -> list[dict[str, Any
                 raise
             sent.append(_as_sent(typed))
             continue
+        config_id = reference.get("eval_config_id")
         sent.append(
             {
                 "key": key,
                 "name": str(reference["name"]),
                 "configured": True,
+                "eval_config_id": None if config_id is None else str(config_id),
                 "inputs": [
                     [str(name), str(kind)]
                     for name, kind in (one.get("mapping") or {}).items()
@@ -365,6 +371,7 @@ def launch_run_ask(
     organization: Any,
     asked_by: Any,
     launch_key: uuid.UUID | None = None,
+    definitions_built: bool = False,
 ) -> SimulateAsk:
     """Launches what the person accepted (``requested``, ``credits_estimate``, and
     ``answers``, which is required when a question is priced by use).
@@ -377,6 +384,31 @@ def launch_run_ask(
             "The calls in this selection changed since it was checked. Check it again.",
             requested=len(selection.call_ids),
         )
+    fingerprints = accepted.get("fingerprints")
+    if fingerprints is None:
+        if any(definition.eval_config_id is not None for definition in definitions):
+            raise LaunchRefused(
+                "fingerprints_required",
+                "Confirm what the check showed for this evaluation before launching.",
+            )
+    else:
+        if len(fingerprints) != len(definitions) or any(
+            definition.eval_config_id is not None and fp is None
+            for definition, fp in zip(definitions, fingerprints, strict=True)
+        ):
+            raise LaunchRefused(
+                "fingerprints_required",
+                "Confirm what the check showed for this evaluation before launching.",
+            )
+        for definition, expected_fp in zip(definitions, fingerprints, strict=True):
+            if (
+                expected_fp is not None
+                and expected_fp != definition.launch_fingerprint()
+            ):
+                raise LaunchRefused(
+                    "question_changed",
+                    "This eval was changed. Choose it again.",
+                )
     try:
         return ask_engine.launch_ask(
             selection,
@@ -392,6 +424,7 @@ def launch_run_ask(
                 definition.priced_by_use for definition in definitions
             ),
             launch_key=launch_key,
+            rebuild=not definitions_built,
         )
     except IntegrityError as error:
         if "uniq_simulate_ask_org_launch_key" not in str(error):

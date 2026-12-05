@@ -45512,10 +45512,16 @@ export interface RunAnalyticsV3ResponseApi {
 
 export type AskConfiguredEvalSummaryApiMapping = { [key: string]: string };
 
+export type AskConfiguredEvalSummaryApiAppliedSettings = {
+  [key: string]: unknown;
+};
+
 export interface AskConfiguredEvalSummaryApi {
   /** @minLength 1 */
   name: string;
+  eval_config_id: string;
   mapping: AskConfiguredEvalSummaryApiMapping;
+  applied_settings: AskConfiguredEvalSummaryApiAppliedSettings;
 }
 
 export type AskRateApiLabels = { [key: string]: number };
@@ -45654,6 +45660,8 @@ export interface AskAcceptedApi {
   credits_estimate: number;
   /** @minimum 0 */
   answers?: number;
+  /** @maxItems 5 */
+  fingerprints?: string[];
 }
 
 export interface AskLaunchRequestApi {
@@ -45700,6 +45708,8 @@ export interface AskCheckedQuestionApi {
   unmeasured: number;
   not_applicable: number;
   by_kind: AskCheckedQuestionApiByKind;
+  /** @minLength 1 */
+  fingerprint: string;
 }
 
 export interface AskRefusalApi {

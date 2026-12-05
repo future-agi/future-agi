@@ -8,6 +8,7 @@
 
 ### Bug Fixes
 
+- **simulate:** Asking a question over a run's calls using one of the run's evaluations now grades with the same model, knowledge-base, and supported runtime settings as the run, refuses unsupported settings with distinct codes, checks size and usage against the resolved model, and includes the config ID with its applied settings in the ask summary.
 - **integrations:** GitHub connection views now use only the organization and workspace the request is signed in to, and no longer fall back to another organization of the user when none is set.
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
 

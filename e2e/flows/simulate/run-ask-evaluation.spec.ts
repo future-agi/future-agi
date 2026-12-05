@@ -5,16 +5,16 @@ import { flowAnnotation } from '../../lib/flow-meta';
 import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 
 // API-level on purpose: the run's Evaluate tab (SIM-E2E-058) offers no saved evaluation to ask with yet, and this
-// flow drives the routes that choice will call. Scope, read it before extending: the question is a configured
-// evaluation (an agent eval template of the org, chosen BY NAME) and the run has ONE saved call whose scenario it
-// reads (kind "scenario").
+// flow drives the routes that choice will call. Scope, read it before extending: the run has ONE saved call whose
+// scenario it reads (kind "scenario"); checks 1-8 ask a configured evaluation chosen BY NAME, and checks 9-11
+// bind a SimulateEvalConfig with carried runtime settings onto the run test, verify fingerprint refusals
+// (missing fingerprints and stale fingerprint after config edit), and ask through its eval_config_id.
 // This flow does NOT claim a verdict. The stack's grading transport is not the mock model (the agent
 // evaluator reaches an outside provider with a stub key), so the ask closes without a label; the close
 // check asserts only that the ask is closed, its counts add up, one result row exists for the call with
 // origin "ask", and the run's own rows are unchanged. It does not assert which terminal state, cause or
 // label closed the grading: a refused key and no network at all must give the same result here. The
-// eval_config_id path (a run's own config of the eval), the verdict, and what a mapped kind reads are
-// covered by the backend tests (simulate/tests) only.
+// verdict and what a mapped kind reads are covered by the backend tests (simulate/tests) and SIM-E2E-068.
 //
 // Deliberate failures, one run per check, each perturbing the input side only (never a value the
 // assertion also reads); each must fail on that check and no earlier one:
@@ -27,12 +27,18 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 //    its eval_template_id is no longer the minted template's.
 // 7. stop an unknown ask where the finished one is expected: 404, not 409.
 // 8. update the call's eval_outputs between the copy and the launch: the unchanged check names it.
+// 9. pass accepted.fingerprints: [staleFingerprint] on the no-fingerprints launch: it answers 201, not 400 fingerprints_required.
+// 10. skip updating the SimulateEvalConfig before the stale-fingerprint launch: it answers 201, not 409 question_changed.
+// 11. update the SimulateEvalConfig with model 'gpt-4o' instead of keeping 'gpt-4o-mini': applied_settings.model is not 'gpt-4o-mini'.
 
-// Routes, pinned from simulate/urls.py (the ask routes), served under /simulate/.
+// Routes, pinned from simulate/urls.py (the ask routes and run-test eval-config routes), served under /simulate/.
 const asks = (run: string) => `/simulate/v3/test-executions/${run}/asks/`;
 const checkRoute = (run: string) => `${asks(run)}check/`;
 const askRoute = (run: string, ask: string) => `${asks(run)}${ask}/`;
 const stopRoute = (run: string, ask: string) => `${askRoute(run, ask)}stop/`;
+const runEvalConfigs = (runTest: string) => `/simulate/run-tests/${runTest}/eval-configs/`;
+const updateRunEvalConfig = (runTest: string, evalConfig: string) =>
+  `${runEvalConfigs(runTest)}${evalConfig}/update/`;
 // frontend/src/utils/axios.js endpoints, as catalog-result-types.spec.ts reaches create-v2.
 const TEMPLATES = '/model-hub/eval-templates/';
 
@@ -49,13 +55,16 @@ const MAX_MAPPING_KEYS = 50;
 const LABELS = ['Yes', 'No'];
 
 interface Created { result: { id: string } }
+interface AddedEvalConfigs { created_eval_configs: { id: string }[] }
 interface Check {
   requested: number;
   answers: number;
   credits_estimate: number | null;
   priced_by_use: string[];
   refusal: { code: string; message: string } | null;
-  questions: { name: string; kinds: string[]; ready: number; unmeasured: number; not_applicable: number }[];
+  questions: {
+    name: string; kinds: string[]; ready: number; unmeasured: number; not_applicable: number; fingerprint: string;
+  }[];
 }
 interface Counts {
   requested: number; answered: number; unmeasured: number; not_applicable: number; grading_error: number;
@@ -66,7 +75,7 @@ interface Summary {
   id: string; status: string; requested: number; pending: number;
   questions: {
     key: string; name: string; labels: string[]; kinds: string[]; counts: Counts;
-    configured_eval: { name: string; mapping: Record<string, string> } | null;
+    configured_eval: { name: string; eval_config_id: string | null; mapping: Record<string, string>; applied_settings: Record<string, unknown> | null } | null;
   }[];
 }
 interface Detail extends Summary {
@@ -82,7 +91,7 @@ test(
       id: 'SIM-E2E-080',
       area: 'simulate',
       userGoal:
-        'A person with a finished run asks a configured evaluation (an existing agent eval, chosen by name) about one of its saved calls, sees what the ask would read before it starts, launches it, reads the ask close, and the run\'s own results and the evaluation do not change. API-level: no screen offers a saved evaluation to ask with yet, so the flow drives its routes and does not claim what a screen shows. This flow does not claim a verdict: the stack\'s grading transport is not the mock model, so the close is asserted without its label.',
+        'A person with a finished run asks a configured evaluation (chosen by name, and also through the run test\'s eval_config_id with carried runtime settings) about one of its saved calls, sees what the ask would read before it starts, launches it, reads the ask close, and the run\'s own results and the evaluation do not change. API-level: no screen offers a saved evaluation to ask with yet, so the flow drives its routes and does not claim what a screen shows. This flow does not claim a verdict: the stack\'s grading transport is not the mock model, so the close is asserted without its label.',
       steps: [
         'seed a finished run with one saved call (lib/simulate-seed.ts, seedHarnessEnvironment with a trial)',
         'create three evals through the endpoint the eval form uses: an agent eval with a Yes/No choice, an llm eval and a pass/fail agent eval',
@@ -95,23 +104,29 @@ test(
         'wait for the ask to close and read its detail',
         'stop the closed ask',
         'read the run\'s own rows, the eval and the config count again',
+        'attach a SimulateEvalConfig with carried runtime settings to the run test, check it, and try to launch without fingerprints',
+        'update the SimulateEvalConfig through the update endpoint and try to launch with the stale fingerprint',
+        're-check the updated SimulateEvalConfig, launch with the fresh fingerprint, and read the list and closed detail',
       ],
       backendChecks: [
         'the check on the one call with the eval named answers 200: requested 1, answers 1, a question named by the eval reading scenario with ready 1 and unmeasured 0, priced by use holds the eval name, credits_estimate null, no refusal; it writes nothing (no simulate_ask row holds the eval id, no simulate_eval_result row exists for the call)',
         'a mapping beside kinds, an unknown key, a missing key and an invalid kind are each refused with 400 and their own code; the serializer\'s 400s are refused; an unknown eval name and a random eval_config_id are 404 not_found; an llm eval and a pass/fail agent eval are 409 eval_not_offered; none leaves an ask on the call or a result row behind',
         'launch without the accepted answers is refused with 400 answers_required; launch with them answers 201 with an id; the same body and launch_key again answers 200 with the same id and one simulate_ask row holds the key; the same key with another mapping is refused with 409 launch_key_reused',
-        'the run\'s list of asks holds count 1 and the ask first, its question carrying the configured eval\'s name and its mapping, and no config id',
+        'the run\'s list of asks holds count 1 and the ask first, its question carrying the configured eval\'s name, a null eval_config_id, its mapping, and null applied_settings',
         'the ask reaches pending 0 and status finished; its question carries the eval\'s name, its labels (Yes, No) and kinds; its counts add up (requested 1, the six counted states sum to 1, nothing pending or gone) and its one row is the call\'s, question q1, in one of the terminal states',
         'in Postgres the simulate_ask row is finished and the one simulate_eval_result row for the call is that ask\'s, origin ask, in a terminal state, whose question_definition holds the eval\'s id and the mapping',
         'stopping the closed ask is refused with 409 ask_finished and its detail is unchanged',
         'after the stop, the call\'s status and eval_outputs, the run\'s status, the eval\'s row (config, model, choice_scores) and the run test\'s simulate_eval_config count still equal the copy read before the launch',
+        'launching a config-backed ask without accepted.fingerprints is refused with 400 fingerprints_required and writes no ask row',
+        'updating the run test\'s SimulateEvalConfig after check causes launch with the stale fingerprint to be refused with 409 question_changed and write no ask row',
+        're-checking after the config edit yields a new fingerprint, and launching with it answers 201 and serves that eval_config_id and applied_settings (model gpt-4o-mini, agent_mode deep, check_internet true) on both list and closed detail',
       ],
     }),
   },
   async ({ actor, probe }, testInfo) => {
-    // seedHarnessEnvironment ~60 s, three template creates ~15 s, about 35 API calls and Postgres reads at up to
-    // 3 s (105 s), EVAL_RESULT 90 s (the ask's close; no CDC-fed read), headroom 30 s.
-    test.setTimeout(300_000);
+    // seedHarnessEnvironment ~60 s, three template creates ~15 s, about 45 API calls and Postgres reads at up to
+    // 3 s (135 s), two EVAL_RESULT polls at 90 s each (180 s; no CDC-fed read), headroom 30 s.
+    test.setTimeout(420_000);
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const tpl = `e2e-ask59-eval-${suffix}`;
     const tplLlm = `e2e-ask59-llm-${suffix}`;
@@ -282,13 +297,13 @@ test(
     expect([reused.status, reused.body.code]).toEqual([409, 'launch_key_reused']);
 
     // Check 4: the run's list of asks (run_ask.py AskListResponseSerializer, newest first; the question's
-    // configured_eval is AskConfiguredEvalSummarySerializer: the eval's name and mapping, never a config id).
+    // configured_eval is AskConfiguredEvalSummarySerializer, with null eval_config_id and applied_settings as the eval was chosen by name).
     const listed = await send<{ count: number; results: Summary[] }>('get', asks(runId));
     expect(listed.status).toBe(200);
     expect(listed.body.count).toBe(1);
     expect(listed.body.results.map(one => one.id)).toEqual([askId]);
     expect(listed.body.results[0].questions).toEqual([expect.objectContaining({
-      key: 'q1', name: tpl, configured_eval: { name: tpl, mapping: { [inputKey]: 'scenario' } },
+      key: 'q1', name: tpl, configured_eval: { name: tpl, eval_config_id: null, mapping: { [inputKey]: 'scenario' }, applied_settings: null },
     })]);
 
     // Check 5: wait for pending 0 and the ask no longer running together (a stopped ask keeps landing rows, so the
@@ -342,5 +357,108 @@ test(
     // Check 8: the run's own rows, the eval's row and the run test's config count, read again after the stop,
     // equal the copy read before the launch: neither the ask nor the refused stop changed them.
     expect(await ownRows()).toEqual(before);
+
+    // Check 9: bind a SimulateEvalConfig with carried runtime settings onto the run test
+    // (simulate/serializers/requests/run_test_evals.py AddEvalConfigsRequestSerializer), check through its
+    // eval_config_id, and confirm launch without accepted.fingerprints is refused with 400 fingerprints_required.
+    const added = await actor.api.post<AddedEvalConfigs>(runEvalConfigs(runTestId), {
+      evaluations_config: [{
+        template_id: offered,
+        name: tpl,
+        model: 'gpt-4o-mini',
+        config: { run_config: { agent_mode: 'quick', check_internet: false } },
+      }],
+    });
+    const evalConfigId = added.created_eval_configs[0].id;
+    await testInfo.attach('eval-config', { contentType: 'application/json', body: JSON.stringify({ evalConfigId }) });
+
+    const configQuestion = ask({
+      configured_eval: { name: tpl, eval_config_id: evalConfigId },
+      mapping: { [inputKey]: 'scenario' },
+    });
+    const initialConfigChecked = await send<Check>('post', checkRoute(runId), configQuestion);
+    expect(initialConfigChecked.status).toBe(200);
+    expect(initialConfigChecked.body.refusal).toBeNull();
+    const staleFingerprint = initialConfigChecked.body.questions[0].fingerprint;
+    expect(staleFingerprint).toMatch(/^[0-9a-f]{64}$/);
+
+    const missingFingerprints = await send<Refused>('post', asks(runId), {
+      ...configQuestion,
+      launch_key: randomUUID(),
+      accepted: {
+        requested: initialConfigChecked.body.requested,
+        credits_estimate: initialConfigChecked.body.credits_estimate,
+        answers: initialConfigChecked.body.answers,
+      },
+    });
+    expect([missingFingerprints.status, missingFingerprints.body.code]).toEqual([400, 'fingerprints_required']);
+    expect(await asksOnCall()).toBe(1);
+
+    // Check 10: edit the SimulateEvalConfig through UpdateEvalConfigView (run: false) after check; launching with
+    // the stale fingerprint is refused with 409 question_changed and leaves no ask row behind.
+    await actor.api.post(updateRunEvalConfig(runTestId, evalConfigId), {
+      config: { run_config: { agent_mode: 'deep', check_internet: true } },
+      run: false,
+    });
+    const staleConfigLaunch = await send<Refused>('post', asks(runId), {
+      ...configQuestion,
+      launch_key: randomUUID(),
+      accepted: {
+        requested: initialConfigChecked.body.requested,
+        credits_estimate: initialConfigChecked.body.credits_estimate,
+        answers: initialConfigChecked.body.answers,
+        fingerprints: [staleFingerprint],
+      },
+    });
+    expect([staleConfigLaunch.status, staleConfigLaunch.body.code]).toEqual([409, 'question_changed']);
+    expect(await asksOnCall()).toBe(1);
+
+    // Check 11: re-check after the config edit to obtain the fresh fingerprint, launch with it, and verify both
+    // list and closed detail serve eval_config_id together with applied_settings.
+    const configChecked = await send<Check>('post', checkRoute(runId), configQuestion);
+    expect(configChecked.status).toBe(200);
+    expect(configChecked.body.refusal).toBeNull();
+    const configFingerprint = configChecked.body.questions[0].fingerprint;
+    expect(configFingerprint).toMatch(/^[0-9a-f]{64}$/);
+    expect(configFingerprint).not.toBe(staleFingerprint);
+
+    const configLaunchKey = randomUUID();
+    const configLaunched = await send<{ id: string; status: string }>('post', asks(runId), {
+      ...configQuestion,
+      launch_key: configLaunchKey,
+      accepted: {
+        requested: configChecked.body.requested,
+        credits_estimate: configChecked.body.credits_estimate,
+        answers: configChecked.body.answers,
+        fingerprints: [configFingerprint],
+      },
+    });
+    expect(configLaunched.status).toBe(201);
+    const configAskId = configLaunched.body.id;
+
+    const expectedConfigSummary = {
+      name: tpl,
+      eval_config_id: evalConfigId,
+      mapping: { [inputKey]: 'scenario' },
+      applied_settings: { model: 'gpt-4o-mini', agent_mode: 'deep', check_internet: true },
+    };
+    const listedWithConfig = await send<{ count: number; results: Summary[] }>('get', asks(runId));
+    expect(listedWithConfig.status).toBe(200);
+    expect(listedWithConfig.body.count).toBe(2);
+    expect(listedWithConfig.body.results[0].id).toBe(configAskId);
+    expect(listedWithConfig.body.results[0].questions).toEqual([expect.objectContaining({
+      key: 'q1', name: tpl, configured_eval: expectedConfigSummary,
+    })]);
+
+    let configDetail: Detail | undefined;
+    await expect.poll(async () => {
+      const read = await send<Detail>('get', askRoute(runId, configAskId));
+      expect(read.status).toBe(200);
+      configDetail = read.body;
+      return configDetail.pending === 0 && configDetail.status !== 'running';
+    }, POLL.EVAL_RESULT).toBe(true);
+    expect(configDetail!.questions).toEqual([expect.objectContaining({
+      key: 'q1', name: tpl, configured_eval: expectedConfigSummary,
+    })]);
   },
 );
