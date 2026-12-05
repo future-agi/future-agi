@@ -83,6 +83,7 @@ from simulate.services import agent_fix_engine as engine
 from simulate.services import agent_fix_github, agent_fix_tree
 from simulate.services.agent_fix_runs import (
     close_fix_run,
+    continue_fix_run,
     launch_fix_run,
     locked_test_keys,
     make_candidate_default,
@@ -1270,6 +1271,36 @@ class TestLaunchTreeLimits:
 
         assert options.blocked is None
         assert refused == ("fix_tree_too_large", 413)
+
+    @pytest.mark.parametrize(
+        ("state", "launch", "options"),
+        [
+            (State.FAILED, retry_fix_run, {}),
+            (State.OUT_OF_BUDGET, continue_fix_run, {"budget_credits": 1500}),
+        ],
+        ids=["retry", "continue"],
+    )
+    def test_an_oversized_archive_refuses_the_next_epoch(
+        self, source_run, user, settings, state, launch, options
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 1
+        commit = _pin_github(source_run)
+        original = _fix_run(source_run, state=state)
+        over = _tree({"one.py": b"1", "two.py": b"2"})
+
+        # launch_blocker cannot refuse this listing. Only the entry point's
+        # archive check can prevent another epoch being created.
+        with _github_lists(_listing(1, truncated=True), stored=over) as github:
+            refused = _refusal(launch, original, user=user, **options)
+
+        assert refused == ("fix_tree_too_large", 413)
+        github.archive.assert_called_once_with(
+            organization_id=source_run.organization_id,
+            workspace_id=source_run.workspace_id,
+            repository="acme/agent",
+            commit_sha=commit,
+        )
+        assert AgentFixRun.no_workspace_objects.get().id == original.id
 
     def test_without_the_listing_or_a_stored_archive_the_launch_goes_ahead(
         self, source_run, user, settings

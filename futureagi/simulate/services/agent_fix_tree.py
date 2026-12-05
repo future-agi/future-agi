@@ -1,11 +1,9 @@
 """The size limits an epoch puts on an agent's tree, and the launch's check of a
 GitHub agent's repository against them before anything is billed.
 
-Every candidate's tree is compared with the base's through ``archive_files``,
-which refuses a tree over these limits. A launch refuses such a repository first,
-from GitHub's listing of the run's commit, so the epoch never pays for runs of the
-base version it could not compare any candidate with. Reading the listing never
-fetches or unpacks the agent's code: the launch form reads it too.
+Candidate comparison refuses a base tree over these limits. Launch refuses it
+before paid work when the commit listing or stored archive proves it too large.
+The launch form reads only the listing; it never fetches or unpacks the code.
 
 Imports nothing of the engine, the launch or the selectors: they all import this.
 """
@@ -17,18 +15,22 @@ import zlib
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
+from uuid import UUID
 
 import structlog
 from django.conf import settings
 from django.core.cache import cache
+from django.db.models import Q
 
-from simulate.models import HostedHarnessJob
+from simulate.models import HarnessAgentVersionRuntime, HostedHarnessJob
 from simulate.services.code_archives import stored_commit_archive
+from simulate.services.harness_agent_versions import own_credential_set
 from simulate.services.harness_github import (
     github_get,
     read_credential,
     safe_repository,
 )
+from simulate.services.harness_versioning.versions import pins_runs
 from simulate.services.hosted_harness import HostedHarnessError
 
 logger = structlog.get_logger(__name__)
@@ -83,17 +85,46 @@ class TreeSize:
         return False if self.complete else None
 
 
-def _pinned_github(source_run: HostedHarnessJob) -> tuple[str, str] | None:
-    """The repository and commit a GitHub agent's run ran; None for any other run,
-    or one whose commit was not recorded."""
-    source = (source_run.payload or {}).get("source") or {}
+@dataclass(frozen=True)
+class PinnedTree:
+    organization_id: UUID
+    workspace_id: UUID | None
+    repository: str
+    commit: str
+
+
+def _pinned_tree(job: HostedHarnessJob, source: Any) -> PinnedTree | None:
     if not isinstance(source, Mapping) or source.get("kind") != "github":
         return None
     repository = str(source.get("repository") or "")
     commit = str(source.get("commit_sha") or "").lower()
     if not safe_repository(repository) or not _COMMIT.fullmatch(commit):
         return None
-    return repository, commit
+    return PinnedTree(job.organization_id, job.workspace_id, repository.lower(), commit)
+
+
+def run_tree(run: HostedHarnessJob) -> PinnedTree | None:
+    return _pinned_tree(run, (run.payload or {}).get("source"))
+
+
+def baseline_tree(environment: HostedHarnessJob) -> PinnedTree | None:
+    """The tree a selected run with no version overrides would fetch."""
+    if pins_runs(environment):
+        runtime = (
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version_id=environment.agent_version_id,
+                agent_version__deleted=False,
+            )
+            .only("preflight_status", "source_kind", "source")
+            # own_credential_set distinguishes discarded legacy rows by this bit.
+            .annotate(blobless=Q(credential_blob__isnull=True) | Q(credential_blob=""))
+            .first()
+        )
+        if runtime is not None and own_credential_set(runtime):
+            source = {"kind": runtime.source_kind, **(runtime.source or {})}
+            return _pinned_tree(environment, source)
+    # Legacy versions run the environment's payload, not the shared runtime's source.
+    return run_tree(environment)
 
 
 def _listed_size(body: Any) -> TreeSize | None:
@@ -122,18 +153,9 @@ def _listed_size(body: Any) -> TreeSize | None:
     return TreeSize(files=files, size=size, entries=entries, complete=complete)
 
 
-def listed_tree_size(source_run: HostedHarnessJob) -> TreeSize | None:
-    """The size of the tree a GitHub agent's run ran, from GitHub's listing of its
-    commit; None when the run has no GitHub commit or GitHub did not answer. Reads
-    only the listing, never the code."""
-    pinned = _pinned_github(source_run)
-    if pinned is None:
-        return None
-    repository, commit = pinned
-    key = (
-        f"agent-fix:tree-size:{source_run.organization_id}:"
-        f"{repository.lower()}:{commit}"
-    )
+def listed_tree_size(tree: PinnedTree) -> TreeSize | None:
+    """Read only the listing of this commit, never its code."""
+    key = f"agent-fix:tree-size:{tree.organization_id}:{tree.repository}:{tree.commit}"
     kept = cache.get(key)
     if isinstance(kept, dict):
         try:
@@ -142,10 +164,10 @@ def listed_tree_size(source_run: HostedHarnessJob) -> TreeSize | None:
             cache.delete(key)
     try:
         with read_credential(
-            source_run.organization_id, source_run.workspace_id, allow_public=True
+            tree.organization_id, tree.workspace_id, allow_public=True
         ) as credential:
             response = github_get(
-                f"/repos/{repository}/git/trees/{commit}?recursive=1",
+                f"/repos/{tree.repository}/git/trees/{tree.commit}?recursive=1",
                 accept="application/vnd.github+json",
                 credential=credential,
                 purpose="agent_fix_tree_size",
@@ -153,7 +175,7 @@ def listed_tree_size(source_run: HostedHarnessJob) -> TreeSize | None:
     except HostedHarnessError as exc:
         logger.warning(
             "agent_fix_tree_listing_unavailable",
-            run=str(source_run.id),
+            commit=tree.commit,
             code=exc.code,
         )
         return None
@@ -161,7 +183,7 @@ def listed_tree_size(source_run: HostedHarnessJob) -> TreeSize | None:
     if found is None:
         logger.info(
             "agent_fix_tree_listing_unread",
-            run=str(source_run.id),
+            commit=tree.commit,
             status=response.status,
         )
         return None
@@ -173,7 +195,8 @@ def tree_blocker(source_run: HostedHarnessJob) -> HostedHarnessError | None:
     """The refusal of a run whose GitHub repository GitHub lists as over the
     limits; None when it is not, or when the listing could not be read. Never
     reads the code, so the launch form may ask it."""
-    found = listed_tree_size(source_run)
+    tree = run_tree(source_run)
+    found = listed_tree_size(tree) if tree is not None else None
     if found is not None and found.over():
         return tree_too_large()
     return None
@@ -199,34 +222,42 @@ def _archive_over_limits(body: bytes) -> bool | None:
     return False
 
 
-def require_tree_within_limits(source_run: HostedHarnessJob) -> None:
-    """Refuse a launch whose GitHub repository is over the limits, before the fix
-    exists.
+@dataclass(frozen=True)
+class TreeCheck:
+    tree: PinnedTree | None
+    over: bool | None
 
-    GitHub's listing decides when it was read in full. Otherwise (GitHub did not
-    answer, or listed only part of a tree that fits so far) the archive of the
-    commit the platform stored when the run fetched it is read, header by header.
-    Without either, the launch goes ahead, as it did before, and candidate
-    processing still refuses the tree. It never fetches the code from GitHub, so a
-    launch is never held on a clone."""
-    found = listed_tree_size(source_run)
+    def blocker(self, current: PinnedTree | None) -> HostedHarnessError | None:
+        if current != self.tree:
+            return HostedHarnessError(
+                "fix_tree_source_changed",
+                "The agent source changed during the tree check. Try again.",
+                status_code=409,
+                retryable=True,
+            )
+        return tree_too_large() if self.over else None
+
+
+def check_tree(tree: PinnedTree | None) -> TreeCheck:
+    """Read outside row locks. A partial listing can prove a tree too large but
+    not that it fits. If neither listing nor archive decides, allow launch."""
+    if tree is None:
+        return TreeCheck(None, None)
+    found = listed_tree_size(tree)
     over = found.over() if found is not None else None
-    if over is not None:
-        if over:
-            raise tree_too_large()
-        return
-    pinned = _pinned_github(source_run)
-    if pinned is None:
-        return
-    repository, commit = pinned
-    body = stored_commit_archive(
-        organization_id=source_run.organization_id,
-        workspace_id=source_run.workspace_id,
-        repository=repository,
-        commit_sha=commit,
-    )
-    if body is None:
-        logger.warning("agent_fix_tree_size_unknown", run=str(source_run.id))
-        return
-    if _archive_over_limits(body):
+    if over is None:
+        body = stored_commit_archive(
+            organization_id=tree.organization_id,
+            workspace_id=tree.workspace_id,
+            repository=tree.repository,
+            commit_sha=tree.commit,
+        )
+        over = _archive_over_limits(body) if body is not None else None
+        if over is None:
+            logger.warning("agent_fix_tree_size_unknown", commit=tree.commit)
+    return TreeCheck(tree, over)
+
+
+def require_tree_within_limits(source_run: HostedHarnessJob) -> None:
+    if check_tree(run_tree(source_run)).over:
         raise tree_too_large()

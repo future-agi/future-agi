@@ -63,7 +63,7 @@ from simulate.services.agent_fix_notify import (
     dedupe_notify_user_ids,
     notify_fix_run_completed,
 )
-from simulate.services.agent_fix_tree import require_tree_within_limits
+from simulate.services.agent_fix_tree import TreeCheck, require_tree_within_limits
 from simulate.services.alk_simulate_ingestion import GROUPED_SCENARIOS_ORIGIN
 from simulate.services.harness_agent_versions import (
     discard_agent_version,
@@ -150,6 +150,7 @@ def launch_fix_run(
     cost_limit_usd: float | None = None,
     diagnosis_override: str | None = None,
     notify_user_ids: Sequence[str] = (),
+    tree_check: TreeCheck | None = None,
 ) -> AgentFixRun:
     """Start fixing the agent of a finished run on the scenarios the user chose; without
     ``max_minutes``, within the time the launch form suggests for the run's suite,
@@ -161,7 +162,7 @@ def launch_fix_run(
             "fix_source_not_a_run", "Epoch starts from a run", status_code=422
         )
     # Usage is checked below, to answer with the usage refusal itself.
-    if blocked := launch_blocker(source_run, usage=False):
+    if blocked := launch_blocker(source_run, usage=False, tree_check=tree_check):
         raise blocked
     kind = agent_kind(environment)
     if refused := sorted(set(surfaces) - kind.surfaces):
@@ -318,7 +319,8 @@ def launch_fix_run(
         require_harness_authoring(str(environment.organization_id))
     # Last, as it may read the stored archive: no candidate of a tree over the limits
     # could be compared with it, so the base version's runs would be paid for nothing.
-    require_tree_within_limits(source_run)
+    if tree_check is None:
+        require_tree_within_limits(source_run)
     return create_fix_run(
         source_run,
         base_version_id=base_version_id,

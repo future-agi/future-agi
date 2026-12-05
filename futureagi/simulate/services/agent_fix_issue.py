@@ -73,6 +73,12 @@ from simulate.services.agent_fix_runs import (
     locked_test_keys,
     require_variation_room,
 )
+from simulate.services.agent_fix_tree import (
+    TreeCheck,
+    baseline_tree,
+    check_tree,
+    run_tree,
+)
 from simulate.services.evidence_drafts import start_drafting
 from simulate.services.evidence_import import (
     add_to_suite,
@@ -345,6 +351,7 @@ def _require_launchable(
     added: int,
     scenarios: int,
     issue_added: int,
+    tree_check: TreeCheck,
 ) -> None:
     """Every refusal of the launch that can be known before the baseline is paid for:
     ``added`` new scenarios join the suite, ``issue_added`` of them an issue's, and
@@ -384,6 +391,8 @@ def _require_launchable(
             held=held,
             limit=limit,
         )
+    if blocked := tree_check.blocker(baseline_tree(environment)):
+        raise blocked
     organization_id = str(environment.organization_id)
     require_agent_fix_usage(organization_id)
     require_harness_call_usage(environment)
@@ -408,7 +417,10 @@ def run_issue_job(
     start the current version's run on the kept scenarios. Every refusal leaves the
     suite as it was. One the job cannot get past (its drafts went stale) also ends it."""
     try:
-        return _run(job, case_ids=case_ids, launch=launch, user=user)
+        tree_check = check_tree(baseline_tree(job.environment))
+        return _run(
+            job, case_ids=case_ids, launch=launch, user=user, tree_check=tree_check
+        )
     except HostedHarnessError as exc:
         if exc.code in _ENDS_THE_JOB and _end(
             job.id, IssueJobEnding(code=exc.code, message=exc.message)
@@ -467,6 +479,7 @@ def run_import_epoch(
     Refused while a batch drafts or waits. A refusal keeps no job, so Run Epoch
     can be asked again; drafts made on an environment that changed since wait to
     be drafted again, and every other case stays."""
+    tree_check = check_tree(baseline_tree(evidence_import.environment))
     try:
         with transaction.atomic():
             # The environment, then the import, then the job: start_next_batch
@@ -496,7 +509,9 @@ def run_import_epoch(
                 sample=[],
                 created_by=user,
             )
-            return _run(job, case_ids=case_ids, launch=launch, user=user)
+            return _run(
+                job, case_ids=case_ids, launch=launch, user=user, tree_check=tree_check
+            )
     except HostedHarnessError as exc:
         if exc.code == STALE_DRAFTS:
             redraft_stale_cases(evidence_import)
@@ -504,7 +519,12 @@ def run_import_epoch(
 
 
 def _run(
-    job: AgentFixIssueJob, *, case_ids: list[str], launch: IssueLaunch, user: Any
+    job: AgentFixIssueJob,
+    *,
+    case_ids: list[str],
+    launch: IssueLaunch,
+    user: Any,
+    tree_check: TreeCheck,
 ) -> AgentFixIssueJob:
     wanted = {str(case_id) for case_id in case_ids}
     with transaction.atomic():
@@ -551,6 +571,7 @@ def _run(
         _require_launchable(
             environment,
             launch,
+            tree_check=tree_check,
             added=len(added),
             scenarios=len(keys),
             # Only an issue's scenarios count against the issue scenarios' limit.
@@ -577,6 +598,10 @@ def _run(
             for_agent_fix=True,
             apply_policy=True,
         )
+        # A build can stamp a runtime while we hold only the environment lock.
+        # Roll back rather than dispatch a baseline on a different commit.
+        if blocked := tree_check.blocker(run_tree(run)):
+            raise blocked
         if launch.max_minutes is None:
             suite = HarnessSuiteMember.no_workspace_objects.filter(
                 suite_version_id=environment.suite_version_id
@@ -651,6 +676,25 @@ def advance_issue_job(job_id: str) -> bool:
     launched from it, on the kept scenarios that failed, with those that passed kept
     passing; a refusal ends the job with its reason. True once the job needs no more
     looks. Raises only what a later look can outlive."""
+    # The gateway may have resolved a commit not known before the baseline.
+    # Read its listing/archive without holding the lock that serializes launch and Stop.
+    completed = (
+        AgentFixIssueJob.no_workspace_objects.filter(
+            id=job_id,
+            ending__isnull=True,
+            fix_run__isnull=True,
+            baseline_run__state=HostedHarnessJob.State.COMPLETED,
+            baseline_run__created_at__gte=timezone.now() - _BASELINE_PATIENCE,
+        )
+        .select_related("baseline_run")
+        .only(
+            "baseline_run__organization_id",
+            "baseline_run__workspace_id",
+            "baseline_run__payload",
+        )
+        .first()
+    )
+    tree_check = check_tree(run_tree(completed.baseline_run)) if completed else None
     with transaction.atomic():
         job = (
             AgentFixIssueJob.no_workspace_objects.select_for_update(of=("self",))
@@ -684,6 +728,9 @@ def advance_issue_job(job_id: str) -> bool:
         ):
             _set_ending(job, _baseline_failed(job))
             return True
+        if tree_check is None:
+            # Finished since the unlocked read. Check its tree on the next look.
+            return False
         launch = IssueLaunch.model_validate(job.launch)
         # A test-split case is never must-pass: the search would learn from it.
         test = locked_test_keys(run)
@@ -705,6 +752,7 @@ def advance_issue_job(job_id: str) -> bool:
                 cost_limit_usd=launch.cost_limit_usd,
                 diagnosis_override=launch.diagnosis_override,
                 notify_user_ids=launch.notify_user_ids,
+                tree_check=tree_check,
             )
         except Exception as exc:
             # A plan limit is a refusal like any other, not an outage to retry.

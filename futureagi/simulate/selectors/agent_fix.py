@@ -100,7 +100,7 @@ from simulate.services.agent_fix_agents import (
     not_editable,
     pickable_kind,
 )
-from simulate.services.agent_fix_tree import tree_blocker
+from simulate.services.agent_fix_tree import TreeCheck, run_tree, tree_blocker
 from simulate.services.harness_environment import (
     environment_name,
     environment_ref,
@@ -2093,7 +2093,10 @@ def default_max_minutes(cases: int) -> int:
 
 
 def launch_blocker(
-    source_run: HostedHarnessJob, *, usage: bool = True
+    source_run: HostedHarnessJob,
+    *,
+    usage: bool = True,
+    tree_check: TreeCheck | None = None,
 ) -> HostedHarnessError | None:
     """What would refuse a fix from this run now, in the order launch checks it; None
     when nothing would. Launch checks usage itself, to answer with the usage refusal."""
@@ -2145,8 +2148,14 @@ def launch_blocker(
             # Its issue's page shows it, as the issue's own refusal links it.
             details={"cluster_id": issue.cluster_id},
         )
-    # From GitHub's listing alone: the form asks this too, and never fetches the code.
-    if blocked := tree_blocker(source_run):
+    # The form reads only the listing. An issue job checked the finished run before
+    # locking its row: use that result only for the same source.
+    blocked = (
+        tree_blocker(source_run)
+        if tree_check is None
+        else tree_check.blocker(run_tree(source_run))
+    )
+    if blocked:
         return blocked
     if usage:
         decision = check_harness_action(str(source_run.organization_id), "agent_fix")
