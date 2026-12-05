@@ -2,6 +2,7 @@
 
 import uuid
 
+import pytest
 from django.urls import reverse
 from rest_framework import status
 
@@ -15,6 +16,7 @@ from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
 from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.port import Port
+from tfc.tests.lagging_replica import lagging_replica  # noqa: F401
 
 # Note: api_client and authenticated_client fixtures are inherited from
 # agent_playground/tests/conftest.py with proper workspace injection
@@ -650,6 +652,40 @@ class TestGraphDirectDetailRoutes:
 
         referenced_graph.refresh_from_db()
         assert referenced_graph.deleted is False
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("route", ["single", "bulk"])
+def test_graph_delete_enumerates_versions_on_writer(
+    route,
+    authenticated_client,
+    graph,
+    graph_version,
+    lagging_replica,  # noqa: F811
+    settings,
+):
+    settings.READ_REPLICA_OPT_IN = ["GraphVersion"]
+    lagging_replica.freeze()
+    fresh_version = GraphVersion.no_workspace_objects.create(
+        graph=graph, version_number=2
+    )
+
+    routed_versions = GraphVersion.no_workspace_objects.filter(graph=graph)
+    assert routed_versions.db == lagging_replica.alias
+    assert list(routed_versions.values_list("pk", flat=True)) == [graph_version.pk]
+
+    if route == "single":
+        url = reverse("graph-detail", kwargs={"pk": str(graph.pk)})
+        response = authenticated_client.delete(url)
+    else:
+        response = authenticated_client.post(
+            reverse("graph-bulk-delete"), data={"ids": [str(graph.pk)]}, format="json"
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    for version in (graph_version, fresh_version):
+        version.refresh_from_db(using="default")
+        assert version.deleted is True
 
 
 # ==================== Graph Bulk Delete Tests ====================

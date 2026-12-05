@@ -41,7 +41,8 @@ def cascade_soft_delete_graph(graph: Graph) -> None:
     Args:
         graph: The Graph instance to soft-delete.
     """
-    versions = GraphVersion.no_workspace_objects.filter(graph=graph)
+    # A lagging replica can omit a live version from the cascade.
+    versions = GraphVersion.no_workspace_objects.using("default").filter(graph=graph)
     for version in versions:
         cascade_soft_delete_version_content(version)
 
