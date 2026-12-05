@@ -63,13 +63,16 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	// revocation and key sync replaces the key object, so the key now stored
 	// under the bound id is compared with the bound one by identity (id,
 	// organization, hash), not by pointer. For a scheduled chat replay the
-	// handler has already read the key as it is now, before the pipeline runs,
-	// and refused a key that is gone, changed or inactive as not authorized,
-	// which is terminal; this check sees such a key only if it changed after
-	// that. A key that is gone or is no longer the bound identity gets a
-	// retryable 503 here: the next attempt binds anew, and binding refuses a
-	// key that is still gone or changed as not authorized. An inactive key gets
-	// a 401, which is terminal.
+	// handler usually reads the key as it is now before the pipeline runs, and
+	// refuses a key that is gone, changed or inactive as not authorized, which
+	// is terminal; this check then sees such a key only if it changed after
+	// that. The exception is a replay that a selected inspection policy
+	// inspects (input or output): the inspection preflight runs this plugin
+	// before the chat handler is reached, so this check is the first to see
+	// the key. A key that is gone or is no longer the bound identity gets a
+	// retryable 503 here: nothing is sent, the next attempt binds anew, and
+	// binding refuses a key that is still gone or changed as not authorized.
+	// An inactive key gets a 401, which is terminal.
 	apiKey := authpkg.ScheduledKey(ctx)
 	if apiKey != nil {
 		cur := p.keyStore.Get(apiKey.ID)

@@ -137,9 +137,7 @@ func (r *Router) SelectExactModelExcluding(model string, exclude map[string]bool
 func (r *Router) SelectForScope(model string, exclude map[string]bool, requireExactModel bool, independent func(string) bool) (*RoutingResult, error) {
 	r.mu.RLock()
 	targets := r.modelTargets[model]
-	if requireExactModel && !anyTargetKeepsModel(targets, model) {
-		requireExactModel = false
-	}
+	requireExactModel = exactModelRequired(targets, model, requireExactModel)
 	healthy := make([]RoutingTarget, 0, len(targets))
 	for _, t := range targets {
 		if !t.Healthy && independent == nil {
@@ -148,7 +146,7 @@ func (r *Router) SelectForScope(model string, exclude map[string]bool, requireEx
 		if exclude != nil && exclude[t.ProviderID] {
 			continue
 		}
-		if requireExactModel && t.ModelOverride != "" && t.ModelOverride != model {
+		if !offersModel(t, model, requireExactModel) {
 			continue
 		}
 		healthy = append(healthy, t)
@@ -193,13 +191,26 @@ func (r *Router) SelectForScope(model string, exclude map[string]bool, requireEx
 	}, nil
 }
 
-func anyTargetKeepsModel(targets []RoutingTarget, model string) bool {
+// exactModelRequired reports whether a selection asked to preserve model
+// (requireExactModel) leaves out the targets that override it. It does not
+// when every target overrides it: the name is then an alias the overrides
+// serve.
+func exactModelRequired(targets []RoutingTarget, model string, requireExactModel bool) bool {
+	if !requireExactModel {
+		return false
+	}
 	for _, t := range targets {
-		if t.ModelOverride == "" || t.ModelOverride == model {
+		if offersModel(t, model, true) {
 			return true
 		}
 	}
 	return false
+}
+
+// offersModel reports whether a selection for model may offer t: any target
+// when exact is false, otherwise only one that sends model under its own name.
+func offersModel(t RoutingTarget, model string, exact bool) bool {
+	return !exact || t.ModelOverride == "" || t.ModelOverride == model
 }
 
 // RecordLatency records a provider's response latency for least-latency routing.
@@ -248,42 +259,69 @@ func (r *Router) everyTargetIn(model string, set map[string]bool) bool {
 
 // ExcludeTargets makes, before a target of model is selected, the admission
 // decision a failover traversal makes for each target it selects: admit runs,
-// outside the router lock, on each target's provider, and one it answers with
-// ExcludeTarget is put in the returned set, which a selection can then skip.
-// Any other error from admit ends the walk and is returned. When every target
-// was excluded, the error the last ExcludeTarget carried is returned with the
-// set. The set is nil when nothing was excluded.
+// outside the router lock, once on each target's provider, and one it answers
+// with ExcludeTarget is put in the returned set, which a selection can then
+// skip. Any other error from admit ends the walk and is returned without a set.
+// The set is nil when nothing was excluded. It decides nothing else: whether
+// a selection that skips the set may still serve the request is for the
+// caller to judge (see PickableTargets).
 func (r *Router) ExcludeTargets(model string, admit func(string) error) (map[string]bool, error) {
 	r.mu.RLock()
-	ids := make([]string, 0, len(r.modelTargets[model]))
-	for _, t := range r.modelTargets[model] {
-		ids = append(ids, t.ProviderID)
-	}
+	targets := append([]RoutingTarget(nil), r.modelTargets[model]...)
 	r.mu.RUnlock()
-	var excluded map[string]bool
-	var exhausted error
-	for _, id := range ids {
-		if excluded[id] {
+	var excluded, admitted map[string]bool
+	for _, t := range targets {
+		id := t.ProviderID
+		if excluded[id] || admitted[id] {
 			continue
 		}
 		err := admit(id)
 		if err == nil {
+			if admitted == nil {
+				admitted = make(map[string]bool)
+			}
+			admitted[id] = true
 			continue
 		}
-		policy := exclusionOf(err)
-		if policy == nil {
+		if exclusionOf(err) == nil {
 			return nil, err
 		}
 		if excluded == nil {
 			excluded = make(map[string]bool)
 		}
 		excluded[id] = true
-		exhausted = policy.exhausted
-	}
-	if exhausted != nil && r.everyTargetIn(model, excluded) {
-		return excluded, exhausted
 	}
 	return excluded, nil
+}
+
+// PickableTargets returns, in target order, the providers of model's targets
+// that SelectForScope(model, nil, requireExactModel, independent) could pick:
+// each target the exact-model rule offers that is healthy or, given
+// independent, served by an independent credential. It is nil when there are
+// none. It changes no strategy state (no round-robin counter or weighted draw
+// is taken), and independent is called without the router lock held.
+func (r *Router) PickableTargets(model string, requireExactModel bool, independent func(string) bool) []string {
+	r.mu.RLock()
+	targets := append([]RoutingTarget(nil), r.modelTargets[model]...)
+	r.mu.RUnlock()
+	exact := exactModelRequired(targets, model, requireExactModel)
+	var ids []string
+	for _, t := range targets {
+		if pickable(t, model, exact, independent) {
+			ids = append(ids, t.ProviderID)
+		}
+	}
+	return ids
+}
+
+// pickable reports whether SelectForScope, with nothing excluded, may pick t
+// for model: t offersModel and is healthy or, given independent, served by an
+// independent credential. independent is called without the router lock held.
+func pickable(t RoutingTarget, model string, exact bool, independent func(string) bool) bool {
+	if !offersModel(t, model, exact) {
+		return false
+	}
+	return t.Healthy || (independent != nil && independent(t.ProviderID))
 }
 
 // Strategy returns the default strategy name.

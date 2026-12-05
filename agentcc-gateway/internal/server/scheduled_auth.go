@@ -17,6 +17,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/scheduled"
 )
@@ -120,11 +121,12 @@ func scheduledCandidateRefusal(ctx context.Context, logical, sent, provider stri
 // scheduledTargetAdmission is scheduledCandidateRefusal for a routing target
 // of model whose provider is id, as an admission decision: nil when the target
 // may be tried; ExcludeTarget of the refusal when the key does not grant it,
-// so the target is skipped and the refusal is the answer only when every
-// target was skipped for it; and the bare refusal, which ends the run, when
-// the key itself is gone, changed or inactive. Provider failover applies it to
-// each target it selects, and resolveProviderForOrg to every target before its
-// routing pick. It is nil for ordinary requests.
+// so the target is skipped; and the bare refusal, which ends the run, when the
+// key itself is gone, changed or inactive. Provider failover applies it to
+// each target it selects, and there the refusal is the answer only when every
+// target was skipped for it. resolveProviderForOrg applies it to every target
+// before its routing pick, and there whether the job is refused is decided by
+// scheduledResolutionRefused. It is nil for ordinary requests.
 func scheduledTargetAdmission(ctx context.Context, model, id string) error {
 	refusal, stop := scheduledCandidateRefusal(ctx, model, model, id)
 	if stop {
@@ -137,18 +139,46 @@ func scheduledTargetAdmission(ctx context.Context, model, id string) error {
 }
 
 // scheduledExcludedTargets returns, for a scheduled replay, the providers of
-// model's routing targets that scheduledTargetAdmission excludes, so that the
-// routing strategy picks only among targets the key grants. The error is the
-// refusal when the key grants none of them, or when the key itself is gone,
-// changed or inactive. Both are nil for ordinary requests and when router is
-// nil.
-func scheduledExcludedTargets(ctx context.Context, router *routing.Router, model string) (map[string]bool, error) {
-	if router == nil || auth.ScheduledKey(ctx) == nil {
+// model's routing targets that scheduledTargetAdmission excludes because the
+// key, as it is now, does not grant them, so that the routing strategy picks
+// only among targets the key grants. The error is the refusal when the key
+// itself is gone, changed or inactive; an excluded target is never an error
+// here (see scheduledResolutionRefused). Both are nil for ordinary requests and
+// when registry has no router.
+func scheduledExcludedTargets(ctx context.Context, registry *providers.Registry, model string) (map[string]bool, error) {
+	if registry == nil || auth.ScheduledKey(ctx) == nil {
 		return nil, nil
 	}
-	return router.ExcludeTargets(model, func(id string) error {
+	return registry.ExcludeTargets(model, func(id string) error {
 		return scheduledTargetAdmission(ctx, model, id)
 	})
+}
+
+// scheduledResolutionRefused reports whether a scheduled replay whose routing
+// excluded the targets in excluded must be refused as not authorized because
+// the resolution of model with nothing excluded (what an unrestricted request
+// gets) would have gone to an excluded provider: its routing pick could land
+// only on excluded targets, or it could land on none and the model map's
+// provider for model is excluded. It is then refused exactly where an
+// unrestricted resolution would have picked a provider the key does not grant,
+// which the handler's own provider check refuses. Otherwise (nothing excluded, a granted
+// target that could be picked, or no target to pick and no excluded model-map
+// provider) it is false, and resolution, model fallbacks and errors go on as
+// they would without the exclusions. It changes no routing state.
+func scheduledResolutionRefused(registry *providers.Registry, model string, excluded map[string]bool, independent func(string) bool) bool {
+	if registry == nil || len(excluded) == 0 {
+		return false
+	}
+	picks, lookup := registry.UnrestrictedResolution(model, independent)
+	if len(picks) > 0 {
+		for _, id := range picks {
+			if !excluded[id] {
+				return false
+			}
+		}
+		return true
+	}
+	return lookup != "" && excluded[lookup]
 }
 
 // scheduledDispatchKey holds, for one replay, whether a provider call started.

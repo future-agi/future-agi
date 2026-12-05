@@ -253,13 +253,64 @@ func (r *Registry) ResolveExcluding(model string, excluded map[string]bool) (*Re
 	return r.ResolveForScope(model, excluded, nil)
 }
 
+// routerFor returns the router and whether model is named in the model map, in
+// which case routing for it keeps to targets that send it under its own name.
+func (r *Registry) routerFor(model string) (*routing.Router, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	_, explicitModelRequested := r.modelMap[model]
+	return r.router, explicitModelRequested
+}
+
+// ExcludeTargets runs the router's ExcludeTargets for model's routing targets.
+// It returns nil, nil when there is no router.
+func (r *Registry) ExcludeTargets(model string, admit func(string) error) (map[string]bool, error) {
+	router, _ := r.routerFor(model)
+	if router == nil {
+		return nil, nil
+	}
+	return router.ExcludeTargets(model, admit)
+}
+
+// UnrestrictedResolution reports, without changing any routing state, where
+// ResolveForScope(model, nil, independent) would go when model has routing
+// targets: picks are the providers of the targets its routing pick could land
+// on (the router's PickableTargets under the same exact-model rule), and
+// lookup is the provider of the model-map entry for model, which it goes to
+// when picks is empty. lookup is "" when the model map names no registered
+// provider for model; with picks empty that resolution then fails. Both are
+// empty when there is no router.
+func (r *Registry) UnrestrictedResolution(model string, independent func(string) bool) (picks []string, lookup string) {
+	router, explicitModelRequested := r.routerFor(model)
+	if router == nil {
+		return nil, ""
+	}
+	r.mu.RLock()
+	lookup, _, _ = r.mappedProvider(model)
+	r.mu.RUnlock()
+	return router.PickableTargets(model, explicitModelRequested, independent), lookup
+}
+
+// mappedProvider is the direct model-map lookup for model: the registered
+// provider the model map names for it, with its ID, and whether the model map
+// names one at all. id is "" when the named provider is not registered. The
+// caller holds r.mu.
+func (r *Registry) mappedProvider(model string) (id string, p Provider, mapped bool) {
+	providerID, mapped := r.modelMap[model]
+	if !mapped {
+		return "", nil, false
+	}
+	p, ok := r.providers[providerID]
+	if !ok {
+		return "", nil, true
+	}
+	return providerID, p, true
+}
+
 // ResolveForScope preserves normal model matching. An independently credentialed
 // adapter can serve a routing target whose operator instance is unhealthy.
 func (r *Registry) ResolveForScope(model string, excluded map[string]bool, independent func(string) bool) (*ResolveResult, error) {
-	r.mu.RLock()
-	router := r.router
-	_, explicitModelRequested := r.modelMap[model]
-	r.mu.RUnlock()
+	router, explicitModelRequested := r.routerFor(model)
 
 	// Try routing first if the model has routing targets. A single target
 	// routes too: it can name the provider and the model_override to send.
@@ -284,11 +335,11 @@ func (r *Registry) ResolveForScope(model string, excluded map[string]bool, indep
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	// Direct lookup.
-	if providerID, ok := r.modelMap[model]; ok {
-		if p, ok := r.providers[providerID]; ok && !excluded[providerID] {
+	if providerID, p, ok := r.mappedProvider(model); ok {
+		if p != nil && !excluded[providerID] {
 			return &ResolveResult{Provider: p}, nil
 		}
-		return nil, models.ErrInternal(fmt.Sprintf("provider %q configured for model %q but not found", providerID, model))
+		return nil, models.ErrInternal(fmt.Sprintf("provider %q configured for model %q but not found", r.modelMap[model], model))
 	}
 
 	// Try prefix match: "openai/gpt-4o" → provider "openai", model "gpt-4o".

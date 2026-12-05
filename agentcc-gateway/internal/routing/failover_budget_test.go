@@ -251,6 +251,131 @@ func TestFailoverRejectionDoesNotMaskOtherExclusions(t *testing.T) {
 	}
 }
 
+// ExcludeTargets admits each of the model's targets once, in target order,
+// whatever its health and whether or not it overrides the model, and returns
+// the providers admit excluded. Excluding every target is not an error: the
+// walk only computes the set. Any error that is not an exclusion ends the walk
+// at once and is returned without a set. A provider listed by two targets is
+// admitted once.
+func TestExcludeTargetsOnlyComputesTheExcludedSet(t *testing.T) {
+	refusal := models.ErrForbidden("synthetic target not granted")
+	stop := errors.New("synthetic key gone")
+	targets := []config.RoutingTargetConfig{{Provider: "keeps"}, {Provider: "overrides", ModelOverride: "model-prod"}, {Provider: "keeps", ModelOverride: "model-alt"}}
+	for _, tc := range []struct {
+		name         string
+		unhealthy    []string
+		answers      map[string]string // per provider: "exclude" or "stop"; admitted otherwise
+		wantSet      map[string]bool
+		wantErr      error
+		wantAdmitted []string
+	}{
+		{name: "none-excluded", wantAdmitted: []string{"keeps", "overrides"}},
+		{name: "one-excluded", answers: map[string]string{"keeps": "exclude"},
+			wantSet: map[string]bool{"keeps": true}, wantAdmitted: []string{"keeps", "overrides"}},
+		{name: "every-target-excluded-is-not-an-error", answers: map[string]string{"keeps": "exclude", "overrides": "exclude"},
+			wantSet: map[string]bool{"keeps": true, "overrides": true}, wantAdmitted: []string{"keeps", "overrides"}},
+		{name: "unhealthy-targets-are-admitted-too", unhealthy: []string{"keeps", "overrides"}, answers: map[string]string{"overrides": "exclude"},
+			wantSet: map[string]bool{"overrides": true}, wantAdmitted: []string{"keeps", "overrides"}},
+		{name: "stop-on-the-first-target", answers: map[string]string{"keeps": "stop", "overrides": "exclude"},
+			wantErr: stop, wantAdmitted: []string{"keeps"}},
+		{name: "stop-after-an-exclusion", answers: map[string]string{"keeps": "exclude", "overrides": "stop"},
+			wantErr: stop, wantAdmitted: []string{"keeps", "overrides"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router, err := NewRouter(config.RoutingConfig{
+				DefaultStrategy: "round-robin",
+				Targets:         map[string][]config.RoutingTargetConfig{"model": targets},
+			}, map[string]bool{"keeps": true, "overrides": true}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(router.Close)
+			for _, id := range tc.unhealthy {
+				router.SetHealthy(id, false)
+			}
+			var admitted []string
+			set, err := router.ExcludeTargets("model", func(id string) error {
+				admitted = append(admitted, id)
+				switch tc.answers[id] {
+				case "exclude":
+					return ExcludeTarget(refusal)
+				case "stop":
+					return stop
+				}
+				return nil
+			})
+			if err != tc.wantErr {
+				t.Fatalf("err = %v, want %v", err, tc.wantErr)
+			}
+			if !reflect.DeepEqual(set, tc.wantSet) {
+				t.Fatalf("excluded set = %v, want %v", set, tc.wantSet)
+			}
+			if !reflect.DeepEqual(admitted, tc.wantAdmitted) {
+				t.Fatalf("admitted %v, want %v", admitted, tc.wantAdmitted)
+			}
+		})
+	}
+}
+
+// PickableTargets lists the targets a selection with nothing excluded could
+// pick, under the same rules as SelectForScope: with the exact-model rule on,
+// only targets that keep the model's name, unless every target overrides it
+// (an alias); only healthy targets, or unhealthy ones the independent
+// predicate serves. It takes no strategy state: a round-robin selection made
+// afterwards still starts at the first target.
+func TestPickableTargetsMirrorsSelectionWithoutChangingIt(t *testing.T) {
+	exact := []config.RoutingTargetConfig{{Provider: "keeps"}, {Provider: "overrides", ModelOverride: "model-prod"}}
+	alias := []config.RoutingTargetConfig{{Provider: "keeps", ModelOverride: "model-a"}, {Provider: "overrides", ModelOverride: "model-b"}}
+	for _, tc := range []struct {
+		name         string
+		targets      []config.RoutingTargetConfig
+		requireExact bool
+		unhealthy    []string
+		independent  string
+		want         []string
+	}{
+		{name: "exact/healthy", targets: exact, requireExact: true, want: []string{"keeps"}},
+		{name: "exact/unhealthy", targets: exact, requireExact: true, unhealthy: []string{"keeps"}},
+		{name: "exact/unhealthy-but-independently-served", targets: exact, requireExact: true, unhealthy: []string{"keeps"}, independent: "keeps", want: []string{"keeps"}},
+		{name: "not-exact/healthy", targets: exact, want: []string{"keeps", "overrides"}},
+		{name: "not-exact/one-unhealthy", targets: exact, unhealthy: []string{"keeps"}, want: []string{"overrides"}},
+		{name: "alias/healthy", targets: alias, requireExact: true, want: []string{"keeps", "overrides"}},
+		{name: "alias/all-unhealthy", targets: alias, requireExact: true, unhealthy: []string{"keeps", "overrides"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router, err := NewRouter(config.RoutingConfig{
+				DefaultStrategy: "round-robin",
+				Targets:         map[string][]config.RoutingTargetConfig{"model": tc.targets},
+			}, map[string]bool{"keeps": true, "overrides": true}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(router.Close)
+			for _, id := range tc.unhealthy {
+				router.SetHealthy(id, false)
+			}
+			var independent func(string) bool
+			if tc.independent != "" {
+				independent = func(id string) bool { return id == tc.independent }
+			}
+			for i := 0; i < 3; i++ {
+				if got := router.PickableTargets("model", tc.requireExact, independent); !reflect.DeepEqual(got, tc.want) {
+					t.Fatalf("pickable targets = %v, want %v", got, tc.want)
+				}
+			}
+			if len(tc.want) < 2 {
+				return
+			}
+			// Two healthy candidates: had PickableTargets advanced round-robin,
+			// three calls would have left the next pick on the second target.
+			first, err := router.SelectForScope("model", nil, tc.requireExact, independent)
+			if err != nil || first.Target.ProviderID != tc.want[0] {
+				t.Fatalf("first selection after PickableTargets: %+v, %v; want %s", first, err, tc.want[0])
+			}
+		})
+	}
+}
+
 func TestFailoverSelectionExhaustedReturnsUnavailable(t *testing.T) {
 	router := budgetRouter(t)
 	for _, id := range []string{"a", "b", "c", "d"} {

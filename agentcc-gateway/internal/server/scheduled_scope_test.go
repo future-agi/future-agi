@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,8 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/scheduled"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -809,12 +812,7 @@ func TestScheduledRetryIsRefusedAtDispatchWhenTheKeyChangesBeforeTheRetry(t *tes
 // through the gateway's routing, as a live request with that key would.
 func scheduledInternalJob(t *testing.T, f *scheduledExecutionFixture, model string, granted []string) *scheduled.ScheduledJob {
 	t.Helper()
-	f.srv.handlers.tenantStore.Set("alpha", &tenant.OrgConfig{})
-	k := f.srv.keyStore.Lookup(scheduledPeer)
-	if k == nil || k.KeyType != "internal" {
-		t.Fatal("the fixture's peer key is not an internal key; the test would prove nothing")
-	}
-	f.srv.keyStore.Update(k.ID, nil, nil, nil, granted, nil)
+	k := scheduledInternalKey(t, f, granted)
 	return &scheduled.ScheduledJob{
 		Principal: storedJobPrincipal(k.ID, k.Metadata["org_id"]),
 		Submitter: k.ScheduledIdentity(),
@@ -823,10 +821,24 @@ func scheduledInternalJob(t *testing.T, f *scheduledExecutionFixture, model stri
 	}
 }
 
+// scheduledInternalKey gives the fixture's internal key, scheduledPeer, the
+// providers in granted, and its organization no providers of its own, and
+// returns the key.
+func scheduledInternalKey(t *testing.T, f *scheduledExecutionFixture, granted []string) *auth.APIKey {
+	t.Helper()
+	f.srv.handlers.tenantStore.Set("alpha", &tenant.OrgConfig{})
+	k := f.srv.keyStore.Lookup(scheduledPeer)
+	if k == nil || k.KeyType != "internal" {
+		t.Fatal("the fixture's peer key is not an internal key; the test would prove nothing")
+	}
+	f.srv.keyStore.Update(k.ID, nil, nil, nil, granted, nil)
+	return k
+}
+
 // newScheduledRoutingFixture routes gpt-4o to targets, picked by strategy,
 // with provider failover off, so the routing pick alone decides which provider
 // a job is sent to.
-func newScheduledRoutingFixture(t *testing.T, strategy string, targets []config.RoutingTargetConfig, upstreams map[string]*scheduledTargetUpstream) *scheduledExecutionFixture {
+func newScheduledRoutingFixture(t *testing.T, strategy string, targets []config.RoutingTargetConfig, upstreams map[string]*scheduledTargetUpstream, configure ...func(*config.Config)) *scheduledExecutionFixture {
 	t.Helper()
 	return newScheduledExecutionFixture(t, func(cfg *config.Config) {
 		for id, u := range upstreams {
@@ -835,6 +847,9 @@ func newScheduledRoutingFixture(t *testing.T, strategy string, targets []config.
 		cfg.Routing.DefaultStrategy = strategy
 		cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"gpt-4o": targets}
 		cfg.Routing.Failover = config.FailoverConfig{}
+		for _, c := range configure {
+			c(cfg)
+		}
 	})
 }
 
@@ -888,9 +903,12 @@ func TestScheduledInternalKeyRoutingPicksOnlyAGrantedTarget(t *testing.T) {
 }
 
 // When the key grants none of the model's routing targets (here its only
-// target), the job is refused as not authorized, as it was when the routing
-// pick landed on it, and no provider is called, not even sched-g, which the
-// key grants but which is not a target of the route.
+// target), the job is refused as not authorized and no provider is called, not
+// even sched-g, which the key grants but which is not a target of the route.
+// The target is healthy, so an unrestricted resolution (nothing excluded)
+// picks it whichever provider the model map names for gpt-4o (every provider
+// here lists it), and the handler's provider check refuses that pick with 403.
+// The job is not moved to the model map's provider when that is sched-g.
 func TestScheduledInternalKeyWithNoGrantedTargetIsRefused(t *testing.T) {
 	u := newScheduledTargetUpstream(t, http.StatusOK)
 	g := newScheduledTargetUpstream(t, http.StatusOK)
@@ -906,17 +924,27 @@ func TestScheduledInternalKeyWithNoGrantedTargetIsRefused(t *testing.T) {
 	}
 }
 
-// The refusal for a route whose targets the key grants none of comes before
-// model fallbacks are tried, even when those targets are unhealthy and a
-// fallback the key grants could serve the job. pool-model's only target,
-// sched-u, is unhealthy; its fallback model-g is served by sched-g, which the
-// key grants. With sched-u not granted the job is refused as not authorized
-// and nothing is sent. With sched-u granted too, nothing is excluded, the
-// unhealthy target leaves the primary unavailable and model-g serves the job,
-// so the refusal is the exclusion's and not the fixture's.
-func TestScheduledInternalKeyWithNoGrantedTargetIsRefusedBeforeModelFallbacks(t *testing.T) {
-	for _, targetGranted := range []bool{false, true} {
-		t.Run(fmt.Sprintf("target-granted=%t", targetGranted), func(t *testing.T) {
+// A route whose targets the key does not grant is refused only where an
+// unrestricted resolution (nothing excluded) would have gone to one of them.
+// pool-model's only target, sched-u, is unhealthy, and no model-map entry names
+// a provider for pool-model, so the unrestricted resolution finds no provider
+// for it and goes on to its model fallback, model-g, served by sched-g. The
+// scheduled job does the same whether or not the key grants sched-u: when the
+// key grants sched-g, model-g serves it with one call. When the key grants
+// neither, the fallback is skipped and the job fails with the primary's own
+// unavailability, which stays retryable: the excluded, unhealthy target does
+// not refuse the job. sched-u is never sent anything.
+func TestScheduledInternalKeyWithNoPickableTargetAndNoLookupTriesModelFallbacks(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		granted []string
+		served  bool
+	}{
+		{name: "target not granted, fallback granted", granted: []string{"sched-g"}, served: true},
+		{name: "target and fallback granted", granted: []string{"sched-g", "sched-u"}, served: true},
+		{name: "neither granted", granted: []string{"openai"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			u := newScheduledTargetUpstream(t, http.StatusOK)
 			g := newScheduledTargetUpstream(t, http.StatusOK)
 			f := newScheduledExecutionFixture(t, func(cfg *config.Config) {
@@ -926,25 +954,21 @@ func TestScheduledInternalKeyWithNoGrantedTargetIsRefusedBeforeModelFallbacks(t 
 				cfg.Routing.ModelFallbacks = map[string][]string{"pool-model": {"model-g"}}
 			})
 			f.srv.handlers.registry.Router().SetHealthy("sched-u", false)
-			granted := []string{"sched-g"}
-			if targetGranted {
-				granted = append(granted, "sched-u")
-			}
-			_, err := f.srv.executeScheduled(scheduledInternalJob(t, f, "pool-model", granted))
+			_, err := f.srv.executeScheduled(scheduledInternalJob(t, f, "pool-model", tc.granted))
 			if u.calls.Load() != 0 || f.calls.Load() != 0 {
 				t.Fatalf("upstream calls: unhealthy target %d, other %d; want none", u.calls.Load(), f.calls.Load())
 			}
-			if targetGranted {
+			if tc.served {
 				if got := g.sent(); err != nil || len(got) != 1 || got[0] != "model-g" {
-					t.Fatalf("target granted: %v, fallback provider got %v; want completion with one call for model-g", err, got)
+					t.Fatalf("%v, fallback provider got %v; want completion with one call for model-g", err, got)
 				}
 				return
 			}
-			if !errors.Is(err, scheduled.ErrNotAuthorized) {
-				t.Fatalf("no target granted: %v, want not authorized", err)
+			if err == nil || errors.Is(err, scheduled.ErrNotAuthorized) || errors.Is(err, scheduled.ErrRefusedByPolicy) || errors.Is(err, scheduled.ErrOutcomeUnknown) {
+				t.Fatalf("%v, want the primary's retryable error", err)
 			}
 			if n := g.calls.Load(); n != 0 {
-				t.Fatalf("the fallback provider was called %d times", n)
+				t.Fatalf("the ungranted fallback provider was called %d times", n)
 			}
 		})
 	}
@@ -994,5 +1018,412 @@ func TestScheduledInternalKeyResolveFallbackSkipsAnUngrantedCandidate(t *testing
 				t.Fatalf("a provider outside the chain was called %d times", n)
 			}
 		})
+	}
+}
+
+// gpt-4o is in the model map, so its routing keeps to targets that send it
+// under its own name: sched-u does, sched-g overrides it to gpt-4o-prod and is
+// never offered. The model map names sched-u, so the lookup that follows a
+// failed pick is fixed too (every provider here lists gpt-4o), and it is the
+// ungranted sched-u whether or not the pick could land on it. An internal
+// key that grants sched-g but not sched-u is refused as not authorized on the
+// job's first attempt, though attempts remain, and nothing is sent: an
+// unrestricted resolution (nothing excluded) picks the healthy sched-u, which
+// the handler's provider check refuses with 403, and the job is not moved to
+// the granted sched-g, where that resolution does not go. With sched-u granted
+// instead, sched-u serves the job under the model's own name, as that
+// resolution does, so the refusal is the exclusion's and not the fixture's.
+func TestScheduledExactModelRouteWithItsExactTargetUngrantedIsTerminal(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		granted []string
+		refused bool
+	}{
+		{name: "only the overriding target granted", granted: []string{"sched-g"}, refused: true},
+		{name: "the exact target granted", granted: []string{"sched-u"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := newScheduledTargetUpstream(t, http.StatusOK)
+			g := newScheduledTargetUpstream(t, http.StatusOK)
+			f := newScheduledRoutingFixture(t, "round-robin",
+				[]config.RoutingTargetConfig{{Provider: "sched-u"}, {Provider: "sched-g", ModelOverride: "gpt-4o-prod"}},
+				map[string]*scheduledTargetUpstream{"sched-u": u, "sched-g": g},
+				func(cfg *config.Config) { cfg.ModelMap = map[string]string{"gpt-4o": "sched-u"} })
+			scheduledInternalKey(t, f, tc.granted)
+			id := f.submit(t, scheduledPeer, time.Second)
+			f.wait(t)
+			job, err := f.srv.handlers.scheduledStore.Get(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if job.MaxAttempts < 2 {
+				t.Fatalf("max attempts %d leaves no room for a retry; the test would prove nothing", job.MaxAttempts)
+			}
+			if !tc.refused {
+				if got := u.sent(); job.Status != scheduled.StatusCompleted || job.Attempts != 1 || len(got) != 1 || got[0] != "gpt-4o" {
+					t.Fatalf("exact target granted: status %q, error %q, attempts %d, sched-u got %v; want completion on attempt 1 with one call for gpt-4o", job.Status, job.Error, job.Attempts, got)
+				}
+				if n := g.calls.Load(); n != 0 {
+					t.Fatalf("the overriding target was called %d times", n)
+				}
+				return
+			}
+			if job.Status != scheduled.StatusFailed || job.Error != scheduled.ErrNotAuthorized.Error() || job.Attempts != 1 || job.Response != nil {
+				t.Fatalf("exact target not granted: status %q, error %q, attempts %d; want failed, not authorized, 1 attempt", job.Status, job.Error, job.Attempts)
+			}
+			if a, b, o := u.calls.Load(), g.calls.Load(), f.calls.Load(); a != 0 || b != 0 || o != 0 {
+				t.Fatalf("upstream calls: sched-u %d, sched-g %d, other %d; want none", a, b, o)
+			}
+		})
+	}
+}
+
+// gpt-4o is in the model map, which names sched-g. Its routing keeps to
+// sched-u, the one target that sends gpt-4o under its own name, and never
+// offers sched-g, which overrides it to gpt-4o-prod. The internal key grants
+// sched-g, not sched-u.
+//
+// While sched-u is healthy, an unrestricted resolution (nothing excluded) picks
+// sched-u, and the handler's provider check refuses it with 403. The job is
+// refused as not authorized on its first attempt and nothing is sent: it is
+// not moved to sched-g, though resolution with sched-u excluded reaches sched-g
+// through the model map, because the unrestricted resolution does not go there.
+//
+// With sched-u unhealthy, the pick finds nothing whatever the key grants and
+// the unrestricted resolution goes to the model map's provider, sched-g, which
+// is sent gpt-4o under its own name. The job completes there on its first
+// attempt, as that resolution does. When the key grants sched-h instead,
+// sched-g is excluded too: the unrestricted resolution would go to the
+// ungranted sched-g and be refused with 403, and so is the job, with nothing
+// sent.
+func TestScheduledExactModelRouteFallsToAGrantedModelMapProviderOnlyWhenThePickCannot(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		uHealthy bool
+		granted  []string
+		served   bool
+	}{
+		{name: "exact target healthy", uHealthy: true, granted: []string{"sched-g"}},
+		{name: "exact target unhealthy", granted: []string{"sched-g"}, served: true},
+		{name: "exact target unhealthy and the model map provider not granted", granted: []string{"sched-h"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := newScheduledTargetUpstream(t, http.StatusOK)
+			g := newScheduledTargetUpstream(t, http.StatusOK)
+			h := newScheduledTargetUpstream(t, http.StatusOK)
+			f := newScheduledRoutingFixture(t, "round-robin",
+				[]config.RoutingTargetConfig{{Provider: "sched-u"}, {Provider: "sched-g", ModelOverride: "gpt-4o-prod"}},
+				map[string]*scheduledTargetUpstream{"sched-u": u, "sched-g": g, "sched-h": h},
+				func(cfg *config.Config) { cfg.ModelMap = map[string]string{"gpt-4o": "sched-g"} })
+			f.srv.handlers.registry.Router().SetHealthy("sched-u", tc.uHealthy)
+			scheduledInternalKey(t, f, tc.granted)
+			id := f.submit(t, scheduledPeer, time.Second)
+			f.wait(t)
+			job, err := f.srv.handlers.scheduledStore.Get(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if job.MaxAttempts < 2 {
+				t.Fatalf("max attempts %d leaves no room for a retry; the test would prove nothing", job.MaxAttempts)
+			}
+			if a, b, o := u.calls.Load(), h.calls.Load(), f.calls.Load(); a != 0 || b != 0 || o != 0 {
+				t.Fatalf("upstream calls: sched-u %d, sched-h %d, other %d; want none", a, b, o)
+			}
+			if tc.served {
+				if got := g.sent(); job.Status != scheduled.StatusCompleted || job.Attempts != 1 || len(got) != 1 || got[0] != "gpt-4o" {
+					t.Fatalf("status %q, error %q, attempts %d, sched-g got %v; want completion on attempt 1 with one call for gpt-4o", job.Status, job.Error, job.Attempts, got)
+				}
+				return
+			}
+			if job.Status != scheduled.StatusFailed || job.Error != scheduled.ErrNotAuthorized.Error() || job.Attempts != 1 || job.Response != nil {
+				t.Fatalf("status %q, error %q, attempts %d; want failed, not authorized, 1 attempt", job.Status, job.Error, job.Attempts)
+			}
+			if n := g.calls.Load(); n != 0 {
+				t.Fatalf("sched-g was called %d times", n)
+			}
+		})
+	}
+}
+
+// gpt-4o routes to sched-u1 and sched-u2, both sending it under its own name,
+// and the model map names sched-u1. The internal key grants sched-u2 only, and
+// sched-u2 is unhealthy, so resolution with sched-u1 excluded finds no target
+// and its model-map lookup is the excluded sched-u1: it fails either way.
+//
+// With sched-u1 healthy, an unrestricted resolution (nothing excluded) picks
+// sched-u1, which the handler's provider check refuses with 403. With sched-u1
+// unhealthy too, its pick finds nothing and it goes to the model map's
+// provider, sched-u1, refused the same way. In both the job is refused as not
+// authorized on its first attempt, though attempts remain, and nothing is
+// sent: the failed resolution is not treated as an unavailable route to be
+// retried. With sched-u2 healthy (the control), the pick is made among the
+// granted targets and sched-u2 serves the job.
+func TestScheduledRouteWhoseUnrestrictedResolutionIsUngrantedIsTerminal(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		u1Healthy bool
+		u2Healthy bool
+		served    bool
+	}{
+		{name: "pickable ungranted target", u1Healthy: true},
+		{name: "no pickable target and an ungranted model map provider"},
+		{name: "control: a granted target is pickable", u1Healthy: true, u2Healthy: true, served: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u1 := newScheduledTargetUpstream(t, http.StatusOK)
+			u2 := newScheduledTargetUpstream(t, http.StatusOK)
+			f := newScheduledRoutingFixture(t, "round-robin",
+				[]config.RoutingTargetConfig{{Provider: "sched-u1"}, {Provider: "sched-u2"}},
+				map[string]*scheduledTargetUpstream{"sched-u1": u1, "sched-u2": u2},
+				func(cfg *config.Config) { cfg.ModelMap = map[string]string{"gpt-4o": "sched-u1"} })
+			f.srv.handlers.registry.Router().SetHealthy("sched-u1", tc.u1Healthy)
+			f.srv.handlers.registry.Router().SetHealthy("sched-u2", tc.u2Healthy)
+			scheduledInternalKey(t, f, []string{"sched-u2"})
+			id := f.submit(t, scheduledPeer, time.Second)
+			f.wait(t)
+			job, err := f.srv.handlers.scheduledStore.Get(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if job.MaxAttempts < 2 {
+				t.Fatalf("max attempts %d leaves no room for a retry; the test would prove nothing", job.MaxAttempts)
+			}
+			if a, o := u1.calls.Load(), f.calls.Load(); a != 0 || o != 0 {
+				t.Fatalf("upstream calls: sched-u1 %d, other %d; want none", a, o)
+			}
+			if tc.served {
+				if got := u2.sent(); job.Status != scheduled.StatusCompleted || job.Attempts != 1 || len(got) != 1 || got[0] != "gpt-4o" {
+					t.Fatalf("status %q, error %q, attempts %d, sched-u2 got %v; want completion on attempt 1 with one call for gpt-4o", job.Status, job.Error, job.Attempts, got)
+				}
+				return
+			}
+			if job.Status != scheduled.StatusFailed || job.Error != scheduled.ErrNotAuthorized.Error() || job.Attempts != 1 || job.Response != nil {
+				t.Fatalf("status %q, error %q, attempts %d; want failed, not authorized, 1 attempt", job.Status, job.Error, job.Attempts)
+			}
+			if n := u2.calls.Load(); n != 0 {
+				t.Fatalf("sched-u2 was called %d times", n)
+			}
+		})
+	}
+}
+
+// scheduledResolution binds the internal key, scheduledPeer, whose providers
+// are granted, as a replay does at the start of an attempt; then applies
+// change to the key, and only then resolves gpt-4o as the chat handler does
+// for that key. Chat resolves before the request plugins run, so nothing else
+// reads the key in between. It returns the bound context, the request context
+// (rc.Provider is the resolved provider) and the resolution's error.
+func scheduledResolution(t *testing.T, f *scheduledExecutionFixture, granted []string, change func(keys *auth.KeyStore, id string)) (context.Context, *models.RequestContext, error) {
+	t.Helper()
+	scheduledInternalKey(t, f, granted)
+	k := f.srv.keyStore.Lookup(scheduledPeer)
+	ctx, ok := f.srv.keyStore.BindScheduledKey(context.Background(), k.ScheduledIdentity())
+	if !ok {
+		t.Fatal("bind failed")
+	}
+	if change != nil {
+		change(f.srv.keyStore, k.ID)
+	}
+	rc := &models.RequestContext{Model: "gpt-4o", Metadata: map[string]string{"key_type": "internal", "org_id": "alpha"}}
+	p, _, err := f.srv.handlers.resolveProviderForOrg(ctx, rc, "gpt-4o", nil)
+	if (p == nil) == (err == nil) {
+		t.Fatalf("resolution returned provider %v and error %v", p, err)
+	}
+	return ctx, rc, err
+}
+
+// The exclusion made before the routing pick reads the key as it is at
+// resolution, not as it was bound. The key is bound granting sched-u only;
+// before resolution its grant moves to sched-g only. The weighted pick, which
+// would land on sched-u almost every time, goes to sched-g, and the bound copy
+// still grants sched-u alone, so the copy is not what was read. With the key
+// unchanged the pick goes to sched-u.
+func TestScheduledRoutingExclusionUsesTheKeyAsItIsAtResolution(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("changed=%t", changed), func(t *testing.T) {
+			f := newScheduledRoutingFixture(t, "weighted",
+				[]config.RoutingTargetConfig{{Provider: "sched-u", Weight: 1000000}, {Provider: "sched-g", Weight: 1}},
+				map[string]*scheduledTargetUpstream{"sched-u": newScheduledTargetUpstream(t, http.StatusOK), "sched-g": newScheduledTargetUpstream(t, http.StatusOK)})
+			var change func(keys *auth.KeyStore, id string)
+			want := "sched-u"
+			if changed {
+				change = func(keys *auth.KeyStore, id string) { keys.Update(id, nil, nil, nil, []string{"sched-g"}, nil) }
+				want = "sched-g"
+			}
+			ctx, rc, err := scheduledResolution(t, f, []string{"sched-u"}, change)
+			if bound := auth.ScheduledKey(ctx); bound == nil || !bound.CanAccessProvider("sched-u") || bound.CanAccessProvider("sched-g") {
+				t.Fatal("the bound copy does not grant sched-u alone; the test would prove nothing")
+			}
+			if err != nil || rc.Provider != want {
+				t.Fatalf("resolution: provider %q, error %v; want %s", rc.Provider, err, want)
+			}
+		})
+	}
+}
+
+// A key that is gone by resolution ends the exclusion walk at once: the
+// refusal is not an exclusion of one target, no set is returned, and
+// resolution fails with it before any pick. The job is then refused as not
+// authorized, which the scheduler does not retry, and no provider is resolved,
+// so nothing is sent. The key granted both targets when it was bound.
+func TestScheduledRoutingExclusionStopsWhenTheKeyIsGoneAtResolution(t *testing.T) {
+	f := newScheduledRoutingFixture(t, "round-robin",
+		[]config.RoutingTargetConfig{{Provider: "sched-u"}, {Provider: "sched-g"}},
+		map[string]*scheduledTargetUpstream{"sched-u": newScheduledTargetUpstream(t, http.StatusOK), "sched-g": newScheduledTargetUpstream(t, http.StatusOK)})
+	revoke := func(keys *auth.KeyStore, id string) {
+		if !keys.Revoke(id) {
+			t.Fatal("the key was not revoked; the test would prove nothing")
+		}
+	}
+	ctx, _, err := scheduledResolution(t, f, []string{"sched-u", "sched-g"}, revoke)
+	if routing.DispatchRejection(err) == nil {
+		t.Fatalf("resolution with the key revoked: %v, want the key's refusal", err)
+	}
+	excluded, walkErr := scheduledExcludedTargets(ctx, f.srv.handlers.registry, "gpt-4o")
+	if excluded != nil || routing.DispatchRejection(walkErr) == nil {
+		t.Fatalf("exclusion walk with the key revoked: set %v, error %v; want no set and the key's refusal", excluded, walkErr)
+	}
+	w := httptest.NewRecorder()
+	models.WriteErrorFromError(w, err)
+	if got := scheduledRefusal(w); w.Code != http.StatusForbidden || got != scheduled.ErrNotAuthorized {
+		t.Fatalf("the refusal is written as %d and classified as %v; want 403, not authorized", w.Code, got)
+	}
+}
+
+// submitScheduledModel submits, as key, a job for model due a second from now,
+// as submit does for gpt-4o, and returns its id.
+func submitScheduledModel(t *testing.T, f *scheduledExecutionFixture, key, model string) string {
+	t.Helper()
+	body := fmt.Sprintf(`{"scheduled_at":%q,"webhook_url":"https://example.invalid/done","request":{"model":%q,"stream":true,"messages":[{"role":"user","content":"test"}]}}`, time.Now().Add(time.Second).Format(time.RFC3339Nano), model)
+	w := f.request(http.MethodPost, "/v1/scheduled", key, body)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("submit returned %d", w.Code)
+	}
+	var j scheduled.ScheduledJob
+	if err := json.Unmarshal(w.Body.Bytes(), &j); err != nil || j.ID == "" {
+		t.Fatal("missing scheduled job id")
+	}
+	return j.ID
+}
+
+// pool-model has no model-map entry: no provider lists it (every provider here
+// lists only gpt-4o) and the model map does not name it. Its only routing
+// target, sched-u, sends it under its own name and is healthy. An internal key
+// that grants sched-g, a registered provider that is not a target, and not
+// sched-u is refused as not authorized on the job's first attempt, though
+// attempts remain, and nothing is sent: an unrestricted resolution (nothing
+// excluded) picks sched-u, which the handler's provider check refuses with
+// 403, and the job is not moved anywhere else. With sched-u granted instead
+// (the control), sched-u serves the job under pool-model on its first attempt,
+// so the refusal is the exclusion's and not the fixture's.
+func TestScheduledUnmappedModelRouteWithItsOnlyTargetUngrantedIsTerminal(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		granted []string
+		served  bool
+	}{
+		{name: "only a provider that is not a target granted", granted: []string{"sched-g"}},
+		{name: "control: the target granted", granted: []string{"sched-u"}, served: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := newScheduledTargetUpstream(t, http.StatusOK)
+			g := newScheduledTargetUpstream(t, http.StatusOK)
+			f := newScheduledRoutingFixture(t, "round-robin", nil,
+				map[string]*scheduledTargetUpstream{"sched-u": u, "sched-g": g},
+				func(cfg *config.Config) {
+					cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"pool-model": {{Provider: "sched-u"}}}
+				})
+			picks, lookup := f.srv.handlers.registry.UnrestrictedResolution("pool-model", nil)
+			if !slices.Equal(picks, []string{"sched-u"}) || lookup != "" {
+				t.Fatalf("unrestricted resolution: picks %v, lookup %q; want sched-u alone and no model-map provider, or the test would prove nothing", picks, lookup)
+			}
+			scheduledInternalKey(t, f, tc.granted)
+			id := submitScheduledModel(t, f, scheduledPeer, "pool-model")
+			f.wait(t)
+			job, err := f.srv.handlers.scheduledStore.Get(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if job.MaxAttempts < 2 {
+				t.Fatalf("max attempts %d leaves no room for a retry; the test would prove nothing", job.MaxAttempts)
+			}
+			if b, o := g.calls.Load(), f.calls.Load(); b != 0 || o != 0 {
+				t.Fatalf("upstream calls: sched-g %d, other %d; want none", b, o)
+			}
+			if tc.served {
+				if got := u.sent(); job.Status != scheduled.StatusCompleted || job.Attempts != 1 || len(got) != 1 || got[0] != "pool-model" {
+					t.Fatalf("target granted: status %q, error %q, attempts %d, sched-u got %v; want completion on attempt 1 with one call for pool-model", job.Status, job.Error, job.Attempts, got)
+				}
+				return
+			}
+			if job.Status != scheduled.StatusFailed || job.Error != scheduled.ErrNotAuthorized.Error() || job.Attempts != 1 || job.Response != nil {
+				t.Fatalf("target not granted: status %q, error %q, attempts %d; want failed, not authorized, 1 attempt", job.Status, job.Error, job.Attempts)
+			}
+			if n := u.calls.Load(); n != 0 {
+				t.Fatalf("the ungranted target was called %d times", n)
+			}
+		})
+	}
+}
+
+// scheduledResolutionRefused refuses only where the unrestricted resolution
+// would go to an excluded provider. "model" routes to u and v, which both send
+// it under its own name; h is a registered provider that is not a target.
+// Every provider lists only its own model, so "model" has a model-map entry
+// only when mapped names one. While some target is pickable the picks alone
+// decide, whatever the lookup; once both targets are unhealthy there are no
+// picks and the model map's provider decides; with no entry either, nothing is
+// refused. An empty or missing excluded set, or no registry, refuses nothing.
+func TestScheduledResolutionRefusedOnlyWhereTheUnrestrictedResolutionIsExcluded(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		mapped     string
+		healthy    bool
+		excluded   map[string]bool
+		wantPicks  []string
+		wantLookup string
+		want       bool
+	}{
+		{name: "every pick excluded, lookup granted", mapped: "h", healthy: true, excluded: map[string]bool{"u": true, "v": true}, wantPicks: []string{"u", "v"}, wantLookup: "h", want: true},
+		{name: "a pick not excluded, lookup excluded", mapped: "u", healthy: true, excluded: map[string]bool{"u": true}, wantPicks: []string{"u", "v"}, wantLookup: "u"},
+		{name: "no picks, lookup excluded", mapped: "u", excluded: map[string]bool{"u": true, "v": true}, wantLookup: "u", want: true},
+		{name: "no picks, lookup granted", mapped: "h", excluded: map[string]bool{"u": true, "v": true}, wantLookup: "h"},
+		{name: "no picks, no lookup", excluded: map[string]bool{"u": true, "v": true}},
+		{name: "nil excluded set, picks", healthy: true, wantPicks: []string{"u", "v"}},
+		{name: "empty excluded set, no picks, lookup a target", mapped: "u", excluded: map[string]bool{}, wantLookup: "u"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{
+				Providers: map[string]config.ProviderConfig{
+					"u": {APIFormat: "openai", BaseURL: "https://u.example", Models: []string{"u-only"}},
+					"v": {APIFormat: "openai", BaseURL: "https://v.example", Models: []string{"v-only"}},
+					"h": {APIFormat: "openai", BaseURL: "https://h.example", Models: []string{"h-only"}},
+				},
+				Routing: config.RoutingConfig{
+					DefaultStrategy: "round-robin",
+					Targets:         map[string][]config.RoutingTargetConfig{"model": {{Provider: "u"}, {Provider: "v"}}},
+				},
+			}
+			if tc.mapped != "" {
+				cfg.ModelMap = map[string]string{"model": tc.mapped}
+			}
+			r, err := providers.NewRegistry(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { r.Close() })
+			r.Router().SetHealthy("u", tc.healthy)
+			r.Router().SetHealthy("v", tc.healthy)
+			picks, lookup := r.UnrestrictedResolution("model", nil)
+			if !slices.Equal(picks, tc.wantPicks) || lookup != tc.wantLookup {
+				t.Fatalf("unrestricted resolution: picks %v, lookup %q; want %v, %q, or the test would prove nothing", picks, lookup, tc.wantPicks, tc.wantLookup)
+			}
+			if got := scheduledResolutionRefused(r, "model", tc.excluded, nil); got != tc.want {
+				t.Fatalf("refused = %t, want %t", got, tc.want)
+			}
+		})
+	}
+	if scheduledResolutionRefused(nil, "model", map[string]bool{"u": true}, nil) {
+		t.Fatal("refused with no registry")
 	}
 }
