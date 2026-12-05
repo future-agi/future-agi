@@ -4,9 +4,14 @@ import uuid
 
 import pytest
 
-from tracer.serializers.dashboard import DashboardQuerySerializer
+from tracer.serializers.dashboard import (
+    DashboardPreviewQuerySerializer,
+    DashboardQuerySerializer,
+    DashboardWidgetSerializer,
+)
 from tracer.services.clickhouse.query_builders.dashboard import (
     InvalidMetricCombinationError,
+    _distribution_edge,
 )
 from tracer.services.clickhouse.v2.query_builders.dashboard import (
     DashboardQueryBuilderV2,
@@ -116,6 +121,28 @@ class TestDistributionBuckets:
         assert {(p["bucket_start"], p["bucket_end"]) for p in points} == {(0.5, 0.5)}
         assert [point["value"] for point in points] == [2] + [0] * 9
 
+    def test_scores_on_edges_land_in_the_bucket_whose_reported_edges_hold_them(self):
+        # The SQL counts the interior edges a score reaches, using the same
+        # edge formula the formatter reports.
+        sql = _build("distribution")[0]
+        for i in range(1, 10):
+            assert f"(dist_score >= (dist_lo * {10 - i} + dist_hi * {i}) / 10)" in sql
+
+        [metric] = _format(_rows((0, 1), (5, 1), (9, 1), low=0.2, high=1.0))["metrics"]
+        points = metric["series"][0]["data"]
+        assert (points[0]["bucket_start"], points[-1]["bucket_end"]) == (0.2, 1.0)
+        # 0.6 is an interior edge: it ends bucket 4 and starts bucket 5.
+        assert points[4]["bucket_end"] == points[5]["bucket_start"] == 0.6
+
+        edges = [point["bucket_start"] for point in points]
+        for score in (0.2, 0.6, 1.0, *edges):
+            # Python mirror of the SQL bucket rule.
+            index = sum(score >= _distribution_edge(0.2, 1.0, i) for i in range(1, 10))
+            point = points[index]
+            assert point["bucket_start"] <= score
+            assert score < point["bucket_end"] or (index == 9 and score == 1.0)
+        assert sum(0.6 >= edge for edge in edges[1:]) == 5
+
     def test_empty_data_returns_no_buckets_and_no_unscored_rows(self):
         [metric] = _format([])["metrics"]
 
@@ -195,6 +222,27 @@ class TestDistributionValidation:
 
         assert serializer.is_valid(), serializer.errors
         assert serializer.validated_data["query_mode"] == "distribution"
+
+    def test_saved_widgets_refuse_distribution_mode_but_preview_accepts_it(self):
+        widget = {
+            "name": "Scores",
+            "position": 0,
+            "width": 6,
+            "height": 4,
+            "query_config": self._QUERY,
+            "chart_config": {"chart_type": "column"},
+        }
+        refused = DashboardWidgetSerializer(data=widget)
+        assert not refused.is_valid()
+        assert "distribution" in str(refused.errors["query_config"])
+
+        time_series = {k: v for k, v in self._QUERY.items() if k != "query_mode"}
+        saved = DashboardWidgetSerializer(data={**widget, "query_config": time_series})
+        assert saved.is_valid(), saved.errors
+
+        preview = DashboardPreviewQuerySerializer(data={"query_config": self._QUERY})
+        assert preview.is_valid(), preview.errors
+        assert preview.validated_data["query_config"]["query_mode"] == "distribution"
 
     def test_omitted_mode_adds_no_key_to_the_validated_config(self):
         data = dict(self._QUERY)

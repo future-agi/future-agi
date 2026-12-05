@@ -7719,6 +7719,83 @@ class TestDashboardQueryExecution:
         assert metric["query_exact"] is True
         assert distribution["query_provenance"] == "exact_snapshot"
 
+    @pytest.mark.integration
+    @pytest.mark.django_db
+    def test_eval_scores_on_bucket_edges_land_where_the_reported_edges_say_on_real_ch(
+        self, observe_project, isolated_eval_usage_analytics
+    ):
+        ch = isolated_eval_usage_analytics
+        workspace = observe_project.workspace
+        template_id = str(uuid.uuid4())
+        seeded_at = "now64(6) - toIntervalHour(1)"
+        # min 0.2, max 1.0: 0.6 is interior edge 5; 0.28 and 0.52 sit at or
+        # next to edges 1 and 4 depending on float rounding.
+        scores = (0.2, 0.28, 0.52, 0.6, 0.6, 1.0)
+        for row_id, score in enumerate(scores, start=1):
+            config = {"output": {"output": score}}
+            ch.ch_client.execute(
+                f"INSERT INTO {ch.usage_table} "
+                "(id, log_id, organization_id, workspace_id, status, config, "
+                "source, source_id, created_at, updated_at, _peerdb_synced_at, "
+                "_peerdb_is_deleted, _peerdb_version) "
+                f"SELECT {row_id}, generateUUIDv4(), "
+                f"toUUID('{workspace.organization_id}'), toUUID('{workspace.id}'), "
+                f"'success', toJSONString('{json.dumps(config)}'), 'tracer', "
+                f"'{template_id}', {seeded_at}, {seeded_at}, {seeded_at}, 0, 1"
+            )
+        query_config = {
+            "project_ids": [str(observe_project.id)],
+            "granularity": "month",
+            "time_range": {"preset": "6M"},
+            "query_mode": "distribution",
+            "metrics": [
+                {
+                    "id": template_id,
+                    "name": "quality",
+                    "type": "eval_metric",
+                    "source": "traces",
+                    "config_id": template_id,
+                    "output_type": "SCORE",
+                    "aggregation": "count",
+                }
+            ],
+            "filters": [],
+        }
+        with patch("tracer.views.dashboard.V2AnalyticsQueryService", return_value=ch):
+            response = DashboardWidgetViewSet()._execute_ch_query_config(
+                query_config,
+                workspace,
+                refresh=True,
+                _exact_worker=True,
+                cache_identity_override={
+                    "workspace_id": str(workspace.id),
+                    "query_config": query_config,
+                },
+            )
+        assert response.status_code == 200, response.data
+        [metric] = response.data["result"]["metrics"]
+        assert metric.get("error") is None
+        points = metric["series"][0]["data"]
+        last = len(points) - 1
+
+        def reported_bucket(score):
+            return next(
+                index
+                for index, point in enumerate(points)
+                if point["bucket_start"] <= score
+                and (score < point["bucket_end"] or index == last)
+            )
+
+        expected = {}
+        for score in scores:
+            index = reported_bucket(score)
+            expected[index] = expected.get(index, 0) + 1
+        counted = {i: p["value"] for i, p in enumerate(points) if p["value"]}
+        assert counted == expected
+        assert (points[0]["bucket_start"], points[-1]["bucket_end"]) == (0.2, 1.0)
+        assert points[5]["bucket_start"] == 0.6
+        assert expected[0] == 1 and expected[5] == 2 and expected[9] == 1
+
     @pytest.mark.django_db
     @patch("tracer.views.dashboard.AnalyticsQueryService")
     @patch("tracer.views.dashboard.is_clickhouse_enabled", return_value=True)

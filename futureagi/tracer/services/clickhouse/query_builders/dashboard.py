@@ -389,19 +389,30 @@ DISTRIBUTION_QUERY_MODE = "distribution"
 DISTRIBUTION_BUCKET_COUNT = 10
 
 
+def _distribution_edge(low: float, high: float, index: int) -> float:
+    """Interior bucket edge; the SQL below compares scores to this same formula."""
+    n = DISTRIBUTION_BUCKET_COUNT
+    return (low * (n - index) + high * index) / n
+
+
 def _eval_score_distribution_sql(score_expr: str, body: str) -> str:
     """Bucket one scan of ``body`` into equal-width score buckets over min..max.
 
     Bucket -1 holds rows with no numeric score, so all buckets together equal
-    the time-series ``count()`` over the same FROM/JOIN/WHERE text.
+    the time-series ``count()`` over the same FROM/JOIN/WHERE text. A score's
+    bucket is the number of interior edges it reaches, so it always sits in
+    [edge_i, edge_i+1) of the edges the formatter reports (last bucket closed).
     """
+    n = DISTRIBUTION_BUCKET_COUNT
+    edges_reached = " + ".join(
+        f"(dist_score >= (dist_lo * {n - i} + dist_hi * {i}) / {n})"
+        for i in range(1, n)
+    )
     return (
         "SELECT bucket_index, any(dist_lo) AS score_min, any(dist_hi) AS score_max, "
         "sum(dist_rows) AS value\nFROM (\n"
         "SELECT dist_rows, dist_lo, dist_hi, multiIf(dist_score IS NULL, -1, "
-        f"dist_hi = dist_lo, 0, least({DISTRIBUTION_BUCKET_COUNT - 1}, "
-        "toInt64(floor((dist_score - dist_lo) / nullIf(dist_hi - dist_lo, 0) * "
-        f"{DISTRIBUTION_BUCKET_COUNT})))) AS bucket_index\nFROM (\n"
+        f"dist_hi = dist_lo, 0, toInt64({edges_reached})) AS bucket_index\nFROM (\n"
         "SELECT dist_score, dist_rows, min(dist_score) OVER () AS dist_lo, "
         "max(dist_score) OVER () AS dist_hi\nFROM (\n"
         f"SELECT {score_expr} AS dist_score, count() AS dist_rows\n{body}"
@@ -3259,14 +3270,17 @@ class DashboardQueryBuilder:
             data = []
             if bounds is not None:
                 low, high = float(bounds["score_min"]), float(bounds["score_max"])
-                width = (high - low) / DISTRIBUTION_BUCKET_COUNT
-                last = DISTRIBUTION_BUCKET_COUNT - 1
+                # Unrounded: these are the exact values the SQL bucketed against.
+                inner = [
+                    _distribution_edge(low, high, i) if high != low else low
+                    for i in range(1, DISTRIBUTION_BUCKET_COUNT)
+                ]
+                edges = [low, *inner, high]
                 for index in range(DISTRIBUTION_BUCKET_COUNT):
-                    end = high if index == last else low + width * (index + 1)
                     data.append(
                         {
-                            "bucket_start": round(low + width * index, 6),
-                            "bucket_end": round(end, 6),
+                            "bucket_start": edges[index],
+                            "bucket_end": edges[index + 1],
                             "value": counts.get(index, 0),
                         }
                     )

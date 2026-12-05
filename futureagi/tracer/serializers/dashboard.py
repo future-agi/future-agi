@@ -401,6 +401,10 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
     def validate_query_config(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("query_config must be a JSON object.")
+        if value.get("query_mode") == "distribution":
+            raise serializers.ValidationError(
+                "query_mode distribution is preview-only until widgets can chart it."
+            )
         if value.get("metrics"):
             serializer = DashboardQuerySerializer(data=value)
             if not serializer.is_valid():
