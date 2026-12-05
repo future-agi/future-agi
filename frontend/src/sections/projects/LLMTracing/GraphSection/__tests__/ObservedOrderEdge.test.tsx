@@ -30,8 +30,12 @@ import {
   OBSERVED_TB_ARC_DEPTH,
   OBSERVED_TB_ARC_ROOM,
   OBSERVED_TB_BACK_ARC_DEPTH,
+  observedOrderEdgeCurve,
   observedOrderEdgePath,
   observedOrderLabel,
+  observedOrderLabelWidth,
+  pointOnObservedOrderCurve,
+  type ObservedOrderLabelPlacement,
   type ObservedOrderPath,
 } from "../observedOrderEdgePath";
 
@@ -668,6 +672,85 @@ describe("observedOrderEdgePath", () => {
       expect(p2[1]).toBeLessThan(p3[1]);
     });
   });
+
+  describe("label placement from the layout pass", () => {
+    const forward = {
+      sourceX: 100,
+      sourceY: 140,
+      targetX: 300,
+      targetY: 190,
+      sourcePosition: Position.Bottom,
+      isSelfLoop: false,
+    };
+
+    it("keeps the default spot when no placement is given", () => {
+      const golden = {
+        path: "M 100,140 C 100,165 300,165 300,190",
+        labelX: 200,
+        labelY: 165,
+      };
+      expect(observedOrderEdgePath(forward)).toEqual(golden);
+      expect(
+        observedOrderEdgePath({ ...forward, labelPlacement: null }),
+      ).toEqual(golden);
+    });
+
+    it("puts the label at the point t on the same curve, plus the offset", () => {
+      // t = 1/4: x = (27 * 100 + 27 * 100 + 9 * 300 + 300) / 64 = 131.25,
+      // y = (27 * 140 + 27 * 165 + 9 * 165 + 190) / 64 = 154.84375.
+      const placement: ObservedOrderLabelPlacement = { t: 0.25, dx: 17, dy: 0 };
+      expect(
+        observedOrderEdgePath({ ...forward, labelPlacement: placement }),
+      ).toEqual({
+        path: "M 100,140 C 100,165 300,165 300,190",
+        labelX: 148.25,
+        labelY: 154.84375,
+      });
+    });
+
+    it("exposes the drawn control points, the default spot and its t", () => {
+      expect(
+        observedOrderEdgeCurve({
+          sourceX: 100,
+          sourceY: 140,
+          targetX: 300,
+          targetY: 100,
+          sourcePosition: Position.Bottom,
+          isSelfLoop: false,
+        }),
+      ).toEqual({
+        points: [
+          [100, 140],
+          [100, 158],
+          [300, 158],
+          [300, 140],
+        ],
+        labelX: 131.25,
+        labelY: 150.125,
+        labelT: 0.25,
+      });
+    });
+
+    it("evaluates a curve at both ends and at the self-loop apex", () => {
+      const { points } = observedOrderEdgeCurve({
+        sourceX: 100,
+        sourceY: 144,
+        targetX: 100,
+        targetY: 100,
+        sourcePosition: Position.Bottom,
+        isSelfLoop: true,
+      });
+      expect(pointOnObservedOrderCurve(points, 0)).toEqual([100, 144]);
+      expect(pointOnObservedOrderCurve(points, 1)).toEqual([100, 100]);
+      expect(pointOnObservedOrderCurve(points, 0.5)).toEqual([190, 122]);
+    });
+
+    it("sizes the chip from its text", () => {
+      expect(observedOrderLabelWidth(`${TIMES}2`)).toBe(26);
+      expect(observedOrderLabelWidth(`${TIMES}12`)).toBe(34);
+      expect(observedOrderLabelWidth(`${TIMES}1000`)).toBe(50);
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -684,6 +767,7 @@ type EdgeOverrides = {
   sourcePosition?: Position;
   targetPosition?: Position;
   transitionCount?: number;
+  labelPlacement?: ObservedOrderLabelPlacement;
 };
 
 // Mirrors the edge AgentGraph.jsx buildFlowData emits for the observed layer
@@ -701,6 +785,7 @@ const renderEdge = ({
   sourcePosition = Position.Bottom,
   targetPosition = Position.Top,
   transitionCount = 3,
+  labelPlacement,
 }: EdgeOverrides = {}) =>
   render(
     <svg>
@@ -717,6 +802,7 @@ const renderEdge = ({
         data={{
           transition_count: transitionCount,
           is_self_loop: source === target,
+          label_placement: labelPlacement,
         }}
         markerEnd="url(#m)"
         style={EDGE_STYLE}
@@ -821,5 +907,26 @@ describe("ObservedOrderEdge", () => {
 
     expect(screen.getByTestId("observed-order-edge")).toBeInTheDocument();
     expect(screen.queryByTestId("observed-order-edge-label")).toBeNull();
+  });
+
+  it("puts the label at the default spot without a label placement", () => {
+    renderEdge();
+
+    const label = screen.getByTestId("observed-order-edge-label");
+    expect(label).toHaveAttribute("data-label-x", "190");
+    expect(label).toHaveAttribute("data-label-y", "122");
+  });
+
+  it("puts the label where label_placement says, on the drawn curve", () => {
+    renderEdge({ labelPlacement: { t: 0.5, dx: 0, dy: 10 } });
+
+    const label = screen.getByTestId("observed-order-edge-label");
+    expect(label).toHaveAttribute("data-label-x", "190");
+    expect(label).toHaveAttribute("data-label-y", "132");
+    // The curve itself does not move.
+    expect(screen.getByTestId("observed-order-edge-path")).toHaveAttribute(
+      "d",
+      "M 100,144 C 220,180 220,64 100,100",
+    );
   });
 });

@@ -41,6 +41,7 @@ import {
 } from "src/theme/palette";
 import FullscreenGraphDialog from "./FullscreenGraphDialog";
 import ObservedOrderEdge from "./ObservedOrderEdge";
+import { withObservedOrderLabelPlacements } from "./observedOrderLabelLayout";
 import {
   AGENT_NODE_HEIGHT,
   AGENT_NODE_WIDTH,
@@ -1124,11 +1125,17 @@ const AgentGraphInner = ({
 }) => {
   const theme = useTheme();
   const [isHovering, setIsHovering] = useState(false);
+  // The label pass moves any "×N" chip of the "As it ran" layer whose default
+  // spot would cover a node or another label; it returns the flow unchanged
+  // when there is nothing to move.
   const { nodes: layoutNodes, edges: layoutEdges } = useMemo(
     () =>
       isLoading || isError || !data
         ? { nodes: [], edges: [] }
-        : buildFlowData(data, direction, theme, observedOrderEdges),
+        : withObservedOrderLabelPlacements(
+            buildFlowData(data, direction, theme, observedOrderEdges),
+            direction,
+          ),
     [data, direction, isError, isLoading, theme, observedOrderEdges],
   );
 

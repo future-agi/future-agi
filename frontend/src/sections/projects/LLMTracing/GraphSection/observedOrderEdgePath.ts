@@ -17,6 +17,13 @@ import {
 // handle of the same node. The label sits on the curve at t = 1/2, except on
 // a U (see below): at t = 1/4 when the target is on the same rank, and at
 // t = 3/4 when the target is on an earlier rank.
+//
+// That default spot only knows about the edge's own two nodes. The layout
+// pass in observedOrderLabelLayout.ts looks at the whole graph and, when the
+// default would cover a node, a topology label or another chip, hands the
+// edge a label placement instead: a point on the edge's own curve plus an
+// offset. The point is taken on the curve as drawn, so the chip stays
+// with its edge even when the rendered handles differ from the layout boxes.
 
 // How far a self-loop reaches out from the node.
 export const OBSERVED_LOOP_REACH = 120;
@@ -31,10 +38,16 @@ export const OBSERVED_MIN_GAP = 8;
 export const OBSERVED_FORWARD_MIN_CURVE = 24;
 
 // The "×N" chip ObservedOrderEdge draws: one 18px s1 line plus a 1px border
-// above and below, and about 30px wide for "×12" (12px text, then 4px padding
-// and a 1px border on each side).
+// above and below. OBSERVED_LABEL_WIDTH is the nominal width the LR arcs are
+// sized against; the chip itself is drawn at observedOrderLabelWidth(label),
+// which the layout pass also uses.
 export const OBSERVED_LABEL_HEIGHT = 20;
 export const OBSERVED_LABEL_WIDTH = 30;
+// Width given to each character of the label. 12px Inter digits and "×" are
+// about 7.4px wide at weight 500, so 8px leaves room to spare.
+export const OBSERVED_LABEL_CHAR_WIDTH = 8;
+// 4px padding and a 1px border on each side of the text.
+export const OBSERVED_LABEL_INSET = 10;
 // Space kept clear between a label and whatever lies past the arc.
 export const OBSERVED_ARC_CLEARANCE = 4;
 
@@ -64,6 +77,16 @@ export const OBSERVED_LR_BACK_ARC_DEPTH = arcDepthBelow(
 );
 export const OBSERVED_LR_ARC_DEPTH = OBSERVED_LR_BACK_ARC_DEPTH / 2;
 
+// Where the layout pass puts a chip: the point at `t` on the edge's own curve,
+// moved by (dx, dy). The pass keeps each offset small (see
+// observedOrderLabelLayout.ts), so the chip touches its curve, sits just
+// beside it, or sits against a topology label that lies on the curve.
+export type ObservedOrderLabelPlacement = {
+  t: number;
+  dx: number;
+  dy: number;
+};
+
 export type ObservedOrderPathInput = {
   sourceX: number;
   sourceY: number;
@@ -71,6 +94,8 @@ export type ObservedOrderPathInput = {
   targetY: number;
   sourcePosition: Position | string;
   isSelfLoop: boolean;
+  // Omitted or null: the default spot described at the top of this file.
+  labelPlacement?: ObservedOrderLabelPlacement | null;
 };
 
 export type ObservedOrderPath = {
@@ -81,27 +106,50 @@ export type ObservedOrderPath = {
 
 type Point = [number, number];
 
+export type ObservedOrderCurvePoints = readonly [Point, Point, Point, Point];
+
+// One edge's cubic and its default label spot. labelT is the curve parameter
+// the default spot was taken at; the spot can sit a little off the curve
+// where it is clamped clear of the source node.
+export type ObservedOrderCurve = {
+  points: ObservedOrderCurvePoints;
+  labelX: number;
+  labelY: number;
+  labelT: number;
+};
+
 // Bernstein weights of a cubic at one t, over a common denominator, so integer
 // points give exact label coordinates.
 type CurveWeights = readonly [number, number, number, number, number];
+type LabelSpot = { t: number; weights: CurveWeights };
 // t = 1/2: the middle of the curve.
-const AT_HALF: CurveWeights = [1, 3, 3, 1, 8];
+const AT_HALF: LabelSpot = { t: 1 / 2, weights: [1, 3, 3, 1, 8] };
 // t = 1/4: a quarter of the way along from the source, for a U whose target
 // is on the same rank. The two directions of such a U are too shallow to keep
 // their labels apart by depth alone, so each label sits near its own source
 // and the pair separates along the row. The label is then pushed out past the
 // source handle by half its extent, so it never covers the source node.
-const AT_QUARTER: CurveWeights = [27, 27, 9, 1, 64];
+const AT_QUARTER: LabelSpot = { t: 1 / 4, weights: [27, 27, 9, 1, 64] };
 // t = 3/4: a quarter of the way back from the target, for a U whose target is
 // on an earlier rank. When that rank is the one just before the source's, the
 // label lands in the gap between the two ranks, clear of both nodes whatever
 // the offset across the row. Nearer the source it would sit on the source
 // node.
-const AT_THREE_QUARTERS: CurveWeights = [1, 9, 27, 27, 64];
+const AT_THREE_QUARTERS: LabelSpot = {
+  t: 3 / 4,
+  weights: [1, 9, 27, 27, 64],
+};
 
 // "×N" (U+00D7) when a transition was seen more than once, else no label.
 export function observedOrderLabel(count: number): string | null {
   return count > 1 ? `×${count}` : null;
+}
+
+// The width ObservedOrderEdge draws a label's chip at.
+export function observedOrderLabelWidth(label: string): number {
+  return (
+    OBSERVED_LABEL_INSET + OBSERVED_LABEL_CHAR_WIDTH * Array.from(label).length
+  );
 }
 
 function cubic(
@@ -109,17 +157,18 @@ function cubic(
   p1: Point,
   p2: Point,
   p3: Point,
-  weights: CurveWeights = AT_HALF,
-): ObservedOrderPath {
+  spot: LabelSpot = AT_HALF,
+): ObservedOrderCurve {
   const [x0, y0] = p0;
   const [x1, y1] = p1;
   const [x2, y2] = p2;
   const [x3, y3] = p3;
-  const [w0, w1, w2, w3, total] = weights;
+  const [w0, w1, w2, w3, total] = spot.weights;
   return {
-    path: `M ${x0},${y0} C ${x1},${y1} ${x2},${y2} ${x3},${y3}`,
+    points: [p0, p1, p2, p3],
     labelX: (w0 * x0 + w1 * x1 + w2 * x2 + w3 * x3) / total,
     labelY: (w0 * y0 + w1 * y1 + w2 * y2 + w3 * y3) / total,
+    labelT: spot.t,
   };
 }
 
@@ -129,7 +178,7 @@ function verticalPath(
   tx: number,
   ty: number,
   isSelfLoop: boolean,
-): ObservedOrderPath {
+): ObservedOrderCurve {
   const p0: Point = [sx, sy];
   if (isSelfLoop) {
     // Out to the right of the node: bottom handle back into the top handle.
@@ -167,7 +216,7 @@ function horizontalPath(
   tx: number,
   ty: number,
   isSelfLoop: boolean,
-): ObservedOrderPath {
+): ObservedOrderCurve {
   const p0: Point = [sx, sy];
   if (isSelfLoop) {
     // Over the top of the node: right handle back into the left handle.
@@ -200,13 +249,40 @@ function horizontalPath(
   return { ...u, labelX: Math.max(u.labelX, clear) };
 }
 
-export function observedOrderEdgePath(
+// The cubic an edge is drawn with and its default label spot.
+export function observedOrderEdgeCurve(
   input: ObservedOrderPathInput,
-): ObservedOrderPath {
+): ObservedOrderCurve {
   const { sourceX, sourceY, targetX, targetY, sourcePosition, isSelfLoop } =
     input;
   const horizontal = sourcePosition === Position.Right;
   return horizontal
     ? horizontalPath(sourceX, sourceY, targetX, targetY, isSelfLoop)
     : verticalPath(sourceX, sourceY, targetX, targetY, isSelfLoop);
+}
+
+// The point at t on a cubic.
+export function pointOnObservedOrderCurve(
+  points: ObservedOrderCurvePoints,
+  t: number,
+): Point {
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = points;
+  const s = 1 - t;
+  const a = s * s * s;
+  const b = 3 * s * s * t;
+  const c = 3 * s * t * t;
+  const d = t * t * t;
+  return [a * x0 + b * x1 + c * x2 + d * x3, a * y0 + b * y1 + c * y2 + d * y3];
+}
+
+export function observedOrderEdgePath(
+  input: ObservedOrderPathInput,
+): ObservedOrderPath {
+  const { points, labelX, labelY } = observedOrderEdgeCurve(input);
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = points;
+  const path = `M ${x0},${y0} C ${x1},${y1} ${x2},${y2} ${x3},${y3}`;
+  const placement = input.labelPlacement;
+  if (!placement) return { path, labelX, labelY };
+  const [x, y] = pointOnObservedOrderCurve(points, placement.t);
+  return { path, labelX: x + placement.dx, labelY: y + placement.dy };
 }
