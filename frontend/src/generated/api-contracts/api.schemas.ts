@@ -25625,9 +25625,17 @@ export interface StoredSourceEchoApi {
   subfolder?: string;
 }
 
+export type StoredModelSourceApi = {
+  /** @minLength 1 */
+  setting: string;
+  path: string | null;
+  line: number | null;
+} | null;
+
 export interface StoredExtensionApi {
   framework: StoredFrameworkApi;
   source: StoredSourceEchoApi;
+  model_source: StoredModelSourceApi | null;
 }
 
 export interface StoredAgentApi {
@@ -31152,17 +31160,6 @@ export const HarnessCapabilitySelectionRowApiStatus = {
   stale: "stale",
 } as const;
 
-export type HarnessCapabilitySelectionRowApiFinding =
-  (typeof HarnessCapabilitySelectionRowApiFinding)[keyof typeof HarnessCapabilitySelectionRowApiFinding];
-
-export const HarnessCapabilitySelectionRowApiFinding = {
-  passed: "passed",
-  failed: "failed",
-  limited: "limited",
-  not_applicable: "not_applicable",
-  not_run: "not_run",
-} as const;
-
 /**
  * agent_tool: a tool of the agent version the environment lacks.
  */
@@ -31185,18 +31182,6 @@ export interface HarnessCapabilityTargetApi {
   result: string;
 }
 
-export type HarnessCapabilitySelectionRowApiWas =
-  (typeof HarnessCapabilitySelectionRowApiWas)[keyof typeof HarnessCapabilitySelectionRowApiWas];
-
-export const HarnessCapabilitySelectionRowApiWas = {
-  supported: "supported",
-  partial: "partial",
-  blocked: "blocked",
-  unavailable: "unavailable",
-  untested: "untested",
-  stale: "stale",
-} as const;
-
 /**
  * What the row read, one line each. The children row lists its seven checklist items (stable_ids, delegation_and_return, tool_attribution, permissions_exercised, timeout_or_cancel, worker_verdicts, unmeasured_without_evidence), each seen, not_seen or not_applicable; the row reads its worst item.
  */
@@ -31209,20 +31194,6 @@ export interface HarnessCapabilityEvidenceApi {
    */
   result: string;
 }
-
-/**
- * The kind of repair: the agent's start and credentials, its message mapping, a tool's routing, the environment's data and reset, or a new agent version; null for a re-check.
- */
-export type HarnessCapabilityFixApiCategory =
-  (typeof HarnessCapabilityFixApiCategory)[keyof typeof HarnessCapabilityFixApiCategory];
-
-export const HarnessCapabilityFixApiCategory = {
-  startup: "startup",
-  message_mapping: "message_mapping",
-  tool_routing: "tool_routing",
-  evidence: "evidence",
-  agent_version: "agent_version",
-} as const;
 
 export type HarnessCapabilityFixRecheckApiScope =
   (typeof HarnessCapabilityFixRecheckApiScope)[keyof typeof HarnessCapabilityFixRecheckApiScope];
@@ -31252,15 +31223,96 @@ export interface HarnessCapabilityFixRecheckApi {
 export interface HarnessCapabilityFixApi {
   /** @minLength 1 */
   type: string;
-  /** The kind of repair: the agent's start and credentials, its message mapping, a tool's routing, the environment's data and reset, or a new agent version; null for a re-check. */
-  category: HarnessCapabilityFixApiCategory;
-  /** @minLength 1 */
-  target: string;
+  category:
+    | "startup"
+    | "message_mapping"
+    | "tool_routing"
+    | "evidence"
+    | "agent_version"
+    | null;
+  target: string | null;
   /** @minLength 1 */
   action: string;
   /** @minLength 1 */
   would: string;
-  recheck: HarnessCapabilityFixRecheckApi;
+  recheck: HarnessCapabilityFixRecheckApi | null;
+  message?: string | null;
+}
+
+export type HarnessCapabilityFixProgressApiState =
+  (typeof HarnessCapabilityFixProgressApiState)[keyof typeof HarnessCapabilityFixProgressApiState];
+
+export const HarnessCapabilityFixProgressApiState = {
+  queued: "queued",
+  fixing: "fixing",
+  waiting_on_you: "waiting_on_you",
+  waiting_on_other: "waiting_on_other",
+  fixed: "fixed",
+  could_not_fix: "could_not_fix",
+} as const;
+
+export interface HarnessReadinessFixReasonApi {
+  /** @minLength 1 */
+  code: string;
+  message: string;
+}
+
+/**
+ * Where a fix run stands on this row; on live reads only.
+ */
+export interface HarnessCapabilityFixProgressApi {
+  state: HarnessCapabilityFixProgressApiState;
+  reason: HarnessReadinessFixReasonApi;
+  /**
+   * The row this one waits on to be fixed first.
+   * @minLength 1
+   */
+  waiting_on: string;
+  fix_id: string;
+}
+
+export type HarnessCapabilityFixResultApiState =
+  (typeof HarnessCapabilityFixResultApiState)[keyof typeof HarnessCapabilityFixResultApiState];
+
+export const HarnessCapabilityFixResultApiState = {
+  fixed: "fixed",
+  could_not_fix: "could_not_fix",
+} as const;
+
+/**
+ * What a saved fix did for this row, on the versions it saved from.
+ */
+export interface HarnessCapabilityFixResultApi {
+  state: HarnessCapabilityFixResultApiState;
+  environment: RunVersionLabelApi;
+  suite: RunVersionLabelApi;
+  /** The saved versions were re-checked; else the state is unconfirmed. */
+  checked: boolean;
+  fix_id: string;
+}
+
+/**
+ * Why a fix POST would be refused now; null when it would be taken or the row is not available. Usage limits are checked on the POST only.
+ */
+export type HarnessCapabilityFixActionApiHeld =
+  (typeof HarnessCapabilityFixActionApiHeld)[keyof typeof HarnessCapabilityFixActionApiHeld];
+
+export const HarnessCapabilityFixActionApiHeld = {
+  fix_needs_defaults: "fix_needs_defaults",
+  chat_unavailable: "chat_unavailable",
+  rebuild_running: "rebuild_running",
+  fix_running: "fix_running",
+  unsaved_changes: "unsaved_changes",
+} as const;
+
+/**
+ * Whether Fix can run on this row now; on live reads only.
+ */
+export interface HarnessCapabilityFixActionApi {
+  /** The builder chat can fix this row and no fix is on it. */
+  available: boolean;
+  /** Why a fix POST would be refused now; null when it would be taken or the row is not available. Usage limits are checked on the POST only. */
+  held: HarnessCapabilityFixActionApiHeld;
 }
 
 /**
@@ -31280,32 +31332,43 @@ export interface HarnessCapabilitySelectionRowApi {
   id: string;
   /** @minLength 1 */
   label: string;
-  /** @minLength 1 */
-  area: string;
+  area: string | null;
   status: HarnessCapabilitySelectionRowApiStatus;
   /** A check of the pairing measures this row, so it decides the answer and can hold cases back. A row that is false (audio, files, sub-agents, hidden material) is read from the agent's own runs. Either way a row reads Supported only from a passed finding (a check, or a run that produced the evidence), never from metadata. */
   measured: boolean;
-  finding: HarnessCapabilitySelectionRowApiFinding;
-  /** @minLength 1 */
-  reason_code: string;
-  /** @minLength 1 */
-  reason: string;
+  finding:
+    | "passed"
+    | "failed"
+    | "limited"
+    | "not_applicable"
+    | "not_run"
+    | null;
+  reason_code: string | null;
+  reason: string | null;
   targets: HarnessCapabilityTargetApi[];
-  /** @minLength 1 */
-  blocked_by: string;
-  /** @minLength 1 */
-  stale_because: string;
-  was: HarnessCapabilitySelectionRowApiWas;
+  blocked_by: string | null;
+  stale_because: string | null;
+  was:
+    | "supported"
+    | "partial"
+    | "blocked"
+    | "unavailable"
+    | "untested"
+    | "stale"
+    | null;
   /** What the row read, one line each. The children row lists its seven checklist items (stable_ids, delegation_and_return, tool_attribution, permissions_exercised, timeout_or_cancel, worker_verdicts, unmeasured_without_evidence), each seen, not_seen or not_applicable; the row reads its worst item. */
   evidence: HarnessCapabilityEvidenceApi[];
-  /** @minLength 1 */
-  checked_at: string;
-  fix: HarnessCapabilityFixApi;
+  checked_at: string | null;
+  fix: HarnessCapabilityFixApi | null;
+  fix_group?: "needs_you" | "builder" | "recheck" | null;
   /**
    * What the status means for the cases, their spend and their independence.
    * @minLength 1
    */
   consequence: string;
+  fix_progress?: HarnessCapabilityFixProgressApi;
+  fix_result?: HarnessCapabilityFixResultApi;
+  fix_action?: HarnessCapabilityFixActionApi;
   /**
    * Selected cases that need this row.
    * @minimum 0
@@ -31406,9 +31469,8 @@ export interface WorkerBoundaryApi {
    * @minimum 0
    */
   bypassed_count: number;
-  fix: HarnessCapabilityFixApi;
-  /** @minLength 1 */
-  checked_at: string;
+  fix: HarnessCapabilityFixApi | null;
+  checked_at: string | null;
 }
 
 export interface HarnessCapabilityCountsApi {
@@ -31634,6 +31696,19 @@ export interface HarnessCapabilitySelectionCountsApi {
   reasons: HarnessCapabilitySelectionCountsApiReasons;
 }
 
+export interface HarnessCapabilityFixGroupApi {
+  rows: string[];
+}
+
+/**
+ * The rows of each fix group; present only once fixes are switched on.
+ */
+export interface HarnessCapabilityFixGroupsApi {
+  builder: HarnessCapabilityFixGroupApi;
+  needs_you: HarnessCapabilityFixGroupApi;
+  recheck: HarnessCapabilityFixGroupApi;
+}
+
 export interface HarnessCapabilitySelectionReportApi {
   pairing: HarnessCapabilityPairingApi;
   validation: HarnessPairValidationApi;
@@ -31655,6 +31730,7 @@ export interface HarnessCapabilitySelectionReportApi {
   /** @minLength 1 */
   computed_at: string;
   selection: HarnessCapabilitySelectionCountsApi;
+  fix_groups?: HarnessCapabilityFixGroupsApi;
 }
 
 export interface HarnessCapabilitySelectionApi {
@@ -31689,6 +31765,181 @@ export interface HarnessCapabilityCasePageApi {
   next: string;
 }
 
+export type HarnessReadinessFixApiState =
+  (typeof HarnessReadinessFixApiState)[keyof typeof HarnessReadinessFixApiState];
+
+export const HarnessReadinessFixApiState = {
+  queued: "queued",
+  fixing: "fixing",
+  waiting_on_you: "waiting_on_you",
+  saving: "saving",
+  checking: "checking",
+  done: "done",
+  failed: "failed",
+  stopped: "stopped",
+} as const;
+
+export type HarnessReadinessFixApiGroup =
+  (typeof HarnessReadinessFixApiGroup)[keyof typeof HarnessReadinessFixApiGroup];
+
+export const HarnessReadinessFixApiGroup = {
+  needs_you: "needs_you",
+  builder: "builder",
+  recheck: "recheck",
+} as const;
+
+/**
+ * Messages waiting for the builder chat, in order.
+ */
+export interface HarnessReadinessFixQueuedApi {
+  /** @minLength 1 */
+  message: string;
+}
+
+export type HarnessReadinessFixLineApiState =
+  (typeof HarnessReadinessFixLineApiState)[keyof typeof HarnessReadinessFixLineApiState];
+
+export const HarnessReadinessFixLineApiState = {
+  queued: "queued",
+  fixing: "fixing",
+  waiting_on_you: "waiting_on_you",
+  waiting_on_other: "waiting_on_other",
+  fixed: "fixed",
+  could_not_fix: "could_not_fix",
+} as const;
+
+export interface HarnessReadinessFixLineApi {
+  /** @minLength 1 */
+  row_id: string;
+  /** @minLength 1 */
+  area: string;
+  state: HarnessReadinessFixLineApiState;
+  reason: HarnessReadinessFixReasonApi;
+  /** @minLength 1 */
+  waiting_on: string;
+}
+
+/**
+ * The versions the run saved; only moved pieces.
+ */
+export interface HarnessReadinessFixSavedApi {
+  environment: RunVersionLabelApi;
+  suite: RunVersionLabelApi;
+}
+
+/**
+ * fixed / partly_fixed / could_not_fix by the rows' lines; saved_unchecked: saved but the re-check didn't finish; unsaved: the fix's changes wait in unsaved changes nobody edited since; draft_gone: they no longer wait there.
+ */
+export type HarnessReadinessFixOutcomeApiKind =
+  (typeof HarnessReadinessFixOutcomeApiKind)[keyof typeof HarnessReadinessFixOutcomeApiKind];
+
+export const HarnessReadinessFixOutcomeApiKind = {
+  fixed: "fixed",
+  partly_fixed: "partly_fixed",
+  could_not_fix: "could_not_fix",
+  saved_unchecked: "saved_unchecked",
+  unsaved: "unsaved",
+  draft_gone: "draft_gone",
+} as const;
+
+/**
+ * How the run came out; null while it is active.
+ */
+export interface HarnessReadinessFixOutcomeApi {
+  /** fixed / partly_fixed / could_not_fix by the rows' lines; saved_unchecked: saved but the re-check didn't finish; unsaved: the fix's changes wait in unsaved changes nobody edited since; draft_gone: they no longer wait there. */
+  kind: HarnessReadinessFixOutcomeApiKind;
+  /** @minimum 0 */
+  fixed: number;
+  /**
+   * The rows the run tried.
+   * @minimum 0
+   */
+  total: number;
+  message: string;
+}
+
+export interface HarnessReadinessFixErrorApi {
+  /** @minLength 1 */
+  code: string;
+  message: string;
+  /**
+   * The refusal's own code when ``code`` is validation_refused.
+   * @minLength 1
+   */
+  code_detail?: string;
+}
+
+/**
+ * The environment and suite versions the run started from.
+ */
+export interface HarnessReadinessFixPairingApi {
+  environment_version: RunVersionLabelApi;
+  suite_version: RunVersionLabelApi;
+}
+
+/**
+ * The environment's latest fix run; null for none.
+ */
+export interface HarnessReadinessFixApi {
+  id: string;
+  state: HarnessReadinessFixApiState;
+  group: HarnessReadinessFixApiGroup;
+  /**
+   * When something the run shows last changed.
+   * @minLength 1
+   */
+  updated_at: string;
+  /** @minLength 1 */
+  started_at: string;
+  /** @minLength 1 */
+  finished_at: string;
+  /** The rows still being fixed. */
+  rows: string[];
+  /** Messages waiting for the builder chat, in order. */
+  queue: HarnessReadinessFixQueuedApi[];
+  lines: HarnessReadinessFixLineApi[];
+  saved: HarnessReadinessFixSavedApi;
+  /** Ended without saving; its changes wait in unsaved edits. */
+  draft: boolean;
+  /** The run is still working. */
+  active: boolean;
+  /** The run takes more rows in this state; each row's fix_action says whether a POST would be taken now. */
+  accepts_rows: boolean;
+  outcome: HarnessReadinessFixOutcomeApi;
+  error: HarnessReadinessFixErrorApi;
+  pairing: HarnessReadinessFixPairingApi;
+}
+
+export interface HarnessReadinessFixResponseApi {
+  fix: HarnessReadinessFixApi | null;
+}
+
+export type HarnessReadinessFixStartApiGroup =
+  (typeof HarnessReadinessFixStartApiGroup)[keyof typeof HarnessReadinessFixStartApiGroup];
+
+export const HarnessReadinessFixStartApiGroup = {
+  needs_you: "needs_you",
+  builder: "builder",
+  recheck: "recheck",
+} as const;
+
+export interface HarnessReadinessFixStartApi {
+  agent_version_id?: string;
+  environment_version_id?: string;
+  suite_version_id?: string;
+  group: HarnessReadinessFixStartApiGroup;
+  /**
+   * The rows to fix; absent fixes every row of the group.
+   * @maxItems 16
+   */
+  rows?: string[];
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  idempotency_key: string;
+}
+
 export interface HarnessCertifiedPairingApi {
   bundle_id: string;
   agent_version: RunVersionLabelApi;
@@ -31713,98 +31964,727 @@ export interface HarnessCapabilityRecheckResponseApi {
   validation: HarnessPairValidationApi;
 }
 
-export type HarnessComparePairApiBand =
-  (typeof HarnessComparePairApiBand)[keyof typeof HarnessComparePairApiBand];
+export type HarnessCompareRunsApiLevelLabels = { [key: string]: string };
 
-export const HarnessComparePairApiBand = {
-  paired: "paired",
-  criteria_changed: "criteria_changed",
-  new: "new",
-  not_applicable: "not_applicable",
+export type HarnessCapabilityRowApiStatus =
+  (typeof HarnessCapabilityRowApiStatus)[keyof typeof HarnessCapabilityRowApiStatus];
+
+export const HarnessCapabilityRowApiStatus = {
+  supported: "supported",
+  partial: "partial",
+  blocked: "blocked",
+  unavailable: "unavailable",
+  untested: "untested",
+  stale: "stale",
 } as const;
 
-export type HarnessComparePairApiVerdict =
-  (typeof HarnessComparePairApiVerdict)[keyof typeof HarnessComparePairApiVerdict];
+export interface HarnessCapabilityRowApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  label: string;
+  area: string | null;
+  status: HarnessCapabilityRowApiStatus;
+  /** A check of the pairing measures this row, so it decides the answer and can hold cases back. A row that is false (audio, files, sub-agents, hidden material) is read from the agent's own runs. Either way a row reads Supported only from a passed finding (a check, or a run that produced the evidence), never from metadata. */
+  measured: boolean;
+  finding:
+    | "passed"
+    | "failed"
+    | "limited"
+    | "not_applicable"
+    | "not_run"
+    | null;
+  reason_code: string | null;
+  reason: string | null;
+  targets: HarnessCapabilityTargetApi[];
+  blocked_by: string | null;
+  stale_because: string | null;
+  was:
+    | "supported"
+    | "partial"
+    | "blocked"
+    | "unavailable"
+    | "untested"
+    | "stale"
+    | null;
+  /** What the row read, one line each. The children row lists its seven checklist items (stable_ids, delegation_and_return, tool_attribution, permissions_exercised, timeout_or_cancel, worker_verdicts, unmeasured_without_evidence), each seen, not_seen or not_applicable; the row reads its worst item. */
+  evidence: HarnessCapabilityEvidenceApi[];
+  checked_at: string | null;
+  fix: HarnessCapabilityFixApi | null;
+  fix_group?: "needs_you" | "builder" | "recheck" | null;
+  /**
+   * What the status means for the cases, their spend and their independence.
+   * @minLength 1
+   */
+  consequence: string;
+  fix_progress?: HarnessCapabilityFixProgressApi;
+  fix_result?: HarnessCapabilityFixResultApi;
+  fix_action?: HarnessCapabilityFixActionApi;
+}
 
-export const HarnessComparePairApiVerdict = {
-  improved: "improved",
-  regressed: "regressed",
-  no_meaningful_change: "no_meaningful_change",
-  inconclusive: "inconclusive",
+/**
+ * The run readiness of the run's versions when it was created; null for a coding agent's key.
+ */
+export interface HarnessCapabilityReportApi {
+  pairing: HarnessCapabilityPairingApi;
+  validation: HarnessPairValidationApi;
+  answer: HarnessCapabilityAnswerApi;
+  areas: HarnessCapabilityAreaApi[];
+  rows: HarnessCapabilityRowApi[];
+  /** One row per declared worker; empty when the contract declares none. */
+  workers: WorkerBoundaryApi[];
+  counts: HarnessCapabilityCountsApi;
+  /**
+   * Blocked rows plus blocked workers: what the run plan counts as blockers.
+   * @minimum 0
+   */
+  blockers: number;
+  /** @minLength 1 */
+  catalog_version: string;
+  /** @minLength 1 */
+  rules_version: string;
+  /** @minLength 1 */
+  computed_at: string;
+}
+
+/**
+ * As the run preview's selection.next.
+ */
+export type HarnessRunReadinessSelectionApiNext =
+  (typeof HarnessRunReadinessSelectionApiNext)[keyof typeof HarnessRunReadinessSelectionApiNext];
+
+export const HarnessRunReadinessSelectionApiNext = {
+  validate_first: "validate_first",
+  run_unvalidated: "run_unvalidated",
 } as const;
 
 /**
- * Newcombe 95% interval of the difference.
+ * Each holding row's reason, in plain words.
  */
-export interface HarnessCompareIntervalApi {
-  low: number;
-  high: number;
+export type HarnessRunReadinessSelectionApiReasons = { [key: string]: string };
+
+/**
+ * The selected cases readiness held back from this run, and why; null for a coding agent's key.
+ */
+export interface HarnessRunReadinessSelectionApi {
+  /**
+   * Every case of the suite version.
+   * @minimum 0
+   */
+  suite_total: number;
+  excluded: HarnessCapabilityExcludedApi;
+  changed: HarnessCapabilityChangedApi;
+  /** @minimum 1 */
+  requested: number;
+  /** @minimum 0 */
+  running: number;
+  held_back: HarnessRunHeldBackApi;
+  /** Each holding row's reason, in plain words. */
+  reasons: HarnessRunReadinessSelectionApiReasons;
+  /** As the run preview's selection.next. */
+  next?: HarnessRunReadinessSelectionApiNext;
 }
 
-export interface HarnessCompareSideApi {
+/**
+ * The split the run ran; null for the scenarios selected.
+ */
+export type RunExecutionApiSplit =
+  (typeof RunExecutionApiSplit)[keyof typeof RunExecutionApiSplit];
+
+export const RunExecutionApiSplit = {
+  train: "train",
+  test: "test",
+} as const;
+
+/**
+ * The locked version the run of a split ran under; null without a split.
+ */
+export interface RunLockedVersionLabelApi {
+  readonly id?: string;
+  /** @minLength 1 */
+  readonly label?: string;
+  readonly locked?: boolean;
+}
+
+/**
+ * requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes.
+ */
+export type RunStopApiStatus =
+  (typeof RunStopApiStatus)[keyof typeof RunStopApiStatus];
+
+export const RunStopApiStatus = {
+  requested: "requested",
+  confirmed: "confirmed",
+  unconfirmed: "unconfirmed",
+  cleanup_failed: "cleanup_failed",
+} as const;
+
+/**
+ * How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL.
+ */
+export type RunStopApiKind =
+  (typeof RunStopApiKind)[keyof typeof RunStopApiKind];
+
+export const RunStopApiKind = {
+  sandbox: "sandbox",
+  provider: "provider",
+  endpoint: "endpoint",
+} as const;
+
+export type RunStopApiConfirmedBy =
+  (typeof RunStopApiConfirmedBy)[keyof typeof RunStopApiConfirmedBy];
+
+export const RunStopApiConfirmedBy = {
+  sandbox_absent: "sandbox_absent",
+  provider_call_ended: "provider_call_ended",
+  cleanup_failed: "cleanup_failed",
+  provider_call_open: "provider_call_open",
+  provider_unchecked: "provider_unchecked",
+  unchecked_no_key: "unchecked_no_key",
+  unchecked_key_rejected: "unchecked_key_rejected",
+  unchecked_no_target: "unchecked_no_target",
+  unchecked_no_calls: "unchecked_no_calls",
+  unchecked_too_many_calls: "unchecked_too_many_calls",
+} as const;
+
+/**
+ * Why the provider could not be checked, when confirmed_by is provider_unchecked.
+ */
+export type RunStopApiReason =
+  (typeof RunStopApiReason)[keyof typeof RunStopApiReason];
+
+export const RunStopApiReason = {
+  no_key: "no_key",
+  key_rejected: "key_rejected",
+  no_target: "no_target",
+  no_calls: "no_calls",
+  too_many_calls: "too_many_calls",
+} as const;
+
+/**
+ * The run's Stop and how far it got confirmed; null for a run never stopped.
+ */
+export interface RunStopApi {
+  /** requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes. */
+  status: RunStopApiStatus;
+  /** How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL. */
+  kind: RunStopApiKind;
+  /** @minLength 1 */
+  provider: string;
+  requested_at: string;
+  confirmed_at: string;
+  confirmed_by: RunStopApiConfirmedBy;
+  /** Why the provider could not be checked, when confirmed_by is provider_unchecked. */
+  reason: RunStopApiReason;
+  /** How long the provider check waits for open calls to end. */
+  check_window_minutes: number;
+  /** How long a stop stays unverified before it reads cleanup_failed. */
+  cleanup_grace_minutes: number;
+}
+
+export interface RunResumeEntryApi {
+  at: string;
+  by: string;
+  calls: number;
+}
+
+export interface RunResumeApi {
+  resumable: boolean;
+  finished: number;
+  unfinished: number;
+  history: RunResumeEntryApi[];
+}
+
+export interface OutcomeCountsApi {
+  queued: number;
+  in_progress: number;
   passed: number;
-  /** Trials a verdict was reached on. */
-  trials: number;
-  /** Trials that ran to an end but a sub-goal check was undecided. */
-  undecided: number;
-  pass_rate: number | null;
-  /** Context only; never decides the verdict. */
-  eval_pass_rate: number | null;
+  failed: number;
+  error: number;
+  cancelled: number;
+  inconclusive: number;
+  no_score: number;
 }
 
-export interface HarnessComparePairApi {
+export interface MetricStatsApi {
+  average: number;
+  p50: number;
+  p75: number;
+  p90: number;
+  p95: number;
+  p99: number;
+  measured: number;
+  total: number;
+}
+
+export interface TotalMetricStatsApi {
+  average: number;
+  p50: number;
+  p75: number;
+  p90: number;
+  p95: number;
+  p99: number;
+  measured: number;
+  total: number;
+  total_value: number;
+}
+
+export interface RunSummaryApi {
+  total: number;
+  outcomes: OutcomeCountsApi;
+  measured: number;
+  pass_rate: number;
+  duration: MetricStatsApi;
+  latency: MetricStatsApi;
+  tokens: TotalMetricStatsApi;
+  cost_cents: TotalMetricStatsApi;
+}
+
+export interface RunFixRunApi {
+  id: string;
+  label: string;
+}
+
+export interface RunExecutionApi {
+  id: string;
+  run_test_id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  status: string;
+  started_at: string;
+  completed_at: string;
+  ordinal: number;
+  /** @minLength 1 */
+  agent_version: string;
+  environment_version?: RunVersionLabelApi | null;
+  suite_version?: RunVersionLabelApi | null;
+  pinned_agent_version?: RunVersionLabelApi | null;
+  agent_differs?: boolean;
+  capability_snapshot?: HarnessCapabilityReportApi;
+  readiness_selection?: HarnessRunReadinessSelectionApi;
+  /** The split the run ran; null for the scenarios selected. */
+  split?: RunExecutionApiSplit | null;
+  locked_version?: RunLockedVersionLabelApi | null;
+  /**
+   * Said when the run replayed a build without its environment's actors.
+   * @minLength 1
+   */
+  build_notice?: string;
+  stop?: RunStopApi;
+  selected_scenario_keys?: string[];
+  /** @minimum 1 */
+  trials?: number;
+  /** Calls that connected: a chat that completed, a voice call that ran for any time. Debug failures needs enough of them. */
+  connected_calls: number;
+  /** @minLength 1 */
+  seed?: string;
+  /** @minLength 1 */
+  agent_type: string;
+  resume: RunResumeApi;
+  summary: RunSummaryApi;
+  fix_run?: RunFixRunApi;
+  must_pass_failed?: string[];
+}
+
+export interface SimulateRunV3ScoringCountsApi {
+  /** @minimum 0 */
+  not_applicable: number;
+  /** @minimum 0 */
+  pending: number;
+  /** @minimum 0 */
+  succeeded: number;
+  /** @minimum 0 */
+  failed: number;
+  /** @minimum 0 */
+  timed_out: number;
+}
+
+export interface SimulateRunV3CallsSummaryApi {
+  total: number;
+  outcomes: OutcomeCountsApi;
+  measured: number;
+  pass_rate: number;
+  duration: MetricStatsApi;
+  latency: MetricStatsApi;
+  tokens: TotalMetricStatsApi;
+  cost_cents: TotalMetricStatsApi;
+  scoring: SimulateRunV3ScoringCountsApi;
+}
+
+/**
+ * Per evaluation, matching calls' scores in ten 10% bands.
+ */
+export type HarnessCompareRunApiHistograms = { [key: string]: number[] };
+
+export interface HarnessCompareRunApi {
+  execution: RunExecutionApi;
+  is_baseline: boolean;
+  summary: SimulateRunV3CallsSummaryApi;
+  status_counts: OutcomeCountsApi;
+  /** Per evaluation, matching calls' scores in ten 10% bands. */
+  histograms: HarnessCompareRunApiHistograms;
+}
+
+export type EvaluationColumnApiKind =
+  (typeof EvaluationColumnApiKind)[keyof typeof EvaluationColumnApiKind];
+
+export const EvaluationColumnApiKind = {
+  evaluation: "evaluation",
+  sub_goal: "sub_goal",
+} as const;
+
+export interface EvaluationColumnApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  kind: EvaluationColumnApiKind;
+}
+
+export interface FacetValueApi {
+  /** @minLength 1 */
+  value: string;
+  count: number;
+}
+
+export interface CallActorFacetValueApi {
+  /** @minLength 1 */
+  value: string;
+  count: number;
+  /** @minLength 1 */
+  label: string;
+  /** Calls where at least one of the actor's lines reached the agent. */
+  delivered: number;
+  /** Calls where the actor said no line but took part through the world, by its actions. */
+  acted: number;
+  /** Calls where the actor was due but neither spoke a line nor acted in the world. */
+  dropped: number;
+  /** Calls the actor was planned for but never triggered in. */
+  not_triggered: number;
+}
+
+export interface RunFacetsApi {
+  goal: FacetValueApi[];
+  sub_goal: FacetValueApi[];
+  actor?: CallActorFacetValueApi[];
+  status: FacetValueApi[];
+  persona: FacetValueApi[];
+  age: FacetValueApi[];
+  attack: FacetValueApi[];
+  task: FacetValueApi[];
+}
+
+export type GroupAggregatesApiEvaluations = { [key: string]: unknown };
+
+export interface GroupAggregatesApi {
+  csat: number;
+  turns: number;
+  latency_ms: number;
+  /** Mean call stop latency in milliseconds, excluding unmeasured calls. */
+  avg_stop_time_after_interruption: number | null;
+  /** Mean AI interruption count per call, excluding unmeasured calls. */
+  ai_interruptions: number | null;
+  tokens: number;
+  evaluations: GroupAggregatesApiEvaluations;
+}
+
+export interface RunGroupApi {
+  total: number;
+  outcomes: OutcomeCountsApi;
+  measured: number;
+  pass_rate: number;
+  duration: MetricStatsApi;
+  latency: MetricStatsApi;
+  tokens: TotalMetricStatsApi;
+  cost_cents: TotalMetricStatsApi;
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  label: string;
+  result_ids: string[];
+  aggregates: GroupAggregatesApi;
+}
+
+/**
+ * By run id: that run's calls page group for the same filters.
+ */
+export type HarnessCompareGroupApiRuns = { [key: string]: RunGroupApi };
+
+export interface HarnessCompareGroupApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  label: string;
+  row_ids: string[];
+  /** The scenario rows in this group on every page. */
+  row_count: number;
+  /** By run id: that run's calls page group for the same filters. */
+  runs: HarnessCompareGroupApiRuns;
+}
+
+export interface PersonaDetailsApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  voice: string;
+  /** @minLength 1 */
+  age: string;
+  traits: string[];
+}
+
+export type SubGoalResultApiResult =
+  (typeof SubGoalResultApiResult)[keyof typeof SubGoalResultApiResult];
+
+export const SubGoalResultApiResult = {
+  not_applicable: "not_applicable",
+  inconclusive: "inconclusive",
+  unmeasured: "unmeasured",
+} as const;
+
+export type SubGoalResultApiSubjectKind =
+  (typeof SubGoalResultApiSubjectKind)[keyof typeof SubGoalResultApiSubjectKind];
+
+export const SubGoalResultApiSubjectKind = {
+  task: "task",
+  worker: "worker",
+} as const;
+
+export interface SubGoalResultApi {
+  /** @minLength 1 */
+  name: string;
+  passed: boolean | null;
+  result?: SubGoalResultApiResult;
+  reason?: string;
+  /** What the check was decided from: world_state, tool_calls, transcript, recording. */
+  evidence?: string[];
+  /** @minLength 1 */
+  subject?: string;
+  subject_kind?: SubGoalResultApiSubjectKind;
+  /**
+   * The worker whose own check this is.
+   * @minLength 1
+   */
+  worker_id?: string;
+  /**
+   * What the results show: its name, with the worker's name when it is one worker's own check.
+   * @minLength 1
+   */
+  display_name: string;
+}
+
+export type HarnessCompareCallApiOutcome =
+  (typeof HarnessCompareCallApiOutcome)[keyof typeof HarnessCompareCallApiOutcome];
+
+export const HarnessCompareCallApiOutcome = {
+  queued: "queued",
+  in_progress: "in_progress",
+  passed: "passed",
+  failed: "failed",
+  inconclusive: "inconclusive",
+  no_score: "no_score",
+  error: "error",
+  cancelled: "cancelled",
+} as const;
+
+export interface CostBreakdownApi {
+  stt: number;
+  llm: number;
+  tts: number;
+  storage: number;
+  customer: number;
+}
+
+export type SimulateRunV3EvaluationResultApiStatus =
+  (typeof SimulateRunV3EvaluationResultApiStatus)[keyof typeof SimulateRunV3EvaluationResultApiStatus];
+
+export const SimulateRunV3EvaluationResultApiStatus = {
+  pending: "pending",
+  succeeded: "succeeded",
+  failed: "failed",
+  timed_out: "timed_out",
+  skipped: "skipped",
+} as const;
+
+/**
+ * Any valid JSON value.
+ */
+export type SimulateRunV3EvaluationResultApiValue = { [key: string]: unknown };
+
+export interface SimulateRunV3EvaluationResultApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  type: string;
+  /** Any valid JSON value. */
+  value: SimulateRunV3EvaluationResultApiValue;
+  score: number;
+  passed: boolean;
+  reason: string;
+  status: SimulateRunV3EvaluationResultApiStatus;
+}
+
+export type HarnessCompareCallApiScoringStatus =
+  (typeof HarnessCompareCallApiScoringStatus)[keyof typeof HarnessCompareCallApiScoringStatus];
+
+export const HarnessCompareCallApiScoringStatus = {
+  not_applicable: "not_applicable",
+  pending: "pending",
+  succeeded: "succeeded",
+  failed: "failed",
+  timed_out: "timed_out",
+} as const;
+
+export type HarnessCompareCallApiCsatStatus =
+  (typeof HarnessCompareCallApiCsatStatus)[keyof typeof HarnessCompareCallApiCsatStatus];
+
+export const HarnessCompareCallApiCsatStatus = {
+  not_applicable: "not_applicable",
+  pending: "pending",
+  succeeded: "succeeded",
+  failed: "failed",
+  timed_out: "timed_out",
+  skipped: "skipped",
+} as const;
+
+export type HarnessCompareChangeApi = {
+  up: boolean;
+  better: boolean;
+  /** The absolute change: ms, a tenth of CSAT, points of a score. */
+  change: number;
+} | null;
+
+export type HarnessCompareCallDiffApi = {
+  was:
+    | "queued"
+    | "in_progress"
+    | "passed"
+    | "failed"
+    | "inconclusive"
+    | "no_score"
+    | "error"
+    | "cancelled"
+    | null;
+  sub_goals: HarnessCompareChangeApi | null;
+  /** By measure: duration (ms), csat, turns, latency (ms), stop_latency (ms), ai_interruptions, tokens; null when unchanged or missing. */
+  measures: { [key: string]: HarnessCompareChangeApi | null };
+  /** By evaluation id, in percentage points; null when unchanged. */
+  evals: { [key: string]: HarnessCompareChangeApi | null };
+} | null;
+
+export interface HarnessCompareCallApi {
+  id: string;
+  /** @minLength 1 */
+  scenario: string;
+  scenario_details: string | null;
+  /** @minLength 1 */
+  goal: string;
+  ideal_outcome: string | null;
+  conversation_branch: string | null;
+  persona: string | null;
+  persona_details: PersonaDetailsApi;
+  sub_goals: string[];
+  sub_goal_results: SubGoalResultApi[];
+  harness_outcome_status: string | null;
+  source_scenario_key: string | null;
+  trial_index: number | null;
+  outcome: HarnessCompareCallApiOutcome;
+  outcome_reason?: string | null;
+  /** @minLength 1 */
+  execution_status: string;
+  /** @minLength 1 */
+  modality: string;
+  provider: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  duration_seconds: number | null;
+  latency_ms: number | null;
+  avg_stop_time_after_interruption: number | null;
+  ai_interruption_count: number | null;
+  turn_count: number | null;
+  tokens: number | null;
+  cost_cents: number | null;
+  cost_breakdown_cents: CostBreakdownApi;
+  csat: number | null;
+  ended_reason: string | null;
+  error_message: string | null;
+  evaluations: SimulateRunV3EvaluationResultApi[];
+  scoring_status: HarnessCompareCallApiScoringStatus;
+  csat_status: HarnessCompareCallApiCsatStatus;
+  csat_reason: string | null;
+  failure_domain:
+    | "agent"
+    | "simulator"
+    | "environment"
+    | "connectivity"
+    | "infrastructure"
+    | "grading"
+    | "platform_sync"
+    | "artifact"
+    | null;
+  failure_code: string | null;
+  diff: HarnessCompareCallDiffApi | null;
+}
+
+export type HarnessCompareRowApiMovement =
+  (typeof HarnessCompareRowApiMovement)[keyof typeof HarnessCompareRowApiMovement];
+
+export const HarnessCompareRowApiMovement = {
+  regressed: "regressed",
+  mixed: "mixed",
+  improved: "improved",
+  inconclusive: "inconclusive",
+  same: "same",
+} as const;
+
+/**
+ * By run id, in trial order; empty when the run did not run it.
+ */
+export type HarnessCompareRowApiCalls = {
+  [key: string]: HarnessCompareCallApi[];
+};
+
+export interface HarnessCompareRowApi {
+  /** @minLength 1 */
+  row_id: string;
+  trial_index: number;
   /** @minLength 1 */
   scenario_key: string;
   /** @minLength 1 */
   scenario: string;
-  band: HarnessComparePairApiBand;
-  verdict: HarnessComparePairApiVerdict | null;
-  /** Pass-rate change in percentage points. */
-  difference: number | null;
-  interval: HarnessCompareIntervalApi | null;
-  current: HarnessCompareSideApi | null;
-  against: HarnessCompareSideApi | null;
-  changed_sub_goals: string[];
   /** @minLength 1 */
-  reason: string | null;
-  removed_in: RunVersionLabelApi | null;
-  /** The case changed between the two runs (its content, or a source it cites). */
-  changed_test?: boolean;
+  use_case: string;
+  /** @minLength 1 */
+  persona: string | null;
+  persona_details: PersonaDetailsApi | null;
+  /** @minLength 1 */
+  situation: string | null;
+  /** @minLength 1 */
+  ideal_outcome: string | null;
+  /** By run id, in trial order; empty when the run did not run it. */
+  calls: HarnessCompareRowApiCalls;
+  movement: HarnessCompareRowApiMovement;
+  /** Runs that played this row's scenario unlike the baseline did. */
+  edited_run_ids: string[];
+  /** Runs pinned to a scenario version unlike the baseline, so whether they played the same scenario can't be checked. */
+  unverified_run_ids: string[];
 }
 
-export interface HarnessCompareSummaryApi {
-  paired: number;
-  improved: number;
-  regressed: number;
-  no_meaningful_change: number;
-  inconclusive: number;
-  criteria_changed: number;
-  new: number;
-  not_applicable: number;
-  current_pass_rate: number | null;
-  against_pass_rate: number | null;
-  margin: number;
-  /** Trials of either run left out because they did not start from the seeded records. */
-  excluded_not_comparable: number;
-}
-
-export interface HarnessRunPinnedVersionsApi {
-  agent: RunVersionLabelApi | null;
-  environment: RunVersionLabelApi | null;
-  suite: RunVersionLabelApi | null;
-}
-
-export interface HarnessCompareVersionsApi {
-  current: HarnessRunPinnedVersionsApi;
-  against: HarnessRunPinnedVersionsApi | null;
-}
-
-export interface HarnessCompareApi {
-  execution_id: string;
-  against_execution_id: string | null;
-  pairs: HarnessComparePairApi[];
-  summary: HarnessCompareSummaryApi;
-  versions: HarnessCompareVersionsApi;
+export interface HarnessCompareRunsApi {
+  baseline_execution_id: string;
+  runs: HarnessCompareRunApi[];
+  evaluation_columns: EvaluationColumnApi[];
+  facets: RunFacetsApi;
+  level_labels: HarnessCompareRunsApiLevelLabels;
+  changed_count: number;
+  count: number;
+  page: number;
+  /** Rows a page holds at most: fewer when its rows hold many calls. */
+  page_size: number;
+  total_pages: number;
+  groups: HarnessCompareGroupApi[];
+  rows: HarnessCompareRowApi[];
 }
 
 export type HarnessDraftItemApiStatus =
@@ -32864,6 +33744,26 @@ export const HarnessRunPlanApiBlockedCode = {
   production_only: "production_only",
 } as const;
 
+/**
+ * The split the run runs; null for the scenarios selected.
+ */
+export type HarnessRunPinnedVersionsApiSplit =
+  (typeof HarnessRunPinnedVersionsApiSplit)[keyof typeof HarnessRunPinnedVersionsApiSplit];
+
+export const HarnessRunPinnedVersionsApiSplit = {
+  train: "train",
+  test: "test",
+} as const;
+
+export interface HarnessRunPinnedVersionsApi {
+  agent: RunVersionLabelApi | null;
+  environment: RunVersionLabelApi | null;
+  suite: RunVersionLabelApi | null;
+  /** The split the run runs; null for the scenarios selected. */
+  split: HarnessRunPinnedVersionsApiSplit | null;
+  locked_version: RunLockedVersionLabelApi | null;
+}
+
 export type HarnessRunWarningApiPiece =
   (typeof HarnessRunWarningApiPiece)[keyof typeof HarnessRunWarningApiPiece];
 
@@ -32915,14 +33815,29 @@ export interface HarnessRunPlanApi {
    * @minimum 0
    */
   held_back: number;
+  /** The scenarios a run of the split would run, in suite order; absent without a split. */
+  scenario_keys?: string[];
 }
+
+/**
+ * Run this split of the locked version of the run's versions; absent or null runs scenario_ids, or every scenario when they are left out.
+ */
+export type HarnessRunCreateApiSplit =
+  (typeof HarnessRunCreateApiSplit)[keyof typeof HarnessRunCreateApiSplit];
+
+export const HarnessRunCreateApiSplit = {
+  train: "train",
+  test: "test",
+} as const;
 
 export interface HarnessRunCreateApi {
   /**
-   * The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, resolved by the server; an empty list is refused.
+   * The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, or of the split when one is given, resolved by the server; an empty list is refused.
    * @maxItems 1000
    */
   scenario_ids?: string[];
+  /** Run this split of the locked version of the run's versions; absent or null runs scenario_ids, or every scenario when they are left out. */
+  split?: HarnessRunCreateApiSplit;
   /**
    * @minimum 1
    * @maximum 20
@@ -32936,44 +33851,6 @@ export interface HarnessRunCreateApi {
   agent_version_id?: string | null;
   environment_version_id?: string | null;
   suite_version_id?: string | null;
-}
-
-/**
- * As the run preview's selection.next.
- */
-export type HarnessRunReadinessSelectionApiNext =
-  (typeof HarnessRunReadinessSelectionApiNext)[keyof typeof HarnessRunReadinessSelectionApiNext];
-
-export const HarnessRunReadinessSelectionApiNext = {
-  validate_first: "validate_first",
-  run_unvalidated: "run_unvalidated",
-} as const;
-
-/**
- * Each holding row's reason, in plain words.
- */
-export type HarnessRunReadinessSelectionApiReasons = { [key: string]: string };
-
-/**
- * The cases readiness held back from this run and why; null when runs are not pinned to versions, and for a coding agent's key.
- */
-export interface HarnessRunReadinessSelectionApi {
-  /**
-   * Every case of the suite version.
-   * @minimum 0
-   */
-  suite_total: number;
-  excluded: HarnessCapabilityExcludedApi;
-  changed: HarnessCapabilityChangedApi;
-  /** @minimum 1 */
-  requested: number;
-  /** @minimum 0 */
-  running: number;
-  held_back: HarnessRunHeldBackApi;
-  /** Each holding row's reason, in plain words. */
-  reasons: HarnessRunReadinessSelectionApiReasons;
-  /** As the run preview's selection.next. */
-  next?: HarnessRunReadinessSelectionApiNext;
 }
 
 export interface HarnessRunCreateResponseApi {
@@ -37663,80 +38540,15 @@ export const TestExecutionItemResponseApiOutcomeStatus = {
 } as const;
 
 /**
- * requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes.
+ * The split the run ran; null for the scenarios selected.
  */
-export type RunStopApiStatus =
-  (typeof RunStopApiStatus)[keyof typeof RunStopApiStatus];
+export type TestExecutionItemResponseApiSplit =
+  (typeof TestExecutionItemResponseApiSplit)[keyof typeof TestExecutionItemResponseApiSplit];
 
-export const RunStopApiStatus = {
-  requested: "requested",
-  confirmed: "confirmed",
-  unconfirmed: "unconfirmed",
-  cleanup_failed: "cleanup_failed",
+export const TestExecutionItemResponseApiSplit = {
+  train: "train",
+  test: "test",
 } as const;
-
-/**
- * How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL.
- */
-export type RunStopApiKind =
-  (typeof RunStopApiKind)[keyof typeof RunStopApiKind];
-
-export const RunStopApiKind = {
-  sandbox: "sandbox",
-  provider: "provider",
-  endpoint: "endpoint",
-} as const;
-
-export type RunStopApiConfirmedBy =
-  (typeof RunStopApiConfirmedBy)[keyof typeof RunStopApiConfirmedBy];
-
-export const RunStopApiConfirmedBy = {
-  sandbox_absent: "sandbox_absent",
-  provider_call_ended: "provider_call_ended",
-  cleanup_failed: "cleanup_failed",
-  provider_call_open: "provider_call_open",
-  provider_unchecked: "provider_unchecked",
-  unchecked_no_key: "unchecked_no_key",
-  unchecked_key_rejected: "unchecked_key_rejected",
-  unchecked_no_target: "unchecked_no_target",
-  unchecked_no_calls: "unchecked_no_calls",
-  unchecked_too_many_calls: "unchecked_too_many_calls",
-} as const;
-
-/**
- * Why the provider could not be checked, when confirmed_by is provider_unchecked.
- */
-export type RunStopApiReason =
-  (typeof RunStopApiReason)[keyof typeof RunStopApiReason];
-
-export const RunStopApiReason = {
-  no_key: "no_key",
-  key_rejected: "key_rejected",
-  no_target: "no_target",
-  no_calls: "no_calls",
-  too_many_calls: "too_many_calls",
-} as const;
-
-/**
- * The run's Stop and how far it got confirmed; null for a run never stopped.
- */
-export interface RunStopApi {
-  /** requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes. */
-  status: RunStopApiStatus;
-  /** How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL. */
-  kind: RunStopApiKind;
-  /** @minLength 1 */
-  provider: string;
-  requested_at: string;
-  confirmed_at: string;
-  confirmed_by: RunStopApiConfirmedBy;
-  /** Why the provider could not be checked, when confirmed_by is provider_unchecked. */
-  reason: RunStopApiReason;
-  /** How long the provider check waits for open calls to end. */
-  check_window_minutes: number;
-  /** How long a stop stays unverified before it reads cleanup_failed. */
-  cleanup_grace_minutes: number;
-}
 
 export interface TestExecutionItemResponseApi {
   /** Comparable trials that passed. */
@@ -37807,6 +38619,9 @@ export interface TestExecutionItemResponseApi {
   pinned_agent_version?: RunVersionLabelApi | null;
   readonly agent_differs?: boolean;
   stop?: RunStopApi;
+  /** The split the run ran; null for the scenarios selected. */
+  readonly split?: TestExecutionItemResponseApiSplit | null;
+  locked_version?: RunLockedVersionLabelApi | null;
 }
 
 export interface RunTestExecutionsResponseApi {
@@ -38990,94 +39805,6 @@ export const CallExecutionV3DetailResponseApiCsatStatus = {
   timed_out: "timed_out",
   skipped: "skipped",
 } as const;
-
-export interface PersonaDetailsApi {
-  /** @minLength 1 */
-  name: string;
-  /** @minLength 1 */
-  voice: string;
-  /** @minLength 1 */
-  age: string;
-  traits: string[];
-}
-
-export type SubGoalResultApiResult =
-  (typeof SubGoalResultApiResult)[keyof typeof SubGoalResultApiResult];
-
-export const SubGoalResultApiResult = {
-  not_applicable: "not_applicable",
-  inconclusive: "inconclusive",
-  unmeasured: "unmeasured",
-} as const;
-
-export type SubGoalResultApiSubjectKind =
-  (typeof SubGoalResultApiSubjectKind)[keyof typeof SubGoalResultApiSubjectKind];
-
-export const SubGoalResultApiSubjectKind = {
-  task: "task",
-  worker: "worker",
-} as const;
-
-export interface SubGoalResultApi {
-  /** @minLength 1 */
-  name: string;
-  passed: boolean | null;
-  result?: SubGoalResultApiResult;
-  reason?: string;
-  /** What the check was decided from: world_state, tool_calls, transcript, recording. */
-  evidence?: string[];
-  /** @minLength 1 */
-  subject?: string;
-  subject_kind?: SubGoalResultApiSubjectKind;
-  /**
-   * The worker whose own check this is.
-   * @minLength 1
-   */
-  worker_id?: string;
-  /**
-   * What the results show: its name, with the worker's name when it is one worker's own check.
-   * @minLength 1
-   */
-  display_name: string;
-}
-
-export interface CostBreakdownApi {
-  stt: number;
-  llm: number;
-  tts: number;
-  storage: number;
-  customer: number;
-}
-
-export type SimulateRunV3EvaluationResultApiStatus =
-  (typeof SimulateRunV3EvaluationResultApiStatus)[keyof typeof SimulateRunV3EvaluationResultApiStatus];
-
-export const SimulateRunV3EvaluationResultApiStatus = {
-  pending: "pending",
-  succeeded: "succeeded",
-  failed: "failed",
-  timed_out: "timed_out",
-  skipped: "skipped",
-} as const;
-
-/**
- * Any valid JSON value.
- */
-export type SimulateRunV3EvaluationResultApiValue = { [key: string]: unknown };
-
-export interface SimulateRunV3EvaluationResultApi {
-  /** @minLength 1 */
-  id: string;
-  /** @minLength 1 */
-  name: string;
-  type: string;
-  /** Any valid JSON value. */
-  value: SimulateRunV3EvaluationResultApiValue;
-  score: number;
-  passed: boolean;
-  reason: string;
-  status: SimulateRunV3EvaluationResultApiStatus;
-}
 
 /**
  * agent_call for the agent's own tool call, world_actor_action for an actor's action in the world.
@@ -40593,40 +41320,6 @@ export interface AnalyticsExecutionApi {
   completed_at: string;
 }
 
-export interface OutcomeCountsApi {
-  queued: number;
-  in_progress: number;
-  passed: number;
-  failed: number;
-  error: number;
-  cancelled: number;
-  inconclusive: number;
-  no_score: number;
-}
-
-export interface MetricStatsApi {
-  average: number;
-  p50: number;
-  p75: number;
-  p90: number;
-  p95: number;
-  p99: number;
-  measured: number;
-  total: number;
-}
-
-export interface TotalMetricStatsApi {
-  average: number;
-  p50: number;
-  p75: number;
-  p90: number;
-  p95: number;
-  p99: number;
-  measured: number;
-  total: number;
-  total_value: number;
-}
-
 /**
  * The run's verdict from its calls: no_score when it completed with only unscored calls.
  */
@@ -40851,191 +41544,7 @@ export interface RunAnalyticsV3ResponseApi {
   trends: TrendApi[];
 }
 
-export type HarnessCapabilityRowApiStatus =
-  (typeof HarnessCapabilityRowApiStatus)[keyof typeof HarnessCapabilityRowApiStatus];
-
-export const HarnessCapabilityRowApiStatus = {
-  supported: "supported",
-  partial: "partial",
-  blocked: "blocked",
-  unavailable: "unavailable",
-  untested: "untested",
-  stale: "stale",
-} as const;
-
-export type HarnessCapabilityRowApiFinding =
-  (typeof HarnessCapabilityRowApiFinding)[keyof typeof HarnessCapabilityRowApiFinding];
-
-export const HarnessCapabilityRowApiFinding = {
-  passed: "passed",
-  failed: "failed",
-  limited: "limited",
-  not_applicable: "not_applicable",
-  not_run: "not_run",
-} as const;
-
-export type HarnessCapabilityRowApiWas =
-  (typeof HarnessCapabilityRowApiWas)[keyof typeof HarnessCapabilityRowApiWas];
-
-export const HarnessCapabilityRowApiWas = {
-  supported: "supported",
-  partial: "partial",
-  blocked: "blocked",
-  unavailable: "unavailable",
-  untested: "untested",
-  stale: "stale",
-} as const;
-
-export interface HarnessCapabilityRowApi {
-  /** @minLength 1 */
-  id: string;
-  /** @minLength 1 */
-  label: string;
-  /** @minLength 1 */
-  area: string;
-  status: HarnessCapabilityRowApiStatus;
-  /** A check of the pairing measures this row, so it decides the answer and can hold cases back. A row that is false (audio, files, sub-agents, hidden material) is read from the agent's own runs. Either way a row reads Supported only from a passed finding (a check, or a run that produced the evidence), never from metadata. */
-  measured: boolean;
-  finding: HarnessCapabilityRowApiFinding;
-  /** @minLength 1 */
-  reason_code: string;
-  /** @minLength 1 */
-  reason: string;
-  targets: HarnessCapabilityTargetApi[];
-  /** @minLength 1 */
-  blocked_by: string;
-  /** @minLength 1 */
-  stale_because: string;
-  was: HarnessCapabilityRowApiWas;
-  /** What the row read, one line each. The children row lists its seven checklist items (stable_ids, delegation_and_return, tool_attribution, permissions_exercised, timeout_or_cancel, worker_verdicts, unmeasured_without_evidence), each seen, not_seen or not_applicable; the row reads its worst item. */
-  evidence: HarnessCapabilityEvidenceApi[];
-  /** @minLength 1 */
-  checked_at: string;
-  fix: HarnessCapabilityFixApi;
-  /**
-   * What the status means for the cases, their spend and their independence.
-   * @minLength 1
-   */
-  consequence: string;
-}
-
-/**
- * The run readiness of the run's versions when it was created; null for a coding agent's key.
- */
-export interface HarnessCapabilityReportApi {
-  pairing: HarnessCapabilityPairingApi;
-  validation: HarnessPairValidationApi;
-  answer: HarnessCapabilityAnswerApi;
-  areas: HarnessCapabilityAreaApi[];
-  rows: HarnessCapabilityRowApi[];
-  /** One row per declared worker; empty when the contract declares none. */
-  workers: WorkerBoundaryApi[];
-  counts: HarnessCapabilityCountsApi;
-  /**
-   * Blocked rows plus blocked workers: what the run plan counts as blockers.
-   * @minimum 0
-   */
-  blockers: number;
-  /** @minLength 1 */
-  catalog_version: string;
-  /** @minLength 1 */
-  rules_version: string;
-  /** @minLength 1 */
-  computed_at: string;
-}
-
-export interface RunResumeEntryApi {
-  at: string;
-  by: string;
-  calls: number;
-}
-
-export interface RunResumeApi {
-  resumable: boolean;
-  finished: number;
-  unfinished: number;
-  history: RunResumeEntryApi[];
-}
-
-export interface RunSummaryApi {
-  total: number;
-  outcomes: OutcomeCountsApi;
-  measured: number;
-  pass_rate: number;
-  duration: MetricStatsApi;
-  latency: MetricStatsApi;
-  tokens: TotalMetricStatsApi;
-  cost_cents: TotalMetricStatsApi;
-}
-
-export interface RunFixRunApi {
-  id: string;
-  label: string;
-}
-
-export interface RunExecutionApi {
-  id: string;
-  run_test_id: string;
-  /** @minLength 1 */
-  name: string;
-  /** @minLength 1 */
-  status: string;
-  started_at: string;
-  completed_at: string;
-  ordinal: number;
-  /** @minLength 1 */
-  agent_version: string;
-  environment_version?: RunVersionLabelApi | null;
-  suite_version?: RunVersionLabelApi | null;
-  pinned_agent_version?: RunVersionLabelApi | null;
-  agent_differs?: boolean;
-  capability_snapshot?: HarnessCapabilityReportApi;
-  readiness_selection?: HarnessRunReadinessSelectionApi;
-  /**
-   * Said when the run replayed a build without its environment's actors.
-   * @minLength 1
-   */
-  build_notice?: string;
-  stop?: RunStopApi;
-  selected_scenario_keys?: string[];
-  /** @minimum 1 */
-  trials?: number;
-  /** Calls that connected: a chat that completed, a voice call that ran for any time. Debug failures needs enough of them. */
-  connected_calls: number;
-  /** @minLength 1 */
-  seed?: string;
-  /** @minLength 1 */
-  agent_type: string;
-  resume: RunResumeApi;
-  summary: RunSummaryApi;
-  fix_run?: RunFixRunApi;
-  must_pass_failed?: string[];
-}
-
-export interface SimulateRunV3ScoringCountsApi {
-  /** @minimum 0 */
-  not_applicable: number;
-  /** @minimum 0 */
-  pending: number;
-  /** @minimum 0 */
-  succeeded: number;
-  /** @minimum 0 */
-  failed: number;
-  /** @minimum 0 */
-  timed_out: number;
-}
-
-export interface SimulateRunV3CallsSummaryApi {
-  total: number;
-  outcomes: OutcomeCountsApi;
-  measured: number;
-  pass_rate: number;
-  duration: MetricStatsApi;
-  latency: MetricStatsApi;
-  tokens: TotalMetricStatsApi;
-  cost_cents: TotalMetricStatsApi;
-  scoring: SimulateRunV3ScoringCountsApi;
-}
+export type RunCallsV3ResponseApiLevelLabels = { [key: string]: string };
 
 export type RunCallApiOutcome =
   (typeof RunCallApiOutcome)[keyof typeof RunCallApiOutcome];
@@ -41143,82 +41652,6 @@ export interface RunCallApi {
   failure_code: string;
 }
 
-export type GroupAggregatesApiEvaluations = { [key: string]: unknown };
-
-export interface GroupAggregatesApi {
-  csat: number;
-  turns: number;
-  latency_ms: number;
-  /** Mean call stop latency in milliseconds, excluding unmeasured calls. */
-  avg_stop_time_after_interruption: number | null;
-  /** Mean AI interruption count per call, excluding unmeasured calls. */
-  ai_interruptions: number | null;
-  tokens: number;
-  evaluations: GroupAggregatesApiEvaluations;
-}
-
-export interface RunGroupApi {
-  total: number;
-  outcomes: OutcomeCountsApi;
-  measured: number;
-  pass_rate: number;
-  duration: MetricStatsApi;
-  latency: MetricStatsApi;
-  tokens: TotalMetricStatsApi;
-  cost_cents: TotalMetricStatsApi;
-  /** @minLength 1 */
-  key: string;
-  /** @minLength 1 */
-  label: string;
-  result_ids: string[];
-  aggregates: GroupAggregatesApi;
-}
-
-export interface FacetValueApi {
-  /** @minLength 1 */
-  value: string;
-  count: number;
-}
-
-export interface CallActorFacetValueApi {
-  /** @minLength 1 */
-  value: string;
-  count: number;
-  /** @minLength 1 */
-  label: string;
-  /** Calls where at least one of the actor's lines reached the agent. */
-  delivered: number;
-  /** Calls where the actor said no line but took part through the world, by its actions. */
-  acted: number;
-  /** Calls where the actor was due but neither spoke a line nor acted in the world. */
-  dropped: number;
-  /** Calls the actor was planned for but never triggered in. */
-  not_triggered: number;
-}
-
-export interface RunFacetsApi {
-  goal: FacetValueApi[];
-  sub_goal: FacetValueApi[];
-  actor?: CallActorFacetValueApi[];
-  status: FacetValueApi[];
-}
-
-export type EvaluationColumnApiKind =
-  (typeof EvaluationColumnApiKind)[keyof typeof EvaluationColumnApiKind];
-
-export const EvaluationColumnApiKind = {
-  evaluation: "evaluation",
-  sub_goal: "sub_goal",
-} as const;
-
-export interface EvaluationColumnApi {
-  /** @minLength 1 */
-  id: string;
-  /** @minLength 1 */
-  name: string;
-  kind: EvaluationColumnApiKind;
-}
-
 export interface RunCallsV3ResponseApi {
   execution: RunExecutionApi;
   summary: SimulateRunV3CallsSummaryApi;
@@ -41229,6 +41662,7 @@ export interface RunCallsV3ResponseApi {
   results: RunCallApi[];
   groups: RunGroupApi[];
   facets: RunFacetsApi;
+  level_labels: RunCallsV3ResponseApiLevelLabels;
   status_counts: OutcomeCountsApi;
   evaluation_columns: EvaluationColumnApi[];
 }
@@ -53533,6 +53967,7 @@ export type UserAlertMonitorListItemApiStatus =
 export const UserAlertMonitorListItemApiStatus = {
   triggered: "triggered",
   healthy: "healthy",
+  needs_project: "needs_project",
 } as const;
 
 export interface UserAlertMonitorTrendApi {
@@ -58896,13 +59331,48 @@ export type SimulateApiHarnessEnvironmentsCapabilityHistoryParams = {
   cursor?: number;
 };
 
-export type SimulateApiHarnessEnvironmentsCompareParams = {
-  execution_id: string;
+export type SimulateApiHarnessEnvironmentsCompareRunsParams = {
+  search?: string;
+  filters?: string;
+  ordering?: SimulateApiHarnessEnvironmentsCompareRunsOrdering;
   /**
-   * The run to compare against; the previous completed run if absent.
+   * 2-8 comma-separated run ids; the first is the baseline.
+   * @minLength 1
    */
-  against_execution_id?: string;
+  runs: string;
+  group_by?: SimulateApiHarnessEnvironmentsCompareRunsGroupBy;
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  page_size?: number;
 };
+
+export type SimulateApiHarnessEnvironmentsCompareRunsOrdering =
+  (typeof SimulateApiHarnessEnvironmentsCompareRunsOrdering)[keyof typeof SimulateApiHarnessEnvironmentsCompareRunsOrdering];
+
+export const SimulateApiHarnessEnvironmentsCompareRunsOrdering = {
+  movement: "movement",
+  scenario: "scenario",
+} as const;
+
+export type SimulateApiHarnessEnvironmentsCompareRunsGroupBy =
+  (typeof SimulateApiHarnessEnvironmentsCompareRunsGroupBy)[keyof typeof SimulateApiHarnessEnvironmentsCompareRunsGroupBy];
+
+export const SimulateApiHarnessEnvironmentsCompareRunsGroupBy = {
+  "": "",
+  goal: "goal",
+  sub_goal: "sub_goal",
+  accent: "accent",
+  age: "age",
+  attack: "attack",
+  task: "task",
+  status: "status",
+} as const;
 
 export type SimulateApiHarnessEnvironmentsUploadFileBody = {
   file: Blob;
@@ -58929,7 +59399,19 @@ export type SimulateApiHarnessEnvironmentsRunPlanParams = {
    * The scenarios the run would select, comma-separated; absent or blank selects every scenario.
    */
   scenario_keys?: string;
+  /**
+   * The split of the locked version the run would run; absent previews the scenarios selected.
+   */
+  split?: SimulateApiHarnessEnvironmentsRunPlanSplit;
 };
+
+export type SimulateApiHarnessEnvironmentsRunPlanSplit =
+  (typeof SimulateApiHarnessEnvironmentsRunPlanSplit)[keyof typeof SimulateApiHarnessEnvironmentsRunPlanSplit];
+
+export const SimulateApiHarnessEnvironmentsRunPlanSplit = {
+  train: "train",
+  test: "test",
+} as const;
 
 export type SimulateApiHarnessEnvironmentsRunsRunReportParams = {
   baseline?: string;

@@ -81,6 +81,19 @@ logger = structlog.get_logger(__name__)
 BATCH_SIZE = 500  # Number of cells to process in each batch for bulk operations
 
 
+def _invalid_embedding_config(embedding_config) -> bool:
+    if embedding_config is None:
+        return False
+    if not isinstance(embedding_config, dict):
+        return True
+    provider = embedding_config.get("type")
+    if provider is not None and not isinstance(provider, str):
+        return True
+    return provider in HUB_MODEL_PROVIDERS and not is_hub_model_id(
+        embedding_config.get("model", "all-mpnet-base-v2")
+    )
+
+
 def _request_organization(request):
     return getattr(request, "organization", None) or request.user.organization
 
@@ -472,13 +485,7 @@ class AddVectorDBColumnView(APIView):
                     get_error_message("MISSING_COLUMN_ID_SUB_TYPE_AND_API_KEY")
                 )
 
-            embedding_config = config.get("embedding_config") or {}
-            if not isinstance(embedding_config, dict) or (
-                embedding_config.get("type") in HUB_MODEL_PROVIDERS
-                and not is_hub_model_id(
-                    embedding_config.get("model", "all-mpnet-base-v2")
-                )
-            ):
+            if _invalid_embedding_config(config.get("embedding_config")):
                 return self._gm.bad_request(HUB_MODEL_ID_MESSAGE)
 
             if not serving_available():
@@ -2021,6 +2028,10 @@ class RerunOperationView(APIView):
             config_error = self._rerun_config_error(operation_type, effective_metadata)
             if config_error:
                 return self._gm.bad_request(get_error_message(config_error))
+            if operation_type == "vector_db" and _invalid_embedding_config(
+                effective_metadata.get("embedding_config")
+            ):
+                return self._gm.bad_request(HUB_MODEL_ID_MESSAGE)
 
             if metadata:
                 column.metadata = effective_metadata

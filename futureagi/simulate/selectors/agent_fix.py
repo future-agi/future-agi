@@ -108,6 +108,7 @@ from simulate.services.harness_github import safe_repository, short_ref
 from simulate.services.harness_usage import check_harness_action
 from simulate.services.hosted_harness import (
     HostedHarnessError,
+    requested_scenario_keys,
     run_max_duration_seconds,
 )
 from simulate.services.hosted_harness_ingestion import (
@@ -1413,7 +1414,7 @@ def answers_request(
     at another parallelism is not comparable (ran_at), so it runs again."""
     metadata = (run.payload or {}).get("metadata") or {}
     return (
-        metadata.get("selected_scenario_keys") == list(scenario_keys)
+        requested_scenario_keys(metadata) == list(scenario_keys)
         and metadata.get("trials") == trials
         and ran_at(run) == parallelism
     )
@@ -1442,7 +1443,7 @@ def _reused_baselines(attempt_of: AgentFixRun) -> list[HostedHarnessJob]:
         for run in finished
         if answers_request(
             run,
-            scenario_keys=newest.get("selected_scenario_keys") or [],
+            scenario_keys=requested_scenario_keys(newest),
             trials=newest.get("trials"),
             parallelism=parallelism,
         )

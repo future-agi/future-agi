@@ -27,6 +27,7 @@ import time
 from types import SimpleNamespace
 import uuid
 
+from scripts.rehearse_update_compatibility import RehearsalError
 from scripts.update_rehearsal_trace_reference import TRACE_REFERENCE_MODELS, seed_trace_reference_family
 from scripts.update_rehearsal_eval_task_reference import (
     EVAL_TASK_REFERENCE_MODELS, seed_eval_task_reference, verify_eval_task_reference,
@@ -643,6 +644,29 @@ def decode_product_output(raw):
     return p.decode_document(b'{"value":' + lines[-1] + b'}', p.MAX_EVIDENCE_BYTES)['value']
 
 
+class ProductShutdownCrash(RehearsalError):
+    """Complete output before an interpreter exit crash is still a failure."""
+
+    refusal_code = 'shutdown_crash_after_complete_output'
+
+
+def _complete_output_before_shutdown_crash(result):
+    from deploy.update.compatibility import CompatibilityError
+
+    if result.returncode != 134:
+        return False
+    stderr = result.stderr
+    if isinstance(stderr, str):
+        stderr = stderr.encode('utf-8', errors='replace')
+    if not stderr or b'Fatal Python error: ' not in stderr or b'Python runtime state: finalizing' not in stderr:
+        return False
+    try:
+        decode_product_output(result.stdout)
+    except (RehearsalError, CompatibilityError, UnicodeEncodeError):
+        return False
+    return True
+
+
 class ProductWitnesses:
     """Own exact API/S3/collector/workflow identities, not a whole-database dump."""
     def __init__(self, driver):
@@ -1178,6 +1202,8 @@ class ShippingRehearsal:
                 stderr=self._redact(result.stderr, 4096)))
             self._diagnostic_data['product_operations'] = self._diagnostic_data['product_operations'][-8:]
             self._collect_diagnostics()
+            if _complete_output_before_shutdown_crash(result):
+                raise ProductShutdownCrash('product witness operation crashed at interpreter exit after complete output')
         p.need(result.returncode==0,'product witness operation failed')
         return decode_product_output(result.stdout)
 

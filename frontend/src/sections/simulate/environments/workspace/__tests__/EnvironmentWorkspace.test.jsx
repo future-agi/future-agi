@@ -36,6 +36,12 @@ const { default: EnvironmentWorkspace } = await import(
 const { default: WorkspaceExecutionDetail } = await import(
   "../runs/WorkspaceExecutionDetail"
 );
+const { default: WorkspaceRunCompare } = await import(
+  "../runs/compare/WorkspaceRunCompare"
+);
+const { compareRunsResponse, RUN } = await import(
+  "src/api/simulate-environments/_fixtures/compareRuns"
+);
 const { useEnvironmentsStore, resetEnvironmentsStore } = await import(
   "../../store/useEnvironmentsStore"
 );
@@ -175,6 +181,7 @@ function renderWorkspace(entry) {
                 path="runs/:testId/:executionId"
                 element={<WorkspaceExecutionDetail />}
               />
+              <Route path="compare" element={<WorkspaceRunCompare />} />
             </Route>
             <Route
               path="/dashboard/simulate/environments"
@@ -711,6 +718,32 @@ describe("EnvironmentWorkspace route shell", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("renders a run comparison as its own full page, with the workspace's environment", async () => {
+    getHarnessJob.mockResolvedValue(COMPLETED_JOB);
+    const base = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) =>
+      url.endsWith("/compare-runs/")
+        ? Promise.resolve({ data: compareRunsResponse() })
+        : base(url),
+    );
+
+    renderWorkspace(
+      `/dashboard/simulate/environments/job-done/compare?runs=${RUN.a},${RUN.b},${RUN.c}`,
+    );
+
+    expect(await screen.findAllByTestId("compare-run-pill")).toHaveLength(3);
+    expect(axios.get).toHaveBeenCalledWith(
+      "/simulate/api/harness-environments/job-done/compare-runs/",
+      expect.anything(),
+    );
+    expect(
+      screen.queryByRole("tab", { name: /Contract/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Run simulation/ }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows no fixture world on a real harness env whose outputs are empty", async () => {
     getHarnessJob.mockResolvedValue(COMPLETED_JOB);
 
@@ -748,7 +781,7 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(screen.queryByText(/verify_identity/)).toBeNull();
   });
 
-  it("keeps checked scenarios available after cancelling the run dialog", async () => {
+  it("keeps checked scenarios available after cancelling the run plan", async () => {
     const rows = SAMPLE_ROWS.slice(0, 3);
     getHarnessJob.mockResolvedValue({
       ...COMPLETED_JOB,
@@ -786,8 +819,10 @@ describe("EnvironmentWorkspace route shell", () => {
       screen.getByText("Run simulation (2)", { selector: "button" });
     await user.click(runSelection());
 
+    const plan = () =>
+      screen.queryByRole("complementary", { name: "Run plan" });
     const dialog = within(
-      await screen.findByRole("dialog", { name: "Run simulation" }),
+      await screen.findByRole("complementary", { name: "Run plan" }),
     );
     expect(await dialog.findByText("Runs 2 selected scenarios.")).toBeVisible();
     await user.click(dialog.getByRole("button", { name: "Edit" }));
@@ -798,7 +833,8 @@ describe("EnvironmentWorkspace route shell", () => {
     });
     await user.click(dialog.getByRole("button", { name: "Cancel" }));
 
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    // The run plan slides away before it closes.
+    await waitFor(() => expect(plan()).not.toBeInTheDocument());
     expect(first).toBeChecked();
     expect(second).toBeChecked();
     expect(runSelection()).toBeEnabled();

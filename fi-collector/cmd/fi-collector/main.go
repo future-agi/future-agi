@@ -118,11 +118,13 @@ func main() {
 	}
 	defer authenticator.Close()
 
+	var bufferedUsage *auth.UsageEmitter
 	var usageEmitter server.UsageEmitter = server.NoopUsageEmitter{}
 	var metering server.Metering = server.NoopMetering{}
 	if rdb != nil {
 		if cfg.Auth.UsageEventsOn() {
-			usageEmitter = auth.NewUsageEmitter(rdb, authenticator.PGRead(), log, cfg.Auth.UsageEventsMaxLen)
+			bufferedUsage = auth.NewBufferedUsageEmitter(rdb, authenticator.PGRead(), log, cfg.Auth.UsageEventsMaxLen)
+			usageEmitter = bufferedUsage
 		} else {
 			log.Info("usage events off (USAGE_EVENTS_ENABLED=false): nothing writes the usage:events stream")
 		}
@@ -208,12 +210,15 @@ func main() {
 	srv := server.New(cfg.Server, writer, authenticator, usageEmitter, metering, opts...)
 
 	// Admin HTTP server — internal only, health check endpoint.
-	go runAdmin(resolveAdminAddr(cfg), writer, authenticator, srv, log)
+	// A disabled emitter has no worker or counters to report.
+	usageStats, _ := usageEmitter.(usageReporter)
+	go runAdmin(resolveAdminAddr(cfg), writer, authenticator, srv, usageStats, log)
 
 	startAuthWatchers(ctx, authenticator)
 
 	logStarting(log, cfg)
 	runErr := srv.Run(ctx)
+	bufferedUsage.Close()
 	if traceNotifications != nil {
 		drainCtx, stopDrain := context.WithTimeout(context.Background(), 10*time.Second)
 		if err := traceNotifications.Shutdown(drainCtx); err != nil {
@@ -569,11 +574,15 @@ type admissionReporter interface {
 	Admission() server.Admission
 }
 
+type usageReporter interface {
+	UsageSnapshot() auth.UsageSnapshot
+}
+
 // adminHandler serves /healthz: writer statistics and insert policy, the
 // simulation routing counters, the build the binary identifies as, its CPU and
 // memory limits, the admission limits in force and the current backlog
 // (buffered rows), which a benchmark samples over time.
-func adminHandler(w *chwriter.Writer, router routingReporter, admission admissionReporter) http.Handler {
+func adminHandler(w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) {
 		s := w.Snapshot()
@@ -586,6 +595,9 @@ func adminHandler(w *chwriter.Writer, router routingReporter, admission admissio
 		body["build"] = buildInfo(os.Getenv)
 		body["runtime"] = runtimeInfo()
 		body["writer"] = w.Policy()
+		if usage != nil {
+			body["usage"] = usage.UsageSnapshot()
+		}
 		if admission != nil {
 			body["limits"] = admission.Limits()
 			body["admission"] = admission.Admission()
@@ -597,8 +609,8 @@ func adminHandler(w *chwriter.Writer, router routingReporter, admission admissio
 }
 
 // runAdmin serves /healthz for container health checks.
-func runAdmin(addr string, w *chwriter.Writer, router routingReporter, admission admissionReporter, log *slog.Logger) {
-	mux := adminHandler(w, router, admission)
+func runAdmin(addr string, w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter, log *slog.Logger) {
+	mux := adminHandler(w, router, admission, usage)
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Warn("admin server stopped", "err", err)

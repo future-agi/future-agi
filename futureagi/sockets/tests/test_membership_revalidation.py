@@ -432,7 +432,8 @@ class FakeClock:
     def __init__(self):
         import time
 
-        self.now = time.monotonic()
+        # Half-second steps stay exact regardless of the runner's uptime.
+        self.now = 1000.0
         self.module = types.SimpleNamespace(monotonic=self.monotonic, time=time.time)
 
     def monotonic(self):
@@ -440,6 +441,20 @@ class FakeClock:
 
     def advance(self, seconds):
         self.now += seconds
+
+
+def test_membership_clock_reaches_the_interval_boundary_exactly(monkeypatch):
+    from sockets.membership import DEFAULT_REVALIDATE_SECONDS
+
+    with monkeypatch.context() as patch:
+        patch.setattr("time.monotonic", lambda: 1019.1)
+        clock = FakeClock()
+
+    start = clock.now
+    clock.advance(9.5)
+    clock.advance(0.5)
+    elapsed = clock.now - start
+    assert elapsed >= DEFAULT_REVALIDATE_SECONDS
 
 
 @pytest.fixture

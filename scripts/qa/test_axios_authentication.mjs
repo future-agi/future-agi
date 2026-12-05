@@ -98,12 +98,8 @@ async function fixture(replies, refresh = async () => ({ data: { access: rotated
     URLSearchParams,
   });
   const contracts = {
-    assertContractedRequestConfig: mock.fn((value) => value),
-    assertContractedResponse: mock.fn((value) => value),
-    findOpenApiEndpoint: (path, method) =>
-      method === "post" && path.split("?")[0] === "/tracer/dashboard/metrics/"
-        ? { template: "/tracer/dashboard/metrics/", contract: { readQueryPost: true } }
-        : null,
+    checkRequestContract: mock.fn((value) => value),
+    checkResponseContract: mock.fn((value) => value),
   };
   const imports = {
     axios: { default: axios, AxiosHeaders: axios.AxiosHeaders },
@@ -111,7 +107,13 @@ async function fixture(replies, refresh = async () => ({ data: { access: rotated
     "src/auth/context/jwt/utils": auth,
     "src/config-global": { HOST_API: "http://offline.invalid" },
     "src/api/contracts/api-surface": { apiPath: (path) => path },
-    "src/api/contracts/openapi-contract": contracts,
+    "src/api/contracts/openapi-contract-lazy": contracts,
+    "src/api/contracts/read-query-routes": {
+      findReadQueryPostTemplate: (url) =>
+        String(url).split("?")[0] === "/tracer/dashboard/metrics/"
+          ? "/tracer/dashboard/metrics/"
+          : null,
+    },
     "./Mixpanel": { resetUser },
     "./logger": { default: { debug() {}, warn() {} } },
   };
@@ -175,7 +177,7 @@ for (const url of ["/accounts/user-info/", "/tracer/users/", "/tracer/dashboard/
     const f = await fixture([{ status: 503, data: unavailable }]);
     await rejected(f.send(url), unavailable, 503, "ERR_BAD_RESPONSE");
     assertUntouched(f);
-    assert.equal(f.contracts.assertContractedResponse.mock.callCount(), 1);
+    assert.equal(f.contracts.checkResponseContract.mock.callCount(), 1);
   });
 }
 
@@ -326,7 +328,7 @@ await test("blob response failures retain status and transport classification", 
     return true;
   });
   assert.equal(f.requests[0].responseType, "blob");
-  assert.equal(f.contracts.assertContractedResponse.mock.calls[0].arguments[0].data, blob);
+  assert.equal(f.contracts.checkResponseContract.mock.calls[0].arguments[0].data, blob);
   assertUntouched(f);
 });
 

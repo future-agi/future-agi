@@ -32,10 +32,15 @@ from simulate.selectors.held_back import (
     detail_without,
     members_without,
     refusal_body,
+    refuse_coding_agent_split,
     verify_result,
     verify_run,
 )
 from simulate.selectors.runs import user_executions
+from simulate.serializers.compare_runs import (
+    HarnessCompareRunsQuerySerializer,
+    HarnessCompareRunsSerializer,
+)
 from simulate.serializers.evidence_import import (
     EvidenceImportAddResponseSerializer,
     EvidenceImportAddSerializer,
@@ -75,8 +80,6 @@ from simulate.serializers.harness_environment import (
     HarnessCapabilitySelectionReportSerializer,
     HarnessCapabilitySelectionSerializer,
     HarnessCertifiedPairingPageSerializer,
-    HarnessCompareQuerySerializer,
-    HarnessCompareSerializer,
     HarnessDefaultMoveSerializer,
     HarnessDefaultMoveValidatingSerializer,
     HarnessDraftReviewSerializer,
@@ -102,6 +105,8 @@ from simulate.serializers.harness_environment import (
     HarnessNudgeAnswerSerializer,
     HarnessNudgeListQuerySerializer,
     HarnessNudgeSerializer,
+    HarnessReadinessFixResponseSerializer,
+    HarnessReadinessFixStartSerializer,
     HarnessReviewDecisionsSerializer,
     HarnessRunPlanQuerySerializer,
     HarnessRunPlanSerializer,
@@ -1693,6 +1698,54 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         )
 
     @validated_request(
+        responses={200: HarnessReadinessFixResponseSerializer},
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["get"], url_path="capabilities/fix")
+    def capability_fix(self, request, pk=None):
+        """The environment's latest run readiness fix, or null. No writes."""
+        from simulate.services.harness_readiness import fix_runs
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        from simulate.services.harness_readiness.fix_groups import enabled
+
+        # Off, as the readiness rows show no fix either.
+        run = fix_runs.latest(job.id) if enabled() else None
+        return Response({"fix": fix_runs.serialize(run, job) if run else None})
+
+    @validated_request(
+        request_serializer=HarnessReadinessFixStartSerializer,
+        responses={202: HarnessReadinessFixResponseSerializer},
+        reject_unknown_fields=True,
+    )
+    @capability_fix.mapping.post
+    def start_capability_fix(self, request, pk=None):
+        """Fix a group's rows in the builder chat on the current versions, or add
+        them to the running fix; a repeated idempotency key returns its run."""
+        from simulate.services.harness_readiness import fix_runs
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        body = dict(request.validated_data)
+        run = fix_runs.start_or_append(
+            job,
+            group=body.pop("group"),
+            rows=body.pop("rows", None),
+            idempotency_key=body.pop("idempotency_key"),
+            picks=body,
+            user=request.user,
+        )
+        return Response(
+            {"fix": fix_runs.serialize(run, job)},
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+    @validated_request(
         query_serializer=HarnessRunPlanQuerySerializer,
         responses={200: HarnessRunPlanSerializer},
         reject_unknown_fields=True,
@@ -1715,93 +1768,111 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         # A coding agent may plan only on the default suite, and never reads its held-back cases.
+        refuse_coding_agent_split(request, query.get("split"))
         hidden = _held_back_from(request, job, query.get("suite_version_id"))
         return Response(
             preview_run(
-                job, picks, scenario_keys=query.get("scenario_keys"), hidden=hidden
+                job,
+                picks,
+                scenario_keys=query.get("scenario_keys"),
+                hidden=hidden,
+                split=query.get("split"),
             )
         )
 
     @validated_request(
-        query_serializer=HarnessCompareQuerySerializer,
-        responses={200: HarnessCompareSerializer},
+        query_serializer=HarnessCompareRunsQuerySerializer,
+        responses={200: HarnessCompareRunsSerializer},
         reject_unknown_fields=True,
     )
-    @action(detail=True, methods=["get"], url_path="compare")
-    def compare(self, request, pk=None):
-        """Two runs of this environment, scenario by scenario; against defaults to
-        the previous completed run. Not gated on versioning: a run from before
-        versioning compares too, with null versions."""
+    @action(detail=True, methods=["get"], url_path="compare-runs")
+    def compare_runs(self, request, pk=None):
+        """2-8 finished runs of this environment, scenario version by scenario
+        version, with the run detail's search, filters and grouping. The first
+        run is the baseline. Not gated on versioning."""
+        from django.db.models import Count, Q
+
         from simulate.models import TestExecution
-        from simulate.services.run_results_v3_queries import (
-            build_run_comparison,
-            run_calls_queryset,
-        )
+        from simulate.selectors.debug_failures import connected_call_counts
+        from simulate.selectors.run_resume import resume_states
+        from simulate.services.harness_versioning.read import run_version_labels
+        from simulate.services.run_compare_page import build_compare_page
+        from simulate.views.run_results_v3 import _execution_payload
 
         job = self._job(request, pk)
         if job is None:
             return self._not_found()
         query = request.validated_query_data
-        wanted = [query["execution_id"], query.get("against_execution_id")]
+        wanted = query["runs"]
         # A run of this environment is one of its run test's executions.
-        runs = (
+        found = (
             {
                 one.id: one
-                for one in user_executions().filter(
-                    id__in=[one for one in wanted if one], run_test_id=job.run_test_id
+                for one in user_executions()
+                .filter(id__in=wanted, run_test_id=job.run_test_id)
+                .select_related(
+                    "run_test",
+                    "agent_definition",
+                    "agent_version",
+                    "run_test__agent_version",
+                    "hosted_harness_job",
                 )
             }
             if job.run_test_id
             else {}
         )
-        execution = runs.get(wanted[0])
-        against = runs.get(wanted[1]) if wanted[1] else None
-        if execution is None or (wanted[1] and against is None):
+        if len(found) != len(wanted):
             return Response(
                 {"detail": "Run not found"}, status=status.HTTP_404_NOT_FOUND
             )
-        if against is not None and against.id == execution.id:
-            return Response(
-                {"detail": "Pick another run to compare against"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        # Older or newer, as long as both completed: only a completed run has verdicts.
+        runs = [found[one] for one in wanted]
+        # Only a completed run has graded calls.
         ended = {
             TestExecution.ExecutionStatus.FAILED: "failed",
             TestExecution.ExecutionStatus.CANCELLED: "was cancelled",
         }
-        for run, name, unfinished in (
-            (execution, "This run", "Compare this run once it finishes"),
-            (
-                against,
-                "The run to compare against",
-                "Pick a finished run to compare against",
-            ),
-        ):
-            if run is None or run.status == TestExecution.ExecutionStatus.COMPLETED:
+        for run in runs:
+            if run.status == TestExecution.ExecutionStatus.COMPLETED:
                 continue
             details = {"execution_id": str(run.id)}
             if run.status in ended:
                 raise HostedHarnessError(
                     f"comparison_run_{run.status}",
-                    f"{name} {ended[run.status]} before its calls were graded",
+                    f"This run {ended[run.status]} before its calls were graded",
                     details=details,
                 )
             raise HostedHarnessError(
-                "comparison_run_unfinished", unfinished, details=details
+                "comparison_run_unfinished",
+                "Compare this run once it finishes",
+                details=details,
             )
-        comparison = build_run_comparison(
-            execution, run_calls_queryset(execution), against=against, with_pairs=True
+        page = build_compare_page(runs, query)
+        # The run detail's ordinal: its place among the run test's runs.
+        ordinals = (
+            user_executions()
+            .filter(run_test_id=job.run_test_id)
+            .aggregate(
+                **{
+                    f"run_{index}": Count(
+                        "id", filter=Q(created_at__lte=run.created_at)
+                    )
+                    for index, run in enumerate(runs)
+                }
+            )
         )
-        return Response(
-            {
-                "execution_id": str(execution.id),
-                "against_execution_id": comparison["previous_execution_id"],
-                "pairs": comparison["pairs"],
-                "summary": comparison["summary"],
-                "versions": comparison["versions"],
-            }
-        )
+        pinned = run_version_labels(wanted, readiness=True)
+        resumes = resume_states(runs)
+        connected = connected_call_counts([run.id for run in runs])
+        for index, (run, line) in enumerate(zip(runs, page["runs"], strict=True)):
+            line["execution"] = _execution_payload(
+                run,
+                line.pop("execution_summary"),
+                ordinal=ordinals[f"run_{index}"],
+                pinned=pinned.get(str(run.id)) or {},
+                resume=resumes[run.id],
+                connected_calls=connected[str(run.id)],
+            )
+        return Response(page)
 
     @validated_request(
         query_serializer=HarnessEnvironmentListQuerySerializer,

@@ -74837,6 +74837,72 @@
                 }
             ]
         },
+        "/simulate/api/harness-environments/{id}/capabilities/fix/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_capabilities_fix_read",
+                "description": "The environment's latest run readiness fix, or null. No writes.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessReadinessFixResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "simulate_api_harness-environments_capabilities_fix_create",
+                "description": "Fix a group's rows in the builder chat on the current versions, or add\nthem to the running fix; a repeated idempotency key returns its run.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessReadinessFixStart"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessReadinessFixResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/harness-environments/{id}/capabilities/history/": {
             "get": {
                 "operationId": "simulate_api_harness-environments_capability_history",
@@ -74923,32 +74989,84 @@
                 }
             ]
         },
-        "/simulate/api/harness-environments/{id}/compare/": {
+        "/simulate/api/harness-environments/{id}/compare-runs/": {
             "get": {
-                "operationId": "simulate_api_harness-environments_compare",
-                "description": "Two runs of this environment, scenario by scenario; against defaults to\nthe previous completed run. Not gated on versioning: a run from before\nversioning compares too, with null versions.",
+                "operationId": "simulate_api_harness-environments_compare_runs",
+                "description": "2-8 finished runs of this environment, scenario version by scenario\nversion, with the run detail's search, filters and grouping. The first\nrun is the baseline. Not gated on versioning.",
                 "parameters": [
                     {
-                        "name": "execution_id",
+                        "name": "search",
                         "in": "query",
-                        "required": true,
-                        "type": "string",
-                        "format": "uuid"
-                    },
-                    {
-                        "name": "against_execution_id",
-                        "in": "query",
-                        "description": "The run to compare against; the previous completed run if absent.",
                         "required": false,
                         "type": "string",
-                        "format": "uuid"
+                        "default": ""
+                    },
+                    {
+                        "name": "filters",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "{}"
+                    },
+                    {
+                        "name": "ordering",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "movement",
+                            "scenario"
+                        ],
+                        "default": "movement"
+                    },
+                    {
+                        "name": "runs",
+                        "in": "query",
+                        "description": "2-8 comma-separated run ids; the first is the baseline.",
+                        "required": true,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "group_by",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "",
+                            "goal",
+                            "sub_goal",
+                            "accent",
+                            "age",
+                            "attack",
+                            "task",
+                            "status"
+                        ],
+                        "default": ""
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 1,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "page_size",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 25,
+                        "maximum": 100,
+                        "minimum": 1
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/HarnessCompare"
+                            "$ref": "#/definitions/HarnessCompareRuns"
                         }
                     },
                     "default": {
@@ -75963,6 +76081,17 @@
                         "description": "The scenarios the run would select, comma-separated; absent or blank selects every scenario.",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "split",
+                        "in": "query",
+                        "description": "The split of the locked version the run would run; absent previews the scenarios selected.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "train",
+                            "test"
+                        ]
                     }
                 ],
                 "responses": {
@@ -180950,10 +181079,38 @@
             },
             "x-nullable": true
         },
+        "StoredModelSource": {
+            "required": [
+                "setting",
+                "path",
+                "line"
+            ],
+            "type": "object",
+            "properties": {
+                "setting": {
+                    "title": "Setting",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "line": {
+                    "title": "Line",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "StoredExtension": {
             "required": [
                 "framework",
-                "source"
+                "source",
+                "model_source"
             ],
             "type": "object",
             "properties": {
@@ -180962,6 +181119,9 @@
                 },
                 "source": {
                     "$ref": "#/definitions/StoredSourceEcho"
+                },
+                "model_source": {
+                    "$ref": "#/definitions/StoredModelSource"
                 }
             }
         },
@@ -194682,6 +194842,139 @@
                 },
                 "recheck": {
                     "$ref": "#/definitions/HarnessCapabilityFixRecheck"
+                },
+                "message": {
+                    "title": "Message",
+                    "description": "What a builder fix sends to the builder chat; null for the others.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessReadinessFixReason": {
+            "required": [
+                "code",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string"
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessCapabilityFixProgress": {
+            "description": "Where a fix run stands on this row; on live reads only.",
+            "required": [
+                "state",
+                "reason",
+                "waiting_on",
+                "fix_id"
+            ],
+            "type": "object",
+            "properties": {
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "queued",
+                        "fixing",
+                        "waiting_on_you",
+                        "waiting_on_other",
+                        "fixed",
+                        "could_not_fix"
+                    ]
+                },
+                "reason": {
+                    "$ref": "#/definitions/HarnessReadinessFixReason"
+                },
+                "waiting_on": {
+                    "title": "Waiting on",
+                    "description": "The row this one waits on to be fixed first.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "fix_id": {
+                    "title": "Fix id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessCapabilityFixResult": {
+            "description": "What a saved fix did for this row, on the versions it saved from.",
+            "required": [
+                "state",
+                "environment",
+                "suite",
+                "checked",
+                "fix_id"
+            ],
+            "type": "object",
+            "properties": {
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "fixed",
+                        "could_not_fix"
+                    ]
+                },
+                "environment": {
+                    "$ref": "#/definitions/RunVersionLabel"
+                },
+                "suite": {
+                    "$ref": "#/definitions/RunVersionLabel"
+                },
+                "checked": {
+                    "title": "Checked",
+                    "description": "The saved versions were re-checked; else the state is unconfirmed.",
+                    "type": "boolean"
+                },
+                "fix_id": {
+                    "title": "Fix id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessCapabilityFixAction": {
+            "description": "Whether Fix can run on this row now; on live reads only.",
+            "required": [
+                "available",
+                "held"
+            ],
+            "type": "object",
+            "properties": {
+                "available": {
+                    "title": "Available",
+                    "description": "The builder chat can fix this row and no fix is on it.",
+                    "type": "boolean"
+                },
+                "held": {
+                    "title": "Held",
+                    "description": "Why a fix POST would be refused now; null when it would be taken or the row is not available. Usage limits are checked on the POST only.",
+                    "type": "string",
+                    "enum": [
+                        "fix_needs_defaults",
+                        "chat_unavailable",
+                        "rebuild_running",
+                        "fix_running",
+                        "unsaved_changes"
+                    ],
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -194846,11 +195139,31 @@
                 "fix": {
                     "$ref": "#/definitions/HarnessCapabilityFix"
                 },
+                "fix_group": {
+                    "title": "Fix group",
+                    "description": "Who fixes the row: the builder chat, the user, or a re-check alone; null without a fix.",
+                    "type": "string",
+                    "enum": [
+                        "needs_you",
+                        "builder",
+                        "recheck"
+                    ],
+                    "x-nullable": true
+                },
                 "consequence": {
                     "title": "Consequence",
                     "description": "What the status means for the cases, their spend and their independence.",
                     "type": "string",
                     "minLength": 1
+                },
+                "fix_progress": {
+                    "$ref": "#/definitions/HarnessCapabilityFixProgress"
+                },
+                "fix_result": {
+                    "$ref": "#/definitions/HarnessCapabilityFixResult"
+                },
+                "fix_action": {
+                    "$ref": "#/definitions/HarnessCapabilityFixAction"
                 },
                 "needed_by": {
                     "title": "Needed by",
@@ -195497,6 +195810,41 @@
                 }
             }
         },
+        "HarnessCapabilityFixGroup": {
+            "required": [
+                "rows"
+            ],
+            "type": "object",
+            "properties": {
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "HarnessCapabilityFixGroups": {
+            "description": "The rows of each fix group; present only once fixes are switched on.",
+            "required": [
+                "builder",
+                "needs_you",
+                "recheck"
+            ],
+            "type": "object",
+            "properties": {
+                "builder": {
+                    "$ref": "#/definitions/HarnessCapabilityFixGroup"
+                },
+                "needs_you": {
+                    "$ref": "#/definitions/HarnessCapabilityFixGroup"
+                },
+                "recheck": {
+                    "$ref": "#/definitions/HarnessCapabilityFixGroup"
+                }
+            }
+        },
         "HarnessCapabilitySelectionReport": {
             "required": [
                 "pairing",
@@ -195568,6 +195916,9 @@
                 },
                 "selection": {
                     "$ref": "#/definitions/HarnessCapabilitySelectionCounts"
+                },
+                "fix_groups": {
+                    "$ref": "#/definitions/HarnessCapabilityFixGroups"
                 }
             }
         },
@@ -195669,6 +196020,341 @@
                 }
             }
         },
+        "HarnessReadinessFixQueued": {
+            "description": "Messages waiting for the builder chat, in order.",
+            "required": [
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "HarnessReadinessFixLine": {
+            "required": [
+                "row_id",
+                "area",
+                "state",
+                "reason",
+                "waiting_on"
+            ],
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "area": {
+                    "title": "Area",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "queued",
+                        "fixing",
+                        "waiting_on_you",
+                        "waiting_on_other",
+                        "fixed",
+                        "could_not_fix"
+                    ]
+                },
+                "reason": {
+                    "$ref": "#/definitions/HarnessReadinessFixReason"
+                },
+                "waiting_on": {
+                    "title": "Waiting on",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "HarnessReadinessFixSaved": {
+            "description": "The versions the run saved; only moved pieces.",
+            "required": [
+                "environment",
+                "suite"
+            ],
+            "type": "object",
+            "properties": {
+                "environment": {
+                    "$ref": "#/definitions/RunVersionLabel"
+                },
+                "suite": {
+                    "$ref": "#/definitions/RunVersionLabel"
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessReadinessFixOutcome": {
+            "description": "How the run came out; null while it is active.",
+            "required": [
+                "kind",
+                "fixed",
+                "total",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "description": "fixed / partly_fixed / could_not_fix by the rows' lines; saved_unchecked: saved but the re-check didn't finish; unsaved: the fix's changes wait in unsaved changes nobody edited since; draft_gone: they no longer wait there.",
+                    "type": "string",
+                    "enum": [
+                        "fixed",
+                        "partly_fixed",
+                        "could_not_fix",
+                        "saved_unchecked",
+                        "unsaved",
+                        "draft_gone"
+                    ]
+                },
+                "fixed": {
+                    "title": "Fixed",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "total": {
+                    "title": "Total",
+                    "description": "The rows the run tried.",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string"
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessReadinessFixError": {
+            "required": [
+                "code",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string"
+                },
+                "code_detail": {
+                    "title": "Code detail",
+                    "description": "The refusal's own code when ``code`` is validation_refused.",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessReadinessFixPairing": {
+            "description": "The environment and suite versions the run started from.",
+            "required": [
+                "environment_version",
+                "suite_version"
+            ],
+            "type": "object",
+            "properties": {
+                "environment_version": {
+                    "$ref": "#/definitions/RunVersionLabel"
+                },
+                "suite_version": {
+                    "$ref": "#/definitions/RunVersionLabel"
+                }
+            }
+        },
+        "HarnessReadinessFix": {
+            "description": "The environment's latest fix run; null for none.",
+            "required": [
+                "id",
+                "state",
+                "group",
+                "updated_at",
+                "started_at",
+                "finished_at",
+                "rows",
+                "queue",
+                "lines",
+                "saved",
+                "draft",
+                "active",
+                "accepts_rows",
+                "outcome",
+                "error",
+                "pairing"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "queued",
+                        "fixing",
+                        "waiting_on_you",
+                        "saving",
+                        "checking",
+                        "done",
+                        "failed",
+                        "stopped"
+                    ]
+                },
+                "group": {
+                    "title": "Group",
+                    "type": "string",
+                    "enum": [
+                        "needs_you",
+                        "builder",
+                        "recheck"
+                    ]
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "description": "When something the run shows last changed.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "finished_at": {
+                    "title": "Finished at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "rows": {
+                    "description": "The rows still being fixed.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "queue": {
+                    "description": "Messages waiting for the builder chat, in order.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessReadinessFixQueued"
+                    }
+                },
+                "lines": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessReadinessFixLine"
+                    }
+                },
+                "saved": {
+                    "$ref": "#/definitions/HarnessReadinessFixSaved"
+                },
+                "draft": {
+                    "title": "Draft",
+                    "description": "Ended without saving; its changes wait in unsaved edits.",
+                    "type": "boolean"
+                },
+                "active": {
+                    "title": "Active",
+                    "description": "The run is still working.",
+                    "type": "boolean"
+                },
+                "accepts_rows": {
+                    "title": "Accepts rows",
+                    "description": "The run takes more rows in this state; each row's fix_action says whether a POST would be taken now.",
+                    "type": "boolean"
+                },
+                "outcome": {
+                    "$ref": "#/definitions/HarnessReadinessFixOutcome"
+                },
+                "error": {
+                    "$ref": "#/definitions/HarnessReadinessFixError"
+                },
+                "pairing": {
+                    "$ref": "#/definitions/HarnessReadinessFixPairing"
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessReadinessFixResponse": {
+            "required": [
+                "fix"
+            ],
+            "type": "object",
+            "properties": {
+                "fix": {
+                    "$ref": "#/definitions/HarnessReadinessFix"
+                }
+            }
+        },
+        "HarnessReadinessFixStart": {
+            "required": [
+                "group",
+                "idempotency_key"
+            ],
+            "type": "object",
+            "properties": {
+                "agent_version_id": {
+                    "title": "Agent version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "environment_version_id": {
+                    "title": "Environment version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "suite_version_id": {
+                    "title": "Suite version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "group": {
+                    "title": "Group",
+                    "type": "string",
+                    "enum": [
+                        "needs_you",
+                        "builder",
+                        "recheck"
+                    ]
+                },
+                "rows": {
+                    "description": "The rows to fix; absent fixes every row of the group.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    "maxItems": 16
+                },
+                "idempotency_key": {
+                    "title": "Idempotency key",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                }
+            }
+        },
         "HarnessCertifiedPairing": {
             "required": [
                 "bundle_id",
@@ -195752,47 +196438,648 @@
                 }
             }
         },
-        "HarnessCompareInterval": {
-            "description": "Newcombe 95% interval of the difference.",
+        "HarnessCapabilityRow": {
             "required": [
-                "low",
-                "high"
+                "id",
+                "label",
+                "area",
+                "status",
+                "measured",
+                "finding",
+                "reason_code",
+                "reason",
+                "targets",
+                "blocked_by",
+                "stale_because",
+                "was",
+                "evidence",
+                "checked_at",
+                "fix",
+                "consequence"
             ],
             "type": "object",
             "properties": {
-                "low": {
-                    "title": "Low",
-                    "type": "number"
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
                 },
-                "high": {
-                    "title": "High",
-                    "type": "number"
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "area": {
+                    "title": "Area",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "supported",
+                        "partial",
+                        "blocked",
+                        "unavailable",
+                        "untested",
+                        "stale"
+                    ]
+                },
+                "measured": {
+                    "title": "Measured",
+                    "description": "A check of the pairing measures this row, so it decides the answer and can hold cases back. A row that is false (audio, files, sub-agents, hidden material) is read from the agent's own runs. Either way a row reads Supported only from a passed finding (a check, or a run that produced the evidence), never from metadata.",
+                    "type": "boolean"
+                },
+                "finding": {
+                    "title": "Finding",
+                    "type": "string",
+                    "enum": [
+                        "passed",
+                        "failed",
+                        "limited",
+                        "not_applicable",
+                        "not_run"
+                    ],
+                    "x-nullable": true
+                },
+                "reason_code": {
+                    "title": "Reason code",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "targets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessCapabilityTarget"
+                    }
+                },
+                "blocked_by": {
+                    "title": "Blocked by",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "stale_because": {
+                    "title": "Stale because",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "was": {
+                    "title": "Was",
+                    "type": "string",
+                    "enum": [
+                        "supported",
+                        "partial",
+                        "blocked",
+                        "unavailable",
+                        "untested",
+                        "stale"
+                    ],
+                    "x-nullable": true
+                },
+                "evidence": {
+                    "description": "What the row read, one line each. The children row lists its seven checklist items (stable_ids, delegation_and_return, tool_attribution, permissions_exercised, timeout_or_cancel, worker_verdicts, unmeasured_without_evidence), each seen, not_seen or not_applicable; the row reads its worst item.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessCapabilityEvidence"
+                    }
+                },
+                "checked_at": {
+                    "title": "Checked at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "fix": {
+                    "$ref": "#/definitions/HarnessCapabilityFix"
+                },
+                "fix_group": {
+                    "title": "Fix group",
+                    "description": "Who fixes the row: the builder chat, the user, or a re-check alone; null without a fix.",
+                    "type": "string",
+                    "enum": [
+                        "needs_you",
+                        "builder",
+                        "recheck"
+                    ],
+                    "x-nullable": true
+                },
+                "consequence": {
+                    "title": "Consequence",
+                    "description": "What the status means for the cases, their spend and their independence.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "fix_progress": {
+                    "$ref": "#/definitions/HarnessCapabilityFixProgress"
+                },
+                "fix_result": {
+                    "$ref": "#/definitions/HarnessCapabilityFixResult"
+                },
+                "fix_action": {
+                    "$ref": "#/definitions/HarnessCapabilityFixAction"
+                }
+            }
+        },
+        "HarnessCapabilityReport": {
+            "description": "The run readiness of the run's versions when it was created; null for a coding agent's key.",
+            "required": [
+                "pairing",
+                "validation",
+                "answer",
+                "areas",
+                "rows",
+                "workers",
+                "counts",
+                "blockers",
+                "catalog_version",
+                "rules_version",
+                "computed_at"
+            ],
+            "type": "object",
+            "properties": {
+                "pairing": {
+                    "$ref": "#/definitions/HarnessCapabilityPairing"
+                },
+                "validation": {
+                    "$ref": "#/definitions/HarnessPairValidation"
+                },
+                "answer": {
+                    "$ref": "#/definitions/HarnessCapabilityAnswer"
+                },
+                "areas": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessCapabilityArea"
+                    }
+                },
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessCapabilityRow"
+                    }
+                },
+                "workers": {
+                    "description": "One row per declared worker; empty when the contract declares none.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WorkerBoundary"
+                    }
+                },
+                "counts": {
+                    "$ref": "#/definitions/HarnessCapabilityCounts"
+                },
+                "blockers": {
+                    "title": "Blockers",
+                    "description": "Blocked rows plus blocked workers: what the run plan counts as blockers.",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "catalog_version": {
+                    "title": "Catalog version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "rules_version": {
+                    "title": "Rules version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "computed_at": {
+                    "title": "Computed at",
+                    "type": "string",
+                    "minLength": 1
                 }
             },
             "x-nullable": true
         },
-        "HarnessCompareSide": {
+        "HarnessRunReadinessSelection": {
+            "description": "The selected cases readiness held back from this run, and why; null for a coding agent's key.",
             "required": [
-                "passed",
-                "trials",
-                "undecided",
-                "pass_rate",
-                "eval_pass_rate"
+                "suite_total",
+                "excluded",
+                "changed",
+                "requested",
+                "running",
+                "held_back",
+                "reasons"
             ],
             "type": "object",
             "properties": {
+                "suite_total": {
+                    "title": "Suite total",
+                    "description": "Every case of the suite version.",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "excluded": {
+                    "$ref": "#/definitions/HarnessCapabilityExcluded"
+                },
+                "changed": {
+                    "$ref": "#/definitions/HarnessCapabilityChanged"
+                },
+                "requested": {
+                    "title": "Requested",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "running": {
+                    "title": "Running",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "held_back": {
+                    "$ref": "#/definitions/HarnessRunHeldBack"
+                },
+                "reasons": {
+                    "title": "Reasons",
+                    "description": "Each holding row's reason, in plain words.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "next": {
+                    "title": "Next",
+                    "description": "As the run preview's selection.next.",
+                    "type": "string",
+                    "enum": [
+                        "validate_first",
+                        "run_unvalidated"
+                    ],
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "RunLockedVersionLabel": {
+            "description": "The locked version the run of a split ran under; null without a split.",
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "locked": {
+                    "title": "Locked",
+                    "type": "boolean",
+                    "readOnly": true
+                }
+            },
+            "x-nullable": true
+        },
+        "RunStop": {
+            "description": "The run's Stop and how far it got confirmed; null for a run never stopped.",
+            "required": [
+                "status",
+                "kind",
+                "provider",
+                "requested_at",
+                "confirmed_at",
+                "confirmed_by",
+                "reason",
+                "check_window_minutes",
+                "cleanup_grace_minutes"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "description": "requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes.",
+                    "type": "string",
+                    "enum": [
+                        "requested",
+                        "confirmed",
+                        "unconfirmed",
+                        "cleanup_failed"
+                    ]
+                },
+                "kind": {
+                    "title": "Kind",
+                    "description": "How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL.",
+                    "type": "string",
+                    "enum": [
+                        "sandbox",
+                        "provider",
+                        "endpoint"
+                    ]
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "requested_at": {
+                    "title": "Requested at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "confirmed_at": {
+                    "title": "Confirmed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "confirmed_by": {
+                    "title": "Confirmed by",
+                    "type": "string",
+                    "enum": [
+                        "sandbox_absent",
+                        "provider_call_ended",
+                        "cleanup_failed",
+                        "provider_call_open",
+                        "provider_unchecked",
+                        "unchecked_no_key",
+                        "unchecked_key_rejected",
+                        "unchecked_no_target",
+                        "unchecked_no_calls",
+                        "unchecked_too_many_calls"
+                    ],
+                    "x-nullable": true
+                },
+                "reason": {
+                    "title": "Reason",
+                    "description": "Why the provider could not be checked, when confirmed_by is provider_unchecked.",
+                    "type": "string",
+                    "enum": [
+                        "no_key",
+                        "key_rejected",
+                        "no_target",
+                        "no_calls",
+                        "too_many_calls"
+                    ],
+                    "x-nullable": true
+                },
+                "check_window_minutes": {
+                    "title": "Check window minutes",
+                    "description": "How long the provider check waits for open calls to end.",
+                    "type": "integer"
+                },
+                "cleanup_grace_minutes": {
+                    "title": "Cleanup grace minutes",
+                    "description": "How long a stop stays unverified before it reads cleanup_failed.",
+                    "type": "integer"
+                }
+            },
+            "x-nullable": true
+        },
+        "RunResumeEntry": {
+            "required": [
+                "at",
+                "by",
+                "calls"
+            ],
+            "type": "object",
+            "properties": {
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "by": {
+                    "title": "By",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "calls": {
+                    "title": "Calls",
+                    "type": "integer"
+                }
+            }
+        },
+        "RunResume": {
+            "required": [
+                "resumable",
+                "finished",
+                "unfinished",
+                "history"
+            ],
+            "type": "object",
+            "properties": {
+                "resumable": {
+                    "title": "Resumable",
+                    "type": "boolean"
+                },
+                "finished": {
+                    "title": "Finished",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "unfinished": {
+                    "title": "Unfinished",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "history": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RunResumeEntry"
+                    }
+                }
+            }
+        },
+        "OutcomeCounts": {
+            "required": [
+                "queued",
+                "in_progress",
+                "passed",
+                "failed",
+                "error",
+                "cancelled",
+                "inconclusive",
+                "no_score"
+            ],
+            "type": "object",
+            "properties": {
+                "queued": {
+                    "title": "Queued",
+                    "type": "integer"
+                },
+                "in_progress": {
+                    "title": "In progress",
+                    "type": "integer"
+                },
                 "passed": {
                     "title": "Passed",
                     "type": "integer"
                 },
-                "trials": {
-                    "title": "Trials",
-                    "description": "Trials a verdict was reached on.",
+                "failed": {
+                    "title": "Failed",
                     "type": "integer"
                 },
-                "undecided": {
-                    "title": "Undecided",
-                    "description": "Trials that ran to an end but a sub-goal check was undecided.",
+                "error": {
+                    "title": "Error",
+                    "type": "integer"
+                },
+                "cancelled": {
+                    "title": "Cancelled",
+                    "type": "integer"
+                },
+                "inconclusive": {
+                    "title": "Inconclusive",
+                    "type": "integer"
+                },
+                "no_score": {
+                    "title": "No score",
+                    "type": "integer"
+                }
+            }
+        },
+        "MetricStats": {
+            "required": [
+                "average",
+                "p50",
+                "p75",
+                "p90",
+                "p95",
+                "p99",
+                "measured",
+                "total"
+            ],
+            "type": "object",
+            "properties": {
+                "average": {
+                    "title": "Average",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "p50": {
+                    "title": "P50",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "p75": {
+                    "title": "P75",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "p90": {
+                    "title": "P90",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "p95": {
+                    "title": "P95",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "p99": {
+                    "title": "P99",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "measured": {
+                    "title": "Measured",
+                    "type": "integer"
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                }
+            }
+        },
+        "TotalMetricStats": {
+            "required": [
+                "average",
+                "p50",
+                "p75",
+                "p90",
+                "p95",
+                "p99",
+                "measured",
+                "total",
+                "total_value"
+            ],
+            "type": "object",
+            "properties": {
+                "average": {
+                    "title": "Average",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "p50": {
+                    "title": "P50",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "p75": {
+                    "title": "P75",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "p90": {
+                    "title": "P90",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "p95": {
+                    "title": "P95",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "p99": {
+                    "title": "P99",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "measured": {
+                    "title": "Measured",
+                    "type": "integer"
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "total_value": {
+                    "title": "Total value",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "RunSummary": {
+            "required": [
+                "total",
+                "outcomes",
+                "measured",
+                "pass_rate",
+                "duration",
+                "latency",
+                "tokens",
+                "cost_cents"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "outcomes": {
+                    "$ref": "#/definitions/OutcomeCounts"
+                },
+                "measured": {
+                    "title": "Measured",
                     "type": "integer"
                 },
                 "pass_rate": {
@@ -195800,31 +197087,1205 @@
                     "type": "number",
                     "x-nullable": true
                 },
-                "eval_pass_rate": {
-                    "title": "Eval pass rate",
-                    "description": "Context only; never decides the verdict.",
-                    "type": "number",
-                    "x-nullable": true
+                "duration": {
+                    "$ref": "#/definitions/MetricStats"
+                },
+                "latency": {
+                    "$ref": "#/definitions/MetricStats"
+                },
+                "tokens": {
+                    "$ref": "#/definitions/TotalMetricStats"
+                },
+                "cost_cents": {
+                    "$ref": "#/definitions/TotalMetricStats"
+                }
+            }
+        },
+        "RunFixRun": {
+            "required": [
+                "id",
+                "label"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
                 }
             },
             "x-nullable": true
         },
-        "HarnessComparePair": {
+        "RunExecution": {
             "required": [
-                "scenario_key",
-                "scenario",
-                "band",
-                "verdict",
-                "difference",
-                "interval",
-                "current",
-                "against",
-                "changed_sub_goals",
-                "reason",
-                "removed_in"
+                "id",
+                "run_test_id",
+                "name",
+                "status",
+                "started_at",
+                "completed_at",
+                "ordinal",
+                "agent_version",
+                "connected_calls",
+                "agent_type",
+                "resume",
+                "summary"
             ],
             "type": "object",
             "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_test_id": {
+                    "title": "Run test id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "completed_at": {
+                    "title": "Completed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "ordinal": {
+                    "title": "Ordinal",
+                    "type": "integer"
+                },
+                "agent_version": {
+                    "title": "Agent version",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "environment_version": {
+                    "$ref": "#/definitions/RunVersionLabel"
+                },
+                "suite_version": {
+                    "$ref": "#/definitions/RunVersionLabel"
+                },
+                "pinned_agent_version": {
+                    "$ref": "#/definitions/RunVersionLabel"
+                },
+                "agent_differs": {
+                    "title": "Agent differs",
+                    "type": "boolean",
+                    "default": false
+                },
+                "capability_snapshot": {
+                    "$ref": "#/definitions/HarnessCapabilityReport"
+                },
+                "readiness_selection": {
+                    "$ref": "#/definitions/HarnessRunReadinessSelection"
+                },
+                "split": {
+                    "title": "Split",
+                    "description": "The split the run ran; null for the scenarios selected.",
+                    "type": "string",
+                    "enum": [
+                        "train",
+                        "test"
+                    ],
+                    "x-nullable": true
+                },
+                "locked_version": {
+                    "$ref": "#/definitions/RunLockedVersionLabel"
+                },
+                "build_notice": {
+                    "title": "Build notice",
+                    "description": "Said when the run replayed a build without its environment's actors.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "stop": {
+                    "$ref": "#/definitions/RunStop"
+                },
+                "selected_scenario_keys": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "default": []
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "default": 1,
+                    "minimum": 1
+                },
+                "connected_calls": {
+                    "title": "Connected calls",
+                    "description": "Calls that connected: a chat that completed, a voice call that ran for any time. Debug failures needs enough of them.",
+                    "type": "integer"
+                },
+                "seed": {
+                    "title": "Seed",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_type": {
+                    "title": "Agent type",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "resume": {
+                    "$ref": "#/definitions/RunResume"
+                },
+                "summary": {
+                    "$ref": "#/definitions/RunSummary"
+                },
+                "fix_run": {
+                    "$ref": "#/definitions/RunFixRun"
+                },
+                "must_pass_failed": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "SimulateRunV3ScoringCounts": {
+            "required": [
+                "not_applicable",
+                "pending",
+                "succeeded",
+                "failed",
+                "timed_out"
+            ],
+            "type": "object",
+            "properties": {
+                "not_applicable": {
+                    "title": "Not applicable",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "pending": {
+                    "title": "Pending",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "succeeded": {
+                    "title": "Succeeded",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "timed_out": {
+                    "title": "Timed out",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "SimulateRunV3CallsSummary": {
+            "required": [
+                "total",
+                "outcomes",
+                "measured",
+                "pass_rate",
+                "duration",
+                "latency",
+                "tokens",
+                "cost_cents",
+                "scoring"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "outcomes": {
+                    "$ref": "#/definitions/OutcomeCounts"
+                },
+                "measured": {
+                    "title": "Measured",
+                    "type": "integer"
+                },
+                "pass_rate": {
+                    "title": "Pass rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "duration": {
+                    "$ref": "#/definitions/MetricStats"
+                },
+                "latency": {
+                    "$ref": "#/definitions/MetricStats"
+                },
+                "tokens": {
+                    "$ref": "#/definitions/TotalMetricStats"
+                },
+                "cost_cents": {
+                    "$ref": "#/definitions/TotalMetricStats"
+                },
+                "scoring": {
+                    "$ref": "#/definitions/SimulateRunV3ScoringCounts"
+                }
+            }
+        },
+        "HarnessCompareRun": {
+            "required": [
+                "execution",
+                "is_baseline",
+                "summary",
+                "status_counts",
+                "histograms"
+            ],
+            "type": "object",
+            "properties": {
+                "execution": {
+                    "$ref": "#/definitions/RunExecution"
+                },
+                "is_baseline": {
+                    "title": "Is baseline",
+                    "type": "boolean"
+                },
+                "summary": {
+                    "$ref": "#/definitions/SimulateRunV3CallsSummary"
+                },
+                "status_counts": {
+                    "$ref": "#/definitions/OutcomeCounts"
+                },
+                "histograms": {
+                    "title": "Histograms",
+                    "description": "Per evaluation, matching calls' scores in ten 10% bands.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        }
+                    }
+                }
+            }
+        },
+        "EvaluationColumn": {
+            "required": [
+                "id",
+                "name",
+                "kind"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "evaluation",
+                        "sub_goal"
+                    ]
+                }
+            }
+        },
+        "FacetValue": {
+            "required": [
+                "value",
+                "count"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                }
+            }
+        },
+        "CallActorFacetValue": {
+            "required": [
+                "value",
+                "count",
+                "label",
+                "delivered",
+                "acted",
+                "dropped",
+                "not_triggered"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "delivered": {
+                    "title": "Delivered",
+                    "description": "Calls where at least one of the actor's lines reached the agent.",
+                    "type": "integer"
+                },
+                "acted": {
+                    "title": "Acted",
+                    "description": "Calls where the actor said no line but took part through the world, by its actions.",
+                    "type": "integer"
+                },
+                "dropped": {
+                    "title": "Dropped",
+                    "description": "Calls where the actor was due but neither spoke a line nor acted in the world.",
+                    "type": "integer"
+                },
+                "not_triggered": {
+                    "title": "Not triggered",
+                    "description": "Calls the actor was planned for but never triggered in.",
+                    "type": "integer"
+                }
+            }
+        },
+        "RunFacets": {
+            "required": [
+                "goal",
+                "sub_goal",
+                "status",
+                "persona",
+                "age",
+                "attack",
+                "task"
+            ],
+            "type": "object",
+            "properties": {
+                "goal": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/FacetValue"
+                    }
+                },
+                "sub_goal": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/FacetValue"
+                    }
+                },
+                "actor": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CallActorFacetValue"
+                    }
+                },
+                "status": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/FacetValue"
+                    }
+                },
+                "persona": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/FacetValue"
+                    }
+                },
+                "age": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/FacetValue"
+                    }
+                },
+                "attack": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/FacetValue"
+                    }
+                },
+                "task": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/FacetValue"
+                    }
+                }
+            }
+        },
+        "GroupAggregates": {
+            "required": [
+                "csat",
+                "turns",
+                "latency_ms",
+                "avg_stop_time_after_interruption",
+                "ai_interruptions",
+                "tokens",
+                "evaluations"
+            ],
+            "type": "object",
+            "properties": {
+                "csat": {
+                    "title": "Csat",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "turns": {
+                    "title": "Turns",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "avg_stop_time_after_interruption": {
+                    "title": "Avg stop time after interruption",
+                    "description": "Mean call stop latency in milliseconds, excluding unmeasured calls.",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "ai_interruptions": {
+                    "title": "Ai interruptions",
+                    "description": "Mean AI interruption count per call, excluding unmeasured calls.",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "tokens": {
+                    "title": "Tokens",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "evaluations": {
+                    "title": "Evaluations",
+                    "type": "object"
+                }
+            }
+        },
+        "RunGroup": {
+            "required": [
+                "total",
+                "outcomes",
+                "measured",
+                "pass_rate",
+                "duration",
+                "latency",
+                "tokens",
+                "cost_cents",
+                "key",
+                "label",
+                "result_ids",
+                "aggregates"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "outcomes": {
+                    "$ref": "#/definitions/OutcomeCounts"
+                },
+                "measured": {
+                    "title": "Measured",
+                    "type": "integer"
+                },
+                "pass_rate": {
+                    "title": "Pass rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "duration": {
+                    "$ref": "#/definitions/MetricStats"
+                },
+                "latency": {
+                    "$ref": "#/definitions/MetricStats"
+                },
+                "tokens": {
+                    "$ref": "#/definitions/TotalMetricStats"
+                },
+                "cost_cents": {
+                    "$ref": "#/definitions/TotalMetricStats"
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "result_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "aggregates": {
+                    "$ref": "#/definitions/GroupAggregates"
+                }
+            }
+        },
+        "HarnessCompareGroup": {
+            "required": [
+                "key",
+                "label",
+                "row_ids",
+                "row_count",
+                "runs"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "row_count": {
+                    "title": "Row count",
+                    "description": "The scenario rows in this group on every page.",
+                    "type": "integer"
+                },
+                "runs": {
+                    "title": "Runs",
+                    "description": "By run id: that run's calls page group for the same filters.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/RunGroup"
+                    }
+                }
+            }
+        },
+        "PersonaDetails": {
+            "required": [
+                "name",
+                "voice",
+                "age",
+                "traits"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "voice": {
+                    "title": "Voice",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "age": {
+                    "title": "Age",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "traits": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            },
+            "x-nullable": true
+        },
+        "SubGoalResult": {
+            "required": [
+                "name",
+                "passed",
+                "display_name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "enum": [
+                        "not_applicable",
+                        "inconclusive",
+                        "unmeasured"
+                    ]
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string"
+                },
+                "evidence": {
+                    "description": "What the check was decided from: world_state, tool_calls, transcript, recording.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "subject": {
+                    "title": "Subject",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "subject_kind": {
+                    "title": "Subject kind",
+                    "type": "string",
+                    "enum": [
+                        "task",
+                        "worker"
+                    ],
+                    "default": "task"
+                },
+                "worker_id": {
+                    "title": "Worker id",
+                    "description": "The worker whose own check this is.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "display_name": {
+                    "title": "Display name",
+                    "description": "What the results show: its name, with the worker's name when it is one worker's own check.",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "CostBreakdown": {
+            "required": [
+                "stt",
+                "llm",
+                "tts",
+                "storage",
+                "customer"
+            ],
+            "type": "object",
+            "properties": {
+                "stt": {
+                    "title": "Stt",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "llm": {
+                    "title": "Llm",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "tts": {
+                    "title": "Tts",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "storage": {
+                    "title": "Storage",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "customer": {
+                    "title": "Customer",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "SimulateRunV3EvaluationResult": {
+            "required": [
+                "id",
+                "name",
+                "type",
+                "value",
+                "score",
+                "passed",
+                "reason",
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string"
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "score": {
+                    "title": "Score",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "succeeded",
+                        "failed",
+                        "timed_out",
+                        "skipped"
+                    ]
+                }
+            }
+        },
+        "HarnessCompareChange": {
+            "description": "Sub-goals met; null when neither has sub-goals.",
+            "required": [
+                "up",
+                "better",
+                "change"
+            ],
+            "type": "object",
+            "properties": {
+                "up": {
+                    "title": "Up",
+                    "type": "boolean"
+                },
+                "better": {
+                    "title": "Better",
+                    "type": "boolean"
+                },
+                "change": {
+                    "title": "Change",
+                    "description": "The absolute change: ms, a tenth of CSAT, points of a score.",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessCompareCallDiff": {
+            "description": "Null on the baseline's calls and when the baseline has none.",
+            "required": [
+                "was",
+                "sub_goals",
+                "measures",
+                "evals"
+            ],
+            "type": "object",
+            "properties": {
+                "was": {
+                    "title": "Was",
+                    "description": "The baseline call's outcome, when this call's differs.",
+                    "type": "string",
+                    "enum": [
+                        "queued",
+                        "in_progress",
+                        "passed",
+                        "failed",
+                        "inconclusive",
+                        "no_score",
+                        "error",
+                        "cancelled"
+                    ],
+                    "x-nullable": true
+                },
+                "sub_goals": {
+                    "$ref": "#/definitions/HarnessCompareChange"
+                },
+                "measures": {
+                    "title": "Measures",
+                    "description": "By measure: duration (ms), csat, turns, latency (ms), stop_latency (ms), ai_interruptions, tokens; null when unchanged or missing.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/HarnessCompareChange"
+                    }
+                },
+                "evals": {
+                    "title": "Evals",
+                    "description": "By evaluation id, in percentage points; null when unchanged.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/HarnessCompareChange"
+                    }
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessCompareCall": {
+            "required": [
+                "id",
+                "scenario",
+                "scenario_details",
+                "goal",
+                "ideal_outcome",
+                "conversation_branch",
+                "persona",
+                "persona_details",
+                "sub_goals",
+                "sub_goal_results",
+                "harness_outcome_status",
+                "source_scenario_key",
+                "trial_index",
+                "outcome",
+                "execution_status",
+                "modality",
+                "provider",
+                "started_at",
+                "completed_at",
+                "duration_seconds",
+                "latency_ms",
+                "avg_stop_time_after_interruption",
+                "ai_interruption_count",
+                "turn_count",
+                "tokens",
+                "cost_cents",
+                "cost_breakdown_cents",
+                "csat",
+                "ended_reason",
+                "error_message",
+                "evaluations",
+                "scoring_status",
+                "csat_status",
+                "csat_reason",
+                "failure_domain",
+                "failure_code",
+                "diff"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "scenario": {
+                    "title": "Scenario",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "scenario_details": {
+                    "title": "Scenario details",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "goal": {
+                    "title": "Goal",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "ideal_outcome": {
+                    "title": "Ideal outcome",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "conversation_branch": {
+                    "title": "Conversation branch",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "persona": {
+                    "title": "Persona",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "persona_details": {
+                    "$ref": "#/definitions/PersonaDetails"
+                },
+                "sub_goals": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "sub_goal_results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SubGoalResult"
+                    }
+                },
+                "harness_outcome_status": {
+                    "title": "Harness outcome status",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "source_scenario_key": {
+                    "title": "Source scenario key",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "trial_index": {
+                    "title": "Trial index",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "outcome": {
+                    "title": "Outcome",
+                    "type": "string",
+                    "enum": [
+                        "queued",
+                        "in_progress",
+                        "passed",
+                        "failed",
+                        "inconclusive",
+                        "no_score",
+                        "error",
+                        "cancelled"
+                    ]
+                },
+                "outcome_reason": {
+                    "title": "Outcome reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "execution_status": {
+                    "title": "Execution status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "modality": {
+                    "title": "Modality",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "completed_at": {
+                    "title": "Completed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "duration_seconds": {
+                    "title": "Duration seconds",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "avg_stop_time_after_interruption": {
+                    "title": "Avg stop time after interruption",
+                    "description": "Average stop time after caller interruption in milliseconds.",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "ai_interruption_count": {
+                    "title": "Ai interruption count",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "turn_count": {
+                    "title": "Turn count",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "tokens": {
+                    "title": "Tokens",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "cost_cents": {
+                    "title": "Cost cents",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "cost_breakdown_cents": {
+                    "$ref": "#/definitions/CostBreakdown"
+                },
+                "csat": {
+                    "title": "Csat",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "ended_reason": {
+                    "title": "Ended reason",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "error_message": {
+                    "title": "Error message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "evaluations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SimulateRunV3EvaluationResult"
+                    }
+                },
+                "scoring_status": {
+                    "title": "Scoring status",
+                    "type": "string",
+                    "enum": [
+                        "not_applicable",
+                        "pending",
+                        "succeeded",
+                        "failed",
+                        "timed_out"
+                    ]
+                },
+                "csat_status": {
+                    "title": "Csat status",
+                    "type": "string",
+                    "enum": [
+                        "not_applicable",
+                        "pending",
+                        "succeeded",
+                        "failed",
+                        "timed_out",
+                        "skipped"
+                    ]
+                },
+                "csat_reason": {
+                    "title": "Csat reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "failure_domain": {
+                    "title": "Failure domain",
+                    "type": "string",
+                    "enum": [
+                        "agent",
+                        "simulator",
+                        "environment",
+                        "connectivity",
+                        "infrastructure",
+                        "grading",
+                        "platform_sync",
+                        "artifact"
+                    ],
+                    "x-nullable": true
+                },
+                "failure_code": {
+                    "title": "Failure code",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "diff": {
+                    "$ref": "#/definitions/HarnessCompareCallDiff"
+                }
+            }
+        },
+        "HarnessCompareRow": {
+            "required": [
+                "row_id",
+                "trial_index",
+                "scenario_key",
+                "scenario",
+                "use_case",
+                "persona",
+                "persona_details",
+                "situation",
+                "ideal_outcome",
+                "calls",
+                "movement",
+                "edited_run_ids",
+                "unverified_run_ids"
+            ],
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "trial_index": {
+                    "title": "Trial index",
+                    "type": "integer",
+                    "x-nullable": true
+                },
                 "scenario_key": {
                     "title": "Scenario key",
                     "type": "string",
@@ -195835,201 +198296,149 @@
                     "type": "string",
                     "minLength": 1
                 },
-                "band": {
-                    "title": "Band",
+                "use_case": {
+                    "title": "Use case",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "persona": {
+                    "title": "Persona",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "persona_details": {
+                    "$ref": "#/definitions/PersonaDetails"
+                },
+                "situation": {
+                    "title": "Situation",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "ideal_outcome": {
+                    "title": "Ideal outcome",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "calls": {
+                    "title": "Calls",
+                    "description": "By run id, in trial order; empty when the run did not run it.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/definitions/HarnessCompareCall"
+                        }
+                    }
+                },
+                "movement": {
+                    "title": "Movement",
                     "type": "string",
                     "enum": [
-                        "paired",
-                        "criteria_changed",
-                        "new",
-                        "not_applicable"
+                        "regressed",
+                        "mixed",
+                        "improved",
+                        "inconclusive",
+                        "same"
                     ]
                 },
-                "verdict": {
-                    "title": "Verdict",
-                    "type": "string",
-                    "enum": [
-                        "improved",
-                        "regressed",
-                        "no_meaningful_change",
-                        "inconclusive"
-                    ],
-                    "x-nullable": true
-                },
-                "difference": {
-                    "title": "Difference",
-                    "description": "Pass-rate change in percentage points.",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "interval": {
-                    "$ref": "#/definitions/HarnessCompareInterval"
-                },
-                "current": {
-                    "$ref": "#/definitions/HarnessCompareSide"
-                },
-                "against": {
-                    "$ref": "#/definitions/HarnessCompareSide"
-                },
-                "changed_sub_goals": {
+                "edited_run_ids": {
+                    "description": "Runs that played this row's scenario unlike the baseline did.",
                     "type": "array",
                     "items": {
                         "type": "string",
                         "minLength": 1
                     }
                 },
-                "reason": {
-                    "title": "Reason",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "removed_in": {
-                    "$ref": "#/definitions/RunVersionLabel"
-                },
-                "changed_test": {
-                    "title": "Changed test",
-                    "description": "The case changed between the two runs (its content, or a source it cites).",
-                    "type": "boolean"
+                "unverified_run_ids": {
+                    "description": "Runs pinned to a scenario version unlike the baseline, so whether they played the same scenario can't be checked.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             }
         },
-        "HarnessCompareSummary": {
+        "HarnessCompareRuns": {
             "required": [
-                "paired",
-                "improved",
-                "regressed",
-                "no_meaningful_change",
-                "inconclusive",
-                "criteria_changed",
-                "new",
-                "not_applicable",
-                "current_pass_rate",
-                "against_pass_rate",
-                "margin",
-                "excluded_not_comparable"
+                "baseline_execution_id",
+                "runs",
+                "evaluation_columns",
+                "facets",
+                "level_labels",
+                "changed_count",
+                "count",
+                "page",
+                "page_size",
+                "total_pages",
+                "groups",
+                "rows"
             ],
             "type": "object",
             "properties": {
-                "paired": {
-                    "title": "Paired",
-                    "type": "integer"
-                },
-                "improved": {
-                    "title": "Improved",
-                    "type": "integer"
-                },
-                "regressed": {
-                    "title": "Regressed",
-                    "type": "integer"
-                },
-                "no_meaningful_change": {
-                    "title": "No meaningful change",
-                    "type": "integer"
-                },
-                "inconclusive": {
-                    "title": "Inconclusive",
-                    "type": "integer"
-                },
-                "criteria_changed": {
-                    "title": "Criteria changed",
-                    "type": "integer"
-                },
-                "new": {
-                    "title": "New",
-                    "type": "integer"
-                },
-                "not_applicable": {
-                    "title": "Not applicable",
-                    "type": "integer"
-                },
-                "current_pass_rate": {
-                    "title": "Current pass rate",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "against_pass_rate": {
-                    "title": "Against pass rate",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "margin": {
-                    "title": "Margin",
-                    "type": "number"
-                },
-                "excluded_not_comparable": {
-                    "title": "Excluded not comparable",
-                    "description": "Trials of either run left out because they did not start from the seeded records.",
-                    "type": "integer"
-                }
-            }
-        },
-        "HarnessRunPinnedVersions": {
-            "required": [
-                "agent",
-                "environment",
-                "suite"
-            ],
-            "type": "object",
-            "properties": {
-                "agent": {
-                    "$ref": "#/definitions/RunVersionLabel"
-                },
-                "environment": {
-                    "$ref": "#/definitions/RunVersionLabel"
-                },
-                "suite": {
-                    "$ref": "#/definitions/RunVersionLabel"
-                }
-            }
-        },
-        "HarnessCompareVersions": {
-            "required": [
-                "current",
-                "against"
-            ],
-            "type": "object",
-            "properties": {
-                "current": {
-                    "$ref": "#/definitions/HarnessRunPinnedVersions"
-                },
-                "against": {
-                    "$ref": "#/definitions/HarnessRunPinnedVersions"
-                }
-            }
-        },
-        "HarnessCompare": {
-            "required": [
-                "execution_id",
-                "against_execution_id",
-                "pairs",
-                "summary",
-                "versions"
-            ],
-            "type": "object",
-            "properties": {
-                "execution_id": {
-                    "title": "Execution id",
+                "baseline_execution_id": {
+                    "title": "Baseline execution id",
                     "type": "string",
                     "format": "uuid"
                 },
-                "against_execution_id": {
-                    "title": "Against execution id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "pairs": {
+                "runs": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/HarnessComparePair"
+                        "$ref": "#/definitions/HarnessCompareRun"
                     }
                 },
-                "summary": {
-                    "$ref": "#/definitions/HarnessCompareSummary"
+                "evaluation_columns": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvaluationColumn"
+                    }
                 },
-                "versions": {
-                    "$ref": "#/definitions/HarnessCompareVersions"
+                "facets": {
+                    "$ref": "#/definitions/RunFacets"
+                },
+                "level_labels": {
+                    "title": "Level labels",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "changed_count": {
+                    "title": "Changed count",
+                    "type": "integer"
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "page": {
+                    "title": "Page",
+                    "type": "integer"
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "description": "Rows a page holds at most: fewer when its rows hold many calls.",
+                    "type": "integer"
+                },
+                "total_pages": {
+                    "title": "Total pages",
+                    "type": "integer"
+                },
+                "groups": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessCompareGroup"
+                    }
+                },
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessCompareRow"
+                    }
                 }
             }
         },
@@ -198265,6 +200674,40 @@
                 }
             }
         },
+        "HarnessRunPinnedVersions": {
+            "required": [
+                "agent",
+                "environment",
+                "suite",
+                "split",
+                "locked_version"
+            ],
+            "type": "object",
+            "properties": {
+                "agent": {
+                    "$ref": "#/definitions/RunVersionLabel"
+                },
+                "environment": {
+                    "$ref": "#/definitions/RunVersionLabel"
+                },
+                "suite": {
+                    "$ref": "#/definitions/RunVersionLabel"
+                },
+                "split": {
+                    "title": "Split",
+                    "description": "The split the run runs; null for the scenarios selected.",
+                    "type": "string",
+                    "enum": [
+                        "train",
+                        "test"
+                    ],
+                    "x-nullable": true
+                },
+                "locked_version": {
+                    "$ref": "#/definitions/RunLockedVersionLabel"
+                }
+            }
+        },
         "HarnessRunWarning": {
             "required": [
                 "code",
@@ -198396,6 +200839,14 @@
                     "description": "Selected scenarios that need a blocked tool, when the run would be refused; 0 when it runs.",
                     "type": "integer",
                     "minimum": 0
+                },
+                "scenario_keys": {
+                    "description": "The scenarios a run of the split would run, in suite order; absent without a split.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             }
         },
@@ -198403,7 +200854,7 @@
             "type": "object",
             "properties": {
                 "scenario_ids": {
-                    "description": "The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, resolved by the server; an empty list is refused.",
+                    "description": "The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, or of the split when one is given, resolved by the server; an empty list is refused.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -198411,6 +200862,16 @@
                         "minLength": 1
                     },
                     "maxItems": 1000
+                },
+                "split": {
+                    "title": "Split",
+                    "description": "Run this split of the locked version of the run's versions; absent or null runs scenario_ids, or every scenario when they are left out.",
+                    "type": "string",
+                    "enum": [
+                        "train",
+                        "test"
+                    ],
+                    "x-nullable": true
                 },
                 "trials": {
                     "title": "Trials",
@@ -198445,66 +200906,6 @@
                     "x-nullable": true
                 }
             }
-        },
-        "HarnessRunReadinessSelection": {
-            "description": "The cases readiness held back from this run and why; null when runs are not pinned to versions, and for a coding agent's key.",
-            "required": [
-                "suite_total",
-                "excluded",
-                "changed",
-                "requested",
-                "running",
-                "held_back",
-                "reasons"
-            ],
-            "type": "object",
-            "properties": {
-                "suite_total": {
-                    "title": "Suite total",
-                    "description": "Every case of the suite version.",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "excluded": {
-                    "$ref": "#/definitions/HarnessCapabilityExcluded"
-                },
-                "changed": {
-                    "$ref": "#/definitions/HarnessCapabilityChanged"
-                },
-                "requested": {
-                    "title": "Requested",
-                    "type": "integer",
-                    "minimum": 1
-                },
-                "running": {
-                    "title": "Running",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "held_back": {
-                    "$ref": "#/definitions/HarnessRunHeldBack"
-                },
-                "reasons": {
-                    "title": "Reasons",
-                    "description": "Each holding row's reason, in plain words.",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                },
-                "next": {
-                    "title": "Next",
-                    "description": "As the run preview's selection.next.",
-                    "type": "string",
-                    "enum": [
-                        "validate_first",
-                        "run_unvalidated"
-                    ],
-                    "x-nullable": true
-                }
-            },
-            "x-nullable": true
         },
         "HarnessRunCreateResponse": {
             "required": [
@@ -208827,102 +211228,6 @@
                 }
             }
         },
-        "RunStop": {
-            "description": "The run's Stop and how far it got confirmed; null for a run never stopped.",
-            "required": [
-                "status",
-                "kind",
-                "provider",
-                "requested_at",
-                "confirmed_at",
-                "confirmed_by",
-                "reason",
-                "check_window_minutes",
-                "cleanup_grace_minutes"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "description": "requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes.",
-                    "type": "string",
-                    "enum": [
-                        "requested",
-                        "confirmed",
-                        "unconfirmed",
-                        "cleanup_failed"
-                    ]
-                },
-                "kind": {
-                    "title": "Kind",
-                    "description": "How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL.",
-                    "type": "string",
-                    "enum": [
-                        "sandbox",
-                        "provider",
-                        "endpoint"
-                    ]
-                },
-                "provider": {
-                    "title": "Provider",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "requested_at": {
-                    "title": "Requested at",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "confirmed_at": {
-                    "title": "Confirmed at",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                },
-                "confirmed_by": {
-                    "title": "Confirmed by",
-                    "type": "string",
-                    "enum": [
-                        "sandbox_absent",
-                        "provider_call_ended",
-                        "cleanup_failed",
-                        "provider_call_open",
-                        "provider_unchecked",
-                        "unchecked_no_key",
-                        "unchecked_key_rejected",
-                        "unchecked_no_target",
-                        "unchecked_no_calls",
-                        "unchecked_too_many_calls"
-                    ],
-                    "x-nullable": true
-                },
-                "reason": {
-                    "title": "Reason",
-                    "description": "Why the provider could not be checked, when confirmed_by is provider_unchecked.",
-                    "type": "string",
-                    "enum": [
-                        "no_key",
-                        "key_rejected",
-                        "no_target",
-                        "no_calls",
-                        "too_many_calls"
-                    ],
-                    "x-nullable": true
-                },
-                "check_window_minutes": {
-                    "title": "Check window minutes",
-                    "description": "How long the provider check waits for open calls to end.",
-                    "type": "integer"
-                },
-                "cleanup_grace_minutes": {
-                    "title": "Cleanup grace minutes",
-                    "description": "How long a stop stays unverified before it reads cleanup_failed.",
-                    "type": "integer"
-                }
-            },
-            "x-nullable": true
-        },
         "TestExecutionItemResponse": {
             "required": [
                 "trials_passed",
@@ -209186,6 +211491,20 @@
                 },
                 "stop": {
                     "$ref": "#/definitions/RunStop"
+                },
+                "split": {
+                    "title": "Split",
+                    "description": "The split the run ran; null for the scenarios selected.",
+                    "type": "string",
+                    "enum": [
+                        "train",
+                        "test"
+                    ],
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "locked_version": {
+                    "$ref": "#/definitions/RunLockedVersionLabel"
                 }
             }
         },
@@ -212053,208 +214372,6 @@
                     "title": "Total transcripts",
                     "type": "integer",
                     "readOnly": true
-                }
-            }
-        },
-        "PersonaDetails": {
-            "required": [
-                "name",
-                "voice",
-                "age",
-                "traits"
-            ],
-            "type": "object",
-            "properties": {
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "voice": {
-                    "title": "Voice",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "age": {
-                    "title": "Age",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "traits": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                }
-            },
-            "x-nullable": true
-        },
-        "SubGoalResult": {
-            "required": [
-                "name",
-                "passed",
-                "display_name"
-            ],
-            "type": "object",
-            "properties": {
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "passed": {
-                    "title": "Passed",
-                    "type": "boolean",
-                    "x-nullable": true
-                },
-                "result": {
-                    "title": "Result",
-                    "type": "string",
-                    "enum": [
-                        "not_applicable",
-                        "inconclusive",
-                        "unmeasured"
-                    ]
-                },
-                "reason": {
-                    "title": "Reason",
-                    "type": "string"
-                },
-                "evidence": {
-                    "description": "What the check was decided from: world_state, tool_calls, transcript, recording.",
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                },
-                "subject": {
-                    "title": "Subject",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "subject_kind": {
-                    "title": "Subject kind",
-                    "type": "string",
-                    "enum": [
-                        "task",
-                        "worker"
-                    ],
-                    "default": "task"
-                },
-                "worker_id": {
-                    "title": "Worker id",
-                    "description": "The worker whose own check this is.",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "display_name": {
-                    "title": "Display name",
-                    "description": "What the results show: its name, with the worker's name when it is one worker's own check.",
-                    "type": "string",
-                    "minLength": 1
-                }
-            }
-        },
-        "CostBreakdown": {
-            "required": [
-                "stt",
-                "llm",
-                "tts",
-                "storage",
-                "customer"
-            ],
-            "type": "object",
-            "properties": {
-                "stt": {
-                    "title": "Stt",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "llm": {
-                    "title": "Llm",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "tts": {
-                    "title": "Tts",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "storage": {
-                    "title": "Storage",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "customer": {
-                    "title": "Customer",
-                    "type": "number",
-                    "x-nullable": true
-                }
-            }
-        },
-        "SimulateRunV3EvaluationResult": {
-            "required": [
-                "id",
-                "name",
-                "type",
-                "value",
-                "score",
-                "passed",
-                "reason",
-                "status"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "type": {
-                    "title": "Type",
-                    "type": "string"
-                },
-                "value": {
-                    "title": "Value",
-                    "type": "object",
-                    "x-nullable": true,
-                    "x-json-value": true,
-                    "description": "Any valid JSON value."
-                },
-                "score": {
-                    "title": "Score",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "passed": {
-                    "title": "Passed",
-                    "type": "boolean",
-                    "x-nullable": true
-                },
-                "reason": {
-                    "title": "Reason",
-                    "type": "string"
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "enum": [
-                        "pending",
-                        "succeeded",
-                        "failed",
-                        "timed_out",
-                        "skipped"
-                    ]
                 }
             }
         },
@@ -216015,165 +218132,6 @@
                 }
             }
         },
-        "OutcomeCounts": {
-            "required": [
-                "queued",
-                "in_progress",
-                "passed",
-                "failed",
-                "error",
-                "cancelled",
-                "inconclusive",
-                "no_score"
-            ],
-            "type": "object",
-            "properties": {
-                "queued": {
-                    "title": "Queued",
-                    "type": "integer"
-                },
-                "in_progress": {
-                    "title": "In progress",
-                    "type": "integer"
-                },
-                "passed": {
-                    "title": "Passed",
-                    "type": "integer"
-                },
-                "failed": {
-                    "title": "Failed",
-                    "type": "integer"
-                },
-                "error": {
-                    "title": "Error",
-                    "type": "integer"
-                },
-                "cancelled": {
-                    "title": "Cancelled",
-                    "type": "integer"
-                },
-                "inconclusive": {
-                    "title": "Inconclusive",
-                    "type": "integer"
-                },
-                "no_score": {
-                    "title": "No score",
-                    "type": "integer"
-                }
-            }
-        },
-        "MetricStats": {
-            "required": [
-                "average",
-                "p50",
-                "p75",
-                "p90",
-                "p95",
-                "p99",
-                "measured",
-                "total"
-            ],
-            "type": "object",
-            "properties": {
-                "average": {
-                    "title": "Average",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "p50": {
-                    "title": "P50",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "p75": {
-                    "title": "P75",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "p90": {
-                    "title": "P90",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "p95": {
-                    "title": "P95",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "p99": {
-                    "title": "P99",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "measured": {
-                    "title": "Measured",
-                    "type": "integer"
-                },
-                "total": {
-                    "title": "Total",
-                    "type": "integer"
-                }
-            }
-        },
-        "TotalMetricStats": {
-            "required": [
-                "average",
-                "p50",
-                "p75",
-                "p90",
-                "p95",
-                "p99",
-                "measured",
-                "total",
-                "total_value"
-            ],
-            "type": "object",
-            "properties": {
-                "average": {
-                    "title": "Average",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "p50": {
-                    "title": "P50",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "p75": {
-                    "title": "P75",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "p90": {
-                    "title": "P90",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "p95": {
-                    "title": "P95",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "p99": {
-                    "title": "P99",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "measured": {
-                    "title": "Measured",
-                    "type": "integer"
-                },
-                "total": {
-                    "title": "Total",
-                    "type": "integer"
-                },
-                "total_value": {
-                    "title": "Total value",
-                    "type": "number",
-                    "x-nullable": true
-                }
-            }
-        },
         "AnalyticsSummary": {
             "required": [
                 "total",
@@ -216999,551 +218957,6 @@
                 }
             }
         },
-        "HarnessCapabilityRow": {
-            "required": [
-                "id",
-                "label",
-                "area",
-                "status",
-                "measured",
-                "finding",
-                "reason_code",
-                "reason",
-                "targets",
-                "blocked_by",
-                "stale_because",
-                "was",
-                "evidence",
-                "checked_at",
-                "fix",
-                "consequence"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "label": {
-                    "title": "Label",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "area": {
-                    "title": "Area",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "enum": [
-                        "supported",
-                        "partial",
-                        "blocked",
-                        "unavailable",
-                        "untested",
-                        "stale"
-                    ]
-                },
-                "measured": {
-                    "title": "Measured",
-                    "description": "A check of the pairing measures this row, so it decides the answer and can hold cases back. A row that is false (audio, files, sub-agents, hidden material) is read from the agent's own runs. Either way a row reads Supported only from a passed finding (a check, or a run that produced the evidence), never from metadata.",
-                    "type": "boolean"
-                },
-                "finding": {
-                    "title": "Finding",
-                    "type": "string",
-                    "enum": [
-                        "passed",
-                        "failed",
-                        "limited",
-                        "not_applicable",
-                        "not_run"
-                    ],
-                    "x-nullable": true
-                },
-                "reason_code": {
-                    "title": "Reason code",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "reason": {
-                    "title": "Reason",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "targets": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/HarnessCapabilityTarget"
-                    }
-                },
-                "blocked_by": {
-                    "title": "Blocked by",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "stale_because": {
-                    "title": "Stale because",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "was": {
-                    "title": "Was",
-                    "type": "string",
-                    "enum": [
-                        "supported",
-                        "partial",
-                        "blocked",
-                        "unavailable",
-                        "untested",
-                        "stale"
-                    ],
-                    "x-nullable": true
-                },
-                "evidence": {
-                    "description": "What the row read, one line each. The children row lists its seven checklist items (stable_ids, delegation_and_return, tool_attribution, permissions_exercised, timeout_or_cancel, worker_verdicts, unmeasured_without_evidence), each seen, not_seen or not_applicable; the row reads its worst item.",
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/HarnessCapabilityEvidence"
-                    }
-                },
-                "checked_at": {
-                    "title": "Checked at",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "fix": {
-                    "$ref": "#/definitions/HarnessCapabilityFix"
-                },
-                "consequence": {
-                    "title": "Consequence",
-                    "description": "What the status means for the cases, their spend and their independence.",
-                    "type": "string",
-                    "minLength": 1
-                }
-            }
-        },
-        "HarnessCapabilityReport": {
-            "description": "The run readiness of the run's versions when it was created; null for a coding agent's key.",
-            "required": [
-                "pairing",
-                "validation",
-                "answer",
-                "areas",
-                "rows",
-                "workers",
-                "counts",
-                "blockers",
-                "catalog_version",
-                "rules_version",
-                "computed_at"
-            ],
-            "type": "object",
-            "properties": {
-                "pairing": {
-                    "$ref": "#/definitions/HarnessCapabilityPairing"
-                },
-                "validation": {
-                    "$ref": "#/definitions/HarnessPairValidation"
-                },
-                "answer": {
-                    "$ref": "#/definitions/HarnessCapabilityAnswer"
-                },
-                "areas": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/HarnessCapabilityArea"
-                    }
-                },
-                "rows": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/HarnessCapabilityRow"
-                    }
-                },
-                "workers": {
-                    "description": "One row per declared worker; empty when the contract declares none.",
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/WorkerBoundary"
-                    }
-                },
-                "counts": {
-                    "$ref": "#/definitions/HarnessCapabilityCounts"
-                },
-                "blockers": {
-                    "title": "Blockers",
-                    "description": "Blocked rows plus blocked workers: what the run plan counts as blockers.",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "catalog_version": {
-                    "title": "Catalog version",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "rules_version": {
-                    "title": "Rules version",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "computed_at": {
-                    "title": "Computed at",
-                    "type": "string",
-                    "minLength": 1
-                }
-            },
-            "x-nullable": true
-        },
-        "RunResumeEntry": {
-            "required": [
-                "at",
-                "by",
-                "calls"
-            ],
-            "type": "object",
-            "properties": {
-                "at": {
-                    "title": "At",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "by": {
-                    "title": "By",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "calls": {
-                    "title": "Calls",
-                    "type": "integer"
-                }
-            }
-        },
-        "RunResume": {
-            "required": [
-                "resumable",
-                "finished",
-                "unfinished",
-                "history"
-            ],
-            "type": "object",
-            "properties": {
-                "resumable": {
-                    "title": "Resumable",
-                    "type": "boolean"
-                },
-                "finished": {
-                    "title": "Finished",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "unfinished": {
-                    "title": "Unfinished",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "history": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/RunResumeEntry"
-                    }
-                }
-            }
-        },
-        "RunSummary": {
-            "required": [
-                "total",
-                "outcomes",
-                "measured",
-                "pass_rate",
-                "duration",
-                "latency",
-                "tokens",
-                "cost_cents"
-            ],
-            "type": "object",
-            "properties": {
-                "total": {
-                    "title": "Total",
-                    "type": "integer"
-                },
-                "outcomes": {
-                    "$ref": "#/definitions/OutcomeCounts"
-                },
-                "measured": {
-                    "title": "Measured",
-                    "type": "integer"
-                },
-                "pass_rate": {
-                    "title": "Pass rate",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "duration": {
-                    "$ref": "#/definitions/MetricStats"
-                },
-                "latency": {
-                    "$ref": "#/definitions/MetricStats"
-                },
-                "tokens": {
-                    "$ref": "#/definitions/TotalMetricStats"
-                },
-                "cost_cents": {
-                    "$ref": "#/definitions/TotalMetricStats"
-                }
-            }
-        },
-        "RunFixRun": {
-            "required": [
-                "id",
-                "label"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "label": {
-                    "title": "Label",
-                    "type": "string"
-                }
-            },
-            "x-nullable": true
-        },
-        "RunExecution": {
-            "required": [
-                "id",
-                "run_test_id",
-                "name",
-                "status",
-                "started_at",
-                "completed_at",
-                "ordinal",
-                "agent_version",
-                "connected_calls",
-                "agent_type",
-                "resume",
-                "summary"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "run_test_id": {
-                    "title": "Run test id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "started_at": {
-                    "title": "Started at",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                },
-                "completed_at": {
-                    "title": "Completed at",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                },
-                "ordinal": {
-                    "title": "Ordinal",
-                    "type": "integer"
-                },
-                "agent_version": {
-                    "title": "Agent version",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "environment_version": {
-                    "$ref": "#/definitions/RunVersionLabel"
-                },
-                "suite_version": {
-                    "$ref": "#/definitions/RunVersionLabel"
-                },
-                "pinned_agent_version": {
-                    "$ref": "#/definitions/RunVersionLabel"
-                },
-                "agent_differs": {
-                    "title": "Agent differs",
-                    "type": "boolean",
-                    "default": false
-                },
-                "capability_snapshot": {
-                    "$ref": "#/definitions/HarnessCapabilityReport"
-                },
-                "readiness_selection": {
-                    "$ref": "#/definitions/HarnessRunReadinessSelection"
-                },
-                "build_notice": {
-                    "title": "Build notice",
-                    "description": "Said when the run replayed a build without its environment's actors.",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "stop": {
-                    "$ref": "#/definitions/RunStop"
-                },
-                "selected_scenario_keys": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    },
-                    "default": []
-                },
-                "trials": {
-                    "title": "Trials",
-                    "type": "integer",
-                    "default": 1,
-                    "minimum": 1
-                },
-                "connected_calls": {
-                    "title": "Connected calls",
-                    "description": "Calls that connected: a chat that completed, a voice call that ran for any time. Debug failures needs enough of them.",
-                    "type": "integer"
-                },
-                "seed": {
-                    "title": "Seed",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "agent_type": {
-                    "title": "Agent type",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "resume": {
-                    "$ref": "#/definitions/RunResume"
-                },
-                "summary": {
-                    "$ref": "#/definitions/RunSummary"
-                },
-                "fix_run": {
-                    "$ref": "#/definitions/RunFixRun"
-                },
-                "must_pass_failed": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                }
-            }
-        },
-        "SimulateRunV3ScoringCounts": {
-            "required": [
-                "not_applicable",
-                "pending",
-                "succeeded",
-                "failed",
-                "timed_out"
-            ],
-            "type": "object",
-            "properties": {
-                "not_applicable": {
-                    "title": "Not applicable",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "pending": {
-                    "title": "Pending",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "succeeded": {
-                    "title": "Succeeded",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "failed": {
-                    "title": "Failed",
-                    "type": "integer",
-                    "minimum": 0
-                },
-                "timed_out": {
-                    "title": "Timed out",
-                    "type": "integer",
-                    "minimum": 0
-                }
-            }
-        },
-        "SimulateRunV3CallsSummary": {
-            "required": [
-                "total",
-                "outcomes",
-                "measured",
-                "pass_rate",
-                "duration",
-                "latency",
-                "tokens",
-                "cost_cents",
-                "scoring"
-            ],
-            "type": "object",
-            "properties": {
-                "total": {
-                    "title": "Total",
-                    "type": "integer"
-                },
-                "outcomes": {
-                    "$ref": "#/definitions/OutcomeCounts"
-                },
-                "measured": {
-                    "title": "Measured",
-                    "type": "integer"
-                },
-                "pass_rate": {
-                    "title": "Pass rate",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "duration": {
-                    "$ref": "#/definitions/MetricStats"
-                },
-                "latency": {
-                    "$ref": "#/definitions/MetricStats"
-                },
-                "tokens": {
-                    "$ref": "#/definitions/TotalMetricStats"
-                },
-                "cost_cents": {
-                    "$ref": "#/definitions/TotalMetricStats"
-                },
-                "scoring": {
-                    "$ref": "#/definitions/SimulateRunV3ScoringCounts"
-                }
-            }
-        },
         "RunCall": {
             "required": [
                 "id",
@@ -217817,251 +219230,6 @@
                 }
             }
         },
-        "GroupAggregates": {
-            "required": [
-                "csat",
-                "turns",
-                "latency_ms",
-                "avg_stop_time_after_interruption",
-                "ai_interruptions",
-                "tokens",
-                "evaluations"
-            ],
-            "type": "object",
-            "properties": {
-                "csat": {
-                    "title": "Csat",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "turns": {
-                    "title": "Turns",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "latency_ms": {
-                    "title": "Latency ms",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "avg_stop_time_after_interruption": {
-                    "title": "Avg stop time after interruption",
-                    "description": "Mean call stop latency in milliseconds, excluding unmeasured calls.",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "ai_interruptions": {
-                    "title": "Ai interruptions",
-                    "description": "Mean AI interruption count per call, excluding unmeasured calls.",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "tokens": {
-                    "title": "Tokens",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "evaluations": {
-                    "title": "Evaluations",
-                    "type": "object"
-                }
-            }
-        },
-        "RunGroup": {
-            "required": [
-                "total",
-                "outcomes",
-                "measured",
-                "pass_rate",
-                "duration",
-                "latency",
-                "tokens",
-                "cost_cents",
-                "key",
-                "label",
-                "result_ids",
-                "aggregates"
-            ],
-            "type": "object",
-            "properties": {
-                "total": {
-                    "title": "Total",
-                    "type": "integer"
-                },
-                "outcomes": {
-                    "$ref": "#/definitions/OutcomeCounts"
-                },
-                "measured": {
-                    "title": "Measured",
-                    "type": "integer"
-                },
-                "pass_rate": {
-                    "title": "Pass rate",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "duration": {
-                    "$ref": "#/definitions/MetricStats"
-                },
-                "latency": {
-                    "$ref": "#/definitions/MetricStats"
-                },
-                "tokens": {
-                    "$ref": "#/definitions/TotalMetricStats"
-                },
-                "cost_cents": {
-                    "$ref": "#/definitions/TotalMetricStats"
-                },
-                "key": {
-                    "title": "Key",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "label": {
-                    "title": "Label",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "result_ids": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "format": "uuid"
-                    }
-                },
-                "aggregates": {
-                    "$ref": "#/definitions/GroupAggregates"
-                }
-            }
-        },
-        "FacetValue": {
-            "required": [
-                "value",
-                "count"
-            ],
-            "type": "object",
-            "properties": {
-                "value": {
-                    "title": "Value",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "count": {
-                    "title": "Count",
-                    "type": "integer"
-                }
-            }
-        },
-        "CallActorFacetValue": {
-            "required": [
-                "value",
-                "count",
-                "label",
-                "delivered",
-                "acted",
-                "dropped",
-                "not_triggered"
-            ],
-            "type": "object",
-            "properties": {
-                "value": {
-                    "title": "Value",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "count": {
-                    "title": "Count",
-                    "type": "integer"
-                },
-                "label": {
-                    "title": "Label",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "delivered": {
-                    "title": "Delivered",
-                    "description": "Calls where at least one of the actor's lines reached the agent.",
-                    "type": "integer"
-                },
-                "acted": {
-                    "title": "Acted",
-                    "description": "Calls where the actor said no line but took part through the world, by its actions.",
-                    "type": "integer"
-                },
-                "dropped": {
-                    "title": "Dropped",
-                    "description": "Calls where the actor was due but neither spoke a line nor acted in the world.",
-                    "type": "integer"
-                },
-                "not_triggered": {
-                    "title": "Not triggered",
-                    "description": "Calls the actor was planned for but never triggered in.",
-                    "type": "integer"
-                }
-            }
-        },
-        "RunFacets": {
-            "required": [
-                "goal",
-                "sub_goal",
-                "status"
-            ],
-            "type": "object",
-            "properties": {
-                "goal": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/FacetValue"
-                    }
-                },
-                "sub_goal": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/FacetValue"
-                    }
-                },
-                "actor": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/CallActorFacetValue"
-                    }
-                },
-                "status": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/FacetValue"
-                    }
-                }
-            }
-        },
-        "EvaluationColumn": {
-            "required": [
-                "id",
-                "name",
-                "kind"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "kind": {
-                    "title": "Kind",
-                    "type": "string",
-                    "enum": [
-                        "evaluation",
-                        "sub_goal"
-                    ]
-                }
-            }
-        },
         "RunCallsV3Response": {
             "required": [
                 "execution",
@@ -218073,6 +219241,7 @@
                 "results",
                 "groups",
                 "facets",
+                "level_labels",
                 "status_counts",
                 "evaluation_columns"
             ],
@@ -218114,6 +219283,14 @@
                 },
                 "facets": {
                     "$ref": "#/definitions/RunFacets"
+                },
+                "level_labels": {
+                    "title": "Level labels",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 },
                 "status_counts": {
                     "$ref": "#/definitions/OutcomeCounts"
@@ -245934,7 +247111,8 @@
                     "type": "string",
                     "enum": [
                         "triggered",
-                        "healthy"
+                        "healthy",
+                        "needs_project"
                     ]
                 },
                 "no_of_alerts": {

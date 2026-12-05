@@ -1205,8 +1205,12 @@ func (s *Server) drainNow(ctx context.Context) {
 		trajFallback = true
 		s.resendHeldInline(ctx, traj, batch, confirmed, held)
 	}
-	for _, u := range usages {
-		s.emitPendingUsage(u, trajFallback)
+	if len(usages) > 0 {
+		usageCtx, cancelUsage := context.WithTimeout(ctx, usageDrainSubmitTimeout)
+		for _, u := range usages {
+			s.emitPendingUsageContext(usageCtx, u, trajFallback)
+		}
+		cancelUsage()
 	}
 	roots = confirmedSidecars(roots, rootRows, confirmed)
 	property = confirmedSidecars(property, propertyRows, confirmed)

@@ -206,7 +206,8 @@ export function checkRunCalls(ids: Ids, executionId: string): Json {
     total_pages: 1,
     results,
     groups: [],
-    facets: { goal: [], sub_goal: [], status: [] },
+    facets: { goal: [], sub_goal: [], status: [], persona: [], age: [], attack: [], task: [] },
+    level_labels: {},
     status_counts: outcomes(passed ? 2 : 0, passed ? 0 : 2),
     evaluation_columns: [],
   };

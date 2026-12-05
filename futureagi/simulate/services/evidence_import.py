@@ -69,13 +69,15 @@ def create_evidence_import(
     source_ids: list[str],
     user,
     source_issue=None,
+    evidence: dict[str, SourceEvidence] | None = None,
 ) -> tuple[EvidenceImport, dict[str, SourceEvidence]]:
     """Freeze ``source_ids`` as an import for ``environment``, each with a
     fingerprint of what it holds now (blank when part of it could not be read).
     ``source_issue`` is the Error Feed issue they are traces of, when an epoch is
     run from it. Returns the import and the evidence it was made from, so the
     caller can show it without reading Observe again."""
-    evidence = import_evidence(project, source_kind, source_ids)
+    if evidence is None:
+        evidence = import_evidence(project, source_kind, source_ids)
     with transaction.atomic():
         environment = lock_import_environment(environment.id)
         evidence_import = EvidenceImport.objects.create(

@@ -1,7 +1,9 @@
 """What Debug failures reads from a run: its connected and failing call counts, and
 whether it already has an analysis."""
 
-from django.db.models import Q
+from typing import Any
+
+from django.db.models import Count, Q
 
 from simulate.models.agent_optimiser_run import AgentOptimiserRun
 from simulate.models.test_execution import CallExecution, TestExecution
@@ -21,6 +23,19 @@ CONNECTED = Q(simulation_call_type=_TEXT, status=CallExecution.CallStatus.COMPLE
 
 def connected_call_count(execution: TestExecution) -> int:
     return CallExecution.objects.filter(CONNECTED, test_execution=execution).count()
+
+
+def connected_call_counts(execution_ids: list[Any]) -> dict[str, int]:
+    """``connected_call_count`` for many runs in one query, by run id."""
+    rows = (
+        CallExecution.objects.filter(CONNECTED, test_execution_id__in=execution_ids)
+        .values("test_execution_id")
+        .annotate(connected=Count("id"))
+        .order_by()
+    )
+    counts = {str(run_id): 0 for run_id in execution_ids}
+    counts.update({str(row["test_execution_id"]): row["connected"] for row in rows})
+    return counts
 
 
 def failing_call_count(execution: TestExecution) -> int:

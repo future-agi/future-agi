@@ -28,6 +28,7 @@ from simulate.services.hosted_harness import (
 )
 from simulate.services.hosted_harness_conversation import (
     enqueue_message,
+    ingest_conversation_events,
     issue_conversation_capability,
     serialize_conversation,
 )
@@ -430,6 +431,109 @@ def test_an_answered_question_stops_blocking_at_once(organization):
     conversation.refresh_from_db()
     assert conversation.state == "warm_idle"
     assert conversation.blocking_input is None
+
+
+def _asked_in_a_turn(organization, key):
+    """A chat whose running turn asked a question nobody has answered."""
+    job, _ = create_hosted_job(organization, _payload(), idempotency_key=key)
+    conversation, command, _ = enqueue_message(
+        job, content="Add a rider", client_request_id="ask"
+    )
+    issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="sandbox-1",
+        attempt=None,
+        ttl_seconds=600,
+    )
+    question = str(uuid.uuid4())
+    _ingest(
+        conversation,
+        ("turn_started", {"command_message_id": str(command.id)}, None),
+        ("question_requested", {"prompt": "Confirm this change"}, question),
+    )
+    conversation.refresh_from_db()
+    assert conversation.state == "waiting_for_user"
+    return job, conversation, command, question
+
+
+def _ingest(conversation, *events):
+    conversation.refresh_from_db()
+    signed = []
+    for sequence, (kind, payload, message_id) in enumerate(
+        events, conversation.event_acked_through + 1
+    ):
+        event = {
+            "schema_version": "futureagi.harness-conversation-event.v1",
+            "event_id": f"ce-{conversation.id}-{sequence}",
+            "conversation_id": str(conversation.id),
+            "sequence": sequence,
+            "kind": kind,
+            "message_id": message_id,
+            "stage": "authoring",
+            "invocation_id": "turn-1",
+            "function_call_id": None,
+            "emitted_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            "payload": payload,
+        }
+        event["digest"] = canonical_digest(event)
+        signed.append(event)
+    ingest_conversation_events(conversation, acknowledged_through=1, events=signed)
+
+
+@pytest.mark.django_db
+def test_a_question_its_turn_ended_without_closes(organization):
+    from simulate.services.harness_versioning import rebuild
+
+    job, conversation, command, question = _asked_in_a_turn(
+        organization, "conversation-abandoned"
+    )
+
+    _ingest(
+        conversation,
+        (
+            "turn_completed",
+            {"command_message_id": str(command.id), "outcome": "success"},
+            None,
+        ),
+    )
+
+    conversation.refresh_from_db()
+    assert (conversation.state, conversation.blocking_input) == ("warm_idle", None)
+    assert serialize_conversation(conversation)["blocking_input"] is None
+    assert rebuild._chat_idle(conversation)
+    with pytest.raises(HostedHarnessError) as late:
+        enqueue_message(
+            job,
+            content="Yes",
+            client_request_id="late",
+            kind="user_response",
+            reply_to=uuid.UUID(question),
+        )
+    assert late.value.code == "conversation_reply_target_invalid"
+
+
+@pytest.mark.django_db
+def test_an_ignored_turn_end_keeps_the_question_open(organization):
+    _job, conversation, _command, question = _asked_in_a_turn(
+        organization, "conversation-ignored-end"
+    )
+
+    _ingest(
+        conversation,
+        (
+            "turn_completed",
+            {
+                "command_message_id": str(uuid.uuid4()),
+                "ignored": "no matching suspended question",
+            },
+            None,
+        ),
+    )
+
+    conversation.refresh_from_db()
+    assert conversation.state == "waiting_for_user"
+    assert conversation.blocking_input["message_id"] == question
 
 
 def _deliver(conversation, capability, sequence: int, kind: str, payload: dict) -> None:
@@ -2523,6 +2627,50 @@ def test_a_person_cannot_mark_their_message_as_sent_by_the_platform(
     message = job.conversation.messages.get(client_request_id="spoof")
     assert "from_platform" not in message.payload
     assert message.payload["note"] == "kept"
+
+
+@pytest.mark.django_db
+def test_chat_runs_carry_the_graded_pass_rate_next_to_the_harness_counters(
+    organization, workspace
+):
+    from simulate.services.hosted_harness_conversation import (
+        conversation_overview,
+        conversation_runs,
+    )
+    from simulate.tests.test_agent_overview_api import (
+        _agent,
+        _environment,
+        _execution,
+        _job,
+        _receipts,
+    )
+
+    environment = _environment(_agent(organization, workspace, "Northwind"), 1)
+    execution = _execution(environment.run_test, 10)
+    run = _job(
+        environment.run_test, minutes=10, environment=environment, execution=execution
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+        completed_count=2, failed_count=1
+    )
+    _receipts(run, "passed", "passed", "failed")
+    unstarted = _job(environment.run_test, minutes=20, environment=environment)
+    conversation, _command, _ = enqueue_message(
+        environment, content="How did the last run go?", client_request_id="graded"
+    )
+
+    rows = conversation_runs(conversation)["runs"]
+
+    assert [row["run_id"] for row in rows] == [str(unstarted.id), str(run.id)]
+    # completed/failed stay the harness counters; the rate is graded.
+    assert (rows[1]["completed"], rows[1]["failed"]) == (2, 1)
+    assert (rows[1]["pass_rate"], rows[1]["measured"]) == (66.67, 3)
+    assert (rows[0]["pass_rate"], rows[0]["measured"]) == (None, None)
+    assert conversation_overview(conversation)["recent_runs"] == rows
+    detail = conversation_runs(conversation, run_id=str(run.id))
+    assert "pass_rate" not in detail
+    statuses = [call["status"] for call in detail["calls"]]
+    assert statuses == ["passed", "passed", "failed"]
 
 
 @pytest.mark.django_db

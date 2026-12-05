@@ -644,7 +644,7 @@ describe("WorkspaceHeader", () => {
     expect(onFork).toHaveBeenCalledTimes(1);
   });
 
-  it("starts a run-all (no ids) directly on Run, with no config dialog", async () => {
+  it("starts a run-all (no ids) from Run here, with no config dialog", async () => {
     const user = userEvent.setup();
     const onStartRun = vi.fn();
     render(
@@ -654,6 +654,7 @@ describe("WorkspaceHeader", () => {
     );
 
     await user.click(screen.getByRole("button", { name: "Run simulation" }));
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(onStartRun).toHaveBeenCalledWith(undefined, 1);
   });
@@ -670,6 +671,7 @@ describe("WorkspaceHeader", () => {
     await user.click(screen.getByText(/^Repeats:/));
     await user.click(screen.getByText("3×"));
     await user.click(screen.getByRole("button", { name: "Run simulation" }));
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
     expect(onStartRun).toHaveBeenCalledWith(undefined, 3);
   });
 

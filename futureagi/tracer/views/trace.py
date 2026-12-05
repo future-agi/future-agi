@@ -2158,13 +2158,13 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             TraceDetailReadUnavailable,
         )
 
+        query = getattr(request, "validated_query_data", {})
         try:
             trace_id = kwargs.get("pk")
             from tracer.services.clickhouse.v2.query_builders.trace_detail import (
                 TraceDetailHandlerV2,
             )
 
-            query = getattr(request, "validated_query_data", {})
             handler = TraceDetailHandlerV2(
                 view=self,
                 request=request,
@@ -2175,7 +2175,20 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 call_execution_id=query.get("call_execution_id"),
             )
             return self._gm.success_response(handler.fetch())
-        except Trace.DoesNotExist:
+        except Trace.DoesNotExist as exc:
+            hint = exc.args[0] if exc.args else None
+            logger.info(
+                "trace_detail_not_found",
+                trace_id=str(kwargs.get("pk") or ""),
+                outcome="not_found",
+                scope=(
+                    hint if hint in ("scope_empty", "scope_searched") else "unspecified"
+                ),
+                project_pinned=bool(query.get("project_id")),
+                run_scoped=bool(
+                    query.get("test_execution_id") or query.get("call_execution_id")
+                ),
+            )
             return self._gm.bad_request(
                 f"error retrieving trace {get_error_message('ERROR_GETTING_TRACE')}"
             )
@@ -2183,6 +2196,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             logger.warning(
                 "trace_detail_bounded_read_incomplete",
                 trace_id=str(kwargs.get("pk") or ""),
+                outcome="unavailable",
                 error_code=exc.code,
             )
             return self._gm.custom_error_response(
@@ -2194,6 +2208,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             logger.exception(
                 "trace_detail_request_failed",
                 trace_id=str(kwargs.get("pk") or ""),
+                outcome="server_error",
                 error_type=type(exc).__name__,
             )
             return self._gm.bad_request("Trace details could not be loaded")

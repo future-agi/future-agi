@@ -21,6 +21,7 @@ import RenameEnvironmentDialog from "./RenameEnvironmentDialog";
 import TrialsPicker from "./scenarios/TrialsPicker";
 import { compositionSummary } from "./composition/composition.helpers";
 import ForkMenu from "./ForkMenu";
+import RunSimulationMenu from "./runFromCode/RunSimulationMenu";
 import { WORKSPACE_COPY } from "./workspace.constants";
 import useSimulationAccess from "../hooks/useSimulationAccess";
 import useDeleteRefusal from "../hooks/useDeleteRefusal";
@@ -160,25 +161,14 @@ export default function WorkspaceHeader({
               composition={env.composition}
             />
           )}
-          <CustomTooltip
-            show={!canRun}
-            title={runBlockedReason}
-            size="small"
-            arrow
-          >
-            <span>
-              <Button
-                variant="contained"
-                color="primary"
-                size="small"
-                disabled={!canRun}
-                onClick={() => onStartRun?.(undefined, headerTrials)}
-                startIcon={<Iconify icon="solar:play-bold" width={15} />}
-              >
-                {WORKSPACE_COPY.run}
-              </Button>
-            </span>
-          </CustomTooltip>
+          <RunSimulationMenu
+            env={env}
+            canRun={Boolean(canRun)}
+            runBlockedReason={runBlockedReason}
+            backed={backed && !locked}
+            trials={headerTrials}
+            onRunHere={() => onStartRun?.(undefined, headerTrials)}
+          />
         </Stack>
       )}
 
