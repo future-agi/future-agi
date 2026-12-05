@@ -17,6 +17,7 @@ from ee.falcon_ai.modes import (
     load_tools_for_mode,
 )
 from ee.falcon_ai.prompt_builder import PromptBuilder
+from ee.falcon_ai.user_content import join_user_content
 from ee.licensing.activation_client import ManagedServiceError
 from tfc.middleware.workspace_context import workspace_context
 
@@ -79,27 +80,13 @@ class AgentLoop:
         """Attach precontent and case media to the last user message; text-only stays a string so per-message truncation still applies."""
         if not (file_images or precontent_blocks):
             return
-        text_only = bool(precontent_blocks) and all(
-            isinstance(b, dict)
-            and b.get("type") == "text"
-            and isinstance(b.get("text"), str)
-            for b in (precontent_blocks or [])
-        )
         for i in range(len(messages) - 1, -1, -1):
             msg = messages[i]
             if msg.get("role") != "user" or not isinstance(msg.get("content"), str):
                 continue
-            if not file_images and text_only:
-                gt_text = "\n\n".join(b["text"] for b in precontent_blocks)
-                msg["content"] = gt_text + "\n\n" + msg["content"]
-            else:
-                parts: list = []
-                if precontent_blocks:
-                    parts.extend(precontent_blocks)
-                parts.append({"type": "text", "text": msg["content"]})
-                if file_images:
-                    parts.extend(file_images)
-                msg["content"] = parts
+            msg["content"] = join_user_content(
+                msg["content"], precontent_blocks, file_images
+            )
             return
 
     def _tools_as_openai_format(self):

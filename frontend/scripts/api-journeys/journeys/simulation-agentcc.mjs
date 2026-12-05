@@ -7126,6 +7126,7 @@ export const simulationAgentccJourneys = [
       const suffix = runId.replace(/[^a-z0-9]/gi, "_");
       const providerName = `api_journey_provider_${suffix}`;
       const initialKey = `sk-api-journey-${suffix}-initial-secret-value`;
+      const movedKey = `sk-api-journey-${suffix}-moved-secret-value`;
       const rotatedKey = `sk-api-journey-${suffix}-rotated-secret-value`;
 
       const created = await client.post(
@@ -7188,11 +7189,13 @@ export const simulationAgentccJourneys = [
       );
       assertProviderCredentialSecretMasked(detail, initialKey);
 
+      // A new base URL takes the key re-entered in the same request.
       const updated = await client.patch(
         apiPath("/agentcc/provider-credentials/{id}/", { id: created.id }),
         {
           display_name: "API journey provider updated",
           base_url: "https://api.example.com/v1",
+          credentials: { api_key: movedKey },
           models_list: ["gpt-4o-mini", "gpt-4.1-mini"],
           is_active: false,
           extra_config: { source: "api-journey", runId, updated: true },
@@ -7205,7 +7208,7 @@ export const simulationAgentccJourneys = [
           asArray(updated.models_list).includes("gpt-4.1-mini"),
         "Provider credential update did not persist display/base_url/models/is_active.",
       );
-      assertProviderCredentialSecretMasked(updated, initialKey);
+      assertProviderCredentialSecretMasked(updated, movedKey);
 
       const rotated = await client.post(
         apiPath("/agentcc/provider-credentials/{id}/rotate/", {

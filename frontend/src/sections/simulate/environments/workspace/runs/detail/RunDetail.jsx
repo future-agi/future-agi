@@ -84,6 +84,7 @@ import RunAgainMenu from "./RunAgainMenu";
 import RunAnalytics from "./RunAnalytics";
 import ReliabilityHeadline from "./ReliabilityHeadline";
 import RunReport from "./RunReport";
+import RunLogsTab from "./RunLogsTab";
 import OfficialBenchmarkScoreCard from "./OfficialBenchmarkScoreCard";
 import { BENCHMARK_COPY } from "../../../benchmarks/benchmarkCopy";
 import useCallListNavigation from "./useCallListNavigation";
@@ -131,6 +132,7 @@ export default function RunDetail({
   testId,
   executionId,
   onStartRun,
+  trialsInPlan = false,
   runStarting = false,
   creditBanner = null,
 }) {
@@ -776,6 +778,7 @@ export default function RunDetail({
             <Tab value="analytics" label="Analytics" />
             {backed && <Tab value="evaluate" label="Evaluate" />}
             {showReportTab && <Tab value="report" label="Report" />}
+            <Tab value="logs" label="Logs" />
           </CustomTabs>
 
           {tab === "tasks" && (
@@ -822,16 +825,25 @@ export default function RunDetail({
                 initialFilters={tableHandoff.filters}
                 // Ticked calls re-run either inside this run (their rows are
                 // refilled in place) or as a new simulation, through the same
-                // start as any run: that one opens the new run.
+                // start as any run: that one opens the new run. It opens on All
+                // scenarios with the ticked ones, as a split runs whole.
                 onRerunScenarios={
                   onStartRun && !fixRun
-                    ? (keys, trials) => onStartRun(keys, trials, rerunOptions)
+                    ? (keys, trials) =>
+                        onStartRun(keys, trials, {
+                          ...rerunOptions,
+                          initialPicks: {
+                            ...rerunOptions.initialPicks,
+                            split: undefined,
+                          },
+                        })
                     : null
                 }
                 onRerunInRun={fixRun ? null : rerunInRun.mutate}
                 onTickableChange={setHasTickableCalls}
                 onLoadErrorChange={setCallsError}
                 runTrials={identity?.trials || 1}
+                trialsInPlan={trialsInPlan}
                 rerunDisabledReason={
                   !access.canRun
                     ? WORKSPACE_COPY.viewer.run
@@ -911,6 +923,22 @@ export default function RunDetail({
 
           {tab === "report" && showReportTab && (
             <RunReport env={env} executionId={executionId} live={live} />
+          )}
+
+          {tab === "logs" && (
+            <RunLogsTab
+              executionId={executionId}
+              isRunning={live}
+              tasks={callNav.rows}
+              onOpenTrial={(trialId) => {
+                const row = callNav.rows.find((x) => x.id === trialId);
+                if (row) {
+                  showCall({ task: row, source: "table", page: null });
+                } else if (trialId) {
+                  openById(trialId, null);
+                }
+              }}
+            />
           )}
         </Box>
       </Box>
@@ -1078,6 +1106,8 @@ RunDetail.propTypes = {
   testId: PropTypes.string,
   executionId: PropTypes.string,
   onStartRun: PropTypes.func,
+  // A new simulation opens the run plan, which sets its trials.
+  trialsInPlan: PropTypes.bool,
   // A run start is in flight; the table's Re-run waits for it.
   runStarting: PropTypes.bool,
   creditBanner: PropTypes.node,
