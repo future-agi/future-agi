@@ -80,6 +80,12 @@ UNSCOPED_CALLS = {
     "list_by_trace_ids": lambda r, **kw: r.list_by_trace_ids([TRACE], **kw),
     "first_span_by_type": lambda r, **kw: r.first_span_by_type(TRACE, "llm", **kw),
     "list_by_session": lambda r, **kw: r.list_by_session("session-1", **kw),
+    "list_by_session_bounded": lambda r, **kw: r.list_by_session_bounded(
+        "session-1", limit=10, **kw
+    ),
+    "list_by_trace_bounded": lambda r, **kw: r.list_by_trace_bounded(
+        TRACE, limit=10, **kw
+    ),
     "list_by_parent": lambda r, **kw: r.list_by_parent("parent-1", **kw),
     "roots_by_trace_ids": lambda r, **kw: r.roots_by_trace_ids([TRACE], **kw),
     "list_by_ids": lambda r, **kw: r.list_by_ids(["span-1"], **kw),

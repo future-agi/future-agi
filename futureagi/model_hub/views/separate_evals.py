@@ -7001,31 +7001,342 @@ class VersionCompareView(APIView):
             return self._gm.bad_request("Evaluation versions could not be compared")
 
 
-def _playground_trace_and_spans(trace_id, org):
+def _playground_trace_and_spans(trace_id, org, project_id=None, *, bounded=False):
+    """``(trace, spans, read_note)`` for a trace among the caller's projects.
+
+    The caller's projects are ``org``'s projects as ``Project.objects`` lists
+    them, which narrows them to the request's workspace. ``Trace`` has no
+    workspace field of its own, so the Postgres lookup is pinned to those
+    projects as well: a trace id from another workspace of the same
+    organization resolves to nothing, and nothing of it is read.
+
+    ``project_id`` (already verified by the caller) pins the read to that
+    project, e.g. the project of a span the caller is evaluating; it is used
+    only if it is one of the caller's projects.
+
+    ``bounded`` reads the spans through ``list_by_trace_bounded`` (the read
+    behind the span input/output digest); ``read_note`` then says when the
+    cap was reached. Otherwise every span is read, heavy columns included.
+    Returns ``(None, [], None)`` when the trace is not found.
+    """
     from tracer.models.project import Project
     from tracer.models.trace import Trace
     from tracer.services.clickhouse.v2 import get_reader
     from tracer.services.clickhouse.v2.eval_loader import trace_from_ch_row
+    from tracer.utils.eval import (
+        TRACE_CONTEXT_IO_READ_MAX_CHARS,
+        TRACE_CONTEXT_SPAN_READ_CAP,
+        trace_read_note,
+    )
 
-    trace = Trace.objects.filter(id=trace_id, project__organization=org).first()
+    not_found = (None, [], None)
+    scoped_project_ids = [
+        str(p)
+        for p in Project.objects.filter(organization=org).values_list("id", flat=True)
+    ]
+    if project_id:
+        if str(project_id) not in scoped_project_ids:
+            return not_found
+        scoped_project_ids = [str(project_id)]
+    if not scoped_project_ids:
+        return not_found
+    trace = Trace.objects.filter(
+        id=trace_id,
+        project__organization=org,
+        project_id__in=scoped_project_ids,
+    ).first()
+    read_note = None
     with get_reader() as reader:
         if trace is None:
             # Collector traces need not have a PG row. Resolve duplicate trace IDs
             # only among the caller's projects, then pin both reads to the winner.
-            project_ids = Project.objects.filter(organization=org).values_list(
-                "id", flat=True
-            )
-            project_id = reader.newest_trace_project(str(trace_id), project_ids)
+            project_id = reader.newest_trace_project(str(trace_id), scoped_project_ids)
             if not project_id:
-                return None, []
+                return not_found
             row = reader.get_trace_row(str(trace_id), project_id=project_id)
             trace = (
                 trace_from_ch_row(row)
                 if row
                 else Trace(id=trace_id, project_id=project_id)
             )
-        spans = reader.list_by_trace(str(trace.id), project_id=str(trace.project_id))
-    return trace, spans
+        if bounded:
+            page = reader.list_by_trace_bounded(
+                str(trace.id),
+                limit=TRACE_CONTEXT_SPAN_READ_CAP,
+                io_max_chars=TRACE_CONTEXT_IO_READ_MAX_CHARS,
+                project_id=str(trace.project_id),
+            )
+            spans = list(page.spans)
+            read_note = trace_read_note(len(spans), page.total)
+        else:
+            spans = reader.list_by_trace(
+                str(trace.id), project_id=str(trace.project_id)
+            )
+    return trace, spans, read_note
+
+
+def _playground_trace_context(trace_id, org, project_id=None) -> dict | None:
+    """The playground ``trace_context`` for a trace in the caller's projects
+    (``org``'s, narrowed to the request's workspace), else None.
+
+    ``project_id`` pins the read to one already-verified project of ``org``.
+    With AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND on (the default) it also
+    carries ``span_io``, the clipped span input/output digest, and the spans
+    are read capped (``list_by_trace_bounded``); when the cap bites the
+    totals cover the spans read and ``span_read_truncated`` says so.
+    """
+    from tracer.utils.eval import (
+        TRACE_CONTEXT_IO_READ_MAX_CHARS,
+        build_span_io_digest,
+        playground_context_digest_enabled,
+    )
+
+    digest = playground_context_digest_enabled()
+    _t, _ch_spans, _read_note = _playground_trace_and_spans(
+        trace_id, org, project_id=project_id, bounded=digest
+    )
+    if not _t:
+        return None
+    # Aggregate the live spans read (all of them unless the capped read
+    # reached its cap); the inline list is capped at 200 too.
+    _span_count = len(_ch_spans)
+    _error_count = sum(1 for s in _ch_spans if s.status == "ERROR")
+    _total_tokens = sum((s.total_tokens or 0) for s in _ch_spans)
+    _total_cost = sum((s.cost or 0.0) for s in _ch_spans)
+    _total_latency = sum((s.latency_ms or 0) for s in _ch_spans)
+    _start_times = [s.start_time for s in _ch_spans if s.start_time]
+    _end_times = [s.end_time for s in _ch_spans if s.end_time]
+    _agg_start = min(_start_times) if _start_times else None
+    _agg_end = max(_end_times) if _end_times else None
+
+    # Lightweight span summaries for the agent to browse and decide which
+    # to drill into. Only fetch essential fields, cap at 200 spans (matches
+    # the prior ``.values(...)[:200]`` slice).
+    _span_summaries = [
+        {
+            "id": s.id,
+            "name": s.name,
+            "observation_type": s.observation_type,
+            "status": s.status,
+            "status_message": s.status_message,
+            "latency_ms": s.latency_ms,
+            "model": s.model,
+            "total_tokens": s.total_tokens,
+            "cost": s.cost,
+            "parent_span_id": s.parent_span_id or None,
+        }
+        for s in _ch_spans[:200]
+    ]
+
+    payload = {
+        "id": str(_t.id),
+        "project_id": (str(_t.project_id) if _t.project_id else None),
+        "name": _t.name,
+        "session_id": (str(_t.session_id) if _t.session_id else None),
+        "metadata": _t.metadata or {},
+        "tags": _t.tags or [],
+        "input": _t.input,
+        "output": _t.output,
+        "error": _t.error,
+        "created_at": (_t.created_at.isoformat() if _t.created_at else None),
+        "span_count": _span_count,
+        "error_count": _error_count,
+        "total_tokens": _total_tokens,
+        "total_cost": (float(round(_total_cost, 6)) if _total_cost else 0),
+        "total_latency_ms": _total_latency,
+        "start_time": (str(_agg_start) if _agg_start else None),
+        "end_time": (str(_agg_end) if _agg_end else None),
+        "spans": _span_summaries,
+    }
+    if digest:
+        if _read_note:
+            payload["span_read_truncated"] = _read_note
+        # Clipped span inputs/outputs (tool spans first), bounded; the span
+        # summaries above carry metadata only.
+        payload["span_io"] = build_span_io_digest(
+            _ch_spans,
+            source_clip_chars=TRACE_CONTEXT_IO_READ_MAX_CHARS,
+            read_note=_read_note,
+        )
+    return payload
+
+
+def _playground_session_context(session_id, org, project_id=None) -> dict | None:
+    """The playground ``session_context`` for a session in ``org``, else None.
+
+    Resolve the session identity from CH (Slice D, DESIGN §5 /
+    PG_ORM_READ_MIGRATION), NOT PG ``TraceSession``: a net-new session (first
+    seen post-flip) has no PG row, and a straddler queried by its NEW
+    deterministic id would 404 the old ``.first()``. ``resolve_session_fields``
+    is remap-aware (straddler old|new id → ONE survivor) and returns
+    external_session_id / first_seen / project_id / bookmarked /
+    display_name. Absent → None (no error). The org scope is enforced by
+    validating the CH-derived project_id belongs to ``org``, so a net-new
+    session in another tenant cannot leak.
+
+    ``project_id``, when the caller already verified the row's project,
+    narrows the session read to that project; the org check still applies.
+
+    The session's spans are always read capped (see
+    ``build_session_context``); with AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND on
+    (the default) the context also carries the ``span_io`` digest.
+    """
+    from tracer.models.project import Project
+    from tracer.models.trace_session import TraceSession
+    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+        resolve_session_fields,
+    )
+    from tracer.utils.eval import (
+        build_session_context,
+        playground_context_digest_enabled,
+    )
+
+    if project_id:
+        _ss_fields = resolve_session_fields(
+            [session_id], project_id=str(project_id)
+        ).get(str(session_id))
+    else:
+        _ss_fields = resolve_session_fields([session_id]).get(str(session_id))
+    _ss_project_id = _ss_fields.get("project_id") if _ss_fields else None
+    _ss_in_org = (
+        bool(_ss_project_id)
+        and Project.objects.filter(id=_ss_project_id, organization=org).exists()
+    )
+    if not (_ss_fields and _ss_in_org):
+        return None
+    # The builder's span read expects the survivor id, not a remapped alias.
+    # Resolve only after the project check.
+    with get_reader() as reader:
+        _canonical_session_id = reader._resolve_session_ids_to_canonical(
+            [str(session_id)]
+        )[str(session_id)]
+    return build_session_context(
+        TraceSession(
+            id=_canonical_session_id,
+            project_id=_ss_project_id,
+            name=(_ss_fields["display_name"] or _ss_fields["external_session_id"]),
+            bookmarked=bool(_ss_fields["bookmarked"]),
+            created_at=_ss_fields["first_seen"],
+        ),
+        digest=playground_context_digest_enabled(),
+        # Test Evaluation always reads the session capped, digest or not.
+        capped=True,
+    )
+
+
+def _playground_requested_contexts(template, runtime_config) -> set[str]:
+    """Which of ``trace`` / ``session`` context the evaluator will ask for.
+
+    Mirrors where the evaluator reads its flags: the template's
+    ``data_injection``, a runtime ``data_injection`` (top level or under
+    ``run_config``), and ``{{trace...}}`` / ``{{session...}}`` references in
+    the template prompt (the evaluator turns those flags on itself). A
+    union, so a context may be built that a later override disables; that
+    costs a read, never a missing context.
+    """
+    import re
+
+    template_config = getattr(template, "config", None) or {}
+    if not isinstance(template_config, dict):
+        template_config = {}
+    sources = [template_config.get("data_injection")]
+    if isinstance(runtime_config, dict):
+        sources.append(runtime_config.get("data_injection"))
+        run_config = runtime_config.get("run_config")
+        if isinstance(run_config, dict):
+            sources.append(run_config.get("data_injection"))
+    wanted: set[str] = set()
+    for flags in sources:
+        if not isinstance(flags, dict):
+            continue
+        if flags.get("trace_context") or flags.get("traceContext"):
+            wanted.add("trace")
+        if flags.get("session_context") or flags.get("sessionContext"):
+            wanted.add("session")
+    root_pattern = re.compile(r"\{\{\s*(trace|session)(?:\.[A-Za-z_]\w*)*\s*\}\}")
+    for text in (
+        template_config.get("rule_prompt"),
+        getattr(template, "criteria", None),
+    ):
+        if isinstance(text, str):
+            wanted.update(m.group(1) for m in root_pattern.finditer(text))
+    return wanted
+
+
+def _clean_ch_id(value) -> str | None:
+    text = str(value or "").strip()
+    if text in ("", "None", "NULL", "00000000-0000-0000-0000-000000000000"):
+        return None
+    return text
+
+
+def _playground_row_trace_and_session(
+    span_context, span_id, trace_id, org, *, need_session=True
+):
+    """``(trace_id, session_id, project_id)`` of the evaluated span or trace.
+
+    All three are None when the row cannot be verified. Read from ClickHouse
+    inside the caller's organization's projects. Ids in a client-sent
+    ``span_context`` are only lookup keys: the span is read again (pinned to
+    its project when that project is the caller's), and only the stored
+    row's trace, session and project are returned, so the derived contexts
+    describe the same copy of the data as the span under test.
+
+    The session is the span's own ``trace_session_id``; when the span has
+    none (and ``need_session``), it falls back to the trace's root span,
+    the same lookup production eval tasks use.
+    """
+    from tracer.models.project import Project
+    from tracer.services.clickhouse.v2 import get_reader
+
+    unresolved = (None, None, None)
+    lookup_span_id = span_id
+    project_hint = None
+    if isinstance(span_context, dict):
+        lookup_span_id = (
+            span_context.get("span_id") or span_context.get("id") or lookup_span_id
+        )
+        project_hint = span_context.get("project_id") or span_context.get("project")
+    if not lookup_span_id and not trace_id:
+        return unresolved
+    org_project_ids = [
+        str(p)
+        for p in Project.objects.filter(organization=org).values_list("id", flat=True)
+    ]
+    if not org_project_ids:
+        return unresolved
+    with get_reader() as reader:
+        if lookup_span_id:
+            scope = (
+                [str(project_hint)]
+                if project_hint and str(project_hint) in org_project_ids
+                else org_project_ids
+            )
+            span = reader.get(str(lookup_span_id), project_ids=scope)
+            if span is not None and str(span.project_id) in org_project_ids:
+                span_trace_id = _clean_ch_id(span.trace_id)
+                span_session_id = _clean_ch_id(span.trace_session_id)
+                if need_session and not span_session_id and span_trace_id:
+                    span_session_id = _clean_ch_id(
+                        reader.trace_session_ids_by_trace_ids(
+                            [span_trace_id], project_ids=[str(span.project_id)]
+                        ).get(span_trace_id)
+                    )
+                return (span_trace_id, span_session_id, str(span.project_id))
+        if not trace_id:
+            return unresolved
+        project_id = reader.newest_trace_project(str(trace_id), org_project_ids)
+        if not project_id:
+            return unresolved
+        sessions = reader.trace_session_ids_by_trace_ids(
+            [str(trace_id)], project_ids=[str(project_id)]
+        )
+    return (
+        str(trace_id),
+        _clean_ch_id(sessions.get(str(trace_id))),
+        str(project_id),
+    )
 
 
 def _chspan_to_eval_playground_view(ch_span):
@@ -7176,126 +7487,13 @@ class EvalPlayGroundAPIView(APIView):
                     logger.warning(f"Failed to fetch span {_span_id}: {_e}")
             if trace_context is None and _trace_id:
                 try:
-                    _t, _ch_spans = _playground_trace_and_spans(_trace_id, org)
-                    if _t:
-                        # Aggregate all live spans; only the inline list is capped.
-                        _span_count = len(_ch_spans)
-                        _error_count = sum(1 for s in _ch_spans if s.status == "ERROR")
-                        _total_tokens = sum((s.total_tokens or 0) for s in _ch_spans)
-                        _total_cost = sum((s.cost or 0.0) for s in _ch_spans)
-                        _total_latency = sum((s.latency_ms or 0) for s in _ch_spans)
-                        _start_times = [s.start_time for s in _ch_spans if s.start_time]
-                        _end_times = [s.end_time for s in _ch_spans if s.end_time]
-                        _agg_start = min(_start_times) if _start_times else None
-                        _agg_end = max(_end_times) if _end_times else None
-
-                        # Lightweight span summaries for the agent to browse
-                        # and decide which to drill into. Only fetch essential
-                        # fields, cap at 200 spans (matches the prior
-                        # ``.values(...)[:200]`` slice).
-                        _span_summaries = [
-                            {
-                                "id": s.id,
-                                "name": s.name,
-                                "observation_type": s.observation_type,
-                                "status": s.status,
-                                "status_message": s.status_message,
-                                "latency_ms": s.latency_ms,
-                                "model": s.model,
-                                "total_tokens": s.total_tokens,
-                                "cost": s.cost,
-                                "parent_span_id": s.parent_span_id or None,
-                            }
-                            for s in _ch_spans[:200]
-                        ]
-
-                        trace_context = {
-                            "id": str(_t.id),
-                            "project_id": (
-                                str(_t.project_id) if _t.project_id else None
-                            ),
-                            "name": _t.name,
-                            "session_id": (
-                                str(_t.session_id) if _t.session_id else None
-                            ),
-                            "metadata": _t.metadata or {},
-                            "tags": _t.tags or [],
-                            "input": _t.input,
-                            "output": _t.output,
-                            "error": _t.error,
-                            "created_at": (
-                                _t.created_at.isoformat() if _t.created_at else None
-                            ),
-                            "span_count": _span_count,
-                            "error_count": _error_count,
-                            "total_tokens": _total_tokens,
-                            "total_cost": (
-                                float(round(_total_cost, 6)) if _total_cost else 0
-                            ),
-                            "total_latency_ms": _total_latency,
-                            "start_time": (str(_agg_start) if _agg_start else None),
-                            "end_time": (str(_agg_end) if _agg_end else None),
-                            "spans": _span_summaries,
-                        }
+                    trace_context = _playground_trace_context(_trace_id, org)
                 except Exception as _e:
                     logger.warning(f"Failed to fetch trace {_trace_id}: {_e}")
             if session_context is None and _session_id:
                 try:
-                    from tracer.models.project import Project
-                    from tracer.models.trace_session import TraceSession
-                    from tracer.services.clickhouse.v2 import get_reader
-                    from tracer.services.clickhouse.v2.trace_session_dict_reader import (
-                        resolve_session_fields,
-                    )
-                    from tracer.utils.eval import build_session_context
-
-                    # Resolve the session identity from CH (Slice D, DESIGN §5 /
-                    # PG_ORM_READ_MIGRATION), NOT PG ``TraceSession``: a net-new
-                    # session (first seen post-flip) has no PG row, and a straddler
-                    # queried by its NEW deterministic id would 404 the old
-                    # ``.first()``. ``resolve_session_fields`` is remap-aware
-                    # (straddler old|new id → ONE survivor) and returns
-                    # external_session_id / first_seen / project_id / bookmarked /
-                    # display_name. Absent → ``_ss_fields`` is None → behave like
-                    # the old ``.first()`` returning None (session_context stays
-                    # None, no error). The org-scope the old ``project__organization
-                    # =org`` filter enforced is reproduced by validating the
-                    # CH-derived project_id belongs to ``org`` (mirrors the span_id
-                    # / Project.exists() guard above) — so a net-new session in
-                    # another tenant cannot leak.
-                    _ss_fields = resolve_session_fields([_session_id]).get(
-                        str(_session_id)
-                    )
-                    _ss_project_id = (
-                        _ss_fields.get("project_id") if _ss_fields else None
-                    )
-                    _ss_in_org = (
-                        bool(_ss_project_id)
-                        and Project.objects.filter(
-                            id=_ss_project_id, organization=org
-                        ).exists()
-                    )
-                    if _ss_fields and _ss_in_org:
-                        # The builder's span read expects the survivor id, not
-                        # a remapped alias. Resolve only after the project check.
-                        with get_reader() as reader:
-                            _canonical_session_id = (
-                                reader._resolve_session_ids_to_canonical(
-                                    [str(_session_id)]
-                                )[str(_session_id)]
-                            )
-                        session_context = build_session_context(
-                            TraceSession(
-                                id=_canonical_session_id,
-                                project_id=_ss_project_id,
-                                name=(
-                                    _ss_fields["display_name"]
-                                    or _ss_fields["external_session_id"]
-                                ),
-                                bookmarked=bool(_ss_fields["bookmarked"]),
-                                created_at=_ss_fields["first_seen"],
-                            )
-                        )
+                    # CH-resolved, org-checked; see _playground_session_context.
+                    session_context = _playground_session_context(_session_id, org)
                 except Exception as _e:
                     logger.warning(f"Failed to fetch session {_session_id}: {_e}")
 
@@ -7507,6 +7705,11 @@ class EvalPlayGroundAPIView(APIView):
             if jev_error is not None:
                 return jev_error
 
+            # Flags read before normalization so no runtime key is lost.
+            _wanted_contexts = _playground_requested_contexts(
+                eval_template, runtime_config
+            )
+
             # Validate + coerce function params (matches Dataset / Experiments
             # paths). Without this, FE-sent blank strings flow straight into
             # int()/float() inside eval bodies and crash with cryptic errors.
@@ -7516,6 +7719,67 @@ class EvalPlayGroundAPIView(APIView):
                 )
             except ValueError as ve:
                 return self._gm.bad_request(str(ve))
+
+            # Data Injection asks for trace or session context, but the row
+            # under test sent only a span (or only a trace). Derive the
+            # missing ids from the stored span/trace, inside the caller's
+            # organization, so the requested context is actually built
+            # instead of silently missing from the evaluator.
+            _need_trace = (
+                "trace" in _wanted_contexts and trace_context is None and not _trace_id
+            )
+            _need_session = (
+                "session" in _wanted_contexts
+                and session_context is None
+                and not _session_id
+            )
+            if _need_trace or _need_session:
+                try:
+                    _row_trace_id, _row_session_id, _row_project_id = (
+                        _playground_row_trace_and_session(
+                            span_context,
+                            _span_id,
+                            _trace_id,
+                            org,
+                            need_session=_need_session,
+                        )
+                    )
+                except Exception as _e:  # noqa: BLE001 - read; context skipped
+                    logger.warning(
+                        "eval_playground_row_context_ids_failed",
+                        error_type=type(_e).__name__,
+                    )
+                    _row_trace_id = _row_session_id = _row_project_id = None
+                if _need_trace and _row_trace_id:
+                    try:
+                        # Pinned to the verified span's project: the same
+                        # trace id can exist in several of the org's projects.
+                        trace_context = _playground_trace_context(
+                            _row_trace_id, org, project_id=_row_project_id
+                        )
+                    except Exception as _e:  # noqa: BLE001 - read; context skipped
+                        logger.warning(
+                            "eval_playground_derived_trace_context_failed",
+                            error_type=type(_e).__name__,
+                        )
+                if _need_session and _row_session_id:
+                    try:
+                        # Narrowed to the verified row's project.
+                        session_context = _playground_session_context(
+                            _row_session_id, org, project_id=_row_project_id
+                        )
+                    except Exception as _e:  # noqa: BLE001 - read; context skipped
+                        logger.warning(
+                            "eval_playground_derived_session_context_failed",
+                            error_type=type(_e).__name__,
+                        )
+                logger.info(
+                    "eval_playground_row_context_derived",
+                    trace_requested=_need_trace,
+                    trace_built=_need_trace and trace_context is not None,
+                    session_requested=_need_session,
+                    session_built=_need_session and session_context is not None,
+                )
 
             try:
                 # Run the evaluation with the provided config
