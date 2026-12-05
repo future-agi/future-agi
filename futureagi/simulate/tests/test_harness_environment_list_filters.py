@@ -250,6 +250,47 @@ def test_only_a_design_review_reading_the_agent_lists_as_reading(
 
 
 @pytest.mark.django_db
+def test_a_design_waiting_on_its_sources_or_its_proposal_waits_for_approval(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    design = {"design": {"name": "returns desk"}}
+    in_review = _payload(
+        _set(
+            _environment(agent, 1),
+            state=State.QUEUED,
+            current_stage="awaiting_source_review",
+        ),
+        metadata=design,
+    )
+    proposed = _payload(
+        _set(_environment(agent, 2), state=State.QUEUED), metadata=design
+    )
+    HostedHarnessConversation.no_workspace_objects.create(
+        job=proposed,
+        organization=organization,
+        workspace=workspace,
+        blocking_input={"design_proposal": {"name": "returns desk"}},
+    )
+    building = _set(_environment(agent, 3), state=State.QUEUED)
+
+    listed = _get(auth_client, workspace)
+    waiting = _get(auth_client, workspace, status="awaiting_approval")
+
+    assert {row["id"]: row["status"] for row in listed["results"]} == {
+        str(in_review.id): "awaiting_approval",
+        str(proposed.id): "awaiting_approval",
+        str(building.id): "building",
+    }
+    assert _ids(waiting) == {str(in_review.id), str(proposed.id)}
+    assert _ids(_get(auth_client, workspace, status="building")) == {str(building.id)}
+    for wanted, count in listed["status_counts"].items():
+        assert count == _get(auth_client, workspace, status=wanted)["count"]
+    assert listed["status_counts"]["awaiting_approval"] == 2
+    assert listed["status_counts"]["building"] == 1
+
+
+@pytest.mark.django_db
 def test_agent_type_filter_matches_the_type_each_row_reports(
     auth_client, organization, workspace
 ):
