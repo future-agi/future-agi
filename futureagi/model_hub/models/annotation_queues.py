@@ -308,11 +308,20 @@ def user_has_annotation_queue_admin_access(queue, user):
     if not workspace:
         return False
 
+    from accounts.models.organization_membership import OrganizationMembership
     from accounts.models.workspace import WorkspaceMembership
     from tfc.constants.levels import Level
 
+    # A workspace row counts only alongside an active membership of the
+    # workspace's organization, as in the central RBAC helpers.
+    org_member_ids = OrganizationMembership.no_workspace_objects.filter(
+        user=user,
+        organization_id=workspace.organization_id,
+        is_active=True,
+    ).values("user_id")
     membership = (
         WorkspaceMembership.no_workspace_objects.filter(
+            Q(user_id__in=org_member_ids),
             workspace=workspace,
             user=user,
             is_active=True,

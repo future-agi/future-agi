@@ -121,6 +121,8 @@ describe("DesignForm", () => {
         }),
       ),
     );
+    // From scratch the builder decides the type.
+    expect(mocks.create.mock.calls[0][0]).not.toHaveProperty("modality");
     expect(screen.getByLabelText(/Environment name/)).toBeDisabled();
     expect(
       screen.getByRole("textbox", { name: /describe the flow/i }),
