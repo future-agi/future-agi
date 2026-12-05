@@ -78,7 +78,8 @@ export default function WidgetCanvas({
             textAlign="center"
             maxWidth={320}
           >
-            AI will analyze your trace data and build interactive visualizations
+            AI will analyze your trace data and build interactive
+            visualizations
           </Typography>
         </Box>
       )

@@ -6,40 +6,20 @@ import ChatRightPanel from "../ChatRightPanel";
 
 const renderPanel = (data) =>
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <ChatRightPanel data={data} />
     </QueryClientProvider>,
   );
 
-const base = {
-  id: "chat-1",
-  module: "simulate",
-  status: "completed",
-  messages: [],
-  scenario_columns: {},
-};
+const base = { id: "chat-1", module: "simulate", status: "completed", messages: [], scenario_columns: {} };
 
 describe("ChatRightPanel Evals tab", () => {
   it("lists the call's evals but not its sub-goal checks", async () => {
     renderPanel({
       ...base,
       eval_metrics: {
-        "ev-1": {
-          name: "tone_check",
-          value: "Passed",
-          type: "Pass/Fail",
-          kind: "evaluation",
-        },
-        "sg-1": {
-          name: "pin_verified",
-          value: "Passed",
-          type: "Pass/Fail",
-          kind: "sub_goal",
-        },
+        "ev-1": { name: "tone_check", value: "Passed", type: "Pass/Fail", kind: "evaluation" },
+        "sg-1": { name: "pin_verified", value: "Passed", type: "Pass/Fail", kind: "sub_goal" },
       },
     });
     await userEvent.click(screen.getByRole("tab", { name: /Evals/ }));
@@ -53,18 +33,8 @@ describe("ChatRightPanel choice evals", () => {
     renderPanel({
       ...base,
       eval_metrics: {
-        "ev-loop": {
-          id: "ev-loop",
-          name: "loop_detection",
-          value: ["never"],
-          type: "choices",
-        },
-        "ev-tone": {
-          id: "ev-tone",
-          name: "tone_check",
-          value: "Passed",
-          type: "Pass/Fail",
-        },
+        "ev-loop": { id: "ev-loop", name: "loop_detection", value: ["never"], type: "choices" },
+        "ev-tone": { id: "ev-tone", name: "tone_check", value: "Passed", type: "Pass/Fail" },
       },
       evaluations: [
         { id: "ev-loop", name: "loop_detection", passed: true },
@@ -82,19 +52,8 @@ describe("ChatRightPanel removed evals", () => {
     renderPanel({
       ...base,
       eval_metrics: {
-        "ev-tone": {
-          id: "ev-tone",
-          name: "tone_check",
-          value: "Passed",
-          type: "Pass/Fail",
-        },
-        "ev-old": {
-          id: "ev-old",
-          name: "old_check",
-          value: "Failed",
-          type: "Pass/Fail",
-          removed: true,
-        },
+        "ev-tone": { id: "ev-tone", name: "tone_check", value: "Passed", type: "Pass/Fail" },
+        "ev-old": { id: "ev-old", name: "old_check", value: "Failed", type: "Pass/Fail", removed: true },
       },
     });
     await userEvent.click(screen.getByRole("tab", { name: /Evals/ }));
@@ -106,22 +65,12 @@ describe("ChatRightPanel removed evals", () => {
 
 describe("ChatRightPanel Scenario tab", () => {
   it("shows for a call with a persona but no scenario columns", () => {
-    renderPanel({
-      ...base,
-      persona_details: {
-        name: "Siddharth Nair",
-        voice: null,
-        age: null,
-        traits: [],
-      },
-    });
+    renderPanel({ ...base, persona_details: { name: "Siddharth Nair", voice: null, age: null, traits: [] } });
     expect(screen.getByRole("tab", { name: "Scenario" })).toBeInTheDocument();
   });
 
   it("stays hidden when there is neither", () => {
     renderPanel({ ...base, persona_details: null });
-    expect(
-      screen.queryByRole("tab", { name: "Scenario" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Scenario" })).not.toBeInTheDocument();
   });
 });

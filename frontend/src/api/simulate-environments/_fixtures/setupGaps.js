@@ -18,21 +18,9 @@
 import { BUILD_TONES } from "src/sections/simulate/environments/buildEnvironment/buildTones";
 
 export const GAP_STATUS = {
-  blocking: {
-    label: "Blocking",
-    color: BUILD_TONES.red,
-    blurb: "A run cannot start until this is answered",
-  },
-  assumed: {
-    label: "Assumed",
-    color: BUILD_TONES.amber,
-    blurb: "Guessed so the run can proceed — confirm when you can",
-  },
-  resolved: {
-    label: "Resolved",
-    color: BUILD_TONES.green,
-    blurb: "Answered by you",
-  },
+  blocking: { label: "Blocking", color: BUILD_TONES.red, blurb: "A run cannot start until this is answered" },
+  assumed: { label: "Assumed", color: BUILD_TONES.amber, blurb: "Guessed so the run can proceed — confirm when you can" },
+  resolved: { label: "Resolved", color: BUILD_TONES.green, blurb: "Answered by you" },
 };
 
 /**
@@ -43,8 +31,7 @@ export const setupGaps = (env, envState) => {
   if (!env) return [];
   const tools = env.tools || [];
   const writeTool =
-    tools.find((t) => /refund|issue|charge|send|delete|book/i.test(t.name)) ||
-    tools[tools.length - 1];
+    tools.find((t) => /refund|issue|charge|send|delete|book/i.test(t.name)) || tools[tools.length - 1];
   const rules = env.rules || [];
   const promptOnly = Math.max(1, Math.round(rules.length * 0.6));
 

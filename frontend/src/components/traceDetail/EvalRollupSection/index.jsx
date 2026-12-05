@@ -16,16 +16,10 @@ const EvalRollupSection = ({ rollup, onSelectSpan }) => {
   );
 
   if (rollup?.error) {
-    return (
-      <Alert severity="error">Evaluations are temporarily unavailable.</Alert>
-    );
+    return <Alert severity="error">Evaluations are temporarily unavailable.</Alert>;
   }
   if (!evals.length) {
-    return (
-      <Typography color="text.secondary">
-        No evaluations for this span.
-      </Typography>
-    );
+    return <Typography color="text.secondary">No evaluations for this span.</Typography>;
   }
 
   return (
@@ -40,19 +34,12 @@ const EvalRollupSection = ({ rollup, onSelectSpan }) => {
           />
         ))
       ) : (
-        <Box>
-          <Typography color="text.secondary">
-            No matching evaluations.
-          </Typography>
-        </Box>
+        <Box><Typography color="text.secondary">No matching evaluations.</Typography></Box>
       )}
     </Stack>
   );
 };
 
-EvalRollupSection.propTypes = {
-  rollup: evalRollupShape,
-  onSelectSpan: PropTypes.func,
-};
+EvalRollupSection.propTypes = { rollup: evalRollupShape, onSelectSpan: PropTypes.func };
 
 export default EvalRollupSection;

@@ -17,14 +17,8 @@ function renderPicker(props) {
   );
 }
 
-const MARCH = [
-  new Date("2026-03-10T12:00:00Z"),
-  new Date("2026-04-10T12:00:00Z"),
-];
-const AUGUST = [
-  new Date("2026-08-10T12:00:00Z"),
-  new Date("2026-09-10T12:00:00Z"),
-];
+const MARCH = [new Date("2026-03-10T12:00:00Z"), new Date("2026-04-10T12:00:00Z")];
+const AUGUST = [new Date("2026-08-10T12:00:00Z"), new Date("2026-09-10T12:00:00Z")];
 
 describe("CustomDateRangePicker seeding effect", () => {
   it("seeds the calendars from value on the open false→true transition", () => {

@@ -10,9 +10,7 @@ const EvalTargetGlyph = ({ targetType }) => {
   return (
     <Box
       component="span"
-      aria-label={
-        targetType === "span" ? "Span evaluation" : "Trace evaluation"
-      }
+      aria-label={targetType === "span" ? "Span evaluation" : "Trace evaluation"}
       sx={{
         display: "inline-flex",
         alignItems: "center",

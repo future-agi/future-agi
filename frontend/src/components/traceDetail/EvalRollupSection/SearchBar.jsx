@@ -13,9 +13,6 @@ const SearchBar = ({ value, onChange }) => (
   />
 );
 
-SearchBar.propTypes = {
-  value: PropTypes.string.isRequired,
-  onChange: PropTypes.func.isRequired,
-};
+SearchBar.propTypes = { value: PropTypes.string.isRequired, onChange: PropTypes.func.isRequired };
 
 export default SearchBar;

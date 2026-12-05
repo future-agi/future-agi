@@ -364,13 +364,10 @@ export function projectConversation(conversation) {
         const isError = Boolean(e.payload?.is_error);
         const tool = e.payload?.tool || existing?.label;
         const sourceRead = tool === "read_source" || tool === "read source";
-        let result =
-          e.payload?.text ||
+        let result = e.payload?.text ||
           (e.payload?.artifact ? `wrote ${e.payload.artifact}` : "");
         if (sourceRead) {
-          result = isError
-            ? "Couldn’t read the reviewed source."
-            : "Read reviewed source material.";
+          result = isError ? "Couldn’t read the reviewed source." : "Read reviewed source material.";
         }
         if (existing) {
           existing.state = isError ? "failed" : "completed";

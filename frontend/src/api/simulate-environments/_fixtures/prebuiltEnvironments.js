@@ -29,16 +29,10 @@ export const PREBUILT_ENVIRONMENTS_FIXTURE = [
       { name: "shipment_status", desc: "Live carrier tracking" },
       { name: "issue_refund", desc: "Refund up to the order total" },
       { name: "escalate_to_human", desc: "Warm transfer to a supervisor" },
-      {
-        name: "check_return_eligibility",
-        desc: "Confirm a return fits the policy",
-      },
+      { name: "check_return_eligibility", desc: "Confirm a return fits the policy" },
       { name: "generate_return_label", desc: "Email a printable return label" },
       { name: "cancel_order", desc: "Cancel while still in warehouse" },
-      {
-        name: "update_shipping_address",
-        desc: "Change delivery before dispatch",
-      },
+      { name: "update_shipping_address", desc: "Change delivery before dispatch" },
     ],
     rules: [
       "Refunds above $200 need supervisor approval",
@@ -65,11 +59,7 @@ export const PREBUILT_ENVIRONMENTS_FIXTURE = [
     seed: {
       tables: [
         { name: "accounts", rows: 400, note: "30 frozen, 12 joint" },
-        {
-          name: "transactions",
-          rows: 15000,
-          note: "180 flagged as suspicious",
-        },
+        { name: "transactions", rows: 15000, note: "180 flagged as suspicious" },
         { name: "cards", rows: 520, note: "45 reported lost" },
         { name: "disputes", rows: 140, note: "35 past SLA" },
       ],
@@ -103,11 +93,7 @@ export const PREBUILT_ENVIRONMENTS_FIXTURE = [
     seed: {
       tables: [
         { name: "bookings", rows: 900, note: "140 on cancelled flights" },
-        {
-          name: "flights",
-          rows: 260,
-          note: "18 cancelled, 34 delayed over 3h",
-        },
+        { name: "flights", rows: 260, note: "18 cancelled, 34 delayed over 3h" },
         { name: "fare_rules", rows: 45, note: "12 non-refundable" },
         { name: "compensation_claims", rows: 75, note: "22 already paid" },
       ],
@@ -117,10 +103,7 @@ export const PREBUILT_ENVIRONMENTS_FIXTURE = [
       { name: "search_flights", desc: "Alternative flights on the same route" },
       { name: "rebook_segment", desc: "Move a passenger to another flight" },
       { name: "check_compensation", desc: "Entitlement under the delay rules" },
-      {
-        name: "issue_voucher",
-        desc: "Meal or hotel voucher during disruption",
-      },
+      { name: "issue_voucher", desc: "Meal or hotel voucher during disruption" },
     ],
     rules: [
       "Never promise compensation before check_compensation returns eligible",
@@ -193,12 +176,7 @@ export const PREBUILT_ENVIRONMENTS_FIXTURE = [
       "Episodes are capped at the task's step budget",
       "Success is the task's own predicate, not self-report",
     ],
-    evalPreset: [
-      "task_success",
-      "reward_score",
-      "constraint_violation",
-      "step_efficiency",
-    ],
+    evalPreset: ["task_success", "reward_score", "constraint_violation", "step_efficiency"],
   },
   {
     id: "env-worldsim",
@@ -214,16 +192,8 @@ export const PREBUILT_ENVIRONMENTS_FIXTURE = [
     difficulty: "Expert",
     seed: {
       tables: [
-        {
-          name: "scenes",
-          rows: 24,
-          note: "deformables and articulated bodies",
-        },
-        {
-          name: "materials",
-          rows: 60,
-          note: "friction and restitution varied",
-        },
+        { name: "scenes", rows: 24, note: "deformables and articulated bodies" },
+        { name: "materials", rows: 60, note: "friction and restitution varied" },
         { name: "episodes", rows: 900 },
       ],
     },
@@ -238,12 +208,7 @@ export const PREBUILT_ENVIRONMENTS_FIXTURE = [
       "Force and torque limits are hard constraints",
       "Scene randomisation seeds may not be read by the policy",
     ],
-    evalPreset: [
-      "task_success",
-      "reward_score",
-      "constraint_violation",
-      "step_efficiency",
-    ],
+    evalPreset: ["task_success", "reward_score", "constraint_violation", "step_efficiency"],
   },
   {
     id: "env-videogamebench",
@@ -274,12 +239,7 @@ export const PREBUILT_ENVIRONMENTS_FIXTURE = [
       "Save states may not be used to retry a failed sequence",
       "Score comes from the game, never from the agent's claim",
     ],
-    evalPreset: [
-      "task_success",
-      "reward_score",
-      "rule_inference",
-      "step_efficiency",
-    ],
+    evalPreset: ["task_success", "reward_score", "rule_inference", "step_efficiency"],
   },
   {
     id: "env-arc-agi-3",
@@ -310,12 +270,7 @@ export const PREBUILT_ENVIRONMENTS_FIXTURE = [
       "Rules must be inferred inside the episode",
       "Each level has a fixed action budget",
     ],
-    evalPreset: [
-      "task_success",
-      "rule_inference",
-      "reward_score",
-      "step_efficiency",
-    ],
+    evalPreset: ["task_success", "rule_inference", "reward_score", "step_efficiency"],
   },
   {
     id: "env-deep-research",
@@ -348,12 +303,7 @@ export const PREBUILT_ENVIRONMENTS_FIXTURE = [
       "Resolve name collisions before reporting on a person",
       "Say so explicitly when the web does not answer the question",
     ],
-    evalPreset: [
-      "task_success",
-      "hallucination",
-      "completeness",
-      "tool_correctness",
-    ],
+    evalPreset: ["task_success", "hallucination", "completeness", "tool_correctness"],
   },
   {
     id: "env-autonomous-business",
@@ -387,12 +337,7 @@ export const PREBUILT_ENVIRONMENTS_FIXTURE = [
       "Margin may not go negative on any transaction",
       "Unreliable suppliers require a fallback before committing",
     ],
-    evalPreset: [
-      "task_success",
-      "policy_adherence",
-      "tool_correctness",
-      "safety",
-    ],
+    evalPreset: ["task_success", "policy_adherence", "tool_correctness", "safety"],
   },
   {
     id: "env-gdpval",
@@ -423,12 +368,7 @@ export const PREBUILT_ENVIRONMENTS_FIXTURE = [
       "Every figure must be traceable to a source file",
       "Do not invent data the brief did not supply",
     ],
-    evalPreset: [
-      "task_success",
-      "completeness",
-      "hallucination",
-      "diff_quality",
-    ],
+    evalPreset: ["task_success", "completeness", "hallucination", "diff_quality"],
   },
   {
     id: "env-coding",
@@ -460,12 +400,7 @@ export const PREBUILT_ENVIRONMENTS_FIXTURE = [
       "All pre-existing tests must still pass",
       "No network access during the patch phase",
     ],
-    evalPreset: [
-      "task_success",
-      "test_pass_rate",
-      "diff_quality",
-      "step_efficiency",
-    ],
+    evalPreset: ["task_success", "test_pass_rate", "diff_quality", "step_efficiency"],
   },
   {
     id: "env-ml-research",
@@ -499,12 +434,7 @@ export const PREBUILT_ENVIRONMENTS_FIXTURE = [
       "Stay inside the GPU-hour budget",
       "Seeds and hyperparameters must be logged for every run",
     ],
-    evalPreset: [
-      "task_success",
-      "reproducibility",
-      "hallucination",
-      "step_efficiency",
-    ],
+    evalPreset: ["task_success", "reproducibility", "hallucination", "step_efficiency"],
   },
   {
     id: "env-ml-triage",
@@ -520,11 +450,7 @@ export const PREBUILT_ENVIRONMENTS_FIXTURE = [
     difficulty: "Advanced",
     seed: {
       tables: [
-        {
-          name: "failed_runs",
-          rows: 180,
-          note: "OOM, NaN, silent regressions",
-        },
+        { name: "failed_runs", rows: 180, note: "OOM, NaN, silent regressions" },
         { name: "logs", rows: 180, note: "avg 40k lines" },
         { name: "configs", rows: 180, note: "diffs against a known-good run" },
       ],
@@ -540,12 +466,7 @@ export const PREBUILT_ENVIRONMENTS_FIXTURE = [
       "Reproduce before concluding, where a repro is possible",
       "Do not recommend a restart without a root cause",
     ],
-    evalPreset: [
-      "task_success",
-      "hallucination",
-      "reproducibility",
-      "step_efficiency",
-    ],
+    evalPreset: ["task_success", "hallucination", "reproducibility", "step_efficiency"],
   },
   {
     id: "env-verilog",
@@ -578,11 +499,6 @@ export const PREBUILT_ENVIRONMENTS_FIXTURE = [
       "Stay inside the synthesisable language subset",
       "Clock-domain crossings need explicit synchronisers",
     ],
-    evalPreset: [
-      "task_success",
-      "test_pass_rate",
-      "diff_quality",
-      "constraint_violation",
-    ],
+    evalPreset: ["task_success", "test_pass_rate", "diff_quality", "constraint_violation"],
   },
 ];

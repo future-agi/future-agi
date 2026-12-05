@@ -382,12 +382,8 @@ describe("harnessJobToEnvironment", () => {
       versioning: { enabled: true, nudges_enabled: true },
     };
 
-    expect(harnessJobToEnvironment(design).env.supportsEvidenceImports).toBe(
-      false,
-    );
-    expect(
-      harnessJobToEnvironment(COMPLETED_JOB).env.supportsEvidenceImports,
-    ).toBe(true);
+    expect(harnessJobToEnvironment(design).env.supportsEvidenceImports).toBe(false);
+    expect(harnessJobToEnvironment(COMPLETED_JOB).env.supportsEvidenceImports).toBe(true);
     expect(harnessJobToEnvironment(design).env.versioning).toEqual({
       enabled: false,
       nudges_enabled: true,

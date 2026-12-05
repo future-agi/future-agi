@@ -241,8 +241,7 @@ const LogDetailDrawerContent = ({
             borderColor: "divider",
           }}
         >
-          <Tabs
-            sx={{ boxShadow: "none" }}
+          <Tabs sx={{ boxShadow: "none" }}
             textColor="primary"
             value={tabValue}
             onChange={(e, value) => setTabValue(value)}

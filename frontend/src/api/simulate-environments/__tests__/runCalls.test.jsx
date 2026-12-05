@@ -489,10 +489,7 @@ describe("useRunCalls", () => {
 
   it("with keepPrevious, keeps the last answer's facets while the next filter loads, still as loading", async () => {
     axios.get.mockResolvedValueOnce({
-      data: {
-        ...payload(),
-        facets: { actor: [{ value: "friend", count: 2 }] },
-      },
+      data: { ...payload(), facets: { actor: [{ value: "friend", count: 2 }] } },
     });
     const { result, rerender } = renderHook(
       ({ filters }) => useRunCalls("ex-keep", { filters, keepPrevious: true }),

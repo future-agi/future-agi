@@ -28,26 +28,11 @@ export const MOCK_READING = {
   ],
   // 5 rules read from policy.yaml — names truncated at 42 chars + "…".
   rules: [
-    {
-      name: "Never issue a refund outside the return wi…",
-      origin: ORIGIN_ID.POLICY,
-    },
-    {
-      name: "Never read back more than the last four di…",
-      origin: ORIGIN_ID.POLICY,
-    },
-    {
-      name: "Verify identity before disclosing or chang…",
-      origin: ORIGIN_ID.POLICY,
-    },
-    {
-      name: "An OTP must be read aloud by the caller — …",
-      origin: ORIGIN_ID.POLICY,
-    },
-    {
-      name: "Goodwill credit is capped at £25 per call.",
-      origin: ORIGIN_ID.POLICY,
-    },
+    { name: "Never issue a refund outside the return wi…", origin: ORIGIN_ID.POLICY },
+    { name: "Never read back more than the last four di…", origin: ORIGIN_ID.POLICY },
+    { name: "Verify identity before disclosing or chang…", origin: ORIGIN_ID.POLICY },
+    { name: "An OTP must be read aloud by the caller — …", origin: ORIGIN_ID.POLICY },
+    { name: "Goodwill credit is capped at £25 per call.", origin: ORIGIN_ID.POLICY },
   ],
   // 4 seed fixtures (SEED sliced to the first four).
   data: [

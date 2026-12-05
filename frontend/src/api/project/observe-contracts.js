@@ -12,12 +12,11 @@ import { z } from "zod";
 // Zod generator drops `x-nullable`. Extend the generated envelope/result so we
 // keep all generated metadata validation while accepting the null gaps that
 // the backend and chart renderers explicitly support.
-const nullableGraphPoint =
-  TracerTraceGetGraphMethodsResponse.shape.result.shape.data.element.extend({
-    timestamp: z.string().min(1),
-    value: z.number().nullable(),
-    primary_traffic: z.number().nullable().optional(),
-  });
+const nullableGraphPoint = TracerTraceGetGraphMethodsResponse.shape.result.shape.data.element.extend({
+  timestamp: z.string().min(1),
+  value: z.number().nullable(),
+  primary_traffic: z.number().nullable().optional(),
+});
 // The generated schema closes `metric_statistic` to today's enum. A newer
 // server may name a statistic this tab predates (for example p95); rejecting
 // it would fail the whole graph until a reload. Accept any string: the label
@@ -26,20 +25,11 @@ const traceGraphResponse = TracerTraceGetGraphMethodsResponse.extend({
   result: TracerTraceGetGraphMethodsResponse.shape.result.extend({
     data: z.array(nullableGraphPoint),
     metric_statistic: z.string().optional(),
-    series: z
-      .array(
-        z.object({
-          version_id: z.string().uuid(),
-          label: z.string(),
-          data: z.array(
-            nullableGraphPoint.extend({
-              traces: z.number(),
-              incomplete: z.number(),
-            }),
-          ),
-        }),
-      )
-      .optional(),
+    series: z.array(z.object({
+      version_id: z.string().uuid(),
+      label: z.string(),
+      data: z.array(nullableGraphPoint.extend({ traces: z.number(), incomplete: z.number() })),
+    })).optional(),
   }),
 });
 
@@ -68,8 +58,7 @@ export const parseTraceObserveListResponse = (payload) => {
     ...result,
     table: result.table.map((row) => ({
       ...row,
-      _captureCoverage:
-        result.trace_capture_coverage?.[row.project_id]?.[row.trace_id],
+      _captureCoverage: result.trace_capture_coverage?.[row.project_id]?.[row.trace_id],
     })),
   };
 };

@@ -28,17 +28,11 @@ describe("ScenarioView persona", () => {
     );
     expect(screen.getByText("Persona")).toBeInTheDocument();
     expect(screen.getByText(/Name: Siddharth/i)).toBeInTheDocument();
-    expect(
-      screen.getByText(/Traits: Anxious, Questioning/i),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Traits: Anxious, Questioning/i)).toBeInTheDocument();
   });
 
   it("shows the persona even when the call has no persona column at all", () => {
-    render(
-      <ScenarioView
-        data={{ scenario: "Riley", persona_details: PERSONA_DETAILS }}
-      />,
-    );
+    render(<ScenarioView data={{ scenario: "Riley", persona_details: PERSONA_DETAILS }} />);
     expect(screen.getByText(/Name: Siddharth/i)).toBeInTheDocument();
   });
 
@@ -48,10 +42,7 @@ describe("ScenarioView persona", () => {
         data={{
           scenario: "Riley",
           scenario_columns: {
-            persona: {
-              column_name: "persona",
-              value: { name: "Helena Rostova" },
-            },
+            persona: { column_name: "persona", value: { name: "Helena Rostova" } },
           },
           persona_details: PERSONA_DETAILS,
         }}
@@ -79,9 +70,7 @@ describe("ScenarioView persona", () => {
       <ScenarioView
         data={{
           scenario: "Riley",
-          scenario_columns: {
-            persona: { column_name: "persona", value: "{}" },
-          },
+          scenario_columns: { persona: { column_name: "persona", value: "{}" } },
           persona_details: PERSONA_DETAILS,
         }}
       />,
@@ -94,9 +83,7 @@ describe("ScenarioView persona", () => {
       <ScenarioView
         data={{
           scenario: "Riley",
-          scenario_columns: {
-            persona: { column_name: "persona", value: "{'name': None}" },
-          },
+          scenario_columns: { persona: { column_name: "persona", value: "{'name': None}" } },
           persona_details: PERSONA_DETAILS,
         }}
       />,
@@ -109,12 +96,7 @@ describe("ScenarioView persona", () => {
       <ScenarioView
         data={{
           scenario: "Riley",
-          scenario_columns: {
-            persona: {
-              column_name: "persona",
-              value: "{'name': 'Helena Rostova'}",
-            },
-          },
+          scenario_columns: { persona: { column_name: "persona", value: "{'name': 'Helena Rostova'}" } },
           persona_details: PERSONA_DETAILS,
         }}
       />,

@@ -76,10 +76,7 @@ describe("AddNewDataset", () => {
     POST.mockRejectedValueOnce({ statusCode: 429, result: message });
     renderComponent();
     const user = userEvent.setup();
-    await user.type(
-      screen.getByPlaceholderText("Enter new dataset name"),
-      "full",
-    );
+    await user.type(screen.getByPlaceholderText("Enter new dataset name"), "full");
     await user.click(screen.getByRole("button", { name: /add to dataset/i }));
 
     await vi.waitFor(() =>

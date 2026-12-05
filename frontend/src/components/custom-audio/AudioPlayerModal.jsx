@@ -293,7 +293,9 @@ const AudioWaveformModal = ({ onClose, params, onCellValueChanged }) => {
                 }}
                 textColor="primary"
                 indicatorColor="primary"
-                sx={{ boxShadow: "none", marginLeft: "2%" }}
+                sx={{ boxShadow: "none",
+                  marginLeft: "2%",
+                }}
               >
                 <Tab label="Upload" />
                 <Tab label="Using Weblink" />

@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { EVAL_CATALOG, resolveEval, evalsForEnv } from "../evalCatalog";
+import {
+  EVAL_CATALOG,
+  resolveEval,
+  evalsForEnv,
+} from "../evalCatalog";
 
 describe("evalCatalog", () => {
   it("has unique catalog ids", () => {

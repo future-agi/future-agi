@@ -66,7 +66,8 @@ const Starfield = ({ density = "full", showGrid = false, sx = {} }) => {
             position: "absolute",
             inset: 0,
             opacity: 0.015,
-            backgroundImage: `linear-gradient(${starColor} 1px, transparent 1px), linear-gradient(90deg, ${starColor} 1px, transparent 1px)`,
+            backgroundImage:
+              `linear-gradient(${starColor} 1px, transparent 1px), linear-gradient(90deg, ${starColor} 1px, transparent 1px)`,
             backgroundSize: "60px 60px",
           },
         }),

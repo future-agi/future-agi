@@ -13,7 +13,6 @@ export const parsePersona = (value) => {
 export const isEmptyPersona = (value) => {
   if (value == null || value === "") return true;
   if (Array.isArray(value)) return value.length === 0;
-  if (typeof value === "object")
-    return Object.values(value).every(isEmptyPersona);
+  if (typeof value === "object") return Object.values(value).every(isEmptyPersona);
   return false;
 };

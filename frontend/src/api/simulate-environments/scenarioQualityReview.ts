@@ -122,7 +122,8 @@ export function buildQualityReviewSummary({
 }): QualityReviewSummary {
   if (counts) {
     const totalCount = counts.total;
-    const reviewedCount = counts.looks_good + counts.flagged + counts.set_aside;
+    const reviewedCount =
+      counts.looks_good + counts.flagged + counts.set_aside;
     return {
       totalCount,
       reviewedCount,

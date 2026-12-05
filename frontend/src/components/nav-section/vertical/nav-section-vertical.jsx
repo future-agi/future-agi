@@ -104,7 +104,9 @@ function Group({ subheader, items, slotProps }) {
           </Box>
         </>
       ) : (
-        <Box sx={{ px: 0.5, display: "flex", flexDirection: "column", gap: 0 }}>
+        <Box
+          sx={{ px: 0.5, display: "flex", flexDirection: "column", gap: 0 }}
+        >
           {renderContent}
         </Box>
       )}

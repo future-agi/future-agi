@@ -5,19 +5,12 @@ import { isTimingSpan, withoutTimingSpans } from "../timingSpans";
 import { getTypeConfig } from "../spanTypeConfig";
 
 // jsdom does not implement the browser's scrolling API.
-const originalScroll = Object.getOwnPropertyDescriptor(
-  Element.prototype,
-  "scrollIntoView",
-);
-beforeAll(() =>
-  Object.defineProperty(Element.prototype, "scrollIntoView", {
-    configurable: true,
-    value: vi.fn(),
-  }),
-);
+const originalScroll = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+beforeAll(() => Object.defineProperty(Element.prototype, "scrollIntoView", {
+  configurable: true, value: vi.fn(),
+}));
 afterAll(() => {
-  if (originalScroll)
-    Object.defineProperty(Element.prototype, "scrollIntoView", originalScroll);
+  if (originalScroll) Object.defineProperty(Element.prototype, "scrollIntoView", originalScroll);
   else delete Element.prototype.scrollIntoView;
 });
 
@@ -78,27 +71,13 @@ describe("qualified timing spans", () => {
 
   it("shares visibility changes with the companion graph", () => {
     const changed = vi.fn();
-    const { rerender } = render(
-      <TraceTreeV2
-        spans={spans}
-        onSelectSpan={vi.fn()}
-        showTimingSpans={false}
-        onTimingVisibilityChange={changed}
-      />,
-    );
+    const { rerender } = render(<TraceTreeV2 spans={spans} onSelectSpan={vi.fn()}
+      showTimingSpans={false} onTimingVisibilityChange={changed} />);
     fireEvent.click(screen.getByRole("button", { name: "Show 1 timing span" }));
     expect(changed).toHaveBeenLastCalledWith(true);
-    rerender(
-      <TraceTreeV2
-        spans={spans}
-        onSelectSpan={vi.fn()}
-        showTimingSpans
-        onTimingVisibilityChange={changed}
-      />,
-    );
-    expect(
-      screen.getByRole("region", { name: "Trace Tree" }),
-    ).toBeInTheDocument();
+    rerender(<TraceTreeV2 spans={spans} onSelectSpan={vi.fn()}
+      showTimingSpans onTimingVisibilityChange={changed} />);
+    expect(screen.getByRole("region", { name: "Trace Tree" })).toBeInTheDocument();
     expect(screen.getByText(timing.name)).toBeInTheDocument();
   });
 

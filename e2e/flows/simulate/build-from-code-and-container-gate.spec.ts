@@ -42,11 +42,11 @@ const DISABLED_ENVELOPE = {
 };
 
 test(
-  'SIM-E2E-068: Empty My environments tab shows Build options inline, Build from code shows verified CLI/Python/MCP setup, and container image worlds stay gated off by default',
+  'SIM-E2E-069: Empty My environments tab shows Build options inline, Build from code shows verified CLI/Python/MCP setup, and container image worlds stay gated off by default',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-068',
+      id: 'SIM-E2E-069',
       area: 'simulate',
       userGoal:
         'A developer opening an empty Environments tab sees the Build environment options directly inline with no redundant Build buttons, opens Build from code across CLI, Python SDK, and Connect with MCP with verified commands, while the default-off container image world flow stays hidden in the UI and refused by the API without writing rows',

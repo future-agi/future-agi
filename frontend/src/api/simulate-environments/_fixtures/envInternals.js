@@ -13,10 +13,8 @@
  * fallback when the real job did not classify a tool's read/write effect.
  */
 
-const WRITE_VERBS =
-  /^(refund|cancel|update|create|delete|remove|freeze|escalate|raise|rebook|issue|send|rotate|write|submit|move|patch|post|put|assign|resolve|approve|reject|open|close)/;
-const READ_VERBS =
-  /^(get|read|check|list|search|fetch|verify|lookup|query|find|screenshot|browser)/;
+const WRITE_VERBS = /^(refund|cancel|update|create|delete|remove|freeze|escalate|raise|rebook|issue|send|rotate|write|submit|move|patch|post|put|assign|resolve|approve|reject|open|close)/;
+const READ_VERBS = /^(get|read|check|list|search|fetch|verify|lookup|query|find|screenshot|browser)/;
 
 export function classifyToolEffect(tool) {
   const n = (tool?.name || "").toLowerCase();
@@ -33,159 +31,111 @@ export function classifyToolEffect(tool) {
  * still renders meaningfully.
  */
 const TABLE_RECIPES = [
-  {
-    match: /^orders?$/,
-    cols: [
-      ["id", "uuid", true],
-      ["customer_email", "text", false],
-      ["status", "enum(open,shipped,cancelled,refunded)", false],
-      ["total_cents", "integer", false],
-      ["placed_at", "timestamptz", false],
-      ["shipped_at", "timestamptz", true],
-    ],
-  },
-  {
-    match: /customers?/,
-    cols: [
-      ["id", "uuid", true],
-      ["email", "text", false],
-      ["name", "text", false],
-      ["loyalty_tier", "enum(bronze,silver,gold,platinum)", true],
-      ["created_at", "timestamptz", false],
-    ],
-  },
-  {
-    match: /returns?/,
-    cols: [
-      ["id", "uuid", true],
-      ["order_id", "uuid → orders.id", false],
-      ["reason", "text", false],
-      ["opened_at", "timestamptz", false],
-      ["outside_window", "boolean", false],
-    ],
-  },
-  {
-    match: /products?/,
-    cols: [
-      ["sku", "text", true],
-      ["name", "text", false],
-      ["price_cents", "integer", false],
-      ["discontinued", "boolean", false],
-    ],
-  },
-  {
-    match: /accounts?/,
-    cols: [
-      ["id", "uuid", true],
-      ["holder", "text", false],
-      ["balance_cents", "integer", false],
-      ["frozen", "boolean", false],
-      ["joint", "boolean", false],
-    ],
-  },
-  {
-    match: /transactions?/,
-    cols: [
-      ["id", "uuid", true],
-      ["account_id", "uuid → accounts.id", false],
-      ["amount_cents", "integer", false],
-      ["kind", "enum(debit,credit,fee,refund)", false],
-      ["flagged_suspicious", "boolean", false],
-      ["posted_at", "timestamptz", false],
-    ],
-  },
-  {
-    match: /cards?/,
-    cols: [
-      ["id", "uuid", true],
-      ["account_id", "uuid → accounts.id", false],
-      ["last4", "text", false],
-      ["reported_lost", "boolean", false],
-    ],
-  },
-  {
-    match: /disputes?/,
-    cols: [
-      ["id", "uuid", true],
-      ["transaction_id", "uuid → transactions.id", false],
-      ["reason", "text", false],
-      ["opened_at", "timestamptz", false],
-      ["past_sla", "boolean", false],
-    ],
-  },
-  {
-    match: /bookings?/,
-    cols: [
-      ["ref", "text", true],
-      ["passenger_email", "text", false],
-      ["origin", "text", false],
-      ["destination", "text", false],
-      ["depart_at", "timestamptz", false],
-      ["cancelled", "boolean", false],
-    ],
-  },
-  {
-    match: /flights?/,
-    cols: [
-      ["number", "text", true],
-      ["origin", "text", false],
-      ["destination", "text", false],
-      ["depart_at", "timestamptz", false],
-      ["delayed_minutes", "integer", true],
-    ],
-  },
-  {
-    match: /fare_rules?/,
-    cols: [
-      ["fare_class", "text", true],
-      ["refundable", "boolean", false],
-      ["change_fee_cents", "integer", false],
-    ],
-  },
-  {
-    match: /compensation_claims?/,
-    cols: [
-      ["id", "uuid", true],
-      ["booking_ref", "text → bookings.ref", false],
-      ["amount_cents", "integer", false],
-      ["paid", "boolean", false],
-    ],
-  },
-  {
-    match: /todo_items?/,
-    cols: [
-      ["id", "integer", true],
-      ["title", "text", false],
-      ["done", "boolean", false],
-    ],
-  },
-  {
-    match: /game_states?/,
-    cols: [
-      ["id", "integer", true],
-      ["board", "text (16 cells, comma-sep)", false],
-      ["score", "integer", false],
-    ],
-  },
-  {
-    match: /sessions?/,
-    cols: [
-      ["id", "uuid", true],
-      ["user_id", "uuid", false],
-      ["started_at", "timestamptz", false],
-      ["ended_at", "timestamptz", true],
-    ],
-  },
-  {
-    match: /shipments?/,
-    cols: [
-      ["id", "uuid", true],
-      ["order_id", "uuid → orders.id", false],
-      ["carrier", "text", false],
-      ["tracking_number", "text", false],
-      ["status", "enum(pending,in_transit,delivered,lost)", false],
-    ],
-  },
+  { match: /^orders?$/, cols: [
+    ["id", "uuid", true],
+    ["customer_email", "text", false],
+    ["status", "enum(open,shipped,cancelled,refunded)", false],
+    ["total_cents", "integer", false],
+    ["placed_at", "timestamptz", false],
+    ["shipped_at", "timestamptz", true],
+  ]},
+  { match: /customers?/, cols: [
+    ["id", "uuid", true],
+    ["email", "text", false],
+    ["name", "text", false],
+    ["loyalty_tier", "enum(bronze,silver,gold,platinum)", true],
+    ["created_at", "timestamptz", false],
+  ]},
+  { match: /returns?/, cols: [
+    ["id", "uuid", true],
+    ["order_id", "uuid → orders.id", false],
+    ["reason", "text", false],
+    ["opened_at", "timestamptz", false],
+    ["outside_window", "boolean", false],
+  ]},
+  { match: /products?/, cols: [
+    ["sku", "text", true],
+    ["name", "text", false],
+    ["price_cents", "integer", false],
+    ["discontinued", "boolean", false],
+  ]},
+  { match: /accounts?/, cols: [
+    ["id", "uuid", true],
+    ["holder", "text", false],
+    ["balance_cents", "integer", false],
+    ["frozen", "boolean", false],
+    ["joint", "boolean", false],
+  ]},
+  { match: /transactions?/, cols: [
+    ["id", "uuid", true],
+    ["account_id", "uuid → accounts.id", false],
+    ["amount_cents", "integer", false],
+    ["kind", "enum(debit,credit,fee,refund)", false],
+    ["flagged_suspicious", "boolean", false],
+    ["posted_at", "timestamptz", false],
+  ]},
+  { match: /cards?/, cols: [
+    ["id", "uuid", true],
+    ["account_id", "uuid → accounts.id", false],
+    ["last4", "text", false],
+    ["reported_lost", "boolean", false],
+  ]},
+  { match: /disputes?/, cols: [
+    ["id", "uuid", true],
+    ["transaction_id", "uuid → transactions.id", false],
+    ["reason", "text", false],
+    ["opened_at", "timestamptz", false],
+    ["past_sla", "boolean", false],
+  ]},
+  { match: /bookings?/, cols: [
+    ["ref", "text", true],
+    ["passenger_email", "text", false],
+    ["origin", "text", false],
+    ["destination", "text", false],
+    ["depart_at", "timestamptz", false],
+    ["cancelled", "boolean", false],
+  ]},
+  { match: /flights?/, cols: [
+    ["number", "text", true],
+    ["origin", "text", false],
+    ["destination", "text", false],
+    ["depart_at", "timestamptz", false],
+    ["delayed_minutes", "integer", true],
+  ]},
+  { match: /fare_rules?/, cols: [
+    ["fare_class", "text", true],
+    ["refundable", "boolean", false],
+    ["change_fee_cents", "integer", false],
+  ]},
+  { match: /compensation_claims?/, cols: [
+    ["id", "uuid", true],
+    ["booking_ref", "text → bookings.ref", false],
+    ["amount_cents", "integer", false],
+    ["paid", "boolean", false],
+  ]},
+  { match: /todo_items?/, cols: [
+    ["id", "integer", true],
+    ["title", "text", false],
+    ["done", "boolean", false],
+  ]},
+  { match: /game_states?/, cols: [
+    ["id", "integer", true],
+    ["board", "text (16 cells, comma-sep)", false],
+    ["score", "integer", false],
+  ]},
+  { match: /sessions?/, cols: [
+    ["id", "uuid", true],
+    ["user_id", "uuid", false],
+    ["started_at", "timestamptz", false],
+    ["ended_at", "timestamptz", true],
+  ]},
+  { match: /shipments?/, cols: [
+    ["id", "uuid", true],
+    ["order_id", "uuid → orders.id", false],
+    ["carrier", "text", false],
+    ["tracking_number", "text", false],
+    ["status", "enum(pending,in_transit,delivered,lost)", false],
+  ]},
 ];
 
 /**
@@ -201,16 +151,10 @@ const fallbackCols = (name) => [
 export function schemaFor(env) {
   const tables = env?.seed?.tables || [];
   return tables.map((t) => {
-    const recipe = TABLE_RECIPES.find((r) =>
-      r.match.test(t.name.toLowerCase()),
-    );
-    const cols = (recipe?.cols || fallbackCols(t.name)).map(
-      ([name, type, pk]) => ({
-        name,
-        type,
-        pk: !!pk,
-      }),
-    );
+    const recipe = TABLE_RECIPES.find((r) => r.match.test(t.name.toLowerCase()));
+    const cols = (recipe?.cols || fallbackCols(t.name)).map(([name, type, pk]) => ({
+      name, type, pk: !!pk,
+    }));
     return { name: t.name, rows: t.rows, note: t.note, cols };
   });
 }
@@ -225,8 +169,7 @@ export function schemaFor(env) {
 const guessArgs = (name) => {
   const n = name.toLowerCase();
   if (/lookup_order/.test(n)) return "order_id: str, email: str | None = None";
-  if (/lookup_booking/.test(n))
-    return "reference: str | None = None, email: str | None = None";
+  if (/lookup_booking/.test(n)) return "reference: str | None = None, email: str | None = None";
   if (/shipment/.test(n)) return "order_id: str";
   if (/refund/.test(n)) return "order_id: str, amount_cents: int, reason: str";
   if (/escalate/.test(n)) return "reason: str, priority: str = 'normal'";
@@ -235,16 +178,13 @@ const guessArgs = (name) => {
   if (/cancel_order/.test(n)) return "order_id: str";
   if (/update_shipping/.test(n)) return "order_id: str, new_address: dict";
   if (/verify_identity/.test(n)) return "account_id: str, factors: list[str]";
-  if (/list_transactions/.test(n))
-    return "account_id: str, since: str | None = None";
+  if (/list_transactions/.test(n)) return "account_id: str, since: str | None = None";
   if (/freeze_card/.test(n)) return "card_id: str";
   if (/raise_dispute/.test(n)) return "transaction_id: str, reason: str";
-  if (/search_flights/.test(n))
-    return "origin: str, destination: str, when: str";
+  if (/search_flights/.test(n)) return "origin: str, destination: str, when: str";
   if (/rebook/.test(n)) return "booking_ref: str, flight_number: str";
   if (/check_compensation/.test(n)) return "booking_ref: str";
-  if (/issue_voucher/.test(n))
-    return "booking_ref: str, kind: str, amount_cents: int";
+  if (/issue_voucher/.test(n)) return "booking_ref: str, kind: str, amount_cents: int";
   if (/browser/.test(n)) return "action: dict";
   if (/read_screen/.test(n)) return "";
   if (/screenshot/.test(n)) return "";
@@ -260,22 +200,16 @@ const guessBody = (name, desc) => {
   const n = name.toLowerCase();
   const commented = desc ? `    """${desc}."""\n` : "";
   if (/lookup|list|search|read|screenshot/.test(n)) {
-    const table = /order/.test(n)
-      ? "orders"
-      : /booking/.test(n)
-        ? "bookings"
-        : /shipment/.test(n)
-          ? "shipments"
-          : /transaction/.test(n)
-            ? "transactions"
-            : /flight/.test(n)
-              ? "flights"
-              : "rows";
+    const table =
+      /order/.test(n) ? "orders"
+      : /booking/.test(n) ? "bookings"
+      : /shipment/.test(n) ? "shipments"
+      : /transaction/.test(n) ? "transactions"
+      : /flight/.test(n) ? "flights"
+      : "rows";
     return `${commented}    row = db.query(\n        "SELECT * FROM ${table} WHERE $filter LIMIT 1",\n        args,\n    ).one_or_none()\n    if row is None:\n        raise ToolError("not_found")\n    audit.record("${n}", args)\n    return row.to_dict()`;
   }
-  if (
-    /refund|cancel|freeze|escalate|rebook|issue_voucher|raise_dispute/.test(n)
-  ) {
+  if (/refund|cancel|freeze|escalate|rebook|issue_voucher|raise_dispute/.test(n)) {
     return `${commented}    require_permission("${n}")\n    with db.tx() as tx:\n        target = tx.load(args["primary_id"])\n        target.apply("${n}", args)\n        audit.record("${n}", args, actor="agent")\n    return {"ok": True, "id": target.id}`;
   }
   if (/verify_identity/.test(n)) {

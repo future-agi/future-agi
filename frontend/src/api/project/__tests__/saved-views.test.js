@@ -175,41 +175,18 @@ describe("saved view payload contract", () => {
 
   it("findOwnDefaultView adopts only the user's own default for the tab_type", () => {
     const views = [
-      {
-        id: "a",
-        name: "Default View",
-        tab_type: "traces",
-        created_by: { id: "u1" },
-      },
-      {
-        id: "b",
-        name: "Default View",
-        tab_type: "spans",
-        created_by: { id: "u1" },
-      },
-      {
-        id: "c",
-        name: "Default View",
-        tab_type: "traces",
-        created_by: { id: "u2" },
-      },
+      { id: "a", name: "Default View", tab_type: "traces", created_by: { id: "u1" } },
+      { id: "b", name: "Default View", tab_type: "spans", created_by: { id: "u1" } },
+      { id: "c", name: "Default View", tab_type: "traces", created_by: { id: "u2" } },
     ];
     // own traces default → adopted (drives update-by-id, not create)
-    expect(
-      findOwnDefaultView(views, { tabType: "traces", userId: "u1" })?.id,
-    ).toBe("a");
+    expect(findOwnDefaultView(views, { tabType: "traces", userId: "u1" })?.id).toBe("a");
     // scoped by tab_type — a spans click never grabs the traces default
-    expect(
-      findOwnDefaultView(views, { tabType: "spans", userId: "u1" })?.id,
-    ).toBe("b");
+    expect(findOwnDefaultView(views, { tabType: "spans", userId: "u1" })?.id).toBe("b");
     // a teammate's shared traces default is never adopted
-    expect(
-      findOwnDefaultView(views, { tabType: "traces", userId: "u3" }),
-    ).toBeNull();
+    expect(findOwnDefaultView(views, { tabType: "traces", userId: "u3" })).toBeNull();
     // unknown user → create path
-    expect(
-      findOwnDefaultView(views, { tabType: "traces", userId: undefined }),
-    ).toBeNull();
+    expect(findOwnDefaultView(views, { tabType: "traces", userId: undefined })).toBeNull();
   });
 
   it("strips create-only fields from update payloads", () => {

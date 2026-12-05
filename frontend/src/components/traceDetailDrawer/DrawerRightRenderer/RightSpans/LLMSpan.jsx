@@ -166,8 +166,7 @@ const LLMSpan = ({
               aria-label="llm tabs"
               textColor="primary"
               indicatorColor="primary"
-              sx={{
-                boxShadow: "none",
+              sx={{ boxShadow: "none",
                 borderBottom: (theme) => theme.spacing(1),
                 borderColor: "divider",
                 "& .MuiTab-root:not(:last-of-type)": {
@@ -243,9 +242,7 @@ const LLMSpan = ({
                               <CustomDataPointCard
                                 key={label}
                                 value={{ cellValue: content }}
-                                label={
-                                  label.charAt(0).toUpperCase() + label.slice(1)
-                                }
+                                label={label.charAt(0).toUpperCase() + label.slice(1)}
                                 allowCopy
                               />
                             );

@@ -27,9 +27,7 @@ const { harnessEnvironmentKey } = await import(
 );
 
 const makeWrapper = () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = ({ children }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
@@ -51,10 +49,7 @@ describe("useRenameEnvironment (§8)", () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(renameHarnessEnvironment).toHaveBeenCalledWith("env-1", "Renamed");
-    expect(setSpy).toHaveBeenCalledWith(
-      harnessEnvironmentKey("env-1"),
-      detailBody,
-    );
+    expect(setSpy).toHaveBeenCalledWith(harnessEnvironmentKey("env-1"), detailBody);
     expect(invalidateSpy).toHaveBeenCalled();
   });
 });
@@ -67,9 +62,7 @@ describe("useRemoveAppliedEvaluation (§9)", () => {
     const { client, wrapper } = makeWrapper();
     const invalidateSpy = vi.spyOn(client, "invalidateQueries");
 
-    const { result } = renderHook(() => useRemoveAppliedEvaluation(), {
-      wrapper,
-    });
+    const { result } = renderHook(() => useRemoveAppliedEvaluation(), { wrapper });
     result.current.mutate({ id: "env-1", evalConfigId: "eval-1" });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -171,9 +164,9 @@ describe("useEditAppliedEvaluation", () => {
       wrapper,
     });
     result.current.mutate(vars);
-    expect(client.getMutationCache().getAll().at(-1).options.meta).toEqual({
-      errorHandled: true,
-    });
+    expect(
+      client.getMutationCache().getAll().at(-1).options.meta,
+    ).toEqual({ errorHandled: true });
   });
 
   it("re-reads both lists when the edit fails, so a row gone elsewhere drops out", async () => {

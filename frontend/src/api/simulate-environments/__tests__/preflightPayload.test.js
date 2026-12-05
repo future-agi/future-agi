@@ -68,21 +68,13 @@ describe("draftToPreflightPayload — repo", () => {
   });
 
   it("uses the draft's scenarioCount when set, else defaults to 10", () => {
-    expect(
-      draftToPreflightPayload(repoDraft({ scenarioCount: 25 })).payload
-        .scenario_count,
-    ).toBe(25);
-    expect(draftToPreflightPayload(repoDraft()).payload.scenario_count).toBe(
-      10,
-    );
+    expect(draftToPreflightPayload(repoDraft({ scenarioCount: 25 })).payload.scenario_count).toBe(25);
+    expect(draftToPreflightPayload(repoDraft()).payload.scenario_count).toBe(10);
   });
 
   it("lets a pasted tree URL ref win over the panel's default main", () => {
     const { payload } = draftToPreflightPayload(
-      repoDraft({
-        value: "https://github.com/acme/support-bot/tree/release",
-        ref: "main",
-      }),
+      repoDraft({ value: "https://github.com/acme/support-bot/tree/release", ref: "main" }),
     );
     expect(payload.source.repository).toBe("acme/support-bot");
     expect(payload.source.ref).toBe("release");
@@ -90,18 +82,13 @@ describe("draftToPreflightPayload — repo", () => {
 
   it("lets an explicit typed branch win over the URL ref", () => {
     const { payload } = draftToPreflightPayload(
-      repoDraft({
-        value: "https://github.com/acme/support-bot/tree/release",
-        ref: "hotfix",
-      }),
+      repoDraft({ value: "https://github.com/acme/support-bot/tree/release", ref: "hotfix" }),
     );
     expect(payload.source.ref).toBe("hotfix");
   });
 
   it("omits ref when both the URL and draft ref are empty", () => {
-    const { payload } = draftToPreflightPayload(
-      repoDraft({ value: "acme/support-bot", ref: "" }),
-    );
+    const { payload } = draftToPreflightPayload(repoDraft({ value: "acme/support-bot", ref: "" }));
     expect("ref" in payload.source).toBe(false);
   });
 
@@ -119,14 +106,9 @@ describe("draftToPreflightPayload — repo", () => {
   });
 
   it("sends the agent folder as source.subfolder, trimmed of ./ and trailing slashes", () => {
-    const { payload } = draftToPreflightPayload(
-      repoDraft({ subfolder: " ./agents/support/ " }),
-    );
+    const { payload } = draftToPreflightPayload(repoDraft({ subfolder: " ./agents/support/ " }));
     expect(payload.source.subfolder).toBe("agents/support");
-    expect(
-      "subfolder" in
-        draftToPreflightPayload(repoDraft({ subfolder: "  " })).payload.source,
-    ).toBe(false);
+    expect("subfolder" in draftToPreflightPayload(repoDraft({ subfolder: "  " })).payload.source).toBe(false);
   });
 
   it.each([
@@ -162,16 +144,12 @@ describe("draftToPreflightPayload — repo", () => {
 
   it("carries exchanged credential refs into agent.secret_refs", () => {
     const secretRefs = { OPENAI_API_KEY: "secret-value://ref-9" };
-    const { payload } = draftToPreflightPayload(
-      repoDraft({ secret_refs: secretRefs }),
-    );
+    const { payload } = draftToPreflightPayload(repoDraft({ secret_refs: secretRefs }));
     expect(payload.agent.secret_refs).toStrictEqual(secretRefs);
   });
 
   it("skips an unparseable repo string", () => {
-    const { payload, skipped } = draftToPreflightPayload(
-      repoDraft({ value: "not a repo" }),
-    );
+    const { payload, skipped } = draftToPreflightPayload(repoDraft({ value: "not a repo" }));
     expect(payload).toBeUndefined();
     expect(skipped).toBe("Repository must be owner/repo");
   });
@@ -199,9 +177,7 @@ describe("draftToPreflightPayload — platform", () => {
   });
 
   it("emits agent.call_direction when the panel collected one (inert backend-side)", () => {
-    const { payload } = draftToPreflightPayload(
-      platformDraft({ callDirection: "outbound" }),
-    );
+    const { payload } = draftToPreflightPayload(platformDraft({ callDirection: "outbound" }));
     expect(payload.agent.call_direction).toBe("outbound");
   });
 
@@ -211,9 +187,7 @@ describe("draftToPreflightPayload — platform", () => {
   });
 
   it("maps retell to agent_id", () => {
-    const retell = draftToPreflightPayload(
-      platformDraft({ provider: "retell" }),
-    ).payload;
+    const retell = draftToPreflightPayload(platformDraft({ provider: "retell" })).payload;
     expect(retell.agent.connector).toBe("retell");
     expect(retell.agent.config).toStrictEqual({ agent_id: "asst_1" });
   });
@@ -225,12 +199,7 @@ describe("draftToPreflightPayload — platform", () => {
         agentId: "returns-agent",
         livekitUrl: " wss://demo.livekit.cloud ",
         prompt: " You handle returns. ",
-        contact: {
-          mode: "web",
-          agentSpeaksFirst: true,
-          countryCode: "+1",
-          number: "4155550100",
-        },
+        contact: { mode: "web", agentSpeaksFirst: true, countryCode: "+1", number: "4155550100" },
       }),
     );
     expect(payload.agent.connector).toBe("livekit");
@@ -278,15 +247,9 @@ describe("draftToPreflightPayload — platform", () => {
 
   it("skips a livekit draft that has no system prompt", () => {
     const result = draftToPreflightPayload(
-      platformDraft({
-        provider: "livekit",
-        agentId: "returns-agent",
-        prompt: "  ",
-      }),
+      platformDraft({ provider: "livekit", agentId: "returns-agent", prompt: "  " }),
     );
-    expect(result).toStrictEqual({
-      skipped: "LiveKit needs the agent's system prompt",
-    });
+    expect(result).toStrictEqual({ skipped: "LiveKit needs the agent's system prompt" });
   });
 
   const phoneDraft = (contact) =>
@@ -326,13 +289,9 @@ describe("draftToPreflightPayload — platform", () => {
   });
 
   it("drops the national trunk 0 once a dial code is applied", () => {
-    const uk = draftToPreflightPayload(
-      phoneDraft({ countryCode: "+44", number: "07911 123456" }),
-    );
+    const uk = draftToPreflightPayload(phoneDraft({ countryCode: "+44", number: "07911 123456" }));
     expect(uk.payload.agent.config.phone_number).toBe("+447911123456");
-    const india = draftToPreflightPayload(
-      phoneDraft({ countryCode: "+91", number: "09123456789" }),
-    );
+    const india = draftToPreflightPayload(phoneDraft({ countryCode: "+91", number: "09123456789" }));
     expect(india.payload.agent.config.phone_number).toBe("+919123456789");
   });
 
@@ -360,49 +319,32 @@ describe("draftToPreflightPayload — platform", () => {
   });
 
   describe.each(["vapi", "retell"])("%s phone drafts", (provider) => {
-    const contact = {
-      mode: "phone",
-      countryCode: "+1",
-      number: "4155550100",
-      agentSpeaksFirst: false,
-    };
+    const contact = { mode: "phone", countryCode: "+1", number: "4155550100", agentSpeaksFirst: false };
 
     it.each([
       ["call direction", { callDirection: "outbound", contact }],
       ["contact setting", { contact: { ...contact, inboundCalls: false } }],
-    ])(
-      "refuses the saved outbound %s without changing the draft",
-      (_, fields) => {
-        const draft = platformDraft({ provider, ...fields });
-        const original = structuredClone(draft);
-        expect(draftToPreflightPayload(draft)).toStrictEqual({
-          skipped:
-            "The platform can only call your agent's number. Outbound phone tests aren't supported. Switch this draft to inbound or use Web.",
-        });
-        expect(draft).toStrictEqual(original);
-      },
-    );
+    ])("refuses the saved outbound %s without changing the draft", (_, fields) => {
+      const draft = platformDraft({ provider, ...fields });
+      const original = structuredClone(draft);
+      expect(draftToPreflightPayload(draft)).toStrictEqual({
+        skipped: "The platform can only call your agent's number. Outbound phone tests aren't supported. Switch this draft to inbound or use Web.",
+      });
+      expect(draft).toStrictEqual(original);
+    });
 
     it("builds an inbound payload for a new phone draft", () => {
-      const { payload } = draftToPreflightPayload(
-        platformDraft({ provider, contact }),
-      );
+      const { payload } = draftToPreflightPayload(platformDraft({ provider, contact }));
       expect(payload.agent).toMatchObject({
         connector: provider,
         call_direction: "inbound",
-        config: {
-          phone_number: "+14155550100",
-          inbound: true,
-          target_speaks_first: false,
-        },
+        config: { phone_number: "+14155550100", inbound: true, target_speaks_first: false },
       });
     });
   });
 
   it("skips a provider outside the connector enum", () => {
-    const { payload, skipped } = draftToPreflightPayload(
-      platformDraft({ provider: "bland" }),
-    );
+    const { payload, skipped } = draftToPreflightPayload(platformDraft({ provider: "bland" }));
     expect(payload).toBeUndefined();
     expect(skipped).toMatch(/bland/);
   });
@@ -427,10 +369,7 @@ describe("code build entry selection", () => {
   it.each([repoDraft(), { kind: "upload", archive_artifact_id: "art_1" }])(
     "refuses an unverified manual entry on a $kind source",
     (source) => {
-      const result = draftToPreflightPayload({
-        ...source,
-        entry: "billing.py",
-      });
+      const result = draftToPreflightPayload({ ...source, entry: "billing.py" });
       expect(result.payload).toBeUndefined();
       expect(result.skipped).toMatch(/single agent/i);
     },
@@ -446,10 +385,7 @@ describe("draftToPreflightPayload — upload", () => {
       scannedEntry: null,
     });
     expect(skipped).toBeUndefined();
-    expect(payload.source).toStrictEqual({
-      kind: "archive",
-      archive_artifact_id: "art_1",
-    });
+    expect(payload.source).toStrictEqual({ kind: "archive", archive_artifact_id: "art_1" });
   });
 
   it("maps an uploaded archive to source.kind archive", () => {
@@ -461,15 +397,8 @@ describe("draftToPreflightPayload — upload", () => {
       files: [{ name: "agent.py" }],
     });
     expect(skipped).toBeUndefined();
-    expect(payload.source).toStrictEqual({
-      kind: "archive",
-      archive_artifact_id: "art_1",
-    });
-    expect(payload.agent).toStrictEqual({
-      connector: "auto",
-      config: {},
-      secret_refs: {},
-    });
+    expect(payload.source).toStrictEqual({ kind: "archive", archive_artifact_id: "art_1" });
+    expect(payload.agent).toStrictEqual({ connector: "auto", config: {}, secret_refs: {} });
   });
 
   it("skips an upload draft without an archive id", () => {
@@ -499,45 +428,26 @@ describe("environmentNameFor", () => {
   it("names a repo by its last path segment", () => {
     expect(environmentNameFor(repoDraft())).toBe("support-bot");
     expect(
-      environmentNameFor(
-        repoDraft({
-          value: "https://github.com/acme/support-bot/tree/release",
-        }),
-      ),
+      environmentNameFor(repoDraft({ value: "https://github.com/acme/support-bot/tree/release" })),
     ).toBe("support-bot");
   });
 
   it("names a platform draft by its agent id", () => {
-    expect(
-      environmentNameFor({
-        kind: "platform",
-        provider: "vapi",
-        agentId: "asst_1",
-      }),
-    ).toBe("asst_1");
+    expect(environmentNameFor({ kind: "platform", provider: "vapi", agentId: "asst_1" })).toBe(
+      "asst_1",
+    );
   });
 
   it("names an upload draft by its folder, then entry, then first file", () => {
     // The uploaded folder wins over anything inside it.
     expect(
-      environmentNameFor({
-        kind: "upload",
-        folderName: "ride-voice-agent",
-        entry: "agent.py",
-        files: [{ name: "requirements.txt" }],
-      }),
+      environmentNameFor({ kind: "upload", folderName: "ride-voice-agent", entry: "agent.py", files: [{ name: "requirements.txt" }] }),
     ).toBe("ride-voice-agent");
     // Fallbacks when there's no folder name.
-    expect(
-      environmentNameFor({ kind: "upload", entry: "agent.py", files: [] }),
-    ).toBe("agent.py");
-    expect(
-      environmentNameFor({
-        kind: "upload",
-        entry: "",
-        files: [{ name: "main.py" }],
-      }),
-    ).toBe("main.py");
+    expect(environmentNameFor({ kind: "upload", entry: "agent.py", files: [] })).toBe("agent.py");
+    expect(environmentNameFor({ kind: "upload", entry: "", files: [{ name: "main.py" }] })).toBe(
+      "main.py",
+    );
   });
 
   it("falls back to agent", () => {
@@ -586,16 +496,12 @@ describe("draftToPreflightPayload — observability choice", () => {
   });
 
   it("sends metadata.observability_enabled true for a repo draft that asked for it", () => {
-    const { payload } = draftToPreflightPayload(
-      repoDraft({ observabilityEnabled: true }),
-    );
+    const { payload } = draftToPreflightPayload(repoDraft({ observabilityEnabled: true }));
     expect(payload.metadata.observability_enabled).toBe(true);
   });
 
   it("sends metadata.observability_enabled true for an upload draft that asked for it", () => {
-    const { payload } = draftToPreflightPayload(
-      uploadDraft({ observabilityEnabled: true }),
-    );
+    const { payload } = draftToPreflightPayload(uploadDraft({ observabilityEnabled: true }));
     expect(payload.metadata.observability_enabled).toBe(true);
   });
 
@@ -609,16 +515,12 @@ describe("draftToPreflightPayload — observability choice", () => {
   });
 
   it("sends no key for any value other than boolean true", () => {
-    const { payload } = draftToPreflightPayload(
-      repoDraft({ observabilityEnabled: "true" }),
-    );
+    const { payload } = draftToPreflightPayload(repoDraft({ observabilityEnabled: "true" }));
     expect("observability_enabled" in payload.metadata).toBe(false);
   });
 
   it("a platform draft with observabilityEnabled true sends no key", () => {
-    const { payload } = draftToPreflightPayload(
-      platformDraft({ observabilityEnabled: true }),
-    );
+    const { payload } = draftToPreflightPayload(platformDraft({ observabilityEnabled: true }));
     expect("observability_enabled" in payload.metadata).toBe(false);
   });
 
@@ -631,25 +533,20 @@ describe("draftToPreflightPayload — observability choice", () => {
     it.each([
       ["a repo draft", repoDraft],
       ["an upload draft", uploadDraft],
-    ])(
-      "accepts the body of %s that asked for observability",
-      (_label, make) => {
-        const { payload } = draftToPreflightPayload(
-          make({ observabilityEnabled: true }),
-        );
-        expect(payload.metadata).toHaveProperty("observability_enabled", true);
+    ])("accepts the body of %s that asked for observability", (_label, make) => {
+      const { payload } = draftToPreflightPayload(make({ observabilityEnabled: true }));
+      expect(payload.metadata).toHaveProperty("observability_enabled", true);
 
-        const result = validateContractedRequestConfig({
-          url: apiPath(template),
-          method: "post",
-          data: payload,
-        });
+      const result = validateContractedRequestConfig({
+        url: apiPath(template),
+        method: "post",
+        data: payload,
+      });
 
-        expect(result.skipped).toBeUndefined();
-        expect(result.endpoint).toBeDefined();
-        expect(result.error).toBeUndefined();
-        expect(result.ok).toBe(true);
-      },
-    );
+      expect(result.skipped).toBeUndefined();
+      expect(result.endpoint).toBeDefined();
+      expect(result.error).toBeUndefined();
+      expect(result.ok).toBe(true);
+    });
   });
 });

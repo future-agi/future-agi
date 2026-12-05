@@ -35,12 +35,7 @@ function useConsoleReplies() {
     setReplies((prev) => [
       ...prev,
       { id: `u-${uid}`, role: "user", text },
-      {
-        id: `t-ask-${uid}`,
-        role: "builder",
-        title: null,
-        steps: hit ? hit.steps : [ASK_FALLBACK],
-      },
+      { id: `t-ask-${uid}`, role: "builder", title: null, steps: hit ? hit.steps : [ASK_FALLBACK] },
     ]);
   };
   return { replies, send };
@@ -71,12 +66,7 @@ function useRealBuildProgress({ envId, agentRef, enabled }) {
       if (stage) {
         setTurns((prev) => [
           ...prev,
-          {
-            id: `t-${key}`,
-            role: "builder",
-            title: stage.title,
-            steps: stage.steps,
-          },
+          { id: `t-${key}`, role: "builder", title: stage.title, steps: stage.steps },
         ]);
       }
     });
@@ -126,23 +116,17 @@ function useMockBuildProgress({ agentRef, enabled }) {
   const nextId = (prefix = "t") => `${prefix}-${(idCounter.current += 1)}`;
 
   const play = ({ id, title, steps, stageKey, onDone }) => {
-    dispatch({
-      type: "APPEND_TURN",
-      turn: { id, role: "builder", title, steps: [] },
-    });
+    dispatch({ type: "APPEND_TURN", turn: { id, role: "builder", title, steps: [] } });
     dispatch({ type: "SET_RUNNING", running: true });
     steps.forEach((step, i) => {
       push(
-        setTimeout(
-          () => {
-            dispatch({ type: "PUSH_STEP", id, step });
-            if (i !== steps.length - 1) return;
-            dispatch({ type: "SET_RUNNING", running: false });
-            if (stageKey) dispatch({ type: "MARK_DONE", key: stageKey });
-            onDone?.();
-          },
-          STEP_MS * (i + 1),
-        ),
+        setTimeout(() => {
+          dispatch({ type: "PUSH_STEP", id, step });
+          if (i !== steps.length - 1) return;
+          dispatch({ type: "SET_RUNNING", running: false });
+          if (stageKey) dispatch({ type: "MARK_DONE", key: stageKey });
+          onDone?.();
+        }, STEP_MS * (i + 1)),
       );
     });
   };
@@ -165,17 +149,9 @@ function useMockBuildProgress({ agentRef, enabled }) {
   };
 
   const send = (text) => {
-    dispatch({
-      type: "APPEND_TURN",
-      turn: { id: nextId("u"), role: "user", text },
-    });
+    dispatch({ type: "APPEND_TURN", turn: { id: nextId("u"), role: "user", text } });
     const hit = ASK_REPLIES.find((a) => a.match.test(text));
-    play({
-      id: nextId(),
-      title: null,
-      steps: hit ? hit.steps : [ASK_FALLBACK],
-      stageKey: null,
-    });
+    play({ id: nextId(), title: null, steps: hit ? hit.steps : [ASK_FALLBACK], stageKey: null });
   };
 
   // Kick off the first stage when building turns on, and tear down on unmount OR
@@ -206,17 +182,8 @@ function useMockBuildProgress({ agentRef, enabled }) {
 
 // ---- Public hook ----------------------------------------------------------
 
-export function useBuildProgress({
-  envId,
-  agentRef,
-  enabled,
-  mockMode = false,
-}) {
-  const real = useRealBuildProgress({
-    envId,
-    agentRef,
-    enabled: enabled && !mockMode,
-  });
+export function useBuildProgress({ envId, agentRef, enabled, mockMode = false }) {
+  const real = useRealBuildProgress({ envId, agentRef, enabled: enabled && !mockMode });
   const mock = useMockBuildProgress({ agentRef, enabled: enabled && mockMode });
   return mockMode ? mock : real;
 }

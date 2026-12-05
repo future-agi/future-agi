@@ -135,10 +135,7 @@ const LeftPanelSplit = ({
   onRefresh,
 }) => {
   const [showTimingSpans, setShowTimingSpans] = useState(false);
-  const graphSpans = useMemo(
-    () => (showTimingSpans ? spans : withoutTimingSpans(spans || [])),
-    [spans, showTimingSpans],
-  );
+  const graphSpans = useMemo(() => showTimingSpans ? spans : withoutTimingSpans(spans || []), [spans, showTimingSpans]);
   const [topPercent, setTopPercent] = useState(showAgentGraph ? 50 : 100);
   const containerRef = useRef(null);
 
@@ -172,8 +169,7 @@ const LeftPanelSplit = ({
     <Box
       ref={containerRef}
       sx={{
-        width:
-          !stacked && leftPanelWidth != null ? `${leftPanelWidth}%` : "100%",
+        width: !stacked && leftPanelWidth != null ? `${leftPanelWidth}%` : "100%",
         ...(stacked && { flexBasis: "40%", minHeight: 0 }),
         display: "flex",
         flexDirection: "column",

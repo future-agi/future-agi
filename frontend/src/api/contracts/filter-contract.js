@@ -135,9 +135,7 @@ export const normalizeColumnType = (rawColType) => {
 };
 
 export const isNativeColumnType = (rawColType) =>
-  [undefined, "NORMAL", "SYSTEM_METRIC"].includes(
-    normalizeColumnType(rawColType),
-  );
+  [undefined, "NORMAL", "SYSTEM_METRIC"].includes(normalizeColumnType(rawColType));
 
 const isMultiValueCandidate = (filterType, value) =>
   Array.isArray(value) && value.length > 1 && MULTI_VALUE_TYPES.has(filterType);
@@ -305,16 +303,10 @@ export const serializeFilterForApi = (filter) => {
   }
 
   const isSkill = normalizeColumnType(config.col_type) === "SKILL";
-  if (
-    filter.group !== undefined &&
-    (!isSkill ||
-      !Number.isInteger(filter.group) ||
-      filter.group < 0 ||
-      filter.group > 2147483647)
-  ) {
-    throw new Error(
-      "group requires a SKILL filter and a non-negative 32-bit integer.",
-    );
+  if (filter.group !== undefined && (
+    !isSkill || !Number.isInteger(filter.group) || filter.group < 0 || filter.group > 2147483647
+  )) {
+    throw new Error("group requires a SKILL filter and a non-negative 32-bit integer.");
   }
   const filterType = normalizeFilterType(
     config.filter_type,
@@ -324,11 +316,8 @@ export const serializeFilterForApi = (filter) => {
     filterType,
     value: config.filter_value,
   });
-  const skillVersionOperator =
-    isSkill &&
-    columnId === "skill.version" &&
-    filterType === "number" &&
-    ["in", "gte", "lte"].includes(filterOp);
+  const skillVersionOperator = isSkill && columnId === "skill.version" &&
+    filterType === "number" && ["in", "gte", "lte"].includes(filterOp);
   if (!skillVersionOperator && !isAllowedFilterOperator(filterType, filterOp)) {
     throw new Error(
       `Unsupported filter operator "${filterOp}" for type "${filterType}".`,
@@ -337,9 +326,11 @@ export const serializeFilterForApi = (filter) => {
 
   // SKILL values are an exact cohort identity. In particular an empty agent
   // is valid, and version integers must not be coerced from untrusted strings.
-  const filterValue = isSkill
-    ? config.filter_value
-    : coerceFilterValue(config.filter_value, filterOp, filterType);
+  const filterValue = isSkill ? config.filter_value : coerceFilterValue(
+    config.filter_value,
+    filterOp,
+    filterType,
+  );
   const attributeValueTypes = config.attribute_value_types;
   if (attributeValueTypes !== undefined) {
     if (

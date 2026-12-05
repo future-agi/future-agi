@@ -117,12 +117,9 @@ const AddNewDataset = ({
         // The global mutation handler leaves 429s to the websocket alert.
         // Show the refusal to the submitting user even without a connection.
         if (error?.statusCode !== RESPONSE_CODES.LIMIT_REACHED) return;
-        enqueueSnackbar(
-          getSafeActionErrorMessage(error, "Unable to create dataset."),
-          {
-            variant: "error",
-          },
-        );
+        enqueueSnackbar(getSafeActionErrorMessage(error, "Unable to create dataset."), {
+          variant: "error",
+        });
       },
       onSuccess: (res) => {
         const result = res?.data?.result;

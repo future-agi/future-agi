@@ -12,11 +12,7 @@
  */
 export const SIMULATION_COLUMNS = [
   { field: "task", headerName: "Task", dataType: "text" },
-  {
-    field: "expected_outcome",
-    headerName: "Expected outcome",
-    dataType: "text",
-  },
+  { field: "expected_outcome", headerName: "Expected outcome", dataType: "text" },
   { field: "persona", headerName: "Persona", dataType: "text" },
   { field: "transcript", headerName: "Transcript", dataType: "text" },
   { field: "agent_response", headerName: "Agent response", dataType: "text" },
@@ -70,10 +66,7 @@ export const simulationPreviewData = (env, envState, agentType) => {
     // Display path is scenario.columns.<name>; the key is the id the mapping
     // persists, which for this prototype is the field name itself.
     scenario_columns: Object.fromEntries(
-      SIMULATION_COLUMNS.map((c) => [
-        c.field,
-        { name: c.field, type: "string" },
-      ]),
+      SIMULATION_COLUMNS.map((c) => [c.field, { name: c.field, type: "string" }]),
     ),
     scenario_summaries: scenarios.map((sc, i) => ({
       id: sc.id || `scenario-${i}`,

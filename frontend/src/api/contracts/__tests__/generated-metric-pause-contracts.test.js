@@ -10,8 +10,7 @@ import {
 const contracts = [
   [
     "list",
-    TracerDerivedMetricsListResponse.shape.results.element.shape
-      .calculation_paused,
+    TracerDerivedMetricsListResponse.shape.results.element.shape.calculation_paused,
   ],
   ["detail", TracerDerivedMetricsReadResponse.shape.calculation_paused],
   ["update", TracerDerivedMetricsUpdateResponse.shape.calculation_paused],

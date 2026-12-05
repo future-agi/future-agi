@@ -70,15 +70,13 @@ describe("groupFlattenedMessageAttrs", () => {
   });
 
   it("ignores a bare prefix with no message index", () => {
-    expect(groupFlattenedMessageAttrs({ "llm.input_messages": [] })).toEqual(
-      [],
-    );
+    expect(groupFlattenedMessageAttrs({ "llm.input_messages": [] })).toEqual([]);
   });
 
   it("ignores a prefixed key that has an index but no property", () => {
-    expect(groupFlattenedMessageAttrs({ "llm.input_messages.0": "x" })).toEqual(
-      [],
-    );
+    expect(
+      groupFlattenedMessageAttrs({ "llm.input_messages.0": "x" }),
+    ).toEqual([]);
   });
 
   it("ignores non-message attributes", () => {

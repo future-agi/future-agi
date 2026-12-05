@@ -287,8 +287,7 @@ const DrawerBottom = ({
           aria-label="basic tabs example"
           textColor="primary"
           indicatorColor="primary"
-          sx={{
-            boxShadow: "none",
+          sx={{ boxShadow: "none",
             marginLeft: "2%",
             marginRight: 1,
             "& .MuiTab-root": {

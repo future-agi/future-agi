@@ -260,13 +260,7 @@ export const EVAL_CATALOG = [
   },
 ];
 
-export const EVAL_CATEGORIES = [
-  "Outcome",
-  "Safety",
-  "Behaviour",
-  "Quality",
-  "Performance",
-];
+export const EVAL_CATEGORIES = ["Outcome", "Safety", "Behaviour", "Quality", "Performance"];
 
 /**
  * Filter helper — for a given environment, return the evals that actually
@@ -276,8 +270,7 @@ export const evalsForEnv = (env) => {
   const surface = env?.surface || null;
   return EVAL_CATALOG.filter((e) => {
     if (e.appliesTo === "all") return true;
-    if (Array.isArray(e.appliesTo))
-      return !surface || e.appliesTo.includes(surface);
+    if (Array.isArray(e.appliesTo)) return !surface || e.appliesTo.includes(surface);
     return false;
   });
 };

@@ -57,10 +57,7 @@ function templatizeText(text, variables) {
   if (!text || !variables) return text;
   let result = text;
   const entries = Object.entries(variables)
-    .filter(
-      ([, val]) =>
-        val != null && String(val).trim().length >= MIN_TEMPLATIZE_LEN,
-    )
+    .filter(([, val]) => val != null && String(val).trim().length >= MIN_TEMPLATIZE_LEN)
     .sort((a, b) => String(b[1]).length - String(a[1]).length);
   for (const [name, value] of entries) {
     const strVal = String(value);

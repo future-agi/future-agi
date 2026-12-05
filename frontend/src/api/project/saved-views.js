@@ -93,8 +93,7 @@ export const buildUpdateSavedViewPayload = (data) => {
 export const getOwnViewNames = (views, currentUserId) =>
   (views ?? [])
     .filter(
-      (v) =>
-        currentUserId && String(v.created_by?.id) === String(currentUserId),
+      (v) => currentUserId && String(v.created_by?.id) === String(currentUserId),
     )
     .map((v) => v.name);
 

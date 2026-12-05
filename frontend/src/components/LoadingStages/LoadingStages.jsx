@@ -103,8 +103,7 @@ const LoadingStages = ({
                 }}
               >
                 <div className="icon-wrapper">
-                  <SvgColor
-                    width={24}
+                  <SvgColor width={24}
                     // @ts-ignore
                     src={step.icon}
                     className="icon-image"

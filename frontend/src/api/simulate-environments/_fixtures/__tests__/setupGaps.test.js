@@ -7,10 +7,7 @@ const env = {
     { name: "lookup_account", desc: "Reads the caller's account." },
     { name: "issue_refund", desc: "Refunds a charge." },
   ],
-  rules: [
-    "Never disclose another caller's data.",
-    "Only refund verified callers.",
-  ],
+  rules: ["Never disclose another caller's data.", "Only refund verified callers."],
 };
 
 describe("setupGaps", () => {
@@ -30,9 +27,7 @@ describe("setupGaps", () => {
 
   it("stays free of blocking gaps whether or not evals are present", () => {
     expect(gapCounts(setupGaps(env, { evals: [] })).blocking).toBe(0);
-    expect(
-      gapCounts(setupGaps(env, { evals: [{ id: "task_success" }] })).blocking,
-    ).toBe(0);
+    expect(gapCounts(setupGaps(env, { evals: [{ id: "task_success" }] })).blocking).toBe(0);
   });
 
   it("flips a gap to resolved when gapsResolved answers it", () => {

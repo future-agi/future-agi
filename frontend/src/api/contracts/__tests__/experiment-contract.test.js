@@ -41,9 +41,7 @@ describe.each([
     expect(config.safeParse({ temperature: "hot" }).success).toBe(false);
     expect(config.safeParse({ temperature: 3 }).success).toBe(false);
     expect(config.safeParse({ tool_choice: "invalid" }).success).toBe(false);
-    expect(config.parse({ response_format: "text" }).response_format).toBe(
-      "text",
-    );
+    expect(config.parse({ response_format: "text" }).response_format).toBe("text");
   });
 });
 
@@ -70,27 +68,27 @@ const MINIMAL_PAYLOAD = {
 const FULL_PROMPT_CONFIG_ITEM = {
   id: "00000000-0000-0000-0000-000000000002",
   name: "gpt config",
-  model: "turing_large", // bare string — this was the original bug
+  model: "turing_large",            // bare string — this was the original bug
   model_params: {
     temperature: 0.7,
     max_tokens: 1000,
     response_format: "json_object", // string response_format
-    custom_provider_key: "value", // unknown provider-specific key
+    custom_provider_key: "value",   // unknown provider-specific key
   },
   configuration: {
     tool_choice: "auto",
-    custom_field: "custom_value", // unknown key must pass through
+    custom_field: "custom_value",   // unknown key must pass through
   },
   output_format: "string",
   messages: [
     {
       role: "user",
-      content: "Hello, world!", // string content — the other original bug
-      id: "client-generated-id", // client-side id used as React key
+      content: "Hello, world!",     // string content — the other original bug
+      id: "client-generated-id",    // client-side id used as React key
     },
     {
       role: "assistant",
-      content: [{ type: "text", text: "Hi" }], // array content
+      content: [{ type: "text", text: "Hi" }],  // array content
     },
   ],
 };
@@ -112,12 +110,7 @@ describe("ModelHubExperimentsV2CreateBody generated zod contract", () => {
   it("accepts a model-spec object model", () => {
     const result = ModelHubExperimentsV2CreateBody.safeParse({
       ...MINIMAL_PAYLOAD,
-      prompt_config: [
-        {
-          ...FULL_PROMPT_CONFIG_ITEM,
-          model: { name: "gpt-4o", version: "2024" },
-        },
-      ],
+      prompt_config: [{ ...FULL_PROMPT_CONFIG_ITEM, model: { name: "gpt-4o", version: "2024" } }],
     });
     expect(result.success).toBe(true);
   });

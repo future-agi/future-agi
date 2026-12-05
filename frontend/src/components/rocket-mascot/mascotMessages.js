@@ -74,5 +74,4 @@ export const FAILED_MESSAGES = [
   "A cosmic ray flipped a bit. Happens.",
 ];
 
-export const pickRandom = (list) =>
-  list[Math.floor(Math.random() * list.length)];
+export const pickRandom = (list) => list[Math.floor(Math.random() * list.length)];

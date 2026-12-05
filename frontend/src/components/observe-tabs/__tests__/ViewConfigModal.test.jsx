@@ -218,12 +218,7 @@ describe("ViewConfigModal — duplicate-name guard", () => {
   it("allows a name that only another user's shared view holds (per-user scope)", async () => {
     savedViewsResult = {
       custom_views: [
-        {
-          id: "1",
-          name: "Latency",
-          tab_type: "traces",
-          created_by: { id: "u2" },
-        },
+        { id: "1", name: "Latency", tab_type: "traces", created_by: { id: "u2" } },
       ],
     };
     renderWithCtx(() => ({}));
@@ -294,9 +289,7 @@ describe("ViewConfigModal — duplicate-name guard", () => {
     // Invoke the onError callback the component supplied to the mutation.
     const { onError } = mockCreate.mock.calls[0][1];
     onError({
-      response: {
-        data: { message: "A view named 'Race View' already exists." },
-      },
+      response: { data: { message: "A view named 'Race View' already exists." } },
     });
     expect(enqueueSnackbar).toHaveBeenCalledWith(
       "A view named 'Race View' already exists.",

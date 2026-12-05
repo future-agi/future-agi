@@ -1,18 +1,9 @@
 export const matchesEvalSearch = (evalRow, query) => {
-  const needle = String(query || "")
-    .trim()
-    .toLowerCase();
+  const needle = String(query || "").trim().toLowerCase();
   if (!needle) return true;
-  if (
-    String(evalRow?.eval_name || "")
-      .toLowerCase()
-      .includes(needle)
-  )
-    return true;
+  if (String(evalRow?.eval_name || "").toLowerCase().includes(needle)) return true;
   return (evalRow?.spans || []).some((span) =>
-    String(span?.span_name || "")
-      .toLowerCase()
-      .includes(needle),
+    String(span?.span_name || "").toLowerCase().includes(needle),
   );
 };
 
