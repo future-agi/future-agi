@@ -64,6 +64,23 @@ const conjuncts = (condition) => {
   return terms;
 };
 
+// True when a condition can hold only for a merge group: the merge_group
+// comparison is one of its top-level AND terms and nothing is ORed at the top.
+const mergeGroupOnly = (condition) =>
+  (conjuncts(condition) ?? []).includes("github.event_name == 'merge_group'");
+
+test("only a condition ANDed with merge_group counts as merge-group-only", () => {
+  assert.equal(mergeGroupOnly("github.event_name == 'merge_group' && vars.MERGE_GROUP_SCOPE == 'on'"), true);
+  assert.equal(mergeGroupOnly("${{ github.event_name == 'merge_group' }}"), true);
+  assert.equal(mergeGroupOnly("vars.X == 'on' && github.event_name == 'merge_group'"), true);
+  // Reachable from a pull request: an OR at the top, or no merge_group term.
+  assert.equal(mergeGroupOnly("github.event_name == 'merge_group' || github.event_name == 'pull_request'"), false);
+  assert.equal(mergeGroupOnly("github.event_name == 'merge_group' && vars.X == 'on' || always()"), false);
+  assert.equal(mergeGroupOnly("(github.event_name == 'merge_group' || github.event_name == 'push')"), false);
+  assert.equal(mergeGroupOnly("github.event_name != 'pull_request'"), false);
+  assert.equal(mergeGroupOnly(undefined), false);
+});
+
 // Concurrency, unchanged by the draft condition. Either way a draft's run never
 // cancels the ready_for_review run, which is always the newer one.
 //   BY_REF:  one group per pull request; any newer pull request run (the
@@ -413,11 +430,7 @@ for (const [file, spec] of Object.entries(WORKFLOWS)) {
     if (!spec.notice) {
       // A changes job that runs for merge groups only never sees a draft.
       if (jobs.changes !== undefined)
-        assert.match(
-          flat(jobs.changes.if),
-          /^github\.event_name == 'merge_group'( && |$)/,
-          `${file} has a changes job: give it the notice step`,
-        );
+        assert.ok(mergeGroupOnly(jobs.changes.if), `${file} has a changes job: give it the notice step`);
       return;
     }
     const notice = jobs.changes.steps.filter((step) => step.name === NOTICE_STEP);
