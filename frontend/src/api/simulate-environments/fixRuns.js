@@ -44,6 +44,7 @@ export const fixRunKey = (fixId) => ["agent-fix-run", fixId];
 export const WORKSPACE_FIX_RUNS_KEY = ["agent-fix-runs", "workspace"];
 export const workspaceFixRunsKey = ({
   envId,
+  agentDefinitionId = "",
   page,
   pageSize,
   states,
@@ -51,7 +52,12 @@ export const workspaceFixRunsKey = ({
 }) => [
   ...WORKSPACE_FIX_RUNS_KEY,
   // The filters, which name the list; then the page within it.
-  { envId: envId || "", states: states.join(","), search },
+  {
+    envId: envId || "",
+    ...(agentDefinitionId ? { agentDefinitionId } : {}),
+    states: states.join(","),
+    search,
+  },
   page,
   pageSize,
 ];
@@ -71,15 +77,23 @@ export const fixPollInterval = (fix) =>
 
 // One server page, 1-based, as { results, count }; with states, only the fixes
 // in them, counted alone. Without envId, the epochs of every environment in the
-// workspace; `search` matches an environment's or an agent's name.
+// workspace (or of `agentDefinitionId` alone); `search` matches an environment's
+// or an agent's name.
 export async function listFixRuns(
   envId,
-  { page = 1, limit = FIX_RUNS_PAGE_SIZE, states = [], search = "" } = {},
+  {
+    page = 1,
+    limit = FIX_RUNS_PAGE_SIZE,
+    states = [],
+    search = "",
+    agentDefinitionId = "",
+  } = {},
 ) {
   // A design's environment has no fixes; it isn't on the server yet.
   if (isDesignEnvId(envId)) return { results: [], count: 0 };
   const params = { page, limit };
   if (envId) params.environment_id = envId;
+  if (agentDefinitionId) params.agent_definition_id = agentDefinitionId;
   if (states.length) params.state = states.join(",");
   if (search) params.search = search;
   const res = await axios.get(endpoints.agentFixRuns.list(), { params });
@@ -139,25 +153,36 @@ export function useEnvironmentFixRuns(
   });
 }
 
-// The Epochs page: the epochs of every environment in the workspace, or of
-// `envId` alone, as useEnvironmentFixRuns reads them. `environmentCounts` says
-// how many each environment on the page has across every page.
+// The Epochs page (and an agent's Epochs tab): the epochs of every environment
+// in the workspace, or of `envId` / `agentDefinitionId` alone, as
+// useEnvironmentFixRuns reads them. `environmentCounts` says how many each
+// environment on the page has across every page.
 export function useWorkspaceFixRuns({
   envId = "",
+  agentDefinitionId = "",
   page = 0,
   pageSize = FIX_RUNS_PAGE_SIZE,
   states = [],
   search = "",
+  enabled = true,
 } = {}) {
-  const key = workspaceFixRunsKey({ envId, page, pageSize, states, search });
-  return useFixRunsList({
-    key,
+  const key = workspaceFixRunsKey({
     envId,
+    agentDefinitionId,
     page,
     pageSize,
     states,
     search,
-    enabled: true,
+  });
+  return useFixRunsList({
+    key,
+    envId,
+    agentDefinitionId,
+    page,
+    pageSize,
+    states,
+    search,
+    enabled,
     // The filters name the list (workspaceFixRunsKey); the page does not.
     listOf: (k) => JSON.stringify(k[WORKSPACE_FIX_RUNS_KEY.length]),
   });
@@ -166,6 +191,7 @@ export function useWorkspaceFixRuns({
 function useFixRunsList({
   key,
   envId,
+  agentDefinitionId = "",
   page,
   pageSize,
   states,
@@ -176,10 +202,16 @@ function useFixRunsList({
   const { allowed, isLoading: capabilityLoading } = useFeatureAllowed(
     CAPABILITY.FIX_MY_AGENT,
   );
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: key,
     queryFn: () =>
-      listFixRuns(envId, { page: page + 1, limit: pageSize, states, search }),
+      listFixRuns(envId, {
+        page: page + 1,
+        limit: pageSize,
+        states,
+        search,
+        agentDefinitionId,
+      }),
     enabled: allowed && enabled,
     // The list says why it failed, and steps back from a page past the end
     // at once: no toast, and no retry of a 404.
@@ -209,6 +241,7 @@ function useFixRunsList({
     isLoading: capabilityLoading || isLoading,
     // A page past the end answers 404: the list's page can step back.
     error,
+    refetch,
   };
 }
 
@@ -324,6 +357,98 @@ export function useRetryFixRun(fix) {
     meta: { errorHandled: true },
     mutationFn: () => retryFixRun(fix.id),
     onSuccess: () => refreshFix(queryClient, fix),
+  });
+}
+
+export async function toggleNotifyFixRun(fixId, enabled) {
+  const body = enabled == null ? {} : { enabled: Boolean(enabled) };
+  const res = await axios.post(endpoints.agentFixRuns.notify(fixId), body);
+  return res.data;
+}
+
+export function useToggleNotifyFixRun(fix) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: (enabled) => toggleNotifyFixRun(fix.id, enabled),
+    onSuccess: (data) => {
+      if (data && typeof data.notify_me === "boolean") {
+        queryClient.setQueryData(fixRunKey(fix.id), (prev) =>
+          prev ? { ...prev, notify_me: data.notify_me } : prev,
+        );
+      }
+      refreshFix(queryClient, fix);
+    },
+  });
+}
+
+export async function continueFixRun(
+  fixId,
+  { budgetCredits, notifyMe = false },
+) {
+  const body = {
+    budget_credits: budgetCredits,
+    ...(notifyMe ? { notify_me: true } : {}),
+  };
+  const res = await axios.post(endpoints.agentFixRuns.continueRun(fixId), body);
+  return res.data;
+}
+
+export function useContinueFixRun(fix) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: (opts) => continueFixRun(fix.id, opts),
+    onSuccess: () => refreshFix(queryClient, fix),
+  });
+}
+
+export async function recheckFixRun(fixId, { notifyMe = false } = {}) {
+  const body = notifyMe ? { notify_me: true } : {};
+  const res = await axios.post(endpoints.agentFixRuns.recheck(fixId), body);
+  return res.data;
+}
+
+export function useRecheckFixRun(fix) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: (opts) => recheckFixRun(fix.id, opts),
+    onSuccess: () => refreshFix(queryClient, fix),
+  });
+}
+
+export async function setFixRunDisposition(fixId, closedAs) {
+  const res = await axios.post(endpoints.agentFixRuns.disposition(fixId), {
+    closed_as: closedAs ?? null,
+  });
+  return res.data;
+}
+
+export function useSetFixRunDisposition(fix) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: (closedAs) => setFixRunDisposition(fix.id, closedAs),
+    onSuccess: (updated) => {
+      if (updated?.id) {
+        queryClient.setQueryData(fixRunKey(updated.id), (prev) =>
+          prev
+            ? {
+                ...prev,
+                closed_as: updated.closed_as ?? null,
+                closed_at: updated.closed_at ?? null,
+                closed_by: updated.closed_by ?? null,
+                continuable:
+                  typeof updated.continuable === "boolean"
+                    ? updated.continuable
+                    : prev.continuable,
+              }
+            : prev,
+        );
+      }
+      refreshFix(queryClient, fix);
+    },
   });
 }
 
