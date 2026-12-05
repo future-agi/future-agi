@@ -952,7 +952,7 @@ Combines with provider-key rotation (`POST /-/admin/providers/{id}/rotate` · `/
 
 | Capability | Detail |
 |---|---|
-| **Upstream header scrubbing** | Strips provider-identifying headers before returning to client — for OpenAI, strips `openai-organization`, `openai-processing-ms`, `openai-version`, `x-request-id` ([`providers/openai/openai.go`](./internal/providers/openai/openai.go)) |
+| **Upstream header scrubbing** | Strips provider-identifying headers before returning to client — for OpenAI, strips `openai-organization`, `openai-processing-ms`, `openai-version`, `x-request-id`. Assistants and Vector Stores proxy responses drop `openai-organization` and carry the gateway's own request id as `x-request-id` ([`providers/openai/openai.go`](./internal/providers/openai/openai.go)) |
 | **Anthropic prompt-caching passthrough** | `cache_control` blocks preserved in the OpenAI ↔ Anthropic translator ([`translation/anthropic/types.go`](./internal/translation/anthropic/types.go)) |
 | **Accurate tokenizer** | Token counting package at [`internal/tokenizer/`](./internal/tokenizer/) |
 | **Hot config reload** | `POST /-/reload` reloads providers / keys / routes |
