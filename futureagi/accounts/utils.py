@@ -304,8 +304,14 @@ def is_work_email(email):
             "SAML authentication is required for your organization. Please log in using SAML."
         )
 
-    # Extract the domain part from the email
+    # Extract the domain part from the email, in the form sign-up counts it
+    # under (accounts.views.signup._signup_email_domain): a full-width or
+    # other compatibility spelling of a free provider is that provider.
     domain = email.split("@")[-1]
+    try:
+        domain = domain.encode("idna").decode("ascii")
+    except UnicodeError:
+        pass
 
     if domain in free_domains:
         return False
