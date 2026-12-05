@@ -100,7 +100,7 @@ class WhyEventSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(choices=LANES)
     at = serializers.DateTimeField()
     label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
-    ramp =WhyRampPointSerializer(many=True, allow_null=True)
+    ramp = WhyRampPointSerializer(many=True, allow_null=True)
     origin = serializers.CharField()
     ref = serializers.CharField(allow_blank=True)
     diff = serializers.JSONField(allow_null=True)
