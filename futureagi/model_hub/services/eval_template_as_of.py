@@ -119,11 +119,12 @@ def apply_version_to_template(template, version) -> list[str]:
     names for ``template.save(update_fields=...)``.
     """
     fields_to_update = ["config", "criteria", "updated_at"]
-    template.config = version.config_snapshot or {}
-    template.criteria = version.criteria or ""
+    template.config = getattr(version, "config_snapshot", None) or {}
+    template.criteria = getattr(version, "criteria", None) or ""
 
-    if version.model:
-        template.model = version.model
+    version_model = getattr(version, "model", None)
+    if version_model:
+        template.model = version_model
         fields_to_update.append("model")
 
     # Realign eval_type column with restored config so detail view (column)
@@ -139,12 +140,15 @@ def apply_version_to_template(template, version) -> list[str]:
         if isinstance(restored_eval_type_id, str)
         else None
     )
-    if restored_eval_type and template.eval_type != restored_eval_type:
+    if (
+        restored_eval_type
+        and getattr(template, "eval_type", None) != restored_eval_type
+    ):
         template.eval_type = restored_eval_type
         fields_to_update.append("eval_type")
 
     for snap in VERSION_SNAPSHOT_FIELDS:
-        value = getattr(version, snap.name)
+        value = getattr(version, snap.name, None)
         if value is None:
             continue
         if snap.transform is not None:
@@ -153,6 +157,11 @@ def apply_version_to_template(template, version) -> list[str]:
         fields_to_update.append(snap.name)
 
     return fields_to_update
+
+
+def is_template_version_copy(template) -> bool:
+    """Return whether ``template`` was produced by ``template_as_of_version``."""
+    return getattr(template, "save", None) is _refuse_write
 
 
 def template_as_of_version(
@@ -166,11 +175,13 @@ def template_as_of_version(
     the database.
     """
     as_of = copy.deepcopy(template)
-    if version is not None and template.template_type != COMPOSITE:
+    if version is not None and getattr(template, "template_type", None) != COMPOSITE:
         apply_version_to_template(as_of, version)
-    as_of.config = copy.deepcopy(as_of.config)
-    as_of.choices = copy.deepcopy(as_of.choices)
-    as_of.choice_scores = copy.deepcopy(as_of.choice_scores)
+    as_of.config = copy.deepcopy(getattr(as_of, "config", None))
+    if hasattr(as_of, "choices"):
+        as_of.choices = copy.deepcopy(as_of.choices)
+    if hasattr(as_of, "choice_scores"):
+        as_of.choice_scores = copy.deepcopy(as_of.choice_scores)
     for write_method in ("save", "delete"):
         setattr(as_of, write_method, _refuse_write)
     return as_of

@@ -301,18 +301,10 @@ def process_single_evaluation(user_eval_metric):
         "dataset_id": str(user_eval_metric.dataset.id),
         "source": "dataset",
     }
-    try:
-        version = EvalTemplateVersion.objects.resolve_for_metric(user_eval_metric)
-        if version:
-            source_configs["version_id"] = str(version.id)
-            source_configs["version_number"] = version.version_number
-    except Exception:
-        logger.warning(
-            "version_tracking_failed",
-            path="dataset_eval",
-            eval_id=str(eval_id),
-            exc_info=True,
-        )
+    version = EvalTemplateVersion.objects.resolve_for_metric(user_eval_metric)
+    if version:
+        source_configs["version_id"] = str(version.id)
+        source_configs["version_number"] = version.version_number
 
     runner = EvaluationRunner(
         user_eval_metric_id=user_eval_metric.id,

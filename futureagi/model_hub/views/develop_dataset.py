@@ -12996,25 +12996,15 @@ def run_evaluation_task(evaluation_data):
                     runner_source_configs.setdefault("source", "dataset")
                     # Stamp which eval version will run — pinned wins, else
                     # the template default (resolve_for_metric).
-                    try:
-                        version = EvalTemplateVersion.objects.resolve_for_metric(metric)
-                        if version:
-                            # Pin queued runners to the same immutable version we
-                            # stamp below. Re-resolving the default in each row's
-                            # constructor can execute a newly activated version.
-                            runner_args["version_number"] = version.version_number
-                            runner_source_configs.setdefault(
-                                "version_id", str(version.id)
-                            )
-                            runner_source_configs.setdefault(
-                                "version_number", version.version_number
-                            )
-                    except Exception:
-                        logger.warning(
-                            "version_tracking_failed",
-                            path="dataset_batch_eval",
-                            metric_id=str(metric_id),
-                            exc_info=True,
+                    version = EvalTemplateVersion.objects.resolve_for_metric(metric)
+                    if version:
+                        # Pin queued runners to the same immutable version we
+                        # stamp below. Re-resolving the default in each row's
+                        # constructor can execute a newly activated version.
+                        runner_args["version_number"] = version.version_number
+                        runner_source_configs.setdefault("version_id", str(version.id))
+                        runner_source_configs.setdefault(
+                            "version_number", version.version_number
                         )
                     runner_args["source_configs"] = runner_source_configs
 

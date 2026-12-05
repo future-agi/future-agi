@@ -139,8 +139,18 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
     )
     from evaluations.constants import FUTUREAGI_EVAL_TYPES
     from evaluations.engine import EvalRequest, run_eval
+    from evaluations.engine import instance as eval_instance_module
+    from evaluations.engine.version_switch import build_from_version_enabled
+    from model_hub.services.eval_template_as_of import template_as_of_version
 
-    eval_type_id = eval_template.config.get("eval_type_id")
+    user_org = getattr(user, "organization", None)
+    if build_from_version_enabled():
+        resolved_version = eval_instance_module.resolve_version(
+            eval_template, organization=user_org
+        )
+        eval_template = template_as_of_version(eval_template, resolved_version)
+
+    eval_type_id = (eval_template.config or {}).get("eval_type_id")
     if not eval_type_id:
         raise ValueError(
             f"eval_type_id not found in EvalTemplate config for {eval_template.name}"
@@ -194,7 +204,6 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
     gt_inputs = dict(inputs) if inputs else {}
     from model_hub.services.ground_truth_service import GroundTruthService
 
-    user_org = getattr(user, "organization", None)
     GroundTruthService.inject_context(
         gt_inputs,
         eval_template,

@@ -50,13 +50,19 @@ def _run_external_platform_evaluation(
 
 
 def _log_and_deduct_cost_for_external_eval(
-    config: ExternalEvalConfig, is_futureagi_eval: bool, emit_usage: bool = True
+    config: ExternalEvalConfig,
+    is_futureagi_eval: bool,
+    emit_usage: bool = True,
+    eval_template=None,
 ):
     log_config = dict(config.config or {})
     log_config["is_futureagi_eval"] = is_futureagi_eval
 
+    template_for_billing = (
+        eval_template if eval_template is not None else config.eval_template
+    )
     api_call_type = _get_api_call_type(
-        config.model, template=config.eval_template, runtime_config=config.config
+        config.model, template=template_for_billing, runtime_config=config.config
     )
 
     # Pre-check: enforce free tier limits
@@ -216,7 +222,18 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
         _execute_composite_on_external_platform(config)
         return
 
-    eval_type_id = eval_template.config.get("eval_type_id")
+    from evaluations.engine import instance as eval_instance_module
+    from evaluations.engine.version_switch import build_from_version_enabled
+    from model_hub.services.eval_template_as_of import template_as_of_version
+
+    resolved_version = None
+    if build_from_version_enabled():
+        resolved_version = eval_instance_module.resolve_version(
+            eval_template, organization=config.organization
+        )
+        eval_template = template_as_of_version(eval_template, resolved_version)
+
+    eval_type_id = (eval_template.config or {}).get("eval_type_id")
 
     if not eval_type_id:
         raise ValueError(
@@ -234,7 +251,7 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
     # An unknown Jev model fails before anything is logged, billed or run.
     reject_unknown_jev_model(model)
     api_call_log_row = _log_and_deduct_cost_for_external_eval(
-        config, futureagi_eval, emit_usage=False
+        config, futureagi_eval, emit_usage=False, eval_template=eval_template
     )
 
     runner = EvaluationRunner(
@@ -246,6 +263,7 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
         organization_id=config.organization.id,
         workspace_id=config.workspace.id if config.workspace else None,
     )
+    runner._resolved_version = resolved_version
     runner.eval_template = eval_template
     from evaluations.engine.registry import get_eval_class
 

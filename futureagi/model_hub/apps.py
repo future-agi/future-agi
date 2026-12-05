@@ -330,6 +330,9 @@ class ModelHubConfig(AppConfig):
                     dispatch_uid="model_hub_seed_default_prompt_labels",
                 )
         logger.info("Mutation-free startup; no implicit seed or schema setup")
+        from evaluations.engine.version_switch import log_eval_version_switch_state
+
+        log_eval_version_switch_state()
 
 
 ##################################################

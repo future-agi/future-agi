@@ -111,8 +111,34 @@ def run_eval(request: EvalRequest) -> EvalResult:
     Raises:
         ValueError: If eval_type_id is missing or evaluator class not found
     """
+    from evaluations.engine import instance as instance_module
+    from evaluations.engine.version_switch import build_from_version_enabled
+    from model_hub.services.eval_template_as_of import (
+        is_template_version_copy,
+        template_as_of_version,
+    )
+
     eval_template = request.eval_template
-    eval_type_id = eval_template.config.get("eval_type_id")
+    resolved_version_kwargs: dict[str, Any] = {}
+    if (
+        build_from_version_enabled()
+        and not request.use_working_copy
+        and not is_template_version_copy(eval_template)
+    ):
+        org = None
+        if request.organization_id:
+            from accounts.models.organization import Organization
+
+            org = Organization.objects.filter(id=request.organization_id).first()
+        elif getattr(eval_template, "organization", None):
+            org = eval_template.organization
+        resolved_version = instance_module.resolve_version(
+            eval_template, request.version_number, org
+        )
+        eval_template = template_as_of_version(eval_template, resolved_version)
+        resolved_version_kwargs["resolved_version"] = resolved_version
+
+    eval_type_id = (eval_template.config or {}).get("eval_type_id")
 
     if not eval_type_id:
         raise ValueError(
@@ -143,6 +169,7 @@ def run_eval(request: EvalRequest) -> EvalResult:
         version_number=request.version_number,
         is_futureagi=is_futureagi,
         use_working_copy=request.use_working_copy,
+        **resolved_version_kwargs,
     )
 
     # Use criteria from request if provided, else from instance creation

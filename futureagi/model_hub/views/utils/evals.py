@@ -16,7 +16,7 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
 )
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from model_hub.models.choices import ModelChoices
-from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
+from model_hub.models.evals_metric import EvalTemplate
 from model_hub.services.ground_truth_service import GroundTruthService
 from model_hub.utils.eval_input_validation import (
     EvalConfigError,
@@ -86,6 +86,23 @@ def run_eval_func(
     use_working_copy = bool(kwargs.get("use_working_copy", False))
     if use_working_copy and kwargs.get("resolved_version") is not None:
         raise ValueError("Cannot specify resolved_version when use_working_copy=True.")
+
+    from evaluations.engine import instance as eval_instance_module
+    from evaluations.engine.version_switch import build_from_version_enabled
+    from model_hub.services.eval_template_as_of import template_as_of_version
+
+    tracked_version = None
+    if not use_working_copy:
+        passed_version = kwargs.get("resolved_version")
+        if passed_version is not None and not getattr(passed_version, "deleted", False):
+            tracked_version = passed_version
+        else:
+            tracked_version = eval_instance_module.resolve_version(
+                template, organization=org
+            )
+        if build_from_version_enabled():
+            template = template_as_of_version(template, tracked_version)
+
     api_call_log_row = None
     try:
         # Agent-type evals need the ee/ AgentEvaluator. Gate via the
@@ -206,6 +223,7 @@ def run_eval_func(
         #     return get_error_message("INSUFFICIENT_CREDITS") if api_call_log_row.status == 'insufficient_credits' else get_error_message("RATE_LIMIT_REACHED")
 
         # runner.load_user_eval_metric()
+        runner._resolved_version = tracked_version
         runner.eval_template = template
         if "mapping" in data_config:
             data_config.pop("mapping")
@@ -295,23 +313,9 @@ def run_eval_func(
             source_config["working_copy"] = True
             source_config["version_id"] = None
             source_config["version_number"] = None
-        else:
-            # Stamp which eval version produced this result so the Usage tab can
-            # show it per row. Callers that already resolved a version (e.g. a
-            # pinned composite child) pass it in; otherwise the template default.
-            tracked_version = kwargs.get("resolved_version")
-            if not tracked_version:
-                try:
-                    tracked_version = EvalTemplateVersion.objects.get_default(template)
-                except Exception:
-                    logger.warning(
-                        "version_tracking_failed",
-                        template_id=str(template.id),
-                        exc_info=True,
-                    )
-            if tracked_version:
-                source_config["version_id"] = str(tracked_version.id)
-                source_config["version_number"] = tracked_version.version_number
+        elif tracked_version:
+            source_config["version_id"] = str(tracked_version.id)
+            source_config["version_number"] = tracked_version.version_number
 
         try:
             from ee.usage.schemas.event_types import BillingEventType
@@ -691,6 +695,7 @@ def process_eval_for_single_row(
 ):
     try:
         close_old_connections()
+        eval_template = runner._prepare_template(eval_template)
         runner.eval_template = eval_template
         eval_instance = runner._create_eval_instance(
             config=data_config,

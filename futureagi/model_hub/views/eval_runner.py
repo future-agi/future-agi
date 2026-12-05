@@ -1066,17 +1066,9 @@ class EvaluationRunner:
         if not self.use_working_copy and self.version_number is None:
             # Resolve the version that will actually run (pinned wins, else
             # template default) so run records and usage logs agree.
-            try:
-                self._resolved_version = EvalTemplateVersion.objects.resolve_for_metric(
-                    self.user_eval_metric
-                )
-            except Exception:
-                logger.warning(
-                    "version_tracking_failed",
-                    path="eval_runner",
-                    user_eval_metric_id=str(self.user_eval_metric_id),
-                    exc_info=True,
-                )
+            self._resolved_version = EvalTemplateVersion.objects.resolve_for_metric(
+                self.user_eval_metric
+            )
             if self._resolved_version:
                 self.version_number = self._resolved_version.version_number
 
@@ -1084,19 +1076,82 @@ class EvaluationRunner:
             self.user_eval_metric.status = StatusType.RUNNING.value
             self.user_eval_metric.save(update_fields=["status"])
 
-    def _get_effective_eval_config(self):
-        """Return template config with the resolved version snapshot applied.
+    def _prepare_template(self, template):
+        """Return an unsaveable versioned template copy when the rollout switch is on."""
+        if template is None:
+            return None
+        from evaluations.engine import instance as eval_instance_module
+        from evaluations.engine.version_switch import build_from_version_enabled
+        from model_hub.services.eval_template_as_of import (
+            is_template_version_copy,
+            template_as_of_version,
+        )
 
-        The overlay covers only the config *dict* — model-level attributes
-        (`choice_scores`, `choices`, `criteria`, `multi_choice`) are still
-        read from the live `self.eval_template`. Callers that need those
-        should not assume this fully represents the pinned version.
-
-        Memoized on `self` — invariant across rows within a single run,
-        invalidated automatically when `self.eval_template` or
-        `self._resolved_version` identity changes.
-        """
         use_working_copy = bool(getattr(self, "use_working_copy", False))
+        if not build_from_version_enabled() or use_working_copy:
+            return template
+        if is_template_version_copy(template):
+            return template
+
+        resolved_version = getattr(self, "_resolved_version", None)
+        template_pk = getattr(template, "pk", None)
+        if (
+            resolved_version is None
+            or getattr(resolved_version, "eval_template_id", None) != template_pk
+        ):
+            version_number = getattr(self, "version_number", None)
+            metric = getattr(self, "user_eval_metric", None)
+            if version_number is not None:
+                org_id = getattr(self, "organization_id", None)
+                if org_id:
+                    from accounts.models.organization import Organization
+
+                    org = Organization.objects.filter(id=org_id).first()
+                else:
+                    org = getattr(template, "organization", None)
+                resolved_version = eval_instance_module.resolve_version(
+                    template, version_number=version_number, organization=org
+                )
+                self.version_number = (
+                    resolved_version.version_number if resolved_version else None
+                )
+            elif (
+                metric is not None
+                and getattr(metric, "template_id", None) == template_pk
+            ):
+                resolved_version = EvalTemplateVersion.objects.resolve_for_metric(
+                    metric
+                )
+                if resolved_version:
+                    self.version_number = resolved_version.version_number
+            else:
+                org_id = getattr(self, "organization_id", None)
+                if org_id:
+                    from accounts.models.organization import Organization
+
+                    org = Organization.objects.filter(id=org_id).first()
+                else:
+                    org = getattr(template, "organization", None)
+                resolved_version = eval_instance_module.resolve_version(
+                    template, version_number=None, organization=org
+                )
+            self._resolved_version = resolved_version
+
+        return template_as_of_version(template, resolved_version)
+
+    def _get_effective_eval_config(self):
+        """Return template config with the resolved version applied."""
+        from evaluations.engine.version_switch import build_from_version_enabled
+
+        use_working_copy = bool(getattr(self, "use_working_copy", False))
+        if build_from_version_enabled():
+            template = getattr(self, "eval_template", None)
+            if template is not None and not use_working_copy:
+                template = self._prepare_template(template)
+                self.eval_template = template
+            template_config = getattr(template, "config", None) or {}
+            return dict(template_config) if isinstance(template_config, dict) else {}
+
         cache_key = (
             id(getattr(self, "eval_template", None)),
             id(getattr(self, "_resolved_version", None)),
@@ -1653,9 +1708,16 @@ class EvaluationRunner:
             if self.user_eval_metric
             else ModelChoices.TURING_LARGE.value
         )
+        from evaluations.engine.version_switch import build_from_version_enabled
+
+        billing_template = (
+            eval_template
+            if eval_template is not None
+            else (self.eval_template if build_from_version_enabled() else None)
+        )
         api_call_type = _get_api_call_type(
             model,
-            template=eval_template,
+            template=billing_template,
             runtime_config=(
                 self.user_eval_metric.config if self.user_eval_metric else None
             ),
@@ -1689,7 +1751,7 @@ class EvaluationRunner:
             api_call_config["working_copy"] = True
             api_call_config["version_id"] = None
             api_call_config["version_number"] = None
-        elif "version_id" not in api_call_config and self._resolved_version:
+        elif self._resolved_version:
             api_call_config["version_id"] = str(self._resolved_version.id)
             api_call_config["version_number"] = self._resolved_version.version_number
         # else:
@@ -1818,7 +1880,7 @@ class EvaluationRunner:
 
         if user_eval_metric:
             self.user_eval_metric = user_eval_metric
-            self.eval_template = user_eval_metric.template
+            self.eval_template = self._prepare_template(user_eval_metric.template)
 
         if not self.user_eval_metric or not self.eval_template:
             return [], {}
@@ -1862,7 +1924,7 @@ class EvaluationRunner:
     ):
         input_required_field = list(required_field or [])
         if eval_template:
-            self.eval_template = eval_template
+            self.eval_template = self._prepare_template(eval_template)
             # Invalidate memoized effective config — caller swapped the template.
             self._effective_config_cache = None
             self._effective_config_cache_key = None
@@ -2019,7 +2081,7 @@ class EvaluationRunner:
             # (e.g., for base evaluations where experiment.dataset differs from user_eval_metric.dataset)
             if self.dataset is None:
                 self.dataset = self.user_eval_metric.dataset
-            self.eval_template = self.user_eval_metric.template
+            self.eval_template = self._prepare_template(self.user_eval_metric.template)
 
             if not self.organization_id and self.dataset:
                 self.organization_id = self.dataset.organization.id
@@ -2182,7 +2244,7 @@ class EvaluationRunner:
 
     def format_output(self, result_data, row=None, eval_template=None):
         if not self.eval_template:
-            self.eval_template = eval_template
+            self.eval_template = self._prepare_template(eval_template)
 
             if (
                 eval_template
@@ -2738,6 +2800,11 @@ class EvaluationRunner:
         """
         from evaluations.engine.instance import create_eval_instance
         from evaluations.engine.registry import get_eval_class
+        from evaluations.engine.version_switch import build_from_version_enabled
+        from model_hub.services.eval_template_as_of import is_template_version_copy
+
+        if self.eval_template is not None:
+            self.eval_template = self._prepare_template(self.eval_template)
 
         if eval_class:
             self.eval_class = eval_class
@@ -2755,19 +2822,27 @@ class EvaluationRunner:
             organization_id = dataset.organization_id
             workspace_id = dataset.workspace_id
 
-        instance, criteria = create_eval_instance(
-            eval_class=self.eval_class,
-            eval_template=self.eval_template,
-            config=config,
-            model=model,
-            kb_id=kb_id,
-            runtime_config=runtime_config,
-            organization_id=str(organization_id) if organization_id else None,
-            workspace_id=str(workspace_id) if workspace_id else None,
-            version_number=self.version_number,
-            is_futureagi=self.futureagi_eval,
-            use_working_copy=getattr(self, "use_working_copy", False),
-        )
+        create_kwargs = {
+            "eval_class": self.eval_class,
+            "eval_template": self.eval_template,
+            "config": config,
+            "model": model,
+            "kb_id": kb_id,
+            "runtime_config": runtime_config,
+            "organization_id": str(organization_id) if organization_id else None,
+            "workspace_id": str(workspace_id) if workspace_id else None,
+            "version_number": self.version_number,
+            "is_futureagi": self.futureagi_eval,
+            "use_working_copy": getattr(self, "use_working_copy", False),
+        }
+        if (
+            build_from_version_enabled()
+            and not getattr(self, "use_working_copy", False)
+            and is_template_version_copy(self.eval_template)
+        ):
+            create_kwargs["resolved_version"] = self._resolved_version
+
+        instance, criteria = create_eval_instance(**create_kwargs)
 
         # Preserve side effects that dataset path reads via self
         if criteria:
