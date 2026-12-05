@@ -457,7 +457,8 @@ def test_the_report_counts_each_section(organization, workspace, user):
         },
     }
 
-    # Section 4b: counts only (no ids), split default / pinned / other + per field.
+    # Section 4b: counts only (no ids), split default / pinned / other + per field,
+    # plus the row_has_value and row_is_empty_too sub-blocks.
     sec4b = report["versions_with_a_kept_from_row_hole"]
     assert set(sec4b.keys()) == {
         "total",
@@ -465,6 +466,8 @@ def test_the_report_counts_each_section(organization, workspace, user):
         "pinned",
         "other",
         "count_per_field",
+        "row_has_value",
+        "row_is_empty_too",
     }
     assert sec4b["default"] == 1
     assert sec4b["pinned"] == 1
@@ -474,6 +477,24 @@ def test_the_report_counts_each_section(organization, workspace, user):
         "choices": 1,
         "multi_choice": 1,
         "pass_threshold": 1,
+    }
+    assert sec4b["row_has_value"] == {
+        "total": 3,
+        "default": 1,
+        "pinned": 1,
+        "other": 1,
+        "count_per_field": {
+            "choices": 1,
+            "multi_choice": 1,
+            "pass_threshold": 1,
+        },
+    }
+    assert sec4b["row_is_empty_too"] == {
+        "total": 0,
+        "default": 0,
+        "pinned": 0,
+        "other": 0,
+        "count_per_field": {},
     }
 
     # Section 5: default names another class.

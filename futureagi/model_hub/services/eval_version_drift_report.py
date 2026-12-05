@@ -96,6 +96,207 @@ def _record_blank_candidate(
         entry["reasons"].append(reason)
 
 
+def classify_kept_from_row_holes(
+    template: EvalTemplate,
+    version: EvalTemplateVersion,
+) -> tuple[list[str], list[str]]:
+    """Split a version's kept-from-row holes into fillable vs empty-on-row-too.
+
+    A hole on the version is empty text for ``model`` or ``None`` for any
+    snapshot column. An empty list/dict or ``False`` on the row is a value
+    (not empty) and therefore fillable.
+    """
+    row_has_value: list[str] = []
+    row_is_empty_too: list[str] = []
+
+    if not version.model:
+        if template.model:
+            row_has_value.append("model")
+        else:
+            row_is_empty_too.append("model")
+
+    for field_name in _SNAPSHOT_HOLE_FIELDS:
+        if getattr(version, field_name) is None:
+            if getattr(template, field_name) is not None:
+                row_has_value.append(field_name)
+            else:
+                row_is_empty_too.append(field_name)
+
+    return row_has_value, row_is_empty_too
+
+
+def _empty_hole_bucket() -> dict:
+    return {
+        "default": 0,
+        "pinned": 0,
+        "other": 0,
+        "count_per_field": Counter(),
+    }
+
+
+def _finalize_hole_bucket(bucket: dict) -> dict:
+    return {
+        "total": bucket["default"] + bucket["pinned"] + bucket["other"],
+        "default": bucket["default"],
+        "pinned": bucket["pinned"],
+        "other": bucket["other"],
+        "count_per_field": dict(sorted(bucket["count_per_field"].items())),
+    }
+
+
+def count_kept_from_row_holes(
+    *,
+    default_version_ids: set | None = None,
+    pinned_version_ids: set | None = None,
+    template_id: uuid.UUID | None = None,
+) -> dict:
+    """Count kept-from-row holes on live versions of single user templates.
+
+    Returns counts only (no ids), keeping total/default/pinned/other and
+    count_per_field alongside the split into ``row_has_value`` and
+    ``row_is_empty_too``. A version with both kinds counts under
+    ``row_has_value``. Read-only (SELECT queries only).
+    """
+    if default_version_ids is None:
+        best_by_template: dict[uuid.UUID, tuple[bool, int, uuid.UUID]] = {}
+        versions_for_default = EvalTemplateVersion.objects.filter(
+            deleted=False,
+            eval_template__deleted=False,
+            eval_template__owner=OwnerChoices.USER.value,
+        ).exclude(eval_template__template_type=COMPOSITE)
+        if template_id is not None:
+            versions_for_default = versions_for_default.filter(
+                eval_template_id=template_id
+            )
+        for row in _iter_chunks(
+            versions_for_default.values(
+                "id", "eval_template_id", "is_default", "version_number"
+            )
+        ):
+            tid = row["eval_template_id"]
+            cand = (bool(row["is_default"]), row["version_number"], row["id"])
+            prev = best_by_template.get(tid)
+            if prev is None or (cand[0], cand[1]) > (prev[0], prev[1]):
+                best_by_template[tid] = cand
+        default_version_ids = {entry[2] for entry in best_by_template.values()}
+
+    if pinned_version_ids is None:
+        pinned_version_ids = set()
+        bindings_qs = UserEvalMetric.no_workspace_objects.filter(
+            deleted=False,
+            column_deleted=False,
+            dataset__deleted=False,
+            pinned_version__isnull=False,
+            pinned_version__deleted=False,
+            template__deleted=False,
+            template__owner=OwnerChoices.USER.value,
+        ).exclude(template__template_type=COMPOSITE)
+        if template_id is not None:
+            bindings_qs = bindings_qs.filter(template_id=template_id)
+        for row in _iter_chunks(bindings_qs.values("id", "pinned_version_id")):
+            pinned_version_ids.add(row["pinned_version_id"])
+
+        children_qs = CompositeEvalChild.no_workspace_objects.filter(
+            deleted=False,
+            parent__deleted=False,
+            pinned_version__isnull=False,
+            pinned_version__deleted=False,
+            child__deleted=False,
+            child__owner=OwnerChoices.USER.value,
+        ).exclude(child__template_type=COMPOSITE)
+        if template_id is not None:
+            children_qs = children_qs.filter(child_id=template_id)
+        for row in _iter_chunks(children_qs.values("id", "pinned_version_id")):
+            pinned_version_ids.add(row["pinned_version_id"])
+
+    overall = _empty_hole_bucket()
+    row_has_value = _empty_hole_bucket()
+    row_is_empty_too = _empty_hole_bucket()
+
+    live_user_versions = (
+        EvalTemplateVersion.objects.filter(
+            deleted=False,
+            eval_template__deleted=False,
+            eval_template__owner=OwnerChoices.USER.value,
+        )
+        .exclude(eval_template__template_type=COMPOSITE)
+        .select_related("eval_template")
+        .only(
+            "id",
+            "model",
+            *_SNAPSHOT_HOLE_FIELDS,
+            "eval_template__id",
+            "eval_template__model",
+            *(f"eval_template__{f}" for f in _SNAPSHOT_HOLE_FIELDS),
+        )
+    )
+    if template_id is not None:
+        live_user_versions = live_user_versions.filter(eval_template_id=template_id)
+
+    for version in _iter_chunks(live_user_versions):
+        fillable, empty_too = classify_kept_from_row_holes(
+            version.eval_template, version
+        )
+        if not fillable and not empty_too:
+            continue
+
+        if version.id in default_version_ids:
+            role_key = "default"
+        elif version.id in pinned_version_ids:
+            role_key = "pinned"
+        else:
+            role_key = "other"
+
+        overall[role_key] += 1
+        if fillable:
+            row_has_value[role_key] += 1
+        else:
+            row_is_empty_too[role_key] += 1
+
+        for field_name in fillable:
+            overall["count_per_field"][field_name] += 1
+            row_has_value["count_per_field"][field_name] += 1
+        for field_name in empty_too:
+            overall["count_per_field"][field_name] += 1
+            row_is_empty_too["count_per_field"][field_name] += 1
+
+    result = _finalize_hole_bucket(overall)
+    result["row_has_value"] = _finalize_hole_bucket(row_has_value)
+    result["row_is_empty_too"] = _finalize_hole_bucket(row_is_empty_too)
+    return result
+
+
+def format_kept_from_row_holes(section: dict, *, indent: str = "   ") -> list[str]:
+    """Format kept-from-row hole counts (both split blocks, counts only)."""
+    lines: list[str] = []
+    if section["count_per_field"]:
+        per_field = ", ".join(f"{k}={v}" for k, v in section["count_per_field"].items())
+        lines.append(f"{indent}count_per_field: {per_field}")
+
+    rhv = section["row_has_value"]
+    lines.append(
+        f"{indent}row_has_value (total={rhv['total']}, "
+        f"default={rhv['default']}, pinned={rhv['pinned']}, other={rhv['other']})"
+    )
+    if rhv["count_per_field"]:
+        per_field = ", ".join(f"{k}={v}" for k, v in rhv["count_per_field"].items())
+        lines.append(f"{indent}  count_per_field: {per_field}")
+
+    empty_too = section["row_is_empty_too"]
+    lines.append(
+        f"{indent}row_is_empty_too (not fillable) (total={empty_too['total']}, "
+        f"default={empty_too['default']}, pinned={empty_too['pinned']}, "
+        f"other={empty_too['other']})"
+    )
+    if empty_too["count_per_field"]:
+        per_field = ", ".join(
+            f"{k}={v}" for k, v in empty_too["count_per_field"].items()
+        )
+        lines.append(f"{indent}  count_per_field: {per_field}")
+
+    return lines
+
+
 def build_report() -> dict:
     """Build a read-only report of drift between EvalTemplate rows and versions."""
     differing_items: list[dict] = []
@@ -248,38 +449,12 @@ def build_report() -> dict:
             )
 
     # Section 4b: counts only (no ids) of live versions on single user-owned
-    # templates with any kept-from-row hole.
-    hole_default = 0
-    hole_pinned = 0
-    hole_other = 0
-    hole_count_per_field: Counter[str] = Counter()
-
-    live_user_versions = (
-        EvalTemplateVersion.objects.filter(
-            deleted=False,
-            eval_template__deleted=False,
-            eval_template__owner=OwnerChoices.USER.value,
-        )
-        .exclude(eval_template__template_type=COMPOSITE)
-        .only("id", "model", *_SNAPSHOT_HOLE_FIELDS)
+    # templates with any kept-from-row hole, split into row_has_value and
+    # row_is_empty_too.
+    kept_from_row_holes = count_kept_from_row_holes(
+        default_version_ids=default_version_ids,
+        pinned_version_ids=pinned_version_ids,
     )
-    for version in _iter_chunks(live_user_versions):
-        holes: list[str] = []
-        if not version.model:
-            holes.append("model")
-        for field_name in _SNAPSHOT_HOLE_FIELDS:
-            if getattr(version, field_name) is None:
-                holes.append(field_name)
-        if not holes:
-            continue
-        if version.id in default_version_ids:
-            hole_default += 1
-        elif version.id in pinned_version_ids:
-            hole_pinned += 1
-        else:
-            hole_other += 1
-        for field_name in holes:
-            hole_count_per_field[field_name] += 1
 
     # Section 7: composites with at least one live version.
     composites_qs = (
@@ -320,13 +495,7 @@ def build_report() -> dict:
             "count": len(blank_items),
             "items": blank_items,
         },
-        "versions_with_a_kept_from_row_hole": {
-            "total": hole_default + hole_pinned + hole_other,
-            "default": hole_default,
-            "pinned": hole_pinned,
-            "other": hole_other,
-            "count_per_field": dict(sorted(hole_count_per_field.items())),
-        },
+        "versions_with_a_kept_from_row_hole": kept_from_row_holes,
         "default_names_another_class": {
             "count": len(other_class_items),
             "items": other_class_items,
@@ -384,9 +553,7 @@ def format_report(report: dict) -> str:
         f"4b. versions_with_a_kept_from_row_hole (total={sec4b['total']}, "
         f"default={sec4b['default']}, pinned={sec4b['pinned']}, other={sec4b['other']})"
     )
-    if sec4b["count_per_field"]:
-        per_field = ", ".join(f"{k}={v}" for k, v in sec4b["count_per_field"].items())
-        lines.append(f"   count_per_field: {per_field}")
+    lines.extend(format_kept_from_row_holes(sec4b, indent="   "))
 
     sec5 = report["default_names_another_class"]
     lines.append(f"5. default_names_another_class (count={sec5['count']})")

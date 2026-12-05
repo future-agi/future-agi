@@ -1,0 +1,1183 @@
+import copy
+import io
+import json
+import uuid
+from unittest import mock
+
+import pytest
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.db import connection
+from django.db.models import Max
+from django.test.utils import CaptureQueriesContext
+
+from model_hub.models.choices import OwnerChoices
+from model_hub.models.develop_dataset import Dataset
+from model_hub.models.evals_metric import (
+    CompositeEvalChild,
+    EvalTemplate,
+    EvalTemplateVersion,
+    UserEvalMetric,
+)
+from model_hub.services.eval_template_as_of import (
+    COMPOSITE,
+    differing_graded_fields,
+)
+from model_hub.services.eval_version_drift_report import build_report
+from simulate.models.ask import SimulateAsk
+
+pytestmark = pytest.mark.django_db
+
+
+def _make_template(organization, workspace, *, name, **overrides):
+    defaults = {
+        "name": name,
+        "organization": organization,
+        "workspace": workspace,
+        "owner": OwnerChoices.USER.value,
+        "config": {
+            "output": "choices",
+            "eval_type_id": "CustomPromptEvaluator",
+        },
+        "criteria": "Judge {{response}}",
+        "model": "turing_large",
+        "choices": ["Yes", "No"],
+        "choice_scores": {"Yes": 1.0, "No": 0.0},
+        "multi_choice": False,
+        "pass_threshold": 0.5,
+        "output_type_normalized": "deterministic",
+        "error_localizer_enabled": False,
+        "eval_tags": ["llm"],
+        "eval_type": "llm",
+        "visible_ui": True,
+    }
+    defaults.update(overrides)
+    return EvalTemplate.no_workspace_objects.create(**defaults)
+
+
+def _create_version(template, user, organization, workspace, **overrides):
+    kwargs = {
+        "eval_template": template,
+        "config_snapshot": copy.deepcopy(template.config),
+        "criteria": template.criteria,
+        "model": template.model,
+        "user": user,
+        "organization": organization,
+        "workspace": workspace,
+        "output_type_normalized": template.output_type_normalized,
+        "pass_threshold": template.pass_threshold,
+        "choice_scores": copy.deepcopy(template.choice_scores),
+        "error_localizer_enabled": template.error_localizer_enabled,
+        "eval_tags": list(template.eval_tags),
+        "choices": copy.deepcopy(template.choices),
+        "multi_choice": template.multi_choice,
+    }
+    kwargs.update(overrides)
+    return EvalTemplateVersion.objects.create_version(**kwargs)
+
+
+def _snapshot_table_state():
+    models = (
+        ("EvalTemplate", EvalTemplate.all_objects),
+        ("EvalTemplateVersion", EvalTemplateVersion.all_objects),
+        ("UserEvalMetric", UserEvalMetric.all_objects),
+        ("CompositeEvalChild", CompositeEvalChild.all_objects),
+        ("SimulateAsk", SimulateAsk.all_objects),
+    )
+    return {
+        name: (mgr.count(), mgr.aggregate(newest=Max("updated_at"))["newest"])
+        for name, mgr in models
+    }
+
+
+def _seed_mixed_universe(organization, workspace, user):
+    ds = Dataset.no_workspace_objects.create(
+        name="align-pass-ds",
+        organization=organization,
+        workspace=workspace,
+    )
+
+    # 1. Single user template differing from default on criteria & choices.
+    diff_t = _make_template(organization, workspace, name="align-diff-template")
+    diff_v1 = _create_version(
+        diff_t,
+        user,
+        organization,
+        workspace,
+        criteria="Old criteria {{response}}",
+        choices=["Old"],
+    )
+
+    # 2. Single user template already aligned (no holes).
+    aligned_t = _make_template(organization, workspace, name="align-clean-template")
+    _create_version(aligned_t, user, organization, workspace)
+
+    # 3. Single user template differing ONLY by Save's added config["model"] key,
+    #    plus one kept-from-row hole on its default version.
+    save_only_t = _make_template(
+        organization, workspace, name="align-save-only-template"
+    )
+    save_only_cfg = dict(save_only_t.config)
+    save_only_cfg["model"] = save_only_t.model
+    save_only_v1 = _create_version(
+        save_only_t,
+        user,
+        organization,
+        workspace,
+        config_snapshot=save_only_cfg,
+        multi_choice=None,
+    )
+
+    # 4. Single user template aligned with default, with holes across default,
+    #    pinned (non-default), and older "other" live versions.
+    holes_t = _make_template(organization, workspace, name="align-holes-template")
+    hole_other_v = _create_version(
+        holes_t, user, organization, workspace, eval_tags=None
+    )
+    hole_pinned_v = _create_version(
+        holes_t, user, organization, workspace, pass_threshold=None, model=""
+    )
+    hole_default_v = _create_version(
+        holes_t, user, organization, workspace, choices=None
+    )
+    UserEvalMetric.objects.create(
+        name="align-hole-pin",
+        template=holes_t,
+        dataset=ds,
+        organization=organization,
+        workspace=workspace,
+        config={},
+        pinned_version=hole_pinned_v,
+    )
+
+    # 5. Composite user template with a differing version and NULL snapshot cols.
+    comp_t = EvalTemplate.no_workspace_objects.create(
+        name="align-composite-template",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        template_type=COMPOSITE,
+        config={},
+        visible_ui=True,
+    )
+    comp_v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=comp_t,
+        config_snapshot={"children": []},
+        criteria="",
+        model="",
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        output_type_normalized=None,
+        pass_threshold=None,
+        choice_scores=None,
+        error_localizer_enabled=None,
+        eval_tags=None,
+        choices=None,
+        multi_choice=None,
+    )
+
+    # 6. System template with a differing version (must stay untouched).
+    sys_t = _make_template(
+        organization,
+        workspace,
+        name="align-system-template",
+        owner=OwnerChoices.SYSTEM.value,
+    )
+    sys_v1 = _create_version(
+        sys_t,
+        user,
+        organization,
+        workspace,
+        criteria="System old criteria",
+        choices=None,
+    )
+
+    # 7. Versionless user draft (0 live versions -> must stay versionless).
+    draft_t = _make_template(organization, workspace, name="align-draft-template")
+
+    # 8. Deleted differing user template (must stay untouched).
+    deleted_t = _make_template(organization, workspace, name="align-deleted-template")
+    _create_version(
+        deleted_t,
+        user,
+        organization,
+        workspace,
+        criteria="Deleted old criteria",
+        choices=None,
+    )
+    EvalTemplate.all_objects.filter(id=deleted_t.id).update(deleted=True)
+
+    return {
+        "dataset": ds,
+        "diff_t": diff_t,
+        "diff_v1": diff_v1,
+        "aligned_t": aligned_t,
+        "save_only_t": save_only_t,
+        "save_only_v1": save_only_v1,
+        "holes_t": holes_t,
+        "hole_other_v": hole_other_v,
+        "hole_pinned_v": hole_pinned_v,
+        "hole_default_v": hole_default_v,
+        "comp_t": comp_t,
+        "comp_v1": comp_v1,
+        "sys_t": sys_t,
+        "sys_v1": sys_v1,
+        "draft_t": draft_t,
+        "deleted_t": deleted_t,
+    }
+
+
+def test_dry_run_is_default_writes_nothing_and_reports_planned_work(
+    organization, workspace, user
+):
+    seeded = _seed_mixed_universe(organization, workspace, user)
+    before = _snapshot_table_state()
+
+    text_out = io.StringIO()
+    with CaptureQueriesContext(connection) as ctx_text:
+        call_command("align_eval_versions", stdout=text_out)
+
+    assert len(ctx_text.captured_queries) > 0
+    for query in ctx_text.captured_queries:
+        sql = query["sql"].strip().upper()
+        assert sql.startswith("SELECT"), f"dry-run executed non-SELECT: {query['sql']}"
+        assert "FOR UPDATE" not in sql, f"dry-run took row lock: {query['sql']}"
+    assert _snapshot_table_state() == before
+    # Dry-run plain-text output prints holes_before (both blocks, with "not fillable")
+    # and prints NO line for each template.
+    txt = text_out.getvalue()
+    assert "DRY RUN" in txt.upper()
+    assert "row_has_value" in txt
+    assert "row_is_empty_too" in txt
+    assert "not fillable" in txt.lower()
+    assert str(seeded["diff_t"].id) not in txt
+    assert str(seeded["holes_t"].id) not in txt
+    assert str(seeded["save_only_t"].id) not in txt
+
+    json_out = io.StringIO()
+    with CaptureQueriesContext(connection) as ctx_json:
+        call_command("align_eval_versions", "--json", stdout=json_out)
+
+    assert len(ctx_json.captured_queries) > 0
+    for query in ctx_json.captured_queries:
+        sql = query["sql"].strip().upper()
+        assert sql.startswith("SELECT"), f"dry-run executed non-SELECT: {query['sql']}"
+        assert "FOR UPDATE" not in sql, f"dry-run took row lock: {query['sql']}"
+    assert _snapshot_table_state() == before
+
+    rep = json.loads(json_out.getvalue())
+    assert rep["mode"] == "dry_run"
+    assert rep["errors"] == []
+
+    aligned_ids = {item["template_id"] for item in rep["templates_aligned"]["items"]}
+    assert aligned_ids == {str(seeded["diff_t"].id)}
+    assert rep["templates_aligned"]["items"][0]["new_version_id"] is None
+    assert rep["templates_aligned"]["items"][0]["new_version_number"] is None
+
+    filled_vids = {item["version_id"] for item in rep["versions_filled"]["items"]}
+    assert filled_vids == {
+        str(seeded["save_only_v1"].id),
+        str(seeded["hole_other_v"].id),
+        str(seeded["hole_pinned_v"].id),
+        str(seeded["hole_default_v"].id),
+    }
+
+    assert rep["skipped_save_model_key_only"]["template_ids"] == [
+        str(seeded["save_only_t"].id)
+    ]
+    assert rep["skipped_counts"]["composites"] >= 1
+    assert rep["skipped_counts"]["system_templates"] >= 1
+    assert rep["skipped_counts"]["versionless_templates"] >= 1
+    assert rep["holes_before"]["row_has_value"]["total"] == 4
+    assert rep["holes_before"]["row_is_empty_too"]["total"] == 0
+    assert rep["holes_after"] is None
+
+
+def test_write_aligns_only_differing_single_user_templates_and_gives_row_back(
+    organization, workspace, user
+):
+    seeded = _seed_mixed_universe(organization, workspace, user)
+    diff_t = seeded["diff_t"]
+    diff_t_updated_before = EvalTemplate.all_objects.get(pk=diff_t.pk).updated_at
+    save_only_t = seeded["save_only_t"]
+    comp_t = seeded["comp_t"]
+    sys_t = seeded["sys_t"]
+    draft_t = seeded["draft_t"]
+    deleted_t = seeded["deleted_t"]
+
+    out = io.StringIO()
+    call_command("align_eval_versions", "--write", "--json", stdout=out)
+    rep = json.loads(out.getvalue())
+
+    assert rep["mode"] == "write"
+    assert rep["errors"] == []
+    assert rep["templates_aligned"]["count"] == 1
+    aligned_item = rep["templates_aligned"]["items"][0]
+    assert aligned_item["template_id"] == str(diff_t.id)
+    assert aligned_item["previous_default_version_number"] == 1
+    assert aligned_item["new_version_number"] == 2
+    assert aligned_item["new_version_id"] is not None
+
+    # New default version gives the row back and leaves EvalTemplate row untouched.
+    fresh_diff_t = EvalTemplate.all_objects.get(pk=diff_t.pk)
+    assert fresh_diff_t.updated_at == diff_t_updated_before
+    new_v = EvalTemplateVersion.objects.get_default(fresh_diff_t)
+    assert new_v is not None
+    assert str(new_v.id) == aligned_item["new_version_id"]
+    assert new_v.version_number == 2
+    assert new_v.is_default is True
+    assert new_v.created_by is None
+    assert differing_graded_fields(fresh_diff_t, new_v) == []
+
+    old_v1 = EvalTemplateVersion.objects.get(pk=seeded["diff_v1"].pk)
+    assert old_v1.is_default is False
+
+    # Untouched categories: aligned, save-only (no new version), composite, system, draft, deleted.
+    assert (
+        EvalTemplateVersion.objects.filter(eval_template=seeded["aligned_t"]).count()
+        == 1
+    )
+    assert EvalTemplateVersion.objects.filter(eval_template=save_only_t).count() == 1
+    assert EvalTemplateVersion.objects.filter(eval_template=comp_t).count() == 1
+    comp_v1_after = EvalTemplateVersion.objects.get(pk=seeded["comp_v1"].pk)
+    assert comp_v1_after.choices is None
+    assert comp_v1_after.multi_choice is None
+
+    assert EvalTemplateVersion.objects.filter(eval_template=sys_t).count() == 1
+    sys_v1_after = EvalTemplateVersion.objects.get(pk=seeded["sys_v1"].pk)
+    assert sys_v1_after.criteria == "System old criteria"
+    assert sys_v1_after.choices is None
+
+    assert EvalTemplateVersion.objects.filter(eval_template=draft_t).count() == 0
+    assert EvalTemplateVersion.all_objects.filter(eval_template=deleted_t).count() == 1
+
+
+def test_write_fills_all_kept_from_row_and_blank_holes_on_every_live_version_without_overwriting(
+    organization, workspace, user
+):
+    from model_hub.services.eval_version_alignment_pass import run_alignment_pass
+
+    ds = Dataset.no_workspace_objects.create(
+        name="align-fill-ds",
+        organization=organization,
+        workspace=workspace,
+    )
+
+    # Template 1: rich non-empty values across every column.
+    rich_t = _make_template(
+        organization,
+        workspace,
+        name="align-rich-holes",
+        choices=["Alpha", "Beta"],
+        choice_scores={"Alpha": 1.0, "Beta": 0.0},
+        multi_choice=True,
+        pass_threshold=0.75,
+        output_type_normalized="deterministic",
+        error_localizer_enabled=True,
+        eval_tags=["tag-a", "tag-b"],
+        model="turing_large",
+        criteria="Rich criteria {{response}}",
+    )
+    # Older "other" version: all holes empty, plus non-empty model & criteria that must NOT be overwritten.
+    v_other = _create_version(
+        rich_t,
+        user,
+        organization,
+        workspace,
+        config_snapshot={},
+        criteria="Keep v_other criteria",
+        model="turing_small",
+        output_type_normalized=None,
+        pass_threshold=None,
+        choice_scores=None,
+        error_localizer_enabled=None,
+        eval_tags=None,
+        choices=None,
+        multi_choice=None,
+    )
+    # Pinned by binding: blank criteria, empty model, non-empty choices=["KeepPin"], other cols NULL.
+    v_binding_pin = _create_version(
+        rich_t,
+        user,
+        organization,
+        workspace,
+        criteria="",
+        model="",
+        output_type_normalized=None,
+        pass_threshold=0.9,
+        choice_scores=None,
+        error_localizer_enabled=None,
+        eval_tags=None,
+        choices=["KeepPin"],
+        multi_choice=None,
+    )
+    # Pinned by composite child: all snapshot columns NULL, model empty.
+    v_child_pin = _create_version(
+        rich_t,
+        user,
+        organization,
+        workspace,
+        model="",
+        output_type_normalized=None,
+        pass_threshold=None,
+        choice_scores=None,
+        error_localizer_enabled=None,
+        eval_tags=None,
+        choices=None,
+        multi_choice=None,
+    )
+    # Soft-deleted version with holes (must NOT be touched).
+    v_deleted = _create_version(
+        rich_t,
+        user,
+        organization,
+        workspace,
+        model="",
+        choices=None,
+        multi_choice=None,
+    )
+    EvalTemplateVersion.all_objects.filter(pk=v_deleted.pk).update(
+        deleted=True, is_default=False
+    )
+    # Default version aligned with row except choices=None & multi_choice=None (kept-from-row holes).
+    v_default = _create_version(
+        rich_t,
+        user,
+        organization,
+        workspace,
+        choices=None,
+        multi_choice=None,
+    )
+
+    UserEvalMetric.objects.create(
+        name="rich-pin-binding",
+        template=rich_t,
+        dataset=ds,
+        organization=organization,
+        workspace=workspace,
+        config={},
+        pinned_version=v_binding_pin,
+    )
+    parent_comp = EvalTemplate.no_workspace_objects.create(
+        name="rich-parent-composite",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        template_type=COMPOSITE,
+        config={},
+    )
+    CompositeEvalChild.objects.create(
+        parent=parent_comp,
+        child=rich_t,
+        order=0,
+        weight=1.0,
+        pinned_version=v_child_pin,
+    )
+
+    # Template 2: falsy non-None values (False, 0.0, [], {}) MUST still fill NULL holes.
+    falsy_t = _make_template(
+        organization,
+        workspace,
+        name="align-falsy-holes",
+        choices=[],
+        choice_scores={},
+        multi_choice=False,
+        pass_threshold=0.0,
+        output_type_normalized="pass_fail",
+        error_localizer_enabled=False,
+        eval_tags=[],
+    )
+    falsy_v = _create_version(
+        falsy_t,
+        user,
+        organization,
+        workspace,
+        choices=None,
+        choice_scores=None,
+        multi_choice=None,
+        pass_threshold=None,
+        error_localizer_enabled=None,
+        eval_tags=None,
+    )
+
+    rich_updated_before = EvalTemplate.all_objects.get(pk=rich_t.pk).updated_at
+    falsy_updated_before = EvalTemplate.all_objects.get(pk=falsy_t.pk).updated_at
+
+    rep = run_alignment_pass(write=True)
+
+    # Neither template differed from its default -> zero new versions created, no version numbers moved.
+    assert rep["templates_aligned"]["count"] == 0
+    assert rep["errors"] == []
+    assert (
+        EvalTemplateVersion.objects.filter(eval_template=rich_t, deleted=False).count()
+        == 4
+    )
+    assert (
+        EvalTemplateVersion.objects.filter(eval_template=falsy_t, deleted=False).count()
+        == 1
+    )
+    assert EvalTemplate.all_objects.get(pk=rich_t.pk).updated_at == rich_updated_before
+    assert (
+        EvalTemplate.all_objects.get(pk=falsy_t.pk).updated_at == falsy_updated_before
+    )
+
+    # Check v_other: filled empty fields, preserved non-empty criteria and model.
+    v_other.refresh_from_db()
+    assert v_other.config_snapshot == rich_t.config
+    assert v_other.criteria == "Keep v_other criteria"
+    assert v_other.model == "turing_small"
+    assert v_other.output_type_normalized == "deterministic"
+    assert v_other.pass_threshold == 0.75
+    assert v_other.choice_scores == {"Alpha": 1.0, "Beta": 0.0}
+    assert v_other.error_localizer_enabled is True
+    assert v_other.eval_tags == ["tag-a", "tag-b"]
+    assert v_other.choices == ["Alpha", "Beta"]
+    assert v_other.multi_choice is True
+
+    # Check v_binding_pin: filled blank criteria & empty model, preserved choices & pass_threshold.
+    v_binding_pin.refresh_from_db()
+    assert v_binding_pin.criteria == "Rich criteria {{response}}"
+    assert v_binding_pin.model == "turing_large"
+    assert v_binding_pin.choices == ["KeepPin"]
+    assert v_binding_pin.pass_threshold == 0.9
+    assert v_binding_pin.multi_choice is True
+
+    # Check v_child_pin & v_default: filled in place, default flag & version_number unchanged.
+    v_child_pin.refresh_from_db()
+    assert v_child_pin.model == "turing_large"
+    assert v_child_pin.choices == ["Alpha", "Beta"]
+    assert v_child_pin.multi_choice is True
+
+    v_default.refresh_from_db()
+    assert v_default.is_default is True
+    assert v_default.choices == ["Alpha", "Beta"]
+    assert v_default.multi_choice is True
+
+    # Soft-deleted version untouched.
+    v_deleted_after = EvalTemplateVersion.all_objects.get(pk=v_deleted.pk)
+    assert v_deleted_after.model == ""
+    assert v_deleted_after.choices is None
+    assert v_deleted_after.multi_choice is None
+
+    # Falsy non-None values filled properly.
+    falsy_v.refresh_from_db()
+    assert falsy_v.choices == []
+    assert falsy_v.choice_scores == {}
+    assert falsy_v.multi_choice is False
+    assert falsy_v.pass_threshold == 0.0
+    assert falsy_v.error_localizer_enabled is False
+    assert falsy_v.eval_tags == []
+
+
+def test_default_version_with_blank_criteria_or_config_creates_new_default_first_then_fills_old(
+    organization, workspace, user
+):
+    from model_hub.services.eval_version_alignment_pass import run_alignment_pass
+
+    ds = Dataset.no_workspace_objects.create(
+        name="align-blank-default-ds",
+        organization=organization,
+        workspace=workspace,
+    )
+    blank_t = _make_template(organization, workspace, name="align-blank-default")
+    v1 = _create_version(
+        blank_t,
+        user,
+        organization,
+        workspace,
+        config_snapshot={},
+        criteria="",
+    )
+    UserEvalMetric.objects.create(
+        name="align-blank-default-pin",
+        template=blank_t,
+        dataset=ds,
+        organization=organization,
+        workspace=workspace,
+        config={},
+        pinned_version=v1,
+    )
+
+    dry = run_alignment_pass(write=False)
+    live = run_alignment_pass(write=True)
+
+    assert dry["templates_aligned"]["count"] == live["templates_aligned"]["count"] == 1
+    assert dry["versions_filled"]["count"] == live["versions_filled"]["count"] == 1
+    assert (
+        dry["versions_filled"]["count_per_field"]
+        == live["versions_filled"]["count_per_field"]
+    )
+
+    # Step A created v2 as the new aligned default; Step B filled v1 in place.
+    v1.refresh_from_db()
+    v2 = EvalTemplateVersion.objects.get_default(blank_t)
+    assert v2 is not None
+    assert v2.version_number == 2
+    assert v2.is_default is True
+    assert differing_graded_fields(blank_t, v2) == []
+    assert v1.is_default is False
+    assert v1.config_snapshot == blank_t.config
+    assert v1.criteria == blank_t.criteria
+
+
+def test_write_takes_drift_report_differing_and_hole_counts_to_zero(
+    organization, workspace, user
+):
+    ds = Dataset.no_workspace_objects.create(
+        name="align-report-zero-ds",
+        organization=organization,
+        workspace=workspace,
+    )
+    diff_t = _make_template(organization, workspace, name="align-rpt-diff")
+    _create_version(
+        diff_t, user, organization, workspace, criteria="Drifted {{response}}"
+    )
+
+    other_cls_t = _make_template(organization, workspace, name="align-rpt-class")
+    _create_version(
+        other_cls_t,
+        user,
+        organization,
+        workspace,
+        config_snapshot={"output": "choices", "eval_type_id": "AgentEvaluator"},
+    )
+
+    save_only_t = _make_template(organization, workspace, name="align-rpt-save-only")
+    save_cfg = dict(save_only_t.config)
+    save_cfg["model"] = save_only_t.model
+    _create_version(
+        save_only_t, user, organization, workspace, config_snapshot=save_cfg
+    )
+
+    holes_t = _make_template(organization, workspace, name="align-rpt-holes")
+    _create_version(holes_t, user, organization, workspace, multi_choice=None)
+    pin_v = _create_version(
+        holes_t, user, organization, workspace, criteria="", pass_threshold=None
+    )
+    _create_version(holes_t, user, organization, workspace, choices=None, model="")
+    UserEvalMetric.objects.create(
+        name="align-rpt-pin",
+        template=holes_t,
+        dataset=ds,
+        organization=organization,
+        workspace=workspace,
+        config={},
+        pinned_version=pin_v,
+    )
+
+    comp_t = EvalTemplate.no_workspace_objects.create(
+        name="align-rpt-comp",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        template_type=COMPOSITE,
+        config={},
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=comp_t,
+        config_snapshot={"children": []},
+        criteria="",
+        model="",
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        output_type_normalized=None,
+        pass_threshold=None,
+        choice_scores=None,
+        error_localizer_enabled=None,
+        eval_tags=None,
+        choices=None,
+        multi_choice=None,
+    )
+
+    before_report = build_report()
+    assert before_report["templates_differing_from_default"]["count"] == 2
+    assert before_report["differing_only_by_save_model_key"]["count"] == 1
+    assert before_report["versions_that_blank"]["count"] == 1
+    assert before_report["versions_with_a_kept_from_row_hole"]["total"] == 3
+    assert before_report["default_names_another_class"]["count"] == 1
+    assert before_report["composites"]["count"] == 1
+
+    call_command("align_eval_versions", "--write", stdout=io.StringIO())
+
+    after_report = build_report()
+    assert after_report["templates_differing_from_default"]["count"] == 0
+    assert after_report["differing_only_by_save_model_key"]["count"] == 1
+    assert after_report["versions_that_blank"]["count"] == 0
+    assert after_report["versions_with_a_kept_from_row_hole"]["total"] == 0
+    assert after_report["default_names_another_class"]["count"] == 0
+    assert after_report["composites"]["count"] == 1
+
+
+def test_idempotency_second_write_is_a_noop(organization, workspace, user):
+    from model_hub.services.eval_version_alignment_pass import run_alignment_pass
+
+    _seed_mixed_universe(organization, workspace, user)
+
+    first = run_alignment_pass(write=True)
+    assert first["templates_aligned"]["count"] == 1
+    assert first["versions_filled"]["count"] == 4
+    assert first["errors"] == []
+
+    state_after_first = _snapshot_table_state()
+
+    second = run_alignment_pass(write=True)
+    assert second["templates_aligned"]["count"] == 0
+    assert second["versions_filled"]["count"] == 0
+    assert second["errors"] == []
+    assert _snapshot_table_state() == state_after_first
+
+
+def test_template_id_filter_and_invalid_template_id_refused(
+    organization, workspace, user
+):
+    t1 = _make_template(organization, workspace, name="align-filter-t1")
+    _create_version(t1, user, organization, workspace, criteria="Old 1")
+    t2 = _make_template(organization, workspace, name="align-filter-t2")
+    _create_version(t2, user, organization, workspace, criteria="Old 2")
+
+    out = io.StringIO()
+    call_command(
+        "align_eval_versions",
+        "--write",
+        "--template-id",
+        str(t1.id),
+        "--json",
+        stdout=out,
+    )
+    rep = json.loads(out.getvalue())
+    assert rep["templates_aligned"]["count"] == 1
+    assert rep["templates_aligned"]["items"][0]["template_id"] == str(t1.id)
+    assert EvalTemplateVersion.objects.filter(eval_template=t1).count() == 2
+    assert EvalTemplateVersion.objects.filter(eval_template=t2).count() == 1
+
+    # Composite template_id is skipped cleanly with zero writes.
+    comp_t = EvalTemplate.no_workspace_objects.create(
+        name="align-filter-comp",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        template_type=COMPOSITE,
+        config={},
+    )
+    comp_out = io.StringIO()
+    call_command(
+        "align_eval_versions",
+        "--write",
+        "--template-id",
+        str(comp_t.id),
+        "--json",
+        stdout=comp_out,
+    )
+    comp_rep = json.loads(comp_out.getvalue())
+    assert comp_rep["templates_aligned"]["count"] == 0
+    assert comp_rep["skipped_counts"]["composites"] == 1
+
+    # Invalid or nonexistent UUID fails loudly with CommandError.
+    with pytest.raises(CommandError):
+        call_command("align_eval_versions", "--template-id", "not-a-uuid")
+    with pytest.raises(CommandError):
+        call_command("align_eval_versions", "--template-id", str(uuid.uuid4()))
+
+
+def test_unalignable_self_contradictory_eval_type_row_is_not_duplicated_and_reported(
+    organization, workspace, user
+):
+    from model_hub.services.eval_version_alignment_pass import run_alignment_pass
+
+    # Row says eval_type="llm" while row.config says eval_type_id="AgentEvaluator".
+    # Creating a new version from this row cannot align eval_type because
+    # apply_version_to_template always derives eval_type="agent" from AgentEvaluator.
+    contradictory_t = _make_template(
+        organization,
+        workspace,
+        name="align-contradictory-eval-type",
+        eval_type="llm",
+        config={"output": "choices", "eval_type_id": "AgentEvaluator"},
+    )
+    _create_version(contradictory_t, user, organization, workspace)
+
+    first = run_alignment_pass(write=True)
+    second = run_alignment_pass(write=True)
+
+    assert (
+        EvalTemplateVersion.objects.filter(eval_template=contradictory_t).count() == 1
+    )
+    assert first["templates_aligned"]["count"] == 0
+    assert second["templates_aligned"]["count"] == 0
+    assert first["unalignable_templates"]["count"] == 1
+    assert first["unalignable_templates"]["items"][0]["template_id"] == str(
+        contradictory_t.id
+    )
+
+
+def test_partial_failure_rolls_back_failing_template_and_command_exits_nonzero(
+    organization, workspace, user
+):
+    t1 = _make_template(organization, workspace, name="align-fail-t1")
+    v1 = _create_version(
+        t1, user, organization, workspace, criteria="Old 1", choices=None
+    )
+    t2 = _make_template(organization, workspace, name="align-fail-t2")
+    _create_version(t2, user, organization, workspace, criteria="Old 2")
+
+    real_create_version = EvalTemplateVersion.objects.create_version
+
+    def _fail_only_t1(*args, **kwargs):
+        if kwargs.get("eval_template").pk == t1.pk:
+            raise RuntimeError("simulated version write failure")
+        return real_create_version(*args, **kwargs)
+
+    out = io.StringIO()
+    with mock.patch.object(
+        EvalTemplateVersion.objects, "create_version", side_effect=_fail_only_t1
+    ):
+        with pytest.raises(CommandError, match="1 template"):
+            call_command("align_eval_versions", "--write", "--json", stdout=out)
+
+    rep = json.loads(out.getvalue())
+    assert len(rep["errors"]) == 1
+    assert rep["errors"][0]["template_id"] == str(t1.id)
+    assert "simulated version write failure" in rep["errors"][0]["error"]
+
+    # t1 rolled back cleanly (no new version AND no partial hole fill on v1).
+    assert EvalTemplateVersion.objects.filter(eval_template=t1).count() == 1
+    v1.refresh_from_db()
+    assert v1.choices is None
+
+    # t2 still succeeded cleanly.
+    assert rep["templates_aligned"]["count"] == 1
+    assert rep["templates_aligned"]["items"][0]["template_id"] == str(t2.id)
+    assert EvalTemplateVersion.objects.filter(eval_template=t2).count() == 2
+
+
+def test_write_locks_template_row_before_reading_versions(
+    organization, workspace, user
+):
+    from model_hub.services.eval_version_alignment_pass import run_alignment_pass
+
+    t = _make_template(organization, workspace, name="align-lock-order")
+    _create_version(t, user, organization, workspace, criteria="Old criteria")
+
+    with CaptureQueriesContext(connection) as ctx:
+        rep = run_alignment_pass(write=True, template_id=str(t.id))
+
+    assert rep["templates_aligned"]["count"] == 1
+    sqls = [q["sql"].upper() for q in ctx.captured_queries]
+    for_update_idxs = [
+        i
+        for i, s in enumerate(sqls)
+        if "FOR UPDATE" in s and "MODEL_HUB_EVAL_TEMPLATE" in s
+    ]
+    insert_idxs = [
+        i
+        for i, s in enumerate(sqls)
+        if s.strip().startswith("INSERT INTO")
+        and "MODEL_HUB_EVAL_TEMPLATE_VERSION" in s
+    ]
+    assert for_update_idxs, (
+        "expected SELECT ... FOR UPDATE on EvalTemplate during write"
+    )
+    assert insert_idxs, "expected INSERT into EvalTemplateVersion during write"
+    assert for_update_idxs[0] < insert_idxs[0]
+
+
+def test_empty_on_row_and_version_all_six_fields_stays_empty_no_new_version_idempotent(
+    organization, workspace, user
+):
+    from model_hub.services.eval_version_alignment_pass import run_alignment_pass
+
+    ds = Dataset.no_workspace_objects.create(
+        name="align-empty-both-ds",
+        organization=organization,
+        workspace=workspace,
+    )
+    t = _make_template(
+        organization,
+        workspace,
+        name="align-empty-all-six",
+        model="",
+        output_type_normalized=None,
+        pass_threshold=None,
+        choice_scores=None,
+        choices=None,
+        multi_choice=False,
+    )
+    # EvalTemplate.save() runs full_clean() which rejects None for multi_choice
+    # even though the column is nullable; mirror a pre-existing NULL DB row.
+    EvalTemplate.all_objects.filter(pk=t.pk).update(multi_choice=None)
+    t.refresh_from_db()
+    assert t.multi_choice is None
+    v_other = _create_version(
+        t,
+        user,
+        organization,
+        workspace,
+        model="",
+        output_type_normalized=None,
+        pass_threshold=None,
+        choice_scores=None,
+        choices=None,
+        multi_choice=None,
+    )
+    v_pinned = _create_version(
+        t,
+        user,
+        organization,
+        workspace,
+        model="",
+        output_type_normalized=None,
+        pass_threshold=None,
+        choice_scores=None,
+        choices=None,
+        multi_choice=None,
+    )
+    v_default = _create_version(
+        t,
+        user,
+        organization,
+        workspace,
+        model="",
+        output_type_normalized=None,
+        pass_threshold=None,
+        choice_scores=None,
+        choices=None,
+        multi_choice=None,
+    )
+    UserEvalMetric.objects.create(
+        name="align-empty-both-binding",
+        template=t,
+        dataset=ds,
+        organization=organization,
+        workspace=workspace,
+        config={},
+        pinned_version=v_pinned,
+    )
+
+    state_before = _snapshot_table_state()
+
+    first = run_alignment_pass(write=True, template_id=str(t.id))
+
+    # No new version, no field written, row and versions unchanged.
+    assert first["templates_aligned"]["count"] == 0
+    assert first["versions_filled"]["count"] == 0
+    assert first["errors"] == []
+    assert _snapshot_table_state() == state_before
+    assert (
+        EvalTemplateVersion.objects.filter(eval_template=t, deleted=False).count() == 3
+    )
+
+    for v in (v_other, v_pinned, v_default):
+        v.refresh_from_db()
+        assert v.model == ""
+        assert v.output_type_normalized is None
+        assert v.pass_threshold is None
+        assert v.choice_scores is None
+        assert v.choices is None
+        assert v.multi_choice is None
+
+    # After write: row_has_value is 0; row_is_empty_too holds all 3 live versions & all 6 fields.
+    assert first["holes_after"]["row_has_value"]["total"] == 0
+    assert first["holes_after"]["row_has_value"]["count_per_field"] == {}
+    empty_too = first["holes_after"]["row_is_empty_too"]
+    assert empty_too["total"] == 3
+    assert empty_too["default"] == 1
+    assert empty_too["pinned"] == 1
+    assert empty_too["other"] == 1
+    assert empty_too["count_per_field"] == {
+        "choice_scores": 3,
+        "choices": 3,
+        "model": 3,
+        "multi_choice": 3,
+        "output_type_normalized": 3,
+        "pass_threshold": 3,
+    }
+
+    # Second run writes nothing.
+    second = run_alignment_pass(write=True, template_id=str(t.id))
+    assert second["templates_aligned"]["count"] == 0
+    assert second["versions_filled"]["count"] == 0
+    assert _snapshot_table_state() == state_before
+
+
+def test_differing_template_with_empty_field_creates_one_version_preserving_empty_and_row_model(
+    organization, workspace, user
+):
+    from model_hub.services.eval_version_alignment_pass import run_alignment_pass
+
+    t = _make_template(
+        organization,
+        workspace,
+        name="align-diff-with-empty",
+        criteria="Updated criteria {{response}}",
+        model="turing_large",
+        choice_scores=None,
+        pass_threshold=None,
+        output_type_normalized=None,
+    )
+    v1 = _create_version(
+        t,
+        user,
+        organization,
+        workspace,
+        criteria="Old criteria {{response}}",
+        model="",
+        choice_scores=None,
+        pass_threshold=None,
+        output_type_normalized=None,
+    )
+
+    first = run_alignment_pass(write=True, template_id=str(t.id))
+    assert first["templates_aligned"]["count"] == 1
+    assert first["errors"] == []
+
+    # One new default version: keeps the three empty fields empty AND captures row's model.
+    assert (
+        EvalTemplateVersion.objects.filter(eval_template=t, deleted=False).count() == 2
+    )
+    fresh_t = EvalTemplate.all_objects.get(pk=t.pk)
+    v2 = EvalTemplateVersion.objects.get_default(fresh_t)
+    assert v2 is not None
+    assert v2.version_number == 2
+    assert v2.is_default is True
+    assert v2.model == "turing_large"
+    assert v2.choice_scores is None
+    assert v2.pass_threshold is None
+    assert v2.output_type_normalized is None
+    assert differing_graded_fields(fresh_t, v2) == []
+
+    # Old v1 had fillable model filled while keeping empty fields empty.
+    v1.refresh_from_db()
+    assert v1.model == "turing_large"
+    assert v1.choice_scores is None
+    assert v1.pass_threshold is None
+    assert v1.output_type_normalized is None
+
+    # After write: row_has_value is 0; row_is_empty_too counts both live versions.
+    assert first["holes_after"]["row_has_value"]["total"] == 0
+    assert first["holes_after"]["row_is_empty_too"]["total"] == 2
+
+    # Second run writes nothing.
+    state_after_first = _snapshot_table_state()
+    second = run_alignment_pass(write=True, template_id=str(t.id))
+    assert second["templates_aligned"]["count"] == 0
+    assert second["versions_filled"]["count"] == 0
+    assert _snapshot_table_state() == state_after_first
+
+
+def test_report_and_pass_split_holes_into_row_has_value_and_row_is_empty_too(
+    organization, workspace, user
+):
+    # Version 1: hole the row CAN fill (choices=None on version, choices=["Yes", "No"] on row).
+    t_fillable = _make_template(
+        organization,
+        workspace,
+        name="align-split-fillable",
+        choices=["Yes", "No"],
+    )
+    _create_version(t_fillable, user, organization, workspace, choices=None)
+
+    # Version 2: hole the row CANNOT fill (choice_scores=None on both row and version).
+    t_empty_too = _make_template(
+        organization,
+        workspace,
+        name="align-split-empty-too",
+        choice_scores=None,
+    )
+    _create_version(t_empty_too, user, organization, workspace, choice_scores=None)
+
+    # Before write: report shows 1 of each kind (counts only, no ids).
+    before = build_report()["versions_with_a_kept_from_row_hole"]
+    assert before["total"] == 2
+    assert before["row_has_value"] == {
+        "total": 1,
+        "default": 1,
+        "pinned": 0,
+        "other": 0,
+        "count_per_field": {"choices": 1},
+    }
+    assert before["row_is_empty_too"] == {
+        "total": 1,
+        "default": 1,
+        "pinned": 0,
+        "other": 0,
+        "count_per_field": {"choice_scores": 1},
+    }
+    assert "items" not in before and "ids" not in before
+    assert (
+        "items" not in before["row_has_value"] and "ids" not in before["row_has_value"]
+    )
+    assert (
+        "items" not in before["row_is_empty_too"]
+        and "ids" not in before["row_is_empty_too"]
+    )
+
+    # Run pass with --write and check both plain-text blocks (before & after) + no per-template lines.
+    txt_out = io.StringIO()
+    call_command("align_eval_versions", "--write", stdout=txt_out)
+    txt = txt_out.getvalue()
+    assert "holes_before" in txt
+    assert "holes_after" in txt
+    assert "row_has_value" in txt
+    assert "row_is_empty_too" in txt
+    assert "not fillable" in txt.lower()
+    assert str(t_fillable.id) not in txt
+    assert str(t_empty_too.id) not in txt
+
+    # After write: report shows 0 of the first kind and 1 of the second.
+    after = build_report()["versions_with_a_kept_from_row_hole"]
+    assert after["total"] == 1
+    assert after["row_has_value"] == {
+        "total": 0,
+        "default": 0,
+        "pinned": 0,
+        "other": 0,
+        "count_per_field": {},
+    }
+    assert after["row_is_empty_too"] == {
+        "total": 1,
+        "default": 1,
+        "pinned": 0,
+        "other": 0,
+        "count_per_field": {"choice_scores": 1},
+    }
+
+
+def test_version_with_both_hole_kinds_counts_under_row_has_value_before_write_and_empty_too_after(
+    organization, workspace, user
+):
+    # Single version with BOTH a fillable hole (choices) and an unfillable hole (choice_scores).
+    t_mixed = _make_template(
+        organization,
+        workspace,
+        name="align-mixed-both-kinds",
+        choices=["Yes", "No"],
+        choice_scores=None,
+    )
+    _create_version(
+        t_mixed,
+        user,
+        organization,
+        workspace,
+        choices=None,
+        choice_scores=None,
+    )
+
+    before = build_report()["versions_with_a_kept_from_row_hole"]
+    # Version counts under row_has_value (not double-counted in row_is_empty_too),
+    # while field counts split per field.
+    assert before["total"] == 1
+    assert before["row_has_value"]["total"] == 1
+    assert before["row_has_value"]["count_per_field"] == {"choices": 1}
+    assert before["row_is_empty_too"]["total"] == 0
+    assert before["row_is_empty_too"]["count_per_field"] == {"choice_scores": 1}
+
+    call_command("align_eval_versions", "--write", stdout=io.StringIO())
+
+    after = build_report()["versions_with_a_kept_from_row_hole"]
+    assert after["total"] == 1
+    assert after["row_has_value"]["total"] == 0
+    assert after["row_has_value"]["count_per_field"] == {}
+    assert after["row_is_empty_too"]["total"] == 1
+    assert after["row_is_empty_too"]["count_per_field"] == {"choice_scores": 1}
