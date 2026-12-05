@@ -154,6 +154,99 @@ class TestListenerTokenHappyPath:
         assert "not found" in body["message"].lower()
 
 
+@pytest.fixture
+def other_workspace_client(db, organization, user):
+    """A member of a second workspace in the same organisation, signed in there."""
+    import uuid
+
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import Workspace, WorkspaceMembership
+    from conftest import WorkspaceAwareAPIClient
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    other_workspace = Workspace.objects.create(
+        name="Other listener workspace",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    member = User.objects.create_user(
+        email=f"listener-other-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Other workspace member",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    org_membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=member,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.update_or_create(
+        user=member,
+        workspace=other_workspace,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_MEMBER,
+            "level": Level.WORKSPACE_MEMBER,
+            "organization_membership": org_membership,
+            "is_active": True,
+        },
+    )
+    client = WorkspaceAwareAPIClient()
+    client.force_authenticate(user=member)
+    client.set_workspace(other_workspace)
+    yield client
+    client.stop_workspace_injection()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestListenerTokenWorkspaceScope:
+    URL_TEMPLATE = "/simulate/api/livekit/listener-token/{}/"
+
+    @override_settings(
+        LIVEKIT_API_KEY="test-livekit-key",
+        LIVEKIT_API_SECRET="test-livekit-secret",
+        LIVEKIT_URL="wss://test-livekit.example.com",
+    )
+    def test_listener_token_for_call_in_another_workspace_returns_404(
+        self, other_workspace_client, ongoing_call
+    ):
+        """An ongoing call whose run is in another workspace of the same
+        organisation is not found, and no token is issued."""
+        access_token_cls = MagicMock()
+        video_grants_cls = MagicMock()
+
+        # The client clears the thread-local workspace before the request and
+        # sets the other workspace while it runs. CallExecution has no
+        # workspace field, so its manager does not hide the row: a 404 here
+        # comes from the view's own workspace filter.
+        with (
+            patch("livekit.api.AccessToken", access_token_cls),
+            patch("livekit.api.VideoGrants", video_grants_cls),
+        ):
+            response = other_workspace_client.get(
+                self.URL_TEMPLATE.format(ongoing_call.id)
+            )
+
+        assert response.status_code == 404
+        body = response.json()
+        assert body["status"] is False
+        assert "not found" in body["message"].lower()
+        assert "token" not in body
+        assert "token" not in (body.get("result") or {})
+        access_token_cls.assert_not_called()
+        video_grants_cls.assert_not_called()
+
+
 @pytest.mark.integration
 @pytest.mark.api
 @pytest.mark.django_db
