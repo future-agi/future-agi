@@ -9607,6 +9607,21 @@ class PreviewRunEvalView(APIView):
             )
             if not eval_template:
                 return self._gm.not_found("Eval template not found")
+
+            resolved_version = None
+            from evaluations.engine import instance as eval_instance_module
+            from evaluations.engine.version_switch import build_from_version_enabled
+            from model_hub.services.eval_template_as_of import template_as_of_version
+
+            if build_from_version_enabled():
+                org_for_resolve = getattr(request, "organization", None) or getattr(
+                    request.user, "organization", None
+                )
+                resolved_version = eval_instance_module.resolve_version(
+                    eval_template, organization=org_for_resolve
+                )
+                eval_template = template_as_of_version(eval_template, resolved_version)
+
             from model_hub.utils.jev_templates import validate_jev_binding
 
             jev_error = validate_jev_binding(
@@ -9641,6 +9656,8 @@ class PreviewRunEvalView(APIView):
                 protect_flash=protect_flash,
                 sdk_uuid=sdk_uuid,
             )
+            runner._resolved_version = resolved_version
+            runner.eval_template = eval_template
             runtime_config = normalize_eval_runtime_config(eval_template.config, config)
             data_config = runtime_config.get("config")
 
@@ -15950,6 +15967,20 @@ class ComparePreviewRunEvalView(APIView):
             if scoped_datasets is None:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
 
+            resolved_version = None
+            from evaluations.engine import instance as eval_instance_module
+            from evaluations.engine.version_switch import build_from_version_enabled
+            from model_hub.services.eval_template_as_of import template_as_of_version
+
+            if build_from_version_enabled():
+                org_for_resolve = getattr(request, "organization", None) or getattr(
+                    request.user, "organization", None
+                )
+                resolved_version = eval_instance_module.resolve_version(
+                    eval_template, organization=org_for_resolve
+                )
+                eval_template = template_as_of_version(eval_template, resolved_version)
+
             eval_class = globals().get(eval_template.config.get("eval_type_id"))
             responses = []
 
@@ -15972,6 +16003,8 @@ class ComparePreviewRunEvalView(APIView):
                 source_id=template_id,
                 protect=protect,
             )
+            runner._resolved_version = resolved_version
+            runner.eval_template = eval_template
             data_config = config.get("config")
             run_prompt_column = eval_template.config.get("run_prompt_column", False)
 

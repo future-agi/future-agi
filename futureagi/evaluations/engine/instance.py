@@ -676,10 +676,10 @@ def create_eval_instance(
     elif eval_template.organization:
         org = eval_template.organization
 
-    if use_working_copy:
+    if use_working_copy or not build_from_version_enabled():
         resolved_version = None
     elif resolved_version is _UNSET_VERSION:
-        if build_from_version_enabled() and is_template_version_copy(eval_template):
+        if is_template_version_copy(eval_template):
             resolved_version = None
         else:
             resolved_version = resolve_version(eval_template, version_number, org)
