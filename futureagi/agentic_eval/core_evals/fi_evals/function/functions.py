@@ -1674,7 +1674,7 @@ def custom_code_eval(code, language=None, **kwargs):
         if isinstance(error_msg, str) and error_msg in SETUP_ERROR_MESSAGES:
             raise CodeEvalSetupError(error_msg)
         # Its timeout texts, or a CPU-limit or deadline kill by exit status.
-        if is_timeout_result(result):
+        if result is not None and is_timeout_result(result):
             raise EvalConfigError(TIMEOUT_MESSAGE)
         raise ValueError(f"Code eval input validation failed: {error_msg}")
 

@@ -806,7 +806,7 @@ def execute_sandboxed_python(
         script_path = f.name
 
     try:
-        result = subprocess.run(
+        proc = subprocess.run(
             [
                 sys.executable,
                 "-I",
@@ -828,21 +828,21 @@ def execute_sandboxed_python(
             cwd="/tmp",
         )
 
-        stdout = result.stdout.strip()
+        stdout = proc.stdout.strip()
         if not stdout:
-            stderr = result.stderr.strip()[:500]
-            if result.returncode == -signal.SIGKILL:
+            stderr = proc.stderr.strip()[:500]
+            if proc.returncode == -signal.SIGKILL:
                 return {
                     "status": "error",
                     "data": "Process killed — likely exceeded memory limit (128MB)",
                 }
-            if result.returncode == -signal.SIGXCPU:
+            if proc.returncode == -signal.SIGXCPU:
                 # RLIMIT_CPU: the same deadline as the wall clock's.
                 return _timeout_result(timeout)
             return {
                 "status": "error",
-                "data": f"No output from sandbox. Exit code: {result.returncode}. Stderr: {stderr}",
-                **_exit_fields(result.returncode),
+                "data": f"No output from sandbox. Exit code: {proc.returncode}. Stderr: {stderr}",
+                **_exit_fields(proc.returncode),
             }
 
         # Limit output size
@@ -924,7 +924,7 @@ def execute_sandboxed_javascript(
             script_path,
         ]
 
-        result = subprocess.run(
+        proc = subprocess.run(
             cmd,
             capture_output=True,
             text=True,
@@ -933,14 +933,14 @@ def execute_sandboxed_javascript(
             cwd="/tmp",
         )
 
-        stdout = result.stdout.strip()
+        stdout = proc.stdout.strip()
         if not stdout:
-            stderr = result.stderr.strip()[:500]
+            stderr = proc.stderr.strip()[:500]
             # The fields keep this text's status from reading as nsjail's.
             return {
                 "status": "error",
-                "data": f"No output. Exit code: {result.returncode}. Stderr: {stderr}",
-                **_exit_fields(result.returncode),
+                "data": f"No output. Exit code: {proc.returncode}. Stderr: {stderr}",
+                **_exit_fields(proc.returncode),
             }
 
         if len(stdout) > MAX_OUTPUT_BYTES:
