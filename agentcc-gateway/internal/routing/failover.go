@@ -134,9 +134,22 @@ func (f *Failover) IsEnabled() bool {
 	return f != nil && f.cfg.Enabled && f.router != nil
 }
 
+// IsGatewayToolRefusal reports a 400 the gateway raised itself, before any
+// upstream call, because the request's tool settings cannot be carried
+// faithfully (an error built by models.ErrToolRefusal). Another target or
+// model would not make the request valid, and one that ignores the setting
+// would answer 200 and hide the refusal, so it is never retried or failed
+// over, whatever status list is configured. It matches the marker the gateway
+// set at construction, never a code or message text, so an upstream error
+// that happens to carry the same code does not qualify.
+func IsGatewayToolRefusal(err error) bool {
+	var apiErr *models.APIError
+	return errors.As(err, &apiErr) && apiErr.Status == 400 && apiErr.IsToolRefusal()
+}
+
 // ShouldFailover returns true if the error should trigger a failover attempt.
 func (f *Failover) ShouldFailover(err error) bool {
-	if err == nil || DispatchRejection(err) != nil {
+	if err == nil || DispatchRejection(err) != nil || IsGatewayToolRefusal(err) {
 		return false
 	}
 

@@ -65,6 +65,16 @@ func (h *Handlers) modelFallbackChain(rc *models.RequestContext) []string {
 	return nil
 }
 
+// isGatewayToolRequestError reports a 400 the gateway raised itself, before any
+// upstream call, because it cannot carry the request's tool settings (see
+// routing.IsGatewayToolRefusal: an error built by models.ErrToolRefusal, matched
+// by its marker, never by code or message text). Another model would not make
+// the request valid, and a provider that ignores the setting would answer 200 and
+// hide the refusal. An upstream's own 400 is not marked and keeps its policy.
+func isGatewayToolRequestError(err error) bool {
+	return routing.IsGatewayToolRefusal(err)
+}
+
 // callModelFallbacks skips only locally refused candidates. The caller explicitly
 // supplies the entry point's ordinary-error policy, independently of admission.
 func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, originalModel string, firstErr error, ordinaryEligible bool, call func(providers.Provider) error) error {

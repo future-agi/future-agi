@@ -174,13 +174,13 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 
 	allowed, err := models.ParseAllowedToolsChoice(req.ToolChoice)
 	if err != nil {
-		return nil, models.ErrBadRequest("invalid_tool_choice", err.Error())
+		return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
 	}
 	tools := req.Tools
 	if allowed != nil {
 		tools, err = allowed.Filter(tools)
 		if err != nil {
-			return nil, models.ErrBadRequest("invalid_tool_choice", err.Error())
+			return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
 		}
 	}
 
@@ -192,7 +192,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 	// did before, left the model with no tool and no error to explain why.
 	for _, t := range tools {
 		if t.AllowedCallers != nil && len(t.AllowedCallers) == 0 {
-			return nil, models.ErrBadRequest("invalid_tool_policy", "allowed_callers must not be empty")
+			return nil, models.ErrToolRefusal("invalid_tool_policy", "allowed_callers must not be empty")
 		}
 
 		if t.Type == "function" {
@@ -223,7 +223,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 	} else if len(req.ToolChoice) > 0 {
 		tc, err := translateToolChoice(req.ToolChoice)
 		if err != nil {
-			return nil, models.ErrBadRequest("invalid_tool_choice", err.Error())
+			return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
 		}
 		ar.ToolChoice = tc
 	}
@@ -461,6 +461,9 @@ func parseDataURI(uri string) (mediaType, data string) {
 }
 
 func translateToolChoice(raw json.RawMessage) (*anthropicToolChoice, error) {
+	if string(raw) == "null" {
+		return nil, nil
+	}
 	// Try as string first: "auto", "none", "required".
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
@@ -473,21 +476,49 @@ func translateToolChoice(raw json.RawMessage) (*anthropicToolChoice, error) {
 		case "required":
 			return &anthropicToolChoice{Type: "any"}, nil
 		}
-		return nil, nil
+		// Constant text: the 400 must not reflect request content.
+		return nil, fmt.Errorf("unsupported tool_choice mode")
 	}
 
-	// Try as object: {"type":"function","function":{"name":"X"}}.
+	// Try as object. OpenAI form: {"type":"function","function":{"name":"X"}}.
+	// Anthropic-native forms, sent by older SDKs: {"type":"auto"}, {"type":"none"},
+	// {"type":"any"} (required) and {"type":"tool","name":"X"}.
 	var obj struct {
-		Type     string `json:"type"`
-		Function struct {
+		Type                   string `json:"type"`
+		Name                   string `json:"name"`
+		DisableParallelToolUse bool   `json:"disable_parallel_tool_use"`
+		Function               struct {
 			Name string `json:"name"`
 		} `json:"function"`
 	}
-	if err := json.Unmarshal(raw, &obj); err == nil && obj.Function.Name != "" {
-		return &anthropicToolChoice{Type: "tool", Name: obj.Function.Name}, nil
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, fmt.Errorf("unsupported tool_choice")
+	}
+	// A native object may carry disable_parallel_tool_use; keep it (a "none" choice calls no tool).
+	switch obj.Type {
+	case "function":
+		if obj.Function.Name != "" {
+			return &anthropicToolChoice{Type: "tool", Name: obj.Function.Name}, nil
+		}
+		// Responses-style flat form: {"type":"function","name":"X"}.
+		if obj.Name != "" {
+			return &anthropicToolChoice{Type: "tool", Name: obj.Name}, nil
+		}
+	case "tool":
+		if obj.Name != "" {
+			return &anthropicToolChoice{Type: "tool", Name: obj.Name, DisableParallelToolUse: obj.DisableParallelToolUse}, nil
+		}
+	case "auto":
+		return &anthropicToolChoice{Type: "auto", DisableParallelToolUse: obj.DisableParallelToolUse}, nil
+	case "none":
+		return &anthropicToolChoice{Type: "none"}, nil
+	case "any":
+		return &anthropicToolChoice{Type: "any", DisableParallelToolUse: obj.DisableParallelToolUse}, nil
 	}
 
-	return nil, nil
+	// Never drop an unrecognised choice: that would turn a forced tool call into an optional one.
+	// The error text is constant so the 400 does not reflect request content.
+	return nil, fmt.Errorf("unsupported tool_choice")
 }
 
 func translateResponse(resp *anthropicResponse) *models.ChatCompletionResponse {

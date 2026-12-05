@@ -519,29 +519,126 @@ func parseDataURI(uri string) (mediaType, data string) {
 	return mediaType, data
 }
 
-func translateToolChoice(raw json.RawMessage) *bedrockToolChoice {
+// classifyToolChoice reads a tool_choice value and returns its mode ("auto",
+// "none", "required", "function" or "allowed_tools") and, for "function", the
+// function name. It accepts the OpenAI forms and the Anthropic-native objects
+// older SDKs send ({"type":"auto"}, {"type":"none"}, {"type":"any"},
+// {"type":"tool","name":"X"}). Anything else is an error: an unrecognised
+// choice must never be dropped, since that turns a forced tool call into an
+// optional one. A missing or null value returns an empty mode.
+func classifyToolChoice(raw json.RawMessage) (mode, name string, err error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", "", nil
+	}
 	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
+	if json.Unmarshal(raw, &s) == nil {
 		switch s {
-		case "auto":
-			return &bedrockToolChoice{Type: "auto"}
-		case "required":
-			return &bedrockToolChoice{Type: "any"}
-		default:
-			return nil
+		case "auto", "none", "required":
+			return s, "", nil
 		}
+		// Constant text: the 400 must not reflect request content.
+		return "", "", fmt.Errorf("unsupported tool_choice mode")
 	}
 
 	var obj struct {
 		Type     string `json:"type"`
+		Name     string `json:"name"`
 		Function struct {
 			Name string `json:"name"`
 		} `json:"function"`
 	}
-	if err := json.Unmarshal(raw, &obj); err == nil && obj.Function.Name != "" {
-		return &bedrockToolChoice{Type: "tool", Name: obj.Function.Name}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return "", "", fmt.Errorf("unsupported tool_choice")
 	}
+	switch obj.Type {
+	case "function":
+		if obj.Function.Name != "" {
+			return "function", obj.Function.Name, nil
+		}
+		// Responses-style flat form: {"type":"function","name":"X"}.
+		if obj.Name != "" {
+			return "function", obj.Name, nil
+		}
+	case "tool":
+		if obj.Name != "" {
+			return "function", obj.Name, nil
+		}
+	case "auto":
+		return "auto", "", nil
+	case "none":
+		return "none", "", nil
+	case "any":
+		return "required", "", nil
+	case "allowed_tools":
+		return "allowed_tools", "", nil
+	}
+	return "", "", fmt.Errorf("unsupported tool_choice")
+}
 
+// nativeDisablesParallel reports whether raw is an Anthropic-native tool_choice
+// object (auto, any or tool) carrying disable_parallel_tool_use=true.
+func nativeDisablesParallel(raw json.RawMessage) bool {
+	var obj struct {
+		Type                   string `json:"type"`
+		DisableParallelToolUse bool   `json:"disable_parallel_tool_use"`
+	}
+	if json.Unmarshal(raw, &obj) != nil || !obj.DisableParallelToolUse {
+		return false
+	}
+	switch obj.Type {
+	case "auto", "any", "tool":
+		return true
+	}
+	return false
+}
+
+// normalizeToolChoice validates req.ToolChoice and rewrites an Anthropic-native
+// object to the OpenAI form the rest of the adapter works with. Unknown shapes
+// return a 400 invalid_tool_choice error. The request is copied, not mutated.
+func normalizeToolChoice(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
+	mode, name, err := classifyToolChoice(req.ToolChoice)
+	if err != nil {
+		return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
+	}
+	var canonical json.RawMessage
+	switch mode {
+	case "", "allowed_tools":
+		return req, nil
+	case "function":
+		canonical, err = json.Marshal(map[string]any{"type": "function", "function": map[string]string{"name": name}})
+	default:
+		canonical, err = json.Marshal(mode)
+	}
+	if err != nil {
+		return nil, models.ErrInternal(fmt.Sprintf("bedrock: encoding tool_choice: %v", err))
+	}
+	// Mirror the inbound /v1/messages mapping: disable_parallel_tool_use becomes parallel_tool_calls=false.
+	disableParallel := nativeDisablesParallel(req.ToolChoice)
+	if string(canonical) == string(req.ToolChoice) && !disableParallel {
+		return req, nil
+	}
+	out := *req
+	out.ToolChoice = canonical
+	if disableParallel {
+		falseValue := false
+		out.ParallelToolCalls = &falseValue
+	}
+	return &out, nil
+}
+
+func translateToolChoice(raw json.RawMessage) *bedrockToolChoice {
+	mode, name, err := classifyToolChoice(raw)
+	if err != nil {
+		return nil
+	}
+	switch mode {
+	case "auto":
+		return &bedrockToolChoice{Type: "auto"}
+	case "required":
+		return &bedrockToolChoice{Type: "any"}
+	case "function":
+		return &bedrockToolChoice{Type: "tool", Name: name}
+	}
 	return nil
 }
 
