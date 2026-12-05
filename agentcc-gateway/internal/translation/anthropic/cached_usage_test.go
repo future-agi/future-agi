@@ -146,17 +146,56 @@ func TestReply_WithoutACachedCountHasNoCacheField(t *testing.T) {
 	}
 }
 
-func TestReply_ACachedCountAboveThePromptNeverMakesTheInputNegative(t *testing.T) {
-	for _, details := range []string{`{"cached_tokens":900}`, `{"cached_tokens":-5}`} {
-		body, err := tr.ResponseFromCanonical(textReply(cachedUsage(500, 7, details)))
-		if err != nil {
-			t.Fatalf("ResponseFromCanonical: %v", err)
+func TestReply_ACachedCountAboveThePromptIsCutToThePrompt(t *testing.T) {
+	body, err := tr.ResponseFromCanonical(textReply(cachedUsage(500, 7, `{"cached_tokens":900}`)))
+	if err != nil {
+		t.Fatalf("ResponseFromCanonical: %v", err)
+	}
+	assertSplit(t, "cached above the prompt", usageOf(t, body), 0, 500)
+}
+
+func TestReply_ANegativeCachedCountIsZero(t *testing.T) {
+	body, err := tr.ResponseFromCanonical(textReply(cachedUsage(500, 7, `{"cached_tokens":-5}`)))
+	if err != nil {
+		t.Fatalf("ResponseFromCanonical: %v", err)
+	}
+	usage := usageOf(t, body)
+	if usage["input_tokens"] != float64(500) {
+		t.Errorf("input_tokens = %v, want 500", usage["input_tokens"])
+	}
+	if _, present := usage["cache_read_input_tokens"]; present {
+		t.Errorf("cache_read_input_tokens present, want it left out")
+	}
+}
+
+// A client that overwrites message_start's usage with the fields message_delta
+// states would keep a cached count the delta no longer carries and count it
+// twice. Once message_start has stated a cached count, message_delta states
+// one too, zero if the last chunk has none.
+func TestStream_MessageDeltaStatesTheCachedCountOnceMessageStartHas(t *testing.T) {
+	chunks := []models.StreamChunk{
+		{
+			ID:      "c",
+			Choices: []models.StreamChoice{{Delta: models.Delta{Content: strPtr("Hi")}}},
+			Usage:   cachedUsage(300, 0, `{"cached_tokens":200}`),
+		},
+		{
+			ID:      "c",
+			Choices: []models.StreamChoice{{FinishReason: strPtr("stop")}},
+			Usage:   cachedUsage(300, 40, ""),
+		},
+	}
+	events, errs := tr.StreamEventsFromCanonical(context.Background(), feedChunks(chunks))
+	var deltas int
+	for _, e := range collectEvents(t, events, errs) {
+		if e["_event"] != "message_delta" {
+			continue
 		}
-		usage := usageOf(t, body)
-		input, _ := usage["input_tokens"].(float64)
-		cached, _ := usage["cache_read_input_tokens"].(float64)
-		if input < 0 || input+cached != 500 {
-			t.Errorf("details %q: input_tokens %v + cache_read_input_tokens %v, want a non-negative input summing to 500", details, input, cached)
-		}
+		deltas++
+		usage, _ := e["usage"].(map[string]interface{})
+		assertSplit(t, "message_delta after a cached message_start", usage, 300, 0)
+	}
+	if deltas != 1 {
+		t.Fatalf("want one message_delta, got %d", deltas)
 	}
 }
