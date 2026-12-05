@@ -332,6 +332,95 @@ export const AccountsAwsMarketplaceSignupCreateResponse = zod.object({
 });
 
 /**
+ * List API client libraries seen in the caller's workspace over the last 30 days.
+ */
+
+export const AccountsClientsListResponse = zod.object({
+  window_days: zod.number(),
+  clients: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      name: zod.string().min(1),
+      package: zod.string(),
+      language: zod.union([
+        zod.enum(["python", "typescript", "go"]),
+        zod.null(),
+      ]),
+      version: zod.string(),
+      status: zod.enum([
+        "current",
+        "maintained",
+        "deprecated",
+        "unsupported",
+        "removed",
+        "unidentified",
+      ]),
+      unsupported_from: zod.union([zod.string().date(), zod.null()]),
+      removed_in: zod.union([zod.string().min(1), zod.null()]),
+      replacement: zod.union([
+        zod.object({
+          id: zod.string().min(1),
+          name: zod.string().min(1),
+          package: zod.string().min(1),
+        }),
+        zod.null(),
+      ]),
+      guide_url: zod.union([zod.string().url().min(1), zod.null()]),
+      last_seen_at: zod.string().datetime({ offset: true }),
+    }),
+  ),
+  notice: zod.union([
+    zod.object({
+      client_id: zod.string().min(1),
+      client_name: zod.string().min(1),
+      package: zod.string().min(1),
+      replacement: zod.union([
+        zod.object({
+          id: zod.string().min(1),
+          name: zod.string().min(1),
+          package: zod.string().min(1),
+        }),
+        zod.null(),
+      ]),
+      status: zod.enum(["deprecated", "unsupported", "removed"]),
+      unsupported_from: zod.union([zod.string().date(), zod.null()]),
+      removed_in: zod.union([zod.string().min(1), zod.null()]),
+      guide_url: zod.union([zod.string().url().min(1), zod.null()]),
+      import_notice: zod.string().min(1),
+      migration: zod.array(
+        zod.object({
+          label: zod.string().min(1),
+          old: zod.string().min(1),
+          new: zod.string().min(1),
+        }),
+      ),
+      rollback_pin: zod.union([zod.string().min(1), zod.null()]),
+    }),
+    zod.null(),
+  ]),
+  registry: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      name: zod.string().min(1),
+      package: zod.string().min(1),
+      language: zod.enum(["python", "typescript", "go"]),
+      status: zod.enum([
+        "current",
+        "maintained",
+        "deprecated",
+        "unsupported",
+        "removed",
+      ]),
+      import_patterns: zod.array(zod.string().min(1)),
+      unsupported_from: zod.union([zod.string().date(), zod.null()]),
+      removed_in: zod.union([zod.string().min(1), zod.null()]),
+      guide_url: zod.union([zod.string().url().min(1), zod.null()]),
+      replacement_id: zod.union([zod.string().min(1), zod.null()]),
+    }),
+  ),
+});
+
+/**
  * Self-hosted returns cloud=false with no region info.
 Cloud returns the current region and available regions list.
  * @summary Public (unauthenticated) endpoint returning platform config.

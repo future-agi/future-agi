@@ -1079,6 +1079,62 @@
             },
             "parameters": []
         },
+        "/accounts/clients/": {
+            "get": {
+                "operationId": "accounts_clients_list",
+                "description": "List API client libraries seen in the caller's workspace over the last 30 days.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ClientLibrariesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/accounts/config/": {
             "get": {
                 "operationId": "accounts_config_list",
@@ -114787,6 +114843,338 @@
                 },
                 "result": {
                     "$ref": "#/definitions/AWSMarketplaceSignupResult"
+                }
+            }
+        },
+        "ClientReplacement": {
+            "required": [
+                "id",
+                "name",
+                "package"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "package": {
+                    "title": "Package",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "ClientLibraryItem": {
+            "required": [
+                "id",
+                "name",
+                "package",
+                "language",
+                "version",
+                "status",
+                "unsupported_from",
+                "removed_in",
+                "replacement",
+                "guide_url",
+                "last_seen_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "package": {
+                    "title": "Package",
+                    "type": "string"
+                },
+                "language": {
+                    "title": "Language",
+                    "type": "string",
+                    "enum": [
+                        "python",
+                        "typescript",
+                        "go"
+                    ],
+                    "x-nullable": true
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "current",
+                        "maintained",
+                        "deprecated",
+                        "unsupported",
+                        "removed",
+                        "unidentified"
+                    ]
+                },
+                "unsupported_from": {
+                    "title": "Unsupported from",
+                    "type": "string",
+                    "format": "date",
+                    "x-nullable": true
+                },
+                "removed_in": {
+                    "title": "Removed in",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "replacement": {
+                    "$ref": "#/definitions/ClientReplacement"
+                },
+                "guide_url": {
+                    "title": "Guide url",
+                    "type": "string",
+                    "format": "uri",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "last_seen_at": {
+                    "title": "Last seen at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "ClientMigrationRow": {
+            "required": [
+                "label",
+                "old",
+                "new"
+            ],
+            "type": "object",
+            "properties": {
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "old": {
+                    "title": "Old",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "new": {
+                    "title": "New",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "ClientNotice": {
+            "required": [
+                "client_id",
+                "client_name",
+                "package",
+                "replacement",
+                "status",
+                "unsupported_from",
+                "removed_in",
+                "guide_url",
+                "import_notice",
+                "migration",
+                "rollback_pin"
+            ],
+            "type": "object",
+            "properties": {
+                "client_id": {
+                    "title": "Client id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "client_name": {
+                    "title": "Client name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "package": {
+                    "title": "Package",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "replacement": {
+                    "$ref": "#/definitions/ClientReplacement"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "deprecated",
+                        "unsupported",
+                        "removed"
+                    ]
+                },
+                "unsupported_from": {
+                    "title": "Unsupported from",
+                    "type": "string",
+                    "format": "date",
+                    "x-nullable": true
+                },
+                "removed_in": {
+                    "title": "Removed in",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "guide_url": {
+                    "title": "Guide url",
+                    "type": "string",
+                    "format": "uri",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "import_notice": {
+                    "title": "Import notice",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "migration": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ClientMigrationRow"
+                    }
+                },
+                "rollback_pin": {
+                    "title": "Rollback pin",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "ClientRegistryEntry": {
+            "required": [
+                "id",
+                "name",
+                "package",
+                "language",
+                "status",
+                "import_patterns",
+                "unsupported_from",
+                "removed_in",
+                "guide_url",
+                "replacement_id"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "package": {
+                    "title": "Package",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "language": {
+                    "title": "Language",
+                    "type": "string",
+                    "enum": [
+                        "python",
+                        "typescript",
+                        "go"
+                    ]
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "current",
+                        "maintained",
+                        "deprecated",
+                        "unsupported",
+                        "removed"
+                    ]
+                },
+                "import_patterns": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "unsupported_from": {
+                    "title": "Unsupported from",
+                    "type": "string",
+                    "format": "date",
+                    "x-nullable": true
+                },
+                "removed_in": {
+                    "title": "Removed in",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "guide_url": {
+                    "title": "Guide url",
+                    "type": "string",
+                    "format": "uri",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "replacement_id": {
+                    "title": "Replacement id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "ClientLibrariesResponse": {
+            "required": [
+                "window_days",
+                "clients",
+                "notice",
+                "registry"
+            ],
+            "type": "object",
+            "properties": {
+                "window_days": {
+                    "title": "Window days",
+                    "type": "integer"
+                },
+                "clients": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ClientLibraryItem"
+                    }
+                },
+                "notice": {
+                    "$ref": "#/definitions/ClientNotice"
+                },
+                "registry": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ClientRegistryEntry"
+                    }
                 }
             }
         },
