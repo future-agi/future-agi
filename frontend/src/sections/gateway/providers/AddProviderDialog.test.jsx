@@ -880,6 +880,57 @@ describe("AddProviderDialog model discovery", () => {
     expect(fetchMutate.mock.calls[1][0].apiKey).toBeUndefined();
   });
 
+  it("holds Save through the prefix refetch debounce, then saves the new prefix", async () => {
+    // Save used to stay open through the debounce and close only when the
+    // refetch went out, so a click in between hit a disabled button and the
+    // edit was never sent.
+    fetchMutate.mockImplementation(
+      deferred((vars, opts) =>
+        opts?.onSuccess?.({
+          models:
+            vars?.apiPathPrefix === "" ? ["sonar", "sonar-pro"] : ["sonar"],
+        }),
+      ),
+    );
+    renderEditDialogFor("perplexity", {
+      base_url: "https://api.perplexity.ai",
+      api_format: "openai",
+      api_path_prefix: "/v1",
+      models: ["sonar"],
+    });
+    // The stored listing has landed, so nothing is holding Save yet.
+    await screen.findByText("(1 available)");
+    expect(screen.getByRole("button", { name: "Save Changes" }).disabled).toBe(
+      false,
+    );
+
+    fireEvent.change(screen.getByLabelText("API Path Prefix"), {
+      target: { value: "" },
+    });
+
+    // Still inside the debounce: held, saying why, and a click goes nowhere.
+    const held = screen.getByRole("button", { name: "Loading models..." });
+    expect(held.disabled).toBe(true);
+    fireEvent.click(held);
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(fetchMutate).toHaveBeenCalledTimes(1);
+
+    // The refetch goes out with the new prefix (this mock is never pending, so
+    // the hold from then on is the mutation's own isPending, not shown here).
+    await screen.findByText("(2 available)", {}, { timeout: 3000 });
+    expect(fetchMutate).toHaveBeenCalledTimes(2);
+    expect(fetchMutate.mock.calls[1][0]).toMatchObject({
+      providerName: "perplexity",
+      apiPathPrefix: "",
+    });
+    const save = screen.getByRole("button", { name: "Save Changes" });
+    expect(save.disabled).toBe(false);
+
+    await userEvent.click(save);
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config.api_path_prefix).toBe("");
+  });
+
   it("does not list again when the dialog merely hydrates the prefix", async () => {
     renderEditDialogFor("perplexity", {
       base_url: "https://api.perplexity.ai",
