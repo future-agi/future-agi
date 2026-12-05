@@ -1120,8 +1120,12 @@ def test_first_read_syncs_answers_without_holding_the_project_lock(
     assert InstantEvalAnswer.objects.filter(task=legacy_task).count() == 1
     delete_project()
     assert InstantEvalRun.objects.get(eval_task=legacy_task).cancelled_at is not None
-    assert not InstantEvalRow.objects.filter(task=legacy_task).exists()
-    assert not InstantEvalAnswer.objects.filter(task=legacy_task).exists()
+    # Project deletion keeps the rows and answers behind the soft-deleted
+    # task, which hides them from every read path.
+    assert EvalTask._base_manager.get(pk=legacy_task.pk).deleted is True
+    assert not EvalTask.objects.filter(pk=legacy_task.pk).exists()
+    assert InstantEvalRow.objects.filter(task=legacy_task).count() == 1
+    assert InstantEvalAnswer.objects.filter(task=legacy_task).count() == 1
 
 
 # ─── Control ─────────────────────────────────────────────────────────────────
@@ -1241,12 +1245,16 @@ def test_retry_holds_the_run_and_task_locks_while_it_requeues(
 
     def probe():
         for lock in (
-            lambda: InstantEvalRun.objects.select_for_update(nowait=True)
-            .filter(eval_task_id=legacy_task.pk)
-            .first(),
-            lambda: EvalTask._base_manager.select_for_update(nowait=True)
-            .filter(pk=legacy_task.pk)
-            .first(),
+            lambda: (
+                InstantEvalRun.objects.select_for_update(nowait=True)
+                .filter(eval_task_id=legacy_task.pk)
+                .first()
+            ),
+            lambda: (
+                EvalTask._base_manager.select_for_update(nowait=True)
+                .filter(pk=legacy_task.pk)
+                .first()
+            ),
         ):
             with pytest.raises(OperationalError) as blocked, transaction.atomic():
                 lock()

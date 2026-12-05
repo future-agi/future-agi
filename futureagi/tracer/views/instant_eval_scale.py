@@ -1212,7 +1212,7 @@ _UNREAD = object()
 
 def _prepared_run(task, params, rate=_UNREAD) -> InstantEvalRun | None:
     """Prepare a legacy task on its first read, unless it has been deleted."""
-    run = _run_of(task)
+    run: InstantEvalRun | None = _run_of(task)
     if run is not None:
         return run
     if rate is _UNREAD:
