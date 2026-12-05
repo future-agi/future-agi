@@ -29,6 +29,15 @@ Epoch now labels results with no held-back cases “Proven on the targets only�
 
 The update does not rewrite existing pull requests. Those opened by the old backend keep “Limited validation” for results with no held-back cases, or “Verified by Epoch” and the “Verdict: Verified” heading for verified results. The underlying results do not change.
 
+## [1.63.1](https://github.com/future-agi/future-agi/compare/v1.63.0...v1.63.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **simulate:** keep a LiveKit build's keys and agent name (main copy of [#5614](https://github.com/future-agi/future-agi/issues/5614)) ([7b043a2](https://github.com/future-agi/future-agi/commit/7b043a2bfa2ff891d32f5fc38c4023ba20bb7e36))
+* **simulate:** type an unread repo agent from its code (main copy of [#5681](https://github.com/future-agi/future-agi/issues/5681)) ([bcae005](https://github.com/future-agi/future-agi/commit/bcae005579ab669dbcc9577ab12bd766a1da9fb4))
+* **simulate:** type an unread repo agent from its code (main copy of [#5681](https://github.com/future-agi/future-agi/issues/5681)) ([feb904c](https://github.com/future-agi/future-agi/commit/feb904c929b5e52c38c411b79329ac4ed41733dc))
+
 ## [1.63.0](https://github.com/future-agi/future-agi/compare/v1.62.0...v1.63.0) (2026-12-03)
 
 
