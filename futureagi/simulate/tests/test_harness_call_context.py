@@ -13,12 +13,26 @@ from types import SimpleNamespace
 
 import pytest
 
+from simulate.services.call_evidence import TASK_SPEAKER, conversation_turns
 from simulate.services.harness_call_context import (
     call_context_for,
     harness_call_context,
 )
 
 pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(autouse=True)
+def turns(request, monkeypatch):
+    """The conversation a unit test's call has (none by default); a database test reads the stored one."""
+    held: list = []
+    if request.node.get_closest_marker("django_db") is None:
+        monkeypatch.setattr(
+            "simulate.services.harness_call_context.conversation_turns",
+            lambda call: list(held),
+        )
+    return held
+
 
 ON = {"data_injection": {"call_context": True}}
 BASE_FIELDS = {
@@ -113,7 +127,16 @@ def test_a_native_call_gets_exactly_today_s_fields():
     assert harness_call_context(_call({"row_data": ROW})) is None
 
 
-HOSTED_FIELDS = BASE_FIELDS - {"phone_number", "recording_url"} | {"harness"}
+# A hosted call never sends its phone number, recording link or overall score (a grade), and drops empty fields.
+NEVER_ON_HOSTED = {"phone_number", "recording_url", "overall_score"}
+
+
+def _hosted_fields(call):
+    return {
+        field
+        for field in BASE_FIELDS - NEVER_ON_HOSTED
+        if getattr(call, field) not in (None, "")
+    } | {"harness"}
 
 
 def test_the_run_config_flag_is_read_first_as_before():
@@ -121,15 +144,21 @@ def test_the_run_config_flag_is_read_first_as_before():
         "run_config": {"data_injection": {"call_context": True}},
         "data_injection": {},
     }
-    assert set(call_context_for(_call(_hosted()), nested)) == HOSTED_FIELDS
+    call = _call(_hosted())
+    assert set(call_context_for(call, nested)) == _hosted_fields(call)
 
 
 def test_a_hosted_chat_call_carries_its_scenario_and_sub_goals():
-    context = call_context_for(
-        _call(_hosted(), phone_number="+15550100", recording_url="https://r/1"), ON
+    call = _call(
+        _hosted(),
+        phone_number="+15550100",
+        recording_url="https://r/1",
+        overall_score=6.0,
     )
+    context = call_context_for(call, ON)
 
-    assert set(context) == HOSTED_FIELDS
+    assert set(context) == _hosted_fields(call)
+    assert not NEVER_ON_HOSTED & set(context)
     harness = context["harness"]
     assert harness["scenario"] == {
         "key": "outside-window",
@@ -150,12 +179,13 @@ def test_a_hosted_chat_call_carries_its_scenario_and_sub_goals():
     )
 
 
-def test_in_process_and_world_tool_calls_come_in_order_with_their_time():
+def test_tool_calls_come_in_order_on_the_transcript_s_clock():
     provider = {
         "livekit": {
             "tool_calls": [
                 {
-                    "at": 2.1,
+                    "at": 1796389564.25,
+                    "start_time_ms": 6500,
                     "name": "get_order",
                     "arguments": {"order_id": "1044"},
                     "result": {"days": 41},
@@ -163,8 +193,9 @@ def test_in_process_and_world_tool_calls_come_in_order_with_their_time():
                     "source": "span",
                     "span_id": "x",
                 },
+                # Not placed on the transcript's clock at ingestion: its epoch time is not sent.
                 {
-                    "at": 3.4,
+                    "at": 1796389570.0,
                     "name": "list_refunds",
                     "arguments": {"order_id": "1044"},
                     "result": [],
@@ -177,14 +208,13 @@ def test_in_process_and_world_tool_calls_come_in_order_with_their_time():
 
     assert harness["tool_calls"] == [
         {
-            "at": 2.1,
+            "at": 6.5,
             "name": "get_order",
             "arguments": {"order_id": "1044"},
             "result": {"days": 41},
             "ok": True,
         },
         {
-            "at": 3.4,
             "name": "list_refunds",
             "arguments": {"order_id": "1044"},
             "result": [],
@@ -243,9 +273,26 @@ def test_a_world_call_shows_its_start_changes_and_end_state():
         "changes": trial["records"]["changes"],
         "changes_not_shown": 2,
         "state_changes": trial["state_changes"],
-        "end_state_artifact": trial["end_state_artifact"],
         "world_actor_actions": actions,
     }
+
+
+def test_a_start_that_only_names_how_the_world_was_seeded_is_left_out():
+    trial = {"start": {"state": "seeded", "tables": [], "against": "sealed_seed"}}
+    harness = harness_call_context(_call(_hosted(harness_trial_state=trial)))
+
+    assert "world" not in harness
+
+
+@pytest.mark.parametrize(
+    "state, against",
+    [("unknown", "sealed_seed"), ("differs", "sealed_seed"), ("seeded", "first_trial")],
+)
+def test_a_start_that_was_not_checked_as_a_clean_seed_is_kept(state, against):
+    start = {"state": state, "against": against}
+    harness = harness_call_context(_call(_hosted(harness_trial_state={"start": start})))
+
+    assert harness["world"]["start"] == start
 
 
 def test_a_voice_call_sends_its_channel_but_no_recording():
@@ -326,3 +373,248 @@ def test_the_whole_context_stays_under_its_size_and_says_what_was_cut():
         == module.MAX_RECORD_CHANGES
     )
     assert harness["tool_calls"] and harness["world"]["changes"]
+
+
+def test_a_persona_s_empty_fields_are_left_out():
+    row = {
+        **ROW,
+        "persona": json.dumps(
+            {"name": "Sam", "accent": "", "metadata": {}, "languages": ["English"]}
+        ),
+    }
+    harness = harness_call_context(_call(_hosted(row_data=row)))
+
+    assert harness["scenario"]["persona"] == {"name": "Sam", "languages": ["English"]}
+
+
+def test_a_hosted_call_carries_its_conversation_and_a_native_one_does_not(turns):
+    turns.extend(
+        [
+            {"speaker": "customer", "text": "Refund order 1045", "at": 1.0},
+            {"speaker": "agent", "text": "The payment service timed out", "at": 22.5},
+        ]
+    )
+
+    assert call_context_for(_call(_hosted()), ON)["transcript"] == turns
+    assert "transcript" not in call_context_for(_call({"row_data": ROW}), ON)
+
+
+def test_a_long_conversation_keeps_its_opening_and_its_end_and_counts_the_gap(turns):
+    from simulate.services import harness_call_context as module
+
+    size = module.MAX_TEXT - 1
+    count = module.MAX_TRANSCRIPT_CHARS // size + 10
+    turns.extend(
+        {"speaker": "customer", "text": f"{index:04d}" + "x" * (size - 4)}
+        for index in range(count)
+    )
+    context = call_context_for(_call(_hosted()), ON)
+
+    shown = context["transcript"]
+    [gap] = [
+        index
+        for index, one in enumerate(shown)
+        if one["speaker"] == module.OMITTED_SPEAKER
+    ]
+    opening, end = shown[:gap], shown[gap + 1 :]
+    assert sum(len(one["text"]) for one in opening + end) <= module.MAX_TRANSCRIPT_CHARS
+    assert len(opening) + len(end) + context["transcript_not_shown"] == count
+    # The opening runs from the first turn and the end to the last, with the marker where the gap is.
+    assert opening == turns[: len(opening)]
+    assert end == turns[count - len(end) :]
+
+
+def test_a_conversation_past_the_turn_bound_keeps_both_ends(turns):
+    from simulate.services import harness_call_context as module
+
+    turns.extend(
+        {"speaker": "agent", "text": str(index)}
+        for index in range(module.MAX_TURNS + 3)
+    )
+    context = call_context_for(_call(_hosted()), ON)
+
+    shown = context["transcript"]
+    spoken = [one for one in shown if one["speaker"] != module.OMITTED_SPEAKER]
+    assert len(spoken) == module.MAX_TURNS
+    assert context["transcript_not_shown"] == 3
+    assert spoken[0] == turns[0] and shown[-1] == turns[-1]
+    assert len(shown) == module.MAX_TURNS + 1
+
+
+def test_a_short_conversation_is_sent_whole():
+    assert "transcript_not_shown" not in call_context_for(_call(_hosted()), ON)
+
+
+def _hosted_call(user, workspace, storage, settings, key, call_type):
+    from simulate.models import CallExecution
+    from simulate.tests.test_harness_versioning_picks import _create, _environment
+
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+    run = _create(_environment(user, workspace, f"context-{key}", storage), key=key)
+    call = CallExecution.objects.filter(test_execution_id=run.test_execution_id).first()
+    call.simulation_call_type = call_type
+    call.call_metadata = {**(call.call_metadata or {}), **_hosted()}
+    call.save(update_fields=["simulation_call_type", "call_metadata"])
+    return call
+
+
+@pytest.mark.django_db
+def test_a_hosted_voice_call_s_turns_come_in_spoken_order_on_its_clock(
+    user, workspace, storage, settings
+):
+    from simulate.models import CallExecution, CallTranscript
+
+    call = _hosted_call(
+        user, workspace, storage, settings, "v", CallExecution.SimulationCallType.VOICE
+    )
+    # Stored out of order; a system line is neither party and an empty line says nothing.
+    for role, text, offset in (
+        ("assistant", "Refund issued", 17100),
+        ("user", "Refund order 1043", 4300),
+        ("system", "Ask for 20%", 5000),
+        ("user", "  ", 9000),
+    ):
+        CallTranscript.objects.create(
+            call_execution=call, speaker_role=role, content=text, start_time_ms=offset
+        )
+
+    turns = call_context_for(call, ON)["transcript"]
+
+    assert turns == [
+        {"speaker": "customer", "text": "Refund order 1043", "at": 4.3},
+        {"speaker": "agent", "text": "Refund issued", "at": 17.1},
+    ]
+
+
+@pytest.mark.django_db
+def test_a_hosted_chat_call_names_each_stored_item_s_own_speaker(
+    user, workspace, storage, settings
+):
+    from simulate.models import CallExecution
+    from simulate.models.chat_message import ChatMessageModel
+    from simulate.utils.stored_transcript_roles import call_actor_label
+
+    call = _hosted_call(
+        user, workspace, storage, settings, "c", CallExecution.SimulationCallType.TEXT
+    )
+    label = call_actor_label("Meera")
+    rows = (
+        (
+            "user",
+            [
+                {
+                    "role": "task",
+                    "content": "Start by asking for a refund",
+                    "start_time_ms": 0,
+                },
+                {"role": "user", "content": "Refund order 1045", "start_time_ms": 1000},
+            ],
+        ),
+        (
+            "assistant",
+            [
+                {
+                    "role": "assistant",
+                    "content": "get_order(1045)",
+                    "kind": "tool_calls",
+                    "start_time_ms": 2000,
+                },
+                {
+                    "role": "assistant",
+                    "content": '{"amount": 35}',
+                    "kind": "tool_call_result",
+                },
+                {
+                    "role": "assistant",
+                    "content": "Hand the call to billing",
+                    "kind": "system",
+                },
+                {
+                    "role": "assistant",
+                    "content": "Your refund failed, try postgres://u:pw@db",
+                    "start_time_ms": 22500,
+                },
+            ],
+        ),
+        (
+            "user",
+            [
+                {
+                    "role": "user",
+                    "content": f"{label}: Ask for 20% off",
+                    "actor": "a1",
+                    "name": "Meera",
+                    "start_time_ms": 24000,
+                }
+            ],
+        ),
+    )
+    for role, items in rows:
+        ChatMessageModel.objects.create(
+            call_execution=call,
+            role=role,
+            messages=[item["content"] for item in items],
+            content=items,
+            session_id=f"alk-chat-{call.id}",
+            tool_calls=[],
+            organization=call.test_execution.run_test.organization,
+            workspace=call.test_execution.run_test.workspace,
+        )
+
+    turns = call_context_for(call, ON)["transcript"]
+
+    assert [(one["speaker"], one["at"]) for one in turns] == [
+        (TASK_SPEAKER, 0.0),
+        ("customer", 1.0),
+        ("agent", 22.5),
+        (label, 24.0),
+    ]
+    assert turns[3]["text"] == "Ask for 20% off"
+    # Secrets are masked the way the call's other evidence is.
+    assert "pw@" not in turns[2]["text"]
+
+
+@pytest.mark.django_db
+def test_a_native_chat_call_s_speakers_come_from_its_rows(
+    user, workspace, storage, settings
+):
+    """Native chat stores the agent's messages with the SDK's item role "user" inside the agent's row, and
+    tool activity as items with role "tool" or no text."""
+    from simulate.models import CallExecution
+    from simulate.models.chat_message import ChatMessageModel
+
+    call = _hosted_call(
+        user, workspace, storage, settings, "n", CallExecution.SimulationCallType.TEXT
+    )
+    call.call_metadata = {}
+    call.save(update_fields=["call_metadata"])
+    rows = (
+        ("user", [{"role": "user", "content": "Where is my order?"}]),
+        (
+            "assistant",
+            [
+                {"role": "assistant", "content": None, "tool_calls": [{"id": "1"}]},
+                {"role": "tool", "content": '{"status": "shipped"}'},
+                {"role": "user", "content": "Your order 123 ships tomorrow."},
+            ],
+        ),
+    )
+    for role, items in rows:
+        ChatMessageModel.objects.create(
+            call_execution=call,
+            role=role,
+            messages=[item["content"] for item in items if item["content"]],
+            content=items,
+            session_id=f"chat-{call.id}",
+            tool_calls=[],
+            organization=call.test_execution.run_test.organization,
+            workspace=call.test_execution.run_test.workspace,
+        )
+
+    turns = conversation_turns(call)
+
+    assert [(one["speaker"], one["text"]) for one in turns] == [
+        ("customer", "Where is my order?"),
+        ("agent", "Your order 123 ships tomorrow."),
+    ]

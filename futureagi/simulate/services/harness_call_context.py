@@ -9,7 +9,8 @@ it: a platform eval grades the call on its own, not by repeating them.
 
 Read-only and null-safe: a call with no harness receipt gets ``None`` (a native simulation keeps
 today's ``call_context`` exactly), and every piece the call did not record is left out, never
-invented and never an error.
+invented and never an error. A hosted call's ``call_context`` also carries the conversation in order
+(``transcript``) and leaves out the call's overall score, which is a grade.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from simulate.constants.hosted_harness import TRIAL_STATE_KEY
+from simulate.services.call_evidence import conversation_turns
 
 RECEIPT_KEY = "hosted_harness_receipt"
 WORLD_ACTIONS_KEY = "harness_world_actions"
@@ -28,14 +30,16 @@ WORKERS_KEY = "harness_workers"
 MAX_TOOL_CALLS = 60
 MAX_RECORD_CHANGES = 60
 MAX_TEXT = 2000
+MAX_TURNS = 200
+# A longer conversation keeps its opening and its end within these; the turns between are counted, not sent.
+MAX_TRANSCRIPT_CHARS = 40_000
 # The whole harness context, as JSON, stays under this; the longest lists are cut first, and what is cut is
 # counted.
 MAX_CONTEXT_CHARS = 60_000
 
-# `at` is seconds into the call (ingestion puts it on the transcript's clock): the judge can see which
-# turn a call belongs to.
+# Each call is sent with `at`, seconds into the call on the transcript's clock, so the judge can see which turn it
+# belongs to.
 _TOOL_FIELDS = (
-    "at",
     "name",
     "arguments",
     "result",
@@ -72,14 +76,25 @@ def _entries(value: Any) -> list[Mapping[str, Any]]:
     return [one for one in value if isinstance(one, Mapping)]
 
 
+def _filled(value: Mapping[str, Any]) -> dict[str, Any]:
+    """The entries that say something: empty strings, lists, mappings and nulls are left out."""
+    return {
+        str(key): item for key, item in value.items() if item not in (None, "", [], {})
+    }
+
+
 def _persona(value: Any) -> Any:
-    """The persona as stored: a JSON object kept as text is read back, anything else is kept."""
+    """The persona as stored, with its empty fields left out: a JSON object kept as text is read back."""
     if isinstance(value, str):
         try:
             parsed = json.loads(value)
         except ValueError:
             return _text(value)
-        return _clipped(parsed) if isinstance(parsed, Mapping) else _text(value)
+        if not isinstance(parsed, Mapping):
+            return _text(value)
+        value = parsed
+    if isinstance(value, Mapping):
+        return _clipped(_filled(value))
     return _clipped(value)
 
 
@@ -109,19 +124,75 @@ def _sub_goals(receipt: Mapping[str, Any]) -> list[str]:
 def _tool_calls(provider_call_data: Any) -> tuple[list[dict[str, Any]], int]:
     livekit = _mapping(_mapping(provider_call_data).get("livekit"))
     calls = _entries(livekit.get("tool_calls"))
-    shown = [
-        _clipped({field: one[field] for field in _TOOL_FIELDS if field in one})
-        for one in calls[:MAX_TOOL_CALLS]
-    ]
+    shown = []
+    for one in calls[:MAX_TOOL_CALLS]:
+        kept = {field: one[field] for field in _TOOL_FIELDS if field in one}
+        # Ingestion places each call on the transcript's clock as `start_time_ms`; the stored `at` is an epoch
+        # time and is never sent.
+        start = one.get("start_time_ms")
+        if isinstance(start, int) and not isinstance(start, bool):
+            kept = {"at": round(start / 1000, 1), **kept}
+        shown.append(_clipped(kept))
     return shown, max(len(calls) - MAX_TOOL_CALLS, 0)
+
+
+# The speaker of the one turn that marks where a cut transcript's gap is.
+OMITTED_SPEAKER = "omitted"
+
+
+def _conversation(call: Any) -> tuple[list[dict[str, Any]], int]:
+    """The call's turns, cut to the bounds by keeping the opening and the end (where the outcome is), with the
+    number of turns left out between them."""
+    turns = [{**turn, "text": _text(turn["text"])} for turn in conversation_turns(call)]
+    if len(turns) <= MAX_TURNS and _chars(turns) <= MAX_TRANSCRIPT_CHARS:
+        return turns, 0
+    head: list[dict[str, Any]] = []
+    tail: list[dict[str, Any]] = []
+    budget = MAX_TRANSCRIPT_CHARS
+    low, high = 0, len(turns) - 1
+    # Take turns alternately from each end while they fit.
+    while low <= high and len(head) + len(tail) < MAX_TURNS:
+        take_head = len(head) <= len(tail)
+        turn = turns[low] if take_head else turns[high]
+        if len(turn["text"]) > budget:
+            break
+        budget -= len(turn["text"])
+        if take_head:
+            head.append(turn)
+            low += 1
+        else:
+            tail.append(turn)
+            high -= 1
+    left_out = len(turns) - len(head) - len(tail)
+    # Mark where the gap is, so the judge does not read the end as following the opening.
+    gap = [
+        {
+            "speaker": OMITTED_SPEAKER,
+            "text": f"{left_out} turns left out here for length",
+        }
+    ]
+    return head + (gap if left_out else []) + tail[::-1], left_out
+
+
+def _chars(turns: list[dict[str, Any]]) -> int:
+    return sum(len(turn["text"]) for turn in turns)
+
+
+_START_LABELS = frozenset({"state", "against"})
 
 
 def _world(metadata: Mapping[str, Any]) -> dict[str, Any]:
     trial = _mapping(metadata.get(TRIAL_STATE_KEY))
     world: dict[str, Any] = {}
-    start = trial.get("start")
-    if isinstance(start, Mapping) and start:
-        world["start"] = _clipped(dict(start))
+    start = _filled(_mapping(trial.get("start")))
+    # Only a start checked against the sealed seed, with nothing else, says nothing the judge can use. Any other
+    # start (state "unknown" or "differs", one compared with the first trial instead, or tables) tells the judge
+    # the trial may not have begun from a clean seed, so it is kept.
+    plain_seed = (
+        start.get("state") == "seeded" and start.get("against") == "sealed_seed"
+    )
+    if start and (set(start) - _START_LABELS or not plain_seed):
+        world["start"] = _clipped(start)
     records = trial.get("records")
     if isinstance(records, Mapping):
         changes = _entries(records.get("changes"))
@@ -142,9 +213,7 @@ def _world(metadata: Mapping[str, Any]) -> dict[str, Any]:
         world["state_changes"] = [
             _clipped(dict(one)) for one in state_changes[:MAX_RECORD_CHANGES]
         ]
-    end_state = trial.get("end_state_artifact")
-    if isinstance(end_state, str) and end_state:
-        world["end_state_artifact"] = end_state
+    # The end state's stored artifact is a content hash the judge cannot open, so it is not sent.
     actions = _entries(metadata.get(WORLD_ACTIONS_KEY))
     if actions:
         world["world_actor_actions"] = [
@@ -213,19 +282,35 @@ def call_context_for(
     harness = harness_call_context(call_execution)
     if harness is not None:
         # A hosted harness call turns the context on by itself, with no opt-in from the person: its phone
-        # number and recording link are not sent.
+        # number and recording link are not sent. Its overall score is a grade of the call, which the judge
+        # must not see before giving its own, and empty fields are left out.
         context.pop("phone_number")
         context.pop("recording_url")
+        context.pop("overall_score")
+        context = _filled(context)
+        # The conversation itself, in order, so the judge can line the agent's words up with its tool calls.
+        turns, not_shown = _conversation(call_execution)
+        if turns:
+            context["transcript"] = turns
+            if not_shown:
+                context["transcript_not_shown"] = not_shown
         context["harness"] = harness
     return context
 
 
+def is_harness_call(call: Any) -> bool:
+    """Whether the call was run by the hosted harness (it carries a receipt)."""
+    return isinstance(
+        _mapping(getattr(call, "call_metadata", None)).get(RECEIPT_KEY), Mapping
+    )
+
+
 def harness_call_context(call: Any) -> dict[str, Any] | None:
     """The scenario context of one hosted harness call, or ``None`` for any other call."""
-    metadata = _mapping(getattr(call, "call_metadata", None))
-    receipt = metadata.get(RECEIPT_KEY)
-    if not isinstance(receipt, Mapping):
+    if not is_harness_call(call):
         return None
+    metadata = _mapping(getattr(call, "call_metadata", None))
+    receipt = metadata[RECEIPT_KEY]
     channel = metadata.get("call_channel") or getattr(
         call, "simulation_call_type", None
     )

@@ -59,6 +59,10 @@ def clear_trace_data(eval_id: str) -> None:
     clear_context_data(eval_id)
 
 
+# One `get` returns at most this many characters; a longer list is read in slices.
+GET_MAX_CHARS = 4000
+
+
 class TraceExploreInput(PydanticBaseModel):
     eval_id: str = Field(
         description="The evaluation run ID (provided in the eval context)"
@@ -89,7 +93,8 @@ class TraceExploreInput(PydanticBaseModel):
         default=None,
         description=(
             "For 'get': a dot/bracket path like `transcript[0].content` or "
-            "`metrics.user_wpm`. For 'search': a substring to find. For "
+            "`metrics.user_wpm`; `[a:b]` reads items a to b-1 of a list, e.g. "
+            "`transcript[20:40]`. For 'search': a substring to find. For "
             "'span_detail': the span ID or name."
         ),
     )
@@ -267,7 +272,8 @@ class TraceExplorerTool(BaseTool):
     def _get_path(self, data, path: str | None):
         """Walk a dot / bracket path into the payload and return that value.
 
-        Supports: `a.b.c`, `a[0].b`, `[0]`, `a.b[2].c`.
+        Supports: `a.b.c`, `a[0].b`, `[0]`, `a.b[2].c`, and a slice of a list, `a[10:20]` (either end may be left
+        out), so a long list can be read in parts.
         """
         if not path:
             return ToolResult.error(
@@ -279,6 +285,8 @@ class TraceExplorerTool(BaseTool):
             i = 0
             segment = ""
             path_len = len(path)
+            # The list a trailing slice was taken from (its path) and the indexes it kept.
+            sliced: tuple[str, range] | None = None
             while i < path_len:
                 ch = path[i]
                 if ch == ".":
@@ -294,6 +302,28 @@ class TraceExplorerTool(BaseTool):
                     if end == -1:
                         return ToolResult.error(f"Unclosed bracket in path: {path}")
                     idx = path[i + 1 : end]
+                    if ":" in idx:
+                        if not isinstance(current, list):
+                            return ToolResult.error(
+                                f"Cannot slice [{idx}] a non-list at '{path[:i]}'"
+                            )
+                        bounds = idx.split(":")
+                        try:
+                            start, stop = (
+                                int(b) if b.strip() else None for b in bounds
+                            )
+                        except ValueError:
+                            return ToolResult.error(
+                                f"Slice '{idx}' must be two integers, like [10:20], in path: {path}"
+                            )
+                        sliced = (
+                            (path[:i], range(len(current))[start:stop])
+                            if end == path_len - 1
+                            else None
+                        )
+                        current = current[start:stop]
+                        i = end + 1
+                        continue
                     try:
                         idx_int = int(idx)
                     except ValueError:
@@ -326,9 +356,16 @@ class TraceExplorerTool(BaseTool):
             rendered = json.dumps(current, default=str, indent=2, ensure_ascii=False)
         else:
             rendered = str(current)
-        if len(rendered) > 4000:
+        if len(rendered) > GET_MAX_CHARS:
+            more = (
+                f" This list has {len(current)} items: read it in parts, "
+                f"e.g. `{_first_part(path, sliced, len(current) * GET_MAX_CHARS // len(rendered) - 1)}`."
+                if isinstance(current, list)
+                else ""
+            )
             rendered = (
-                rendered[:4000] + f"\n... [truncated, {len(rendered)} chars total]"
+                rendered[:GET_MAX_CHARS]
+                + f"\n... [truncated, {len(rendered)} chars total.{more}]"
             )
         return ToolResult(
             content=f"## Path: `{path}`\n\n{rendered}",
@@ -792,6 +829,17 @@ class TraceExplorerTool(BaseTool):
             parts.append(f"status={s['status']}")
         parts.append(f"id=`{s.get('id', '?')}`")
         return " | ".join(parts)
+
+
+def _first_part(path: str, sliced: tuple[str, range] | None, fits: int) -> str:
+    """A read of the first ``fits`` items of what ``path`` names, sized so it is not cut again. ``fits`` is
+    below the number of items read (the read was cut), so a path ending in a slice is read from that slice's
+    own start and never past its stop; when no more than one item fits, one item is read."""
+    base, kept = sliced if sliced is not None else (path, None)
+    first = kept.start if kept is not None else 0
+    if fits <= 1:
+        return f"{base}[{first}]"
+    return f"{base}[{first}:{first + fits}]"
 
 
 def _extract_spans(data):

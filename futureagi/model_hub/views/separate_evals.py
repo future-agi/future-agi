@@ -7427,6 +7427,10 @@ class EvalPlayGroundAPIView(APIView):
                         CallExecution,
                         CallTranscript,
                     )
+                    from simulate.services.harness_call_context import (
+                        call_context_for,
+                        is_harness_call,
+                    )
                     from simulate.utils.speaker_roles import SpeakerRoleResolver
                     from simulate.views.scoping import run_test_workspace_filter
 
@@ -7445,7 +7449,13 @@ class EvalPlayGroundAPIView(APIView):
                         )
                         .first()
                     )
-                    if _ce:
+                    if _ce and is_harness_call(_ce):
+                        # A hosted harness call gets the same context its evals get at run time: the
+                        # conversation, the scenario and the agent's tool calls, never its grades.
+                        call_context = call_context_for(
+                            _ce, {"data_injection": {"call_context": True}}
+                        )
+                    elif _ce:
                         # Filter out system prompt and normalise speaker labels via
                         # the resolver so the simulator persona never reaches the eval.
                         _ce_provider = SpeakerRoleResolver.detect_provider(
