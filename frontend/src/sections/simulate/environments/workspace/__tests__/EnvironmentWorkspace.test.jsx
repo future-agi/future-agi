@@ -265,18 +265,14 @@ describe("EnvironmentWorkspace route shell", () => {
       await screen.findByText("Refund Copilot", { selector: "p" }),
     ).toBeInTheDocument();
     expect(screen.getByText("Ready")).toBeInTheDocument();
-    [
-      "Overview",
-      "World & tools",
-      "Contract",
-      "Scenarios",
-      "Evaluations",
-      "Settings",
-    ].forEach((label) =>
+    ["Overview", "World", "Scenarios", "Evaluations"].forEach((label) =>
       expect(
         screen.getByRole("tab", { name: new RegExp(label) }),
       ).toBeInTheDocument(),
     );
+    expect(
+      screen.getByRole("button", { name: "Settings" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: /Runs/ })).toBeNull();
   });
 
