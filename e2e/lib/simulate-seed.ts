@@ -226,6 +226,40 @@ export interface HarnessEnvironmentSeed {
   callIds?: Record<string, string>;
   /** With `pendingCheck`: the queued re-check the pairing waits for. */
   pendingCheckJobId?: string;
+  /** With `completedRuns`: completed child runs visible to recent_runs, runs/, and history/. */
+  completedRuns?: CompletedRunSeedResult[];
+  /** With `batches`: seeded HarnessScenarioBatch provenance containers. */
+  batches?: ScenarioBatchSeedResult[];
+}
+
+export type TrialOutcomeSeed =
+  | "passed"
+  | "failed"
+  | "inconclusive"
+  | { outcome: "passed" | "failed" | "inconclusive"; comparable?: boolean };
+
+export interface CompletedRunSeedInput {
+  outcomes: Record<string, TrialOutcomeSeed[]>;
+  minutesAgo?: number;
+}
+
+export interface CompletedRunSeedResult {
+  runId: string;
+  testExecutionId: string;
+}
+
+export interface ScenarioBatchSeedInput {
+  source: "derived" | "manual" | "chat" | "extend" | "rebuild" | "session" | "transcript" | "dataset" | "epoch";
+  label?: string;
+  keys: string[];
+  minutesAgo?: number;
+}
+
+export interface ScenarioBatchSeedResult {
+  batchId: string;
+  source: string;
+  label: string;
+  keys: string[];
 }
 
 /**
@@ -240,7 +274,7 @@ export interface HarnessEnvironmentSeed {
  * Refund scenarios use `lookup_order` and `issue_refund`; lookups use only
  * `lookup_order`. See e2e/lib/harness_environment_seed.py.
  */
-export function seedHarnessEnvironment(opts: {
+export interface HarnessEnvironmentSeedOptions {
   organizationId: string;
   workspaceId: string;
   refunds?: number;
@@ -270,7 +304,57 @@ export function seedHarnessEnvironment(opts: {
    * ended in `outcome`. Not with `trial`.
    */
   chatCalls?: { reply: string | null; outcome: 'passed' | 'failed' }[];
-}): HarnessEnvironmentSeed {
+  /** Opt-in completed child runs (HostedHarnessJob + CallExecution + HostedHarnessExecution). */
+  completedRuns?: CompletedRunSeedInput[];
+  /** Opt-in HarnessScenarioBatch provenance groups attached to seeded scenarios. */
+  batches?: ScenarioBatchSeedInput[];
+  /** Opt-in: persist kind="scenarios" HostedHarnessStageOutput so POST /scenarios/amend/ can amend the seeded suite. */
+  editableScenarios?: boolean;
+  /** Opt-in: scenario keys (or "@n" indices) seeded with must_pass=true in the sealed v1 suite. */
+  mustPassKeys?: string[];
+  /** Opt-in: use_case (Goal group) name per scenario key or "@n" index; omitted scenarios stay ungrouped. */
+  useCases?: Record<string, string>;
+}
+
+export function buildHarnessEnvironmentSeedOptions(
+  opts: Omit<HarnessEnvironmentSeedOptions, 'organizationId' | 'workspaceId'>,
+) {
+  return {
+    refunds: opts.refunds ?? 1,
+    lookups: opts.lookups ?? 1,
+    certified: opts.certified ?? true,
+    production_only: opts.productionOnly ?? null,
+    failed_check: opts.failedCheck ?? null,
+    pending_check: opts.pendingCheck ?? false,
+    proofs: opts.proofs ?? null,
+    archived: opts.archived ?? [],
+    actors: opts.actors ?? false,
+    trial: opts.trial ?? false,
+    tool_detail: opts.toolDetail ?? false,
+    workers: opts.workers ?? null,
+    refund_worker_budget: opts.refundWorkerBudget ?? false,
+    chat_calls: opts.chatCalls ?? null,
+    completed_runs: opts.completedRuns
+      ? opts.completedRuns.map((run) => ({
+        outcomes: run.outcomes,
+        ...(run.minutesAgo !== undefined ? { minutes_ago: run.minutesAgo } : {}),
+      }))
+      : null,
+    batches: opts.batches
+      ? opts.batches.map((batch) => ({
+        source: batch.source,
+        ...(batch.label !== undefined ? { label: batch.label } : {}),
+        keys: batch.keys,
+        ...(batch.minutesAgo !== undefined ? { minutes_ago: batch.minutesAgo } : {}),
+      }))
+      : null,
+    editable_scenarios: opts.editableScenarios ?? false,
+    must_pass_keys: opts.mustPassKeys ?? null,
+    use_cases: opts.useCases ?? null,
+  };
+}
+
+export function seedHarnessEnvironment(opts: HarnessEnvironmentSeedOptions): HarnessEnvironmentSeed {
   const suffix = seedSuffix();
   return runSeedScript(
     resolveBackendContainer(),
@@ -280,22 +364,7 @@ export function seedHarnessEnvironment(opts: {
       SEED_ORG_ID: opts.organizationId,
       SEED_WORKSPACE_ID: opts.workspaceId,
       SEED_SUFFIX: suffix,
-      SEED_OPTIONS: JSON.stringify({
-        refunds: opts.refunds ?? 1,
-        lookups: opts.lookups ?? 1,
-        certified: opts.certified ?? true,
-        production_only: opts.productionOnly ?? null,
-        failed_check: opts.failedCheck ?? null,
-        pending_check: opts.pendingCheck ?? false,
-        proofs: opts.proofs ?? null,
-        archived: opts.archived ?? [],
-        actors: opts.actors ?? false,
-        trial: opts.trial ?? false,
-        tool_detail: opts.toolDetail ?? false,
-        workers: opts.workers ?? null,
-        refund_worker_budget: opts.refundWorkerBudget ?? false,
-        chat_calls: opts.chatCalls ?? null,
-      }),
+      SEED_OPTIONS: JSON.stringify(buildHarnessEnvironmentSeedOptions(opts)),
     },
   ) as HarnessEnvironmentSeed;
 }
@@ -375,10 +444,6 @@ export function landEvidenceBatch(opts: { importId: string }): { drafted: string
   return runEpochSeed<{ drafted: string[] }>('land_batch', opts.importId);
 }
 
-/**
- * Stands in for the runner (the stack runs no simulation runner): the import's epoch's baseline run fails as one that
- * could not be scheduled, and `advance_issue_job` ends the job, as its workflow does. See e2e/lib/evidence_epoch_seed.py.
- */
 /** The import's epoch's baseline run and its dispatch, read in the backend (the probe has no Temporal read). */
 export interface EvidenceBaseline {
   jobId: string;
@@ -394,8 +459,13 @@ export function readEvidenceBaseline(opts: { importId: string }): EvidenceBaseli
   return runEpochSeed<EvidenceBaseline>('baseline', opts.importId);
 }
 
+/**
+ * Stands in for the runner (the Standalone stack runs no simulation runner): the import's epoch's baseline run fails as one that
+ * could not be scheduled, and `advance_issue_job` ends the job, as its workflow does. Fails when the job did not end.
+ * See e2e/lib/evidence_epoch_seed.py.
+ */
 export function endEvidenceBaseline(opts: { importId: string }): {
-  jobId: string; baseline: string; ending: { code: string; message: string } | null;
+  jobId: string; baseline: string; ending: { code: string; message: string };
 } {
   return runEpochSeed('end_baseline', opts.importId);
 }
@@ -1466,4 +1536,495 @@ export function seedUnfinishedRunsJourney(opts: {
     UNFINISHED_RUNS_JOURNEY_SEED_SCRIPT,
     opts,
   );
+}
+
+/**
+ * Seeds three connected agents in the caller's workspace for the Agent Epochs tab flow
+ * (`SIM-E2E-066`, zero `page.route()` stubs):
+ * - a GitHub code agent with two completed pickable environments, a finished run on its
+ *   main environment (so `launch-options` answers 200), and two Epochs (one Ready for
+ *   review with Limited validation and PR #143 in envA, one No safe improvement in envB),
+ * - another GitHub code agent with its own environment and Epoch (proving strict scoping),
+ * - a hosted Vapi agent with zero Epochs (proving the hosted-agent empty state and
+ *   disabled Run Epoch drawer reason).
+ */
+export interface AgentEpochsJourneySeed {
+  codeAgentId: string;
+  codeAgentName: string;
+  envAId: string;
+  envAName: string;
+  envBId: string;
+  envBName: string;
+  epochAId: string;
+  epochBId: string;
+  otherAgentId: string;
+  otherEpochId: string;
+  otherEnvName: string;
+  hostedAgentId: string;
+  hostedAgentName: string;
+}
+
+const AGENT_EPOCHS_JOURNEY_SEED_SCRIPT = `
+import json
+import os
+import uuid
+from datetime import timedelta
+from decimal import Decimal
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
+import django
+django.setup()
+from django.utils import timezone
+
+from accounts.models import Organization
+from accounts.models.workspace import Workspace
+from model_hub.models.choices import StatusType
+from simulate.models import (
+    AgentDefinition,
+    AgentFixCandidate,
+    AgentFixRun,
+    AgentVersion,
+    HarnessAgentVersionRuntime,
+    HarnessEnvironmentVersion,
+    HarnessSuiteVersion,
+    HostedHarnessAttempt,
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessReceipt,
+    HostedHarnessScenario,
+    RunTest,
+    Scenarios,
+)
+from simulate.models.test_execution import CallExecution, TestExecution
+from simulate.pydantic_schemas.agent_fix import FixRequest, Surface
+from simulate.services.harness_agent_versions import create_agent_version, make_production
+
+
+def _make_job(org, ws, run_test, name, payload, **fields):
+    return HostedHarnessJob.no_workspace_objects.create(
+        organization=org,
+        workspace=ws,
+        run_test=run_test,
+        name=name,
+        run_id=uuid.uuid4(),
+        idempotency_key=uuid.uuid4().hex,
+        request_digest=uuid.uuid4().hex,
+        schema_version="1.6",
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        scenario_count=4,
+        payload={**payload, "metadata": {"name": name}},
+        **fields,
+    )
+
+
+def _finished_run(org, ws, agent, version, env_job, run_test, suffix, tag):
+    env_ver = HarnessEnvironmentVersion.no_workspace_objects.create(
+        job=env_job,
+        organization=org,
+        workspace=ws,
+        version_number=1,
+        status="active",
+        origin="build",
+        hash=f"sha256:{uuid.uuid4().hex}{uuid.uuid4().hex}",
+        archive_object_key=f"e2e/{suffix}/{tag}-env-v1.tar.gz",
+        archive_sha256="a" * 64,
+        archive_size=128,
+        agent_version=version,
+    )
+    suite_ver = HarnessSuiteVersion.no_workspace_objects.create(
+        job=env_job,
+        organization=org,
+        workspace=ws,
+        version_number=1,
+        status="active",
+        origin="build",
+        hash=f"sha256:{uuid.uuid4().hex}{uuid.uuid4().hex}",
+        archive_object_key=f"e2e/{suffix}/{tag}-suite-v1.tar.gz",
+        archive_sha256="b" * 64,
+        archive_size=128,
+        scenario_count=4,
+        authored_against=env_ver,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=env_job.id).update(
+        environment_version=env_ver,
+        suite_version=suite_ver,
+    )
+    env_job.refresh_from_db()
+    execution = TestExecution.objects.create(
+        run_test=run_test,
+        agent_definition=agent,
+        status=TestExecution.ExecutionStatus.COMPLETED,
+        total_scenarios=4,
+        total_calls=4,
+    )
+    run_job = _make_job(
+        org,
+        ws,
+        run_test,
+        env_job.name,
+        env_job.payload,
+        environment=env_job,
+        test_execution=execution,
+        agent_version=version,
+        environment_version=env_ver,
+        suite_version=suite_ver,
+    )
+    now = timezone.now()
+    HostedHarnessJob.no_workspace_objects.filter(id=run_job.id).update(
+        state=HostedHarnessJob.State.COMPLETED,
+        current_stage="completed",
+        current_attempt_number=1,
+        terminal_at=now - timedelta(minutes=5),
+    )
+    attempt = HostedHarnessAttempt.no_workspace_objects.create(
+        job=run_job,
+        attempt_number=1,
+        token_hash=uuid.uuid4().hex,
+        fence_hash=uuid.uuid4().hex,
+        expires_at=now + timedelta(hours=1),
+        state=HostedHarnessAttempt.State.COMPLETED,
+    )
+    keys = []
+    for idx, (label, passed) in enumerate(
+        [
+            ("cancel-fee-waiver", False),
+            ("rebook-same-day", False),
+            ("split-itinerary", False),
+            ("standard-status-check", True),
+        ]
+    ):
+        skey = f"{tag}-{label}-{suffix}"
+        keys.append(skey)
+        scenario = Scenarios.objects.create(
+            name=f"{label} {suffix}",
+            description=f"e2e scenario {label}",
+            source="test",
+            scenario_type=Scenarios.ScenarioTypes.DATASET,
+            organization=org,
+            workspace=ws,
+            agent_definition=agent,
+            status=StatusType.COMPLETED.value,
+        )
+        run_test.scenarios.add(scenario)
+        call = CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            agent_version=version,
+            status=CallExecution.CallStatus.COMPLETED,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            started_at=now - timedelta(minutes=9),
+            completed_at=now - timedelta(minutes=6),
+            eval_outputs={"goal_met": {"output_bool": passed}},
+            call_metadata={
+                "harness_scenario_key": skey,
+                "harness_trial_index": 0,
+                "harness_outcome_status": "passed" if passed else "failed",
+                "hosted_harness_receipt": {
+                    "scenario_key": skey,
+                    "status": "passed" if passed else "failed",
+                    "sub_goals": [
+                        {"name": "goal_met", "held": passed, "reason": "goal_met"}
+                    ],
+                },
+            },
+        )
+        env_reg = HostedHarnessScenario.no_workspace_objects.create(
+            job=env_job,
+            scenario_key=skey,
+            scenario=scenario,
+            number=idx + 1,
+            name=f"{label} {suffix}",
+        )
+        HostedHarnessExecution.no_workspace_objects.create(
+            job=run_job,
+            source_scenario=env_reg,
+            execution_key=f"{skey}-t0",
+            trial_index=0,
+            call_execution=call,
+        )
+        reg = HostedHarnessScenario.no_workspace_objects.create(
+            job=run_job,
+            scenario_key=skey,
+            scenario=scenario,
+            call_execution=call,
+        )
+        HostedHarnessReceipt.no_workspace_objects.create(
+            job=run_job,
+            attempt=attempt,
+            scenario=reg,
+            attempt_number=1,
+            digest=f"sha256:{idx:064d}",
+            status="completed",
+            body={
+                "scenario_key": skey,
+                "status": "completed",
+                "passed": passed,
+                "sub_goals": [{"name": "goal_met", "passed": passed}],
+            },
+        )
+    run_job.refresh_from_db()
+    return execution, run_job, keys
+
+
+def _github_agent(org, ws, name, repo, sha_prefix):
+    agent = AgentDefinition.objects.create(
+        agent_name=name,
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=False,
+        description=f"e2e github agent {name}",
+        organization=org,
+        workspace=ws,
+        languages=["en"],
+    )
+    version = create_agent_version(
+        agent,
+        parent=None,
+        env=None,
+        source={
+            "kind": "github",
+            "repository": repo,
+            "ref": "main",
+            "commit_sha": (sha_prefix * 5)[:40],
+            "visibility": "public",
+        },
+        prompt="You help travelers rebook flights accurately.",
+        agent_payload={"connector": "auto", "config": {}},
+        trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+        activate=False,
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=version).update(
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+    )
+    make_production(version)
+    version.refresh_from_db()
+    return agent, version
+
+
+def main():
+    org = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
+    ws = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
+    suffix = os.environ["SEED_SUFFIX"]
+    now = timezone.now()
+
+    # 1. Primary GitHub code agent with 2 environments and 2 epochs
+    code_agent, code_v1 = _github_agent(
+        org, ws, "Order Rebooking Assistant", "acme/rebooking-assistant", "c4f82e1a"
+    )
+    cand_v2 = create_agent_version(
+        code_agent,
+        parent=code_v1,
+        env=None,
+        source={
+            "kind": "github",
+            "repository": "acme/rebooking-assistant",
+            "ref": "main",
+            "commit_sha": ("9b3d40e2" * 5)[:40],
+            "visibility": "public",
+        },
+        prompt="You help travelers rebook flights accurately and state fee rules clearly.",
+        agent_payload={"connector": "auto", "config": {}},
+        trigger=HarnessAgentVersionRuntime.Trigger.FIX,
+        activate=False,
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=cand_v2).update(
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+    )
+
+    rt_a = RunTest.objects.create(
+        name="Flight Rebooking", agent_definition=code_agent, organization=org, workspace=ws
+    )
+    env_a = _make_job(
+        org, ws, rt_a, "Flight Rebooking",
+        {"source": {"kind": "github"}, "agent": {"type": "text"}},
+        agent_version=code_v1,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=env_a.id).update(
+        state=HostedHarnessJob.State.COMPLETED,
+        current_stage="completed",
+        created_at=now - timedelta(hours=4),
+    )
+    env_a.refresh_from_db()
+    _, run_a, keys_a = _finished_run(org, ws, code_agent, code_v1, env_a, rt_a, suffix, "a")
+
+    rt_b = RunTest.objects.create(
+        name="Baggage Claims", agent_definition=code_agent, organization=org, workspace=ws
+    )
+    env_b = _make_job(
+        org, ws, rt_b, "Baggage Claims",
+        {"source": {"kind": "github"}, "agent": {"type": "text"}},
+        agent_version=code_v1,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=env_b.id).update(
+        state=HostedHarnessJob.State.COMPLETED,
+        current_stage="completed",
+        created_at=now - timedelta(hours=2),
+    )
+    env_b.refresh_from_db()
+    _, run_b, keys_b = _finished_run(org, ws, code_agent, code_v1, env_b, rt_b, suffix, "b")
+
+    req_a = FixRequest(
+        target_scenario_keys=keys_a[:3],
+        protected_scenario_keys=[keys_a[3]],
+        held_back_scenario_keys=keys_a[:2],
+        failing_sub_goals=["goal_met"],
+        surfaces=[Surface.PROMPT],
+        locked_paths=[],
+        budget_usd=15.0,
+        max_minutes=60,
+    ).model_dump(mode="json")
+    epoch_a = AgentFixRun.no_workspace_objects.create(
+        organization=org,
+        workspace=ws,
+        environment=env_a,
+        source_run=run_a,
+        base_agent_version=code_v1,
+        state=AgentFixRun.State.READY,
+        stage="done",
+        step="done",
+        plan={
+            "target": 3,
+            "held_back": 2,
+            "must_pass": 1,
+            "protected": 1,
+            "max_candidates": 4,
+            "repeats": 2,
+            "baseline_spread_pts": 5,
+        },
+        request=req_a,
+        spent_usd=Decimal("4.2000"),
+        started_at=now - timedelta(minutes=50),
+        finished_at=now - timedelta(minutes=30),
+    )
+    AgentFixCandidate.no_workspace_objects.create(
+        fix_run=epoch_a,
+        attempt=1,
+        agent_version=cand_v2,
+        patch_object_key=f"e2e/{suffix}/cand-1.patch",
+        summary="Clarify same-day change fee waiver",
+        outcome=AgentFixCandidate.Outcome.WINNER,
+        pull_request_url="https://github.com/acme/rebooking-assistant/pull/143",
+        verdict={
+            "accepted": True,
+            "reason": "Fixed 2 of 2 held-back cases with zero regressions",
+            "target_pass_rate": [0.25, 1.0],
+            "held_back_pass_rate": [0.0, 1.0],
+            "must_pass_regressions": [],
+            "must_pass_within_noise": [],
+        },
+    )
+
+    req_b = FixRequest(
+        target_scenario_keys=keys_b[:3],
+        protected_scenario_keys=[keys_b[3]],
+        held_back_scenario_keys=[],
+        failing_sub_goals=["goal_met"],
+        surfaces=[Surface.PROMPT],
+        locked_paths=[],
+        budget_usd=10.0,
+        max_minutes=45,
+    ).model_dump(mode="json")
+    epoch_b = AgentFixRun.no_workspace_objects.create(
+        organization=org,
+        workspace=ws,
+        environment=env_b,
+        source_run=run_b,
+        base_agent_version=code_v1,
+        state=AgentFixRun.State.NO_IMPROVEMENT,
+        stage="done",
+        step="done",
+        request=req_b,
+        spent_usd=Decimal("2.8000"),
+        started_at=now - timedelta(minutes=25),
+        finished_at=now - timedelta(minutes=10),
+    )
+
+    # 2. Other code agent in same workspace with its own epoch (must NOT leak into code_agent)
+    other_agent, other_v1 = _github_agent(
+        org, ws, "Other Billing Bot", "acme/billing-bot", "7a1e55f0"
+    )
+    rt_o = RunTest.objects.create(
+        name="Other Billing Env", agent_definition=other_agent, organization=org, workspace=ws
+    )
+    env_o = _make_job(
+        org, ws, rt_o, "Other Billing Env",
+        {"source": {"kind": "github"}, "agent": {"type": "text"}},
+        agent_version=other_v1,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=env_o.id).update(
+        state=HostedHarnessJob.State.COMPLETED,
+        current_stage="completed",
+    )
+    env_o.refresh_from_db()
+    _, run_o, keys_o = _finished_run(org, ws, other_agent, other_v1, env_o, rt_o, suffix, "o")
+    epoch_o = AgentFixRun.no_workspace_objects.create(
+        organization=org,
+        workspace=ws,
+        environment=env_o,
+        source_run=run_o,
+        base_agent_version=other_v1,
+        state=AgentFixRun.State.READY,
+        stage="done",
+        step="done",
+        request=FixRequest(
+            target_scenario_keys=keys_o[:3],
+            protected_scenario_keys=[keys_o[3]],
+            failing_sub_goals=["goal_met"],
+            surfaces=[Surface.PROMPT],
+            locked_paths=[],
+            budget_usd=10.0,
+            max_minutes=30,
+        ).model_dump(mode="json"),
+        spent_usd=Decimal("1.5000"),
+        started_at=now - timedelta(minutes=15),
+        finished_at=now - timedelta(minutes=5),
+    )
+
+    # 3. Hosted Vapi agent with zero epochs (proves hosted empty state + disabled Run Epoch)
+    hosted_agent = AgentDefinition.objects.create(
+        agent_name="Customer Support Line",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        contact_number="+14155550199",
+        inbound=True,
+        description="Hosted Vapi voice agent for e2e epochs tab test",
+        provider="vapi",
+        assistant_id=f"asst_{suffix}",
+        organization=org,
+        workspace=ws,
+        languages=["en"],
+    )
+    AgentVersion.no_workspace_objects.create(
+        agent_definition=hosted_agent,
+        organization=org,
+        workspace=ws,
+        version_number=1,
+        version_name="v1",
+        status=AgentVersion.StatusChoices.ACTIVE,
+        commit_message="Initial Vapi sync",
+        description="v1",
+    )
+
+    print(json.dumps({
+        "codeAgentId": str(code_agent.id),
+        "codeAgentName": code_agent.agent_name,
+        "envAId": str(env_a.id),
+        "envAName": env_a.name,
+        "envBId": str(env_b.id),
+        "envBName": env_b.name,
+        "epochAId": str(epoch_a.id),
+        "epochBId": str(epoch_b.id),
+        "otherAgentId": str(other_agent.id),
+        "otherEpochId": str(epoch_o.id),
+        "otherEnvName": env_o.name,
+        "hostedAgentId": str(hosted_agent.id),
+        "hostedAgentName": hosted_agent.agent_name,
+    }))
+
+
+main()
+`;
+
+export function seedAgentEpochsJourney(opts: { organizationId: string; workspaceId: string }): AgentEpochsJourneySeed {
+  return runInlineSeed<AgentEpochsJourneySeed>('e2e-agent-epochs-', AGENT_EPOCHS_JOURNEY_SEED_SCRIPT, opts);
 }
