@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from django.db.models import Q
 
 
@@ -18,3 +20,26 @@ def run_test_workspace_filter(request, relation_prefix=""):
         ) | Q(**{f"{prefix}workspace__isnull": True})
 
     return workspace_query
+
+
+def scoped_harness_environment(request, environment_id):
+    """Resolve one authored environment within the caller's organization and workspace."""
+    from simulate.models import HostedHarnessJob
+    from simulate.services.harness_provider import request_organization, scope_jobs
+
+    try:
+        identifier = UUID(str(environment_id))
+    except ValueError:
+        return None
+    return (
+        scope_jobs(
+            HostedHarnessJob.no_workspace_objects.filter(
+                organization=request_organization(request),
+                environment__isnull=True,
+                deleted=False,
+            ),
+            request,
+        )
+        .filter(id=identifier)
+        .first()
+    )

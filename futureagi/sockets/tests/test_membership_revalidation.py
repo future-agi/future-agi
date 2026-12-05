@@ -714,10 +714,20 @@ def test_graph_socket_answers_nothing_until_a_failed_check_succeeds(outcome):
     from django.db import OperationalError
 
     from sockets.org_scope import organization_membership_is_active
+    from tracer.models.project import Project
     from tracer.socket import GraphDataConsumer
 
-    org, _, workspace, _ = create_organization()
+    org, owner, workspace, _ = create_organization()
     member = create_member(org, workspace)
+    # The graph socket answers only for a project the member may open.
+    project = Project.no_workspace_objects.create(
+        organization=org,
+        workspace=workspace,
+        model_type="GenerativeLLM",
+        name=f"Synthetic graph project {uuid4().hex}",
+        trace_type="observe",
+        user=owner,
+    )
     database = {"available": True}
 
     def membership_check(user_id, organization_id):
@@ -737,7 +747,7 @@ def test_graph_socket_answers_nothing_until_a_failed_check_succeeds(outcome):
         connected, code = await socket.connect(timeout=10)
         assert connected, code
         try:
-            project_id = str(uuid4())
+            project_id = str(project.id)
             database["available"] = False
             await notify_membership_changed(member, org)
             assert await socket.receive_nothing(timeout=0.5)

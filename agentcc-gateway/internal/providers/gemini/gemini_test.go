@@ -1166,6 +1166,47 @@ func TestNew_VertexAI_NonVertexURL(t *testing.T) {
 	}
 }
 
+func TestNew_VertexAI_DetectsMultiRegionURL(t *testing.T) {
+	for _, loc := range []string{"eu", "us"} {
+		base := "https://aiplatform." + loc + ".rep.googleapis.com/v1beta1/projects/my-project/locations/" + loc
+		p, err := New("vertex-"+loc, config.ProviderConfig{BaseURL: base, APIKey: "access-token"})
+		if err != nil {
+			t.Fatalf("New(%s) error = %v", loc, err)
+		}
+		if !p.vertexAI {
+			t.Errorf("vertexAI should be true for multi-region base URL %q", base)
+		}
+		if got := PriceTableNameFor(base); got != "vertex_ai" {
+			t.Errorf("PriceTableNameFor(%q) = %q, want vertex_ai", base, got)
+		}
+	}
+}
+
+func TestGoogleVertexEndpoint(t *testing.T) {
+	for _, tc := range []struct {
+		base string
+		want bool
+	}{
+		{"https://aiplatform.googleapis.com", true},
+		{"https://us-central1-aiplatform.googleapis.com", true},
+		{"https://aiplatform.eu.rep.googleapis.com/v1beta1/projects/p/locations/eu", true},
+		{"https://AIPLATFORM.US.REP.GOOGLEAPIS.COM", true},
+		{"https://aiplatform.us.rep.googleapis.com:443", true},
+		{"http://aiplatform.eu.rep.googleapis.com", false},
+		{"https://aiplatform.eu.rep.googleapis.com:8443", false},
+		{"https://user@aiplatform.eu.rep.googleapis.com", false},
+		{"https://aiplatform.eu.rep.googleapis.com.example.invalid", false},
+		{"https://aiplatform..rep.googleapis.com", false},
+		{"https://aiplatform.eu.x.rep.googleapis.com", false},
+		{"https://storage.eu.rep.googleapis.com", false},
+		{"https://example.com/aiplatform.eu.rep.googleapis.com", false},
+	} {
+		if got := googleVertexEndpoint(tc.base); got != tc.want {
+			t.Errorf("googleVertexEndpoint(%q) = %v, want %v", tc.base, got, tc.want)
+		}
+	}
+}
+
 func TestNew_VertexAI_EmbedProjectLocation(t *testing.T) {
 	p, err := New("vertex-with-project", config.ProviderConfig{
 		BaseURL: "https://us-central1-aiplatform.googleapis.com",

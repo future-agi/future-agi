@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping
-from typing import TYPE_CHECKING, Any, TypedDict
+from collections.abc import Collection, Iterable, Mapping
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 from django.conf import settings
 from django.db.models import (
@@ -28,6 +28,7 @@ from simulate.models import (
     RunTest,
 )
 from simulate.models.harness_versioning import DiscardReason, HashKind, VersionStatus
+from simulate.services.harness_github import short_ref
 from simulate.services.harness_releases import composition_of
 from simulate.services.harness_versioning import diffs
 from simulate.services.harness_versioning.versions import (
@@ -36,7 +37,11 @@ from simulate.services.harness_versioning.versions import (
     versioning_enabled,
     with_actor_digests,
 )
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    VersionPicks,
+    resolve_run_pins,
+)
 
 if TYPE_CHECKING:
     from simulate.services.harness_versioning.locked_versions import (
@@ -71,6 +76,8 @@ _SOURCE_FACTS = {
     "livekit": ("agent_name",),
 }
 _PROMPT_KINDS = ("provider", "phone", "livekit")
+# Default page size for a searched or paged suite member read.
+SUITE_MEMBERS_PAGE = 50
 
 
 def versioning_flags() -> dict[str, bool]:
@@ -616,6 +623,8 @@ class VersionsRead(TypedDict):
     environment: list[dict[str, Any]]
     suite: list[dict[str, Any]]
     locked_versions: list[LockedVersionItem]
+    benchmark_release: NotRequired[dict[str, Any] | None]
+    upstream_update: NotRequired[dict[str, Any] | None]
 
 
 def list_versions(job: HostedHarnessJob) -> VersionsRead:
@@ -664,7 +673,12 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
     runtimes = _runtimes(job, agents)
     parents = _parent_agent_versions(job, runtimes)
     lineage = _default_lineage(job)
-    return {
+    from simulate.services.public_benchmarks import (
+        benchmark_release_metadata,
+        benchmark_upstream_update,
+    )
+
+    payload: VersionsRead = {
         "agent": [
             _agent_item(
                 version,
@@ -694,6 +708,13 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
         ],
         "locked_versions": locked_versions.locked_version_items(job),
     }
+    bench_meta = benchmark_release_metadata(job)
+    if bench_meta is not None:
+        payload["benchmark_release"] = bench_meta
+    upstream_upd = benchmark_upstream_update(job)
+    if upstream_upd is not None:
+        payload["upstream_update"] = upstream_upd
+    return payload
 
 
 def _piece_version(
@@ -892,12 +913,21 @@ def _draft_edits(version: Any) -> dict[str, Any]:
     }
 
 
-def suite_members(job: HostedHarnessJob, version_id: Any) -> list[dict[str, Any]]:
-    suite = _piece_version(job, "suite", version_id)
-    members = (
-        HarnessSuiteMember.no_workspace_objects.filter(suite_version=suite)
-        .order_by("number", "scenario_key")
-        .values(
+class SuiteMemberPage(TypedDict):
+    items: list[dict[str, Any]]
+    next: str | None
+    total: int
+
+
+def _members_of(suite: Any) -> QuerySet:
+    return HarnessSuiteMember.no_workspace_objects.filter(suite_version=suite).order_by(
+        "number", "scenario_key"
+    )
+
+
+def _member_rows(suite: Any, members: QuerySet) -> list[dict[str, Any]]:
+    rows = list(
+        members.values(
             "scenario_key",
             "number",
             name=KeyTextTransform("name", "content"),
@@ -905,8 +935,7 @@ def suite_members(job: HostedHarnessJob, version_id: Any) -> list[dict[str, Any]
             shape=Func(F("content"), function="jsonb_typeof", output_field=CharField()),
         )
     )
-    members = list(members)
-    if any(member["shape"] not in (None, "object", "null") for member in members):
+    if any(member["shape"] not in (None, "object", "null") for member in rows):
         _malformed(suite.id, "members.content")
     return [
         {
@@ -915,8 +944,93 @@ def suite_members(job: HostedHarnessJob, version_id: Any) -> list[dict[str, Any]
             "name": member["name"] or "",
             "use_case": member["use_case"] or "",
         }
-        for member in members
+        for member in rows
     ]
+
+
+def suite_members(job: HostedHarnessJob, version_id: Any) -> list[dict[str, Any]]:
+    suite = _piece_version(job, "suite", version_id)
+    return _member_rows(suite, _members_of(suite))
+
+
+def suite_member_page(
+    job: HostedHarnessJob,
+    version_id: Any,
+    *,
+    hidden: Collection[str],
+    search: str = "",
+    limit: int = SUITE_MEMBERS_PAGE,
+    cursor: int = 0,
+    split: str | None = None,
+    agent_version_id: Any = None,
+    environment_version_id: Any = None,
+) -> SuiteMemberPage:
+    """One page of a suite version's members matching ``search`` (key, name or use
+    case), without the ``hidden`` ones; ``cursor`` is the count already read and
+    ``total`` counts every match. A ``split`` keeps only the scenarios the run plan
+    names for it on this suite version with the same agent and environment version
+    picks, and is refused as the run plan refuses it."""
+    suite = _piece_version(job, "suite", version_id)
+    members = _members_of(suite).exclude(scenario_key__in=hidden)
+    if split is not None:
+        picks = VersionPicks(
+            agent_version_id=agent_version_id,
+            environment_version_id=environment_version_id,
+            suite_version_id=suite.id,
+        )
+        members = members.filter(scenario_key__in=_split_keys(job, picks, split))
+    if search:
+        members = members.filter(
+            Q(scenario_key__icontains=search)
+            | Q(content__name__icontains=search)
+            | Q(content__use_case__icontains=search)
+        )
+    rows = _member_rows(suite, members[cursor : cursor + limit + 1])
+    return {
+        "items": rows[:limit],
+        "next": str(cursor + limit) if len(rows) > limit else None,
+        "total": members.count(),
+    }
+
+
+def _split_keys(job: HostedHarnessJob, picks: VersionPicks, split: str) -> list[str]:
+    """The scenarios a run of ``split`` on these picks would run, as the run plan
+    resolves them: the same pins, refused as the run plan refuses them; an absent
+    pick is the default. Pins resolve with ``documents=actors_enabled()``, as a run
+    does; a list read never runs the agent, so its credential blob is not read."""
+    from simulate.services.harness_versioning.locked_versions import select_split
+
+    pins = resolve_run_pins(
+        job,
+        picks=picks,
+        credential_blob=False,
+        documents=actors_enabled(),
+    )
+    return select_split(job, pins, split, None).scenario_keys
+
+
+def _agent_git_fields(
+    source_kind: Any,
+    runtime_source: Any,
+    run_source: Any,
+) -> dict[str, str]:
+    """Git branch/tag and commit SHA for a GitHub-backed agent version; empty for
+    other source kinds so non-GitHub labels stay compact."""
+    is_github = source_kind == HarnessAgentVersionRuntime.SourceKind.GITHUB or (
+        isinstance(run_source, Mapping) and run_source.get("kind") == "github"
+    )
+    if not is_github:
+        return {}
+    rt = runtime_source if isinstance(runtime_source, Mapping) else {}
+    rs = run_source if isinstance(run_source, Mapping) else {}
+    git_ref = short_ref(rs.get("ref") or rt.get("ref"))
+    commit_sha = str(rs.get("commit_sha") or rt.get("commit_sha") or "").strip() or None
+    fields: dict[str, str] = {}
+    if git_ref:
+        fields["git_ref"] = git_ref
+    if commit_sha:
+        fields["commit_sha"] = commit_sha
+    return fields
 
 
 def run_version_labels(
@@ -956,6 +1070,9 @@ def run_version_labels(
         "agent_version_id",
         "agent_version__version_name",
         "agent_version__version_number",
+        "agent_version__harness_runtime__source_kind",
+        "agent_version__harness_runtime__source",
+        "payload__source",
         "environment_version__agent_version_id",
         "split",
         "locked_version_id",
@@ -987,7 +1104,13 @@ def run_version_labels(
                 else None
             ),
             "agent_version": (
-                {"id": str(agent_id), "label": _agent_label(agent_name, agent_number)}
+                {
+                    "id": str(agent_id),
+                    "label": _agent_label(agent_name, agent_number),
+                    **_agent_git_fields(
+                        agent_source_kind, agent_runtime_source, run_source
+                    ),
+                }
                 if agent_id
                 else None
             ),
@@ -1018,6 +1141,9 @@ def run_version_labels(
             agent_id,
             agent_name,
             agent_number,
+            agent_source_kind,
+            agent_runtime_source,
+            run_source,
             built_with,
             split,
             locked_version_id,
