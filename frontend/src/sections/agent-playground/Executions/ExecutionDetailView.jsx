@@ -6,10 +6,18 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AgentGraph } from "src/components/AgentGraph";
 import { START_ID, END_ID } from "src/components/AgentGraph/layoutUtils";
 import NodeOutputDetail from "../AgentBuilder/RunAgentPanel/NodeOutputDetail";
+import NodeOutputListView from "../AgentBuilder/RunAgentPanel/NodeOutputListView";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import { useGetExecutionDetail } from "src/api/agent-playground/agent-playground";
 import useResolvedExecution from "../hooks/useResolvedExecution";
 import { EXECUTION_STATUS } from "../utils/workflowExecution";
+
+const hasNode = (nodes, id) => {
+  const [parentId, innerId] = id.split("__");
+  const parent = nodes.find((n) => n.id === parentId);
+  if (!innerId) return Boolean(parent);
+  return Boolean(parent?.sub_graph?.nodes?.some((n) => n.id === innerId));
+};
 
 export default function ExecutionDetailView({ graphId, executionId }) {
   const queryClient = useQueryClient();
@@ -77,8 +85,13 @@ export default function ExecutionDetailView({ graphId, executionId }) {
     nodeStatusesRef.current = newNodeStatuses;
   }, [executionData, executionId, queryClient]);
 
-  // Reset node selection when execution changes, then auto-select last executed node
+  // Auto-select the last executed node unless the current pick is in this run
+  const autoSelectRunRef = useRef(executionId);
   useEffect(() => {
+    const sameRun = autoSelectRunRef.current === executionId;
+    autoSelectRunRef.current = executionId;
+    const nodes = executionData?.nodes ?? [];
+    if (sameRun && selectedNodeId && hasNode(nodes, selectedNodeId)) return;
     if (!executionData?.nodes?.length) {
       setSelectedNodeId(null);
       return;
@@ -102,10 +115,13 @@ export default function ExecutionDetailView({ graphId, executionId }) {
       }
     }
     setSelectedNodeId(lastNode.id);
-  }, [executionId, executionData]);
+  }, [executionId, executionData, selectedNodeId]);
 
-  const { nodeExecutionId: selectedNodeExecutionId, resolvedExecutionId } =
-    useResolvedExecution({ selectedNodeId, executionData, executionId });
+  const {
+    nodeExecutionId: selectedNodeExecutionId,
+    resolvedExecutionId,
+    listNodes,
+  } = useResolvedExecution({ selectedNodeId, executionData, executionId });
 
   const handleGraphNodeClick = useCallback((_event, node) => {
     if (node.id === START_ID || node.id === END_ID) return;
@@ -190,10 +206,20 @@ export default function ExecutionDetailView({ graphId, executionId }) {
             </Typography>
           </Box>
         ) : (
-          <NodeOutputDetail
-            executionId={resolvedExecutionId}
-            nodeExecutionId={selectedNodeExecutionId}
-          />
+          <Box sx={{ display: "flex", height: "100%" }}>
+            <NodeOutputListView
+              showTitle={false}
+              nodes={listNodes}
+              selectedNodeId={selectedNodeId}
+              onNodeSelect={setSelectedNodeId}
+            />
+            <Box sx={{ flex: 1, minWidth: 0, overflow: "auto" }}>
+              <NodeOutputDetail
+                executionId={resolvedExecutionId}
+                nodeExecutionId={selectedNodeExecutionId}
+              />
+            </Box>
+          </Box>
         )
       }
     />

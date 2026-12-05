@@ -137,6 +137,59 @@ describe("useResolvedExecution", () => {
   });
 
   // -----------------------------------------------------------------------
+  // List rows
+  // -----------------------------------------------------------------------
+  it("builds list rows for executed nodes with resolvable IDs and durations", () => {
+    const at = (time) => (time ? `2026-12-01T${time}Z` : null);
+    const exec = (id, start, end) => ({
+      id,
+      status: "success",
+      started_at: at(start),
+      completed_at: at(end),
+      error_message: null,
+    });
+    const data = {
+      nodes: [
+        {
+          id: "p",
+          type: "subgraph",
+          name: "Sub agent",
+          node_execution: exec("ne-p", "10:00:00", "10:00:00"),
+          sub_graph: {
+            id: "sg",
+            nodes: [
+              {
+                id: "i",
+                type: "atomic",
+                name: "Inner",
+                node_execution: exec("ne-i", "10:00:00"),
+                sub_graph: null,
+              },
+              { id: "skip", type: "atomic", node_execution: null },
+            ],
+          },
+        },
+        { id: "pending", type: "atomic", node_execution: null },
+      ],
+    };
+    const { listNodes } = run(null, data);
+    expect(listNodes).toEqual([
+      {
+        id: "p",
+        name: "Sub agent",
+        type: "agent",
+        duration: 0,
+        children: [{ id: "p__i", name: "Inner", type: "llm_prompt" }],
+      },
+    ]);
+    expect(listNodes[0].children[0].duration).toBeUndefined();
+    expect(run(listNodes[0].children[0].id, data)).toMatchObject({
+      nodeExecutionId: "ne-i",
+      resolvedExecutionId: "sg",
+    });
+  });
+
+  // -----------------------------------------------------------------------
   // Memoization
   // -----------------------------------------------------------------------
   it("returns stable references when inputs do not change", () => {

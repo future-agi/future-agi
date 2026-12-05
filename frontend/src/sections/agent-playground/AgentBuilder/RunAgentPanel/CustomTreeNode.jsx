@@ -8,6 +8,32 @@ import { getNodeConfig } from "./common";
 import { formatMs } from "src/utils/utils";
 import Iconify from "src/components/iconify";
 
+const NodeMetric = ({ icon, value }) => {
+  if (value == null) return null; // not reported; a real 0 still shows
+  return (
+    <Box
+      component="span"
+      sx={{
+        display: "flex",
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 0.5,
+      }}
+    >
+      <SvgColor
+        sx={{ height: 12, width: 12, bgcolor: "text.disabled" }}
+        src={icon}
+      />
+      <Typography color="text.disabled" typography={"s3"}>{value}</Typography>
+    </Box>
+  );
+};
+
+NodeMetric.propTypes = {
+  icon: PropTypes.string.isRequired,
+  value: PropTypes.string,
+};
+
 /**
  * Custom TreeNode component that matches the existing MUI-based UI
  * @param {{
@@ -129,54 +155,20 @@ export const CustomTreeNode = ({
                 src="/assets/icons/navbar/ic_new_clock.svg"
               />
               <Typography color="text.disabled" typography={"s3"}>
-                {formatMs(duration ?? 0)}
+                {formatMs(duration)}
               </Typography>
             </Box>
             {/* Tokens */}
-            <Box
-              component="span"
-              sx={{
-                display: "flex",
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 0.5,
-              }}
-            >
-              <SvgColor
-                sx={{
-                  height: 12,
-                  width: 12,
-                  bgcolor: "text.disabled",
-                }}
-                src="/assets/icons/ic_tokens.svg"
-              />
-              <Typography color="text.disabled" typography={"s3"}>
-                {(tokens ?? 0).toLocaleString()}
-              </Typography>
-            </Box>
+            <NodeMetric
+              icon="/assets/icons/ic_tokens.svg"
+              value={tokens?.toLocaleString()}
+            />
 
             {/* Cost */}
-            <Box
-              component="span"
-              sx={{
-                display: "flex",
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 0.5,
-              }}
-            >
-              <SvgColor
-                sx={{
-                  height: 12,
-                  width: 12,
-                  bgcolor: "text.disabled",
-                }}
-                src="/assets/icons/components/ic_cost.svg"
-              />
-              <Typography color="text.disabled" typography={"s3"}>
-                {(cost ?? 0).toFixed(4)}
-              </Typography>
-            </Box>
+            <NodeMetric
+              icon="/assets/icons/components/ic_cost.svg"
+              value={cost == null ? null : Number(cost).toFixed(4)}
+            />
           </Box>
         </Box>
       </Stack>

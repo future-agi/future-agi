@@ -8,6 +8,14 @@ import { useState, useMemo } from "react";
 import { TreeView } from "../../../../TreeView";
 import { CustomTreeNode } from "./CustomTreeNode";
 
+// A matching row keeps all its children; else only its matching children.
+const filterTree = (list, q) =>
+  list.flatMap((node) => {
+    if ((node?.name ?? "").toLowerCase().includes(q)) return [node];
+    const children = filterTree(node?.children ?? [], q);
+    return children.length ? [{ ...node, children }] : [];
+  });
+
 export default function NodeOutputListView({
   showTitle = true,
   showSearch = true,
@@ -19,15 +27,15 @@ export default function NodeOutputListView({
   const [searchQuery, setSearchQuery] = useState("");
   const filteredNodes = useMemo(() => {
     if (!nodes?.length) return [];
-    return nodes.filter((node) =>
-      (node?.name ?? "").toLowerCase().includes(searchQuery.toLowerCase()),
-    );
+    return filterTree(nodes, searchQuery.toLowerCase());
   }, [nodes, searchQuery]);
   return (
     <Box
       sx={{
-        minWidth: 360,
-        maxWidth: 420,
+        width: "40%",
+        minWidth: 200,
+        maxWidth: 280,
+        flexShrink: 0,
         display: "flex",
         flexDirection: "column",
         height: "100%",

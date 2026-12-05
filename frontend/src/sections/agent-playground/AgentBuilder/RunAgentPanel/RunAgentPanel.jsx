@@ -6,6 +6,7 @@ import { START_ID, END_ID } from "src/components/AgentGraph/layoutUtils";
 import useResolvedExecution from "../../hooks/useResolvedExecution";
 import { useWorkflowRunStoreShallow } from "../../store";
 import NodeOutputDetail from "./NodeOutputDetail";
+import NodeOutputListView from "./NodeOutputListView";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import PanelErrorBoundary from "../../components/PanelErrorBoundary";
 
@@ -45,8 +46,9 @@ export default function RunAgentPanel({
     } else {
       // On completion, select the last executed node
       const lastNode = executedNodes[executedNodes.length - 1];
-      if (lastNode.subGraph?.nodes?.length) {
-        const executedInner = lastNode.subGraph.nodes.filter(
+      const sg = lastNode.subGraph || lastNode.sub_graph;
+      if (sg?.nodes?.length) {
+        const executedInner = sg.nodes.filter(
           (n) => n.nodeExecution || n.node_execution,
         );
         if (executedInner.length > 0) {
@@ -59,8 +61,11 @@ export default function RunAgentPanel({
     }
   }, [executionData, selectedNodeId, isRunning]);
 
-  const { nodeExecutionId: selectedNodeExecutionId, resolvedExecutionId } =
-    useResolvedExecution({ selectedNodeId, executionData, executionId });
+  const {
+    nodeExecutionId: selectedNodeExecutionId,
+    resolvedExecutionId,
+    listNodes,
+  } = useResolvedExecution({ selectedNodeId, executionData, executionId });
 
   // Handle resize
   const handleMouseMove = useCallback(
@@ -163,10 +168,20 @@ export default function RunAgentPanel({
             name="NodeOutputDetail"
             onRetry={() => setSelectedNodeId(null)}
           >
-            <NodeOutputDetail
-              executionId={resolvedExecutionId}
-              nodeExecutionId={selectedNodeExecutionId}
-            />
+            <Box sx={{ display: "flex", height: "100%" }}>
+              <NodeOutputListView
+                showTitle={false}
+                nodes={listNodes}
+                selectedNodeId={selectedNodeId}
+                onNodeSelect={setSelectedNodeId}
+              />
+              <Box sx={{ flex: 1, minWidth: 0, overflow: "auto" }}>
+                <NodeOutputDetail
+                  executionId={resolvedExecutionId}
+                  nodeExecutionId={selectedNodeExecutionId}
+                />
+              </Box>
+            </Box>
           </PanelErrorBoundary>
         }
       />
