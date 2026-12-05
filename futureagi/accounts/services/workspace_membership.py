@@ -15,7 +15,7 @@ import structlog
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import WorkspaceMembership
 from tfc.constants.levels import Level
-from tfc.constants.roles import OrganizationRoles
+from tfc.constants.roles import OrganizationRoles, RoleMapping
 
 logger = structlog.get_logger(__name__)
 
@@ -23,6 +23,18 @@ logger = structlog.get_logger(__name__)
 # the workspace roles, their older display labels, and the organization roles
 # that the create-workspace and invite paths store on a membership today.
 WORKSPACE_ROLE_VALUES = frozenset(Level.STRING_TO_LEVEL)
+
+# Organization roles a caller may name when adding a workspace member. They are
+# stored as the matching workspace role (``RoleMapping``), never as given.
+ORGANIZATION_ROLE_VALUES = frozenset(
+    role.value
+    for role in (
+        OrganizationRoles.OWNER,
+        OrganizationRoles.ADMIN,
+        OrganizationRoles.MEMBER,
+        OrganizationRoles.MEMBER_VIEW_ONLY,
+    )
+)
 
 
 class UnknownWorkspaceRole(ValueError):
@@ -45,6 +57,23 @@ def require_workspace_role(role: object) -> str:
     if not isinstance(role, str) or role not in WORKSPACE_ROLE_VALUES:
         raise UnknownWorkspaceRole()
     return role
+
+
+def workspace_role_and_level(role: object) -> tuple[str, int]:
+    """Return the role and level a workspace membership stores for ``role``.
+
+    An organization role is stored as its workspace role (Owner and Admin as
+    ``workspace_admin``, Member as ``workspace_member``, Viewer as
+    ``workspace_viewer``), so a membership never holds an organization level.
+    The level is always explicit, so ``level_or_legacy`` never falls back to
+    reading the role text. Raises ``UnknownWorkspaceRole`` like
+    ``require_workspace_role``.
+    """
+    stored = require_workspace_role(role)
+    if stored in ORGANIZATION_ROLE_VALUES:
+        mapped = RoleMapping.get_workspace_role(OrganizationRoles(stored))
+        stored = str(mapped.value)
+    return stored, Level.STRING_TO_LEVEL[stored]
 
 
 def resolve_org_membership(user, organization):
