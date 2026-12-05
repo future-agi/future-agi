@@ -1511,6 +1511,34 @@ test("r4-M4: switching a spec's import to an injecting fixture touches the tests
   only(r, "injected session", "x.spec.ts:2");
 });
 
+test("r5-N1: an import counts as changed only where a binding changed", () => {
+  // A name added to an import whose module stays the same leaves the tests that use the old names
+  // alone: the spec on lib/fixtures was already there.
+  const before = signedSpec("../../lib/fixtures", "D-E2E-007");
+  const widened = run2({
+    base: lifted(before),
+    change: add(
+      lifted(
+        before.replace(
+          "import { test } from",
+          "import { test, expect, type Page } from",
+        ),
+      ),
+    ),
+  });
+  assert.equal(widened.code, 0, widened.out);
+  // Switching the module of the same name still touches every test that uses it.
+  const plain = signedSpec("../../lib/page-fixtures", "D-E2E-008");
+  const switched = run2({
+    base: lifted(plain),
+    change: add(
+      lifted(plain.replace("../../lib/page-fixtures", "../../lib/fixtures")),
+    ),
+  });
+  assert.equal(switched.code, 1, switched.out);
+  only(switched, "injected session", "x.spec.ts:2");
+});
+
 test("r4-L1: fixture options the check cannot read count as maybe automatic", () => {
   const base = {
     "e2e/lib/redact.ts": `export async function masked(page) {

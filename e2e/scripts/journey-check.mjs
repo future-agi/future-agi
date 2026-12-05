@@ -17,9 +17,9 @@
 // - In a new file, everything.
 // - In a changed (or renamed) file, every touched test: one whose body the change touches, or a hook,
 //   test.use, fixture or in-file function it reaches, or a deleted or replaced hook that ran for it.
-//   A changed constant holding a path, or a changed import, changes every line in the file that uses
-//   it. Each touched test is read whole, with its hooks, the fixtures it runs and every function it
-//   reaches.
+//   A changed constant holding a path, or a changed import binding (a name newly imported, or a
+//   module switched), changes every line in the file that uses it. Each touched test is read whole,
+//   with its hooks, the fixtures it runs and every function it reaches.
 // - Outside touched tests: each changed call, judged whole, and the functions it calls; a sign-in
 //   goto deleted (or commented out) inside a function that remains is a finding where it was. A
 //   whole test deleted takes its sign-in with it and is not a finding.
@@ -1195,25 +1195,50 @@ function isDescribeCallback(fn) {
   return false;
 }
 
+// What each name an import statement binds refers to: "<module> <exported name>" ("default" for a
+// default import, "*" for a namespace).
+function importBindings(sf, keep = () => true) {
+  const out = new Map();
+  for (const st of sf.statements) {
+    if (!ts.isImportDeclaration(st) || !st.importClause || !keep(st)) continue;
+    const from = ts.isStringLiteral(st.moduleSpecifier)
+      ? st.moduleSpecifier.text
+      : "?";
+    const c = st.importClause;
+    if (c.name) out.set(c.name.text, `${from} default`);
+    const b = c.namedBindings;
+    if (b && ts.isNamespaceImport(b)) out.set(b.name.text, `${from} *`);
+    if (b && ts.isNamedImports(b))
+      for (const el of b.elements)
+        out.set(el.name.text, `${from} ${(el.propertyName ?? el.name).text}`);
+  }
+  return out;
+}
+
 // A changed constant that holds a path ('/dashboard/...', the sign-in page, a URL), or a changed
-// import (a spec switching its fixtures module), changes every line that uses it in the file: those
-// lines count as changed too.
+// import binding (a name newly imported, or a spec switching its fixtures module), changes every
+// line that uses it in the file: those lines count as changed too. A name an edited import still
+// binds to the same export is unchanged.
 function withConstantUses(mod, changed) {
   if (changed === null) return changed;
   const names = new Set();
-  for (const st of mod.sf.statements)
-    if (
-      ts.isImportDeclaration(st) &&
-      st.importClause &&
-      within(changed, lineOf(mod, st), endLineOf(mod, st))
-    ) {
-      const c = st.importClause;
-      if (c.name) names.add(c.name.text);
-      const b = c.namedBindings;
-      if (b && ts.isNamespaceImport(b)) names.add(b.name.text);
-      if (b && ts.isNamedImports(b))
-        for (const el of b.elements) names.add(el.name.text);
+  const edited = importBindings(mod.sf, (st) =>
+    within(changed, lineOf(mod, st), endLineOf(mod, st)),
+  );
+  if (edited.size) {
+    let before = null;
+    try {
+      const text = changed.before?.();
+      if (typeof text === "string")
+        before = importBindings(
+          ts.createSourceFile("before.ts", text, ts.ScriptTarget.Latest, true),
+        );
+    } catch {
+      before = null;
     }
+    for (const [name, ref] of edited)
+      if (!before || before.get(name) !== ref) names.add(name);
+  }
   const visit = (n) => {
     if (
       ts.isVariableDeclaration(n) &&
@@ -1230,6 +1255,7 @@ function withConstantUses(mod, changed) {
   const out = new Set(changed);
   out.hookDeletions = changed.hookDeletions;
   out.signInDeletions = changed.signInDeletions;
+  out.before = changed.before;
   const uses = (n) => {
     if (ts.isIdentifier(n) && names.has(n.text) && isReference(n))
       out.add(lineOf(mod, n));
@@ -1316,10 +1342,14 @@ export function changedFiles(base, cwd) {
       part.match(/^(?:rename|copy) to (.+)$/m)?.[1];
     if (!to || !CODE.test(to)) continue;
     const isNew = /^new file mode/m.test(part);
-    out.set(to, {
-      file: path.join(top, to),
-      changed: isNew ? null : changedLines(part),
-    });
+    const changed = isNew ? null : changedLines(part);
+    // The file at the merge base, read only when an import changed (see withConstantUses).
+    const from =
+      part.match(/^(?:rename|copy) from (.+)$/m)?.[1] ??
+      part.match(/^--- a\/(.+)$/m)?.[1];
+    if (changed && from)
+      changed.before = () => git(["show", `${mergeBase}:${from}`], top);
+    out.set(to, { file: path.join(top, to), changed });
   }
   const untracked = git(
     ["ls-files", "--others", "--exclude-standard", "--", ...DIRS],
