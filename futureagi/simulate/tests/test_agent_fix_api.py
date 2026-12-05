@@ -4,6 +4,7 @@ the run lists that leave a fix's check runs out."""
 import base64
 import json
 import os
+import re
 import subprocess
 from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import timedelta
@@ -31,6 +32,7 @@ from simulate.models import (
     CallExecution,
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
+    HostedHarnessStageOutput,
     RunTest,
 )
 from simulate.models import TestExecution as Execution
@@ -40,10 +42,12 @@ from simulate.pydantic_schemas.agent_fix import (
     EngineBrief,
     Surface,
 )
+from simulate.selectors.agent_environments import listed_environment_jobs
 from simulate.selectors.agent_fix import (
     LOST_MODELS_SKIPPED_FOR,
     default_max_minutes,
     engine_brief,
+    epoch_environments,
     inventory,
 )
 from simulate.serializers.agent_fix import (
@@ -1986,6 +1990,42 @@ class TestUserApi:
 
         assert queries() == one
         assert queries(agent_definition_id=str(agent_a.id)) == one_for_agent
+
+    def test_the_environment_menu_reads_no_payload_or_build_snapshots(
+        self, workspace, environment, source_run
+    ):
+        _fix_run(source_run, state=AgentFixRun.State.READY)
+        # An "auto" agent with no version, whose only contract is a legacy snapshot's.
+        HostedHarnessStageOutput.no_workspace_objects.filter(
+            job=environment, kind="contract"
+        ).update(deleted=True)
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            environment_version=None,
+            payload={
+                **environment.payload,
+                "agent": {**environment.payload["agent"], "connector": "auto"},
+            },
+            stage_outputs=[
+                {"kind": "contract", "data": {"modality": "voice"}},
+                {"kind": "environment", "data": {"notes": "x" * 200_000}},
+            ],
+        )
+
+        with CaptureQueriesContext(connection) as captured:
+            menu = epoch_environments(
+                listed_environment_jobs().filter(workspace=workspace)
+            )
+
+        assert menu == [
+            {
+                "id": str(environment.id),
+                "name": environment_name(environment),
+                "agent_type": "voice",
+            }
+        ]
+        # One query however many environments, selecting no payload or snapshots.
+        [query] = captured.captured_queries
+        assert not re.search(r'"(payload|stage_outputs)"\s*(,|FROM\b)', query["sql"])
 
     def test_fixes_list_in_pages_with_their_total(
         self, auth_client, environment, source_run
