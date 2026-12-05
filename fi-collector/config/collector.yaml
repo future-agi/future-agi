@@ -137,10 +137,12 @@ trajectory:
   max_reuse_age: 24h
   # Share the seen store across collector pods through Redis ("on"), or keep
   # it in the pod-local LRU ("off", single-collector installs)
-  # (FI_TRAJECTORY_SEEN_REDIS), with a Redis memory budget
-  # (FI_TRAJECTORY_SEEN_REDIS_MAX_MB).
+  # (FI_TRAJECTORY_SEEN_REDIS).
   seen_redis: "on"
-  seen_redis_max_mb: 64
+  # Optional absolute cap on shared seen-store reservations (MiB).
+  # Zero uses only 70% of Redis maxmemory; without maxmemory, dedup stays off.
+  # (FI_TRAJECTORY_SEEN_REDIS_MAX_MB)
+  seen_redis_max_mb: 0
 
 admin:
   # The Docker image checks http://127.0.0.1:9464/healthz. If you move the

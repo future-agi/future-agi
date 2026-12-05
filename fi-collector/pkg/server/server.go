@@ -415,6 +415,11 @@ func (s *Server) RunWithReady(ctx context.Context, ready func(httpAddr, grpcAddr
 		return fmt.Errorf("at least one of GRPCAddr / HTTPAddr must be set")
 	}
 	s.logLimits()
+	if s.trajSeen != nil {
+		// Startup Redis check and the traj:contract:v2 keeper. trajSeen is
+		// set only while the trajectory store is active (cmd/fi-collector).
+		go s.trajSeen.Run(ctx)
+	}
 
 	// One error channel sized for both listeners — first error wins, the
 	// other listener is shut down by the select-case below.
@@ -1350,7 +1355,9 @@ func (s *Server) commitTrajectory(ctx context.Context, traj *trajectory.Batch, s
 		return true, false
 	}
 	if s.trajSeen != nil {
-		s.trajSeen.MarkCommitted(ctx, traj.Items())
+		// The generation is determined by the persisted_at value used for
+		// this durable ClickHouse insert, not by drain completion time.
+		s.trajSeen.MarkCommittedAt(ctx, traj.Items(), stamp)
 	}
 	return false, true
 }

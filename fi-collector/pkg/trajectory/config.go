@@ -88,11 +88,6 @@ const (
 	MinItemsInsertTimeout = 2 * time.Second
 	MaxItemsInsertTimeout = 60 * time.Second
 
-	// DefaultSeenRedisMaxMB is the Redis memory budget for the shared seen
-	// store, enforced by the seen store (the same Redis holds billing streams
-	// and quota counters).
-	DefaultSeenRedisMaxMB = 64
-
 	// SeenRedisOn and SeenRedisOff are the values of seen_redis.
 	SeenRedisOn  = "on"
 	SeenRedisOff = "off"
@@ -155,8 +150,8 @@ type Config struct {
 	// SeenRedis is "on" (default) or "off". Off keeps the seen store in the
 	// pod-local LRU only (single-collector installs).
 	SeenRedis string `yaml:"seen_redis"`
-	// SeenRedisMaxMB is the Redis memory budget of the shared seen store
-	// (0 -> DefaultSeenRedisMaxMB).
+	// SeenRedisMaxMB optionally caps shared seen-store reservations in MiB.
+	// Zero uses only the fraction of Redis maxmemory, which must be configured.
 	SeenRedisMaxMB int `yaml:"seen_redis_max_mb"`
 
 	normalized bool
@@ -196,9 +191,6 @@ func (c Config) Normalize() Config {
 	c.SeenRedis = strings.ToLower(strings.TrimSpace(c.SeenRedis))
 	if c.SeenRedis == "" {
 		c.SeenRedis = SeenRedisOn
-	}
-	if c.SeenRedisMaxMB <= 0 {
-		c.SeenRedisMaxMB = DefaultSeenRedisMaxMB
 	}
 	projects := make(map[string]struct{}, len(c.CanaryProjectList)+len(c.CanaryProjects))
 	for p := range c.CanaryProjects {
@@ -318,7 +310,13 @@ func NewSeenStoreFor(cfg Config, rdb *redis.Client) *SeenStore {
 	if !cfg.SeenRedisEnabled() {
 		rdb = nil
 	}
-	return NewSeenStore(rdb, cfg.LRUSize, cfg.SessionTTL, cfg.ProjectTTL)
+	cfg = cfg.Normalize()
+	return NewSeenStoreWithOptions(rdb, SeenOptions{
+		LRUSize:            cfg.LRUSize,
+		MaxReuseAge:        min(cfg.SessionTTL, cfg.MaxReuseAge),
+		ProjectMaxReuseAge: min(cfg.ProjectTTL, cfg.MaxReuseAge),
+		RedisMaxBytes:      int64(cfg.SeenRedisMaxMB) << 20,
+	})
 }
 
 // ConfigFromEnv applies the FI_TRAJECTORY_* environment, FI_BILL_DEDUPED_BYTES
@@ -390,8 +388,8 @@ func ConfigFromEnv(base Config, getenv func(string) string) (Config, error) {
 	}
 	if v := strings.TrimSpace(getenv("FI_TRAJECTORY_SEEN_REDIS_MAX_MB")); v != "" {
 		n, err := strconv.Atoi(v)
-		if err != nil || n <= 0 {
-			return cfg, fmt.Errorf("FI_TRAJECTORY_SEEN_REDIS_MAX_MB must be a positive integer")
+		if err != nil || n < 0 {
+			return cfg, fmt.Errorf("FI_TRAJECTORY_SEEN_REDIS_MAX_MB must be a non-negative integer")
 		}
 		cfg.SeenRedisMaxMB = n
 	}
