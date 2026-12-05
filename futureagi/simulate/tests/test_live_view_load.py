@@ -802,6 +802,7 @@ async def run_live_view_load_scenario(
             ingest_ended_at = 0.0
             stream_elapsed_seconds = 0.0
 
+            first_batch_ingested = asyncio.Event()
             disconnect_trigger = asyncio.Event()
             reconnect_trigger = asyncio.Event()
             ingestion_finished = asyncio.Event()
@@ -828,6 +829,7 @@ async def run_live_view_load_scenario(
                         ingest_latencies_ms.append(elapsed_ms)
                         events_scheduled += len(batch)
                         ingested_seq = batch[-1]["sequence"]
+                        first_batch_ingested.set()
                         if ingested_seq >= phase_one_end_seq:
                             disconnect_trigger.set()
                         if ingested_seq >= reconnect_trigger_seq:
@@ -837,12 +839,13 @@ async def run_live_view_load_scenario(
                     stream_elapsed_seconds = max(
                         ingest_ended_at - ingest_started_at, 1e-6
                     )
+                    first_batch_ingested.set()
                     disconnect_trigger.set()
                     reconnect_trigger.set()
                     ingestion_finished.set()
 
             async def snapshot_sampler_task() -> None:
-                await disconnect_trigger.wait()
+                await first_batch_ingested.wait()
                 while not ingestion_finished.is_set():
                     cold_start, cold_end, cold_ms, _ = await loop.run_in_executor(
                         snapshot_executor, get_snapshot, True
@@ -1552,6 +1555,7 @@ async def run_live_view_load_scenario_multiworker(
                 reconnect_finished_ingest_seq = 0
                 reconnect_overlapping_ws_frames = 0
 
+                first_batch_ingested = asyncio.Event()
                 disconnect_trigger = asyncio.Event()
                 reconnect_trigger = asyncio.Event()
                 ingestion_finished = asyncio.Event()
@@ -1576,6 +1580,7 @@ async def run_live_view_load_scenario_multiworker(
                             ingest_latencies_ms.append(elapsed_ms)
                             events_scheduled += len(batch)
                             ingested_seq = batch[-1]["sequence"]
+                            first_batch_ingested.set()
                             if ingested_seq >= phase_one_end_seq:
                                 disconnect_trigger.set()
                             if ingested_seq >= reconnect_trigger_seq:
@@ -1585,12 +1590,13 @@ async def run_live_view_load_scenario_multiworker(
                         stream_elapsed_seconds = max(
                             ingest_ended_at - ingest_started_at, 1e-6
                         )
+                        first_batch_ingested.set()
                         disconnect_trigger.set()
                         reconnect_trigger.set()
                         ingestion_finished.set()
 
                 async def snapshot_sampler_task() -> None:
-                    await disconnect_trigger.wait()
+                    await first_batch_ingested.wait()
                     while not ingestion_finished.is_set():
                         cold_start, cold_end, cold_ms, _ = await get_snapshot(True)
                         raw_cold_samples.append((cold_start, cold_end, cold_ms))
@@ -1599,7 +1605,7 @@ async def run_live_view_load_scenario_multiworker(
                         warm_start, warm_end, warm_ms, _ = await get_snapshot(False)
                         raw_warm_samples.append((warm_start, warm_end, warm_ms))
                         if not ingestion_finished.is_set():
-                            await asyncio.sleep(0.15)
+                            await asyncio.sleep(0.25)
 
                 async def reconnect_task() -> None:
                     nonlocal reconnect_started_ingest_seq
