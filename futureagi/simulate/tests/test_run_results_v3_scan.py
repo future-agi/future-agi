@@ -22,6 +22,7 @@ from simulate.models.run_test import RunTest
 from simulate.services import run_results_v3_page as page_module
 from simulate.services import run_results_v3_scan as scan_module
 from simulate.services.harness_scenarios import AuthoredPick
+from simulate.services.run_results_v3 import build_call_rows
 from simulate.services.run_results_v3_page import (
     CALL_VALUE_FIELDS,
     SQL_ORDERED_FIELDS,
@@ -35,6 +36,10 @@ from simulate.services.run_results_v3_queries import (
     run_calls_queryset,
 )
 from simulate.services.run_results_v3_scan import scan_call_values
+from simulate.services.run_results_v3_scoring import (
+    judge_stored_eval,
+    resolve_eval_scoring_spec,
+)
 from simulate.services.scoring_status import SCORING_ROW_FIELDS
 from simulate.views.run_results_v3 import RunCallsV3QuerySerializer
 
@@ -870,6 +875,93 @@ def test_scores_on_the_threshold_match(
             eval_outputs={eval_id: {"status": "completed", "output": output}},
         )
     _assert_parity(execution, [{"id": eval_id}])
+
+
+# Numbers float8 cannot hold, which failed the whole SQL read, and one whose
+# exponent is too long to range check.
+OUT_OF_RANGE_OUTPUTS = [
+    "1e400",
+    "-1e400",
+    "1e-400",
+    "9" * 400,
+    "0e1000",
+    {"score": "1e400"},
+    10**400,
+]
+IN_RANGE_OUTPUTS = ["1e-300", "1e300", "-1e300", 1e-300, 0]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("output_type", ["percentage", "pass_fail"])
+def test_numbers_beyond_float_range_read_unmeasured_on_every_path(
+    run, organization, output_type
+):
+    execution, scenario = run
+    eval_id = _config(
+        execution,
+        organization,
+        "range",
+        output_type_normalized=output_type,
+        pass_threshold=0.5,
+    )
+    outputs = [*OUT_OF_RANGE_OUTPUTS, *IN_RANGE_OUTPUTS]
+    call_ids = [
+        str(
+            CallExecution.objects.create(
+                test_execution=execution,
+                scenario=scenario,
+                status="completed",
+                eval_outputs={eval_id: {"status": "completed", "output": output}},
+            ).id
+        )
+        for output in outputs
+    ]
+    _assert_parity(execution, [{"id": eval_id}])
+    spec = resolve_eval_scoring_spec(SimulateEvalConfig.objects.get(id=eval_id))
+    scores = {
+        row["id"]: row["scores"][eval_id]
+        for row in scan_call_values(execution, [{"id": eval_id}])
+    }
+    for index, (call_id, output) in enumerate(zip(call_ids, outputs, strict=True)):
+        stored = CallExecution.objects.get(id=call_id).eval_outputs[eval_id]
+        judged = judge_stored_eval(stored, spec).score
+        assert scores[call_id] == judged, output
+        assert (judged is None) == (index < len(OUT_OF_RANGE_OUTPUTS)), output
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "output,score",
+    [
+        (10**400, None),
+        (-(10**400), None),
+        ({"score": 10**400}, None),
+        ("1e400", None),
+        (0.8, 0.8),
+    ],
+)
+def test_a_harness_check_beyond_float_range_reads_unmeasured_on_the_page(
+    run, output, score
+):
+    execution, scenario = run
+    CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status="completed",
+        eval_outputs={
+            "harness-range": {
+                "source": "harness",
+                "status": "completed",
+                "output": output,
+            }
+        },
+    )
+
+    # A harness check has no eval config, so the page reads its score itself.
+    [row], _ = build_call_rows(execution)
+
+    [check] = row["evaluations"]
+    assert (check["id"], check["score"]) == ("harness-range", score)
 
 
 @pytest.mark.django_db
