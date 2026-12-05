@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1455,
+  endpointCount: 1456,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
