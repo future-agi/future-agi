@@ -475,7 +475,7 @@ class BranchDeviationAnalyzer:
                 return []
 
             best_match = None
-            best_score = 0
+            best_score = 0.0
 
             for branch in branches:
                 branch_path = branch.get("path", [])
@@ -486,7 +486,7 @@ class BranchDeviationAnalyzer:
                 score = self._calculate_path_alignment_score(current_path, branch_path)
 
                 if score > best_score:
-                    best_score = int(score)
+                    best_score = score
                     best_match = branch_path
 
             print(
@@ -789,9 +789,9 @@ class BranchDeviationAnalyzer:
             ) < len(current_path):
                 analysis_result.current_path = current_path
 
-            if not analysis_result.expected_path or len(
-                analysis_result.expected_path
-            ) < len(expected_path):
+            # The heuristic branch only fills in when the model gave no expected
+            # path; a longer heuristic path is not a better answer.
+            if not analysis_result.expected_path:
                 analysis_result.expected_path = expected_path
 
             return analysis_result

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from unittest.mock import patch
+import json
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -18,7 +19,10 @@ from simulate.models.scenario_graph import ScenarioGraph
 from simulate.models.test_execution import (
     TestExecution as SimulationTestExecution,
 )
-from simulate.services.branch_deviation_analyzer import BranchAnalysis
+from simulate.services.branch_deviation_analyzer import (
+    BranchAnalysis,
+    BranchDeviationAnalyzer,
+)
 
 
 def _create_voice_call_execution(
@@ -418,3 +422,62 @@ class TestCallBranchAnalysisRendering:
         assert body["scenario_graph_id"] == str(scenario_graph.id)
         assert body["deviation_data"] == fake_deviation
         assert "1 deviation" in body["message"]
+
+
+@pytest.mark.unit
+class TestBranchAnalysisExpectedPath:
+    """Which expected path the analyzer keeps, with the model call stubbed."""
+
+    def test_most_aligned_branch_is_the_best_score_not_the_last(self):
+        # Scores 0.8 and about 0.21: the first branch is the better match.
+        branches = [
+            {"path": ["start", "collect_info", "close"]},
+            {"path": ["start", "a", "b", "c", "d"]},
+        ]
+
+        best = BranchDeviationAnalyzer()._find_most_aligned_expected_path(
+            ["start", "collect_info"], branches
+        )
+
+        assert best == ["start", "collect_info", "close"]
+
+    @staticmethod
+    def _analyze(model_expected_path):
+        analyzer = BranchDeviationAnalyzer()
+        analyzer._sda = MagicMock()
+        analyzer._sda.llm._get_completion_content.return_value = json.dumps(
+            {
+                "newNodes": [],
+                "newEdges": [],
+                "currentPath": ["start", "collect_info"],
+                "expectedPath": model_expected_path,
+                "analysis_summary": "Model analysis.",
+            }
+        )
+        branches = [{"path": ["start", "collect_info", "close"]}]
+        transcripts = [{"speaker_role": "agent", "content": "Hello there."}]
+
+        with (
+            patch.object(
+                analyzer,
+                "_extract_current_path_from_transcript",
+                return_value=["start", "collect_info"],
+            ),
+            patch.object(analyzer, "_extract_psa_data", return_value=({}, {}, {})),
+            patch.object(analyzer, "_create_analysis_prompt", return_value="prompt"),
+        ):
+            return analyzer._analyze_with_llm(
+                transcripts, branches, MagicMock(), MagicMock()
+            )
+
+    def test_model_expected_path_is_not_replaced_by_a_longer_heuristic(self):
+        analysis = self._analyze(["start", "collect_info"])
+
+        assert analysis.analysis_summary == "Model analysis."
+        assert analysis.expected_path == ["start", "collect_info"]
+
+    def test_heuristic_expected_path_fills_an_empty_model_answer(self):
+        analysis = self._analyze([])
+
+        assert analysis.analysis_summary == "Model analysis."
+        assert analysis.expected_path == ["start", "collect_info", "close"]
