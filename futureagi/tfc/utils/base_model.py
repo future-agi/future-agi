@@ -18,6 +18,26 @@ def _has_db_field(model, field_name):
         return False
 
 
+def workspace_scope_q(model, workspace) -> models.Q:
+    """Return the workspace visibility Q filter for ``model`` in ``workspace``.
+
+    A default workspace also sees records in other default workspaces of the
+    same organization and legacy org-scoped records with ``workspace IS NULL``.
+    """
+    if getattr(workspace, "is_default", False):
+        q = models.Q(workspace=workspace) | models.Q(
+            workspace__is_default=True,
+            workspace__organization_id=workspace.organization_id,
+        )
+        if _has_db_field(model, "organization_id"):
+            q |= models.Q(
+                workspace__isnull=True,
+                organization_id=workspace.organization_id,
+            )
+        return q
+    return models.Q(workspace=workspace)
+
+
 class WorkspaceAutoAssignMixin:
     """
     Mixin to automatically assign workspace from workspace context.
@@ -47,28 +67,8 @@ class BaseModelManager(models.Manager):
 
         # Apply workspace filtering if workspace context is set
         current_workspace = get_current_workspace()
-        if current_workspace:
-            # Filter by workspace if the model has workspace field
-            if _has_db_field(model, "workspace"):
-                # Check if current workspace is the default workspace
-                if getattr(current_workspace, "is_default", False):
-                    # If current workspace is default, fetch records with either:
-                    # 1. Current workspace
-                    # 2. Default workspace within same org (for backward compatibility)
-                    # 3. Null workspace (empty workspace filter)
-                    q = models.Q(workspace=current_workspace) | models.Q(
-                        workspace__is_default=True,
-                        workspace__organization_id=current_workspace.organization_id,
-                    )
-                    if _has_db_field(model, "organization_id"):
-                        q |= models.Q(
-                            workspace__isnull=True,
-                            organization_id=current_workspace.organization_id,
-                        )
-                    queryset = queryset.filter(q)
-                else:
-                    # If current workspace is not default, only fetch records with current workspace
-                    queryset = queryset.filter(workspace=current_workspace)
+        if current_workspace and _has_db_field(model, "workspace"):
+            queryset = queryset.filter(workspace_scope_q(model, current_workspace))
 
         # Apply soft delete filter
         return queryset.filter(deleted=False)
@@ -83,24 +83,8 @@ class AllObjectsManager(models.Manager):
 
         # Apply workspace filtering if workspace context is set
         current_workspace = get_current_workspace()
-        if current_workspace:
-            # Filter by workspace if the model has workspace field
-            if _has_db_field(model, "workspace"):
-                # Check if current workspace is the default workspace
-                if getattr(current_workspace, "is_default", False):
-                    q = models.Q(workspace=current_workspace) | models.Q(
-                        workspace__is_default=True,
-                        workspace__organization_id=current_workspace.organization_id,
-                    )
-                    if _has_db_field(model, "organization_id"):
-                        q |= models.Q(
-                            workspace__isnull=True,
-                            organization_id=current_workspace.organization_id,
-                        )
-                    queryset = queryset.filter(q)
-                else:
-                    # If current workspace is not default, only fetch records with current workspace
-                    queryset = queryset.filter(workspace=current_workspace)
+        if current_workspace and _has_db_field(model, "workspace"):
+            queryset = queryset.filter(workspace_scope_q(model, current_workspace))
 
         # Note: No soft delete filter for all_objects
         return queryset
