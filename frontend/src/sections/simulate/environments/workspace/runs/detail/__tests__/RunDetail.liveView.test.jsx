@@ -312,7 +312,7 @@ describe("RunDetail liveView feature gate and production mounts", () => {
     ).toBeInTheDocument();
   });
 
-  it("mounts real CallPlayer, LiveScenarioList, LiveEpochBar, and LiveStopBanner on the normal RunDetail route without liveSlots", () => {
+  it("mounts real CallPlayer, LiveScenarioList, LiveEpochBar, and LiveStopBanner on the normal RunDetail route without liveSlots", async () => {
     const snapshotWithMounts = {
       ...LIVE_VIEW_FIXTURES.snapshotRunning,
       run: {
@@ -361,7 +361,9 @@ describe("RunDetail liveView feature gate and production mounts", () => {
     expect(mockUseLiveRun).toHaveBeenCalledWith(LIVE_VIEW_IDS.testExecutionId, {
       enabled: true,
     });
-    expect(screen.getByTestId("live-run-view")).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("live-run-view", {}, { timeout: 10000 }),
+    ).toBeInTheDocument();
     expect(screen.queryByTestId("legacy-run-trace-table")).toBeNull();
 
     expect(screen.getByTestId("live-call-player")).toBeInTheDocument();
@@ -387,7 +389,7 @@ describe("RunDetail liveView feature gate and production mounts", () => {
     ).toBeDisabled();
   });
 
-  it("renders real ThreadView for chat agents and real ToolLog for MCP tool_log agents via production stage registration", () => {
+  it("renders real ThreadView for chat agents and real ToolLog for MCP tool_log agents via production stage registration", async () => {
     mockUseFeatureAllowed.mockReturnValue({
       allowed: true,
       isLoading: false,
@@ -424,7 +426,9 @@ describe("RunDetail liveView feature gate and production mounts", () => {
     });
 
     const { rerender, queryClient } = renderRunDetail();
-    expect(screen.getByTestId("live-stage-chat")).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("live-stage-chat", {}, { timeout: 10000 }),
+    ).toBeInTheDocument();
     expect(screen.queryByTestId("live-stage-slot-chat")).toBeNull();
 
     const mcpSnapshot = {
@@ -470,7 +474,7 @@ describe("RunDetail liveView feature gate and production mounts", () => {
     expect(screen.queryByTestId("live-stage-slot-tool_log")).toBeNull();
   });
 
-  it("transitions in place to results and invalidates shared runSummaryKey when the live run becomes terminal", () => {
+  it("transitions in place to results and invalidates shared runSummaryKey when the live run becomes terminal", async () => {
     mockUseFeatureAllowed.mockReturnValue({
       allowed: true,
       isLoading: false,
@@ -498,7 +502,9 @@ describe("RunDetail liveView feature gate and production mounts", () => {
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
     const { rerender } = renderRunDetail(queryClient);
-    expect(screen.getByTestId("live-run-view")).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("live-run-view", {}, { timeout: 10000 }),
+    ).toBeInTheDocument();
 
     mockUseRunDetail.mockReturnValue({
       identity: COMPLETED_IDENTITY,
@@ -563,6 +569,62 @@ describe("RunDetail liveView feature gate and production mounts", () => {
     renderRunDetail();
 
     expect(screen.queryByTestId("live-run-view")).toBeNull();
+    expect(screen.getByTestId("legacy-run-trace-table")).toBeInTheDocument();
+  });
+
+  it("lazy-loads LiveRunView without statically importing live/stages or livekit-client in RunDetail", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+    const testDir = path.dirname(fileURLToPath(import.meta.url));
+    const runDetailSource = fs.readFileSync(
+      path.resolve(testDir, "../RunDetail.jsx"),
+      "utf8",
+    );
+    const livekitClientSource = fs.readFileSync(
+      path.resolve(testDir, "../live/stages/livekitListenClient.js"),
+      "utf8",
+    );
+
+    expect(runDetailSource).not.toMatch(/import\s+["']\.\/live\/stages["']/);
+    expect(runDetailSource).not.toMatch(
+      /import\s+LiveRunView\s+from\s+["']\.\/live\/LiveRunView["']/,
+    );
+    expect(runDetailSource).toMatch(
+      /lazy\(\s*\(\)\s*=>\s*import\(["']\.\/live\/LiveRunView["']\)\s*\)/,
+    );
+    expect(livekitClientSource).not.toMatch(
+      /^\s*import\s+.*from\s+["']livekit-client["']/m,
+    );
+    expect(livekitClientSource).toMatch(/import\(["']livekit-client["']\)/);
+  });
+
+  it("stays on the results view when liveRun.snapshot lacks run.status instead of rendering a blank LiveRunView", () => {
+    mockUseFeatureAllowed.mockReturnValue({
+      allowed: true,
+      isLoading: false,
+      isError: false,
+    });
+    mockUseRunDetail.mockReturnValue({
+      identity: COMPLETED_IDENTITY,
+      stats: STATS,
+      isLoading: false,
+    });
+    mockUseLiveRun.mockReturnValue({
+      snapshot: { results: [] },
+      run: null,
+      trials: [],
+      serverNow: null,
+      isTerminal: false,
+      isLoading: false,
+      isPollingFallback: false,
+      error: null,
+    });
+
+    renderRunDetail();
+
+    expect(screen.queryByTestId("live-run-view")).toBeNull();
+    expect(screen.queryByTestId("live-run-view-loading")).toBeNull();
     expect(screen.getByTestId("legacy-run-trace-table")).toBeInTheDocument();
   });
 });

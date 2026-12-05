@@ -1,28 +1,30 @@
-import { Room, RoomEvent, Track } from "livekit-client";
-
 const DEFAULT_VOLUME = 1;
 const ALLOWED_LIVEKIT_PROTOCOLS = new Set(["ws:", "wss:"]);
+const AUDIO_TRACK_KIND_FALLBACK = "audio";
+const ROOM_EVENT_FALLBACK = Object.freeze({
+  TrackPublished: "trackPublished",
+  TrackSubscribed: "trackSubscribed",
+  TrackUnsubscribed: "trackUnsubscribed",
+  Disconnected: "disconnected",
+});
+
+let livekitClientModulePromise = null;
+
+function defaultLoadLivekitClient() {
+  if (!livekitClientModulePromise) {
+    livekitClientModulePromise = import("livekit-client").catch((error) => {
+      livekitClientModulePromise = null;
+      throw error;
+    });
+  }
+  return livekitClientModulePromise;
+}
 
 function clampVolume(value) {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return DEFAULT_VOLUME;
   }
   return Math.min(1, Math.max(0, value));
-}
-
-function isAudioTrack(track) {
-  return Boolean(track && track.kind === Track.Kind.Audio);
-}
-
-function isNonAudioPublication(publication) {
-  if (!publication) return false;
-  if (publication.kind != null) {
-    return publication.kind !== Track.Kind.Audio;
-  }
-  if (publication.track?.kind != null) {
-    return publication.track.kind !== Track.Kind.Audio;
-  }
-  return false;
 }
 
 export function isValidLivekitUrl(rawUrl) {
@@ -46,7 +48,8 @@ export function isValidLivekitUrl(rawUrl) {
 
 /**
  * Read-only LiveKit room audio subscriber for Listen Live.
- * Never requests microphone access, never publishes local tracks,
+ * Dynamically imports `livekit-client` only when `connect()` is invoked,
+ * never requests microphone access, never publishes local tracks,
  * unsubscribes non-audio remote publications, surfaces playback/autoplay failures,
  * and never logs or retains the LiveKit URL or JWT token on the handle.
  */
@@ -56,12 +59,8 @@ export function createLivekitListenClient({
   onError,
   initialMuted = false,
   initialVolume = DEFAULT_VOLUME,
-  createRoom = () =>
-    new Room({
-      adaptiveStream: false,
-      dynacast: false,
-      disconnectOnPageLeave: true,
-    }),
+  createRoom = null,
+  loadLivekitClient = defaultLoadLivekitClient,
   container = null,
 } = {}) {
   let room = null;
@@ -70,8 +69,25 @@ export function createLivekitListenClient({
   let connected = false;
   let muted = Boolean(initialMuted);
   let volume = clampVolume(initialVolume);
+  let activeRoomEvent = ROOM_EVENT_FALLBACK;
+  let activeAudioTrackKind = AUDIO_TRACK_KIND_FALLBACK;
   const attachedElementsByTrack = new Map();
   const pendingPlayPromises = new Map();
+
+  function isAudioTrack(track) {
+    return Boolean(track && track.kind === activeAudioTrackKind);
+  }
+
+  function isNonAudioPublication(publication) {
+    if (!publication) return false;
+    if (publication.kind != null) {
+      return publication.kind !== activeAudioTrackKind;
+    }
+    if (publication.track?.kind != null) {
+      return publication.track.kind !== activeAudioTrackKind;
+    }
+    return false;
+  }
 
   function applyAudioSettings(track, element) {
     const effectiveVolume = muted ? 0 : volume;
@@ -277,10 +293,10 @@ export function createLivekitListenClient({
 
   function detachRoomListeners(targetRoom) {
     if (!targetRoom || typeof targetRoom.off !== "function") return;
-    targetRoom.off(RoomEvent.TrackPublished, handleTrackPublished);
-    targetRoom.off(RoomEvent.TrackSubscribed, handleTrackSubscribed);
-    targetRoom.off(RoomEvent.TrackUnsubscribed, handleTrackUnsubscribed);
-    targetRoom.off(RoomEvent.Disconnected, handleDisconnected);
+    targetRoom.off(activeRoomEvent.TrackPublished, handleTrackPublished);
+    targetRoom.off(activeRoomEvent.TrackSubscribed, handleTrackSubscribed);
+    targetRoom.off(activeRoomEvent.TrackUnsubscribed, handleTrackUnsubscribed);
+    targetRoom.off(activeRoomEvent.Disconnected, handleDisconnected);
   }
 
   function syncExistingParticipants(targetRoom) {
@@ -343,9 +359,40 @@ export function createLivekitListenClient({
       return false;
     }
 
+    let livekitModule;
+    try {
+      livekitModule = await loadLivekitClient();
+    } catch {
+      if (!disposed && !intentionalStop) {
+        disposed = true;
+        onError?.();
+      }
+      return false;
+    }
+
+    if (disposed || intentionalStop) {
+      return false;
+    }
+
+    activeRoomEvent = livekitModule?.RoomEvent ?? ROOM_EVENT_FALLBACK;
+    activeAudioTrackKind =
+      livekitModule?.Track?.Kind?.Audio ?? AUDIO_TRACK_KIND_FALLBACK;
+
     let nextRoom;
     try {
-      nextRoom = createRoom();
+      if (typeof createRoom === "function") {
+        nextRoom = createRoom(livekitModule);
+      } else {
+        const RoomConstructor = livekitModule?.Room;
+        if (typeof RoomConstructor !== "function") {
+          throw new Error("LiveKit Room constructor unavailable");
+        }
+        nextRoom = new RoomConstructor({
+          adaptiveStream: false,
+          dynacast: false,
+          disconnectOnPageLeave: true,
+        });
+      }
     } catch {
       disposed = true;
       onError?.();
@@ -354,10 +401,10 @@ export function createLivekitListenClient({
 
     room = nextRoom;
     if (typeof nextRoom.on === "function") {
-      nextRoom.on(RoomEvent.TrackPublished, handleTrackPublished);
-      nextRoom.on(RoomEvent.TrackSubscribed, handleTrackSubscribed);
-      nextRoom.on(RoomEvent.TrackUnsubscribed, handleTrackUnsubscribed);
-      nextRoom.on(RoomEvent.Disconnected, handleDisconnected);
+      nextRoom.on(activeRoomEvent.TrackPublished, handleTrackPublished);
+      nextRoom.on(activeRoomEvent.TrackSubscribed, handleTrackSubscribed);
+      nextRoom.on(activeRoomEvent.TrackUnsubscribed, handleTrackUnsubscribed);
+      nextRoom.on(activeRoomEvent.Disconnected, handleDisconnected);
     }
 
     try {

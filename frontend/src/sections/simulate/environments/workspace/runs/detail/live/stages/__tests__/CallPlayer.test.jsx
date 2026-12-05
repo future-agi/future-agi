@@ -18,6 +18,7 @@ import {
   within,
 } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { liveTrialEvidenceKey } from "src/api/simulate-environments/liveRun";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { setupServer } from "msw/node";
 
@@ -504,7 +505,26 @@ describe("CallPlayer Vapi Listen live and containment", () => {
         this.closed = true;
       }
     }
+    class MockAudioContext {
+      constructor() {
+        this.currentTime = 0;
+        this.destination = {};
+        this.closed = false;
+      }
+
+      createGain() {
+        return {
+          gain: { value: 1 },
+          connect: vi.fn(),
+        };
+      }
+
+      close() {
+        this.closed = true;
+      }
+    }
     vi.stubGlobal("WebSocket", MockWebSocket);
+    vi.stubGlobal("AudioContext", MockAudioContext);
     const consoleSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 
     try {
@@ -607,6 +627,188 @@ describe("CallPlayer Vapi Listen live and containment", () => {
     expect(
       await screen.findByText(CALL_PLAYER_COPY.listenLiveTooltipUnavailable),
     ).toBeInTheDocument();
+  });
+
+  it("aborts BEFORE opening Vapi WebSocket when AudioContext is unavailable or constructor throws", () => {
+    const createdSockets = [];
+    class GuardWebSocket {
+      constructor(url) {
+        createdSockets.push(url);
+      }
+
+      close() {}
+    }
+
+    vi.stubGlobal("WebSocket", GuardWebSocket);
+    vi.stubGlobal("AudioContext", undefined);
+    vi.stubGlobal("webkitAudioContext", undefined);
+    try {
+      const { rerender } = renderWithTheme(
+        createElement(CallPlayer, {
+          run: createVapiRun(),
+          trial: createRunningTrial(),
+          evidence: LIVE_VIEW_FIXTURES.trialEvidenceLive,
+          isLive: true,
+        }),
+      );
+
+      fireEvent.click(screen.getByTestId("call-listen-live-button"));
+      expect(createdSockets).toHaveLength(0);
+      expect(
+        screen.getByText(CALL_PLAYER_COPY.listenLiveStreamError),
+      ).toBeInTheDocument();
+
+      vi.stubGlobal("AudioContext", function ThrowingAudioContext() {
+        throw new Error("AudioContext blocked");
+      });
+      rerender(
+        createElement(
+          ThemeProvider,
+          { theme: testTheme },
+          createElement(CallPlayer, {
+            run: createVapiRun(),
+            trial: createRunningTrial({ call_execution_id: "call-throw-ac" }),
+            evidence: LIVE_VIEW_FIXTURES.trialEvidenceLive,
+            isLive: true,
+          }),
+        ),
+      );
+
+      fireEvent.click(screen.getByTestId("call-listen-live-button"));
+      expect(createdSockets).toHaveLength(0);
+      expect(
+        screen.getByText(CALL_PLAYER_COPY.listenLiveStreamError),
+      ).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("gates Listen live on listen.expires_at, shows expired tooltip, refuses expired capabilities, and invalidates trial evidence", async () => {
+    const createdSockets = [];
+    class ExpiryGuardWebSocket {
+      constructor(url) {
+        createdSockets.push(url);
+      }
+
+      close() {}
+    }
+    vi.stubGlobal("WebSocket", ExpiryGuardWebSocket);
+    vi.stubGlobal("AudioContext", function OkAudioContext() {
+      this.currentTime = 0;
+      this.destination = {};
+      this.createGain = () => ({ gain: { value: 1 }, connect: vi.fn() });
+      this.close = vi.fn();
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const run = createVapiRun();
+    const trial = createRunningTrial();
+    const expiredIso = new Date(Date.now() - 60_000).toISOString();
+
+    try {
+      render(
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(
+            ThemeProvider,
+            { theme: testTheme },
+            createElement(CallPlayer, {
+              run,
+              trial,
+              evidence: {
+                ...LIVE_VIEW_FIXTURES.trialEvidenceLive,
+                listen: {
+                  ...LIVE_VIEW_FIXTURES.trialEvidenceLive.listen,
+                  expires_at: expiredIso,
+                },
+              },
+              isLive: true,
+            }),
+          ),
+        ),
+      );
+
+      const listenButton = screen.getByTestId("call-listen-live-button");
+      expect(listenButton).toBeDisabled();
+      expect(createdSockets).toHaveLength(0);
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: liveTrialEvidenceKey(
+          run.test_execution_id,
+          trial.call_execution_id,
+        ),
+      });
+
+      fireEvent.mouseOver(listenButton.parentElement);
+      expect(await screen.findByText(/link expired/i)).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("automatically disables Listen live and prompts refetch once a future listen.expires_at elapses", () => {
+    vi.useFakeTimers();
+    const baseNow = new Date("2026-12-05T10:00:00.000Z");
+    vi.setSystemTime(baseNow);
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const run = createVapiRun();
+    const trial = createRunningTrial();
+    const soonIso = new Date(baseNow.getTime() + 5000).toISOString();
+
+    try {
+      render(
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(
+            ThemeProvider,
+            { theme: testTheme },
+            createElement(CallPlayer, {
+              run,
+              trial,
+              evidence: {
+                ...LIVE_VIEW_FIXTURES.trialEvidenceLive,
+                listen: {
+                  available: true,
+                  mode: LISTEN_LIVE_MODE.LIVEKIT,
+                  livekit_url: "wss://livekit.simulate.example",
+                  livekit_token: "livekit-short-lived-token",
+                  expires_at: soonIso,
+                  reason: null,
+                },
+              },
+              isLive: true,
+            }),
+          ),
+        ),
+      );
+
+      const listenButton = screen.getByTestId("call-listen-live-button");
+      expect(listenButton).toBeEnabled();
+      expect(invalidateSpy).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(5000);
+      });
+
+      expect(listenButton).toBeDisabled();
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: liveTrialEvidenceKey(
+          run.test_execution_id,
+          trial.call_execution_id,
+        ),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -918,7 +1120,20 @@ describe("CallPlayer LiveKit Listen live (universal connectors)", () => {
         this.closed = true;
       }
     }
+    class ExplicitMockAudioContext {
+      constructor() {
+        this.currentTime = 0;
+        this.destination = {};
+      }
+
+      createGain() {
+        return { gain: { value: 1 }, connect: vi.fn() };
+      }
+
+      close() {}
+    }
     vi.stubGlobal("WebSocket", ExplicitVapiWs);
+    vi.stubGlobal("AudioContext", ExplicitMockAudioContext);
     try {
       rerender(
         createElement(

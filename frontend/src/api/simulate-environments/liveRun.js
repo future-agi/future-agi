@@ -341,7 +341,7 @@ export function applyLiveEventsToSnapshot(
   });
 
   let trialsChanged = false;
-  const seenTurns = new Set();
+  const seenTurnsByScenario = new Map();
 
   const patchRun = (patch) => {
     if (!runChanged) {
@@ -427,11 +427,15 @@ export function applyLiveEventsToSnapshot(
 
       case LIVE_VIEW_EVENT_TYPE.SCENARIO_RETRIED: {
         promoteQueuedRunToRunning();
+        if (scenarioKey) {
+          seenTurnsByScenario.delete(scenarioKey);
+        }
         updateTrial(scenarioKey, (trial) => {
           const nextStartedAt = trial.started_at ?? event.at ?? null;
           if (
             trial.state === LIVE_TRIAL_STATE.RUNNING &&
-            trial.started_at === nextStartedAt
+            trial.started_at === nextStartedAt &&
+            trial.turn_count === 0
           ) {
             return trial;
           }
@@ -439,6 +443,7 @@ export function applyLiveEventsToSnapshot(
             ...trial,
             state: LIVE_TRIAL_STATE.RUNNING,
             started_at: nextStartedAt,
+            turn_count: 0,
           };
         });
         break;
@@ -465,9 +470,13 @@ export function applyLiveEventsToSnapshot(
           Number.isInteger(turnIndex) &&
           turnIndex >= 0;
         if (scenarioKey && hasValidTurn) {
-          const dedupeKey = turnKeyFor(scenarioKey, turnIndex);
-          if (seenTurns.has(dedupeKey)) break;
-          seenTurns.add(dedupeKey);
+          let scenarioSeenTurns = seenTurnsByScenario.get(scenarioKey);
+          if (!scenarioSeenTurns) {
+            scenarioSeenTurns = new Set();
+            seenTurnsByScenario.set(scenarioKey, scenarioSeenTurns);
+          }
+          if (scenarioSeenTurns.has(turnIndex)) break;
+          scenarioSeenTurns.add(turnIndex);
         }
         updateTrial(scenarioKey, (trial) => {
           const nextState =
@@ -672,6 +681,36 @@ export function applyLiveEventsToTrial(
       if (!turnsByKey.has(key)) {
         turnsByKey.set(key, buildLiveTurn(payload, turnScenarioKey));
         turnsChanged = true;
+      }
+    } else if (event.type === LIVE_VIEW_EVENT_TYPE.SCENARIO_RETRIED) {
+      const retryScenarioKey = eventScenarioKey ?? targetScenarioKey;
+      for (const [key, turn] of turnsByKey.entries()) {
+        if (!retryScenarioKey || turn.scenario_key === retryScenarioKey) {
+          turnsByKey.delete(key);
+          turnsChanged = true;
+        }
+      }
+      const hasCachedListenState = Boolean(
+        nextListen &&
+          (nextListen.available ||
+            nextListen.url ||
+            nextListen.livekit_url ||
+            nextListen.livekit_token ||
+            nextListen.expires_at ||
+            nextListen.reason !== LIVE_LISTEN_UNAVAILABLE_REASON.NOT_CONNECTED),
+      );
+      if (hasCachedListenState) {
+        nextListen = {
+          available: false,
+          mode: null,
+          provider: null,
+          url: null,
+          livekit_url: null,
+          livekit_token: null,
+          expires_at: null,
+          reason: LIVE_LISTEN_UNAVAILABLE_REASON.NOT_CONNECTED,
+        };
+        listenChanged = true;
       }
     } else if (
       event.type === LIVE_VIEW_EVENT_TYPE.SCENARIO_GRADING ||
@@ -1032,8 +1071,10 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
   const snapshot = snapshotQuery.data ?? null;
   const isTerminal = isTerminalLiveRunStatus(snapshot?.run?.status);
   const shouldConnectSocket =
-    Boolean(executionId) && enabled && Boolean(snapshot) && !isTerminal;
-  activeStreamRef.current = shouldConnectSocket;
+    Boolean(executionId) &&
+    enabled &&
+    Boolean(snapshot?.run?.status) &&
+    !isTerminal;
 
   if (
     snapshot &&
@@ -1170,6 +1211,7 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
 
         if (
           event.type === LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN ||
+          event.type === LIVE_VIEW_EVENT_TYPE.SCENARIO_RETRIED ||
           event.type === LIVE_VIEW_EVENT_TYPE.SCENARIO_GRADING
         ) {
           touchedTrials.set(matchingTrial.call_execution_id, matchingTrial);
@@ -1526,6 +1568,13 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
     requestCatchUp({ force: true, refreshAuthoritative: true });
   }, [requestCatchUp]);
 
+  useEffect(() => {
+    activeStreamRef.current = shouldConnectSocket;
+    return () => {
+      activeStreamRef.current = false;
+    };
+  }, [executionId, shouldConnectSocket]);
+
   const socket = useLiveRunSocket(executionId, {
     enabled: shouldConnectSocket,
     onOpen: handleSocketOpen,
@@ -1578,7 +1627,6 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
 
   useEffect(
     () => () => {
-      activeStreamRef.current = false;
       inFlightSnapshotsRef.current.clear();
       unconfirmedWsEventsRef.current = [];
       bufferedSocketEventsRef.current = [];
