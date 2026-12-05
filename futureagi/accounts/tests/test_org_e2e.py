@@ -1663,6 +1663,158 @@ def test_invite_after_a_cancelled_one_still_waits_for_accept(owner_client, org):
     assert membership.is_active is True
 
 
+def _invite_other_org_user_with_invite(owner_client, default_ws, email):
+    """Invite a user active in another org, with workspace access here.
+
+    Returns the invitee and the pending invite."""
+    other_org = Organization.objects.create(name=f"Other Org {email}")
+    invitee = _make_user(other_org, email, OrganizationRoles.OWNER, Level.OWNER)
+    resp = _invite_user(
+        owner_client,
+        [email],
+        Level.MEMBER,
+        workspace_access=[
+            {"workspace_id": str(default_ws.id), "level": Level.WORKSPACE_MEMBER}
+        ],
+    )
+    assert resp.status_code == status.HTTP_200_OK
+    invite = OrganizationInvite.objects.get(
+        organization=default_ws.organization,
+        target_email=email,
+        status=InviteStatus.PENDING,
+    )
+    return invitee, invite
+
+
+def _cancel_invite(owner_client, invite):
+    resp = owner_client.delete(
+        "/accounts/organization/invite/cancel/",
+        {"invite_id": str(invite.id)},
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_200_OK
+
+
+def _active_rows(user, organization):
+    """Active org and workspace membership rows of this user in this org,
+    deleted or not."""
+    org_rows = OrganizationMembership._base_manager.filter(
+        user=user, organization=organization, is_active=True
+    )
+    workspace_rows = WorkspaceMembership._base_manager.filter(
+        user=user, workspace__organization=organization, is_active=True
+    )
+    return org_rows.count() + workspace_rows.count()
+
+
+@pytest.mark.django_db
+def test_accept_of_a_cancelled_invite_is_refused(owner_client, org, default_ws):
+    """An invite cancelled before the accept is refused and turns nothing on."""
+    invitee, invite = _invite_other_org_user_with_invite(
+        owner_client, default_ws, "cancelled-first@other.example"
+    )
+    _cancel_invite(owner_client, invite)
+    invite.refresh_from_db()
+
+    with pytest.raises(ValueError):
+        invite.accept(invitee)
+
+    assert _active_rows(invitee, org) == 0
+    assert (
+        OrganizationInvite._base_manager.get(pk=invite.pk).status
+        == InviteStatus.CANCELLED
+    )
+
+
+@pytest.mark.django_db
+def test_accept_from_a_stale_read_after_cancel_is_refused(
+    owner_client, org, default_ws
+):
+    """An accept that read the invite as pending before a cancel committed is
+    refused once it re-reads the invite under lock."""
+    invitee, _ = _invite_other_org_user_with_invite(
+        owner_client, default_ws, "cancelled-between@other.example"
+    )
+    stale = OrganizationInvite.objects.get(
+        organization=org, target_email="cancelled-between@other.example"
+    )
+    assert stale.status == InviteStatus.PENDING
+
+    # The cancel lands after the accept's read and before its locked section.
+    _cancel_invite(owner_client, stale)
+    assert stale.status == InviteStatus.PENDING
+
+    with pytest.raises(ValueError, match="no longer pending"):
+        stale.accept(invitee)
+
+    assert _active_rows(invitee, org) == 0
+    assert (
+        OrganizationInvite._base_manager.get(pk=stale.pk).status
+        == InviteStatus.CANCELLED
+    )
+
+
+@pytest.mark.django_db
+def test_accept_of_a_pending_invite_turns_rows_on(owner_client, org, default_ws):
+    """A pending invite is still accepted: org and workspace rows turn on and
+    the invite is marked accepted by this account."""
+    invitee, invite = _invite_other_org_user_with_invite(
+        owner_client, default_ws, "accepts@other.example"
+    )
+    assert _active_rows(invitee, org) == 0
+
+    invite.accept(invitee)
+
+    org_row = OrganizationMembership._base_manager.get(
+        user=invitee, organization=org, deleted=False
+    )
+    workspace_row = WorkspaceMembership._base_manager.get(
+        user=invitee, workspace=default_ws, deleted=False
+    )
+    assert org_row.is_active is True
+    assert workspace_row.is_active is True
+    invite = OrganizationInvite._base_manager.get(pk=invite.pk)
+    assert invite.status == InviteStatus.ACCEPTED
+    assert invite.accepted_by_id == invitee.id
+
+
+@pytest.mark.django_db
+def test_accept_locks_account_then_memberships_then_invite(
+    owner_client, org, default_ws
+):
+    """Accept takes its locks in the order invite cancel does, before it
+    writes anything."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    invitee, invite = _invite_other_org_user_with_invite(
+        owner_client, default_ws, "lock-order@other.example"
+    )
+
+    with CaptureQueriesContext(connection) as ctx:
+        invite.accept(invitee)
+    sqls = [query["sql"] for query in ctx.captured_queries]
+
+    def first_lock(model, clause):
+        table = f'FROM "{model._meta.db_table}"'
+        for index, sql in enumerate(sqls):
+            if table in sql and clause in sql:
+                return index
+        raise AssertionError(f"no {clause} on {model._meta.db_table}: {sqls}")
+
+    account_lock = first_lock(User, "FOR NO KEY UPDATE")
+    membership_lock = first_lock(OrganizationMembership, "FOR UPDATE")
+    invite_lock = first_lock(OrganizationInvite, "FOR UPDATE")
+    assert account_lock < membership_lock < invite_lock
+
+    first_write = next(
+        index
+        for index, sql in enumerate(sqls)
+        if sql.lstrip().upper().startswith(("INSERT", "UPDATE"))
+    )
+    assert invite_lock < first_write
+
+
 @pytest.mark.django_db
 def test_reactivate_refuses_a_membership_still_waiting_on_its_invite(owner_client, org):
     """Reactivating is for removed members; an invitee joins by accepting."""
