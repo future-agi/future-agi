@@ -263,6 +263,15 @@ export const runSummaryKey = (executionId) => [
 ];
 
 /**
+ * Whether a calls query narrows the run with a search or a filter. Its
+ * `summary` then counts only the matching calls, so it is not the run's.
+ * @param {?{ search?: string, filters?: Object }} opts
+ */
+export function isFilteredCallsQuery(opts) {
+  return !!opts?.search || Object.keys(opts?.filters ?? {}).length > 0;
+}
+
+/**
  * One calls-list request, stamped with when it was sent. Writes to the header
  * entry are ordered by that stamp, so an older snapshot never replaces a newer
  * one however the responses arrive.
@@ -339,10 +348,14 @@ export function useRunCalls(executionId, opts = {}) {
   });
 
   const data = query.data;
-  const { dataUpdatedAt } = query;
+  const { dataUpdatedAt, isPlaceholderData } = query;
+  const filtered = isFilteredCallsQuery(listOpts);
   const queryClient = useQueryClient();
   useEffect(() => {
     if (!data?.execution || data.requestedAt == null) return;
+    // A searched or filtered page's scoring counts only its own calls, and a
+    // kept-over page may be one; the header reads the run itself meanwhile.
+    if (filtered || isPlaceholderData) return;
     const key = runSummaryKey(executionId);
     const current = queryClient.getQueryData(key)?.requestedAt;
     // Only a snapshot requested later than the header's replaces it.
@@ -351,15 +364,22 @@ export function useRunCalls(executionId, opts = {}) {
       key,
       {
         execution: data.execution,
-        // The calls table owns this cache entry on the default tab. Preserve
-        // the server's run-level scoring summary so the header can observe
+        // The unfiltered calls table owns this cache entry on the default
+        // tab. Its summary covers the whole run, so the header can observe
         // pending verdicts and invalidate dependent data when they settle.
         summary: data.summary,
         requestedAt: data.requestedAt,
       },
       { updatedAt: dataUpdatedAt },
     );
-  }, [data, dataUpdatedAt, executionId, queryClient]);
+  }, [
+    data,
+    dataUpdatedAt,
+    executionId,
+    filtered,
+    isPlaceholderData,
+    queryClient,
+  ]);
   const { tasks, columns, count, groups, facets, summary, totalPages } =
     useMemo(() => {
       if (!data) {

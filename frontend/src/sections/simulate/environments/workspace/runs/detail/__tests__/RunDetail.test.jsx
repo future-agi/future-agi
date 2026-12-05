@@ -281,6 +281,14 @@ function RunTraceTableStub({
       >
         open c1
       </button>
+      <button
+        type="button"
+        onClick={() =>
+          onQueryChange?.({ ...TABLE_QUERY, filters: { status: ["failed"] } })
+        }
+      >
+        filter calls
+      </button>
     </div>
   );
 }
@@ -2024,6 +2032,23 @@ describe("RunDetail", () => {
     await user.click(screen.getByRole("tab", { name: "Evaluate" }));
 
     expect(screen.getByText("evaluate tab")).toBeInTheDocument();
+  });
+
+  it("has the header read the run itself while the calls table is filtered", async () => {
+    const user = userEvent.setup();
+    renderDetail();
+    expect(useRunDetail).toHaveBeenLastCalledWith(
+      "rt1",
+      "ex1",
+      expect.objectContaining({ callsShown: true }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "filter calls" }));
+    expect(useRunDetail).toHaveBeenLastCalledWith(
+      "rt1",
+      "ex1",
+      expect.objectContaining({ callsShown: false }),
+    );
   });
 
   it("marks a call opened from Analytics as not from the table", async () => {

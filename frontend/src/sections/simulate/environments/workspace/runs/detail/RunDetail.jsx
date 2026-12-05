@@ -28,7 +28,10 @@ import {
   useRunDetail,
   useOptimizationRuns,
 } from "src/api/simulate-environments/runDetail";
-import { runSummaryKey } from "src/api/simulate-environments/runCalls";
+import {
+  isFilteredCallsQuery,
+  runSummaryKey,
+} from "src/api/simulate-environments/runCalls";
 import { exportRunResults } from "src/api/simulate-environments/runAnalytics";
 import {
   callDetailKeyPrefix,
@@ -179,7 +182,8 @@ export default function RunDetail({
     error: runError,
   } = useRunDetail(testId, executionId, {
     envName: env?.name,
-    callsShown: tab === "tasks",
+    // A filtered table counts only its own calls, so the header reads the run.
+    callsShown: tab === "tasks" && !isFilteredCallsQuery(tableQuery),
   });
   // Until the run's first summary arrives the header knows nothing about it, so
   // it holds placeholders rather than a made-up title ("Run complete") and
