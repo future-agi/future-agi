@@ -265,7 +265,7 @@ var errRecvTimeout = errors.New("request message not received in time")
 // and reads it with RecvMsg instead (TestGRPCLeasesTheMessageItReads fails
 // if a grpc-go upgrade loses it).
 type transportMsgReader interface {
-	ReadHeader(header []byte) error
+	ReadMessageHeader(header []byte) error
 	Read(n int) (mem.BufferSlice, error)
 }
 
@@ -281,7 +281,7 @@ func (s *Server) recvGRPCMessage(ctx context.Context, stream grpc.ServerStream) 
 		return s.recvGRPCMessageAtCap(ctx, stream, deadline)
 	}
 	var hdr [5]byte
-	if err := readWithin(deadline, func() error { return tr.ReadHeader(hdr[:]) }, nil); err != nil {
+	if err := readWithin(deadline, func() error { return tr.ReadMessageHeader(hdr[:]) }, nil); err != nil {
 		return nil, nil, s.recvError(err)
 	}
 	n := int64(binary.BigEndian.Uint32(hdr[1:]))
