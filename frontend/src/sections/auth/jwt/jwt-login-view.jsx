@@ -580,7 +580,9 @@ export default function JwtLoginView() {
             ) : undefined
           }
         >
-          {errorMsg}
+          {/* Own element, so the refusal text stays a whole match apart from
+              the next-step line below it. */}
+          <Box>{errorMsg}</Box>
           {shownDenial === OAUTH_DENIAL.callbackFailed && (
             <Typography variant="body2" sx={{ mt: 0.5 }}>
               Try again, or sign in with your email and password.

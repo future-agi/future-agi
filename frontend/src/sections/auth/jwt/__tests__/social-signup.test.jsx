@@ -126,9 +126,11 @@ describe("social sign-in refusals on the login page", () => {
       JwtLoginView,
     );
 
+    // The whole element text, not only its own text nodes: the next-step
+    // line must not share an element with the refusal text.
     expect(
-      screen.getByText("Unable to process OAuth callback"),
-    ).toBeInTheDocument();
+      screen.getByText("Unable to process OAuth callback").textContent,
+    ).toBe("Unable to process OAuth callback");
     await user.click(screen.getByRole("button", { name: "Try again" }));
 
     expect(mocks.get).toHaveBeenCalledTimes(1);
