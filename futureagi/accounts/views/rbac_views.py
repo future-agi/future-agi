@@ -652,13 +652,14 @@ class InviteCancelAPIView(APIView):
         with transaction.atomic():
             if user is not None:
                 user = _lock_account_and_memberships(user, organization)
-            invite = (
+            locked_invite = (
                 OrganizationInvite._base_manager.select_for_update()
                 .filter(pk=invite.pk, status=InviteStatus.PENDING, deleted=False)
                 .first()
             )
-            if invite is None:
+            if locked_invite is None:
                 return gm.bad_request(get_error_message("INVITE_NOT_FOUND"))
+            invite = locked_invite
 
             invite.status = InviteStatus.CANCELLED
             invite.save(update_fields=["status"])

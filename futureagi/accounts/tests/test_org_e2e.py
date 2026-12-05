@@ -2187,12 +2187,15 @@ def test_cancelling_an_invite_locks_the_account_then_its_memberships(
         lambda sql: f"FROM {org_table}" in sql and sql.rstrip().endswith("FOR UPDATE")
     )
     invite_lock = _first(
-        lambda sql: f"FROM {invite_table}" in sql
-        and sql.rstrip().endswith("FOR UPDATE")
+        lambda sql: (
+            f"FROM {invite_table}" in sql and sql.rstrip().endswith("FOR UPDATE")
+        )
     )
     first_write = _first(
-        lambda sql: sql.startswith(("UPDATE", "INSERT", "DELETE"))
-        and any(table in sql for table in (invite_table, org_table, ws_table))
+        lambda sql: (
+            sql.startswith(("UPDATE", "INSERT", "DELETE"))
+            and any(table in sql for table in (invite_table, org_table, ws_table))
+        )
     )
     invite_cancel = _first(lambda sql: sql.startswith(f"UPDATE {invite_table}"))
     workspace_cleanup = _first(lambda sql: sql.startswith(f"UPDATE {ws_table}"))
