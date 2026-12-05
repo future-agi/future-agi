@@ -28,15 +28,21 @@ logger = structlog.get_logger(__name__)
 
 ResumePoint = Literal["start", "checks"]
 
+_FROZEN_SOURCE_CODES = (
+    "github_repository_invalid",
+    "github_ref_invalid",
+    "github_commit_mismatch",
+    "source_archive_too_large",
+)
+
 
 def retryable(job: HostedHarnessJob) -> bool:
-    """A failed environment build, not one of its runs, unless reading its agent
-    failed in a way trying again won't fix; or a build the user stopped after its
-    design was approved, or that had no design to approve."""
+    """Whether this stopped build can start again with the same inputs."""
     return (
         job.environment_id is None
         and _stopped(job)
         and not _read_for_good(job)
+        and not _frozen_source_refused(job)
         and not _sources_unaccepted(job)
         and not _design_unapproved(job)
     )
@@ -72,6 +78,15 @@ def _design_unapproved(job: HostedHarnessJob) -> bool:
 
 def _read_for_good(job: HostedHarnessJob) -> bool:
     return _reading_failed(job) and (job.failure or {}).get("retryable") is False
+
+
+def _frozen_source_refused(job: HostedHarnessJob) -> bool:
+    failure = job.failure or {}
+    return (
+        job.state == HostedHarnessJob.State.FAILED
+        and failure.get("retryable") is False
+        and failure.get("code") in _FROZEN_SOURCE_CODES
+    )
 
 
 def _sources_unaccepted(job: HostedHarnessJob) -> bool:
@@ -212,6 +227,12 @@ def retry_failed_build(
                 "build_retry_design_not_approved",
                 "This build's design was never approved; build again and "
                 "approve its design",
+                status_code=409,
+            )
+        if _frozen_source_refused(locked):
+            raise HostedHarnessError(
+                "build_retry_not_retryable",
+                "Change the source inputs and start a new build",
                 status_code=409,
             )
         reread = _reading_failed(locked)

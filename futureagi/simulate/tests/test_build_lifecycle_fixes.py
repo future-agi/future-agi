@@ -37,6 +37,7 @@ from simulate.services.harness_design_review import (
     sweep_stale_readings,
 )
 from simulate.services.harness_design_review_sources import source_items
+from simulate.services.harness_provider import serialize_job
 from simulate.services.hosted_harness import HostedHarnessError, create_hosted_job
 from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
@@ -1060,6 +1061,57 @@ def _retry(api, workspace, job):
         format="json",
         HTTP_X_WORKSPACE_ID=str(workspace.id),
     )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("code", "domain", "retry_from"),
+    [
+        ("github_repository_invalid", "environment", None),
+        ("github_ref_invalid", "environment", None),
+        ("github_commit_mismatch", "environment", None),
+        ("source_archive_too_large", "environment", None),
+        ("github_ref_not_found", "environment", "start"),
+        ("sandbox_sdk_missing", "infrastructure", "start"),
+        ("git_unavailable", "infrastructure", "start"),
+    ],
+)
+def test_launch_failure_retry_matches_the_advertised_resume_point(
+    client,  # noqa: F811
+    user,
+    workspace,
+    settings,
+    code,
+    domain,
+    retry_from,
+):
+    settings.HARNESS_PUBLIC_BASE_URL = BASE_URL
+    job = _failed_build(user, workspace, APPROVED)
+    failure = {
+        "domain": domain,
+        "stage": "acquiring_source",
+        "code": code,
+        "retryable": False,
+    }
+    job.failure = failure
+    job.save(update_fields=["failure"])
+
+    assert serialize_job(job)["status"]["retry_from"] == retry_from
+    with patch(AUTHORING), patch(START) as start:
+        response = _retry(client, workspace, job)
+
+    job.refresh_from_db()
+    if retry_from is None:
+        assert response.status_code == 409, response.content
+        assert b"build_retry_not_retryable" in response.content
+        start.assert_not_called()
+        assert job.state == HostedHarnessJob.State.FAILED
+        assert job.failure == failure
+    else:
+        assert response.status_code == 202, response.content
+        assert response.json()["resume_from"] == retry_from
+        start.assert_called_once()
+        assert job.state == HostedHarnessJob.State.QUEUED
 
 
 @pytest.mark.django_db

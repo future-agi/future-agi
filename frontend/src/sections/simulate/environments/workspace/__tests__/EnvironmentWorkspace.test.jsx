@@ -1289,6 +1289,38 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(strip).toHaveTextContent("Stopped at Understanding agent");
   });
 
+  it.each([
+    ["github_ref_invalid", null],
+    ["github_ref_not_found", "start"],
+  ])(
+    "shows the retry action only with a resume point for %s",
+    async (code, retryFrom) => {
+      getHarnessJob.mockResolvedValue({
+        ...BUILDING_JOB,
+        job: { ...BUILDING_JOB.job, job_id: "job-failed" },
+        status: {
+          stage: "failed",
+          created_at: NOW,
+          retry_from: retryFrom,
+          failure: {
+            domain: "environment",
+            stage: "acquiring_source",
+            code,
+            retryable: false,
+          },
+        },
+      });
+
+      renderWorkspace("/dashboard/simulate/environments/job-failed");
+
+      const strip = await screen.findByTestId("build-stop-strip");
+      const retry = within(strip).queryByRole("button", {
+        name: /^Try again from/,
+      });
+      expect(Boolean(retry)).toBe(retryFrom !== null);
+    },
+  );
+
   it("keeps the build strip through the release checks", async () => {
     let currentJob = {
       ...BUILDING_JOB,
