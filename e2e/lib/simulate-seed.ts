@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { runDocker } from './docker-command';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -125,7 +125,7 @@ type DockerRow = [name: string, ports: string, project: string, service: string]
 const CONTAINER_FORMAT = '{{.Names}}\t{{.Ports}}\t{{.Label "com.docker.compose.project"}}\t{{.Label "com.docker.compose.service"}}';
 
 function runningContainers(): string {
-  return execFileSync('docker', ['ps', '--format', CONTAINER_FORMAT], { encoding: 'utf-8' });
+  return runDocker('Find running seed containers', ['ps', '--format', CONTAINER_FORMAT], { timeout: 30_000 });
 }
 
 /**
@@ -172,14 +172,26 @@ export function resolveBackendContainer(
 
 /** Copies a seed script into the backend container, runs it there with `env`, and
  *  parses the JSON line it prints last. */
-export function runSeedScript(container: string, scriptPath: string, name: string, env: Record<string, string>): unknown {
-  execFileSync('docker', ['cp', scriptPath, `${container}:/tmp/${name}`]);
-  const stdout = execFileSync('docker', ['exec',
+export function runSeedScript(container: string, scriptPath: string, name: string, env: Record<string, string>, timeout?: number): unknown {
+  runDocker(`Copy ${name} to ${container}`, ['cp', scriptPath, `${container}:/tmp/${name}`], { timeout: 30_000 });
+  const operation = env.SEED_OPERATION ? `${name} (${env.SEED_OPERATION})` : name;
+  const stdout = runDocker(`Run ${operation} in ${container}`, ['exec',
     ...Object.entries(env).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
     container, 'sh', '-c',
     `cd /app/backend && PYTHONPATH=/app/backend python /tmp/${name}`,
-  ], { encoding: 'utf-8' });
+  ], { timeout });
   return JSON.parse(stdout.trim().split('\n').pop() ?? '');
+}
+
+export function runEnvironmentScript(container: string, main: string, name: string, env: Record<string, string>): unknown {
+  const dir = mkdtempSync(join(tmpdir(), 'e2e-environment-'));
+  try {
+    const path = join(dir, name);
+    writeFileSync(path, main);
+    return runSeedScript(container, path, name, env);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 export function seedSuffix(): string {
@@ -432,6 +444,7 @@ function runEpochSeed<T>(operation: string, importId: string): T {
     fileURLToPath(new URL('./evidence_epoch_seed.py', import.meta.url)),
     `epoch-seed-${suffix}.py`,
     { SEED_OPERATION: operation, SEED_IMPORT_ID: importId },
+    240_000, // Landing the drafting batch alone can take 150 seconds.
   ) as T;
 }
 
@@ -918,16 +931,11 @@ function runInlineSeed<T>(prefix: string, script: string, opts: { organizationId
   const scriptPath = join(dir, `seed-${suffix}.py`);
   writeFileSync(scriptPath, script);
   try {
-    execFileSync('docker', ['cp', scriptPath, `${container}:/tmp/seed-${suffix}.py`]);
-    const stdout = execFileSync('docker', ['exec',
-      '-e', `SEED_ORG_ID=${opts.organizationId}`,
-      '-e', `SEED_WORKSPACE_ID=${opts.workspaceId}`,
-      '-e', `SEED_SUFFIX=${suffix}`,
-      container, 'sh', '-c',
-      `cd /app/backend && PYTHONPATH=/app/backend python /tmp/seed-${suffix}.py`,
-    ], { encoding: 'utf-8' });
-    const lastLine = stdout.trim().split('\n').pop() ?? '';
-    return JSON.parse(lastLine) as T;
+    return runSeedScript(container, scriptPath, `${prefix}${suffix}.py`, {
+      SEED_ORG_ID: opts.organizationId,
+      SEED_WORKSPACE_ID: opts.workspaceId,
+      SEED_SUFFIX: suffix,
+    }) as T;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

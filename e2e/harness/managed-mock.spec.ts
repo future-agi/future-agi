@@ -18,6 +18,15 @@ test('managed mock inspection errors expose bounded process diagnostics, never a
     .toBe('STOP: managed mock read-only Docker inspection failed (code=ETIMEDOUT, status=unknown, signal=SIGTERM)');
   expect(managedMockInspectionError({ code: 'ETIMEDOUT', status: 0, stderr: secret, stdout: '{"passed":true}' }).message)
     .toBe('STOP: managed mock read-only Docker inspection failed (code=ETIMEDOUT, status=0, signal=unknown)');
+  const timedOut = { code: 'ETIMEDOUT', signal: 'SIGKILL', stderr: 'STOP: managed mock background attestation failed' };
+  expect(managedMockInspectionError(timedOut).message)
+    .toBe('STOP: managed mock read-only Docker inspection failed (code=ETIMEDOUT, status=unknown, signal=SIGKILL)');
+  expect(managedMockInspectionError(timedOut, 'Probe in fixture-backend').message).toBe('Probe in fixture-backend timed out after 30000 ms');
+  const probe = managedMockInspectionError({ code: 'ETIMEDOUT', signal: 'SIGKILL', stderr: secret }, 'Probe in fixture-backend');
+  expect(probe.message).toBe('Probe in fixture-backend timed out after 30000 ms');
+  expect(probe.cause).toBeInstanceOf(Error);
+  expect((probe.cause as Error).message).toContain('signal=SIGKILL');
+  expect((probe.cause as Error).message).not.toContain(secret);
   expect(managedMockInspectionError({ code: secret, status: 137, signal: secret, stderr: secret, stdout: secret }).message)
     .toBe('STOP: managed mock read-only Docker inspection failed (code=unknown, status=137, signal=unknown)');
   expect(managedMockInspectionError({ stderr: 'STOP: managed mock background attestation failed\n' }).message)

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { DockerTimeoutError, runDocker } from './docker-command';
 import { test as base, expect } from '@playwright/test';
 import { ScopeActors } from './scope-actors';
 import { provisionActor } from './provisioning';
@@ -19,8 +19,8 @@ export const test = base.extend<{ errorFeedProfile: void; scopeActors: ScopeActo
     const backend = managedErrorFeedBackend();
     // Independent cohorts share Docker's host IP. Reset only this isolated
     // stack's login IP budget; never auth tokens, roles, memberships or data.
-    execFileSync('docker', ['exec', backend.Id, 'python', '/opt/e2e/reset_fixture_auth.py'],
-      { encoding: 'utf8', timeout: 60_000, stdio: ['pipe', 'pipe', 'pipe'] });
+    runDocker(`Reset fixture auth in ${backend.Id}`, ['exec', backend.Id, 'python', '/opt/e2e/reset_fixture_auth.py'],
+      { timeout: 60_000, stdio: ['pipe', 'pipe', 'pipe'] });
     const scopes = new ScopeActors(`e2e-h1-${info.workerIndex}-${Date.now().toString(36)}`,
       (req, label) => provisionActor(req, label, { createAccount: async ({ email, fullName, password }) => {
         if (!email.startsWith('e2e-e2e-h1-') || !email.endsWith('@futureagi.com')) {
@@ -29,10 +29,10 @@ export const test = base.extend<{ errorFeedProfile: void; scopeActors: ScopeActo
         // Without a TTY, create_user's password prompt reads stdin. Keep the
         // password out of argv and never propagate child-process diagnostics.
         try {
-          execFileSync('docker', ['exec', '-i', backend.Id, 'python', 'manage.py', 'create_user',
-            '--email', email, '--name', fullName],
-            { input: `${password}\n`, timeout: 120_000, stdio: ['pipe', 'ignore', 'ignore'] });
-        } catch {
+          runDocker(`Create fixture owner in ${backend.Id}`, ['exec', '-i', backend.Id, 'python', 'manage.py', 'create_user',
+            '--email', email, '--name', fullName], { input: `${password}\n`, stdio: ['pipe', 'ignore', 'ignore'], privateDiagnostics: true });
+        } catch (error) {
+          if (error instanceof DockerTimeoutError) throw error;
           throw new Error('Error Feed fixture owner creation failed');
         }
       } }), async email => {
@@ -40,10 +40,13 @@ export const test = base.extend<{ errorFeedProfile: void; scopeActors: ScopeActo
         let link = '';
         await expect.poll(() => {
           try {
-            link = execFileSync('docker', ['exec', backend.Id, 'python', '/app/backend/error_feed_mail.py', email],
-              { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+            link = runDocker(`Read fixture mail in ${backend.Id}`, ['exec', backend.Id, 'python', '/app/backend/error_feed_mail.py', email],
+              { timeout: 30_000, stdio: ['pipe', 'pipe', 'pipe'], privateDiagnostics: true }).trim();
             return link.startsWith('http://localhost:3113/auth/jwt/invitation/accept/');
-          } catch { return false; }
+          } catch (error) {
+            if (error instanceof DockerTimeoutError) throw error;
+            return false;
+          }
         }, POLL.ASYNC_JOB).toBe(true);
         return link;
       });

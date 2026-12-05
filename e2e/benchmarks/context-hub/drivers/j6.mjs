@@ -153,11 +153,9 @@ export async function createDriver({ jobId, runId, registration }) {
   const opsFor = (stage, ledger, signal, actor) => new MeasuredOperator({ ledger, actor, step: stage.id, phase: stage.phase, signal });
   const guestEnv = (consume, report, binding) => guest.envFile(`${binding}-${randomUUID().slice(0, 8)}`, guestEnvironment({ consume, report, bindingId: input.bindings[binding].id }));
   // A measured operator command whose non-zero exit is data (a paused thread), not a crash.
-  const command = (stage, ledger, actor, target, argv, accepted = [0], options = {}) => ledger.measure({ dimension: 'A', primitive: 'command', actor, step: stage.id, phase: stage.phase, target }, async () => {
+  const command = (stage, ledger, actor, target, invoke, accepted = [0]) => ledger.measure({ dimension: 'A', primitive: 'command', actor, step: stage.id, phase: stage.phase, target }, async () => {
     const started = performance.now();
-    let result;
-    try { const { stdout, stderr } = await run(argv[0], argv.slice(1), { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, ...options }); result = { code: 0, stdout, stderr }; }
-    catch (error) { result = { code: error.code, stdout: error.stdout ?? '', stderr: error.stderr ?? '' }; }
+    const result = await invoke();
     state.timings[target] = Math.round(performance.now() - started);
     // Retain the redacted, bounded text of a host command: its review or typed error, never a credential.
     await writeFile(resolve(output, `command-${target}.txt`), `exit ${result.code}\n${String(result.stdout).slice(0, 4000)}\n${String(result.stderr).slice(-1500)}`.replace(/[A-Za-z0-9_-]{40,}/g, '<redacted>'), { mode: 0o600 }).catch(() => {});
@@ -165,10 +163,17 @@ export async function createDriver({ jobId, runId, registration }) {
     requireValue(accepted.includes(result.code), `Command ${target} exited ${result.code}`);
     return result;
   });
-  const guestCommand = (stage, ledger, actor, target, envFile, argv, accepted = [0]) => command(stage, ledger, actor, target, ['docker', ...guest.execArgs(envFile, argv)], accepted);
+  const guestCommand = (stage, ledger, actor, target, envFile, argv, accepted = [0]) =>
+    command(stage, ledger, actor, target, () => guest.execute(envFile, argv, target), accepted);
   const guestJson = async (path) => JSON.parse(await guest.read(path));
-  const hostCli = (stage, ledger, target, args, credential) => command(stage, ledger, 'incident-operator', target, [input.python, '-m', 'fi.context', ...args], [0], { cwd: input.project, env: { PATH: process.env.PATH, HOME: process.env.HOME,
-    FI_CONTEXT_ORIGIN: input.apiUrl.replace(/\/$/, ''), FI_CONTEXT_ORGANIZATION_ID: author.organizationId, FI_CONTEXT_WORKSPACE_ID: author.workspaceId, FI_CONTEXT_CREDENTIAL: credential } });
+  const hostCli = (stage, ledger, target, args, credential) => command(stage, ledger, 'incident-operator', target, async () => {
+    try {
+      const { stdout, stderr } = await run(input.python, ['-m', 'fi.context', ...args], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024,
+        cwd: input.project, env: { PATH: process.env.PATH, HOME: process.env.HOME, FI_CONTEXT_ORIGIN: input.apiUrl.replace(/\/$/, ''),
+          FI_CONTEXT_ORGANIZATION_ID: author.organizationId, FI_CONTEXT_WORKSPACE_ID: author.workspaceId, FI_CONTEXT_CREDENTIAL: credential } });
+      return { code: 0, stdout, stderr };
+    } catch (error) { return { code: error.code, stdout: error.stdout ?? '', stderr: error.stderr ?? '' }; }
+  });
   // A navigation is a measured click plus a screen transition, as for a person.
   const navigate = (op, ledger, stage, page, url, target) => op.transition(target, () => ledger.measure({ dimension: 'A', primitive: 'click', actor: op.actor, step: stage.id, phase: stage.phase, target }, () => page.goto(url)));
   const apiOk = (signal) => async (actor, method, path, data) => { const r = await call(actor, method, path, data, signal); requireValue(r.status >= 200 && r.status < 300, `${method} ${path} returned ${r.status}`); return r.result; };
