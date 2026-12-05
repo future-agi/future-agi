@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -508,45 +509,85 @@ func TestInsertBestEffortRetriesThenDeadLetters(t *testing.T) {
 	}
 }
 
-// A curated insert's attempts all end within one request timeout, so retries
-// never extend a drain past it, and each attempt gets at most a third of it
-// (mkConfig's MaxRetries 3), so an attempt that hangs leaves time for another:
-// two quick 503s, then attempts that hang until their deadline. The row is
-// dead-lettered.
+type requestAttempt struct{ sent, deadline time.Time }
+
+func observeAttempt(t *testing.T, r *http.Request, maxDuration time.Duration) requestAttempt {
+	t.Helper()
+	sent := time.Now()
+	deadline, ok := r.Context().Deadline()
+	if !ok {
+		t.Fatal("attempt without a deadline")
+	}
+	// The writer made the attempt context before calling the transport.
+	if remaining := deadline.Sub(sent); remaining > maxDuration {
+		t.Fatalf("attempt has %v remaining at send, want at most %v", remaining, maxDuration)
+	}
+	return requestAttempt{sent, deadline}
+}
+
+// Keep a hung transport's error distinct from the enclosing budget's deadline.
+// Otherwise giving up on the first attempt timeout could pass as budget expiry.
+var errHungAttempt = errors.New("transport stopped by attempt context")
+
+func checkSharedBudget(t *testing.T, attempts []requestAttempt, cfg Config, err error) {
+	t.Helper()
+	maxAttempts := cfg.MaxRetries + 1
+	if len(attempts) < 1 || len(attempts) > maxAttempts {
+		t.Fatalf("got %d attempts, want 1..%d", len(attempts), maxAttempts)
+	}
+	want := errHungAttempt
+	if len(attempts) < maxAttempts {
+		// A scheduler pause can exhaust the budget during any attempt or backoff.
+		// Stopping before the retry limit must be due to the budget itself.
+		want = context.DeadlineExceeded
+	}
+	if !errors.Is(err, want) {
+		t.Errorf("err=%v after %d attempts, want %v", err, len(attempts), want)
+	}
+	// The shared context already existed when the transport saw the first send.
+	limit := attempts[0].sent.Add(cfg.RequestTimeout)
+	for i, a := range attempts {
+		if a.deadline.After(limit) {
+			t.Errorf("attempt %d deadline %v exceeds shared budget upper bound %v", i+1, a.deadline, limit)
+		}
+	}
+}
+
+// Two quick 503s, then attempts that hang until their deadline. Check the
+// deadline on every request, not when the test goroutine gets to run again.
+// Fixed backoffs make the fourth attempt start with less than a slice of the
+// budget left, so the shared budget, not its own slice, must end it.
 func TestInsertBestEffortRetryBudgetIsOneRequestTimeout(t *testing.T) {
 	cfg := mkConfig(t, "http://offline.invalid")
 	cfg.RequestTimeout = 300 * time.Millisecond
+	cfg.InitialBackoff = cfg.RequestTimeout
+	cfg.MaxBackoff = cfg.RequestTimeout
 	w, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = w.Close() })
-	type attempt struct{ sent, deadline time.Time }
-	var attempts []attempt
+	backoff := cfg.RequestTimeout / 6
+	w.rng = rand.New(fixedJitter(backoff))
+	slice := cfg.RequestTimeout / 3
+	w.client.Timeout = 0 // only the writer's contexts may end the requests
+	var attempts []requestAttempt
 	w.client.Transport = confirmationRoundTripper(func(r *http.Request) (*http.Response, error) {
-		d, ok := r.Context().Deadline()
-		if !ok {
-			t.Error("attempt without a deadline")
-		}
-		attempts = append(attempts, attempt{time.Now(), d})
+		attempts = append(attempts, observeAttempt(t, r, slice))
 		if len(attempts) <= 2 {
 			return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: make(http.Header), Body: http.NoBody, Request: r}, nil
 		}
 		<-r.Context().Done()
-		return nil, r.Context().Err()
+		return nil, errHungAttempt
 	})
-	start := time.Now()
 	err = w.InsertBestEffort(context.Background(), "traces", []map[string]any{{"id": "tr-1"}})
-	// Backoffs are at most 5, 10 and 20 ms, so the attempt after the first
-	// hang starts well inside the budget.
-	if err == nil || len(attempts) != 4 {
-		t.Fatalf("err=%v after %d attempts, want a failure after 4", err, len(attempts))
-	}
-	// The budget starts just after start; allow for that gap.
-	limit := start.Add(cfg.RequestTimeout + 50*time.Millisecond)
-	for i, a := range attempts {
-		if a.deadline.After(limit) || a.deadline.Sub(a.sent) > cfg.RequestTimeout/3 {
-			t.Errorf("attempt %d sent %v with deadline %v, want at most a third of the budget, by %v", i, a.sent, a.deadline, limit)
+	checkSharedBudget(t, attempts, cfg, err)
+	// The fourth attempt context is made at least one backoff after the third
+	// deadline, so its own slice would end at or after third + backoff + slice.
+	// The budget ends earlier: the third attempt started two backoffs into it.
+	if len(attempts) == 4 {
+		if limit := attempts[2].deadline.Add(backoff + slice); !attempts[3].deadline.Before(limit) {
+			t.Errorf("fourth deadline %v, want the budget to cap it strictly before %v", attempts[3].deadline, limit)
 		}
 	}
 	if s := w.Snapshot(); s.CuratedRowsDeadLettered != 1 || s.CuratedRowsLost != 0 {
@@ -554,10 +595,14 @@ func TestInsertBestEffortRetryBudgetIsOneRequestTimeout(t *testing.T) {
 	}
 }
 
-// When every attempt hangs, the request timeout ends the retries: with
-// MaxRetries 3 each attempt gets a third of it, so the third attempt runs into
-// the budget's deadline and no fourth starts. Without the shared budget a
-// fourth attempt would run past the request timeout.
+// fixedJitter supplies a known draw below the configured backoff ceiling.
+// In particular, a positive backoff really consumes some of the shared budget.
+type fixedJitter time.Duration
+
+func (j fixedJitter) Int63() int64 { return int64(j) }
+func (fixedJitter) Seed(int64)     {}
+
+// Hung attempts consume their full slice unless the shared budget cuts them off.
 func TestInsertBestEffortHungAttemptsStopAtTheBudget(t *testing.T) {
 	cfg := mkConfig(t, "http://offline.invalid")
 	cfg.RequestTimeout = 300 * time.Millisecond
@@ -566,26 +611,31 @@ func TestInsertBestEffortHungAttemptsStopAtTheBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = w.Close() })
-	var deadlines []time.Time
+	w.rng = rand.New(fixedJitter(time.Millisecond))
+	slice := cfg.RequestTimeout / 3
+	w.client.Timeout = 0 // only the writer's contexts may end the requests
+	var attempts []requestAttempt
 	w.client.Transport = confirmationRoundTripper(func(r *http.Request) (*http.Response, error) {
-		d, _ := r.Context().Deadline()
-		deadlines = append(deadlines, d)
+		attempts = append(attempts, observeAttempt(t, r, slice))
 		<-r.Context().Done()
-		return nil, r.Context().Err()
+		return nil, errHungAttempt
 	})
-	start := time.Now()
 	err = w.InsertBestEffort(context.Background(), "traces", []map[string]any{{"id": "tr-1"}})
-	elapsed := time.Since(start)
-	if err == nil || len(deadlines) != 3 {
-		t.Fatalf("err=%v after %d attempts, want a failure after 3", err, len(deadlines))
+	checkSharedBudget(t, attempts, cfg, err)
+	// The budget can end in an earlier backoff. If a third send is reached,
+	// two timeouts plus positive backoffs leave strictly less than a third.
+	// The second deadline precedes the final send, so this is stronger than
+	// comparing to last.sent + slice: a late transport can't hide a fresh slice.
+	if len(attempts) >= 3 {
+		last := attempts[len(attempts)-1]
+		if limit := attempts[1].deadline.Add(slice); !last.deadline.Before(limit) {
+			t.Errorf("final deadline %v, want it capped strictly before %v", last.deadline, limit)
+		}
 	}
-	if elapsed > cfg.RequestTimeout+100*time.Millisecond {
-		t.Errorf("InsertBestEffort took %v, want about one request timeout (%v)", elapsed, cfg.RequestTimeout)
-	}
-	// The third attempt's own third would end after the budget (backoffs
-	// aside); its deadline is the budget's, about one request timeout in.
-	if last := deadlines[2].Sub(start); last < cfg.RequestTimeout-20*time.Millisecond || last > cfg.RequestTimeout+50*time.Millisecond {
-		t.Errorf("third attempt's deadline %v after start, want the budget's (about %v)", last, cfg.RequestTimeout)
+	// If both timers were ready in sleepBackoff, the transport may see a
+	// fourth request, but it must inherit the already-expired deadline.
+	if len(attempts) == 4 && attempts[3].deadline.After(attempts[2].deadline) {
+		t.Errorf("fourth attempt extended the expired deadline from %v to %v", attempts[2].deadline, attempts[3].deadline)
 	}
 	if s := w.Snapshot(); s.CuratedRowsDeadLettered != 1 || s.CuratedRowsLost != 0 {
 		t.Errorf("stats %+v, want the row dead-lettered", s)
@@ -597,22 +647,24 @@ func TestInsertBestEffortHungAttemptsStopAtTheBudget(t *testing.T) {
 func TestInsertBestEffortBudgetEndingInABackoffKeepsTheStatus(t *testing.T) {
 	cfg := mkConfig(t, "http://offline.invalid")
 	cfg.RequestTimeout = 100 * time.Millisecond
-	cfg.MaxRetries = 5 // every backoff draws from [0, 10s): one runs past the budget
-	cfg.InitialBackoff = 10 * time.Second
-	cfg.MaxBackoff = 10 * time.Second
+	cfg.MaxRetries = 1
+	cfg.InitialBackoff = 20 * cfg.RequestTimeout
+	cfg.MaxBackoff = cfg.InitialBackoff
 	w, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = w.Close() })
+	// The first backoff must outlast the budget, independently of random jitter.
+	w.rng = rand.New(fixedJitter(15 * cfg.RequestTimeout))
 	w.client.Transport = confirmationRoundTripper(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: make(http.Header),
 			Body: io.NopCloser(strings.NewReader("busy")), Request: r}, nil
 	})
 	start := time.Now()
 	err = w.InsertBestEffort(context.Background(), "traces", []map[string]any{{"id": "tr-1"}})
-	if elapsed := time.Since(start); elapsed > cfg.RequestTimeout+100*time.Millisecond {
-		t.Errorf("InsertBestEffort took %v, want about one request timeout (%v)", elapsed, cfg.RequestTimeout)
+	if elapsed := time.Since(start); elapsed > 10*cfg.RequestTimeout {
+		t.Errorf("InsertBestEffort took %v, exceeded hang guard %v", elapsed, 10*cfg.RequestTimeout)
 	}
 	var se *StatusError
 	if !errors.As(err, &se) || se.Status != http.StatusServiceUnavailable {
@@ -639,24 +691,28 @@ func TestEncodeBatchEscapesUnescapedHTML(t *testing.T) {
 }
 
 func TestContextCancellationStopsRetries(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "5xx", http.StatusInternalServerError)
-	}))
-	defer srv.Close()
-	cfg := mkConfig(t, srv.URL)
-	cfg.MaxRetries = 100 // would take ~10s without cancellation
-	cfg.InitialBackoff = 50 * time.Millisecond
-	w, _ := New(cfg)
-	defer w.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	t0 := time.Now()
-	err := w.Insert(ctx, []map[string]any{{"id": "x"}})
-	if err == nil {
-		t.Fatal("expected error from cancelled context")
+	cfg := mkConfig(t, "http://offline.invalid")
+	cfg.InitialBackoff = time.Minute
+	cfg.MaxBackoff = cfg.InitialBackoff
+	w, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if elapsed := time.Since(t0); elapsed > 500*time.Millisecond {
-		t.Errorf("context cancellation should bound runtime; ran for %v", elapsed)
+	defer w.Close()
+	// A long fixed backoff cannot be ready alongside the cancellation, so the
+	// backoff must end on the cancellation before a second attempt.
+	w.rng = rand.New(fixedJitter(30 * time.Second))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := 0
+	w.client.Transport = confirmationRoundTripper(func(r *http.Request) (*http.Response, error) {
+		calls++
+		cancel()
+		return &http.Response{StatusCode: http.StatusInternalServerError, Body: http.NoBody, Request: r}, nil
+	})
+	err = w.Insert(ctx, []map[string]any{{"id": "x"}})
+	if !errors.Is(err, context.Canceled) || calls != 1 {
+		t.Fatalf("err=%v after %d attempts, want cancellation after the first", err, calls)
 	}
 }
