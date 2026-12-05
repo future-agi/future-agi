@@ -1110,20 +1110,31 @@ jobs:
     # pins (ARG CODE_EXECUTOR_BASE), and base tags are immutable: a release
     # publishes the pinned tag only when it does not exist yet. So a change to
     # what goes into the base must ship under a pin that is either
-    #   - not published yet (Docker Hub's tag API answers 404) and pinned
-    #     without a digest: the next release publishes it from the release
+    #   - not published yet and pinned without a digest: Docker Hub's tag API
+    #     and the registry (an anonymous HEAD of manifests/<tag>) both answer
+    #     exactly 404, and the next release publishes it from the release
     #     commit; or
-    #   - published first from this change: the tag's multi-arch index, read
-    #     anonymously from registry-1.docker.io by digest, names one source
-    #     revision R (org.opencontainers.image.revision on every linux
-    #     platform), R is an ancestor of the head under test, and
-    #     Dockerfile.base and requirements.sandbox.txt are blob-equal between
-    #     R and that head and between R and the checkout (the test merge
-    #     commit on pull_request). A digest in the pin must be the index
-    #     digest the tag resolves to: a build uses the digest, not the tag.
-    # Anything else fails closed (any other HTTP status, network, JSON, digest,
-    # label or Git error); nothing is retried. The logic and its fixtures:
-    # scripts/code-executor-base-pin-check.py and
+    #   - published first from this change and pinned by its index digest
+    #     (vX.Y.Z@sha256:...): the digest is the multi-arch index the tag
+    #     resolves to, read anonymously from registry-1.docker.io by digest;
+    #     its linux platforms are exactly linux/amd64 and linux/arm64 (an
+    #     OCI index of OCI manifests or a Docker list of Docker v2 manifests,
+    #     never mixed), and each names one source revision R
+    #     (org.opencontainers.image.revision); R is an ancestor of the head
+    #     under test; and every file of the build recipe (Dockerfile.base,
+    #     requirements.sandbox.txt, the context's .dockerignore and
+    #     .github/workflows/base-image-publish.yml) has the same mode and blob
+    #     at R as at that head and at the checkout (the test merge commit on
+    #     pull_request). A published tag pinned without a digest fails, and
+    #     the message names the index digest to pin.
+    # GATE RULE: a publish-first pass is advisory until a maintainer verifies
+    # the base-image-publish run that produced the digest (run id, workflow
+    # path, checkout sha == R, output digest == pin). See TESTING.md,
+    # "Code-executor base pin".
+    # Anything else fails closed (any other HTTP status, a redirect included,
+    # network, JSON, digest, label or Git error). Only the Docker Hub tag
+    # lookup is retried, twice, on HTTP 429, 5xx or a network error. The logic
+    # and its fixtures: scripts/code-executor-base-pin-check.py and
     # .github/scripts/test_code_executor_base_pin_check.py.
     name: code-executor base pin is new
     needs: changes
@@ -1148,7 +1159,7 @@ jobs:
           # head is the group commit itself, github.sha; the queue merges with
           # merge commits, so the branch's commits stay its ancestors. The
           # checkout itself (tested) is compared too, so on pull_request the
-          # merged tree's base inputs must also match R.
+          # merged tree's build recipe must also match R.
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
