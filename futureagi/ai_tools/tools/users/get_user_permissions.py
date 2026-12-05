@@ -30,8 +30,8 @@ class GetUserPermissionsTool(BaseTool):
     )
     category = "users"
     input_model = GetUserPermissionsInput
-    # The content names the user by email and the workspace by id: display
-    # names and workspace names are written by members.
+    # The content names the user by email (display names are written by
+    # members) and the workspace by id, never by name.
     first_party_output = True
 
     def execute(

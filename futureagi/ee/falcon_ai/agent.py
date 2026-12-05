@@ -20,11 +20,17 @@ from ee.falcon_ai.modes import (
     load_tools_for_mode,
 )
 from ee.falcon_ai.outside_content import (
+    ATTACHMENT_SOURCE,
+    CONNECTOR_SOURCE,
     access_refusal,
+    external_output,
     first_party_output,
     grants_access,
     persistence_refusal,
     persists_text,
+    replays_into_assistant,
+    requested_change,
+    result_source,
     tool_result_block,
 )
 from ee.falcon_ai.prompt_builder import PromptBuilder
@@ -83,12 +89,19 @@ class AgentLoop:
         self.partial_tool_calls = []
         self.assistant_message_id = None
         # Set for the rest of a turn once it carries outside content (see
-        # ee/falcon_ai/outside_content.py): access-granting tools are then
-        # neither offered nor run. ``persistence_tools_withheld`` does the
-        # same for tools that save text for later, in a turn that has an
-        # attached file or a fetched page.
+        # ee/falcon_ai/outside_content.py): the tools that change access and
+        # the text-saving tools whose text Falcon replays into its prompts are
+        # then neither offered nor run. ``persistence_tools_withheld`` does
+        # the same for every text-saving tool, once the turn has content from
+        # outside the workspace (an attachment, a fetched page, connector
+        # tools, or a connector or web result).
         self.access_tools_withheld = False
+        self.replayed_text_tools_withheld = False
         self.persistence_tools_withheld = False
+        # Where this turn's outside content came from, in order, for refusals:
+        # every source, and those from outside the workspace.
+        self._outside_sources: list[str] = []
+        self._external_sources: list[str] = []
         # Tools taken out of this turn's lists, by name: a call that still
         # names one is refused rather than reported as an unknown tool.
         self._withheld_tools: dict = {}
@@ -104,20 +117,43 @@ class AgentLoop:
             self._all_tools = [t for t in self._all_tools if not matches(t)]
         self._cached_openai_tools = None
 
-    def _withhold_access_tools(self) -> None:
-        """Stop offering access-granting tools for the rest of this turn."""
-        self.access_tools_withheld = True
-        self._withhold(grants_access)
+    def _note_outside_content(self, source: str, *, external: bool) -> None:
+        """Record outside content in this turn and withhold what it rules out.
 
-    def _withhold_persistence_tools(self) -> None:
-        """Stop offering tools that save text for later, for this turn."""
-        self.persistence_tools_withheld = True
-        self._withhold(persists_text)
+        Any outside content withholds the tools that change access and the
+        text-saving tools whose text Falcon replays into its prompts; content
+        from outside the workspace (``external``) withholds every text-saving
+        tool too. Each lasts for the rest of the turn.
+        """
+        if source not in self._outside_sources:
+            self._outside_sources.append(source)
+        if external and source not in self._external_sources:
+            self._external_sources.append(source)
+        if not self.access_tools_withheld:
+            self.access_tools_withheld = True
+            self._withhold(grants_access)
+        if not self.replayed_text_tools_withheld:
+            self.replayed_text_tools_withheld = True
+            self._withhold(replays_into_assistant)
+        if external and not self.persistence_tools_withheld:
+            self.persistence_tools_withheld = True
+            self._withhold(persists_text)
 
     def _is_withheld(self, tool) -> bool:
         if self.access_tools_withheld and grants_access(tool):
             return True
+        if self.replayed_text_tools_withheld and replays_into_assistant(tool):
+            return True
         return self.persistence_tools_withheld and persists_text(tool)
+
+    def _refusal(self, tool, tool_name: str, arguments) -> str:
+        """The message a refused call gets instead of running."""
+        if grants_access(tool):
+            change = requested_change(tool, arguments)
+            return access_refusal(tool_name, change, self._outside_sources)
+        if replays_into_assistant(tool):
+            return persistence_refusal(tool_name, self._outside_sources)
+        return persistence_refusal(tool_name, self._external_sources)
 
     @staticmethod
     def _apply_precontent_to_last_user_message(
@@ -235,10 +271,10 @@ class AgentLoop:
 
         Args:
             outside_content: The message carries attached files, fetched
-                pages or other text the person did not write. Access-granting
-                tools and tools that save text for later are then not offered,
-                and a call to one is refused without running it, for the
-                whole turn.
+                pages or other text the person did not write. The tools that
+                change access and every tool that saves text for later are
+                then not offered, and a call to one is refused without running
+                it, for the whole turn.
             system_prompt_override: If provided, replaces the default PromptBuilder
                 system prompt. Used by AgentEvaluator to inject eval-specific instructions.
             raise_on_stream_error: Evaluation callers propagate failures instead of
@@ -302,16 +338,18 @@ class AgentLoop:
         self._all_tools = list(self.tools)  # Keep full list for tool_search
 
         # A turn with attached files or fetched pages is never offered the
-        # tools that grant access or save text for later; the person asks for
+        # tools that change access or save text for later; the person asks for
         # those in their own message. The execution check below refuses any
         # call that still names one.
         self.access_tools_withheld = False
+        self.replayed_text_tools_withheld = False
         self.persistence_tools_withheld = False
+        self._outside_sources = []
+        self._external_sources = []
         self._withheld_tools = {}
         self._listed_tools_only = tools_override is not None
         if outside_content:
-            self._withhold_access_tools()
-            self._withhold_persistence_tools()
+            self._note_outside_content(ATTACHMENT_SOURCE, external=True)
 
         # Extract recent tool names for continuity. A refused call is left
         # out: outside content asked for it, and keeping it would offer that
@@ -331,11 +369,11 @@ class AgentLoop:
         self._cached_openai_tools = None
 
         # A connector tool's name, description and schema come from the
-        # connector, so a turn that offers one is treated as carrying outside
-        # content from the start.
+        # connector, so a turn that offers one is treated as carrying content
+        # from outside the workspace from the start.
         offers_connector = any(isinstance(t, MCPToolWrapper) for t in self.tools)
-        if offers_connector and not self.access_tools_withheld:
-            self._withhold_access_tools()
+        if offers_connector:
+            self._note_outside_content(CONNECTOR_SOURCE, external=True)
 
         # Send mode_detected event
         await send_callback(
@@ -645,10 +683,10 @@ class AgentLoop:
                 # A tool withheld this turn resolves only to be refused.
                 if not tool:
                     tool = self._withheld_tools.get(tool_name)
-                # Server-side check: in a turn that carries outside content an
-                # access-granting tool (or, with an attachment or fetched page,
-                # a tool that saves text for later) is never run, whatever the
-                # model asked.
+                # Server-side check: a tool withheld this turn (one that
+                # changes access or saves text for later, once the turn
+                # carries the outside content that rules it out) is never
+                # run, whatever the model asked.
                 refused = tool is not None and self._is_withheld(tool)
                 if refused:
                     logger.info(
@@ -698,9 +736,10 @@ class AgentLoop:
             # returned, as opposed to a message this loop writes.
             async def _run_tool(exec_info):
                 if exec_info["refused"]:
-                    if grants_access(exec_info["tool"]):
-                        return access_refusal(exec_info["tool_name"]), True, False
-                    return persistence_refusal(exec_info["tool_name"]), True, False
+                    refusal = self._refusal(
+                        exec_info["tool"], exec_info["tool_name"], exec_info["args"]
+                    )
+                    return refusal, True, False
                 if exec_info["tool"]:
                     try:
                         tool = exec_info["tool"]
@@ -748,7 +787,6 @@ class AgentLoop:
 
             # Process results and send tool_call_result events
             iteration_errors = 0
-            outside_result_appended = False
             for exec_info, result in zip(tool_executions, results):
                 if isinstance(result, Exception):
                     logger.error(
@@ -833,14 +871,20 @@ class AgentLoop:
                 # writes itself (a refusal, an unknown tool name, a timeout,
                 # invalid parameters, an execution error) stay outside a
                 # block. A result from any tool other than the few whose
-                # content holds no text other members write (see
-                # BaseTool.first_party_output) counts as outside content.
+                # content counts as account data (see
+                # BaseTool.first_party_output) is outside content for the
+                # rest of the turn; one from a connector or the web
+                # (BaseTool.external_output) is from outside the workspace.
                 if returned:
                     body = neutralize(content_for_llm)
                     body = self.context_manager.truncate_result(body)
                     content_for_llm = tool_result_block(body)
-                    if not first_party_output(exec_info["tool"]):
-                        outside_result_appended = True
+                    ran = exec_info["tool"]
+                    if not first_party_output(ran):
+                        self._note_outside_content(
+                            result_source(exec_info["tool_name"]),
+                            external=external_output(ran),
+                        )
                 else:
                     content_for_llm = self.context_manager.truncate_result(
                         content_for_llm
@@ -861,11 +905,9 @@ class AgentLoop:
 
             # Most tool results carry text from outside the platform (traces,
             # spans, sessions, datasets, knowledge bases, connector and web
-            # replies). After one, access-granting tools are neither offered
-            # nor run for the rest of this turn.
-            if outside_result_appended and not self.access_tools_withheld:
-                self._withhold_access_tools()
-                openai_tools = self._tools_as_openai_format()
+            # replies). The tools a result withheld above are no longer
+            # offered from the next request on.
+            openai_tools = self._tools_as_openai_format()
 
             # Self-correction: track consecutive errors
             if iteration_errors == len(tool_executions):

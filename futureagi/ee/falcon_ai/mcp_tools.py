@@ -70,6 +70,9 @@ class MCPToolWrapper(BaseTool):
     description: str = ""
     category: str = "mcp_external"
     input_model: Type[PydanticBaseModel] = PydanticBaseModel
+    # A connector's reply comes from outside the workspace (see
+    # BaseTool.external_output).
+    external_output = True
 
     def __init__(self, connector, tool_schema: dict):
         self._connector = connector

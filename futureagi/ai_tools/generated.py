@@ -48,18 +48,37 @@ def category_for_group(group: str) -> str:
     return GROUP_TO_CATEGORY.get(group, group)
 
 
-# Catalog tools whose rendered output holds no free text written by anyone but
-# the person in the chat (see ``BaseTool.first_party_output``). A catalog tool
-# renders its whole API response, so none qualifies today: whoami,
-# list_workspaces and get_workspace all return organization or workspace names,
-# which members write. Every catalog tool's result counts as outside content in
+# Catalog tools whose results Falcon treats as account reads (see
+# ``BaseTool.first_party_output``). They show organization and workspace names,
+# which admins set, and give the workspace ids that a typed member or role
+# change needs. Every other catalog tool's result counts as outside content in
 # Falcon.
-FIRST_PARTY_OUTPUT_TOOLS: frozenset[str] = frozenset()
+FIRST_PARTY_OUTPUT_TOOLS = frozenset({"whoami", "list_workspaces", "get_workspace"})
 # Catalog tools that store text a model reads again later
 # (see ``BaseTool.persists_text``).
 PERSISTS_TEXT_TOOLS = frozenset(
-    {"create_prompt_template", "update_prompt_template", "publish_skill"}
+    {
+        "create_prompt_template",
+        "update_prompt_template",
+        "create_eval_template",
+        "update_eval_template",
+        "add_dataset_prompt",
+        "update_dataset_prompt",
+        "create_agent",
+        "update_agent",
+        "create_environment_build",
+        "create_environment_actor",
+        "update_environment_actor",
+        "create_environment_agent_version",
+        "update_skill_tags",
+        "publish_skill",
+        "set_skill_label",
+    }
 )
+# Those of them whose saved text Falcon puts back into its own prompts
+# (see ``BaseTool.replays_into_assistant``): a skill, and the label that picks
+# which version of a skill is loaded.
+REPLAYS_INTO_ASSISTANT_TOOLS = frozenset({"publish_skill", "set_skill_label"})
 
 
 class GeneratedAPITool(BaseTool):
@@ -79,6 +98,7 @@ class GeneratedAPITool(BaseTool):
         self.category = category_for_group(generated.group)
         self.first_party_output = generated.name in FIRST_PARTY_OUTPUT_TOOLS
         self.persists_text = generated.name in PERSISTS_TEXT_TOOLS
+        self.replays_into_assistant = generated.name in REPLAYS_INTO_ASSISTANT_TOOLS
 
     @property
     def input_schema(self) -> dict:

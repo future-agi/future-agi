@@ -30,7 +30,7 @@ class CreateApiKeyTool(BaseTool):
     input_model = CreateApiKeyInput
     grants_access = True
     # The only free text in the content is the key name this call was given.
-    # The workspace is named by id: workspace names are written by members.
+    # The workspace is named by id, never by name.
     first_party_output = True
 
     def execute(self, params: CreateApiKeyInput, context: ToolContext) -> ToolResult:

@@ -21,6 +21,8 @@ class RevokeApiKeyTool(BaseTool):
     )
     category = "users"
     input_model = RevokeApiKeyInput
+    # Changes who has access (see BaseTool.grants_access).
+    grants_access = True
 
     def execute(self, params: RevokeApiKeyInput, context: ToolContext) -> ToolResult:
         from accounts.models.user import OrgApiKey

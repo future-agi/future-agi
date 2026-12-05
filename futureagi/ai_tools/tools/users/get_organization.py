@@ -12,8 +12,10 @@ class GetOrganizationTool(BaseTool):
     )
     category = "users"
     input_model = EmptyInput
-    # Not first_party_output: the organization's name and display name are
-    # written by its members, and showing them is the point of this tool.
+    # Not first_party_output: of the account lookups, only whoami,
+    # list_workspaces and get_workspace are treated as account reads, as they
+    # give the workspace ids a typed member change needs. This one shows the
+    # organization's name and display name and no such id.
 
     def execute(self, params: EmptyInput, context: ToolContext) -> ToolResult:
 
