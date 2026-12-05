@@ -31,7 +31,16 @@ import concurrent.futures
 
 from django.core.cache import cache
 from django.db import close_old_connections, connection, models, transaction
-from django.db.models import Case, IntegerField, Prefetch, Q, Value, When
+from django.db.models import (
+    Case,
+    IntegerField,
+    OuterRef,
+    Prefetch,
+    Q,
+    Subquery,
+    Value,
+    When,
+)
 from django.db.models.functions import Cast, Substr
 from django.forms.models import model_to_dict
 from django.http import Http404
@@ -4433,6 +4442,36 @@ class PromptHistoryExecutionViewSet(
                 }
             )
 
+    @staticmethod
+    def _fallback_default_ids(rows):
+        """Return the versions shown as default for templates with no saved default.
+
+        The fallback is the latest non-draft version in the template's full
+        history, so it does not depend on search, filters or page size.
+        """
+        template_ids = {row.original_template_id for row in rows}
+        if not template_ids:
+            return set()
+        versions = PromptVersion.no_workspace_objects.filter(deleted=False)
+        with_default = set(
+            versions.filter(
+                original_template_id__in=template_ids, is_default=True
+            ).values_list("original_template_id", flat=True)
+        )
+        latest_non_draft = (
+            versions.filter(original_template_id=OuterRef("pk"), is_draft=False)
+            .order_by("-created_at")
+            .values("pk")[:1]
+        )
+        return set(
+            PromptTemplate.no_workspace_objects.filter(
+                id__in=template_ids - with_default
+            )
+            .annotate(fallback_id=Subquery(latest_non_draft))
+            .exclude(fallback_id__isnull=True)
+            .values_list("fallback_id", flat=True)
+        )
+
     def list(self, request, *args, **kwargs):
         try:
             queryset = self.filter_queryset(self.get_queryset())
@@ -4449,8 +4488,6 @@ class PromptHistoryExecutionViewSet(
             ):
                 return self._gm.bad_request(get_error_message("TEMPLATE_NOT_EXISTS"))
 
-            has_default = queryset.filter(is_default=True).exists()
-
             # Paginate if applicable
             page = self.paginate_queryset(queryset)
             result_set = page if page is not None else queryset
@@ -4464,19 +4501,16 @@ class PromptHistoryExecutionViewSet(
                     else result_set[i].original_template.organization.name
                 )
 
-            if not has_default and data:
-                # Find the latest non-draft version
-                non_draft_items = [
-                    i for i, item in enumerate(data) if not item.get("is_draft", False)
-                ]
-                if non_draft_items:
-                    # Get the first non-draft item (which should be the latest due to ordering)
-                    latest_non_draft_index = non_draft_items[0]
-                    # Move it to the top if it's not already there
-                    if latest_non_draft_index != 0:
-                        data.insert(0, data.pop(latest_non_draft_index))
-                    # Mark it as default
-                    data[0]["is_default"] = True
+            fallback_ids = self._fallback_default_ids(result_set)
+            fallback_index = None
+            for i, (row, item) in enumerate(zip(result_set, data, strict=True)):
+                if row.pk in fallback_ids:
+                    item["is_default"] = True
+                    if fallback_index is None:
+                        fallback_index = i
+            if template_id and fallback_index:
+                # Keep the fallback default at the top of its page, as before.
+                data.insert(0, data.pop(fallback_index))
 
             if page is not None:
                 return self.get_paginated_response(data)

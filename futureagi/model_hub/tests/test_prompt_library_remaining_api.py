@@ -160,6 +160,90 @@ def test_prompt_history_and_execution_scope_to_active_workspace(
     assert other_execution_version_detail.status_code == http_status.HTTP_404_NOT_FOUND
 
 
+def _create_versions(template, numbers, *, default=None, draft=()):
+    ids = {}
+    for number in numbers:
+        name = f"v{number}"
+        version = PromptVersion.no_workspace_objects.create(
+            original_template=template,
+            template_version=name,
+            prompt_config_snapshot=_prompt_config(),
+            is_default=name == default,
+            is_draft=name in draft,
+            commit_message="" if name in draft else f"Commit {name}",
+        )
+        ids[name] = str(version.id)
+    return ids
+
+
+def _history_default_flags(auth_client, template, limit, **params):
+    """Collect id -> is_default over every page of a template's history."""
+    flags = {}
+    page = 1
+    while True:
+        response = auth_client.get(
+            "/model-hub/prompt-history-executions/",
+            {"template_id": str(template.id), "limit": limit, "page": page, **params},
+        )
+        assert response.status_code == http_status.HTTP_200_OK
+        payload = response.json()
+        payload = payload.get("result", payload)
+        flags.update({row["id"]: row["is_default"] for row in payload["results"]})
+        if not payload.get("next"):
+            return flags
+        page += 1
+
+
+@pytest.mark.django_db
+def test_prompt_history_search_hiding_saved_default_marks_no_version(
+    auth_client, organization, workspace, user
+):
+    template, v1 = _create_prompt_template(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        name="Prompt history saved default template",
+        is_default=False,
+    )
+    ids = {"v1": str(v1.id), **_create_versions(template, range(2, 11), default="v2")}
+
+    # "v1" matches v1 and v10, but not the saved default v2.
+    expected = {ids["v1"]: False, ids["v10"]: False}
+    for limit in (1, 2):
+        flags = _history_default_flags(auth_client, template, limit, search="v1")
+        assert flags == expected
+
+    unfiltered = _history_default_flags(auth_client, template, 25)
+    assert set(unfiltered) == set(ids.values())
+    assert [pk for pk, is_default in unfiltered.items() if is_default] == [ids["v2"]]
+
+
+@pytest.mark.django_db
+def test_prompt_history_fallback_default_is_chosen_once_per_template(
+    auth_client, organization, workspace, user
+):
+    template, v1 = _create_prompt_template(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        name="Prompt history fallback default template",
+        is_default=False,
+    )
+    ids = {"v1": str(v1.id), **_create_versions(template, range(2, 5), draft=("v4",))}
+
+    for limit in (1, 4):
+        flags = _history_default_flags(auth_client, template, limit)
+        assert set(flags) == set(ids.values())
+        assert [pk for pk, is_default in flags.items() if is_default] == [ids["v3"]]
+
+    # On a single page the fallback default stays ahead of the newer draft.
+    flags = _history_default_flags(auth_client, template, 4)
+    assert list(flags) == [ids["v3"], ids["v4"], ids["v2"], ids["v1"]]
+
+    flags = _history_default_flags(auth_client, template, 1, search="v1")
+    assert flags == {ids["v1"]: False}
+
+
 @pytest.mark.django_db
 def test_prompt_execution_list_tolerates_empty_prompt_config_snapshot(
     auth_client, organization, workspace, user
