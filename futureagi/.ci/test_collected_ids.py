@@ -2966,6 +2966,38 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("retention-days: 3\n", upload)
         self.assertEqual(WORKFLOW.count("shard_plan.py plan"), 1)
 
+    def test_a_forced_planner_failure_publishes_no_plan(self):
+        # Run the plan step's own script with a planner that always fails: it
+        # must warn, exit 0 and leave no sha256 output, so no plan is published
+        # and every leg takes the whole-suite path checked above.
+        plan = WORKFLOW.split("  plan:\n", 1)[1].split("\n  test:\n", 1)[0]
+        step = plan.split(
+            "      - name: Assign each leg its test files from the pinned timings\n", 1
+        )[1].split("\n      - ", 1)[0]
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as temp:
+            temp = pathlib.Path(temp)
+            fake = temp / "bin"
+            fake.mkdir()
+            (fake / "python3").write_text("#!/bin/sh\necho planner failed >&2\nexit 1\n")
+            (fake / "python3").chmod(0o755)
+            output = temp / "github_output"
+            output.write_text("")
+            result = subprocess.run(
+                ["bash", "-eo", "pipefail", "-c", script],
+                env={
+                    "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}",
+                    "RUNNER_TEMP": str(temp),
+                    "GITHUB_OUTPUT": str(output),
+                    "SHARDS": "{}",
+                },
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("::warning title=Shard plan::", result.stdout)
+            self.assertNotIn("sha256=", output.read_text())
+
     def test_the_comparison_runs_whenever_the_shards_ran_and_gates_the_merge(self):
         job = WORKFLOW.split("  collection:\n", 1)[1].split("  backend-tests:\n", 1)[0]
         self.assertIn("    needs: [changes, test]\n", job)
