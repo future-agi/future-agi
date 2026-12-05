@@ -390,10 +390,11 @@ def get_trace(
         qs = Trace.objects
         if select_related:
             qs = qs.select_related(*select_related)
-        if project_id:
-            # The same trace id can name another project's row.
-            return qs.get(id=trace_id, project_id=project_id)
-        return qs.get(id=trace_id)
+        if not project_id:
+            # The same trace id can name another project's row, so a Postgres
+            # read is never made without the project.
+            raise Trace.DoesNotExist(f"Trace {trace_id}: no project given")
+        return qs.get(id=trace_id, project_id=project_id)
 
     try:
         if reader is not None:
@@ -424,10 +425,10 @@ def get_trace(
                 f"Trace {trace_id} not in ClickHouse for project "
                 f"{project_id or '<unscoped>'} (CH-direct; PG fallback disabled)"
             )
-        if project_id:
-            # The same trace id can name another project's row.
-            return Trace.objects.get(id=trace_id, project_id=project_id)
-        return Trace.objects.get(id=trace_id)
+        if not project_id:
+            raise Trace.DoesNotExist(f"Trace {trace_id}: no project given")
+        # The same trace id can name another project's row.
+        return Trace.objects.get(id=trace_id, project_id=project_id)
 
     return trace_from_ch_row(row)
 

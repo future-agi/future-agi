@@ -139,12 +139,11 @@ def test_clickhouse_fallback_get_trace_is_pinned_to_project(scoped, settings):
     with pytest.raises(Trace.DoesNotExist):
         get_trace(str(other_trace.id), project_id=str(scoped["own_project"].id))
 
-    # Controls: the row is found in its own project and without a project.
+    # Control: the row is found in its own project.
     in_own_project = get_trace(
         str(other_trace.id), project_id=str(scoped["other_project"].id)
     )
     assert str(in_own_project.id) == str(other_trace.id)
-    assert str(get_trace(str(other_trace.id)).id) == str(other_trace.id)
 
 
 def test_clickhouse_fallback_session_traces_skip_other_project_trace(scoped, settings):
@@ -204,3 +203,13 @@ def test_get_trace_session_is_pinned_to_project(scoped, settings, monkeypatch, s
     # Control: the session is found in its own project.
     found = get_trace_session(str(other_session.id), project=scoped["other_project"])
     assert str(found.id) == str(other_session.id)
+
+
+@pytest.mark.parametrize("source", ["postgres", "clickhouse"])
+def test_get_trace_without_a_project_reads_no_postgres_row(scoped, settings, source):
+    # Postgres mode, and the ClickHouse-miss fallback: with no project there is
+    # no Postgres read at all, even for an id that exists.
+    settings.EVAL_SPAN_READ_SOURCE = source
+    for missing in (None, ""):
+        with pytest.raises(Trace.DoesNotExist):
+            get_trace(str(scoped["own_trace"].id), project_id=missing)
