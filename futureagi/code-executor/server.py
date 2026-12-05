@@ -599,8 +599,35 @@ class ExecuteResource:
         resp.media = result
 
 
+def _check_extra_modules_importable() -> list[str]:
+    """Return any modules from CODE_EVAL_EXTRA_MODULES that cannot be imported."""
+    raw = os.environ.get("CODE_EVAL_EXTRA_MODULES", "").strip()
+    if not raw:
+        return []
+    import importlib.util
+
+    missing: list[str] = []
+    for token in raw.split(","):
+        name = token.strip()
+        if not name:
+            continue
+        if importlib.util.find_spec(name) is None:
+            missing.append(name)
+    return missing
+
+
+_MISSING_EXTRA_MODULES = _check_extra_modules_importable()
+
+
 class HealthResource:
     def on_get(self, req, resp):
+        if _MISSING_EXTRA_MODULES:
+            resp.status = falcon.HTTP_503
+            resp.media = {
+                "status": "error",
+                "missing_extra_modules": _MISSING_EXTRA_MODULES,
+            }
+            return
         resp.media = {
             "status": "ok",
             "nsjail": NSJAIL_AVAILABLE,
