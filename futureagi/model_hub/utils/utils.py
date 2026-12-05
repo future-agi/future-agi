@@ -22,7 +22,18 @@ from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import DataTypeChoices
 from model_hub.models.conversations import Message, Node
 from model_hub.models.metric import Metric
+from model_hub.services.custom_endpoint import post_custom_endpoint
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
+from model_hub.utils.custom_model_credentials import (
+    BEDROCK_API_KEYS_CONFLICT,
+    api_key_kwargs,
+    bedrock_api_keys,
+    check_litellm_payload_credentials,
+    custom_model_credential_error,
+    service_account_info,
+    vertex_location,
+)
+from sockets.targets import relay_delivery
 from tfc.settings.settings import (
     HUGGINGFACE_API_TOKEN,
     HUGGINGFACE_API_TOKEN_1,
@@ -354,7 +365,22 @@ def get_evaluation_type(evaluation_type):
     return Metric.EvalMetricTypes.get_eval_metric_type(4)
 
 
+def _validated_completion(provider, **kwargs):
+    # Last check on what LiteLLM receives before the validation call, which
+    # always carries the credentials being saved.
+    check_litellm_payload_credentials(kwargs, provider, org_credential=True)
+    return litellm.completion(**kwargs)
+
+
 def validate_model_working(model_name, api_key, provider):
+    # One spelling for every branch below, so "Vertex_AI" cannot skip the
+    # Vertex AI branch and fall through to the custom-endpoint check.
+    provider = str(provider or "").strip().lower()
+    # Refuse blank or missing credentials before LiteLLM can fill them in
+    # from the environment.
+    credential_error = custom_model_credential_error(provider, api_key)
+    if credential_error:
+        return Exception(credential_error)
     msg = [
         {"role": "system", "content": "Be a helpful Assistant."},
         {"role": "user", "content": "What is the weather like today?"},
@@ -366,11 +392,40 @@ def validate_model_working(model_name, api_key, provider):
             # "temperature": 0.7,
             # "max_tokens": 1,
         }
+        if provider == "bedrock":
+            # A filled API key is the bearer token and wins over AWS keys, as
+            # at run time; a blank one is no key, and the AWS keys are used.
+            bedrock_keys = bedrock_api_keys(api_key)
+            if len(bedrock_keys) > 1:
+                return Exception(BEDROCK_API_KEYS_CONFLICT)
+            if bedrock_keys:
+                api_key = {
+                    "key": bedrock_keys[0],
+                    "aws_region_name": api_key.get("aws_region_name"),
+                }
+            else:
+                api_key = {
+                    name: value
+                    for name, value in api_key.items()
+                    if name not in ("key", "api_key")
+                }
         if "key" in api_key.keys():
-            response = litellm.completion(**payload, api_key=api_key["key"])
+            # The saved provider is pinned so the model name cannot pick a
+            # provider that ignores this key (such as SageMaker) and signs
+            # with the environment's credentials instead.
+            key_kwargs = {**payload, "api_key": api_key["key"]}
+            if provider == "openai":
+                key_kwargs["model"] = "openai/" + key_kwargs["model"]
+            else:
+                key_kwargs["custom_llm_provider"] = provider
+            if provider == "bedrock":
+                # A Bedrock API key is used with its own saved region.
+                key_kwargs["aws_region_name"] = api_key.get("aws_region_name")
+            response = _validated_completion(provider, **key_kwargs)
         else:
             if provider == "bedrock" or provider == "sagemaker":
-                response = litellm.completion(
+                response = _validated_completion(
+                    provider,
                     **payload,
                     custom_llm_provider=provider,
                     aws_access_key_id=api_key["aws_access_key_id"],
@@ -384,58 +439,59 @@ def validate_model_working(model_name, api_key, provider):
                         "model"
                     ].startswith("azure_ai/"):
                         payload["model"] = f"azure_ai/{payload['model']}"
-                    response = litellm.completion(
+                    response = _validated_completion(
+                        provider,
                         **payload,
                         custom_llm_provider="azure_ai",
                         api_base=normalized["api_base"],
                         api_key=normalized["api_key"],
                     )
                 else:
-                    response = litellm.completion(
+                    response = _validated_completion(
+                        provider,
                         **payload,
                         custom_llm_provider=provider,
                         api_base=normalized["api_base"],
                         api_version=normalized["api_version"],
                         api_key=normalized["api_key"],
                     )
-            elif provider == "vertex_ai":
-                vertex_config = api_key["config_json"]
-                vertex_location = vertex_config.get("location")
-                creds = {k: v for k, v in vertex_config.items() if k != "location"}
+            elif provider.startswith("vertex_ai"):
+                # Only the service account fields are sent, never the rest of
+                # the submitted config.
                 completion_kwargs = {
                     **payload,
                     "custom_llm_provider": provider,
-                    "vertex_credentials": json.dumps(creds),
+                    "vertex_credentials": json.dumps(service_account_info(api_key)),
                 }
-                if vertex_location:
-                    completion_kwargs["vertex_location"] = vertex_location
-                response = litellm.completion(**completion_kwargs)
+                location = vertex_location(api_key)
+                if location:
+                    completion_kwargs["vertex_location"] = location
+                response = _validated_completion(provider, **completion_kwargs)
             elif provider == "openai":
                 payload["model"] = "openai/" + payload["model"]
-                payload.update(api_key)
-                response = litellm.completion(**payload)
+                payload.update(api_key_kwargs(api_key))
+                response = _validated_completion(provider, **payload)
             else:
                 try:
-                    url = api_key["config_json"].pop("api_base")
+                    config = api_key["config_json"]
+                    url = config.get("endpoint_url") or config.get("api_base")
                     if not url:
                         raise Exception("Please provide the API Base.")
-                    headers = api_key["config_json"].pop("headers")
-                    response = requests.post(
-                        url,
-                        headers=headers,
-                        json=payload,
-                        timeout=30,  # 30 seconds timeout
+                    response = post_custom_endpoint(
+                        url=url,
+                        headers=config.get("headers", {}),
+                        payload=payload,
                     )
                     # The model's own calls POST to this URL as given too, so
                     # a bare base such as .../v1 is wrong, not just this check.
                     # OpenAI-compatible servers also 404 an unknown model.
                     # Never repeat response.text: it could be an internal page.
                     if response.status_code in (404, 405):
-                        reason = (
-                            response.reason or HTTPStatus(response.status_code).phrase
-                        )
+                        reason = HTTPStatus(response.status_code).phrase
+                        # Credentials can be embedded in the URL path as well
+                        # as its query, so never repeat the configured URL.
                         raise Exception(
-                            f"{url} answered {response.status_code} "
+                            f"Custom model endpoint answered {response.status_code} "
                             f"{reason}. API Base URL must be the full "
                             "chat-completions URL, such as "
                             "https://your-host/v1/chat/completions, and the "
@@ -471,12 +527,10 @@ async def send_message_to_channel_async(organization_id, message):
     if not isinstance(message, dict):
         logger.exception(f"Message is not a dictionary: {message}")
         return
-    channel_name = f"org_{organization_id}"
+    channel_name, event = relay_delivery(organization_id, message)
     channel_layer = get_channel_layer()
     try:
-        await channel_layer.group_send(
-            channel_name, {"type": "send_data", "data": message}
-        )
+        await channel_layer.group_send(channel_name, event)
     except Exception as e:
         logger.exception(
             f"websocket: Error sending message to channel {channel_name}: {str(e)}"
@@ -488,13 +542,16 @@ async def send_message_to_uuid_async(uuid, message, organization_id=None):
     if not isinstance(message, dict):
         logger.exception(f"Message is not a dictionary: {message}")
         return
-    channel_name = f"uuid_{uuid}"
+    if uuid is None:
+        return
+    if organization_id is None:
+        # The legacy unscoped producer does not participate in the v2 protocol.
+        channel_name, event = f"uuid_{uuid}", {"type": "send_data", "data": message}
+    else:
+        channel_name, event = relay_delivery(organization_id, message, uuid)
     channel_layer = get_channel_layer()
     try:
-        event = {"type": "send_data", "data": message}
         await channel_layer.group_send(channel_name, event)
-        if organization_id is not None:
-            await channel_layer.group_send(f"uuid_org_{organization_id}_{uuid}", event)
     except Exception as e:
         logger.exception(
             f"websocket: Error sending message to channel {channel_name}: {str(e)}"
@@ -506,20 +563,9 @@ async def broadcast_to_uuid_async(uuid, data, organization_id=None):
     if not isinstance(data, dict):
         logger.exception(f"Message is not a dictionary: {data}")
         return
-    channel_layer = get_channel_layer()
-    try:
-        event = {
-            "type": "send_data",
-            "data": {"type": "message_type", "data": data, "uuid": uuid},
-        }
-        await channel_layer.group_send(f"uuid_{uuid}", event)
-        if organization_id is not None:
-            await channel_layer.group_send(f"uuid_org_{organization_id}_{uuid}", event)
-    except Exception as e:
-        logger.exception(
-            f"websocket: Error sending message to channel uuid {uuid}: {str(e)}"
-        )
-        # raise e
+    await send_message_to_uuid_async(
+        uuid, {"type": "message_type", "data": data, "uuid": uuid}, organization_id
+    )
 
 
 def send_message_to_channel(organization_id, message):
@@ -537,27 +583,10 @@ def send_message_to_channel(organization_id, message):
         # Create a new event loop
         new_loop = asyncio.new_event_loop()
 
-        # Create a fresh channel layer within this new loop context
-        async def run_with_new_channel_layer():
-            if not isinstance(message, dict):
-                logger.exception(f"Message is not a dictionary: {message}")
-                return
-            channel_name = f"org_{organization_id}"
-            # Get a fresh channel layer in this loop's context
-            channel_layer = get_channel_layer()
-            try:
-                await channel_layer.group_send(
-                    channel_name, {"type": "send_data", "data": message}
-                )
-            except Exception as e:
-                logger.exception(
-                    f"websocket: Error sending message to channel {channel_name}: {str(e)}"
-                )
-                # raise e
-
         try:
-            # Run the coroutine in the new loop
-            new_loop.run_until_complete(run_with_new_channel_layer())
+            new_loop.run_until_complete(
+                send_message_to_channel_async(organization_id, message)
+            )
         finally:
             # Clean up
             new_loop.close()
@@ -622,30 +651,10 @@ def send_message_to_uuid(uuid, message, organization_id=None):
         # Create a new event loop
         new_loop = asyncio.new_event_loop()
 
-        # Create a fresh channel layer within this new loop context
-        async def run_with_new_channel_layer():
-            if not isinstance(message, dict):
-                logger.exception(f"Message is not a dictionary: {message}")
-                return
-            channel_name = f"uuid_{uuid}"
-            # Get a fresh channel layer in this loop's context
-            channel_layer = get_channel_layer()
-            try:
-                event = {"type": "send_data", "data": message}
-                await channel_layer.group_send(channel_name, event)
-                if organization_id is not None:
-                    await channel_layer.group_send(
-                        f"uuid_org_{organization_id}_{uuid}", event
-                    )
-            except Exception as e:
-                logger.exception(
-                    f"websocket: Error sending message to channel {channel_name}: {str(e)}"
-                )
-                # raise e
-
         try:
-            # Run the coroutine in the new loop
-            new_loop.run_until_complete(run_with_new_channel_layer())
+            new_loop.run_until_complete(
+                send_message_to_uuid_async(uuid, message, organization_id)
+            )
         finally:
             # Clean up
             new_loop.close()
@@ -666,32 +675,10 @@ def broadcast_to_uuid(uuid, data, organization_id=None):
         # Create a new event loop
         new_loop = asyncio.new_event_loop()
 
-        # Create a fresh channel layer within this new loop context
-        async def run_with_new_channel_layer():
-            if not isinstance(data, dict):
-                logger.exception(f"Message is not a dictionary: {data}")
-                return
-            # Get a fresh channel layer in this loop's context
-            channel_layer = get_channel_layer()
-            try:
-                event = {
-                    "type": "send_data",
-                    "data": {"type": "message_type", "data": data, "uuid": uuid},
-                }
-                await channel_layer.group_send(f"uuid_{uuid}", event)
-                if organization_id is not None:
-                    await channel_layer.group_send(
-                        f"uuid_org_{organization_id}_{uuid}", event
-                    )
-            except Exception as e:
-                logger.exception(
-                    f"websocket: Error sending message to channel uuid {uuid}: {str(e)}"
-                )
-                # raise e
-
         try:
-            # Run the coroutine in the new loop
-            new_loop.run_until_complete(run_with_new_channel_layer())
+            new_loop.run_until_complete(
+                broadcast_to_uuid_async(uuid, data, organization_id)
+            )
         finally:
             # Clean up
             new_loop.close()

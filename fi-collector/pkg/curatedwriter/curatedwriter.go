@@ -20,10 +20,10 @@
 // value (the converter's normalizeUserIDType) that seeded the id's key.
 //
 // BEST-EFFORT, mirroring the Python posture. A curated-RMT write failure must
-// NEVER drop the span batch: Write swallows every error (logs, returns it for
-// the caller's awareness) and the caller ignores it. The periodic Django
-// backfill (ch25_backfill_curated_dimensions) reconciles any gap; PG / the span
-// store remain the systems of record.
+// NEVER drop the span batch: Write does not log; it returns the error and the
+// caller logs it. The writer retries and then dead-letters rows it could not
+// insert (chwriter.InsertBestEffort); the periodic Django backfill
+// (ch25_backfill_curated_dimensions) reconciles any gap left.
 //
 // VERSIONING. Both targets are ReplacingMergeTree(version) keyed on the entity
 // id, and `version` is a CH DateTime64(6,'UTC') (schema 017/018) — NOT the
@@ -41,6 +41,7 @@ package curatedwriter
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
@@ -213,10 +214,9 @@ func (b *Batch) Empty() bool {
 
 // Writer mirrors a Batch's curated identities into the CH `end_users` /
 // `trace_sessions` RMTs over the shared chwriter (one batched JSONEachRow insert
-// per non-empty target). It writes via chwriter.InsertBestEffort — a SINGLE POST,
-// NO retry, NO dead-letter — so a curated-RMT outage can neither stall the span
-// flush loop nor pollute the span dead-letter (see InsertBestEffort's doc). The
-// curated rows go to their OWN tables, never the pinned span table.
+// per non-empty target) via chwriter.InsertBestEffort: bounded retry, then the
+// curated dead-letter file, never the span one (see its doc). The curated rows
+// go to their OWN tables, never the pinned span table.
 type Writer struct {
 	w *chwriter.Writer
 }
@@ -229,8 +229,8 @@ func New(w *chwriter.Writer) *Writer {
 }
 
 // Write mirrors the batch's distinct curated identities into CH. BEST-EFFORT:
-// it returns the first insert error (for the caller's awareness / metrics) but
-// the CALLER MUST NOT let that error drop the span batch — the span insert is a
+// it returns every insert error, joined, for the caller's awareness, but the
+// CALLER MUST NOT let that error drop the span batch — the span insert is a
 // separate, already-completed operation. A nil batch or an empty one is a no-op.
 //
 // `now` is the version/first_seen timestamp (DateTime64(6,'UTC')); the caller
@@ -238,42 +238,37 @@ func New(w *chwriter.Writer) *Writer {
 // row's version and first_seen agree, matching the Python live path
 // (curated_writer.py _curated_*_to_row, where one `now` fills both).
 //
-// Both inserts are attempted even if the first fails, so an end_users hiccup
-// doesn't suppress the trace_sessions write (and the returned error is the
-// first one seen — enough to flag "something failed" without masking either).
+// Every insert is attempted even if an earlier one fails, so an end_users
+// hiccup doesn't suppress the later writes. Each joined error names its
+// table, and a later table's lost rows (chwriter.ErrDeadLetterWrite) are not
+// masked by an earlier table's error.
 func (cw *Writer) Write(ctx context.Context, b *Batch, now time.Time) error {
 	if b == nil || b.Empty() {
 		return nil
 	}
-	var firstErr error
+	var errs error
 	if eus := b.EndUsers(); len(eus) > 0 {
 		rows := make([]map[string]any, 0, len(eus))
 		for _, eu := range eus {
 			rows = append(rows, endUserRow(eu, now))
 		}
-		if err := cw.w.InsertBestEffort(ctx, tableEndUsers, rows); err != nil && firstErr == nil {
-			firstErr = err
-		}
+		errs = errors.Join(errs, cw.w.InsertBestEffort(ctx, tableEndUsers, rows))
 	}
 	if ss := b.Sessions(); len(ss) > 0 {
 		rows := make([]map[string]any, 0, len(ss))
 		for _, s := range ss {
 			rows = append(rows, sessionRow(s, now))
 		}
-		if err := cw.w.InsertBestEffort(ctx, tableTraceSessions, rows); err != nil && firstErr == nil {
-			firstErr = err
-		}
+		errs = errors.Join(errs, cw.w.InsertBestEffort(ctx, tableTraceSessions, rows))
 	}
 	if ts := b.Traces(); len(ts) > 0 {
 		rows := make([]map[string]any, 0, len(ts))
 		for _, t := range ts {
 			rows = append(rows, traceRow(t, now))
 		}
-		if err := cw.w.InsertBestEffort(ctx, tableTraces, rows); err != nil && firstErr == nil {
-			firstErr = err
-		}
+		errs = errors.Join(errs, cw.w.InsertBestEffort(ctx, tableTraces, rows))
 	}
-	return firstErr
+	return errs
 }
 
 // endUserRow maps an EndUser → a CH `end_users` JSONEachRow row, matching schema

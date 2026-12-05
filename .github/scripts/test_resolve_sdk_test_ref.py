@@ -3,7 +3,7 @@
 import contextlib
 import importlib.util
 import io
-import re
+import runpy
 import subprocess
 import unittest
 from pathlib import Path
@@ -71,6 +71,21 @@ class ResolverTests(unittest.TestCase):
         probe, seen = self.probe({"fix/tracing": (SHA, []), "dev": (OTHER_SHA, [])})
         self.assertEqual(resolver.choose_ref("", "fix/tracing", "dev", probe), (SHA, "fix/tracing"))
         self.assertEqual(seen, ["fix/tracing"])
+
+    def test_main_bound_queue_prefers_main_to_dev_and_ignores_synthetic_ref(self):
+        queue = "gh-readonly-queue/main/pr-42"
+        probe, seen = self.probe({queue: (SHA, []), "dev": (SHA, []), "main": (OTHER_SHA, [])})
+        with patch.dict(resolver.os.environ, {"GITHUB_EVENT_NAME": "merge_group", "HEAD_REF": queue,
+                                              "BASE_REF": queue, "QUEUE_BASE_REF": "refs/heads/main"}):
+            self.assertEqual(resolver.choose_ref("", *resolver.branch_inputs(), probe), (OTHER_SHA, "main"))
+        self.assertEqual(seen, ["main"])
+
+    def test_malformed_queue_base_fails_instead_of_qualifying_dev(self):
+        for ref in ("", "main", "refs/tags/main", "refs/heads/", "refs/heads/bad..name"):
+            with self.subTest(ref=ref), patch.dict(resolver.os.environ, {
+                "GITHUB_EVENT_NAME": "merge_group", "QUEUE_BASE_REF": ref,
+            }), self.assertRaises(resolver.InvalidRefError):
+                resolver.branch_inputs()
 
     def test_incomplete_default_branches_use_exact_bootstrap(self):
         probe, seen = self.probe({
@@ -206,11 +221,71 @@ class ResolverTests(unittest.TestCase):
                 probe("dev", "named")
         self.assertNotIn(secret, str(error.exception))
 
+    # A release-please pull request into main (#4548): the SDK has its own,
+    # unrelated release-please branch of the same name.
+    RELEASE_HEAD = "release-please--branches--main"
+    POINTER = "release/dev-5ed0640ef"
+
+    def test_release_please_into_main_uses_only_the_pointer(self):
+        probe, seen = self.probe({self.POINTER: (SHA, []), self.RELEASE_HEAD: (OTHER_SHA, []), "main": (OTHER_SHA, [])})
+        self.assertEqual(resolver.choose_ref("", self.RELEASE_HEAD, "main", probe, self.POINTER), (SHA, self.POINTER))
+        self.assertEqual(seen, [self.POINTER])
+
+    def test_pointer_is_held_to_explicit_rules(self):
+        cases = (({}, "does not exist"), ({self.POINTER: (SHA, ["sdkgen/local_api_key.py"])}, "lacks required"))
+        for results, message in cases:
+            probe, seen = self.probe({**results, "main": (OTHER_SHA, []), "dev": (OTHER_SHA, [])})
+            with self.subTest(message=message), self.assertRaisesRegex(resolver.ResolutionError, message):
+                resolver.choose_ref("", self.RELEASE_HEAD, "main", probe, self.POINTER)
+            self.assertEqual(seen, [self.POINTER])  # no dev, main or bootstrap fallback
+
+    def test_release_please_into_main_without_pointer_fails_before_any_probe(self):
+        probe, seen = self.probe({})
+        with self.assertRaisesRegex(resolver.ResolutionError, "needs the release pointer"):
+            resolver.choose_ref("", self.RELEASE_HEAD, "main", probe)
+        self.assertEqual(seen, [])
+
+    def test_release_please_name_is_never_probed(self):
+        for head, base in ((self.RELEASE_HEAD, "dev"), (self.RELEASE_HEAD, self.RELEASE_HEAD)):
+            probe, seen = self.probe({self.RELEASE_HEAD: (OTHER_SHA, []), "dev": (SHA, [])})
+            with self.subTest(head=head, base=base):
+                self.assertEqual(resolver.choose_ref("", head, base, probe), (SHA, "dev"))
+                self.assertEqual(seen, ["dev"])
+
+    def test_explicit_input_still_wins_for_a_release_pull_request(self):
+        probe, seen = self.probe({SHA: (SHA, [])})
+        self.assertEqual(resolver.choose_ref(SHA, self.RELEASE_HEAD, "main", probe, self.POINTER), (SHA, SHA))
+        self.assertEqual(seen, [SHA])
+
+    def test_pointer_is_validated_and_only_accepted_for_a_release_into_main(self):
+        probe, seen = self.probe({})
+        for value in ("release/dev-5ED0640EF", "release/dev-5ed0640", "dev"):
+            with self.subTest(pointer=value), self.assertRaisesRegex(resolver.ResolutionError, "Invalid release pointer"):
+                resolver.choose_ref("", self.RELEASE_HEAD, "main", probe, value)
+        for head, base in (("feature/x", "main"), (self.RELEASE_HEAD, "dev")):
+            with self.subTest(head=head, base=base), self.assertRaisesRegex(resolver.ResolutionError, "applies only"):
+                resolver.choose_ref("", head, base, probe, self.POINTER)
+        self.assertEqual(seen, [])
+
+    def test_main_passes_the_release_pointer_through(self):
+        env = {"GITHUB_EVENT_NAME": "pull_request", "HEAD_REF": self.RELEASE_HEAD, "BASE_REF": "main",
+               "SDK_REF_INPUT": "", "RELEASE_POINTER": self.POINTER, "GITHUB_OUTPUT": "/dev/null"}
+        with patch.dict("os.environ", env), patch.object(resolver, "choose_ref", return_value=(SHA, self.POINTER)) as chosen, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(resolver.main(), 0)
+        self.assertEqual(chosen.call_args.args[1:3], (self.RELEASE_HEAD, "main"))
+        self.assertEqual(chosen.call_args.args[4], self.POINTER)
+
     def test_script_only_changes_are_in_e2e_changes_gate(self):
-        workflow = Path(__file__).parents[1] / "workflows/e2e-ci.yml"
-        gate = workflow.read_text().split("            any:\n", 1)[1].split("      - id: always", 1)[0]
-        for path in [".github/scripts/resolve-sdk-test-ref.py", ".github/scripts/test_resolve_sdk_test_ref.py"]:
-            self.assertRegex(gate, r"(?m)^\s*-\s*['\"]" + re.escape(path) + r"['\"]\s*$")
+        scripts = Path(__file__).resolve().parent
+        workflow = (scripts.parent / "workflows/e2e-ci.yml").read_text()
+        self.assertIn("QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}", workflow)
+        self.assertIn("any: ${{ steps.filter.outputs.any }}", workflow)
+        self.assertIn('file=.github/scripts/ci_scope.py', workflow)
+        # The planner selects the entire suite unless a path is certified metadata.
+        metadata = runpy.run_path(str(scripts / "ci_scope.py"))["METADATA"]
+        for name in ("resolve-sdk-test-ref.py", "test_resolve_sdk_test_ref.py"):
+            self.assertNotIn(f".github/scripts/{name}".encode(), metadata)
 
 
 if __name__ == "__main__":

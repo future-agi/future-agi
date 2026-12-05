@@ -5,7 +5,6 @@ import statistics
 
 import pandas as pd
 import structlog
-from django.db import models
 from django.db.models import (
     Avg,
     Case,
@@ -53,6 +52,7 @@ from tracer.serializers.project_version import (
     ProjectVersionSerializer,
 )
 from tracer.services.clickhouse.v2 import get_reader
+from tracer.utils.bounded_csv import escape_csv_formula
 from tracer.utils.filters import ColType, FilterEngine
 from tracer.utils.helper import (
     get_default_project_version_config,
@@ -130,8 +130,8 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
 
         # Get base queryset with automatic filtering from mixin, then add an
         # explicit organization guard for ProjectVersion's indirect project FK.
-        query_Set = super().get_queryset().filter(
-            project__organization=request_organization
+        query_Set = (
+            super().get_queryset().filter(project__organization=request_organization)
         )
 
         if project_version_id:
@@ -228,9 +228,12 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             #       project_version winner scores — a P1 regression risk.
             # Deferred: shape-preservation refactor is out of scope for the
             # bulk migration chunk. Tracked as a follow-up.
+            # The winner is persisted: include newly written spans and eval results.
+            # EvalLogger subqueries inherit this outer query's primary alias.
             # Build the base query with all necessary annotations
             base_query = (
-                ObservationSpan.objects.filter(project=project)
+                ObservationSpan.objects.using("default")
+                .filter(project=project)
                 .values("project_version_id")
                 .annotate(
                     avg_latency_ms=Coalesce(
@@ -255,15 +258,18 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             project_config = project.config or get_default_project_version_config()
             # Add annotations for each eval metric dynamically
 
+            # This independent query also needs primary, including its ID subquery.
             # Get all eval configs from the project version
-            eval_configs = CustomEvalConfig.objects.filter(
-                id__in=EvalLogger.objects.filter(
-                    observation_span__project=project
+            eval_configs = (
+                CustomEvalConfig.objects.using("default")
+                .filter(
+                    id__in=EvalLogger.objects.filter(observation_span__project=project)
+                    .values("custom_eval_config_id")
+                    .distinct(),
+                    deleted=False,
                 )
-                .values("custom_eval_config_id")
-                .distinct(),
-                deleted=False,
-            ).select_related("eval_template")
+                .select_related("eval_template")
+            )
 
             # Add annotations for each eval metric dynamically
             for config in eval_configs:
@@ -539,9 +545,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
 
             # Get all eval configs from the project version
             eval_configs = CustomEvalConfig.objects.filter(
-                id__in=EvalLogger.objects.filter(
-                    observation_span__project=project
-                )
+                id__in=EvalLogger.objects.filter(observation_span__project=project)
                 .values("custom_eval_config_id")
                 .distinct(),
                 deleted=False,
@@ -1038,7 +1042,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                             reverse=(direction == "desc"),
                         )
 
-            df = pd.DataFrame(table_data)
+            df = pd.DataFrame(table_data).map(escape_csv_formula)
 
             # Convert to CSV buffer
             buffer = io.BytesIO()
@@ -1163,43 +1167,52 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
         try:
             project_version_id = self.request.data.get("project_version_id")
             annotation_values = self.request.data.get("annotation_values")
+            organization = _get_request_organization(self.request)
             project_version = ProjectVersion.objects.get(
                 _project_workspace_scope_q(self.request),
                 id=project_version_id,
-                project__organization=_get_request_organization(self.request),
+                project__organization=organization,
             )
 
             if not project_version:
                 raise Exception("Project version id is required")
 
+            # Labels may only come from the caller's organization and workspace.
+            label_ids = None
+            if isinstance(annotation_values, dict) and "labels" in annotation_values:
+                label_ids = {str(label_id) for label_id in annotation_values["labels"]}
+                found_labels = AnnotationsLabels.no_workspace_objects.filter(
+                    _project_workspace_scope_q(self.request, project_prefix=""),
+                    id__in=label_ids,
+                    organization=organization,
+                ).count()
+                if found_labels != len(label_ids):
+                    return self._gm.bad_request("Annotation label not found")
+
             curr_annotation = project_version.annotations
 
             if curr_annotation is None:
                 if annotation_values is not None:
-                    annotation_values["organization"] = _get_request_organization(
-                        self.request
-                    )
+                    annotation_values["organization"] = organization
                     serializer = AnnotationProjectVersionMapperSerializer(
                         data=annotation_values
                     )
                     if serializer.is_valid():
-                        annotation = serializer.save(
-                            organization=_get_request_organization(self.request)
-                        )
+                        annotation = serializer.save(organization=organization)
                     else:
                         return self._gm.bad_request(serializer.errors)
                 else:
                     raise Exception("Annotation details are required")
             else:
-                for key, value in annotation_values.items():
-                    if hasattr(curr_annotation, key):
-                        field = getattr(curr_annotation, key)
-                        if isinstance(
-                            field, models.Manager
-                        ):  # Check if it's a many-to-many field
-                            field.set(value)  # Use set() for many-to-many fields
-                        else:
-                            setattr(curr_annotation, key, value)
+                if not isinstance(annotation_values, dict):
+                    raise Exception("Annotation details are required")
+                if curr_annotation.organization_id != organization.id:
+                    return self._gm.bad_request("Annotation not found")
+                # Only the name and the label set can change here.
+                if "name" in annotation_values:
+                    curr_annotation.name = annotation_values["name"]
+                if label_ids is not None:
+                    curr_annotation.labels.set(label_ids)
                 curr_annotation.save()
                 annotation = curr_annotation
 
@@ -1255,8 +1268,12 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             # ``project=project_version.project``, so the org/workspace
             # gate is preserved through the trace_ids pre-step.
             trace_ids_str = [str(tid) for tid in trace_ids]
+            # Pinned to the version's project: the same trace id can exist in
+            # another project, whose spans must not enter these metrics.
             with get_reader() as reader:
-                ch_spans = reader.list_by_trace_ids(trace_ids_str)
+                ch_spans = reader.list_by_trace_ids(
+                    trace_ids_str, project_id=str(project_version.project_id)
+                )
 
             # CH stores parent_span_id as non-nullable String (schema 001);
             # root spans have an empty string. Mirror the original
@@ -1275,18 +1292,12 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                 for s in ch_spans
                 if s.parent_span_id == "" and s.latency_ms is not None
             ]
-            costs_with_value = [
-                float(s.cost) for s in ch_spans if s.cost is not None
-            ]
+            costs_with_value = [float(s.cost) for s in ch_spans if s.cost is not None]
             tokens_with_value = [
-                int(s.total_tokens)
-                for s in ch_spans
-                if s.total_tokens is not None
+                int(s.total_tokens) for s in ch_spans if s.total_tokens is not None
             ]
 
-            latency_mean = (
-                statistics.fmean(root_latencies) if root_latencies else 0
-            )
+            latency_mean = statistics.fmean(root_latencies) if root_latencies else 0
             # ``statistics.pstdev`` matches Django's default ``StdDev``,
             # which is **population** stddev (``STDDEV_POP``) — see
             # django/db/models/aggregates.py::StdDev.__init__ where
@@ -1296,19 +1307,11 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             # n<2 without raising, so the explicit ``if root_latencies else
             # 0`` guard stays only to preserve the downstream divide-by-
             # zero protection at the z-score sites.
-            latency_std = (
-                statistics.pstdev(root_latencies) if root_latencies else 0
-            )
+            latency_std = statistics.pstdev(root_latencies) if root_latencies else 0
             cost_mean = (
-                round(statistics.fmean(costs_with_value), 6)
-                if costs_with_value
-                else 0
+                round(statistics.fmean(costs_with_value), 6) if costs_with_value else 0
             )
-            cost_std = (
-                statistics.pstdev(costs_with_value)
-                if costs_with_value
-                else 0
-            )
+            cost_std = statistics.pstdev(costs_with_value) if costs_with_value else 0
             avg_tokens = (
                 round(statistics.fmean(tokens_with_value), 2)
                 if tokens_with_value
@@ -1500,9 +1503,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             # Get configuration objects once
             eval_configs = list(
                 CustomEvalConfig.objects.filter(
-                    id__in=EvalLogger.objects.filter(
-                        observation_span__project=project
-                    )
+                    id__in=EvalLogger.objects.filter(observation_span__project=project)
                     .values("custom_eval_config_id")
                     .distinct(),
                     deleted=False,

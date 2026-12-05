@@ -2022,6 +2022,100 @@ describe("trace custom-property request pagination", () => {
   });
 });
 
+// A link scope (or any filter change) replaces the trace list's datasource.
+// The replaced one closes over the previous filters but would read the new
+// cursor generation, so a late call to it must not list, or the current
+// datasource's first page would join that unscoped load.
+describe("trace grid replaced datasource", () => {
+  const linkItem = {
+    column_id: "skill.version_id",
+    filter_config: {
+      col_type: "SKILL",
+      filter_type: "text",
+      filter_op: "equals",
+      filter_value: "0b6f2c1e-4a5d-4c3b-9e8f-1a2b3c4d5e6f",
+    },
+  };
+
+  beforeEach(() => {
+    getMock.mockReset();
+    gridState.api = null;
+    gridState.props = null;
+    resetMetricIds.mockReset();
+  });
+
+  const renderReplaced = async () => {
+    const ref = React.createRef();
+    const props = baseProps();
+    const view = render(
+      renderGridSubject({ kind: "trace", ref, props, filters: props.filters }),
+    );
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    const replaced = gridState.props.serverSideDatasource;
+    view.rerender(
+      renderGridSubject({
+        kind: "trace",
+        ref,
+        props: { ...props, extraFilters: [linkItem] },
+        filters: props.filters,
+      }),
+    );
+    await waitFor(() =>
+      expect(gridState.props.serverSideDatasource).not.toBe(replaced),
+    );
+    return { replaced, current: gridState.props.serverSideDatasource };
+  };
+
+  it("fails a late read of the replaced datasource and lists the current filters", async () => {
+    getMock.mockResolvedValue(listResponse());
+    const { replaced, current } = await renderReplaced();
+
+    const stale = makeParams();
+    stale.api.getGridOption = vi.fn(() => current);
+    stale.api.setGridOption = vi.fn();
+    gridState.api = stale.api;
+    await act(async () => {
+      await replaced.getRows(stale);
+    });
+    expect(stale.fail).toHaveBeenCalledOnce();
+    expect(stale.success).not.toHaveBeenCalled();
+    expect(getMock).not.toHaveBeenCalled();
+
+    const firstPage = makeParams();
+    await getRows(firstPage);
+    expect(getMock).toHaveBeenCalledOnce();
+    expect(getMock.mock.calls[0][1].params.filters).toContain(
+      linkItem.filter_config.filter_value,
+    );
+    expect(firstPage.success).toHaveBeenCalledOnce();
+    // AG Grid already held the current datasource: nothing to hand over. The
+    // hand-over check runs on a 0 ms timer; wait for it to read the option so
+    // the assertion below runs after it, not before.
+    await waitFor(() => expect(stale.api.getGridOption).toHaveBeenCalled());
+    expect(stale.api.setGridOption).not.toHaveBeenCalled();
+  });
+
+  it("hands AG Grid the current datasource when it still holds the replaced one", async () => {
+    const { replaced, current } = await renderReplaced();
+
+    const stale = makeParams();
+    stale.api.getGridOption = vi.fn(() => replaced);
+    stale.api.setGridOption = vi.fn();
+    gridState.api = stale.api;
+    await act(async () => {
+      await replaced.getRows(stale);
+    });
+    expect(stale.fail).toHaveBeenCalledOnce();
+    expect(getMock).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(stale.api.setGridOption).toHaveBeenCalledWith(
+        "serverSideDatasource",
+        current,
+      ),
+    );
+  });
+});
+
 describe("trace grid empty-state lifecycle", () => {
   beforeEach(() => {
     getMock.mockReset();

@@ -13,6 +13,7 @@ import pytest
 from django.db import connection
 from rest_framework import status
 
+from accounts.models import OrgApiKey
 from model_hub.models.choices import DatasetSourceChoices, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import EvalTemplate
@@ -21,6 +22,10 @@ from simulate.models.eval_config import SimulateEvalConfig
 from simulate.models.run_test import RunTest
 from simulate.models.simulator_agent import SimulatorAgent
 from simulate.models.test_execution import CallExecution, TestExecution
+from simulate.services.run_results_v3_scoring import (
+    judge_stored_eval,
+    resolve_eval_scoring_spec,
+)
 from simulate.utils.sql_query import get_kpi_eval_metrics_query, get_kpi_metrics_query
 
 # ============================================================================
@@ -238,6 +243,41 @@ def eval_call_executions(db, test_execution, scenario):
     calls.append(ce2)
 
     return calls, metric_id_1, metric_id_2
+
+
+@pytest.fixture
+def reversed_eval_config(db, organization, run_test):
+    """A percentage eval set to reverse its output."""
+    template = EvalTemplate.objects.create(
+        name="Reversed Accuracy",
+        config={},
+        organization=organization,
+        output_type_normalized="percentage",
+    )
+    return SimulateEvalConfig.objects.create(
+        name="Reversed Accuracy",
+        eval_template=template,
+        run_test=run_test,
+        config={"run_config": {"reverse_output": True, "pass_threshold": 0.5}},
+    )
+
+
+def _seed_reversed_outputs(test_execution, scenario, eval_config, outputs):
+    for i, (output, output_type) in enumerate(outputs):
+        CallExecution.objects.create(
+            test_execution=test_execution,
+            scenario=scenario,
+            phone_number=f"+840000000{i}",
+            status="completed",
+            eval_outputs={
+                str(eval_config.id): {
+                    "name": "Reversed Accuracy",
+                    "output": output,
+                    "output_type": output_type,
+                    "status": "completed",
+                },
+            },
+        )
 
 
 # ============================================================================
@@ -653,6 +693,72 @@ class TestGetKpiEvalMetricsQuery:
         # The malformed score is ignored; avg of 0.8*100 and 0.6*100 is 70.0.
         assert float(score_rows[0][3]) == 70.0
 
+    def test_reversed_score_matches_run_results(
+        self, reversed_eval_config, test_execution, scenario
+    ):
+        """A score eval set to reverse its output averages 1 - raw, the same
+        score run results show for each call."""
+        eval_id = str(reversed_eval_config.id)
+        _seed_reversed_outputs(
+            test_execution,
+            scenario,
+            reversed_eval_config,
+            [(0.9, "score"), ({"score": 0.9}, "score")],
+        )
+
+        query, params = get_kpi_eval_metrics_query(test_execution.id)
+        with connection.cursor() as cursor:
+            cursor.execute(query, params)
+            rows = cursor.fetchall()
+
+        score_rows = [r for r in rows if r[0] == eval_id and r[2] == "score"]
+        assert len(score_rows) == 1
+        # Raw 0.9 reversed is 0.1, so the average is 10.0, not 90.0.
+        avg_value = float(score_rows[0][3])
+        assert avg_value == 10.0
+
+        # Run results judge each call by the same scoring spec.
+        spec = resolve_eval_scoring_spec(reversed_eval_config)
+        judgements = [
+            judge_stored_eval(call.eval_outputs[eval_id], spec)
+            for call in CallExecution.objects.filter(test_execution=test_execution)
+        ]
+        assert [j.outcome for j in judgements] == ["failed", "failed"]
+        for judgement in judgements:
+            assert avg_value == pytest.approx(judgement.score * 100)
+
+    def test_reversed_score_eval_summary_matches_kpi(self, reversed_eval_config):
+        """The eval summary reverses a stored score by the same rule, so its
+        average and percentiles read 10.0 where the KPI average does."""
+        from simulate.utils.eval_summary import _calculate_score_stats
+
+        outputs = [{"output": 0.9, "output_type": "score"}] * 2
+        stats = _calculate_score_stats(reversed_eval_config, outputs)
+
+        assert stats["avg_score"] == 10.0
+        assert stats["output"]["p50"] == 10.0
+        assert stats["output"]["p100"] == 10.0
+
+    def test_reversed_eval_keeps_stored_pass_fail_verdict(
+        self, reversed_eval_config, test_execution, scenario
+    ):
+        """A stored Pass/Fail verdict is already final, so it is not flipped."""
+        _seed_reversed_outputs(
+            test_execution,
+            scenario,
+            reversed_eval_config,
+            [("Passed", "Pass/Fail"), ("Passed", "Pass/Fail")],
+        )
+
+        query, params = get_kpi_eval_metrics_query(test_execution.id)
+        with connection.cursor() as cursor:
+            cursor.execute(query, params)
+            rows = cursor.fetchall()
+
+        pass_fail_rows = [r for r in rows if r[2] == "Pass/Fail"]
+        assert len(pass_fail_rows) == 1
+        assert float(pass_fail_rows[0][3]) == 100.0
+
     def test_fully_errored_pass_fail_emits_zero_row(self, test_execution, scenario):
         """Pass/Fail metric where every entry errored still shows up as a
         scalar row with NULL avg, so the handler renders a 0% bar instead
@@ -963,9 +1069,9 @@ class TestRunTestKPIsViewAPI:
         data = response.json()
         assert data["agent_type"] == AgentDefinition.AgentTypeChoices.VOICE
         assert data["completed_calls"] == 2
-        assert (
-            data["connected_calls"] == 3
-        ), "connected_voice_calls counts the failed-but-connected call too"
+        assert data["connected_calls"] == 3, (
+            "connected_voice_calls counts the failed-but-connected call too"
+        )
         assert data["completed_calls"] != data["connected_calls"], (
             "the two numbers must differ here, or this test could not catch "
             '"completed_calls": connected_calls replacing the real column'
@@ -1017,6 +1123,85 @@ class TestRunTestKPIsViewAPI:
         assert "avg_quality_check" in data  # Pass/Fail → avg_quality_check
         assert "avg_accuracy" in data  # score → avg_accuracy
 
+    def test_kpi_reversed_score_eval(
+        self, auth_client, reversed_eval_config, test_execution, scenario
+    ):
+        """The Runs tab average for a reversed score eval uses 1 - raw and
+        matches the per-eval score on the run results page."""
+        _seed_reversed_outputs(
+            test_execution,
+            scenario,
+            reversed_eval_config,
+            [(0.9, "score"), (0.9, "score")],
+        )
+
+        response = auth_client.get(
+            f"/simulate/test-executions/{test_execution.id}/kpis/"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        kpi_avg = response.json()["avg_reversed_accuracy"]
+        assert kpi_avg == 10.0
+
+        analytics = auth_client.get(
+            f"/simulate/v3/test-executions/{test_execution.id}/analytics/"
+        )
+        assert analytics.status_code == status.HTTP_200_OK
+        evaluation = next(
+            item
+            for item in analytics.json()["evaluations"]
+            if item["id"] == str(reversed_eval_config.id)
+        )
+        # Both views agree every call failed and on the eval's average score.
+        assert (evaluation["passed"], evaluation["failed"]) == (0, 2)
+        assert kpi_avg == pytest.approx(evaluation["average_score"] * 100)
+
+    def test_sdk_analytics_reversed_score_eval(
+        self,
+        api_client,
+        organization,
+        user,
+        reversed_eval_config,
+        test_execution,
+        scenario,
+    ):
+        """SDK analytics reports one average for a reversed score eval: the
+        eval summary and the SQL eval averages both use 1 - raw."""
+        api_key = OrgApiKey.objects.create(
+            organization=organization,
+            user=user,
+            api_key="kpi_reversed_score_api_key",
+            secret_key="kpi_reversed_score_secret_key",
+            name="KPI reversed score key",
+            enabled=True,
+            type="user",
+        )
+        api_client.credentials(
+            HTTP_X_API_KEY=api_key.api_key, HTTP_X_SECRET_KEY=api_key.secret_key
+        )
+        _seed_reversed_outputs(
+            test_execution,
+            scenario,
+            reversed_eval_config,
+            [(0.9, "score"), (0.9, "score")],
+        )
+
+        response = api_client.get(
+            "/sdk/api/v1/simulation/analytics/",
+            {"execution_id": str(test_execution.id)},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        (config_stats,) = [
+            config
+            for template in result["eval_results"]
+            for config in template["result"]
+            if config["id"] == str(reversed_eval_config.id)
+        ]
+        assert config_stats["avg_score"] == 10.0
+        assert result["eval_averages"]["avg_reversed_accuracy"] == 10.0
+
     def test_kpi_choice_metric_uses_template_labels_when_config_omits_choices(
         self, auth_client, organization, run_test, scenario, test_execution
     ):
@@ -1052,7 +1237,13 @@ class TestRunTestKPIsViewAPI:
         metric = response.json()["politeness"]
         assert metric["Excellent"] == 1
         assert metric["Impolite"] == 1
-        assert metric["choices"] == ["Excellent", "Good", "Neutral", "Impolite", "Hostile"]
+        assert metric["choices"] == [
+            "Excellent",
+            "Good",
+            "Neutral",
+            "Impolite",
+            "Hostile",
+        ]
 
     def test_kpi_choice_metric_uses_legacy_binding_labels(
         self, auth_client, organization, run_test, scenario, test_execution

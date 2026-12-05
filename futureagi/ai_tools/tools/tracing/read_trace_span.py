@@ -11,6 +11,7 @@ from ai_tools.formatting import (
     truncate,
 )
 from ai_tools.registry import register_tool
+from ai_tools.tools.tracing._scope import project_scope_q
 
 # Spans larger than this are truncated (head+tail) unless exact=True
 LARGE_SPAN_THRESHOLD = 3000
@@ -58,12 +59,11 @@ class ReadTraceSpanTool(BaseTool):
         from tracer.models.trace import Trace
         from tracer.services.clickhouse.v2 import get_reader
 
-        # Verify trace access
+        # Verify trace access: the trace's project must be in the caller's
+        # organization and workspace; a trace outside them answers like an
+        # unknown id.
         try:
-            Trace.objects.get(
-                id=params.trace_id,
-                project__organization=context.organization,
-            )
+            trace = Trace.objects.get(project_scope_q(context), id=params.trace_id)
         except Trace.DoesNotExist:
             return ToolResult.not_found("Trace", str(params.trace_id))
 
@@ -72,8 +72,12 @@ class ReadTraceSpanTool(BaseTool):
         # .values_list("id", "name") + multiple subsequent .get() calls.
         # Loading once and indexing in Python avoids 1-4 extra CH round-trips
         # for the id/exact-name/case-insensitive-name fallback chain.
+        # Scoped to the verified trace's project: the same trace id can exist
+        # in another project or organization.
         with get_reader() as reader:
-            ch_spans = reader.list_by_trace(str(params.trace_id))
+            ch_spans = reader.list_by_trace(
+                str(params.trace_id), project_id=str(trace.project_id)
+            )
         all_spans = [(s.id, s.name) for s in ch_spans]
         valid_ids = {str(sid) for sid, _ in all_spans}
         valid_names = {name: str(sid) for sid, name in all_spans if name}

@@ -760,6 +760,148 @@ class TestRemoveItems:
 
 
 # ---------------------------------------------------------------------------
+# 2A.3b – Generic item updates
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+class TestQueueItemGenericUpdate:
+    def _add_item(self, auth_client, queue, rows):
+        resp = auth_client.post(
+            add_items_url(queue),
+            {"items": [{"source_type": "dataset_row", "source_id": str(rows[0].id)}]},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        return QueueItem.objects.get(queue_id=queue, dataset_row=rows[0], deleted=False)
+
+    def _annotator_client(self, queue, organization, workspace):
+        from accounts.models.user import User
+        from conftest import WorkspaceAwareAPIClient
+        from tfc.constants.roles import OrganizationRoles
+
+        annotator_user = User.objects.create_user(
+            email=f"queue-update-annotator-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Queue Update Annotator",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        AnnotationQueueAnnotator.objects.create(
+            queue_id=queue,
+            user=annotator_user,
+            role=AnnotatorRole.ANNOTATOR.value,
+            roles=[AnnotatorRole.ANNOTATOR.value],
+        )
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=annotator_user)
+        client.set_workspace(workspace)
+        return client
+
+    def test_annotator_cannot_set_review_fields(
+        self, auth_client, queue, dataset_with_rows, organization, workspace
+    ):
+        _, rows = dataset_with_rows
+        item = self._add_item(auth_client, queue, rows)
+        annotator_client = self._annotator_client(queue, organization, workspace)
+
+        resp = annotator_client.patch(
+            item_detail_url(queue, item.id),
+            {"review_status": "approved"},
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN
+        item.refresh_from_db()
+        assert item.review_status is None
+        assert item.reviewed_by_id is None
+        assert item.reviewed_at is None
+        annotator_client.stop_workspace_injection()
+
+    def test_annotator_cannot_update_item_status(
+        self, auth_client, queue, dataset_with_rows, organization, workspace
+    ):
+        _, rows = dataset_with_rows
+        item = self._add_item(auth_client, queue, rows)
+        original_status = item.status
+        annotator_client = self._annotator_client(queue, organization, workspace)
+
+        patch_resp = annotator_client.patch(
+            item_detail_url(queue, item.id),
+            {"status": "completed"},
+            format="json",
+        )
+        put_resp = annotator_client.put(
+            item_detail_url(queue, item.id),
+            {"source_type": "dataset_row", "status": "completed"},
+            format="json",
+        )
+
+        assert patch_resp.status_code == status.HTTP_403_FORBIDDEN
+        assert put_resp.status_code == status.HTTP_403_FORBIDDEN
+        item.refresh_from_db()
+        assert item.status == original_status
+        assert original_status != "completed"
+        annotator_client.stop_workspace_injection()
+
+    def test_manager_cannot_write_review_fields_directly(
+        self, auth_client, queue, dataset_with_rows, user
+    ):
+        _, rows = dataset_with_rows
+        item = self._add_item(auth_client, queue, rows)
+
+        resp = auth_client.patch(
+            item_detail_url(queue, item.id),
+            {"review_status": "approved", "reviewed_by": str(user.id)},
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "review_status" in str(resp.data)
+        item.refresh_from_db()
+        assert item.review_status is None
+        assert item.reviewed_by_id is None
+        assert item.reviewed_at is None
+
+    def test_manager_cannot_write_reservation_fields_directly(
+        self, auth_client, queue, dataset_with_rows, user
+    ):
+        _, rows = dataset_with_rows
+        item = self._add_item(auth_client, queue, rows)
+
+        resp = auth_client.patch(
+            item_detail_url(queue, item.id),
+            {
+                "reserved_by": str(user.id),
+                "reservation_expires_at": (
+                    timezone.now() + timedelta(hours=1)
+                ).isoformat(),
+            },
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        item.refresh_from_db()
+        assert item.reserved_by_id is None
+        assert item.reservation_expires_at is None
+
+    def test_manager_can_update_priority(self, auth_client, queue, dataset_with_rows):
+        _, rows = dataset_with_rows
+        item = self._add_item(auth_client, queue, rows)
+
+        resp = auth_client.patch(
+            item_detail_url(queue, item.id),
+            {"priority": 3},
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert resp.data["priority"] == 3
+        item.refresh_from_db()
+        assert item.priority == 3
+
+
+# ---------------------------------------------------------------------------
 # 2A.4 – Model Validation
 # ---------------------------------------------------------------------------
 

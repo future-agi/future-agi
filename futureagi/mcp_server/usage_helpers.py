@@ -9,6 +9,7 @@ from mcp_server.models.connection import MCPConnection
 from mcp_server.models.session import MCPSession
 from mcp_server.models.tool_config import MCPToolGroupConfig
 from mcp_server.models.usage import MCPUsageRecord
+from tfc.ee_gating import FeatureUnavailable, check_ee_feature
 
 logger = structlog.get_logger(__name__)
 
@@ -85,6 +86,19 @@ def get_enabled_tools(connection):
 
     enabled_groups = config.enabled_groups
     disabled_tools = set(config.disabled_tools or [])
+    entitled = {}
+
+    def has_entitlement(feature):
+        # The same check the tool's REST view makes, so a tool the plan lacks
+        # is neither listed nor callable. A denial, including an entitlement
+        # service that cannot answer, hides the tool.
+        if feature not in entitled:
+            try:
+                check_ee_feature(feature, org_id=str(connection.organization_id))
+                entitled[feature] = True
+            except FeatureUnavailable:
+                entitled[feature] = False
+        return entitled[feature]
 
     enabled_tool_names = set()
     for tool in registry.list_all():
@@ -92,6 +106,7 @@ def get_enabled_tools(connection):
             tool.group in enabled_groups
             and tool.name not in disabled_tools
             and tool.is_available()
+            and (tool.entitlement is None or has_entitlement(tool.entitlement))
         ):
             enabled_tool_names.add(tool.name)
 
@@ -116,35 +131,61 @@ class _UUIDEncoder(json.JSONEncoder):
             return str(obj)
 
 
-def _sanitize_params(params):
-    """Serialize audit parameters without persisting provider credentials."""
-    if params is None:
-        return {}
+REDACTED = "[Filtered]"
+
+
+def _param_name(key: object) -> str:
+    return str(key).lower().replace("-", "_")
+
+
+def _secret_param(key: object) -> bool:
     from tfc.logging.sentry import SENSITIVE_KEY_SUBSTRINGS
 
-    def redact(value):
-        if isinstance(value, dict):
-            return {
-                key: (
-                    "[Filtered]"
-                    if any(
-                        part in key.lower().replace("-", "_")
-                        for part in (
-                            *SENSITIVE_KEY_SUBSTRINGS,
-                            "credential",
-                            "headers",
-                            "config_json",
-                        )
-                    )
-                    else redact(item)
-                )
-                for key, item in value.items()
-            }
-        if isinstance(value, list):
-            return [redact(item) for item in value]
-        return value
+    name = _param_name(key)
+    return any(
+        part in name
+        for part in (*SENSITIVE_KEY_SUBSTRINGS, "credential", "headers", "config_json")
+    )
 
-    return redact(json.loads(json.dumps(params, cls=_UUIDEncoder)))
+
+def _value_map_param(key: object) -> bool:
+    # One rule for usage records and Sentry, so neither keeps what the other drops.
+    from tfc.logging.sentry import is_value_map_key
+
+    return is_value_map_key(key)
+
+
+def is_redacted_param(key: object) -> bool:
+    """Whether a parameter's value is kept out of audit records and error text."""
+    return _value_map_param(key) or _secret_param(key)
+
+
+def redact_params(value: object) -> object:
+    """Filter credentials whole, and every value of an env or values map, at any depth."""
+    if isinstance(value, dict):
+        redacted: dict[object, object] = {}
+        for key, item in value.items():
+            if _value_map_param(key):
+                redacted[key] = (
+                    dict.fromkeys(item, REDACTED)
+                    if isinstance(item, dict)
+                    else REDACTED
+                )
+            elif _secret_param(key):
+                redacted[key] = REDACTED
+            else:
+                redacted[key] = redact_params(item)
+        return redacted
+    if isinstance(value, list):
+        return [redact_params(item) for item in value]
+    return value
+
+
+def _sanitize_params(params):
+    """Serialize audit parameters without persisting credentials or env values."""
+    if params is None:
+        return {}
+    return redact_params(json.loads(json.dumps(params, cls=_UUIDEncoder)))
 
 
 def record_usage(session, tool_name, tool_group, params, status, error_msg, latency_ms):

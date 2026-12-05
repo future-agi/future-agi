@@ -48,6 +48,7 @@ import {
   useSaveErrorFeedAlert,
   useTestErrorFeedAlert,
 } from "src/api/errorFeed/alerts";
+import { LoadingScreen } from "src/components/loading-screen";
 
 const TRIGGERS = [
   { value: "new_issue", label: "A new issue is created" },
@@ -87,10 +88,8 @@ function readReturningDraft() {
     return null;
   try {
     const draft = JSON.parse(sessionStorage.getItem(ALERT_DRAFT_KEY) || "null");
-    sessionStorage.removeItem(ALERT_DRAFT_KEY);
     return draft && typeof draft === "object" ? draft : null;
   } catch {
-    sessionStorage.removeItem(ALERT_DRAFT_KEY);
     return null;
   }
 }
@@ -640,13 +639,17 @@ function AlertRuleForm({ rule, draft, onClose }) {
                 values.length ? labels(values) : placeholder("Any status")
               }
             >
-              {["escalating", "for_review", "acknowledged", "resolved"].map(
-                (value) => (
-                  <MenuItem key={value} value={value}>
-                    {optionLabel(value)}
-                  </MenuItem>
-                ),
-              )}
+              {[
+                "escalating",
+                "reopened",
+                "for_review",
+                "acknowledged",
+                "resolved",
+              ].map((value) => (
+                <MenuItem key={value} value={value}>
+                  {optionLabel(value)}
+                </MenuItem>
+              ))}
             </Select>
             {fieldErrors.statuses && (
               <FormHelperText>{fieldErrors.statuses}</FormHelperText>
@@ -1036,6 +1039,16 @@ function SectionTitle({ step, title, subtitle }) {
 export default function ErrorFeedAlerts() {
   const navigate = useNavigate();
   const [returningDraft] = useState(readReturningDraft);
+  useEffect(() => {
+    if (!new URLSearchParams(window.location.search).has("resume_alert"))
+      return;
+    // Consume only after commit: a discarded render must still find the draft.
+    try {
+      sessionStorage.removeItem(ALERT_DRAFT_KEY);
+    } catch {
+      // Unavailable storage must not prevent using the already restored form.
+    }
+  }, [returningDraft]);
   const alertsQuery = useErrorFeedAlerts();
   const { data: rawRules = [], isLoading, isError } = alertsQuery;
   const rules = useMemo(
@@ -1118,11 +1131,7 @@ export default function ErrorFeedAlerts() {
           minHeight: 0,
         }}
       >
-        {isLoading && (
-          <Box display="flex" justifyContent="center" py={8}>
-            <CircularProgress />
-          </Box>
-        )}
+        {isLoading && <LoadingScreen compact />}
         {isError && (
           <MuiAlert severity="error">
             Could not load Error Feed alert rules.

@@ -150,12 +150,14 @@ from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tfc.utils.parse_errors import parse_serialized_errors
 from tfc.utils.storage import (
+    MediaToolUnavailable,
     convert_image_from_url_to_base64,
     detect_audio_format,
     download_document_from_url,
     upload_audio_to_s3_duration,
     upload_document_to_s3,
     upload_image_to_s3,
+    upload_key_prefix,
 )
 
 # Module-level ThreadPoolExecutor for background tasks that use instance methods
@@ -269,6 +271,15 @@ def handle_media(item: dict, model_name: str):
                 "input_audio": {"data": encoded_string, "format": audio_type},
             }
 
+        except MediaToolUnavailable as exc:
+            if model_mode == "stt":
+                # Speech-to-text reads the audio_url item itself and sends the
+                # audio unconverted when ffmpeg is missing (RunPrompt STT).
+                logger.warning("stt_audio_not_converted", reason=str(exc))
+                return item
+            # Names the missing ffmpeg and the image to use; a None item would
+            # fail later with an unrelated error.
+            raise
         except (KeyError, ValueError) as e:
             logger.error(f"Data processing error: {e}")
         except Exception as e:
@@ -619,6 +630,9 @@ class UploadFileView(APIView):
             media_type = validated_data["type"]
             urls = []
             org_id = self._request_organization_id(request)
+            # Keys name the uploading organization (tempcust/<org_id>/...), so a
+            # script scenario can load only its own organization's upload.
+            key_prefix = upload_key_prefix(org_id)
             if media_type in ["image", "audio", "pdf", "text"]:
                 upload_func = (
                     upload_image_to_s3
@@ -644,12 +658,14 @@ class UploadFileView(APIView):
                                     item,
                                     bucket_name="fi-customer-data-dev",
                                     org_id=org_id,
+                                    key_prefix=key_prefix,
                                 )
                             else:
                                 url = upload_func(
                                     item,
                                     bucket_name="fi-customer-data-dev",
                                     org_id=org_id,
+                                    key_prefix=key_prefix,
                                 )
                             file_name = self._file_name_with_extension(file_name, url)
                             urls.append({"url": url, "file_name": file_name})
@@ -1232,14 +1248,17 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             if prompt_folder:
                 try:
-                    prompt_folder = PromptFolder.no_workspace_objects.get(
+                    prompt_folder = PromptFolder.no_workspace_objects.filter(
+                        request_workspace_filter(request),
                         id=prompt_folder,
                         organization=getattr(self.request, "organization", None)
                         or self.request.user.organization,
                         deleted=False,
-                    )
+                    ).first()
                 except Exception as e:
                     return self._gm.bad_request(f"Prompt folder not found: {str(e)}")
+                if prompt_folder is None:
+                    return self._gm.bad_request("Prompt folder not found")
 
             if not prompt_name:
                 # Find the next available number for Untitled-N
@@ -2032,11 +2051,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                 except ImportError:
                                     emit = None
 
-                                if (
-                                    emit is not None
-                                    and UsageEvent is not None
-                                    and BillingEventType is not None
-                                ):
+                                if emit is not None and UsageEvent is not None:
                                     emit(
                                         UsageEvent(
                                             org_id=str(organization.id),
@@ -2254,11 +2269,15 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             )
 
             kb = None
-            if new_config.get("kb_id", None):
-                try:
-                    kb = KnowledgeBaseFile.objects.get(id=new_config.get("kb_id"))
-                except KnowledgeBaseFile.DoesNotExist:
-                    pass
+            kb_id = new_config.get("kb_id", None)
+            if kb_id:
+                kb = KnowledgeBaseFile.no_workspace_objects.filter(
+                    request_workspace_filter(request),
+                    id=kb_id,
+                    organization=template.organization,
+                ).first()
+                if kb is None:
+                    return self._gm.bad_request("Knowledge base not found")
             normalized_config = normalize_eval_runtime_config(
                 eval_template.config,
                 {
@@ -2286,9 +2305,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 prompt_eval.mapping = new_config.get("mapping", {})
                 prompt_eval.config = normalized_config
                 prompt_eval.kb = kb
-                prompt_eval.error_localizer = new_config.get(
-                    "error_localizer", False
-                )
+                prompt_eval.error_localizer = new_config.get("error_localizer", False)
                 prompt_eval.save(
                     update_fields=[
                         "name",

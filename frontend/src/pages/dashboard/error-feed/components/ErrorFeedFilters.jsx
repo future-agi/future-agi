@@ -13,16 +13,14 @@ import {
 import Iconify from "src/components/iconify";
 import SelectionBar from "src/components/selection-bar";
 import { FilterButton } from "src/components/filter";
-import {
-  useObserveProjectList,
-  useUpdateErrorFeedIssue,
-} from "src/api/errorFeed/error-feed";
+import { useUpdateErrorFeedIssue } from "src/api/errorFeed/error-feed";
 import { useErrorFeedStore } from "../store";
 import PropTypes from "prop-types";
 
 const STATUS_OPTIONS = [
   { value: "", label: "All Statuses" },
   { value: "escalating", label: "Escalating" },
+  { value: "reopened", label: "Reopened" },
   { value: "acknowledged", label: "Acknowledged" },
   { value: "for_review", label: "For review" },
   { value: "resolved", label: "Resolved" },
@@ -62,14 +60,7 @@ const FIX_LAYER_OPTIONS = [
 // the panel rows and the store stay interchangeable.
 const withoutAll = (options) => options.filter((opt) => opt.value !== "");
 
-const buildFilterFields = (projectOptions) => [
-  {
-    id: "project",
-    label: "Project",
-    type: "enum",
-    options: withoutAll(projectOptions),
-    operators: ["equals"],
-  },
+const buildFilterFields = () => [
   {
     id: "status",
     label: "Status",
@@ -110,7 +101,7 @@ function CompactSelect({ value, onChange, options, minWidth = 130 }) {
       displayEmpty
       SelectDisplayProps={{
         style: {
-          fontSize: "13px",
+          fontSize: "12px",
           lineHeight: "32px",
           padding: "0 28px 0 10px",
           minHeight: "unset",
@@ -118,7 +109,7 @@ function CompactSelect({ value, onChange, options, minWidth = 130 }) {
       }}
       sx={{
         height: 32,
-        fontSize: "13px",
+        fontSize: "12px",
         minWidth,
         borderRadius: "6px",
         "& .MuiOutlinedInput-notchedOutline": { borderColor: "divider" },
@@ -130,7 +121,7 @@ function CompactSelect({ value, onChange, options, minWidth = 130 }) {
           borderWidth: "1px",
         },
         "& .MuiSelect-select": {
-          fontSize: "13px !important",
+          fontSize: "12px !important",
           padding: "0 28px 0 10px !important",
           lineHeight: "32px",
         },
@@ -145,7 +136,7 @@ function CompactSelect({ value, onChange, options, minWidth = 130 }) {
             borderColor: "divider",
             mt: 0.5,
             "& .MuiMenuItem-root": {
-              fontSize: "13px",
+              fontSize: "12px",
               minHeight: 32,
               py: 0.75,
             },
@@ -243,8 +234,6 @@ function BulkActionMenu({ count, selected, onClear }) {
           elevation: 3,
           sx: {
             borderRadius: 1,
-            border: "1px solid",
-            borderColor: "divider",
             minWidth: 180,
           },
         }}
@@ -273,8 +262,17 @@ BulkActionMenu.propTypes = {
   onClear: PropTypes.func,
 };
 
+const DEFAULT_PROJECT_OPTIONS = [{ value: "", label: "All Projects" }];
+
 // ── main filter bar ────────────────────────────────────────────────────────
-export default function ErrorFeedFilters({ selected, onClearSelection }) {
+// The project options come from the page (TH-8209): the view owns the single
+// Observe catalog subscription so the picker and the empty-state decision
+// never disagree about freshness.
+export default function ErrorFeedFilters({
+  selected,
+  onClearSelection,
+  projectOptions = DEFAULT_PROJECT_OPTIONS,
+}) {
   const {
     searchQuery,
     setSearchQuery,
@@ -293,20 +291,10 @@ export default function ErrorFeedFilters({ selected, onClearSelection }) {
     setTimeRange,
   } = useErrorFeedStore();
 
-  const { data: projects } = useObserveProjectList();
-  const projectOptions = useMemo(
-    () => [{ value: "", label: "All Projects" }, ...(projects ?? [])],
-    [projects],
-  );
-
-  const filterFields = useMemo(
-    () => buildFilterFields(projectOptions),
-    [projectOptions],
-  );
+  const filterFields = useMemo(() => buildFilterFields(), []);
   const filterValue = useMemo(
     () =>
       [
-        ["project", selectedProject],
         ["status", selectedStatus],
         ["severity", selectedSeverity],
         ["fix_layer", selectedFixLayer],
@@ -319,18 +307,11 @@ export default function ErrorFeedFilters({ selected, onClearSelection }) {
           operator: "equals",
           value: [value],
         })),
-    [
-      selectedProject,
-      selectedStatus,
-      selectedSeverity,
-      selectedFixLayer,
-      selectedSource,
-    ],
+    [selectedStatus, selectedSeverity, selectedFixLayer, selectedSource],
   );
   const handleFilterChange = (rows) => {
     const valueOf = (field) =>
       (rows || []).find((row) => row.field === field)?.value?.[0] ?? "";
-    setSelectedProject(valueOf("project"));
     setSelectedStatus(valueOf("status"));
     setSelectedSeverity(valueOf("severity"));
     setSelectedFixLayer(valueOf("fix_layer"));
@@ -378,7 +359,7 @@ export default function ErrorFeedFilters({ selected, onClearSelection }) {
             sx={{
               height: 32,
               width: 280,
-              fontSize: "13px",
+              fontSize: "12px",
               borderRadius: "6px",
               "& .MuiOutlinedInput-notchedOutline": { borderColor: "divider" },
             }}
@@ -397,6 +378,12 @@ export default function ErrorFeedFilters({ selected, onClearSelection }) {
             onChange={setTimeRange}
             options={TIME_RANGE_OPTIONS}
             minWidth={140}
+          />
+          <CompactSelect
+            value={selectedProject}
+            onChange={setSelectedProject}
+            options={projectOptions}
+            minWidth={150}
           />
           <FilterButton
             fields={filterFields}
@@ -423,4 +410,7 @@ export default function ErrorFeedFilters({ selected, onClearSelection }) {
 ErrorFeedFilters.propTypes = {
   selected: PropTypes.array,
   onClearSelection: PropTypes.func,
+  projectOptions: PropTypes.arrayOf(
+    PropTypes.shape({ value: PropTypes.string, label: PropTypes.string }),
+  ),
 };

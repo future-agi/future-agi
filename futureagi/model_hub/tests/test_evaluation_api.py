@@ -31,7 +31,13 @@ from model_hub.models.choices import (
     SourceChoices,
     StatusType,
 )
-from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.models.develop_dataset import (
+    Cell,
+    Column,
+    Dataset,
+    KnowledgeBaseFile,
+    Row,
+)
 from model_hub.models.evals_metric import (
     CompositeEvalChild,
     EvalTemplate,
@@ -201,6 +207,28 @@ def valid_eval_config():
         },
         "config": {},
     }
+
+
+@pytest.fixture
+def own_knowledge_base(db, organization, workspace):
+    return KnowledgeBaseFile.objects.create(
+        name="Own Knowledge Base",
+        organization=organization,
+        workspace=workspace,
+        status=StatusType.COMPLETED.value,
+        created_by="Test User",
+    )
+
+
+@pytest.fixture
+def other_org_knowledge_base(db):
+    other_org = Organization.objects.create(name="Other KB Organization")
+    return KnowledgeBaseFile.objects.create(
+        name="Other Knowledge Base",
+        organization=other_org,
+        status=StatusType.COMPLETED.value,
+        created_by="Other User",
+    )
 
 
 # ==================== AddUserEvalView Tests ====================
@@ -412,7 +440,9 @@ class TestAddUserEvalView:
             choice_scores=choice_scores,
             pass_threshold=pass_threshold,
             config={
-                "output": "Pass/Fail" if output_type_normalized == "pass_fail" else "choices",
+                "output": "Pass/Fail"
+                if output_type_normalized == "pass_fail"
+                else "choices",
                 "required_keys": ["output"],
                 "eval_type_id": "AgentEvaluator",
             },
@@ -437,6 +467,46 @@ class TestAddUserEvalView:
         assert clone.output_type_normalized == output_type_normalized
         assert clone.choice_scores == choice_scores
         assert clone.pass_threshold == pass_threshold
+
+    def test_add_user_eval_refused_kb_id_leaves_no_template_copy(
+        self,
+        auth_client,
+        dataset,
+        output_column,
+        valid_eval_config,
+        eval_template,
+        own_knowledge_base,
+        other_org_knowledge_base,
+    ):
+        """A refused knowledge base is answered before the template copy, so
+        a retry with the same name and an own knowledge base succeeds."""
+        url = f"/model-hub/develops/{dataset.id}/add_user_eval/"
+        payload = {
+            "name": "kb-retry-copy",
+            "template_id": str(eval_template.id),
+            "config": valid_eval_config,
+            "save_as_template": True,
+            "run": False,
+            "kb_id": str(other_org_knowledge_base.id),
+        }
+
+        response = auth_client.post(url, payload, format="json")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Knowledge base not found" in str(response.data)
+        copies = EvalTemplate.no_workspace_objects.filter(name="kb-retry-copy")
+        assert not copies.exists()
+        metrics = UserEvalMetric.no_workspace_objects.filter(name="kb-retry-copy")
+        assert not metrics.exists()
+
+        payload["kb_id"] = str(own_knowledge_base.id)
+        response = auth_client.post(url, payload, format="json")
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        copy = EvalTemplate.no_workspace_objects.get(name="kb-retry-copy")
+        metric = metrics.get()
+        assert metric.template_id == copy.id
+        assert metric.kb_id == own_knowledge_base.id
 
 
 # ==================== StartEvalsProcess Tests ====================
@@ -682,9 +752,7 @@ class TestEvalConfigContracts:
             multi_choice=True,
         )
 
-        response = auth_client.get(
-            f"/model-hub/get-eval-config?eval_id={template.id}"
-        )
+        response = auth_client.get(f"/model-hub/get-eval-config?eval_id={template.id}")
 
         assert response.status_code == status.HTTP_200_OK, response.json()
         payload = response.json()["result"]["eval"]
@@ -702,9 +770,7 @@ class TestEvalConfigContracts:
             choices=["A", "B"],
         )
 
-        response = auth_client.get(
-            f"/model-hub/get-eval-config?eval_id={template.id}"
-        )
+        response = auth_client.get(f"/model-hub/get-eval-config?eval_id={template.id}")
 
         assert response.status_code == status.HTTP_200_OK, response.json()
         payload = response.json()["result"]["eval"]
@@ -812,11 +878,12 @@ class TestDeleteEvalsView:
         user_eval_metric.status = StatusType.RUNNING.value
         user_eval_metric.save(update_fields=["status"])
 
-        with patch(
-            "tfc.utils.distributed_state.evaluation_tracker"
-        ) as mock_tracker, patch(
-            "model_hub.utils.eval_cell_status.mark_eval_cells_stopped"
-        ) as mock_mark_stopped:
+        with (
+            patch("tfc.utils.distributed_state.evaluation_tracker") as mock_tracker,
+            patch(
+                "model_hub.utils.eval_cell_status.mark_eval_cells_stopped"
+            ) as mock_mark_stopped,
+        ):
             response = auth_client.delete(
                 f"/model-hub/develops/{dataset.id}/delete_user_eval/{user_eval_metric.id}/",
                 {"delete_column": True},
@@ -950,11 +1017,12 @@ class TestDeleteEvalsView:
         dataset.column_order.append(str(eval_col.id))
         dataset.save()
 
-        with patch(
-            "tfc.utils.distributed_state.evaluation_tracker"
-        ) as mock_tracker, patch(
-            "model_hub.utils.eval_cell_status.mark_eval_cells_stopped"
-        ) as mock_mark_stopped:
+        with (
+            patch("tfc.utils.distributed_state.evaluation_tracker") as mock_tracker,
+            patch(
+                "model_hub.utils.eval_cell_status.mark_eval_cells_stopped"
+            ) as mock_mark_stopped,
+        ):
             response = auth_client.delete(
                 f"/model-hub/develops/{dataset.id}/delete_column/{eval_col.id}/",
             )
@@ -1044,16 +1112,28 @@ class TestDeleteEvalsView:
         # Create rows + cells
         row = Row.objects.create(dataset=dataset, order=0)
         eval_cell = Cell.objects.create(
-            dataset=dataset, row=row, column=eval_col, value="Pass",
+            dataset=dataset,
+            row=row,
+            column=eval_col,
+            value="Pass",
         )
         reason_cell = Cell.objects.create(
-            dataset=dataset, row=row, column=reason_col, value="Looks good",
+            dataset=dataset,
+            row=row,
+            column=reason_col,
+            value="Looks good",
         )
         input_cell = Cell.objects.create(
-            dataset=dataset, row=row, column=input_col, value="Hello world",
+            dataset=dataset,
+            row=row,
+            column=input_col,
+            value="Hello world",
         )
         other_eval_cell = Cell.objects.create(
-            dataset=dataset, row=row, column=other_eval_col, value="Fail",
+            dataset=dataset,
+            row=row,
+            column=other_eval_col,
+            value="Fail",
         )
 
         # ── Act ──
@@ -1253,7 +1333,8 @@ class TestDeleteEvalsView:
         # filter against a non-existent table would always yield an empty
         # list and the loop below would silently pass.
         cell_sql = [
-            q["sql"] for q in ctx.captured_queries
+            q["sql"]
+            for q in ctx.captured_queries
             if "model_hub_cell" in q["sql"].lower()
         ]
         # Positive assert: the cell delete must have actually run. Absence-only
@@ -1520,7 +1601,9 @@ class TestDeleteEvalsView:
         assert cell.deleted is False, "Cell must not be soft-deleted after rollback"
 
         eval_col.refresh_from_db()
-        assert eval_col.deleted is False, "Column must not be soft-deleted after rollback"
+        assert eval_col.deleted is False, (
+            "Column must not be soft-deleted after rollback"
+        )
 
         dataset.refresh_from_db()
         assert str(eval_col.id) in dataset.column_order, (
@@ -1788,6 +1871,63 @@ class TestEditAndRunUserEvalView:
             "output": "Output Column",
             "expected": "Expected Column",
         }
+
+    def test_edit_user_eval_refused_kb_id_changes_nothing(
+        self,
+        auth_client,
+        dataset,
+        user_eval_metric,
+        eval_template,
+        output_column,
+        other_org_knowledge_base,
+    ):
+        """A refused knowledge base is answered before the template copy and
+        swap that save_as_template asks for, so nothing is written."""
+        config_before = dict(user_eval_metric.config)
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/"
+            f"{user_eval_metric.id}/",
+            {
+                "name": "kb-refused-copy",
+                "config": {"mapping": {"output": "Output Column"}},
+                "kb_id": str(other_org_knowledge_base.id),
+                "save_as_template": True,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Knowledge base not found" in str(response.data)
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.template_id == eval_template.id
+        assert user_eval_metric.kb_id is None
+        assert user_eval_metric.config == config_before
+        copies = EvalTemplate.no_workspace_objects.filter(name="kb-refused-copy")
+        assert not copies.exists()
+
+    def test_edit_user_eval_accepts_own_kb_id(
+        self,
+        auth_client,
+        dataset,
+        user_eval_metric,
+        output_column,
+        own_knowledge_base,
+    ):
+        with patch("model_hub.views.develop_dataset.run_evaluation_task.apply_async"):
+            response = auth_client.post(
+                f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/"
+                f"{user_eval_metric.id}/",
+                {
+                    "config": {"mapping": {"output": "Output Column"}},
+                    "kb_id": str(own_knowledge_base.id),
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.kb_id == own_knowledge_base.id
 
 
 # ==================== PreviewRunEvalView Tests ====================
@@ -2174,16 +2314,19 @@ class TestSingleRowEvaluationView:
 
         usage_check = SimpleNamespace(allowed=True)
 
-        with patch(
-            "ee.usage.services.metering.check_usage", return_value=usage_check
-        ) as mock_check_usage, patch(
-            "model_hub.views.develop_dataset.get_mixpanel_properties",
-            return_value={},
-        ), patch(
-            "model_hub.views.develop_dataset.track_mixpanel_event"
-        ), patch(
-            "model_hub.views.develop_dataset.EvaluationRunner"
-        ) as mock_runner_class:
+        with (
+            patch(
+                "ee.usage.services.metering.check_usage", return_value=usage_check
+            ) as mock_check_usage,
+            patch(
+                "model_hub.views.develop_dataset.get_mixpanel_properties",
+                return_value={},
+            ),
+            patch("model_hub.views.develop_dataset.track_mixpanel_event"),
+            patch(
+                "model_hub.views.develop_dataset.EvaluationRunner"
+            ) as mock_runner_class,
+        ):
             mock_runner = MagicMock()
             mock_runner_class.return_value = mock_runner
 
@@ -2199,7 +2342,9 @@ class TestSingleRowEvaluationView:
         _, kwargs = mock_runner_class.call_args
         assert kwargs["source"] == "dataset_evaluation"
         assert kwargs["source_id"] == user_eval_metric.template.id
-        assert kwargs["source_configs"]["dataset_id"] == str(user_eval_metric.dataset_id)
+        assert kwargs["source_configs"]["dataset_id"] == str(
+            user_eval_metric.dataset_id
+        )
         assert kwargs["source_configs"]["source"] == "dataset"
         mock_runner.run_evaluation_for_row.assert_called_once_with(str(row.id))
 
@@ -2220,13 +2365,15 @@ class TestSingleRowEvaluationView:
             upgrade_cta=None,
         )
 
-        with patch(
-            "ee.usage.services.metering.check_usage", return_value=usage_check
-        ), patch(
-            "model_hub.tasks.user_evaluation._mark_cells_usage_limit_error"
-        ) as mock_mark_limit, patch(
-            "model_hub.views.develop_dataset.EvaluationRunner"
-        ) as mock_runner_class:
+        with (
+            patch("ee.usage.services.metering.check_usage", return_value=usage_check),
+            patch(
+                "model_hub.tasks.user_evaluation._mark_cells_usage_limit_error"
+            ) as mock_mark_limit,
+            patch(
+                "model_hub.views.develop_dataset.EvaluationRunner"
+            ) as mock_runner_class,
+        ):
             run_evaluation_task._original_func(
                 {
                     "metric_ids": [str(user_eval_metric.id)],

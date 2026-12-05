@@ -12,12 +12,20 @@ from rest_framework.viewsets import ModelViewSet
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.org_config_defaults import default_cost_tracking_config
-from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerializer
+from agentcc.serializers.guardrail_policy import (
+    _ORG_CONFIG_EDITOR_CONTEXT,
+    AgentccGuardrailPolicySerializer,
+)
 from agentcc.serializers.org_config import (
     AgentccOrgConfigSerializer,
     AgentccOrgConfigWriteSerializer,
 )
 from agentcc.services.config_push import validate_org_config
+from agentcc.services.outbound_settings import (
+    Lookups,
+    alerting_settings_error,
+    guardrail_settings_error,
+)
 from tfc.ee_gating import FeatureUnavailable
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
@@ -60,14 +68,20 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def create(self, request, *args, **kwargs):
         """Create a new config version. Auto-increments version and activates it."""
         try:
-            write_serializer = AgentccOrgConfigWriteSerializer(data=request.data)
+            org = getattr(request, "organization", None)
+            if org is None:
+                return self._gm.bad_request("Organization context is required")
+            # Every outbound address check of this save shares one deadline
+            # and the lookup slots of this organization and the user who
+            # saves, and each host is looked up once.
+            lookups = Lookups(org, request.user)
+            write_serializer = AgentccOrgConfigWriteSerializer(
+                data=request.data, context={"lookups": lookups}
+            )
             if not write_serializer.is_valid():
                 return self._gm.bad_request(write_serializer.errors)
 
             data = write_serializer.validated_data
-            org = getattr(request, "organization", None)
-            if org is None:
-                return self._gm.bad_request("Organization context is required")
 
             if data.get("privacy"):
                 from tfc.ee_gating import EEFeature, check_ee_feature
@@ -95,18 +109,26 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             with transaction.atomic():
                 if checks_list:
                     # Upsert a UI guardrails policy for this org
-                    policy, _ = AgentccGuardrailPolicy.no_workspace_objects.get_or_create(
-                        organization=org,
-                        name="__ui_guardrails__",
-                        deleted=False,
-                        defaults={
-                            "checks": [],
-                            "scope": AgentccGuardrailPolicy.SCOPE_GLOBAL,
-                            "is_active": True,
-                        },
+                    policy, _ = (
+                        AgentccGuardrailPolicy.no_workspace_objects.get_or_create(
+                            organization=org,
+                            name="__ui_guardrails__",
+                            deleted=False,
+                            defaults={
+                                "checks": [],
+                                "scope": AgentccGuardrailPolicy.SCOPE_GLOBAL,
+                                "is_active": True,
+                            },
+                        )
                     )
                     policy_serializer = AgentccGuardrailPolicySerializer(
-                        policy, data={"checks": checks_list}, partial=True
+                        policy,
+                        data={"checks": checks_list},
+                        partial=True,
+                        context={
+                            "org_config_editor": _ORG_CONFIG_EDITOR_CONTEXT,
+                            "lookups": lookups,
+                        },
                     )
                     policy_serializer.is_valid(raise_exception=True)
                     policy_serializer.save()
@@ -222,6 +244,19 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
 
             org = instance.organization
+            # A version saved before outbound addresses were checked must not
+            # go live again with them. Its entries turned off do not run, and
+            # every turn-on checks them again, a secret key stored in plain
+            # form included.
+            lookups = Lookups(org, request.user)
+            reason = guardrail_settings_error(
+                instance.guardrails or {}, lookups=lookups, submitted=False
+            )
+            reason = reason or alerting_settings_error(
+                instance.alerting or {}, lookups=lookups
+            )
+            if reason:
+                return self._gm.bad_request(reason)
             # Fail closed: an older version can hold keys the gateway contract
             # no longer accepts.
             validate_org_config(instance)

@@ -1,4 +1,4 @@
-import { Box, Chip, Avatar, Typography } from "@mui/material";
+import { Box, Avatar, Typography } from "@mui/material";
 import React, { useCallback, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -11,6 +11,7 @@ import Image from "src/components/image";
 import CreateApiKey from "./CreateApiKey";
 import ActionMenu from "./ActionMenu";
 import SecretKeyRenderer from "./SecretKeyRenderer";
+import KeyExpiryStatus, { KeyStatusChip } from "./KeyExpiryStatus";
 import stringAvatar from "src/utils/stringAvatar";
 import { ROW_HEIGHT } from "src/theme/sizes";
 
@@ -86,17 +87,7 @@ export default function DevKeysView() {
             >
               {getValue()}
             </Typography>
-            {!row.original.enabled && (
-              <Chip
-                label="Disabled"
-                sx={{
-                  ml: 1,
-                  flexShrink: 0,
-                  color: "text.primary",
-                  bgcolor: "background.neutral",
-                }}
-              />
-            )}
+            <KeyStatusChip row={row.original} />
           </Box>
         ),
       },
@@ -114,7 +105,10 @@ export default function DevKeysView() {
         header: "Secret Key",
         meta: { flex: 1 },
         enableSorting: false,
-        cell: ({ getValue }) => <SecretKeyRenderer value={getValue()} />,
+        // The API Key cell already takes focus for the same tooltip.
+        cell: ({ getValue }) => (
+          <SecretKeyRenderer value={getValue()} focusable={false} />
+        ),
       },
       {
         id: "created_by",
@@ -157,6 +151,13 @@ export default function DevKeysView() {
             </Typography>
           );
         },
+      },
+      {
+        id: "expires_at",
+        accessorKey: "expires_at",
+        header: "Expires",
+        meta: { flex: 1 },
+        cell: ({ row }) => <KeyExpiryStatus row={row.original} />,
       },
       {
         id: "actions",

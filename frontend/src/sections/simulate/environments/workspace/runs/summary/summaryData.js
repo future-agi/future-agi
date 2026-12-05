@@ -19,7 +19,6 @@ function humanizeEvalKey(key) {
 // map (kpis-derived for a real run, inline for a mock one); absent → {}.
 export function buildSummaryRow(run, scores) {
   const total = run?.total ?? 0;
-  const passed = run?.passed ?? 0;
   return {
     id: run?.id,
     executionId: run?.executionId ?? run?.id,
@@ -28,16 +27,21 @@ export function buildSummaryRow(run, scores) {
     agentVersion: run?.agentVersion ?? null,
     pinnedAgentVersion: run?.pinnedAgentVersion ?? null,
     environmentVersion: run?.environmentVersion ?? null,
+    suiteVersion: run?.suiteVersion ?? null,
+    split: run?.split ?? null,
+    lockedVersion: run?.lockedVersion ?? null,
     agentDiffers: Boolean(run?.agentDiffers),
     status: run?.status,
     runState: run?.runState ?? run?.status,
     stoppable: !!run?.stoppable,
+    unfinished: run?.unfinished ?? null,
     at: run?.finishedAt || run?.startedAt || null,
     tasks: total,
     scenarioCount: run?.scenarioCount ?? null,
     scenarioIds: run?.scenarioIds ?? [],
     trials: run?.trials ?? 1,
-    passRate: total ? Math.round((passed / total) * 100) : 0,
+    // Null when no call passed or failed.
+    passRate: run?.passRate,
     durationS: run?.durationS ?? null,
     scores: scores || {},
     tokens: null,

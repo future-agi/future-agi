@@ -48,6 +48,7 @@ export const HOSTED_AGENT_DETAIL = {
   source: "vapi",
   environment_count: 0,
   observability_enabled: false,
+  observe_project: null,
 };
 
 export const CODE_AGENT_DETAIL = {
@@ -85,6 +86,7 @@ export const CODE_AGENT_DETAIL = {
   source: "github",
   environment_count: 1,
   observability_enabled: false,
+  observe_project: null,
 };
 
 export const ENVIRONMENT_RUN = {
@@ -99,9 +101,28 @@ export const ENVIRONMENT_RUN = {
     name: "ride-voice-agent",
   },
   agent_version: { id: "93956ae6", version_number: 3 },
+  environment_version: { id: "7e1c2a90", version_number: 7 },
+  partial: false,
   outcome_passed: 3,
   outcome_failed: 7,
+  outcome_errored: 0,
+  outcome_no_score: 0,
   outcome_skipped: 0,
+  outcome_cancelled: 1,
+  outcome_status: "failed",
+  pass_rate: 30,
+  scored: 10,
+  // The run's pass rate as its run page and compare read it: 3 of the 10 calls that passed or failed.
+  graded_passed: 3,
+  graded_measured: 10,
+  graded_pass_rate: 30,
+  // The run's trial reliability: one trial was inconclusive, and one failed trial that did not start from the seed is
+  // left out, so it reads 3 of 9.
+  trials_passed: 3,
+  trials_evaluated: 9,
+  trials_inconclusive: 1,
+  trials_excluded_not_comparable: 1,
+  trial_pass_rate: 33.33,
   started_at: "2026-10-14T11:58:53.368130+00:00",
   completed_at: "2026-10-14T12:27:36.569945+00:00",
 };
@@ -115,9 +136,22 @@ export const SIMULATE_RUN = {
   status: "running",
   environment: null,
   agent_version: null,
+  environment_version: null,
+  partial: null,
   outcome_passed: null,
   outcome_failed: null,
   outcome_skipped: null,
+  outcome_status: "running",
+  pass_rate: null,
+  scored: 0,
+  graded_passed: 0,
+  graded_measured: 0,
+  graded_pass_rate: null,
+  trials_passed: 0,
+  trials_evaluated: 0,
+  trials_inconclusive: 0,
+  trials_excluded_not_comparable: 0,
+  trial_pass_rate: null,
   started_at: "2026-10-16T10:24:09.452801+00:00",
   completed_at: null,
 };
@@ -202,6 +236,12 @@ export const CODE_VERSION_DETAIL = {
   is_latest: true,
   agent_kind: "source",
   api_key: null,
+  source: {
+    kind: "github",
+    repository: "https://github.com/acme/uber-voice-agent",
+    ref: "main",
+    commit_sha: "3f9a2c1d8e7b6a5f4c3d2e1f0a9b8c7d6e5f4a3b",
+  },
   created_at: "2026-10-14T11:50:22.198107Z",
 };
 
@@ -228,6 +268,7 @@ export const HOSTED_VERSION_DETAIL = {
   is_latest: true,
   agent_kind: null,
   api_key: "sk-a...9f2c",
+  source: null,
   created_at: "2026-10-15T09:00:00Z",
 };
 
@@ -243,6 +284,7 @@ export const AGENT_ENVIRONMENTS = {
       name: "ride-voice-agent",
       stage: "completed",
       status: "completed",
+      agent_version: { id: "93956ae6", version_number: 3 },
       last_run: ENVIRONMENT_RUN,
     },
     {
@@ -250,6 +292,7 @@ export const AGENT_ENVIRONMENTS = {
       name: "Refund edge cases",
       stage: "failed",
       status: "failed",
+      agent_version: null,
       last_run: null,
     },
   ],

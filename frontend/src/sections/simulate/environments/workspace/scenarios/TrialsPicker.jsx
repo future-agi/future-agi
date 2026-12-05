@@ -4,6 +4,14 @@ import {
   Box, Stack, Typography, Button, Tooltip, Popover, TextField,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { CompositionLabels } from "../composition/CompositionPanel";
+import {
+  MAX_TRIALS,
+  MIN_TRIALS,
+  TRIALS_COPY,
+  trialsProblem,
+  useMaxRuns,
+} from "./trialsLimits";
 
 // Reliability dial — pick how many times each scenario should run. 1 is the
 // single-shot; 3/5/8 are the common repeat counts; Custom covers anything else
@@ -12,12 +20,12 @@ import Iconify from "src/components/iconify";
 const TRIAL_PRESETS = [1, 3, 5, 8];
 const DEFAULT_TRIALS_LABEL = 1;
 
-export default function TrialsPicker({ trials, onChange, scenarioCount = 0 }) {
+export default function TrialsPicker({ trials, onChange, scenarioCount = 0, composition = null }) {
   const [anchor, setAnchor] = useState(null);
   const [customOpen, setCustomOpen] = useState(false);
   const [customValue, setCustomValue] = useState(String(trials || 1));
 
-  const k = Math.max(1, Math.min(20, Number(trials) || 1));
+  const k = Math.max(MIN_TRIALS, Math.min(MAX_TRIALS, Number(trials) || 1));
   const totalRuns = scenarioCount * k;
   // A value no preset matches was set through Custom, so Custom is the row
   // that shows as chosen.
@@ -29,9 +37,11 @@ export default function TrialsPicker({ trials, onChange, scenarioCount = 0 }) {
     setCustomOpen(false);
     setCustomValue(String(v));
   };
+  const maxRuns = useMaxRuns();
+  const customProblem = trialsProblem(customValue, scenarioCount, maxRuns);
   const commitCustom = () => {
-    const n = Math.max(1, Math.min(20, Math.floor(Number(customValue) || 1)));
-    apply(n);
+    if (customProblem) return;
+    apply(Number(customValue));
   };
 
   return (
@@ -70,6 +80,11 @@ export default function TrialsPicker({ trials, onChange, scenarioCount = 0 }) {
           <Typography sx={{ typography: "s3", color: k < 3 ? "status.warning.fg" : "text.subtitle", mt: 0.25 }}>
             Use 3 or more for a result you&apos;d base a decision on.
           </Typography>
+          {composition && (
+            <Box sx={{ mt: 1 }}>
+              <CompositionLabels composition={composition} dense />
+            </Box>
+          )}
         </Box>
         {TRIAL_PRESETS.map((v) => {
           const active = v === k;
@@ -141,15 +156,26 @@ export default function TrialsPicker({ trials, onChange, scenarioCount = 0 }) {
                 value={customValue}
                 onChange={(e) => setCustomValue(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter") commitCustom(); }}
-                inputProps={{ min: 1, max: 20, style: { width: 56 } }}
+                error={Boolean(customProblem)}
+                inputProps={{
+                  min: MIN_TRIALS,
+                  max: MAX_TRIALS,
+                  "aria-label": "Repeats per scenario",
+                  "aria-describedby": "trials-custom-help",
+                  style: { width: 56 },
+                }}
                 sx={{ "& .MuiOutlinedInput-root": { fontVariantNumeric: "tabular-nums" } }}
               />
-              <Typography sx={{ typography: "s3", color: "text.subtitle", flex: 1 }}>
-                1 – 20 repeats
+              <Typography
+                id="trials-custom-help"
+                sx={{ typography: "s3", color: customProblem ? "error.main" : "text.subtitle", flex: 1 }}
+              >
+                {customProblem || TRIALS_COPY.range}
               </Typography>
               <Button
                 size="small" variant="contained"
                 onClick={commitCustom}
+                disabled={Boolean(customProblem)}
               >
                 Set
               </Button>
@@ -164,6 +190,6 @@ TrialsPicker.propTypes = {
   trials: PropTypes.number,
   onChange: PropTypes.func,
   scenarioCount: PropTypes.number,
-  // Accepted for existing callers; the button now follows the theme size.
-  size: PropTypes.oneOf(["sm", "xs"]),
+  // A composition pins every run to an agent version, suite and binding; shown before Run.
+  composition: PropTypes.object,
 };
