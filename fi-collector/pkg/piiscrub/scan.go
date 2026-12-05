@@ -29,15 +29,16 @@ const (
 )
 
 // RequestBudget shares finding work and cache capacity, never results, among
-// project caches in one request. They may retain up to 65,536 entries and
-// 16 MiB of key text in total. The zero value provides one project share.
+// project caches in one export attempt. Together they may retain up to 65,536
+// entries and 16 MiB of key text. The zero value supports a single project.
 type RequestBudget struct {
 	findings      recognize.RequestBudget
 	cacheEntries  int
 	cacheKeyBytes int
 }
 
-// NewRequestBudget reserves equal shares for the distinct redacting projects.
+// NewRequestBudget reserves a minimum for each distinct redacting project
+// and shares the remaining candidate allowance.
 func NewRequestBudget(projects int) *RequestBudget {
 	b := new(RequestBudget)
 	b.ReserveProjects(projects)

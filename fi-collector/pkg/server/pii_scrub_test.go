@@ -909,7 +909,7 @@ func TestPIIUnknownActionRedacts(t *testing.T) {
 	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
 	td := piiTracesWith(piiProjectIDAttr, piiOffProject)
 	var out piiOutcome
-	if err := s.applyPII(td, nil, &out, new(piiscrub.RequestBudget)); err != nil {
+	if err := s.applyPII(td, nil, &out); err != nil {
 		t.Fatal("walk failed")
 	}
 	if out.project(piiOffProject).ScrubbedSpans != 1 || strings.Contains(td.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Status().Message(), piiSecret) {
@@ -1027,7 +1027,7 @@ bool replace_if_present(Index& index, const Key& key, const Value& replacement) 
 	defer held.work.release()
 	defer held.rows.release()
 	var out piiOutcome
-	if err := s.applyPII(td, map[string]piiAction{piiOnProject: piiRedact}, &out, new(piiscrub.RequestBudget)); err != nil {
+	if err := s.applyPII(td, map[string]piiAction{piiOnProject: piiRedact}, &out); err != nil {
 		t.Fatal("walk failed")
 	}
 	if partial := s.acceptedExportResponse(&preparedExport{pii: out}).PartialSuccess(); partial.RejectedSpans() != 0 || partial.ErrorMessage() != "" {
@@ -1072,6 +1072,12 @@ func piiContactList(attrs pcommon.Map, count int) pcommon.Slice {
 }
 
 func TestPIIFindingBudgetAcrossProjects(t *testing.T) {
+	t.Run("uneven demand", func(t *testing.T) { checkPIIProjectBudget(t, 70_000, 5_000, 0) })
+	t.Run("later reserve", func(t *testing.T) { checkPIIProjectBudget(t, 80_000, 10_000, 2) })
+}
+
+func checkPIIProjectBudget(t *testing.T, firstCandidates, laterCandidates, firstMaskedBlocks int) {
+	t.Helper()
 	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
 	w := &piiCountingWalk{}
 	s.pii.walk = w.walk
@@ -1089,8 +1095,8 @@ func TestPIIFindingBudgetAcrossProjects(t *testing.T) {
 		sp := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
 		return piiContactList(sp.Attributes(), n)
 	}
-	first := contacts(piiOnProject, recognize.MaxRequestFindings)
-	second := contacts(piiOffProject, recognize.MaxRequestFindings/2)
+	first := contacts(piiOnProject, firstCandidates)
+	second := contacts(piiOffProject, laterCandidates)
 	contacts(piiDeletedProject, 1)
 	s.pii.settings = func(_ context.Context, _ string, _ *auth.ResolveResult, ids []string) map[string]auth.PIIReading {
 		if !slices.Equal(ids, []string{piiOnProject, piiOffProject, piiDeletedProject}) {
@@ -1102,23 +1108,25 @@ func TestPIIFindingBudgetAcrossProjects(t *testing.T) {
 			piiDeletedProject: {State: auth.PIINeverRead, Deleted: true},
 		}
 	}
-	out, err := s.scrubPII(t.Context(), "", &auth.ResolveResult{}, td, new(piiscrub.RequestBudget))
+	out, err := s.scrubPII(t.Context(), "", &auth.ResolveResult{}, td)
 	if err != nil || !slices.Equal(w.walked(), []string{piiOnProject, piiOffProject}) {
 		t.Fatal("expected only the two nonempty redacting groups to be walked")
 	}
-	for i := range first.Len() {
-		want := piiscrub.UnscannableValue
-		if i < second.Len() {
-			want = string(rune('a'+i)) + ";" + strings.Repeat("<EMAIL_ADDRESS>;", 5000)
-			if second.At(i).Str() != want {
-				t.Fatal("later redacting project lost its reserved share")
+	checkBlocks := func(list pcommon.Slice, masked int) {
+		t.Helper()
+		for i := range list.Len() {
+			want := piiscrub.UnscannableValue
+			if i < list.Len()-masked {
+				want = string(rune('a'+i)) + ";" + strings.Repeat("<EMAIL_ADDRESS>;", 5000)
+			}
+			if list.At(i).Str() != want {
+				t.Fatalf("unexpected redaction for block %d of %d", i+1, list.Len())
 			}
 		}
-		if first.At(i).Str() != want {
-			t.Fatal("first project did not use exactly its own share")
-		}
 	}
-	refused := int64(first.Len() - second.Len())
+	checkBlocks(first, firstMaskedBlocks)
+	checkBlocks(second, 0)
+	refused := int64(firstMaskedBlocks)
 	if a, b := out.project(piiOnProject), out.project(piiOffProject); a.BudgetMasks != refused || a.UnscannableValues != refused || b.BudgetMasks != 0 || b.UnscannableValues != 0 {
 		t.Fatal("work-limit masks were not attributed to the first project")
 	}
@@ -1132,7 +1140,7 @@ func TestPIICanceledWaitIsNotASettingsRefusal(t *testing.T) {
 		cancel()
 		return map[string]auth.PIIReading{piiOnProject: {State: auth.PIINeverRead}}
 	}
-	_, err := s.scrubPII(ctx, "", &auth.ResolveResult{}, piiTracesWith(piiProjectIDAttr, piiOnProject), new(piiscrub.RequestBudget))
+	_, err := s.scrubPII(ctx, "", &auth.ResolveResult{}, piiTracesWith(piiProjectIDAttr, piiOnProject))
 	if !errors.Is(err, context.Canceled) || s.PIIScrubStats().Refusals != 0 {
 		t.Fatal("cancellation was classified as a project settings refusal")
 	}
@@ -1240,7 +1248,7 @@ func TestPIIValueCapWarningAndSampledLog(t *testing.T) {
 	}
 }
 
-func TestPIIBudgetSurvivesAuthRestart(t *testing.T) {
+func TestPIIAuthRestartRedactsBatchWithinLimit(t *testing.T) {
 	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
 	td := piiTraces("pii-on")
 	sp := td.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0)
@@ -1249,26 +1257,72 @@ func TestPIIBudgetSurvivesAuthRestart(t *testing.T) {
 	sp.Events().At(0).Attributes().PutStr("error.type", piiTestContact)
 	piiContactList(sp.Attributes(), recognize.MaxRequestFindings/2)
 
-	// The first walk uses just over half the budget. Lose its auth generation
-	// before enqueue; the new walk must not reuse its results or its budget.
-	var lastBlockMasked []bool
+	// Each walk needs 40,000 candidates for message turns plus the contact
+	// in input.value. Both attempts should fully redact every turn.
+	walks := 0
 	s.pii.walk = func(rs ptrace.ResourceSpans, c *piiscrub.Cache) (piiscrub.ResourceStats, error) {
+		walks++
 		st, err := piiscrub.ScrubResourceSpansWithStats(rs, c)
 		turns, _ := rs.ScopeSpans().At(0).Spans().At(0).Attributes().Get("message.turns")
-		blocks := turns.Slice()
-		lastBlockMasked = append(lastBlockMasked, blocks.At(blocks.Len()-1).Str() == piiscrub.UnscannableValue)
-		if len(lastBlockMasked) == 1 {
+		for i := range turns.Slice().Len() {
+			want := string(rune('a'+i)) + ";" + strings.Repeat("<EMAIL_ADDRESS>;", 5000)
+			if turns.Slice().At(i).Str() != want {
+				t.Fatalf("attempt %d: incomplete redaction in block %d", walks, i)
+			}
+		}
+		if walks == 1 {
 			s.auth.InvalidateKey(auth.CacheKey("k", "s"))
 		}
 		return st, err
 	}
 	const ct = "application/x-protobuf"
 	partial := piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, td))).PartialSuccess()
-	if !slices.Equal(lastBlockMasked, []bool{false, true}) || partial.ErrorMessage() != piiWorkLimitNotice || partial.RejectedSpans() != 0 {
-		t.Fatal("restarted export did not mask and warn at the original request limit")
+	if walks != 2 || partial.ErrorMessage() != "" || partial.RejectedSpans() != 0 {
+		t.Fatal("expected one restart and no partial success warning")
 	}
-	if st := s.PIIScrubStats(); st.ScrubbedSpans != 1 || st.UnscannableValues != 1 || st.BudgetMasks != 1 {
-		t.Fatal("only the accepted attempt should publish mask and span counts")
+	if st := s.PIIScrubStats(); st.ScrubbedSpans != 1 || st.UnscannableValues != 0 || st.BudgetMasks != 0 {
+		t.Fatal("only the accepted attempt should publish counts")
+	}
+}
+
+func TestPIICandidateWorkBoundAcrossAuthRestarts(t *testing.T) {
+	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
+	td := piiTraces("pii-on")
+	sp := td.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0)
+	sp.Status().SetMessage("completed")
+	sp.Events().At(0).Attributes().PutStr("error.type", "completed")
+	blocks := sp.Attributes().PutEmptySlice("input.value")
+	const perBlock = 10_000
+	const fullBlocks = recognize.MaxRequestFindings / perBlock
+	input, tokenized := strings.Repeat("::,", perBlock), strings.Repeat("<IP_ADDRESS>,", perBlock)
+	for i := range fullBlocks {
+		blocks.AppendEmpty().SetStr(input + strings.Repeat(" ", i)) // distinct cache keys
+	}
+	blocks.AppendEmpty().SetStr(piiTestContact) // candidate 80,001
+
+	walks := 0
+	s.pii.walk = func(rs ptrace.ResourceSpans, c *piiscrub.Cache) (piiscrub.ResourceStats, error) {
+		walks++
+		if walks > 2 {
+			t.Fatal("a second authentication restart started another scan")
+		}
+		st, err := piiscrub.ScrubResourceSpansWithStats(rs, c)
+		v, _ := rs.ScopeSpans().At(0).Spans().At(0).Attributes().Get("input.value")
+		for i := range fullBlocks {
+			if v.Slice().At(i).Str() != tokenized+strings.Repeat(" ", i) {
+				t.Fatalf("attempt %d did not admit the full block %d", walks, i)
+			}
+		}
+		if v.Slice().At(fullBlocks).Str() != piiscrub.UnscannableValue || c.MaskedByBudget() != 1 {
+			t.Fatalf("attempt %d did not mask the first candidate beyond its limit", walks)
+		}
+		s.auth.InvalidateKey(auth.CacheKey("k", "s"))
+		return st, err
+	}
+	const ct = "application/x-protobuf"
+	rec := piiPost(s, ct, piiBody(t, ct, td))
+	if walks != 2 || rec.Code != http.StatusServiceUnavailable || len(piiRows(s)) != 0 || s.PIIScrubStats().BudgetMasks != 0 {
+		t.Fatal("losing both authentication generations must refuse the export after two bounded scans")
 	}
 }
 

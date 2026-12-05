@@ -140,7 +140,7 @@ func (o *piiOutcome) project(id string) *PIIScrubProjectStats {
 
 // scrubPII runs after routing and stamping, before the final price. A panic or
 // error in the walk refuses the entire attempt; none of its pdata may be used.
-func (s *Server) scrubPII(ctx context.Context, ck string, result *auth.ResolveResult, td ptrace.Traces, budget *piiscrub.RequestBudget) (out piiOutcome, err error) {
+func (s *Server) scrubPII(ctx context.Context, ck string, result *auth.ResolveResult, td ptrace.Traces) (out piiOutcome, err error) {
 	if s.pii.cfg.Mode != PIIScrubEnforce || result == nil || td.ResourceSpans().Len() == 0 {
 		return piiOutcome{}, nil
 	}
@@ -200,7 +200,7 @@ func (s *Server) scrubPII(ctx context.Context, ck string, result *auth.ResolveRe
 		return piiOutcome{}, rejectPIIUnresolved
 	}
 	if walk {
-		if err := s.applyPII(td, actions, &out, budget); err != nil {
+		if err := s.applyPII(td, actions, &out); err != nil {
 			s.recordPIIWalkFailure()
 			return piiOutcome{}, rejectPIIScrub
 		}
@@ -208,7 +208,7 @@ func (s *Server) scrubPII(ctx context.Context, ck string, result *auth.ResolveRe
 	return out, nil
 }
 
-func (s *Server) applyPII(td ptrace.Traces, actions map[string]piiAction, out *piiOutcome, budget *piiscrub.RequestBudget) error {
+func (s *Server) applyPII(td ptrace.Traces, actions map[string]piiAction, out *piiOutcome) error {
 	walk := s.pii.walk
 	if walk == nil {
 		walk = piiscrub.ScrubResourceSpansWithStats
@@ -221,7 +221,7 @@ func (s *Server) applyPII(td ptrace.Traces, actions map[string]piiAction, out *p
 			redacting++
 		}
 	}
-	budget.ReserveProjects(redacting)
+	budget := piiscrub.NewRequestBudget(redacting)
 	caches := make(map[string]*piiscrub.Cache, redacting)
 	var walkErr error
 	td.ResourceSpans().RemoveIf(func(rs ptrace.ResourceSpans) bool {

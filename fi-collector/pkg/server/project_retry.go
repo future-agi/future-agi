@@ -8,7 +8,6 @@ import (
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/normalization"
-	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub"
 	"github.com/future-agi/future-agi/fi-collector/pkg/pricing"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc/codes"
@@ -44,10 +43,11 @@ type exportDecoder func() (ptraceotlp.ExportRequest, error)
 // budget. Recheck the fresh tenant's
 // quota before restarting; conversion, enqueue and billing happen only once.
 func (s *Server) prepareExport(ctx context.Context, decode exportDecoder, headers auth.ProjectNameValues, held *exportWork) (preparedExport, *rejection) {
-	// An auth change after the scrub invalidates its results, not its cost.
-	var budget piiscrub.RequestBudget
+	// Each attempt gets a fresh scrub budget and discards its project caches.
+	// With one permitted restart, at most 2 * MaxRequestFindings candidates
+	// can be admitted, even if both generations require a full scan.
 	for attempt := 0; ; attempt++ {
-		prepared, err := s.prepareExportAttempt(ctx, decode, headers, held, &budget)
+		prepared, err := s.prepareExportAttempt(ctx, decode, headers, held)
 		if err == nil {
 			return prepared, nil
 		}
@@ -69,7 +69,7 @@ func (s *Server) prepareExport(ctx context.Context, decode exportDecoder, header
 	}
 }
 
-func (s *Server) prepareExportAttempt(ctx context.Context, decode exportDecoder, headers auth.ProjectNameValues, held *exportWork, budget *piiscrub.RequestBudget) (preparedExport, error) {
+func (s *Server) prepareExportAttempt(ctx context.Context, decode exportDecoder, headers auth.ProjectNameValues, held *exportWork) (preparedExport, error) {
 	// All attempts share the caller's deadline and cancellation, including a
 	// cache-hit reauthentication. Do not enqueue after either has ended.
 	if err := ctx.Err(); err != nil {
@@ -124,7 +124,7 @@ func (s *Server) prepareExportAttempt(ctx context.Context, decode exportDecoder,
 		// Every resource now carries its final project: scrub per project
 		// before the final shape is priced and anything is converted.
 		if out.ingestionHold == "" {
-			out.pii, err = s.scrubPII(ctx, ck, result, req.Traces(), budget)
+			out.pii, err = s.scrubPII(ctx, ck, result, req.Traces())
 			if err != nil {
 				return preparedExport{}, err
 			}

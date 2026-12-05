@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub/recognize"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 )
 
@@ -742,9 +741,9 @@ func TestScrubValueFailureMasksOnlyThatValue(t *testing.T) {
 }
 
 func TestScrubValueBudgetExhaustedInsideJSON(t *testing.T) {
-	// Two units in this project's reserved share. Exhaust them inside an
-	// embedded document, then revisit a cached token and a new clean leaf.
-	c := NewCacheWithBudget(NewRequestBudget(recognize.MaxRequestFindings / 2))
+	// Exhaust the two available units inside an embedded document, then
+	// revisit a cached token and a new clean leaf.
+	c := cacheWithSmallAllowance(2)
 	v := pcommon.NewValueStr(`{"turns":["one@example.com","{\"pair\":[\"two@example.com\",\"three\\u0040example.com\"]}","one@example.com","all clear"]}`)
 	want := `{"turns": ["<EMAIL_ADDRESS>", "{\"pair\": [\"<EMAIL_ADDRESS>\", \"` + UnscannableValue + `\"]}", "<EMAIL_ADDRESS>", "all clear"]}`
 	if masked := valueScrubOne(v, c); masked != 1 || v.Str() != want || c.MaskedByBudget() != 1 || c.MaskedByCap() != 0 {
@@ -753,7 +752,7 @@ func TestScrubValueBudgetExhaustedInsideJSON(t *testing.T) {
 }
 
 func TestValueWholeRefusalCollapsesDiscardedWorkMasks(t *testing.T) {
-	c := NewCacheWithBudget(NewRequestBudget(recognize.MaxRequestFindings))
+	c := cacheWithSmallAllowance(1)
 	v := pcommon.NewValueSlice()
 	for _, s := range []string{"one@example.com", "two@example.com", "three@example.com"} {
 		v.Slice().AppendEmpty().SetStr(s)

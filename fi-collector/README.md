@@ -242,21 +242,29 @@ project, the fallback read selects redaction if its source settings cannot be ch
 
 **Redaction work limits.** The default 16 MiB body cap bounds the bytes to
 search, not the number of distinct strings. Separately, the collector admits
-up to 80,000 candidate findings per request and 10,000 per text value, before
+up to 80,000 candidate findings per export attempt and 10,000 per text value, before
 deduplication. At 16 MiB that is about one candidate per 210 bytes. The
 near-limit coding-batch regression fixture needs 65,536 candidates just for
 namespace separators and phone-shaped numeric log fields, before any contact
 details. Denser batches can still hit the limit even without personal data.
 Only candidates submitted for validation or anonymization cost a unit. A
 candidate-free scan costs nothing. A cache hit reuses the result at no cost,
-even after exhaustion. This includes the marker for an identical value that
-already exceeded the per-value cap; each occurrence still counts as masked.
-Each redacting project reserves an equal share of the request limit, rounded
-down; only the division remainder is shared. All resource groups for a project
-use the same share and cache. Unused reserved shares cannot be spent by an
-earlier project. If authentication restarts within an export, the collector
-discards the old caches and divides only the remaining budget among the
-newly authorized projects that require redaction.
+even after exhaustion. This includes a cached marker for an identical value
+that exceeded the per-value cap; each occurrence still counts as masked.
+Across all projects, an attempt caches at most 65,536 entries and 16 MiB of
+key text. Once the cache is full, new values are still scanned under the same
+limits.
+
+For `N` distinct redacting projects, each gets a reserve of `20,000 / N`
+units, rounded down, with a minimum of one. After spending its reserve, any
+project can use the shared remainder in scan order. With two projects, each
+is guaranteed 10,000 units and either can draw from the other 60,000. All
+resource groups for a project use the same reserve and cache.
+
+An authentication restart discards the old results and scans the original
+request under the new settings with a fresh 80,000-unit allowance. Only one
+restart is permitted: at most 160,000 candidates are admitted across both
+attempts, and only the accepted attempt reports masks.
 
 If another candidate would exceed either limit, its value is replaced with
 `[REDACTED: could not be scanned]`, not stored partially scanned. Both HTTP and

@@ -55,8 +55,8 @@ func Analyze(text string) []Finding {
 
 const maxValueFindings = 10_000
 
-// MaxRequestFindings bounds pre-deduplication candidate work across all leaves,
-// projects and auth attempts. The near-16 MiB coding batch in the receiver
+// MaxRequestFindings bounds pre-deduplication candidate work across all leaves
+// and projects of one export attempt. The near-16 MiB coding batch in the receiver
 // tests needs over 65,000 candidates for namespace separators and numeric logs
 // alone. Allow roughly one candidate per 210 wire bytes at the default body cap.
 const MaxRequestFindings = 80_000
@@ -64,9 +64,10 @@ const MaxRequestFindings = 80_000
 // UnscannableValue replaces text that cannot be scanned within the limits.
 const UnscannableValue = "[REDACTED: could not be scanned]"
 
-// RequestBudget reserves equal shares for the request's redacting projects.
-// The division remainder is a common pool. No text is shared. Use one cache
-// per distinct project, sequentially. The zero value is for a single project.
+// RequestBudget protects a minimum for each redacting project. After spending
+// its reserve a project draws from a common pool, in scan order. No text is
+// shared. Use one cache per distinct project, sequentially. The zero value is
+// for a single project.
 type RequestBudget struct {
 	used      int
 	unclaimed int
@@ -82,13 +83,16 @@ func NewRequestBudget(projects int) *RequestBudget {
 	return r
 }
 
-// ReserveProjects divides the unspent allowance among an attempt's redacting
-// projects. On an authentication restart, discard all previous project caches
-// before reserving again: work already done counts, but results cannot be reused.
+// ReserveProjects sets aside a quarter of the unspent allowance, divided
+// among the projects and rounded down, with a floor of one candidate each.
+// Discard previous project budgets before reserving again.
 func (r *RequestBudget) ReserveProjects(projects int) {
 	projects = max(1, projects)
 	left := MaxRequestFindings - r.used
-	r.unclaimed, r.share, r.pool = projects, left/projects, left%projects
+	r.share = max(1, left/4/projects)
+	// Never promise more one-candidate reserves than there are units left.
+	r.unclaimed = min(projects, left)
+	r.pool = left - r.unclaimed*r.share
 	r.reserved = true
 }
 

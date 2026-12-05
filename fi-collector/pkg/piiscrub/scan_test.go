@@ -131,8 +131,14 @@ func TestScanTextRequestCacheLimits(t *testing.T) {
 	}
 }
 
+// Leave n units available to one cache without pre-scanning a large batch.
+// At these project counts every other project holds a one-candidate reserve.
+func cacheWithSmallAllowance(n int) *Cache {
+	return NewCacheWithBudget(NewRequestBudget(recognize.MaxRequestFindings - n + 1))
+}
+
 func TestScanTextCacheAfterExhaustion(t *testing.T) {
-	c := NewCacheWithBudget(NewRequestBudget(recognize.MaxRequestFindings)) // one reserved unit
+	c := cacheWithSmallAllowance(1)
 	check := func(in, want string, strict bool) {
 		t.Helper()
 		if got, err := c.ScanText(in, strict); err != nil || got != want {
@@ -157,7 +163,7 @@ func TestScanTextCacheAfterExhaustion(t *testing.T) {
 func TestScanTextReusesValueCapMarker(t *testing.T) {
 	// Two per-value allowances. Revalidating even one duplicate would leave
 	// no budget for the contact details in the next leaf.
-	c := NewCacheWithBudget(NewRequestBudget(recognize.MaxRequestFindings / 20_000))
+	c := cacheWithSmallAllowance(20_000)
 	s := strings.Repeat("::,", 10_001)
 	checkCap := func(strict bool) {
 		t.Helper()

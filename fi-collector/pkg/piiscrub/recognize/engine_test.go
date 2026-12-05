@@ -190,9 +190,10 @@ func TestProjectSharesProtectLaterProjects(t *testing.T) {
 	r := NewRequestBudget(projects)
 	for i := range projects {
 		p := r.Project()
-		n := MaxRequestFindings / projects
+		const reserve = MaxRequestFindings / (4 * projects)
+		n := reserve
 		if i == 0 {
-			n += MaxRequestFindings % projects
+			n += MaxRequestFindings - projects*reserve // entire shared pool, including rounding
 		}
 		for range n {
 			if p.admit(0) != WithinLimits {
