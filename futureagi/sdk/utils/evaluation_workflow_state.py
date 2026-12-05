@@ -1,0 +1,38 @@
+"""Ask Temporal whether an SDK evaluation's workflow exists."""
+
+RUNNING = "running"
+ABSENT = "absent"
+UNKNOWN = "unknown"
+
+
+def workflow_state(evaluation_id: str) -> str:
+    """Return RUNNING / ABSENT / UNKNOWN for the evaluation's workflow.
+
+    Only ABSENT (not found, or already closed) allows a row to be failed; any
+    other lookup error is UNKNOWN so a Temporal outage never fails rows.
+    """
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from tfc.temporal.common.client import _run_async_in_sync_context, get_client
+    from tfc.temporal.evaluations.client import _get_evaluation_workflow_id
+
+    workflow_id = _get_evaluation_workflow_id(evaluation_id)
+
+    async def _describe() -> str:
+        try:
+            client = await get_client()
+            description = await client.get_workflow_handle(workflow_id).describe()
+        except RPCError as e:
+            if e.status == RPCStatusCode.NOT_FOUND:
+                return ABSENT
+            return UNKNOWN
+        except Exception:
+            return UNKNOWN
+        if description.status is not None and description.status.name == "RUNNING":
+            return RUNNING
+        return ABSENT
+
+    try:
+        return _run_async_in_sync_context(_describe)
+    except Exception:
+        return UNKNOWN
