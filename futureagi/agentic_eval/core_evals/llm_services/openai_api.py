@@ -7,12 +7,18 @@ from retrying import retry
 import structlog
 
 logger = structlog.get_logger(__name__)
+from agentic_eval.core.llm.completion_result import EmptyCompletionError, require_choice
 from agentic_eval.core_evals.fi_utils.fi_model import Model
 from agentic_eval.core_evals.fi_utils.json import JsonHelper
 from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
 from agentic_eval.core_evals.llm_services.abstract_llm import AbstractLlmService
 
 DEFAULT_TEMPERATURE = 0.0
+retry_chat = retry(
+    stop_max_attempt_number=3,
+    wait_fixed=2000,
+    retry_on_exception=lambda exc: not isinstance(exc, EmptyCompletionError),
+)
 
 
 class OpenAiService(AbstractLlmService):
@@ -42,7 +48,7 @@ class OpenAiService(AbstractLlmService):
             logger.error(f"Error in Embeddings: {e}")
             raise e
 
-    @retry(stop_max_attempt_number=3, wait_fixed=2000)
+    @retry_chat
     def chat_completion(self, messages, model, **kwargs) -> str:
         """
         Fetches response from OpenAI's ChatCompletion API.
@@ -54,6 +60,7 @@ class OpenAiService(AbstractLlmService):
             response = self.openai.chat.completions.create(
                 model=model, messages=messages, **kwargs
             )
+            require_choice(response, allow_tools=bool(kwargs.get("tools")))
             end_time = time.time()
             completion_time = (end_time - start_time) * 1000
             metadata = {
@@ -97,11 +104,7 @@ class OpenAiService(AbstractLlmService):
                             "value": json.dumps(tool_calls_data),
                             "metadata": metadata,
                         }
-                    else:
-                        return {
-                            "value": json.dumps(response.choices[0].message.__dict__),
-                            "metadata": metadata,
-                        }
+                    raise EmptyCompletionError()
                 return {"value": prompt_response, "metadata": metadata}
         except Exception as e:
             logger.error(f"Error in ChatCompletion: {e}")
@@ -136,12 +139,12 @@ class OpenAiService(AbstractLlmService):
         response = self.openai.chat.completions.create(**params)
 
         top_1_raw_logprobs = [
-            token.logprob for token in response.choices[0].logprobs.content
+            token.logprob for token in require_choice(response).logprobs.content
         ]
 
         return top_1_raw_logprobs
 
-    @retry(stop_max_attempt_number=3, wait_fixed=2000)
+    @retry_chat
     def chat_completion_json(self, messages, model, **kwargs) -> str:
         """
         Fetches response from OpenAI's ChatCompletion API using JSON mode.
@@ -155,7 +158,7 @@ class OpenAiService(AbstractLlmService):
                 response_format={"type": "json_object"},
                 **kwargs,
             )
-            return response.choices[0].message.content
+            return require_choice(response).message.content
         except Exception as e:
             logger.error(f"Error in ChatCompletion: {e}")
             raise e
@@ -187,6 +190,8 @@ class OpenAiService(AbstractLlmService):
             response["metadata"] = chat_completion_response.get("metadata")
             return response
 
+        except EmptyCompletionError:
+            raise
         except Exception as e:
             logger.error(f"Error in ChatCompletion: {e}")
             raise ValueError(

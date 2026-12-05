@@ -27,6 +27,7 @@ from litellm import completion
 from openai import AsyncOpenAI, OpenAI
 
 from agentic_eval.core.database.ch_vector import get_clickhouse_client_kwargs
+from agentic_eval.core.llm.completion_result import EmptyCompletionError, require_choice
 from agentic_eval.core.llm.provider_keys import (
     optional_provider_key,
     required_provider_key,
@@ -800,10 +801,9 @@ class LLM:
                         temperature=self.temperature,
                     )
                     self._set_last_finish_reason_from_response(response)
+                    require_choice(response)
                     self._update_token_usage(response)
                     self._update_cost(response)
-                    if not response.choices:
-                        raise ValueError("Empty response from model")
                     content = response.choices[0].message.content
                     return content if content is not None else ""
 
@@ -812,10 +812,9 @@ class LLM:
                     gw_response = self._try_gateway_completion(payload)
                     if gw_response is not None:
                         self._set_last_finish_reason_from_response(gw_response)
+                        require_choice(gw_response)
                         self._update_token_usage(gw_response)
                         self._update_cost(gw_response)
-                        if not gw_response.choices:
-                            raise ValueError("Empty response from model")
                         content = gw_response.choices[0].message.content
                         return content if content is not None else ""
 
@@ -877,23 +876,28 @@ class LLM:
                             except Exception as e:
                                 logger.exception(f"An error occurred: {str(e)}")
                                 raise e
-                        message["streaming_status"] = "completed"
+                        status = "completed" if response_content else "error"
+                        message["streaming_status"] = status
                         message["chunk"] = response_content
                         call_websocket(
                             organization_id, message, send_to_uuid=True, uuid=uuid
                         )
+                        if not response_content:
+                            raise EmptyCompletionError()
                         response = chunk
+                    else:
+                        require_choice(response)
 
                     self._set_last_finish_reason_from_response(response)
                     self._update_token_usage(response)
                     self._update_cost(response)
                     if streaming:
                         return response_content or ""
-                    if not response.choices:
-                        raise ValueError("Empty response from model")
                     content = response.choices[0].message.content
                     return content if content is not None else ""
 
+            except EmptyCompletionError:
+                raise
             except Exception as e:
                 if self._requires_managed_transport(payload.get("model")):
                     raise
@@ -1118,10 +1122,9 @@ class LLM:
                         max_tokens=self.max_tokens,
                         temperature=self.temperature,
                     )
+                    require_choice(response)
                     self._update_token_usage(response)
                     self._update_cost(response)
-                    if not response.choices:
-                        raise ValueError("Empty response from model")
                     content = response.choices[0].message.content
                     return content if content is not None else ""
 
@@ -1132,14 +1135,13 @@ class LLM:
                     if managed_transport or not (streaming and ws_manager):
                         gw_response = await self._try_gateway_completion_async(payload)
                         if gw_response is not None:
+                            require_choice(gw_response)
                             self._update_token_usage(gw_response)
                             self._update_cost(gw_response)
-                            if not gw_response.choices:
-                                raise ValueError("Empty response from model")
                             content = gw_response.choices[0].message.content
                             return content if content is not None else ""
 
-                    if streaming:
+                    if streaming and ws_manager:
                         payload["stream"] = True
                         payload["stream_options"] = {"include_usage": True}
 
@@ -1274,12 +1276,13 @@ class LLM:
                             finally:
                                 i += 1
 
+                        status = "completed" if response_content else "error"
                         # Send completed message
                         if type in ("improve_id", "improve_prompt"):
                             await ws_manager.send_improve_prompt_activity_message(
                                 improve_id=uuid or "",
                                 current_activity=current_activity or "",
-                                status="completed",
+                                status=status,
                                 chunk=response_content,
                                 chunk_pos=chunk_pos,
                             )
@@ -1287,7 +1290,7 @@ class LLM:
                             await ws_manager.send_generate_prompt_activity_message(
                                 generation_id=uuid or "",
                                 current_activity=current_activity or "",
-                                status="completed",
+                                status=status,
                                 chunk=response_content,
                                 chunk_pos=chunk_pos,
                             )
@@ -1296,22 +1299,25 @@ class LLM:
                                 "type": type,
                                 "uuid": uuid,
                                 "chunk": response_content,
-                                "streaming_status": "completed",
+                                "streaming_status": status,
                                 "current_activity": current_activity,
                             }
                             await ws_manager._send_to_channel(message)
+                        if not response_content:
+                            raise EmptyCompletionError()
 
                         self._update_token_usage(chunk)
                         self._update_cost()
                         return response_content or ""
 
+                    require_choice(response)
                     self._update_token_usage(response)
                     self._update_cost(response)
-                    if not response.choices:
-                        raise ValueError("Empty response from model")
                     content = response.choices[0].message.content
                     return content if content is not None else ""
 
+            except EmptyCompletionError:
+                raise
             except Exception as e:
                 if self._requires_managed_transport(payload.get("model")):
                     raise
@@ -1372,12 +1378,13 @@ class LLM:
                 num_retries=LITELLM_NUM_RETRIES,
                 retry_strategy=LITELLM_RETRY_STRATEGY,
             )
+            require_choice(response)
             self._update_token_usage(response)
             self._update_cost(response)
-            if not response.choices:
-                raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
+        except EmptyCompletionError:
+            raise
         except Exception as vertex_error:
             logger.exception(
                 f"Vertex fallback error: {str(vertex_error)}",
@@ -1404,12 +1411,13 @@ class LLM:
                 num_retries=LITELLM_NUM_RETRIES,
                 retry_strategy=LITELLM_RETRY_STRATEGY,
             )
+            require_choice(response)
             self._update_token_usage(response)
             self._update_cost(response)
-            if not response.choices:
-                raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
+        except EmptyCompletionError:
+            raise
         except Exception as openai_error:
             logger.exception(f"OpenAI fallback error: {str(openai_error)}")
             logger.error("Max retries reached for all APIs")
@@ -1694,7 +1702,7 @@ class LLM:
         if choices:
             choice0 = choices[0] or {}
             msg = choice0.get("message") or {}
-            content = msg.get("content") or choice0.get("text") or ""
+            content = msg.get("content", choice0.get("text"))
 
             if not content:
                 logger.warning(
@@ -1706,32 +1714,8 @@ class LLM:
                     choice_keys=list(choice0.keys()),
                 )
 
-                retry_req = dict(req)
-                retry_req["max_tokens"] = 300
-                try:
-                    retry_resp = requests.post(
-                        url,
-                        headers=headers,
-                        json=retry_req,
-                        timeout=(10, 60),
-                    )
-                    retry_resp.raise_for_status()
-                    retry_data = retry_resp.json()
-                    retry_choices = retry_data.get("choices") or []
-                    if retry_choices:
-                        retry_choice0 = retry_choices[0] or {}
-                        retry_msg = retry_choice0.get("message") or {}
-                        content = (
-                            retry_msg.get("content") or retry_choice0.get("text") or ""
-                        )
-                except Exception as retry_exc:
-                    logger.warning(
-                        "protect_response_retry_failed",
-                        metric=metric,
-                        error=str(retry_exc),
-                        usage_prompt_tokens=usage.get("prompt_tokens"),
-                        usage_completion_tokens=usage.get("completion_tokens"),
-                    )
+        if not content:
+            raise EmptyCompletionError()
         # Parse <label> + <explanation>
         label_regex = re.compile(
             r"<\s*label\b[^>]*>\s*['\"`]*\s*(passed|failed)\s*['\"`]*\s*</\s*label\s*>",
@@ -1775,8 +1759,10 @@ class LLM:
 
         if response.status_code == 200:
             result = response.json()
-            text = result.get("choices", [{}])[0].get("text", "")
-            return text if text is not None else ""
+            choices = result.get("choices")
+            if not choices or not (choices[0] or {}).get("text"):
+                raise EmptyCompletionError()
+            return choices[0]["text"]
         else:
             raise Exception(
                 f"VLLM server error: {response.status_code} - {response.text}"
@@ -1841,12 +1827,13 @@ class LLM:
                 num_retries=LITELLM_NUM_RETRIES,
                 retry_strategy=LITELLM_RETRY_STRATEGY,
             )
+            require_choice(response)
             self._update_token_usage(response)
             self._update_cost(response)
-            if not response.choices:
-                raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
+        except EmptyCompletionError:
+            raise
         except Exception as vertex_error:
             logger.exception(
                 f"Vertex fallback error: {str(vertex_error)}",
@@ -1873,12 +1860,13 @@ class LLM:
                 num_retries=LITELLM_NUM_RETRIES,
                 retry_strategy=LITELLM_RETRY_STRATEGY,
             )
+            require_choice(response)
             self._update_token_usage(response)
             self._update_cost(response)
-            if not response.choices:
-                raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
+        except EmptyCompletionError:
+            raise
         except Exception as openai_error:
             logger.exception(f"OpenAI fallback error: {str(openai_error)}")
             logger.error("Max retries reached for all APIs")
@@ -2302,10 +2290,9 @@ class LLM:
                     if response_format:
                         gateway_kwargs["response_format"] = response_format
                     response = gateway.chat.completions.create(**gateway_kwargs)
+                    require_choice(response)
                     self._update_token_usage(response)
                     self._update_cost(response)
-                    if not response.choices:
-                        raise ValueError("Empty response from model")
                     content = response.choices[0].message.content
                     logger.info(
                         "llm_call_complete",
@@ -2317,6 +2304,8 @@ class LLM:
                         response_length=len(content) if content else 0,
                     )
                     return content if content is not None else ""
+            except EmptyCompletionError:
+                raise
             except ImportError:
                 if managed_transport:
                     raise
@@ -2440,10 +2429,9 @@ class LLM:
                     drop_params=True,
                 )
 
+            require_choice(response)
             self._update_token_usage(response)
             self._update_cost(response)
-            if not response.choices:
-                raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             logger.info(
                 "llm_call_complete",
@@ -2455,6 +2443,8 @@ class LLM:
                 response_length=len(content) if content else 0,
             )
             return content if content is not None else ""
+        except EmptyCompletionError:
+            raise
         except Exception as e:
             # Walk the exception chain to find the provider error.
             # traceai_litellm can crash with TypeError/json errors that

@@ -8,6 +8,7 @@ import structlog
 from django.conf import settings
 from jinja2.sandbox import SandboxedEnvironment
 
+from agentic_eval.core.llm.completion_result import EmptyCompletionError
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.jinja_utils import (
     PLACEHOLDER_PATTERN,
@@ -666,6 +667,8 @@ class CustomPromptEvaluator(LLM):
                     check_internet=self.check_internet,
                     detected_media_types=detected_media_types,
                 )
+                if not chat_completion_response:
+                    raise EmptyCompletionError()
                 self.token_usage.update(turing_client.token_usage)
                 self.cost.update(turing_client.cost)
             else:
@@ -693,6 +696,8 @@ class CustomPromptEvaluator(LLM):
                 result_type=type(chat_completion_response_json.get("result")).__name__,
             )
 
+        except EmptyCompletionError:
+            raise
         except Exception as e:
             error_msg = str(e)
             # Log everything needed for production debugging
