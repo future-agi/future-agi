@@ -135,12 +135,20 @@ the way the design doc implies. Grouped, but each row stands alone: **symptom �
    search or filter for the minted name instead of paging.
 3. **`journey-check` points at a line in `e2e/lib/` the change never touched** → a touched test calls
    that helper, and the helper jumps or runs script in the page → write or use a helper that clicks
-   through. The check follows calls by name; a helper reached through an object (`ui.open(page)`) is
-   not followed, so open those yourself.
+   through. The check follows functions called or passed by name, and methods by name in the e2e
+   files the spec imports; a value built at run time is not followed, so open those yourself.
 4. **`journey-check` says `injected session` on a test that opens the sign-in page** → the test's
-   `test` comes from `lib/fixtures`, which injects the tokens with `addInitScript` → import `test`
-   from the harness fixture that provisions the actor without signing in, and sign in through the
-   form.
+   `test` comes from `lib/fixtures` (or a fixture built on it), which injects the tokens with
+   `addInitScript`, or its context comes from `scopeActors.openContext` → import `test` from
+   `lib/page-sign-in` and sign in with `signInThroughPage(page, actor)`. A multi-actor test waits for
+   KS-83.
 5. **The sign-in page redirects straight to the dashboard and the form is never filled** → the test
-   still uses the fixture that injects the tokens, so the app already sees a session → use the fixture
-   that provisions the actor without signing in.
+   still uses the fixture that injects the tokens, so the app already sees a session → use `test`
+   from `lib/page-sign-in`.
+6. **`journey-check` says `no sign-in through the page` on a test that calls a page object's
+   `signIn`** → methods are matched by name, not type, so the check never credits one with the
+   sign-in → call `signInThroughPage` (or a function of yours, by name) in the test or its
+   `beforeEach`.
+7. **`journey-check` lists a test the change didn't touch** → the change touched a hook,
+   `test.use`, fixture or in-file helper that test runs with, or deleted a hook it ran with → the test
+   is touched; bring it onto the journey.

@@ -8,29 +8,46 @@
 //   goto                         a page.goto anywhere but the sign-in page (or a goto not called)
 //   page script                  evaluate, $eval, dispatchEvent, setContent, waitForFunction, ...
 //   request faking               route, routeFromHAR, setExtraHTTPHeaders, extraHTTPHeaders
-//   injected session             addInitScript, addCookies, storageState, or a test function whose
+//   injected session             addInitScript, addCookies, storageState, or a browser test whose
 //                                fixtures do one of those
 //   no sign-in through the page  a browser test that never reaches page.goto('/auth/jwt/login')
 //
-// What is read: in a new file, everything; in a changed (or renamed) file, every test whose body the
-// change touches, with its hooks, its test.use and every function it calls (in the file or imported
-// from e2e/), and every changed line outside a test. Untracked files count as new. A finding marked
-// `// journey: <reason>` on its line or the line directly above (for a test: above the test) is
-// allowed and listed for the reviewer.
+// What is read:
+// - In a new file, everything.
+// - In a changed (or renamed) file, every touched test: one whose body the change touches, or a hook,
+//   test.use, fixture or in-file function it reaches, or a deleted hook that ran for it. Each is read
+//   whole, with its hooks, its fixtures and every function it reaches.
+// - Outside touched tests: each changed call, judged whole, and the functions it calls.
+// - Untracked files count as new.
+// A change to an e2e/lib helper does not touch the specs that import it; those stay as they are.
+//
+// Functions are followed by name (in the file or imported from e2e/), through values passed or
+// referenced by name, and through methods: `x.open(...)` follows every method named `open` in a
+// class or object literal of the file and the e2e/ files it imports. A method is matched by name,
+// not by type, so what a method does can add a finding but never counts as the sign-in.
+//
+// A finding marked `// journey: <reason>` on its line or the line directly above (for a test:
+// above the test) is allowed and listed for the reviewer.
 //
 //   node e2e/scripts/journey-check.mjs                     # against the merge base with origin/dev
 //   node e2e/scripts/journey-check.mjs --base origin/main  # another base
 //   node e2e/scripts/journey-check.mjs flows/a/b.spec.ts   # these files, whole
 //
-// Exit 0: nothing found. Exit 1: findings. Exit 2: usage or git error.
-// Static: a helper reached through an object (`ui.open(page)`) or a value built at run time is not
-// followed; the reviewer opens those.
+// Exit 0: nothing found. Exit 1: findings. Exit 2: usage, git, read or parse error.
+// Static: a value built at run time (a computed member, a function from a map) is not followed; the
+// reviewer opens those.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+
+let ts = null;
+try {
+  ts = (await import("typescript")).default;
+} catch {
+  // main() reports it and exits 2.
+}
 
 export const FRONT_DOOR = "/auth/jwt/login";
 const DIRS = ["e2e/flows", "e2e/lib"];
@@ -64,8 +81,9 @@ const OPTION = {
 };
 const TEST_MODIFIERS = new Set(["only", "skip", "fixme", "fail", "slow"]);
 const HOOKS = new Set(["beforeEach", "beforeAll", "use"]);
-const MARK = /\/\/\s*journey:\s*\S/;
-const MARK_LINE = /^\s*\/\/\s*journey:\s*\S/;
+const MARK = /^\/\/\s*journey:\s*\S/;
+const HOOK_TEXT = /\b(beforeEach|beforeAll|use)\s*\(/;
+const BROWSER = ["page", "context", "browser"];
 
 // ---------------------------------------------------------------- modules
 
@@ -84,6 +102,59 @@ function resolveImport(fromFile, spec) {
   return null;
 }
 
+// The lines that carry a `// journey: <reason>` comment (a real comment, not text in a string), and
+// those where it is the only thing on the line.
+function journeyMarks(sf, text) {
+  const lines = new Set();
+  const own = new Set();
+  const seen = new Set();
+  const take = (ranges) => {
+    for (const r of ranges ?? []) {
+      if (seen.has(r.pos)) continue;
+      seen.add(r.pos);
+      if (r.kind !== ts.SyntaxKind.SingleLineCommentTrivia) continue;
+      if (!MARK.test(text.slice(r.pos, r.end))) continue;
+      const line = sf.getLineAndCharacterOfPosition(r.pos).line;
+      lines.add(line + 1);
+      if (
+        text.slice(sf.getPositionOfLineAndCharacter(line, 0), r.pos).trim() ===
+        ""
+      )
+        own.add(line + 1);
+    }
+  };
+  const visit = (n) => {
+    take(ts.getLeadingCommentRanges(text, n.getFullStart()));
+    take(ts.getTrailingCommentRanges(text, n.getEnd()));
+    for (const c of n.getChildren(sf)) visit(c);
+  };
+  visit(sf);
+  return { lines, own };
+}
+
+// Methods a class or a top-level object literal declares, by name: function-valued members only.
+function addMethods(map, members) {
+  for (const m of members) {
+    const name =
+      m.name && (ts.isIdentifier(m.name) || ts.isStringLiteral(m.name))
+        ? m.name.text
+        : null;
+    if (!name) continue;
+    let fn = null;
+    if ((ts.isMethodDeclaration(m) || ts.isGetAccessor(m)) && m.body) fn = m;
+    else if (
+      (ts.isPropertyDeclaration(m) || ts.isPropertyAssignment(m)) &&
+      m.initializer &&
+      (ts.isArrowFunction(m.initializer) ||
+        ts.isFunctionExpression(m.initializer))
+    )
+      fn = m.initializer;
+    if (!fn) continue;
+    if (!map.has(name)) map.set(name, []);
+    map.get(name).push(fn);
+  }
+}
+
 export function loadModule(file, text) {
   if (text === undefined && modules.has(file)) return modules.get(file);
   const source = text ?? readFileSync(file, "utf8");
@@ -95,12 +166,23 @@ export function loadModule(file, text) {
     true,
     kind,
   );
+  const bad = sf.parseDiagnostics?.[0];
+  if (bad) {
+    const at = sf.getLineAndCharacterOfPosition(bad.start ?? 0).line + 1;
+    throw new Error(
+      `${file}:${at}: cannot parse: ${ts.flattenDiagnosticMessageText(bad.messageText, " ")}`,
+    );
+  }
   const mod = {
     file,
     sf,
     lines: source.split(/\r?\n/),
     imports: new Map(),
     decls: new Map(),
+    methods: new Map(),
+    locals: null,
+    closure: null,
+    marks: journeyMarks(sf, source),
   };
   for (const st of sf.statements) {
     if (
@@ -127,10 +209,17 @@ export function loadModule(file, text) {
     }
     if (ts.isFunctionDeclaration(st) && st.name)
       mod.decls.set(st.name.text, st);
+    if (ts.isClassDeclaration(st) && st.name) {
+      mod.decls.set(st.name.text, st);
+      addMethods(mod.methods, st.members);
+    }
     if (ts.isVariableStatement(st))
       for (const d of st.declarationList.declarations)
-        if (ts.isIdentifier(d.name) && d.initializer)
+        if (ts.isIdentifier(d.name) && d.initializer) {
           mod.decls.set(d.name.text, d.initializer);
+          if (ts.isObjectLiteralExpression(d.initializer))
+            addMethods(mod.methods, d.initializer.properties);
+        }
     if (
       ts.isExportDeclaration(st) &&
       st.exportClause &&
@@ -156,8 +245,7 @@ const lineOf = (mod, node) =>
 const endLineOf = (mod, node) =>
   mod.sf.getLineAndCharacterOfPosition(node.getEnd()).line + 1;
 const marked = (mod, line) =>
-  MARK.test(mod.lines[line - 1] ?? "") ||
-  MARK_LINE.test(mod.lines[line - 2] ?? "");
+  mod.marks.lines.has(line) || mod.marks.own.has(line - 1);
 
 // A declaration by name, followed through imports and re-exports: [module, node] or null.
 function declaration(mod, name, seen = new Set()) {
@@ -170,12 +258,75 @@ function declaration(mod, name, seen = new Set()) {
   return null;
 }
 
+// Every variable declared anywhere in the file, by name (the first one wins): its initializer.
+function local(mod, name) {
+  if (!mod.locals) {
+    mod.locals = new Map();
+    const visit = (n) => {
+      if (
+        ts.isVariableDeclaration(n) &&
+        ts.isIdentifier(n.name) &&
+        n.initializer &&
+        !mod.locals.has(n.name.text)
+      )
+        mod.locals.set(n.name.text, n.initializer);
+      ts.forEachChild(n, visit);
+    };
+    visit(mod.sf);
+  }
+  return mod.locals.get(name) ?? null;
+}
+
+// The methods named `name` in this module and every e2e/ module it imports, directly or not.
+function methodsNamed(mod, name) {
+  if (!mod.closure) {
+    mod.closure = [];
+    const seen = new Set();
+    const walk = (m) => {
+      if (seen.has(m.file)) return;
+      seen.add(m.file);
+      mod.closure.push(m);
+      for (const imp of m.imports.values())
+        if (imp.target) walk(loadModule(imp.target));
+    };
+    walk(mod);
+  }
+  const out = [];
+  for (const m of mod.closure)
+    for (const fn of m.methods.get(name) ?? []) out.push([m, fn]);
+  return out;
+}
+
 // ---------------------------------------------------------------- what a node does
+
+const unwrap = (n) => {
+  while (
+    n &&
+    (ts.isAsExpression(n) ||
+      ts.isParenthesizedExpression(n) ||
+      ts.isSatisfiesExpression?.(n))
+  )
+    n = n.expression;
+  return n;
+};
 
 const literal = (n) =>
   n && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n))
     ? n.text
     : null;
+
+// A string literal, or a constant (in the file or imported) that holds one.
+function stringValue(mod, n) {
+  n = unwrap(n);
+  if (!n) return null;
+  if (literal(n) !== null) return literal(n);
+  if (ts.isIdentifier(n)) {
+    const d = declaration(mod, n.text) ?? [mod, local(mod, n.text)];
+    const v = unwrap(d[1]);
+    return v ? literal(v) : null;
+  }
+  return null;
+}
 
 function memberName(n) {
   if (ts.isPropertyAccessExpression(n)) return n.name.text;
@@ -183,15 +334,86 @@ function memberName(n) {
   return null;
 }
 
-function hit(mod, node, rule) {
-  const line = lineOf(mod, node);
-  const text = (mod.lines[line - 1] ?? "").trim().slice(0, 120);
-  return { file: mod.file, line, rule, marked: marked(mod, line), text };
+// Whether `recv.name` is a member of our own object: a local object literal that declares it, or an
+// instance (`new C()`) of an e2e/ class that declares it. Those are followed as methods, not judged
+// as the page's.
+function ownMember(mod, recv, name) {
+  recv = unwrap(recv);
+  if (!recv || !ts.isIdentifier(recv)) return false;
+  let init = unwrap(local(mod, recv.text) ?? declaration(mod, recv.text)?.[1]);
+  if (init && ts.isAwaitExpression(init)) init = unwrap(init.expression);
+  if (!init) return false;
+  if (ts.isObjectLiteralExpression(init))
+    return init.properties.some(
+      (p) =>
+        p.name &&
+        (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) &&
+        p.name.text === name,
+    );
+  if (ts.isNewExpression(init) && ts.isIdentifier(init.expression)) {
+    const c = declaration(mod, init.expression.text);
+    return Boolean(
+      c &&
+        ts.isClassDeclaration(c[1]) &&
+        c[1].members.some(
+          (m) => m.name && ts.isIdentifier(m.name) && m.name.text === name,
+        ),
+    );
+  }
+  return false;
 }
 
-// Each finding in node, and whether it reaches the sign-in page. `calls` collects the identifiers
-// it calls or passes on, for reach() to follow.
-function inspect(mod, node, out, calls) {
+// Whether an options object is handed to an API request context (request.newContext, or a function
+// named like newBackendRequest), where headers and storage state are not the browser's.
+function apiOptions(objectLiteral) {
+  const call = objectLiteral.parent;
+  if (
+    !call ||
+    !ts.isCallExpression(call) ||
+    !call.arguments.includes(objectLiteral)
+  )
+    return false;
+  const e = call.expression;
+  if (ts.isIdentifier(e)) return /request/i.test(e.text);
+  if (ts.isPropertyAccessExpression(e) && e.name.text === "newContext") {
+    const r = unwrap(e.expression);
+    return Boolean(
+      r &&
+        ((ts.isIdentifier(r) && /request$/i.test(r.text)) ||
+          (ts.isPropertyAccessExpression(r) && r.name.text === "request")),
+    );
+  }
+  return false;
+}
+
+// A finding at `node`; `span` is the whole call it belongs to, for judging a changed line.
+function hit(mod, node, rule, span = node) {
+  const line = lineOf(mod, node);
+  const text = (mod.lines[line - 1] ?? "").trim().slice(0, 120);
+  return {
+    file: mod.file,
+    line,
+    end: endLineOf(mod, span),
+    rule,
+    marked: marked(mod, line),
+    text,
+  };
+}
+
+// Whether an identifier is a reference to a value (not a name being declared or a member name).
+function isReference(n) {
+  const p = n.parent;
+  if (!p) return false;
+  if (p.name === n || p.propertyName === n) return false;
+  if (ts.isPropertyAccessExpression(p) && p.name === n) return false;
+  if (ts.isImportClause(p) || ts.isNamespaceImport(p)) return false;
+  if (ts.isTypeReferenceNode(p) || ts.isQualifiedName(p)) return false;
+  return true;
+}
+
+// Each finding in node, and whether it reaches the sign-in page. `refs` collects the identifiers it
+// references and `methods` the member names it calls, for reach() to follow.
+function inspect(mod, node, out, refs, methods) {
   const visit = (n) => {
     const name = memberName(n);
     if (name !== null) {
@@ -199,15 +421,24 @@ function inspect(mod, node, out, calls) {
         ts.isCallExpression(n.parent) && n.parent.expression === n
           ? n.parent
           : null;
+      // Called, bound (`.bind`) or handed on: used as a function, not read as data.
+      const used =
+        call ||
+        (ts.isPropertyAccessExpression(n.parent) &&
+          n.parent.expression === n) ||
+        (ts.isCallExpression(n.parent) && n.parent.arguments.includes(n));
+      const own = ownMember(mod, n.expression, name);
       if (name === "goto") {
-        if (call && literal(call.arguments[0]) === FRONT_DOOR)
+        if (call && stringValue(mod, call.arguments[0]) === FRONT_DOOR)
           out.signsIn = true;
-        else out.hits.push(hit(mod, n, "goto"));
-      } else if (PAGE_SCRIPT.has(name))
-        out.hits.push(hit(mod, n, "page script"));
-      else if (REQUEST.has(name)) out.hits.push(hit(mod, n, "request faking"));
-      else if (SESSION.has(name))
-        out.hits.push(hit(mod, n, "injected session"));
+        else out.hits.push(hit(mod, n, "goto", call ?? n));
+      } else if (used && !own && PAGE_SCRIPT.has(name))
+        out.hits.push(hit(mod, n, "page script", call ?? n));
+      else if (used && !own && REQUEST.has(name))
+        out.hits.push(hit(mod, n, "request faking", call ?? n));
+      else if (used && !own && SESSION.has(name))
+        out.hits.push(hit(mod, n, "injected session", call ?? n));
+      if (call && methods) methods.push(name);
     }
     const option =
       ts.isShorthandPropertyAssignment(n) ||
@@ -219,18 +450,10 @@ function inspect(mod, node, out, calls) {
         ts.isIdentifier(n.name) || ts.isStringLiteral(n.name)
           ? n.name.text
           : null;
-      if (key && Object.hasOwn(OPTION, key))
+      if (key && Object.hasOwn(OPTION, key) && !apiOptions(n.parent))
         out.hits.push(hit(mod, n, OPTION[key]));
     }
-    if (calls && ts.isCallExpression(n) && ts.isIdentifier(n.expression))
-      calls.push(n.expression.text);
-    if (
-      calls &&
-      ts.isIdentifier(n) &&
-      ts.isCallExpression(n.parent) &&
-      n.parent.arguments.includes(n)
-    )
-      calls.push(n.text);
+    if (refs && ts.isIdentifier(n) && isReference(n)) refs.push(n.text);
     ts.forEachChild(n, visit);
   };
   visit(node);
@@ -239,22 +462,39 @@ function inspect(mod, node, out, calls) {
 const isFunction = (d) =>
   ts.isFunctionDeclaration(d) ||
   ts.isArrowFunction(d) ||
-  ts.isFunctionExpression(d);
+  ts.isFunctionExpression(d) ||
+  ts.isMethodDeclaration(d) ||
+  ts.isGetAccessor(d);
 
-// inspect(), then every function the node calls, in its module or imported from e2e/, once each.
-function reach(mod, node, out, seen) {
-  const calls = [];
-  inspect(mod, node, out, calls);
-  for (const name of calls) {
-    const found = declaration(mod, name);
-    if (!found || !isFunction(found[1])) continue;
-    const [m, decl] = found;
+// inspect(), then every function the node references (in its module or imported from e2e/) and
+// every method it calls, once each. Spans of what is reached are kept in out.reached, to tell which
+// tests a change touches. `credit` is false below a method: a method matched by name may add
+// findings but never counts as signing in.
+function reach(mod, node, out, seen, credit = true) {
+  const into = credit ? out : { ...out, signsIn: false };
+  const refs = [];
+  const methods = [];
+  inspect(mod, node, into, refs, methods);
+  const go = (m, decl, viaMethod) => {
     const key = m.file + "@" + decl.pos;
-    if (seen.has(key)) continue;
+    if (seen.has(key)) return;
     seen.add(key);
-    reach(m, decl, out, seen);
+    out.reached.push({
+      file: m.file,
+      start: lineOf(m, decl),
+      end: endLineOf(m, decl),
+    });
+    reach(m, decl, out, seen, credit && !viaMethod);
+  };
+  for (const name of refs) {
+    const found = declaration(mod, name);
+    if (found && isFunction(found[1])) go(found[0], found[1], false);
   }
+  for (const name of methods)
+    for (const [m, fn] of methodsNamed(mod, name)) go(m, fn, true);
 }
+
+const newOut = () => ({ hits: [], signsIn: false, reached: [] });
 
 // ---------------------------------------------------------------- tests
 
@@ -295,22 +535,25 @@ function calleeParts(call) {
   return [null, null];
 }
 
+const lastFunction = (call) =>
+  [...call.arguments]
+    .reverse()
+    .find((a) => ts.isArrowFunction(a) || ts.isFunctionExpression(a));
+
 export function findTests(mod) {
   const tests = [];
   const visit = (n) => {
     if (ts.isCallExpression(n)) {
       const [fn, member] = calleeParts(n);
-      const fnArg = [...n.arguments]
-        .reverse()
-        .find((a) => ts.isArrowFunction(a) || ts.isFunctionExpression(a));
+      const fnArg = lastFunction(n);
+      // A title first (a string, a template or a constant), the test function after it.
       const first = n.arguments[0];
-      const titled =
-        first && (literal(first) !== null || ts.isTemplateExpression(first));
       if (
         fn &&
         (member === null || TEST_MODIFIERS.has(member)) &&
-        titled &&
+        first &&
         fnArg &&
+        first !== fnArg &&
         isTestFunction(mod, fn)
       ) {
         tests.push({
@@ -348,36 +591,43 @@ function hooksFor(mod, t) {
   return out;
 }
 
-// What a test function's fixtures do, following `<test>.extend({...})` back to @playwright/test.
-function fixtures(mod, name, out, seen = new Set()) {
+// What a test function's fixtures do, following `<test>.extend({...})` back to @playwright/test:
+// fx.injected is the first unmarked injection, fx.hits every other finding, fx.signsIn a sign-in.
+function fixtures(mod, name, fx, seen = new Set()) {
   const key = mod.file + "#" + name;
   if (seen.has(key)) return;
   seen.add(key);
   const imp = mod.imports.get(name);
   if (imp) {
-    if (imp.target) fixtures(loadModule(imp.target), imp.name, out, seen);
+    if (imp.target) fixtures(loadModule(imp.target), imp.name, fx, seen);
     return;
   }
   const decl = mod.decls.get(name);
   const base = extendBase(decl);
   if (!base) return;
-  const inner = { hits: [], signsIn: false };
+  const inner = newOut();
+  inner.reached.push({
+    file: mod.file,
+    start: lineOf(mod, decl),
+    end: endLineOf(mod, decl),
+  });
   reach(mod, decl.arguments[0] ?? decl, inner, new Set());
-  if (inner.signsIn) out.signsIn = true;
-  for (const h of inner.hits)
-    if (h.rule === "injected session" && !h.marked && !out.injected)
-      out.injected = h;
-  fixtures(mod, base, out, seen);
+  if (inner.signsIn) fx.signsIn = true;
+  fx.reached.push(...inner.reached);
+  for (const h of inner.hits) {
+    if (h.rule !== "injected session") fx.hits.push(h);
+    else if (!h.marked && !fx.injected) fx.injected = h;
+  }
+  fixtures(mod, base, fx, seen);
 }
 
 function usesBrowser(fn) {
+  if (!fn) return false;
   const p = fn.parameters[0];
   if (p && ts.isObjectBindingPattern(p.name))
     if (
       p.name.elements.some((e) =>
-        ["page", "context", "browser"].includes(
-          (e.propertyName ?? e.name).getText(),
-        ),
+        BROWSER.includes((e.propertyName ?? e.name).getText()),
       )
     )
       return true;
@@ -392,47 +642,120 @@ function usesBrowser(fn) {
 
 // ---------------------------------------------------------------- a file
 
-// changed: null for a new file (everything is read), or the Set of new-side changed line numbers.
+const within = (changed, start, end) => {
+  for (const n of changed) if (n >= start && n <= end) return true;
+  return false;
+};
+
+// The innermost block holding a position between two lines (a deleted hook's place), or the file.
+function blockAt(mod, at) {
+  let best = mod.sf;
+  const visit = (n) => {
+    if (ts.isBlock(n) && lineOf(mod, n) < at && endLineOf(mod, n) > at)
+      best = n;
+    ts.forEachChild(n, visit);
+  };
+  visit(mod.sf);
+  return best;
+}
+
+const isAncestor = (a, n) => {
+  for (let p = n.parent; p; p = p.parent) if (p === a) return true;
+  return false;
+};
+
+// changed: null for a new file (everything is read), or the Set of new-side changed line numbers; a
+// deletion is the half line after the line it follows (3.5: between lines 3 and 4), and
+// changed.hookDeletions lists those whose removed lines held a hook.
 export function checkFile(file, changed, text) {
   const mod = loadModule(file, text);
   const hits = [];
-  const tests = findTests(mod);
-  const touched = tests.filter(
-    (t) =>
-      changed === null || [...changed].some((n) => n >= t.start && n <= t.end),
-  );
-  for (const t of touched) {
-    const out = { hits: [], signsIn: false };
+  const tests = findTests(mod).map((t) => {
+    const out = newOut();
     const seen = new Set();
+    out.reached.push({ file, start: t.start, end: t.end });
     reach(mod, t.fn, out, seen);
-    for (const h of hooksFor(mod, t)) reach(mod, h, out, seen);
-    const fx = { signsIn: false, injected: null };
+    const hooks = hooksFor(mod, t);
+    for (const h of hooks) {
+      out.reached.push({ file, start: lineOf(mod, h), end: endLineOf(mod, h) });
+      reach(mod, h, out, seen);
+    }
+    const fx = { signsIn: false, injected: null, hits: [], reached: [] };
     fixtures(mod, t.testName, fx);
-    hits.push(...out.hits);
+    out.reached.push(...fx.reached);
+    const browser =
+      usesBrowser(t.fn) || hooks.some((h) => usesBrowser(lastFunction(h)));
+    return { ...t, out, fx, browser };
+  });
+  const touches = (t) =>
+    changed === null ||
+    t.out.reached.some(
+      (r) => r.file === file && within(changed, r.start, r.end),
+    ) ||
+    (changed.hookDeletions ?? []).some((at) => {
+      const b = blockAt(mod, at);
+      return ts.isSourceFile(b) || isAncestor(b, t.call);
+    });
+  const touched = tests.filter(touches);
+  for (const t of touched) {
+    hits.push(...t.out.hits, ...t.fx.hits);
     const testMarked = marked(mod, t.start);
-    if (fx.injected) {
-      const where = `${path.basename(fx.injected.file)}:${fx.injected.line}`;
+    if (t.fx.injected && t.browser) {
+      const where = `${path.basename(t.fx.injected.file)}:${t.fx.injected.line}`;
       const h = hit(mod, t.call, "injected session");
       hits.push({
         ...h,
         marked: testMarked,
         text: `${h.text.slice(0, 80)} (its fixtures inject a session, ${where})`,
       });
-    } else if (usesBrowser(t.fn) && !out.signsIn && !fx.signsIn) {
+    } else if (t.browser && !t.out.signsIn && !t.fx.signsIn) {
       hits.push({
         ...hit(mod, t.call, "no sign-in through the page"),
         marked: testMarked,
       });
     }
   }
-  // Outside the touched tests: all of a new file, the changed lines of a changed one.
+  // Outside the touched tests: all of a new file; in a changed one, each call a changed line is part
+  // of, judged whole, and what the calls on changed lines reach.
   const inTouched = (line) =>
     touched.some((t) => line >= t.start && line <= t.end);
-  const rest = { hits: [], signsIn: false };
-  inspect(mod, mod.sf, rest, null);
+  const rest = newOut();
+  inspect(mod, mod.sf, rest, null, null);
   for (const h of rest.hits)
-    if (!inTouched(h.line) && (changed === null || changed.has(h.line)))
+    if (
+      !inTouched(h.line) &&
+      (changed === null || within(changed, h.line, h.end))
+    )
       hits.push(h);
+  const followed = newOut();
+  const seen = new Set();
+  const visit = (n) => {
+    if (ts.isCallExpression(n) && !inTouched(lineOf(mod, n))) {
+      const e = n.expression;
+      const nameNode = ts.isIdentifier(e)
+        ? e
+        : ts.isPropertyAccessExpression(e)
+          ? e.name
+          : null;
+      if (
+        nameNode &&
+        (changed === null || changed.has(lineOf(mod, nameNode)))
+      ) {
+        if (nameNode === e) reach(mod, nameNode, followed, seen, false);
+        else
+          for (const [m, fn] of methodsNamed(mod, nameNode.text)) {
+            const key = m.file + "@" + fn.pos;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            reach(m, fn, followed, seen, false);
+          }
+      }
+    }
+    ts.forEachChild(n, visit);
+  };
+  if (changed === null || changed.size) visit(mod.sf);
+  // What the changed calls reach, outside this file; this file's own lines were judged above.
+  hits.push(...followed.hits.filter((h) => h.file !== file));
   return hits;
 }
 
@@ -446,14 +769,26 @@ function git(args, cwd) {
   }).replace(/\n$/, "");
 }
 
-// The new-side line numbers a zero-context diff adds or changes; a pure deletion marks the line
-// before it, so a test that only lost lines still counts as touched.
+// The new-side line numbers a zero-context diff adds or changes. A pure deletion is the half line
+// after the line it follows, so it touches the test it was inside and not the one above it; one that
+// removed a hook is also listed in .hookDeletions.
 export function changedLines(diff) {
   const out = new Set();
-  for (const m of diff.matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm)) {
+  out.hookDeletions = [];
+  const hunks = diff.split(/^(?=@@ )/m).slice(1);
+  for (const hunk of hunks) {
+    const m = hunk.match(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/);
+    if (!m) continue;
     const start = Number(m[1]);
     const count = m[2] === undefined ? 1 : Number(m[2]);
-    if (count === 0) out.add(Math.max(start, 1));
+    if (count === 0) {
+      out.add(start + 0.5);
+      const removed = hunk
+        .split("\n")
+        .filter((l) => l.startsWith("-"))
+        .join("\n");
+      if (HOOK_TEXT.test(removed)) out.hookDeletions.push(start + 0.5);
+    }
     for (let n = start; n < start + count; n++) out.add(n);
   }
   return out;
@@ -511,6 +846,12 @@ export function changedFiles(base, cwd) {
 // ---------------------------------------------------------------- command
 
 function main(argv) {
+  if (!ts) {
+    console.error(
+      "journey-check: cannot load typescript; run `yarn install` in e2e/",
+    );
+    return 2;
+  }
   let base = "origin/dev";
   const files = [];
   for (let i = 0; i < argv.length; i++) {
@@ -520,22 +861,22 @@ function main(argv) {
       return 2;
     } else files.push({ file: path.resolve(argv[i]), changed: null });
   }
+  const seen = new Set();
+  const all = [];
   let targets;
   try {
     targets = files.length ? files : changedFiles(base, process.cwd());
+    for (const t of targets)
+      for (const h of checkFile(t.file, t.changed)) {
+        const key = `${h.file}:${h.line}:${h.rule}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        all.push(h);
+      }
   } catch (err) {
-    console.error(`journey-check: ${err.message.split("\n")[0]}`);
+    console.error(`journey-check: ${String(err.message).split("\n")[0]}`);
     return 2;
   }
-  const seen = new Set();
-  const all = [];
-  for (const t of targets)
-    for (const h of checkFile(t.file, t.changed)) {
-      const key = `${h.file}:${h.line}:${h.rule}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      all.push(h);
-    }
   const rel = (f) => path.relative(process.cwd(), f);
   for (const a of all.filter((h) => h.marked))
     console.log(`allowed  ${rel(a.file)}:${a.line}  ${a.rule}  ${a.text}`);
@@ -548,9 +889,19 @@ function main(argv) {
   return found.length ? 1 : 0;
 }
 
-if (
-  process.argv[1] &&
-  fileURLToPath(import.meta.url) === path.resolve(process.argv[1])
-) {
+// Run as a command, also through a linked path (/var is /private/var on macOS): compare real paths,
+// or the check would read nothing and exit 0.
+const isMain = (() => {
+  try {
+    return (
+      Boolean(process.argv[1]) &&
+      realpathSync(fileURLToPath(import.meta.url)) ===
+        realpathSync(process.argv[1])
+    );
+  } catch {
+    return false;
+  }
+})();
+if (isMain) {
   process.exitCode = main(process.argv.slice(2));
 }

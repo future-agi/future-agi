@@ -47,10 +47,11 @@ feature. It applies to every new test, and to every existing test whose body a c
 a change does not touch stay as they are.
 
 - **In through the sign-in page.** The browser part opens `/auth/jwt/login` once and signs in by
-  filling the form, as the customer does, with the actor's email and password — in the test, in a
-  `beforeEach`, or through the harness's page sign-in helper or fixture. A session injected into the
-  browser (`addInitScript`, `addCookies`, `storageState`, as `lib/fixtures` does today) does not
-  count: a test on such fixtures is not on the journey, even if it then opens the sign-in page.
+  filling the form, as the customer does, with the actor's email and password — in the test or in a
+  `beforeEach`, with `signInThroughPage(page, actor)` from `lib/page-sign-in`. A session injected
+  into the browser (`addInitScript`, `addCookies`, `storageState`, as `lib/fixtures` and
+  `scopeActors.openContext` do today) does not count: a test on such fixtures or contexts is not on
+  the journey, even if it then opens the sign-in page.
 - **Then only what a customer does.** Clicks, typing, keys, uploads through the file chooser, scroll,
   `reload`, `goBack`. The feature is reached through the sidebar, lists, tabs and buttons, never by
   a `page.goto` to a deep link or a route constant.
@@ -62,9 +63,19 @@ a change does not touch stay as they are.
 - **Seeding stays outside the browser.** Creating data through the API or the collector before the
   browser part is allowed, and is how a flow gets the rows a customer would already have.
 
-Until `e2e/lib/` has a fixture that provisions the actor without injecting a session, and a helper
-that signs in through the form, a new browser flow is blocked on that harness extension (step 0.5):
-it is its own change, with its harness self-test, not built inside a spec.
+The harness for this is `lib/page-sign-in` (KS-82):
+
+- Build a browser test on its `test` (worker `actor`, `probe`), never on `lib/fixtures` or on a
+  fixture that extends it: the check counts anything that reaches `lib/fixtures`'s injected context,
+  even one that overrides `context`.
+- Sign in with `signInThroughPage(page, actor)`, called by its name. The check credits a sign-in only
+  through a function called or passed by name that opens `/auth/jwt/login` (a literal or a constant
+  holding it); a method (`door.enter(page)`) is matched by name only and never counts as the sign-in.
+- A browserless test (SDK ingestion, gateway, API only) needs no sign-in and may stay on
+  `lib/fixtures`.
+- A touched multi-actor browser test (`scopeActors.openContext`) is blocked on KS-83, the harness
+  extension that opens a plain context per actor for `signInThroughPage`. Leave such a test as it is
+  or wait for KS-83; don't patch around it in the spec.
 
 Allowed only with a `// journey: <reason>` comment on the line or the line directly above (for a
 test's sign-in, above the test), which the reviewer reads:
@@ -76,9 +87,14 @@ test's sign-in, above the test), which the reviewer reads:
 | `page.route` that only aborts third-party hosts (analytics, fonts)                                                                                           | It never answers for the app's own API                                                                       |
 
 Check it before you hand off: `node e2e/scripts/journey-check.mjs --base origin/<base>`. It reads
-every file the branch adds or changes under `e2e/flows/` and `e2e/lib/` (untracked ones too), each
-touched test with its hooks, its fixtures and the functions it calls, and follows renames. A
-browserless test (SDK ingestion, gateway) has no browser part and needs no sign-in.
+every file the branch adds or changes under `e2e/flows/` and `e2e/lib/` (untracked ones too), and
+follows renames. In a changed spec a test is touched when the change reaches its body, a hook or
+`test.use` it runs with, a fixture or in-file function it reaches, or deletes a hook it ran with;
+each touched test is read whole, with its hooks, its fixtures, the functions it calls or passes by
+name and the methods it calls (matched by name in the e2e files it imports). A changed line outside a
+test is judged by its whole call, with what that call reaches. A changed `e2e/lib/` helper does not
+make the specs that import it touched. A browserless test has no browser part and needs no sign-in.
+Exit 1 is findings; exit 2 is an error (no `typescript`, a file it cannot read or parse).
 
 ## Procedure
 
@@ -249,16 +265,17 @@ in-container gateway address), the mock-LLM contract and the ClickHouse/Postgres
 [references/harness-cheatsheet.md](references/harness-cheatsheet.md) — read it while writing the
 spec.
 
-| Primitive        | Import from             | Use it for                                                                                                                    |
-| ---------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `test`, `expect` | `../../lib/fixtures`    | existing flows that start signed in; a new or touched browser test signs in through the page instead (see "The journey rule") |
-| `test as base`   | `@playwright/test`      | only a flow that drives login or signup itself                                                                                |
-| `actor` fixture  | `../../lib/fixtures`    | worker-scoped org, keys, authed `ApiClient`                                                                                   |
-| `probe` fixture  | `../../lib/fixtures`    | `ch` / `pg` / `apiList` reads                                                                                                 |
-| `sendTrace`      | `../../lib/otlp`        | seeding observe data through the collector                                                                                    |
-| `POLL`           | `../../lib/state-probe` | the shared wait budgets below                                                                                                 |
-| `E2E`            | `../../lib/env`         | endpoints — never hardcode a port                                                                                             |
-| `flowAnnotation` | `../../lib/flow-meta`   | the catalog contract                                                                                                          |
+| Primitive        | Import from              | Use it for                                                                                            |
+| ---------------- | ------------------------ | ----------------------------------------------------------------------------------------------------- |
+| `test`, `expect` | `../../lib/page-sign-in` | a new or touched browser test; sign in with `signInThroughPage(page, actor)` (see "The journey rule") |
+| `test`, `expect` | `../../lib/fixtures`     | browserless tests, and existing browser flows that start signed in and the change does not touch      |
+| `test as base`   | `@playwright/test`       | only a flow that drives login or signup itself                                                        |
+| `actor` fixture  | `../../lib/fixtures`     | worker-scoped org, keys, authed `ApiClient`                                                           |
+| `probe` fixture  | `../../lib/fixtures`     | `ch` / `pg` / `apiList` reads                                                                         |
+| `sendTrace`      | `../../lib/otlp`         | seeding observe data through the collector                                                            |
+| `POLL`           | `../../lib/state-probe`  | the shared wait budgets below                                                                         |
+| `E2E`            | `../../lib/env`          | endpoints — never hardcode a port                                                                     |
+| `flowAnnotation` | `../../lib/flow-meta`    | the catalog contract                                                                                  |
 
 Pick a budget by what you are waiting on, never by which flow you are writing:
 
