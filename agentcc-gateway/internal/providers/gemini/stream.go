@@ -87,10 +87,7 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 				// random for the same reason as there; Index stays the
 				// per-stream position clients key chunks by. A part holds one
 				// whole call, so each call gets exactly one id.
-				toolCallID := models.NewToolCallID()
-				if part.ThoughtSignature != "" {
-					toolCallID = toolCallID + toolCallIDDelim + part.ThoughtSignature
-				}
+				toolCallID := packToolCallID(models.NewToolCallID(), part.ThoughtSignature)
 				delta.ToolCalls = append(delta.ToolCalls, models.ToolCallDelta{
 					Index: s.toolCallIdx,
 					ID:    toolCallID,

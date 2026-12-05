@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -60,11 +61,51 @@ type geminiPart struct {
 // before using the id as a Gemini functionResponse.Name (see toolCallIDName),
 // otherwise the next turn sends "call_<hex>::sig::<sig>" as the function name and
 // Gemini rejects it because it no longer matches the functionCall name.
+//
+// The id has two forms. The current one uses only letters, digits, "_" and "-"
+// ("call_<hex>-sig-<base64url signature>"), the characters an Anthropic
+// tool_use id may hold (^[a-zA-Z0-9_-]+$): a client of the Anthropic Messages
+// route may sanitize or reject an id with ":", "+", "/" or "=" in it, which
+// loses the signature. The legacy form, "call_<hex>::sig::<signature>", is still
+// read, for conversations whose earlier turns carry it, and is written only for
+// a signature that is not canonical padded base64.
 const toolCallIDDelim = "::sig::"
+
+// toolCallIDSafeDelim separates the id from a base64url signature.
+const toolCallIDSafeDelim = "-sig-"
+
+var (
+	// plainToolCallID is the id models.NewToolCallID makes.
+	plainToolCallID = regexp.MustCompile(`^call_[0-9a-f]{16}$`)
+	// safeSigToolCallID is plainToolCallID plus a base64url signature.
+	safeSigToolCallID = regexp.MustCompile(`^(call_[0-9a-f]{16})-sig-([A-Za-z0-9_-]+)$`)
+	// stdBase64 is canonical padded standard base64.
+	stdBase64 = regexp.MustCompile(`^[A-Za-z0-9+/]+={0,2}$`)
+)
+
+// packToolCallID attaches a thoughtSignature to a synthetic tool_call id. With
+// no signature the id is returned unchanged.
+func packToolCallID(id, signature string) string {
+	if signature == "" {
+		return id
+	}
+	if plainToolCallID.MatchString(id) && len(signature)%4 == 0 && stdBase64.MatchString(signature) {
+		safe := strings.NewReplacer("+", "-", "/", "_").Replace(strings.TrimRight(signature, "="))
+		return id + toolCallIDSafeDelim + safe
+	}
+	return id + toolCallIDDelim + signature
+}
 
 // toolCallIDSignature recovers the base64 thoughtSignature smuggled into a
 // synthetic tool_call id, or "" if none was packed in.
 func toolCallIDSignature(id string) string {
+	if m := safeSigToolCallID.FindStringSubmatch(id); m != nil {
+		std := strings.NewReplacer("-", "+", "_", "/").Replace(m[2])
+		if pad := (4 - len(std)%4) % 4; pad < 3 {
+			std += strings.Repeat("=", pad)
+		}
+		return std
+	}
 	if idx := strings.Index(id, toolCallIDDelim); idx != -1 {
 		return id[idx+len(toolCallIDDelim):]
 	}
@@ -75,6 +116,9 @@ func toolCallIDSignature(id string) string {
 // id, yielding the original identifier ("call_<hex>"). Safe on ids that never
 // carried a signature — they pass through unchanged.
 func toolCallIDName(id string) string {
+	if m := safeSigToolCallID.FindStringSubmatch(id); m != nil {
+		return m[1]
+	}
 	if idx := strings.Index(id, toolCallIDDelim); idx != -1 {
 		return id[:idx]
 	}
@@ -885,13 +929,10 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 			if part.FunctionCall != nil {
 				// Random, not the part index: clients keep ids across rounds,
 				// so a per-response "call_1" repeats in the conversation.
-				toolCallID := models.NewToolCallID()
 				// Smuggle thoughtSignature through the id so it survives the
-				// OpenAI SDK round-trip and we can restore it on the next
-				// request — Gemini rejects subsequent turns otherwise.
-				if part.ThoughtSignature != "" {
-					toolCallID = toolCallID + toolCallIDDelim + part.ThoughtSignature
-				}
+				// OpenAI and Anthropic client round-trips and we can restore it
+				// on the next request: Gemini rejects subsequent turns otherwise.
+				toolCallID := packToolCallID(models.NewToolCallID(), part.ThoughtSignature)
 				toolCalls = append(toolCalls, models.ToolCall{
 					ID:   toolCallID,
 					Type: "function",
