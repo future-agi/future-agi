@@ -130,6 +130,53 @@ test('gate publishes an admitted verdict only on an affirmative release result',
   }
 });
 
+// Duplicate-Closes check: other open PRs closing the same issue are flagged unless this
+// PR names them on a "Supersedes #N" line.
+async function duplicateComment(body) {
+  const context = validContext();
+  Object.assign(context.payload.pull_request, { number: 501, body, base: { ref: 'dev', repo: repository }, head: { ref: 'fix/carrier', sha, repo: repository } });
+  const items = [
+    { number: 501, body: 'Closes #7' },
+    { number: 620, body: 'Closes #7' },
+    { number: 730, body: 'Fixes #7' },
+  ];
+  let comment;
+  const github = {
+    paginate: async () => [],
+    rest: {
+      pulls: { listFiles() {} },
+      search: { issuesAndPullRequests: async () => ({ data: { items } }) },
+      issues: {
+        get: async () => ({ data: { labels: [{ name: 'accepted' }] } }),
+        listComments: async () => ({ data: [] }),
+        createComment: async ({ body: text }) => { comment = text; },
+        removeLabel: async () => {},
+        addLabels: async () => {},
+      },
+    },
+  };
+  const core = { info() {}, setOutput() {}, setFailed() {}, summary: { addHeading() { return this; }, addRaw() { return this; }, write() {} } };
+  await runGate(github, context, core, { env: { ...gate.env, RELEASE_PR: 'false' } }, () => ({}));
+  const line = comment.split('\n').find(l => l.includes('Other open PRs already reference #7'));
+  if (!line) return null;
+  assert.ok(line.includes('If yours supersedes them, add a `Supersedes #N` line; otherwise comment there instead of opening a parallel PR.'));
+  return line.match(/#7: (.*?)\. If/)[1];
+}
+
+for (const [name, extra, flagged] of [
+  ['no Supersedes line', '', '#620, #730'],
+  ['one superseded PR', 'Supersedes #620', '#730'],
+  ['a comma list', 'Supersedes #620, #730', null],
+  ['an "and" list (only the first PR counts)', 'Supersedes #620 and #730', '#730'],
+  ['separate lines', 'Supersedes #620\nSupersedes #730', null],
+  ['an unrelated superseded PR', 'Supersedes #999', '#620, #730'],
+  ['a mid-sentence mention', 'This supersedes #620 and #730.', '#620, #730'],
+]) {
+  test(`duplicate check with ${name}`, async () => {
+    assert.equal(await duplicateComment(`Closes #7\n${extra}\n`), flagged);
+  });
+}
+
 for (const [permission, expectedRelease] of [['read', false], ['write', true]]) {
   test(`member skip leaves labels and comments untouched when release detection returns ${expectedRelease}`, async () => {
     const context = validContext();
