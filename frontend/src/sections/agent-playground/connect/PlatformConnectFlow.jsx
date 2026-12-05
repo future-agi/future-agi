@@ -39,10 +39,19 @@ const PLATFORMS = {
   livekit: {
     provider: "livekit_bridge",
     livekit: true,
+    needsPrompt: true,
     ...rosterEntry("livekit"),
     idLabel: "LiveKit agent name",
+    promptHelper:
+      "LiveKit doesn't expose your agent's prompt, so paste it here. It seeds scenarios only; it never changes the live agent.",
   },
-  phone: { provider: "others", phoneOnly: true },
+  phone: {
+    provider: "others",
+    phoneOnly: true,
+    needsPrompt: true,
+    promptHelper:
+      "We can't read the prompt of an agent behind a phone number, so paste it here. It seeds scenarios only; it never changes the live agent.",
+  },
 };
 
 const DEFAULT_CONCURRENCY = 5;
@@ -127,6 +136,7 @@ export default function PlatformConnectFlow({
     contactNumber: "",
     inboundCalls: true,
     agentSpeaksFirst: false,
+    systemPrompt: "",
     observabilityEnabled: true,
   });
   const [tracingProject, setTracingProject] = useState(() =>
@@ -174,6 +184,7 @@ export default function PlatformConnectFlow({
       (form.contactNumber.trim() && !savable
         ? `Use ${SAVED_DIGITS.min}–${SAVED_DIGITS.max} digits with the country code`
         : "Add a valid contact number"),
+    spec.needsPrompt && !form.systemPrompt.trim() && "Add the system prompt",
     projectMissing && "Pick a tracing project",
   ].filter(Boolean);
 
@@ -188,6 +199,7 @@ export default function PlatformConnectFlow({
         commit_message: COMMIT_MESSAGE,
         ...(!chat && { inbound, target_speaks_first: form.agentSpeaksFirst }),
         contact_number: byPhone ? fullNumber(dial, form.contactNumber) : "",
+        system_prompt: spec.needsPrompt ? form.systemPrompt.trim() : "",
         ...(isHostedPlatform
           ? { observability_enabled: form.observabilityEnabled }
           : {}),
@@ -227,7 +239,7 @@ export default function PlatformConnectFlow({
       queryClient.invalidateQueries({ queryKey: ["agents", "connected"] });
       enqueueSnackbar(
         data?.exists
-          ? "This agent is already connected"
+          ? data.message || "This agent is already connected"
           : `${form.name.trim()} connected`,
         { variant: data?.exists ? "info" : "success" },
       );
@@ -297,6 +309,7 @@ export default function PlatformConnectFlow({
             onChange={set("agentId")}
             autoComplete="new-password"
             mono
+            helper={spec.idHelper}
             error={fieldError("agentId")}
             inputProps={{ "aria-label": spec.idLabel || "Agent ID" }}
           />
@@ -316,7 +329,7 @@ export default function PlatformConnectFlow({
           <Field
             label={spec.keyLabel || "API key"}
             required
-            placeholder="sk-…"
+            placeholder={spec.keyPlaceholder || "sk-…"}
             value={form.apiKey}
             onChange={set("apiKey")}
             type="password"
@@ -342,6 +355,18 @@ export default function PlatformConnectFlow({
             autoComplete="new-password"
             mono
             inputProps={{ "aria-label": "LiveKit API secret" }}
+          />
+        )}
+        {spec.needsPrompt && (
+          <Field
+            label="System prompt"
+            required
+            placeholder="You are a friendly returns agent for Acme…"
+            value={form.systemPrompt}
+            onChange={set("systemPrompt")}
+            multiline
+            helper={spec.promptHelper}
+            inputProps={{ "aria-label": "System prompt" }}
           />
         )}
         {!chat && (
