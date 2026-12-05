@@ -64204,6 +64204,22 @@ export const SimulateApiAgentPromptOptimiserTrialTrialScenariosResponse =
           }),
         )
         .optional(),
+      not_measured: zod
+        .array(
+          zod.object({
+            id: zod
+              .string()
+              .min(1)
+              .optional()
+              .describe(
+                "The listed row's id; absent when no eval of the call was graded.",
+              ),
+            row_id: zod.string().min(1).describe("The call execution's id."),
+            eval: zod.string().min(1),
+            reason: zod.string().min(1),
+          }),
+        )
+        .optional(),
     }),
   });
 
