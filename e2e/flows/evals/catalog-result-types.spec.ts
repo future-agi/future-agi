@@ -344,8 +344,7 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
           const [updated, saved] = await Promise.all([update, version]);
           expect(updated.status()).toBe(200); expect(saved.status()).toBe(200);
           const wire = updated.request().postDataJSON();
-          // PromptEditor.getBlocks preserves Quill's terminal newline on native Save Version.
-          expect(wire).toMatchObject({ instructions: `${instructions}\n`, model: mockModel.model, output_type: 'deterministic',
+          expect(wire).toMatchObject({ instructions, model: mockModel.model, output_type: 'deterministic',
             choice_scores: f.choiceScores, pass_threshold: 0.5, multi_choice: true,
             check_internet: false, error_localizer_enabled: false });
           const body = await saved.json() as Created;
@@ -370,7 +369,7 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
         expect(defs).toHaveLength(1);
         expect(defs[0]).toMatchObject({ organization_id: actor.organizationId, workspace_id: actor.workspaceId,
           model: mockModel.model, multi_choice: f.key === 'multi', choice_scores: f.choiceScores,
-          config: { eval_type_id: 'CustomPromptEvaluator', rule_prompt: f.key === 'multi' ? `${instructions}\n` : instructions, check_internet: false,
+          config: { eval_type_id: 'CustomPromptEvaluator', rule_prompt: instructions, check_internet: false,
             error_localizer_enabled: false } });
         const configs = await probe.pg<{ id: string; project_id: string; eval_template_id: string; model: string;
           mapping: Record<string, string>; config: { mapping: Record<string, string> }; error_localizer: boolean }>(
