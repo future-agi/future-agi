@@ -309,6 +309,26 @@ const NULLABLE_REFS = {
   ClientNotice: ["replacement"],
   ClientRegistryEntry: [],
   ClientLibrariesResponse: ["notice"],
+  // Workspace settings as code: nullable fields on plan changes, apply results,
+  // pending/unpromoted plans, and managed setting items.
+  PlanChange: ["object_id", "before_spec", "before_version_id", "removed_at"],
+  ChangeResult: [
+    "error_code",
+    "message",
+    "object_id",
+    "after_hash",
+    "new_version_id",
+    "removed_at",
+  ],
+  ConfigPlanResponse: [
+    "source_workspace",
+    "source_plan_ref",
+    "created_by",
+    "applied_by",
+    "applied_at",
+  ],
+  CreatePlanRequest: ["source_workspace_id"],
+  ManagedSettingItem: ["last_plan"],
 };
 
 function hasNullableFields(name) {

@@ -600,6 +600,12 @@ const AgentEnvironmentsTab = lazyWithRetry(
 const AgentEpochsTab = lazyWithRetry(
   () => import("src/sections/agent-playground/connected/detail/AgentEpochsTab"),
 );
+const AgentConnectionsTab = lazyWithRetry(
+  () =>
+    import(
+      "src/sections/agent-playground/connected/detail/AgentConnectionsTab"
+    ),
+);
 const AgentPlayground = lazyWithRetry(
   () => import("src/sections/agent-playground/AgentPlayground"),
 );
@@ -1499,6 +1505,7 @@ export const dashboardRoutes = (
                 </CapabilityGate>
               ),
             },
+            { path: "connections", element: <AgentConnectionsTab /> },
           ],
         },
         {

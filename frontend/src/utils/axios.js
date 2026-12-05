@@ -406,6 +406,15 @@ export const endpoints = {
   accounts: {
     clients: apiPath("/accounts/clients/"),
   },
+  workspaceConfig: {
+    state: apiPath("/workspace-config/state/"),
+    plans: apiPath("/workspace-config/plans/"),
+    planDetail: (ref) => apiPath("/workspace-config/plans/{ref}/", { ref }),
+    planApply: (ref) =>
+      apiPath("/workspace-config/plans/{ref}/apply/", { ref }),
+    planRollback: (ref) =>
+      apiPath("/workspace-config/plans/{ref}/rollback/", { ref }),
+  },
   auth: {
     me: apiPath("/accounts/user-info/"),
     login: apiPath("/accounts/token/"),

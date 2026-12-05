@@ -9,6 +9,7 @@ import { paths } from "src/routes/paths";
 import ClientLibrariesSection from "./ClientLibrariesSection";
 import ClientMigrationDrawer from "./ClientMigrationDrawer";
 import ClientNoticeBanner from "./ClientNoticeBanner";
+import SettingsAsCodeSection from "./settings-as-code/SettingsAsCodeSection";
 
 const DOCS_URL = "https://docs.futureagi.com";
 
@@ -64,6 +65,7 @@ export default function DeveloperPage() {
           isError={isError}
           onRetry={() => refetch()}
         />
+        <SettingsAsCodeSection />
       </Stack>
 
       <ClientMigrationDrawer
