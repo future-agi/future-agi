@@ -25,6 +25,7 @@ const {
   lockPreviewKey,
   useVersionDiff,
   useSuiteMembers,
+  getSuiteMembersPage,
   useRunPlan,
   useMoveDefault,
   useDiscardAgentVersion,
@@ -500,6 +501,33 @@ describe("useSuiteMembers", () => {
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toEqual([]);
+  });
+});
+
+describe("getSuiteMembersPage", () => {
+  it("resolves a split against the picked environment and agent versions only", async () => {
+    axios.get.mockResolvedValue({ data: { items: [] } });
+    const picks = { agent: "a1", environment: "e1", suite: "s3" };
+    const path =
+      "/simulate/api/harness-environments/env-1/versions/suite/s3/members/page/";
+
+    await getSuiteMembersPage("env-1", "s3", { split: "test", picks });
+    await getSuiteMembersPage("env-1", "s3", { picks });
+
+    expect(axios.get.mock.calls).toEqual([
+      [
+        path,
+        {
+          params: {
+            limit: 50,
+            split: "test",
+            agent_version_id: "a1",
+            environment_version_id: "e1",
+          },
+        },
+      ],
+      [path, { params: { limit: 50 } }],
+    ]);
   });
 });
 
