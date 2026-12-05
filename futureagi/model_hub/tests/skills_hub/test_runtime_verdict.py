@@ -151,6 +151,13 @@ def test_watching_collecting_so_far_and_final_states():
     assert verdict(metrics(), metrics(failed="0.03"))["verdict"] == "worse"
 
 
+@pytest.mark.parametrize("after", [{AGENT: metrics(traces=29, failed="0.9")}, {}])
+def test_too_few_or_no_moved_to_loads_are_watching_while_collecting(after):
+    result = regression_verdict({AGENT: metrics()}, after, complete=False)
+    assert result["verdict"] == "watching" and result["trigger"] is None
+    assert result["so_far"] is False and result["primary_action"] is None
+
+
 def test_missing_roots_and_evals_do_not_become_success():
     empty = metrics(failed=None, latency=None, evaluated=0, passed=None)
     assert verdict(empty, empty)["verdict"] == "not_enough_data"
