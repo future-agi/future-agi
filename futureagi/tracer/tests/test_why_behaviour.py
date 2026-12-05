@@ -7,6 +7,7 @@ from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
+from clickhouse_driver.errors import ServerException
 from rest_framework import status
 
 from accounts.models.organization import Organization
@@ -14,6 +15,7 @@ from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tracer.models.project import Project
+from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.services.clickhouse.v2 import query_service
 from tracer.services.clickhouse.v2.query_builders import why_behaviour as sql
 from tracer.services.why import behaviour, events
@@ -350,6 +352,37 @@ def test_a_most_common_path_of_one_run_gives_no_path_diff():
     assert result["rows"] and len(seen) == 2
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "error",
+    [ReadDeadlineExceeded(), ServerException("Estimated runtime", code=160)],
+    ids=["deadline", "too-slow"],
+)
+def test_only_a_path_budget_failure_preserves_the_computed_rows(
+    auth_client, observe_project, licensed, monkeypatch, error
+):
+    def path_over_budget(_query, params):
+        if "days" in params:
+            raise error
+        return [A, B]
+
+    monkeypatch.setattr(events, "connected_rows", path_over_budget)
+    response = auth_client.post(BEHAVIOUR, body(observe_project), format="json")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    assert result["rows"] == summarise([A, B], PATHS)[0]["rows"]
+    assert result["traces"] == {"a": 10, "b": 10}
+    assert result["path"] is None and result["reason"] == "path_budget_exceeded"
+
+    def measures_over_budget(*_):
+        raise error
+
+    monkeypatch.setattr(events, "connected_rows", measures_over_budget)
+    response = auth_client.post(BEHAVIOUR, body(observe_project), format="json")
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert b"read_budget_exceeded" in response.content
+
+
 def test_a_tool_with_no_name_is_labelled_unnamed():
     nameless = {
         **B,
@@ -462,9 +495,36 @@ def test_prompt_peers_are_the_other_versions_of_a_visible_template(
     assert found is not None
     # A deleted version stays a peer: its traces ran before it was deleted.
     assert set(found.pop("peers")) == {str(old.id), str(gone.id)}
-    assert found == {"kind": "prompt", "value": str(new.id), "label": "Support 2"}
+    assert found == {
+        "kind": "prompt",
+        "value": str(new.id),
+        "label": "Support 2",
+        "peers_truncated": False,
+    }
     PromptTemplate.objects.filter(id=template.id).update(deleted=True)
     assert behaviour.prompt_candidate(observe_project, str(new.id)) is None
+
+
+@pytest.mark.django_db
+def test_only_an_overflowing_peer_list_marks_side_a_as_limited(
+    observe_project, organization, user, workspace, monkeypatch
+):
+    assert behaviour.MAX_PEERS == 500
+    monkeypatch.setattr(behaviour, "MAX_PEERS", 1)
+    template = PromptTemplate.objects.create(
+        name="Support", organization=organization, workspace=workspace, created_by=user
+    )
+    candidate = PromptVersion.objects.create(
+        original_template=template, template_version="1"
+    )
+    for number, label in [(2, "Other versions"), (3, "Other versions (newest 1 only)")]:
+        peer = PromptVersion.objects.create(
+            original_template=template, template_version=str(number)
+        )
+        found = behaviour.prompt_candidate(observe_project, str(candidate.id))
+        result, seen = summarise([], candidate=found)
+        assert seen[0][1]["peers"] == [str(peer.id)]
+        assert result["a"]["label"] == label
 
 
 def test_viewers_can_call_the_read_only_behaviour_post():

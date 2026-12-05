@@ -34,7 +34,13 @@ names as sent.
 import math
 from difflib import SequenceMatcher
 
+from clickhouse_driver.errors import ErrorCodes, ServerException
+
 from model_hub.models.run_prompt import PromptVersion
+from tracer.services.clickhouse.read_budget import (
+    ReadDeadlineExceeded,
+    is_read_budget_error,
+)
 from tracer.services.clickhouse.v2.query_builders import why_behaviour
 from tracer.services.clickhouse.v2.query_builders.why_behaviour import MODEL, PROMPT
 from tracer.services.why import events
@@ -54,7 +60,8 @@ MAX_PEERS = 500
 MAX_CHANGE = 10.0
 NO_SAME_DAYS = "no_same_days"
 TOO_FEW_TRACES = "too_few_traces"
-REASONS = (NO_SAME_DAYS, TOO_FEW_TRACES)
+PATH_BUDGET_EXCEEDED = "path_budget_exceeded"
+REASONS = (NO_SAME_DAYS, TOO_FEW_TRACES, PATH_BUDGET_EXCEEDED)
 PER_RUN = "per run"
 PERCENT = "%"
 TOKENS = "tokens"
@@ -83,8 +90,9 @@ PER_RUN_MEASURES = (
 def prompt_candidate(project, version_id) -> dict | None:
     """The candidate for a prompt version the project can see, by the rule
     the prompt lane applies, with the other versions of its template as
-    ``peers``, newest first; None when the project cannot see it. A deleted
-    version stays a peer: its traces ran before it was deleted."""
+    ``peers``, newest first, up to MAX_PEERS; ``peers_truncated`` is true
+    when older versions were left out. None when the project cannot see the
+    candidate. A deleted version stays a peer: its traces ran before deletion."""
     version = (
         PromptVersion.no_workspace_objects.filter(
             _template_scope(project),
@@ -97,18 +105,19 @@ def prompt_candidate(project, version_id) -> dict | None:
     )
     if version is None:
         return None
-    peers = (
+    peers = list(
         PromptVersion.all_objects.filter(
             original_template_id=version.original_template_id
         )
         .exclude(id=version.id)
-        .order_by("-created_at")
-        .values_list("id", flat=True)[:MAX_PEERS]
+        .order_by("-created_at", "-id")
+        .values_list("id", flat=True)[: MAX_PEERS + 1]
     )
     return {
         "kind": PROMPT,
         "value": str(version.id),
-        "peers": [str(peer) for peer in peers],
+        "peers": [str(peer) for peer in peers[:MAX_PEERS]],
+        "peers_truncated": len(peers) > MAX_PEERS,
         "label": _name(version),
     }
 
@@ -309,28 +318,44 @@ def _path(rows, traces: dict[bool, int]) -> dict | None:
     }
 
 
+def _read(run, statement):
+    try:
+        return run(*statement)
+    except ServerException as exc:
+        # The server can reject the estimated runtime before the deadline fires.
+        if exc.code != ErrorCodes.TOO_SLOW:
+            raise
+        raise ReadDeadlineExceeded("Estimated read time exceeds the budget") from exc
+
+
 def summarise(project, start, end, candidate, run=None) -> dict:
     """``{a: {label}, b: {label}, rows, path, traces: {a, b}, reason}``.
 
-    ``candidate`` is ``{kind, value, peers, label}`` from
-    ``prompt_candidate`` or ``model_candidate``. ``traces`` counts each
-    side's runs on the same days, or on every day when no day has both.
+    ``candidate`` comes from ``prompt_candidate`` or ``model_candidate``.
+    If the prompt peer list was truncated, side a's label shows how many of
+    the newest other versions were compared. ``traces`` counts each side's
+    runs on the same days, or on every day when no day has both.
     ``rows`` and ``path`` are None with a ``reason`` when no day has both
     sides (``no_same_days``) or a side has under MIN_TRACES runs on them
     (``too_few_traces``); ``path`` is also None, with no reason, when a side
-    has no run with a path or no path that MIN_PATH_TRACES runs share. Raises
+    has no run with a path or no path that MIN_PATH_TRACES runs share. If
+    only the path read exceeds its budget, rows and trace counts are kept,
+    with a null path and reason ``path_budget_exceeded``. Raises
     ``events.NotConnected`` when there is no cluster to read.
     """
     run = run or events.connected_rows
-    rows = run(*why_behaviour.measures_query(project.id, start, end, candidate))
+    rows = _read(run, why_behaviour.measures_query(project.id, start, end, candidate))
     days = _same_days(rows)
     kept = [row for row in rows if _day(row) in days] if days else rows
     split = {had: _sums([r for r in kept if bool(r["had"]) is had]) for had in SIDES}
     sums = {had: split[had][0] for had in SIDES}
     tools = {had: split[had][1] for had in SIDES}
     traces = {had: int(sums[had]["traces"]) for had in SIDES}
+    label_a = OTHERS[candidate["kind"]]
+    if candidate.get("peers_truncated"):
+        label_a += f" (newest {len(candidate['peers'])} only)"
     result: dict = {
-        "a": {"label": OTHERS[candidate["kind"]]},
+        "a": {"label": label_a},
         "b": {"label": candidate["label"]},
         "rows": None,
         "path": None,
@@ -344,8 +369,15 @@ def summarise(project, start, end, candidate, run=None) -> dict:
         result["reason"] = TOO_FEW_TRACES
         return result
     result["rows"] = _rows(sums, tools)
-    paths = run(
-        *why_behaviour.path_query(project.id, start, end, candidate, sorted(days))
+    statement = why_behaviour.path_query(
+        project.id, start, end, candidate, sorted(days)
     )
+    try:
+        paths = _read(run, statement)
+    except Exception as exc:
+        if not is_read_budget_error(exc):
+            raise
+        result["reason"] = PATH_BUDGET_EXCEEDED
+        return result
     result["path"] = _path(paths, traces)
     return result
