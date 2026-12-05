@@ -69243,7 +69243,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "One entry per input, in order. A batch item refused as too large to grade is its own entry with status not_graded (a graded entry has no status) and error_code input_too_large_not_sent: output and eval_id null, runtime 0, and reason saying why. It was not sent to the model or charged, and the batch went on. Read each entry's status.",
+                        "description": "One entry per input, in order. A batch item refused as too large to grade is its own entry with status not_graded (a graded entry has no status) and error_code input_too_large_not_sent: output and eval_id null, runtime 0, and reason saying why. It was not sent to the model or charged, and the batch went on. When a step after grading and charging fails, the graded answer is still returned with skipped_step set to not_stored (eval_id null), error_localization_not_started, or not_attached_to_span. Read each entry's status and skipped_step.",
                         "schema": {
                             "$ref": "#/definitions/SDKStandaloneEvalResponse"
                         }
@@ -69267,9 +69267,9 @@
                         }
                     },
                     "500": {
-                        "description": "",
+                        "description": "Unexpected server error. In a batch stopped before grading or charging an item, completed_results holds the earlier items' entries (graded ones were charged) and failed_index the item that failed; a first-item failure carries an empty list. Later items were not run.",
                         "schema": {
-                            "$ref": "#/definitions/SDKErrorResponse"
+                            "$ref": "#/definitions/SDKEvaluationServerErrorResponse"
                         }
                     },
                     "default": {
@@ -183795,6 +183795,54 @@
             }
         },
         "SDKEvaluationFailedResponse": {
+            "required": [
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "errors": {
+                    "title": "Errors",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string"
+                },
+                "completed_results": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
+                },
+                "failed_index": {
+                    "title": "Failed index",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "SDKEvaluationServerErrorResponse": {
             "required": [
                 "status"
             ],
