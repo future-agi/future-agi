@@ -56,6 +56,7 @@ jobs:
           RECLAIM_DELETE: background
         run: scripts/reclaim-runner-disk.sh
       - name: Record the tested source identity
+        id: source
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
@@ -66,6 +67,10 @@ jobs:
           git cat-file -e "${BASE}^{commit}" || git fetch --no-tags --depth=1 origin "$BASE"
           echo "BASE=$BASE" >> "$GITHUB_ENV"
           echo "TREE=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
+          # Step outputs as well: the collector reads these, which no later
+          # step can rewrite.
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
           name: skill-pair-${{ github.sha }}
@@ -108,6 +113,8 @@ jobs:
         env:
           RUNNER_LABEL: ${{ vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
           JOURNEY_ENVIRONMENT: ${{ vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && 'blacksmith' || 'github' }}
+          BASE: ${{ steps.source.outputs.base }}
+          TREE: ${{ steps.source.outputs.tree }}
         run: |
           set -eu
           # A fresh directory: only the three files written below are ever uploaded.
