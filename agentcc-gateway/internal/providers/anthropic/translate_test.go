@@ -318,6 +318,51 @@ func decodeTool(t *testing.T, raw json.RawMessage) anthropicTool {
 	return tool
 }
 
+func TestTranslateRequest_ToolStrictForwarded(t *testing.T) {
+	strictTrue, strictFalse := true, false
+	for _, tc := range []struct {
+		name   string
+		strict *bool
+		want   string // raw JSON of the strict field, "" when omitted
+	}{
+		{name: "true", strict: &strictTrue, want: "true"},
+		{name: "false", strict: &strictFalse, want: "false"},
+		{name: "omitted", strict: nil, want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &models.ChatCompletionRequest{
+				Model:    "claude-3-sonnet-20240229",
+				Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+				Tools: []models.Tool{{
+					Type: "function",
+					Function: models.ToolFunction{
+						Name:       "get_weather",
+						Parameters: json.RawMessage(`{"type":"object"}`),
+						Strict:     tc.strict,
+					},
+				}},
+			}
+			ar, err := translateRequest(req)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(ar.Tools) != 1 {
+				t.Fatalf("tools length = %d, want 1", len(ar.Tools))
+			}
+			var wire map[string]json.RawMessage
+			if err := json.Unmarshal(ar.Tools[0], &wire); err != nil {
+				t.Fatalf("decoding tool %s: %v", ar.Tools[0], err)
+			}
+			if got := string(wire["strict"]); got != tc.want {
+				t.Errorf("strict = %q, want %q in %s", got, tc.want, ar.Tools[0])
+			}
+			if string(wire["input_schema"]) != `{"type":"object"}` {
+				t.Errorf("input_schema = %s, want it unchanged", wire["input_schema"])
+			}
+		})
+	}
+}
+
 // A non-function tool with no original bytes has nothing to forward — it can
 // only have been built in Go, never parsed off the wire.
 func TestTranslateRequest_ToolsSkipNonFunctionWithoutRawBytes(t *testing.T) {

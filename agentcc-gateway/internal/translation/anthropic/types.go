@@ -110,6 +110,7 @@ type AnthropicTool struct {
 	Description    string          `json:"description,omitempty"`
 	InputSchema    json.RawMessage `json:"input_schema"`
 	AllowedCallers []string        `json:"allowed_callers,omitempty"`
+	Strict         *bool           `json:"strict,omitempty"`
 
 	// cache_control is supported at the tool level.
 	CacheControl *CacheControl `json:"cache_control,omitempty"`

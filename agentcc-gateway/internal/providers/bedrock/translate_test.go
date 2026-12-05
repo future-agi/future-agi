@@ -165,6 +165,54 @@ func TestTranslateRequest_ResponseFormatJSONSchema(t *testing.T) {
 	}
 }
 
+// InvokeModel sends Anthropic's tool shape, so a function tool's strict flag
+// goes upstream as given; unset stays off the wire.
+func TestTranslateRequest_ToolStrictForwarded(t *testing.T) {
+	strictTrue, strictFalse := true, false
+	for _, tc := range []struct {
+		name   string
+		strict *bool
+		want   string // raw JSON of the strict field, "" when omitted
+	}{
+		{name: "true", strict: &strictTrue, want: "true"},
+		{name: "false", strict: &strictFalse, want: "false"},
+		{name: "omitted", strict: nil, want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &models.ChatCompletionRequest{
+				Model:    "anthropic.claude-3-sonnet-20240229-v1:0",
+				Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+				Tools: []models.Tool{{
+					Type: "function",
+					Function: models.ToolFunction{
+						Name:       "get_weather",
+						Parameters: json.RawMessage(`{"type":"object"}`),
+						Strict:     tc.strict,
+					},
+				}},
+			}
+			br, _ := translateRequest(req)
+			if len(br.Tools) != 1 {
+				t.Fatalf("tools length = %d, want 1", len(br.Tools))
+			}
+			encoded, err := json.Marshal(br.Tools[0])
+			if err != nil {
+				t.Fatalf("encoding tool: %v", err)
+			}
+			var wire map[string]json.RawMessage
+			if err := json.Unmarshal(encoded, &wire); err != nil {
+				t.Fatalf("decoding tool %s: %v", encoded, err)
+			}
+			if got := string(wire["strict"]); got != tc.want {
+				t.Errorf("strict = %q, want %q in %s", got, tc.want, encoded)
+			}
+			if string(wire["input_schema"]) != `{"type":"object"}` {
+				t.Errorf("input_schema = %s, want it unchanged", wire["input_schema"])
+			}
+		})
+	}
+}
+
 func TestTranslateRequest_SystemMessageExtraction(t *testing.T) {
 	req := &models.ChatCompletionRequest{
 		Model: "claude-3-sonnet",

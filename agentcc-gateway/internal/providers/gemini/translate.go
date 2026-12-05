@@ -506,11 +506,15 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 
 	// Translate tools. A tool Gemini runs itself goes in its own entry of the
 	// tools array, beside the entry holding the caller's functions.
+	var decls []geminiFuncDecl
+	strictDecls := 0
 	if len(tools) > 0 {
-		var decls []geminiFuncDecl
 		var serverTools []geminiToolDeclarations
 		for _, t := range tools {
 			if t.IsFunction() {
+				if t.Function.Strict != nil && *t.Function.Strict {
+					strictDecls++
+				}
 				decls = append(decls, geminiFuncDecl{
 					Name:                 t.Function.Name,
 					Description:          t.Function.Description,
@@ -544,6 +548,17 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	} else if len(req.ToolChoice) > 0 {
 		if tc := translateToolChoice(req.ToolChoice); tc != nil {
 			gr.ToolConfig = &geminiToolConfig{FunctionCallingConfig: tc}
+		}
+	}
+
+	// Gemini has no per-function strict flag; VALIDATED enforces the schemas
+	// of every function, so it is used only when all of them ask for strict.
+	// A mixed set is forwarded as before, without schema enforcement.
+	if len(decls) > 0 && strictDecls == len(decls) {
+		if len(req.ToolChoice) == 0 {
+			gr.ToolConfig = &geminiToolConfig{FunctionCallingConfig: &geminiFunctionCallingConfig{Mode: "VALIDATED"}}
+		} else if gr.ToolConfig != nil && gr.ToolConfig.FunctionCallingConfig.Mode == "AUTO" {
+			gr.ToolConfig.FunctionCallingConfig.Mode = "VALIDATED"
 		}
 	}
 

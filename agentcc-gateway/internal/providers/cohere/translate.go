@@ -144,6 +144,9 @@ func translateRequest(req *models.ChatCompletionRequest) *cohereRequest {
 			if t.Type != "function" {
 				continue
 			}
+			// strict is not forwarded on purpose: Cohere v2's tool function
+			// has no per-tool strict field, and its request-wide strict_tools
+			// would apply to every tool, so one tool's flag is not mapped.
 			cr.Tools = append(cr.Tools, cohereTool{
 				Type: "function",
 				Function: cohereToolFunction{

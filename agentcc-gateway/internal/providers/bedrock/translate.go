@@ -98,10 +98,13 @@ type imageSource struct {
 	URL       string `json:"url,omitempty"`
 }
 
+// bedrockTool is Anthropic's tool shape, so it carries the same per-tool
+// strict flag the Anthropic translator forwards. Unset stays off the wire.
 type bedrockTool struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
 	InputSchema json.RawMessage `json:"input_schema"`
+	Strict      *bool           `json:"strict,omitempty"`
 }
 
 type bedrockToolChoice struct {
@@ -232,6 +235,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 				Name:        t.Function.Name,
 				Description: t.Function.Description,
 				InputSchema: t.Function.Parameters,
+				Strict:      t.Function.Strict,
 			})
 		}
 	}

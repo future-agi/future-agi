@@ -60,6 +60,42 @@ func TestNativeToolPolicySubsets(t *testing.T) {
 	}
 }
 
+// VALIDATED reads as auto with every function strict; AUTO leaves strict unset.
+func TestNativeToolPolicyValidatedMode(t *testing.T) {
+	for _, tc := range []struct {
+		name, config, wantChoice string
+		wantStrict               bool
+	}{
+		{"validated", `{"mode":"VALIDATED"}`, `"auto"`, true},
+		{"validated-subset", `{"mode":"VALIDATED","allowedFunctionNames":["first"]}`,
+			`{"allowed_tools":{"mode":"auto","tools":[{"name":"first","type":"function"}]},"type":"allowed_tools"}`, true},
+		{"auto", `{"mode":"AUTO"}`, `"auto"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"contents":[{"role":"user","parts":[{"text":"synthetic"}]}],"tools":[{"functionDeclarations":[{"name":"first"},{"name":"second"}]}],"toolConfig":{"functionCallingConfig":` + tc.config + `}}`
+			req, drops, err := translator().RequestToCanonical([]byte(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(drops) != 0 {
+				t.Fatalf("unexpected drops: %v", drops)
+			}
+			if string(req.ToolChoice) != tc.wantChoice {
+				t.Errorf("tool_choice = %s, want %s", req.ToolChoice, tc.wantChoice)
+			}
+			if len(req.Tools) != 2 {
+				t.Fatalf("tools = %+v, want two", req.Tools)
+			}
+			for _, tool := range req.Tools {
+				got := tool.Function.Strict != nil && *tool.Function.Strict
+				if got != tc.wantStrict || (!tc.wantStrict && tool.Function.Strict != nil) {
+					t.Errorf("%s: strict = %v, want %v", tool.Function.Name, tool.Function.Strict, tc.wantStrict)
+				}
+			}
+		})
+	}
+}
+
 func TestNativeToolPolicyInvalidSubset(t *testing.T) {
 	for _, tc := range []struct{ name, config string }{
 		{"unknown", `{"mode":"ANY","allowedFunctionNames":["first","missing"]}`},

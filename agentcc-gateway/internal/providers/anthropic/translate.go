@@ -66,6 +66,7 @@ type anthropicTool struct {
 	Description    string          `json:"description,omitempty"`
 	InputSchema    json.RawMessage `json:"input_schema"`
 	AllowedCallers []string        `json:"allowed_callers,omitempty"`
+	Strict         *bool           `json:"strict,omitempty"`
 }
 
 type anthropicToolChoice struct {
@@ -201,6 +202,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 				Description:    t.Function.Description,
 				InputSchema:    t.Function.Parameters,
 				AllowedCallers: t.AllowedCallers,
+				Strict:         t.Function.Strict,
 			})
 			if err != nil {
 				return nil, fmt.Errorf("encoding tool %q: %w", t.Function.Name, err)

@@ -125,10 +125,17 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 		switch fc.Mode {
 		case "NONE":
 			out.ToolChoice = json.RawMessage(`"none"`)
-		case "ANY", "AUTO", "MODE_UNSPECIFIED", "":
+		case "ANY", "AUTO", "VALIDATED", "MODE_UNSPECIFIED", "":
 			mode := "auto"
 			if fc.Mode == "ANY" {
 				mode = "required"
+			}
+			// VALIDATED is AUTO with every function schema enforced.
+			if fc.Mode == "VALIDATED" {
+				strict := true
+				for i := range out.Tools {
+					out.Tools[i].Function.Strict = &strict
+				}
 			}
 			if len(fc.AllowedFunctionNames) == 0 {
 				out.ToolChoice, _ = json.Marshal(mode)

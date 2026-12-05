@@ -164,6 +164,63 @@ func TestChatCompletion_FunctionsAndAServerToolTogether(t *testing.T) {
 	}
 }
 
+// Strict functions are sent with VALIDATED; a mixed set still goes upstream
+// as it did before, with no toolConfig and no error.
+func TestChatCompletion_ToolStrictOnTheWire(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		tools     string
+		wantDecls int
+		wantMode  string // "" when no toolConfig is sent
+	}{
+		{
+			name:      "strict beside a server tool",
+			tools:     `{"type":"function","function":{"name":"a","strict":true}},{"google_search":{}}`,
+			wantDecls: 1,
+			wantMode:  "VALIDATED",
+		},
+		{
+			name:      "mixed strict and omitted",
+			tools:     `{"type":"function","function":{"name":"a","strict":true}},{"type":"function","function":{"name":"b"}}`,
+			wantDecls: 2,
+		},
+		{
+			name:      "mixed strict and false",
+			tools:     `{"type":"function","function":{"name":"a","strict":true}},{"type":"function","function":{"name":"b","strict":false}}`,
+			wantDecls: 2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sent := requestSentFor(t, `{
+				"model": "gemini-3.6-flash",
+				"messages": [{"role":"user","content":"hi"}],
+				"tools": [`+tc.tools+`]
+			}`)
+			var decls []geminiFuncDecl
+			if err := json.Unmarshal(toolsEntries(t, sent)[0]["functionDeclarations"], &decls); err != nil {
+				t.Fatalf("reading function declarations: %v", err)
+			}
+			if len(decls) != tc.wantDecls {
+				t.Fatalf("function declarations = %+v, want %d", decls, tc.wantDecls)
+			}
+			raw, ok := sent["toolConfig"]
+			if tc.wantMode == "" {
+				if ok {
+					t.Fatalf("toolConfig = %s, want none", raw)
+				}
+				return
+			}
+			var config geminiToolConfig
+			if err := json.Unmarshal(raw, &config); err != nil {
+				t.Fatalf("reading toolConfig %s: %v", raw, err)
+			}
+			if config.FunctionCallingConfig == nil || config.FunctionCallingConfig.Mode != tc.wantMode {
+				t.Fatalf("toolConfig = %s, want mode %s", raw, tc.wantMode)
+			}
+		})
+	}
+}
+
 // A tool the provider cannot serve is refused rather than dropped. Dropping it
 // is how a caller pays for an answer that could not use the capability it
 // asked for.

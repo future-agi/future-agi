@@ -231,6 +231,57 @@ func TestTranslateRequest_Tools(t *testing.T) {
 	}
 }
 
+// Cohere v2's tool function has no per-tool strict field, so strict is
+// dropped on purpose whatever its value; the tool itself still goes upstream.
+func TestTranslateRequest_ToolStrictDropped(t *testing.T) {
+	strictTrue, strictFalse := true, false
+	for _, tc := range []struct {
+		name   string
+		strict *bool
+	}{
+		{name: "true", strict: &strictTrue},
+		{name: "false", strict: &strictFalse},
+		{name: "omitted", strict: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &models.ChatCompletionRequest{
+				Model:    "command-r-plus",
+				Messages: []models.Message{{Role: "user", Content: rawJSON(`"search"`)}},
+				Tools: []models.Tool{{
+					Type: "function",
+					Function: models.ToolFunction{
+						Name:       "web_search",
+						Parameters: rawJSON(`{"type":"object"}`),
+						Strict:     tc.strict,
+					},
+				}},
+			}
+			cr := translateRequest(req)
+			if len(cr.Tools) != 1 {
+				t.Fatalf("Tools length: got %d, want 1", len(cr.Tools))
+			}
+			encoded, err := json.Marshal(cr)
+			if err != nil {
+				t.Fatalf("encoding request: %v", err)
+			}
+			var wire struct {
+				Tools []struct {
+					Function map[string]json.RawMessage `json:"function"`
+				} `json:"tools"`
+			}
+			if err := json.Unmarshal(encoded, &wire); err != nil {
+				t.Fatalf("decoding request %s: %v", encoded, err)
+			}
+			if _, ok := wire.Tools[0].Function["strict"]; ok {
+				t.Errorf("tool function carries strict, want it dropped: %s", encoded)
+			}
+			if string(wire.Tools[0].Function["name"]) != `"web_search"` {
+				t.Errorf("function.name = %s, want \"web_search\"", wire.Tools[0].Function["name"])
+			}
+		})
+	}
+}
+
 func TestTranslateRequest_ResponseFormat(t *testing.T) {
 	t.Run("json_object", func(t *testing.T) {
 		req := &models.ChatCompletionRequest{
