@@ -9,7 +9,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0149_rl_session_episode_record"),
+        ("simulate", "0150_rl_session_episode_record"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

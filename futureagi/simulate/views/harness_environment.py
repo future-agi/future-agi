@@ -202,6 +202,7 @@ from simulate.serializers.harness_job import (
     HARNESS_OPERATION_KEY,
     HarnessRunCreateResponseSerializer,
     HarnessRunCreateSerializer,
+    RunLimitRefusalSerializer,
 )
 from simulate.serializers.harness_run_report import (
     HarnessRunReportQuerySerializer,
@@ -2840,6 +2841,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 scenario_keys=scenario_keys,
                 hidden=hidden,
                 split=query.get("split"),
+                trials=query.get("trials", 1),
             )
         )
 
@@ -2857,6 +2859,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
         from simulate.models import TestExecution
         from simulate.selectors.debug_failures import connected_call_counts
+        from simulate.selectors.run_cost import run_cost_summaries
         from simulate.selectors.run_resume import resume_states
         from simulate.services.harness_versioning.read import run_version_labels
         from simulate.services.run_compare import run_versions
@@ -2927,6 +2930,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         )
         resumes = resume_states(runs)
         connected = connected_call_counts([run.id for run in runs])
+        costs = run_cost_summaries(runs)
         for index, (run, line) in enumerate(zip(runs, page["runs"], strict=True)):
             line["execution"] = _execution_payload(
                 run,
@@ -2935,6 +2939,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 pinned=pinned.get(str(run.id)) or {},
                 resume=resumes[run.id],
                 connected_calls=connected[str(run.id)],
+                cost=costs[run.id],
             )
         return Response(page)
 
@@ -3057,7 +3062,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     @validated_request(
         request_serializer=HarnessRunCreateSerializer,
         manual_parameters=[HARNESS_OPERATION_KEY],
-        responses={202: HarnessRunCreateResponseSerializer},
+        responses={
+            202: HarnessRunCreateResponseSerializer,
+            422: RunLimitRefusalSerializer,
+        },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"])

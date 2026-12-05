@@ -9,7 +9,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ("accounts", "0036_merge_platform_emit_and_invite_accepted_by"),
-        ("simulate", "0147_test_execution_run_test_created_idx"),
+        ("simulate", "0148_run_budgets"),
     ]
 
     operations = [

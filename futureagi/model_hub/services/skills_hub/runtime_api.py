@@ -1015,6 +1015,8 @@ def usage(*, principal, workspace, query):
                     for v in facts.versions.values()
                     if str(v.skill_id) == key[0]
                 }
+                # Only loads of the moved-to version count on the after side.
+                moved_id = version_ids.get(event.to_version)
                 for load in comparison_loads:
                     if str(load["skill_id"]) != key[0]:
                         continue
@@ -1026,6 +1028,7 @@ def usage(*, principal, workspace, query):
                         old[agent_key(load)].append(load)
                     elif (
                         event.created_at <= load["start_time"] < windows["after"]["to"]
+                        and str(load["skill_version_id"]) == moved_id
                     ):
                         new[agent_key(load)].append(load)
                 verdict = regression_verdict(
@@ -1622,20 +1625,23 @@ def comparison(*, principal, workspace, query):
         else after.loads
     )
     before_agents, after_agents = defaultdict(list), defaultdict(list)
+    moved_agents = defaultdict(list)
     for row in old_loads:
         before_agents[agent_key(row)].append(row)
     for row in after.loads:
         after_agents[agent_key(row)].append(row)
-    common = before_agents.keys() & after_agents.keys()
+    # The verdict compares the moved-to version only. All-version after loads
+    # stay in after_agents for adoption and old-load navigation.
+    for row in new_loads:
+        moved_agents[agent_key(row)].append(row)
+    common = before_agents.keys() & moved_agents.keys()
     old_metrics = {key: before.metrics(rows) for key, rows in before_agents.items()}
-    new_metrics = {key: after.metrics(rows) for key, rows in after_agents.items()}
+    new_metrics = {key: after.metrics(rows) for key, rows in moved_agents.items()}
     verdict = regression_verdict(old_metrics, new_metrics, complete=windows["complete"])
     pooled_before = before.metrics(
         [row for row in old_loads if agent_key(row) in common]
     )
-    pooled_after = after.metrics(
-        [row for row in after.loads if agent_key(row) in common]
-    )
+    pooled_after = after.metrics([row for row in new_loads if agent_key(row) in common])
     rows = [
         {
             "agent": before.agent(key),
@@ -1739,9 +1745,10 @@ def comparison(*, principal, workspace, query):
             version_id=old_version,
         ),
         "after": after.metric_links(
-            [row for row in after.loads if agent_key(row) in common],
+            [row for row in new_loads if agent_key(row) in common],
             event_id=event_id,
             side="after",
+            version_id=new_version,
         ),
     }
     for row in rows:
@@ -1755,7 +1762,11 @@ def comparison(*, principal, workspace, query):
                 agent=key,
             ),
             "after": after.metric_links(
-                after_agents.get(key, []), event_id=event_id, side="after", agent=key
+                moved_agents.get(key, []),
+                event_id=event_id,
+                side="after",
+                version_id=new_version,
+                agent=key,
             ),
         }
     if control:
