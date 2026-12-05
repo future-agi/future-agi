@@ -44,12 +44,12 @@ test('SIM-E2E-047: A trial of a browser environment shows its browser\'s screens
       + 'a link to download the browser\'s record; a trial of an environment with no browser has no Browser entry',
     steps: ['seed a browser environment and one finished trial with no world door: its screenshot and its '
               + 'world_state file stored (e2e/lib/harness_environment_seed.py, trial: browser)',
-            'seed a browser environment, actors off, and one finished trial with a world door: its screenshot and '
+            'seed a browser environment and one finished trial with a world door: its screenshot and '
               + 'its browser file stored, and its record naming the agent\'s browser refusal (trial: browser_door)',
             'seed an environment with no browser and one finished trial',
             'read each trial (GET v3/call-executions/<id>) and each browser trial\'s browser (GET .../browser/)',
             'open the no-door trial and its Browser entry',
-            'open the door trial: no World state entry, and its Browser entry',
+            'open the door trial\'s Browser entry',
             'open the other trial'],
     backendChecks: ['both browser trials are of a browser environment and the other is not',
                     'the no-door trial\'s browser lists one kept screenshot of the minted page, whose picture link '
@@ -61,8 +61,8 @@ test('SIM-E2E-047: A trial of a browser environment shows its browser\'s screens
                       + 'page>" and shows the picture the API links',
                     'it lists the minted host under Pages blocked',
                     'its download link is the API\'s file link',
-                    'the door trial has no World state entry, and its Browser entry lists its own minted host under '
-                      + 'Pages blocked and its download link',
+                    'the door trial\'s Browser entry lists its own minted host under Pages blocked, from its record, '
+                      + 'and its download link',
                     'the other trial has no Browser entry'],
   }),
 }, async ({ page, actor }, testInfo) => {
@@ -139,8 +139,9 @@ test('SIM-E2E-047: A trial of a browser environment shows its browser\'s screens
     await page.getByRole('tab', { name: BROWSER_TAB }).click({ timeout: UI_READY });
     const panel = page.getByTestId('trial-browser');
     await expect(panel).toBeVisible({ timeout: UI_READY });
-    // Actors off and no shared records: the record's refusals are reachable here only.
-    await expect(page.getByRole('tab', { name: WORLD_STATE_TAB })).toHaveCount(0, { timeout: UI_READY });
+    // The browser's own answer for a door trial has no blocked list (blocked_source "record"): this list is the
+    // record's, read from the trial's state. (Whether World state shows is the stack's HARNESS_ACTORS_ENABLED, on for
+    // e2e, so it is not checked here.)
     await expect(panel.getByTestId('blocked-page')).toHaveText([`${doorHost} ×1`], { timeout: UI_READY });
     await expect(panel.getByRole('link', { name: DOWNLOAD }))
       .toHaveAttribute('href', doorBrowser.file_url as string, { timeout: UI_READY });
