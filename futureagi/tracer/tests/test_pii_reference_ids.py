@@ -1,5 +1,12 @@
 """find_pii leaves reference IDs and tokens alone that the language model
-reads a name or a place into, and keeps finding real names."""
+reads a name into, keeps finding real names and places, and keeps every other
+entity (emails, phone numbers, API keys) on those IDs.
+
+A name finding is dropped only when it has no whitespace and the token around
+it either mixes letters and digits and is at least 8 long, or starts with a
+known ID prefix. It is kept when the token looks like a secret or the finding
+overlaps a joined capitalized name, unless a finding of another entity that is
+reported covers it."""
 
 import sys
 from types import SimpleNamespace
@@ -24,8 +31,7 @@ def _reset_engines():
 
 # The shape of the evidence text where an ID came back with a name token in it.
 SIM_TEXT = (
-    "e2e-sim55-refund-xkqwz: my refund never arrived, "
-    "write to jane.doe@example.com"
+    "e2e-sim55-refund-xkqwz: my refund never arrived, write to jane.doe@example.com"
 )
 
 
@@ -69,7 +75,6 @@ class TestReferenceIdsAreNotNames:
             ("See ref#A12B9 for details", "ref"),
             ("Trace 0b5c3f2e-dead-4bee-9f1a-12ab34cd56ef failed", "dead"),
             ("Customer cus_NffrFeUfNV2Hib was charged", "NffrFeUfNV"),
-            ("Run nightly-refund-check passed", "refund-check"),
             ("e2e-sim55-refund-x7k2q: my refund never arrived", "refund-x7k2q"),
             ("e2e-sim55-refund-x7k2q: my refund never arrived", "x7k2q"),
             ("e2e-sim55-refund-x7k2q: my refund", "e2e-sim55-refund-x7k2q"),
@@ -80,6 +85,8 @@ class TestReferenceIdsAreNotNames:
             ("Trace 0b5c3f2e-dead-4bee-9f1a-12ab34cd56ef failed", "0b5c3f2e-dead"),
             ("Customer cus_NffrFeUfNV2Hib was charged", "cus_NffrFeUfNV2Hib"),
             ("订单ORDER-8841-AB已发货", "AB"),
+            ("GET /api/v2/orders/ORDER-8841-AB/items", "AB"),
+            (r"line one\nORDER-8841-AB shipped", "ORDER-8841-AB"),
         ],
     )
     def test_a_name_read_into_an_id_is_dropped(self, text, tag):
@@ -88,12 +95,28 @@ class TestReferenceIdsAreNotNames:
     @pytest.mark.parametrize(
         ("text", "tag"),
         [
-            ("Ticket e2e-paris-x7k2 is open", "paris"),
-            ("Invoice INV_2024_77 is overdue", "INV"),
+            ("Xk7pQ2mZ9r: hi, my refund never arrived", "Xk7pQ2mZ9r"),
+            ("[user-4f9a2c71] hi, my refund never arrived", "user-4f9a2c71"),
+            ("Speaker 7Kq2Wv9x said hello", "7Kq2Wv9x"),
         ],
     )
-    def test_a_place_read_into_an_id_is_dropped(self, text, tag):
-        assert _find(text, ("LOCATION", tag)) == []
+    def test_a_random_token_in_a_speaker_label_is_dropped(self, text, tag):
+        assert _find(text, ("PERSON", tag)) == []
+
+    @pytest.mark.parametrize(
+        ("text", "tag"),
+        [
+            ("Tool call_xkqwzab returned", "xkqwzab"),
+            ("Completion chatcmpl-Riley finished", "Riley"),
+            ("Reply msg_Abc was cut", "Abc"),
+            ("Tool call_x returned", "call_x"),
+        ],
+    )
+    def test_a_name_read_into_an_id_with_a_known_prefix_is_dropped(self, text, tag):
+        assert _find(text, ("PERSON", tag)) == []
+
+    def test_a_mixed_token_of_eight_characters_is_dropped(self):
+        assert _find("from Jane2024 today", ("PERSON", "Jane2024")) == []
 
     def test_an_email_next_to_an_id_is_still_found(self):
         email = "jane.doe@example.com"
@@ -102,12 +125,62 @@ class TestReferenceIdsAreNotNames:
         )
         assert found == [("EMAIL_ADDRESS", email)]
 
+    def test_an_email_inside_an_id_is_still_found(self):
+        email = "run_8841-jane@example.com"
+        found = _find(
+            f"reply to {email} now",
+            ("PERSON", "jane", 0.95),
+            ("EMAIL_ADDRESS", email, 0.9),
+        )
+        assert found == [("EMAIL_ADDRESS", email)]
+
+    def test_a_phone_number_inside_an_id_is_still_found(self):
+        phone = "555-123-4567"
+        found = _find(
+            f"ticket cb_Xk7pQ2mZ9r-{phone} logged",
+            ("PERSON", "Xk7pQ2mZ9r", 0.95),
+            ("PHONE_NUMBER", phone, 0.75),
+        )
+        assert found == [("PHONE_NUMBER", phone)]
+
+    def test_a_phone_number_next_to_an_id_is_still_found(self):
+        phone = "+1 415-555-0132"
+        found = _find(
+            f"e2e-sim55-refund-xkqwz: call me on {phone}",
+            ("PERSON", "refund-xkqwz"),
+            ("PHONE_NUMBER", phone, 0.75),
+        )
+        assert found == [("PHONE_NUMBER", phone)]
+
     def test_a_dropped_name_does_not_hide_a_value_it_overlapped(self):
         key = "sk-live-abcdefghij1234567890klmn"
         found = _find(
             f"key {key}", ("PERSON", "abcdefghij", 0.95), ("API_KEY", key, 0.9)
         )
         assert found == [("API_KEY", key)]
+
+    def test_a_key_read_whole_as_a_name_is_found_as_a_key(self):
+        key = "sk-test-Jx7Qm2Lp9Rt4Vw8Yz1Bc5Df"
+        text = f"Authorization: Bearer {key}"
+        found = _find(text, ("PERSON", key, 0.95), ("API_KEY", key, 0.9))
+        assert found == [("API_KEY", key)]
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Authorization: Bearer sk-test-Jx7Qm2Lp9Rt4Vw8Yz1Bc5Df",
+            "Xk7pQ2mZ9r: my key is pk_live_abcdefghij1234567890klmn",
+        ],
+    )
+    def test_the_key_pattern_matches_a_key_shaped_token(self, text):
+        """The pattern the key recognizer and its fallback share still matches
+        a key on a token-labelled line. It is the only key pattern; the other
+        secret shapes only keep a name finding (``TestSecretsStayRedacted``)."""
+        from tracer.utils.pii_scrubber import find_pii_basic
+
+        ((finding,),) = find_pii_basic([text])
+        assert finding.entity == "API_KEY"
+        assert text.endswith(finding.value)
 
     @pytest.mark.parametrize(
         ("entity", "value"),
@@ -120,6 +193,226 @@ class TestReferenceIdsAreNotNames:
     )
     def test_other_values_on_an_id_shaped_token_are_kept(self, entity, value):
         assert _find(f"value {value} here", (entity, value)) == [(entity, value)]
+
+    @pytest.mark.parametrize(
+        ("text", "tag"),
+        [
+            ("from john_smith_42 today", "john_smith"),
+            ("from john_smith_42 today", "john_smith_42"),
+            ("see mary-jane-watson-4b2a1c9", "mary-jane-watson"),
+            ("see mary-jane-watson-4b2a1c9", "watson"),
+            ("from JaneDoe-1 today", "JaneDoe"),
+            ("from JaneDoe-1 today", "JaneDoe-1"),
+            ("from JANE_DOE_42 today", "JANE_DOE"),
+            ("from Jane_2024 today", "Jane"),
+            ("from Jane#Doe#42 today", "Jane#Doe"),
+            ("from Jane__Doe_42 today", "Jane__Doe"),
+            ("from JaNe_Doe_42 today", "JaNe_Doe"),
+            ("from Jane-doe-42 today", "Jane-doe"),
+            ("attached Jane_Doe_2024.pdf", "2024"),
+            ("from JaneDoe1985 today", "JaneDoe1985"),
+            ("from Jane1985_cv today", "Jane1985_cv"),
+            ("from J_K_2024 today", "J_K"),
+        ],
+    )
+    def test_a_name_glued_to_digits_reads_as_an_id(self, text, tag):
+        """Pinned trade-off: in an ID-shaped token, a name finding is kept only
+        when it overlaps two adjacent parts joined by a single ``_`` or ``-``,
+        the second one capitalized word (a surname particle such as ``Mc``
+        allowed) and the first one too or an initial. Lower-case,
+        run-together, ALL-CAPS, mixed-case, a single capitalized or CamelCase
+        name glued to digits, two initials, a ``#`` joiner, a doubled joiner,
+        and a finding off the pair all read as an ID."""
+        assert _find(text, ("PERSON", tag)) == []
+
+    def test_a_base64_key_split_at_a_slash_reads_as_parts(self):
+        """Pinned trade-off: ``+``, ``/`` and ``=`` end a token, so the long
+        random-key shape is measured on each part of a standard-base64 key,
+        and a name on a part under 32 characters is dropped. Joining parts
+        over those characters would also join URL paths, form-encoded text and
+        ``key=value`` pairs into long mixed runs (see the URL path above)."""
+        part = RANDOM_KEY[:16]
+        key = part + "/" + RANDOM_KEY[16:] + "+" + BODY[:6] + "=="
+        assert _find(f"secret {key} set", ("PERSON", part)) == []
+
+
+# The prefixed secrets and the JWT below are built from pieces at run time
+# (prefix apart from body, segments joined by dots), so none of them sits whole
+# in the source. RANDOM_KEY, BODY and the ``sk``/``pk`` live and test keys
+# elsewhere in this file are whole literals. BODY mixes lower-case letters
+# and digits: ID-shaped, but too plain for the long random-key shape, so a
+# prefixed value built on it is kept by its prefix alone.
+BODY = "x7k2q9m4p8r3t6v1w5y0z2b4c6d8f1g3h5j7"
+RANDOM_KEY = "Xk7pQ2mZ9rTb4Vw8Yz1Bc5Df3Gh6Kn0Ps"
+JWT_HEADER = "eyJhbGciOiJIUzI1NiJ9"
+JWT_PAYLOAD = "eyJzdWIiOiI4ODQxIn0"
+JWT_SIGNATURE = "Q7xK2m9Pr4T8v3W6yZ1b5C"
+JWT = ".".join((JWT_HEADER, JWT_PAYLOAD, JWT_SIGNATURE))
+# An ID-shaped prefixed secret under 32 characters: 8 with its prefix.
+SHORT_SECRET = "sk-" + "Jx7k9"
+# (secret, a part of it the model may tag alone)
+SECRETS = [
+    ("sk-" + "proj-" + BODY, BODY[:10]),
+    ("sk-" + BODY + "a1b2c3d4e5f6", BODY[:10]),
+    ("pk-" + BODY, BODY[:10]),
+    ("rk-" + BODY, BODY[:10]),
+    ("sk" + "_" + BODY, BODY[:10]),
+    ("pk" + "_" + "test_" + BODY, BODY[:10]),
+    ("rk" + "_" + "live_" + BODY, BODY[:10]),
+    ("wh" + "sec_" + BODY, BODY[:10]),
+    ("gh" + "p_" + BODY, BODY[:10]),
+    ("gh" + "o_" + BODY, BODY[:10]),
+    ("gh" + "u_" + BODY, BODY[:10]),
+    ("gh" + "s_" + BODY, BODY[:10]),
+    ("gh" + "r_" + BODY, BODY[:10]),
+    ("github" + "_pat_" + "11abcdefg0_" + BODY, BODY[:10]),
+    ("gl" + "pat-" + BODY[:20], BODY[:10]),
+    *(("xox" + f"{kind}-" + "2048813457-" + BODY, BODY[:10]) for kind in "abposr"),
+    ("xa" + "pp-" + "1-" + BODY, BODY[:10]),
+    ("np" + "m_" + BODY, BODY[:10]),
+    ("py" + "pi-" + BODY, BODY[:10]),
+    ("h" + "f_" + BODY, BODY[:10]),
+    ("AK" + "IA" + "Q7XK2M9P4R8T3V6W", "Q7XK2M9P4R"),
+    ("AS" + "IA" + "Q7XK2M9P4R8T3V6W", "Q7XK2M9P4R"),
+    # A prefix after a joiner, not at the start of the token.
+    ("user-" + "gh" + "p_" + BODY, BODY[:10]),
+    ("acct-" + "sk" + "_" + BODY, BODY[:10]),
+    (RANDOM_KEY, RANDOM_KEY[:10]),
+    (SHORT_SECRET, SHORT_SECRET[3:]),
+]
+# Each secret tagged whole and in part. A JWT is tagged by segment only: a tag
+# with its dots holds a character no token has and is kept before the guard.
+SECRET_TAGS = [
+    *((secret, tag) for secret, part in SECRETS for tag in (secret, part)),
+    *((JWT, segment) for segment in (JWT_HEADER, JWT_PAYLOAD, JWT_SIGNATURE)),
+]
+
+
+class TestSecretsStayRedacted:
+    """The key recognizer matches only ``sk``/``pk`` live, test and prod keys.
+    Other secrets are redacted only where the model reads a name into them, so
+    the ID rule never drops a name finding on a secret-shaped token."""
+
+    @pytest.mark.parametrize(
+        "context",
+        ["{}: hi, my refund never arrived", "Authorization: Bearer {}"],
+    )
+    @pytest.mark.parametrize(("secret", "tag"), SECRET_TAGS)
+    def test_a_name_read_into_a_secret_is_kept(self, context, secret, tag):
+        text = context.format(secret)
+        assert _find(text, ("PERSON", tag)) == [("PERSON", tag)]
+
+    @pytest.mark.parametrize("escape", [r"\n", r"\t", "\\" + "u00e9", "%20"])
+    @pytest.mark.parametrize(("secret", "tag"), SECRET_TAGS)
+    def test_an_escape_before_a_secret_does_not_hide_it(self, escape, secret, tag):
+        """Tool-call input and output reach the scan as raw JSON or URL-encoded
+        text, where an escape glues a letter or digit onto the secret's prefix
+        (the token ``nsk-...`` from ``\\nsk-...``, ``20ghp_...`` from
+        ``%20ghp_...``). The name finding is still kept."""
+        text = f'{{"result": "token:{escape}{secret}"}}'
+        assert _find(text, ("PERSON", tag)) == [("PERSON", tag)]
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Ticket desk_x7k2q9m4 opened",
+            "Run task-x7k2q9m4 done",
+            "Path %ZZsk-x7k2q9m4 seen",
+            r"Note \qsk-x7k2q9m4 seen",
+            r"Note \u12sk-x7k2q9m4 seen",
+        ],
+    )
+    def test_a_short_prefix_inside_a_word_is_not_a_secret(self, text):
+        """``sk``, ``pk`` and ``rk`` count only at a boundary: glued to a letter
+        or digit that no escape explains, they are part of an ID."""
+        assert _find(text, ("PERSON", "x7k2q9m4")) == []
+
+    @pytest.mark.parametrize(("secret", "tag"), SECRET_TAGS)
+    def test_without_the_guard_the_id_rule_would_drop_it(self, secret, tag):
+        """Each case above is decided by the secret-shape guard: every tag is
+        ID-shaped, so the ID rule drops it once the guard says no secret."""
+        from tracer.utils import pii_scrubber
+
+        text = f"Authorization: Bearer {secret}"
+        with mock.patch.object(pii_scrubber, "_looks_like_secret", return_value=False):
+            assert _find(text, ("PERSON", tag)) == []
+
+    def test_a_short_prefixed_secret_is_kept(self):
+        """Eight characters with its prefix: an ID by length and mix, kept."""
+        part = SHORT_SECRET[3:]
+        text = f"Key {SHORT_SECRET} was sent"
+        assert _find(text, ("PERSON", part)) == [("PERSON", part)]
+
+    @pytest.mark.parametrize(("length", "kept"), [(31, False), (32, True)])
+    def test_the_random_key_shape_starts_at_32_characters(self, length, kept):
+        key = RANDOM_KEY[:length]
+        found = _find(f"Speaker {key} said hello", ("PERSON", key))
+        assert found == ([("PERSON", key)] if kept else [])
+
+    @pytest.mark.parametrize(
+        "token",
+        [
+            "0b5c3f2e-dead-4bee-9f1a-12ab34cd56ef",
+            "4bf92f3577b34da6a3ce929d0e0e4736",
+            BODY,
+        ],
+    )
+    def test_a_long_lower_case_id_is_not_a_random_key(self, token):
+        assert _find(f"Trace {token} failed", ("PERSON", token)) == []
+
+    @pytest.mark.parametrize("tag", ["chatcmpl-" + RANDOM_KEY[:29], RANDOM_KEY[:10]])
+    def test_a_long_id_with_a_known_prefix_is_not_a_random_key(self, tag):
+        text = "Completion chatcmpl-" + RANDOM_KEY[:29] + " finished"
+        assert _find(text, ("PERSON", tag)) == []
+
+    def test_a_value_inside_a_secret_does_not_free_the_name(self):
+        secret = "sk-" + "proj-" + BODY
+        found = _find(
+            f"Bearer {secret}", ("PERSON", secret), ("PHONE_NUMBER", BODY[:10], 0.75)
+        )
+        assert found == [("PERSON", secret)]
+
+    def test_a_key_that_covers_the_name_is_reported_whole(self):
+        secret = "sk-" + "proj-" + BODY
+        found = _find(
+            f"Bearer {secret}", ("PERSON", BODY[:10], 0.95), ("API_KEY", secret, 0.9)
+        )
+        assert found == [("API_KEY", secret)]
+
+    def test_an_email_that_covers_a_joined_name_is_reported_whole(self):
+        """A cover of another entity than a key wins the same way."""
+        email = "Jane_Doe_2024@example.com"
+        found = _find(
+            f"mail {email} now",
+            ("PERSON", "Jane_Doe", 0.95),
+            ("EMAIL_ADDRESS", email, 0.9),
+        )
+        assert found == [("EMAIL_ADDRESS", email)]
+
+    def test_a_cover_that_loses_its_overlap_frees_no_name(self):
+        """The cover loses to a finding beside the secret that does not touch
+        the name, so it is not reported and the name is kept."""
+        secret = "gh" + "p_" + BODY
+        neighbour = "Springfield 62704"
+        found = _find(
+            f"token {secret} {neighbour}",
+            ("PERSON", BODY[:10]),
+            ("LOCATION", f"{secret} Springfield", 0.6),
+            ("LOCATION", neighbour, 0.8),
+        )
+        assert found == [("PERSON", BODY[:10]), ("LOCATION", neighbour)]
+
+    def test_a_cover_beaten_by_a_value_inside_the_secret_frees_no_name(self):
+        """A low cover loses to a phone number inside the secret, so the name
+        on the whole secret keeps its own score and wins over the phone."""
+        secret = "sk-" + "proj-" + BODY
+        found = _find(
+            f"Bearer {secret}",
+            ("PERSON", secret, 0.85),
+            ("PHONE_NUMBER", BODY[:10], 0.75),
+            ("LOCATION", f"Bearer {secret}", 0.4),
+        )
+        assert found == [("PERSON", secret)]
 
 
 class TestRealNamesAreStillFound:
@@ -151,10 +444,73 @@ class TestRealNamesAreStillFound:
             ("Генрих 8 был королём", "Генрих 8"),
             ("张伟 nightly-refund-check", "张伟 nightly-refund"),
             ("42 张伟", "42 张伟"),
+            ("Хорошо, Иван", "Иван"),
+            ("Ivan-Иванов2024 wrote", "Ivan-Иванов2024"),
         ],
     )
     def test_a_name_is_kept(self, text, name):
         assert _find(text, ("PERSON", name)) == [("PERSON", name)]
+
+    @pytest.mark.parametrize(
+        ("text", "name"),
+        [
+            ("riley: can you help me?", "riley"),
+            ("Xkqwz: hi, my refund never arrived", "Xkqwz"),
+            ("Speaker Xkqwzabcd said hello", "Xkqwzabcd"),
+            ("Run nightly-refund-check passed", "refund-check"),
+            ("from Jane42 today", "Jane42"),
+            ("from Jane202 today", "Jane202"),
+            ("from _Jane42_ today", "Jane42"),
+            ("ask call me later", "call"),
+            ("from Call_Jones today", "Call_Jones"),
+            ("Tool call_ returned", "call_"),
+            ("Reply msg_ was cut", "msg"),
+            ("Completion chatcmpl- finished", "chatcmpl-"),
+        ],
+    )
+    def test_a_word_that_is_not_id_shaped_is_kept(self, text, name):
+        """All letters at any length, or letters and digits under 8 characters
+        (edge joiners not counted), with no known ID prefix. A bare ID prefix
+        with nothing after it is a word, not an ID."""
+        assert _find(text, ("PERSON", name)) == [("PERSON", name)]
+
+    @pytest.mark.parametrize(
+        ("text", "name"),
+        [
+            ("attached Jane_Doe_2024.pdf", "Jane_Doe"),
+            ("attached Jane_Doe_2024.pdf", "Jane"),
+            ("attached Jane_Doe_2024.pdf", "Jane_Doe_2024"),
+            ("see Mary-Jane-Watson-4b2a1c9", "Mary-Jane-Watson"),
+            ("see Mary-Jane-Watson-4b2a1c9", "Watson"),
+            ("ticket Order-Status-8841 shipped", "Status"),
+            ("from Jane_Doe1985 today", "Jane_Doe1985"),
+            ("from Jane_Doe1985 today", "Doe"),
+            ("file John-Smith2024_cv.pdf", "John-Smith"),
+            ("from Jane_McDonald_42 today", "Jane_McDonald"),
+            ("from Jane_McDonald_42 today", "McDonald"),
+            ("from Ann-DeLuca-7 today", "Ann-DeLuca"),
+            ("from J_Smith_2024 today", "J_Smith"),
+            ("from J_Smith_2024 today", "J_Smith_2024"),
+        ],
+    )
+    def test_a_joined_capitalized_name_in_an_id_is_kept(self, text, name):
+        """Two capitalized words joined by ``_`` or ``-`` stay a name inside an
+        ID-shaped token, so a word pair in an ID (``Order-Status``) is kept
+        too. A part ends where letters meet digits (``Doe1985``), the second
+        word may start with a surname particle (``McDonald``, ``DeLuca``), and
+        the first may be an initial (``J_Smith``)."""
+        assert _find(text, ("PERSON", name)) == [("PERSON", name)]
+
+    @pytest.mark.parametrize(
+        ("text", "place"),
+        [
+            ("Ticket e2e-paris-x7k2 is open", "paris"),
+            ("Invoice INV_2024_77 is overdue", "INV"),
+        ],
+    )
+    def test_a_place_read_into_an_id_is_kept(self, text, place):
+        """The ID rule is for names only; place findings are unchanged."""
+        assert _find(text, ("LOCATION", place)) == [("LOCATION", place)]
 
     def test_a_name_beside_an_email_with_digits_is_kept(self):
         email = "jd42@example.com"
@@ -183,7 +539,7 @@ class TestRealNamesAreStillFound:
 
 
 def test_the_language_model_reads_no_name_into_a_reference_id():
-    """With the real engines: the ID stays whole, and the email is found. A
+    """With the real engines: no name is found in the ID, and the email is. A
     smoke check only, as whether the model reads a name into this ID depends on
     its random suffix; the stand-in analyzer cases above cover the rule."""
     from tracer.utils.pii_scrubber import find_pii
@@ -191,12 +547,20 @@ def test_the_language_model_reads_no_name_into_a_reference_id():
     (found,) = find_pii([SIM_TEXT])
 
     id_end = SIM_TEXT.index(":")
-    assert not [
-        f for f in found if f.entity in ("PERSON", "LOCATION") and f.start < id_end
-    ]
+    assert not [f for f in found if f.entity == "PERSON" and f.start < id_end]
     assert ("EMAIL_ADDRESS", "jane.doe@example.com") in [
         (f.entity, f.value) for f in found
     ]
+
+
+def test_the_key_recognizer_still_finds_a_key_after_a_token_label():
+    """With the real engines: a key-shaped token is still found as a key."""
+    from tracer.utils.pii_scrubber import find_pii
+
+    key = "sk-live-Jx7Qm2Lp9Rt4Vw8Yz1Bc5Df"
+    (found,) = find_pii([f"Xk7pQ2mZ9r: use Bearer {key} for the call"])
+
+    assert ("API_KEY", key) in [(f.entity, f.value) for f in found]
 
 
 class TestIngestRedactionIsUnchanged:
