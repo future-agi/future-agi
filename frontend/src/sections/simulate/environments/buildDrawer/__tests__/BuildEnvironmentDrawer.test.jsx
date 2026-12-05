@@ -12,6 +12,42 @@ import {
 const mockNavigate = vi.hoisted(() => vi.fn());
 const startScan = vi.hoisted(() => vi.fn());
 const scan = vi.hoisted(() => ({ data: null }));
+const defaultReleases = vi.hoisted(() => [
+  {
+    id: "rel-1",
+    digest: "sha256:" + "ab".repeat(32),
+    name: "retail",
+    system: true,
+    parent: null,
+    tools: [{ name: "get_order", description: "", mutates_state: false }],
+    policy: {
+      parameters: [],
+      agent_rules: [{ id: "verify_first", text: "Verify first." }],
+    },
+    suites: [
+      {
+        id: "suite-1",
+        digest: "sha256:" + "cd".repeat(32),
+        name: "retail_base",
+        scenario_count: 100,
+        origins: { base: 100, specialized: 0, custom: 0 },
+        policy_profile: {},
+      },
+    ],
+    catalogue: {
+      title: "Retail",
+      summary: "An online clothing store.",
+      channel: "chat",
+      records: { orders: 38 },
+      apps: [],
+      example_requests: ["Where is my order?"],
+    },
+  },
+]);
+const releasesState = vi.hoisted(() => ({
+  data: null,
+  isLoading: false,
+}));
 vi.mock("src/api/agents/agentConnect", async (importOriginal) => ({
   ...(await importOriginal()),
   useStartScan: () => ({ mutate: startScan }),
@@ -76,39 +112,8 @@ vi.mock("src/api/agents/connectedAgents", () => ({
 
 vi.mock("src/api/harness/releases", () => ({
   useHarnessReleases: () => ({
-    data: [
-      {
-        id: "rel-1",
-        digest: "sha256:" + "ab".repeat(32),
-        name: "retail",
-        system: true,
-        parent: null,
-        tools: [{ name: "get_order", description: "", mutates_state: false }],
-        policy: {
-          parameters: [],
-          agent_rules: [{ id: "verify_first", text: "Verify first." }],
-        },
-        suites: [
-          {
-            id: "suite-1",
-            digest: "sha256:" + "cd".repeat(32),
-            name: "retail_base",
-            scenario_count: 100,
-            origins: { base: 100, specialized: 0, custom: 0 },
-            policy_profile: {},
-          },
-        ],
-        catalogue: {
-          title: "Retail",
-          summary: "An online clothing store.",
-          channel: "chat",
-          records: { orders: 38 },
-          apps: [],
-          example_requests: ["Where is my order?"],
-        },
-      },
-    ],
-    isLoading: false,
+    data: releasesState.data,
+    isLoading: releasesState.isLoading,
   }),
   createHarnessAdaptation: vi.fn(),
   useHarnessReleaseFit: () => ({}),
@@ -146,6 +151,10 @@ const render = (props = {}, readingEnabled = true) => {
   }
   onClose.enableReading = () =>
     client.setQueryData(availabilityKey, { reading_enabled: true });
+  onClose.resetReading = () => {
+    client.removeQueries({ queryKey: availabilityKey });
+    client.setQueryDefaults(availabilityKey, { enabled: false });
+  };
   const view = baseRender(
     <QueryClientProvider client={client}>
       <BuildEnvironmentDrawer open onClose={onClose} {...props} />
@@ -162,18 +171,21 @@ const render = (props = {}, readingEnabled = true) => {
 };
 
 const observeFolderInputs = () => {
-  const mounted = [];
+  // Deduplicate by DOM node reference: portal attachment can report the same
+  // connected <input> across ancestor insertions, while a transient catalog
+  // input followed by the setup-layer input produces two distinct nodes.
+  const mounted = new Set();
   const collect = (records) => {
     for (const record of records) {
       for (const node of record.addedNodes) {
         if (node.nodeType !== Node.ELEMENT_NODE) continue;
         if (node.matches?.('input[type="file"][webkitdirectory]')) {
-          mounted.push(node);
+          mounted.add(node);
         }
         for (const input of node.querySelectorAll?.(
           'input[type="file"][webkitdirectory]',
         ) || []) {
-          mounted.push(input);
+          mounted.add(input);
         }
       }
     }
@@ -181,11 +193,13 @@ const observeFolderInputs = () => {
   const observer = new MutationObserver(collect);
   observer.observe(document.body, { childList: true, subtree: true });
   return {
-    mounted,
+    get mounted() {
+      return [...mounted];
+    },
     flush: () => collect(observer.takeRecords()),
     reset: () => {
       observer.takeRecords();
-      mounted.length = 0;
+      mounted.clear();
     },
     disconnect: () => observer.disconnect(),
   };
@@ -197,6 +211,8 @@ const connect = (name) =>
 
 beforeEach(() => {
   scan.data = null;
+  releasesState.data = defaultReleases;
+  releasesState.isLoading = false;
   sessionStorage.clear();
   resetEnvironmentsStore();
   preflightHarnessJob.mockReset();
@@ -279,7 +295,15 @@ describe("agent reading availability", () => {
   it("never mounts the catalog folder input while resuming a ready environment link", async () => {
     const inputs = observeFolderInputs();
     try {
-      const drawer = render({ way: "world:rel-1:start" }, true);
+      releasesState.data = undefined;
+      releasesState.isLoading = true;
+      const drawer = render({ way: "world:rel-1:start" }, null);
+      inputs.flush();
+      expect(inputs.mounted).toHaveLength(0);
+
+      releasesState.data = defaultReleases;
+      releasesState.isLoading = false;
+      drawer.enableReading();
       expect(
         await screen.findByRole("tab", { name: "Use with my agent" }),
       ).toBeVisible();
@@ -316,9 +340,13 @@ describe("agent reading availability", () => {
       await waitFor(() =>
         expect(screen.queryByTestId("connect-upload-folder")).toBeNull(),
       );
+      drawer.resetReading();
       inputs.reset();
 
       drawer.rerender({ open: true, way: "upload" });
+      inputs.flush();
+      expect(inputs.mounted).toHaveLength(0);
+      drawer.enableReading();
       await screen.findByTestId("connect-upload-dropzone");
       inputs.flush();
       expect(inputs.mounted).toHaveLength(1);
