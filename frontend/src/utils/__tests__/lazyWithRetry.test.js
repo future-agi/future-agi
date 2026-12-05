@@ -92,6 +92,27 @@ describe("retryImport — resolved-to-undefined / missing-default recovery", () 
     expect(reloadMock).not.toHaveBeenCalled();
   });
 
+  it("keeps the import pending while the page preload handler reloads", async () => {
+    window.__RELOADING_FOR_VITE_PRELOAD_ERROR = true;
+    try {
+      let settled = false;
+      retryImport(() => Promise.resolve(undefined), 3).then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        },
+      );
+      await new Promise((r) => setTimeout(r, 0));
+      expect(settled).toBe(false);
+      expect(reloadMock).not.toHaveBeenCalled();
+      expect(store[RELOAD_KEY]).toBeUndefined();
+    } finally {
+      delete window.__RELOADING_FOR_VITE_PRELOAD_ERROR;
+    }
+  });
+
   it("retries a thrown chunk error, then succeeds", async () => {
     const mod = { default: () => null };
     let calls = 0;

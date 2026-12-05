@@ -102,7 +102,8 @@ export default function DesignForm({
           ? { personal_data_mode: privacy }
           : {}),
         requirements: requirements.trim(),
-        modality,
+        // From scratch, the builder decides the type; a template keeps the one picked here.
+        ...(scratch ? {} : { modality }),
         ...(chosen ? { template_suite_id: suiteId } : {}),
         ...(sources.selection ? { source_selection: sources.selection } : {}),
       };
