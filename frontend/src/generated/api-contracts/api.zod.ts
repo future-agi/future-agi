@@ -65041,12 +65041,37 @@ export const SimulateApiHarnessAdaptationsDesignParams = zod.object({
 
 export const SimulateApiHarnessAdaptationsDesignResponse = zod.object({
   state: zod
-    .enum(["checking", "awaiting_approval", "building", "ready", "failed"])
+    .enum([
+      "checking",
+      "needs_input",
+      "awaiting_approval",
+      "building",
+      "ready",
+      "failed",
+    ])
     .describe(
       "checking: the mapping is still being checked on every case; awaiting_approval: Approve and build may be pressed; building: approved; ready: the environment exists.",
     ),
-  failure: zod.object({}).passthrough(),
-  composition_id: zod.string().uuid(),
+  failure: zod.union([zod.object({}).passthrough(), zod.null()]),
+  composition_id: zod.union([zod.string().uuid(), zod.null()]),
+  recovery: zod
+    .union([
+      zod
+        .object({})
+        .passthrough()
+        .describe(
+          "Proof blocker awaiting a user decision; never final approval.",
+        ),
+      zod.null(),
+    ])
+    .optional(),
+  ready_environment_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Ready release to use for a fresh adaptation with a revised agent or pairing.",
+    ),
   agent: zod.object({
     name: zod.string().min(1),
     version: zod.string().min(1),
@@ -65138,12 +65163,15 @@ export const SimulateApiHarnessAdaptationsDesignResponse = zod.object({
       }),
     ),
   }),
-  check: zod
-    .object({})
-    .passthrough()
-    .describe(
-      "What checking the mapping on every case found, once it has: the approval's data.",
-    ),
+  check: zod.union([
+    zod
+      .object({})
+      .passthrough()
+      .describe(
+        "What checking the mapping on every case found, once it has: the approval's data.",
+      ),
+    zod.null(),
+  ]),
 });
 
 /**

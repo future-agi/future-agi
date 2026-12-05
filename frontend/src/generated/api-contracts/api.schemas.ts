@@ -29656,18 +29656,22 @@ export type HarnessAdaptationDesignApiState =
 
 export const HarnessAdaptationDesignApiState = {
   checking: "checking",
+  needs_input: "needs_input",
   awaiting_approval: "awaiting_approval",
   building: "building",
   ready: "ready",
   failed: "failed",
 } as const;
 
-export type HarnessAdaptationDesignApiFailure = { [key: string]: unknown };
+export type HarnessAdaptationDesignApiFailure = {
+  [key: string]: unknown;
+} | null;
 
-/**
- * What checking the mapping on every case found, once it has: the approval's data.
- */
-export type HarnessAdaptationDesignApiCheck = { [key: string]: unknown };
+export type HarnessAdaptationDesignApiRecovery = {
+  [key: string]: unknown;
+} | null;
+
+export type HarnessAdaptationDesignApiCheck = { [key: string]: unknown } | null;
 
 export interface HarnessReleaseFitAgentApi {
   /** @minLength 1 */
@@ -29786,7 +29790,10 @@ export interface HarnessAdaptationDesignApi {
   /** checking: the mapping is still being checked on every case; awaiting_approval: Approve and build may be pressed; building: approved; ready: the environment exists. */
   state: HarnessAdaptationDesignApiState;
   failure: HarnessAdaptationDesignApiFailure;
-  composition_id: string;
+  composition_id: string | null;
+  recovery?: HarnessAdaptationDesignApiRecovery;
+  /** Ready release to use for a fresh adaptation with a revised agent or pairing. */
+  ready_environment_id?: string;
   agent: HarnessReleaseFitAgentApi;
   world: HarnessAdaptationWorldApi;
   /** @minLength 1 */
@@ -29794,7 +29801,6 @@ export interface HarnessAdaptationDesignApi {
   scenarios: HarnessAdaptationCaseApi[];
   fit: HarnessReleaseFitResponseApi;
   conflicts: HarnessReleaseConflictsResponseApi;
-  /** What checking the mapping on every case found, once it has: the approval's data. */
   check: HarnessAdaptationDesignApiCheck;
 }
 

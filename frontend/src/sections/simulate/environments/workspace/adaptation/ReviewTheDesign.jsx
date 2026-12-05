@@ -41,6 +41,10 @@ const humanized = (id) =>
   id.replace(/_/g, " ").replace(/^./, (first) => first.toUpperCase());
 
 const FROM_WORLD = "From the ready world";
+const RECOVERY_ENDINGS = {
+  adaptation_revision_requested: "Ready to revise the mapping or agent",
+  adaptation_declined: "Adaptation cancelled",
+};
 // A case named only by its key reads as words ("a-deleted-policy" → "A deleted policy").
 const readable = (title) =>
   /\s/.test(title) ? title : humanized(title.replace(/-/g, "_"));
@@ -144,7 +148,15 @@ PlanLine.propTypes = {
 
 const mono = { fontFamily: "monospace" };
 
-function Design({ design, notMade, onApprove, approving, canEdit }) {
+function Design({
+  design,
+  notMade,
+  onApprove,
+  approving,
+  canEdit,
+  onRevise,
+  revising,
+}) {
   const { world, agent, fit, check } = design;
   const tables = Object.entries(world.records).filter(([, n]) => n > 0);
   const conflicts = design.conflicts.conflicts;
@@ -197,9 +209,55 @@ function Design({ design, notMade, onApprove, approving, canEdit }) {
         </ViewerLock>
       </Stack>
 
+      {design.recovery && (
+        <Box
+          sx={{
+            mb: 2,
+            p: 2,
+            border: "1px solid",
+            borderColor: "divider",
+            borderRadius: 1,
+          }}
+        >
+          <Typography sx={{ typography: "m2" }}>
+            The adaptation needs your input
+          </Typography>
+          <Typography sx={{ typography: "s1", my: 1 }}>
+            {design.recovery.reason}
+          </Typography>
+          <Typography sx={{ typography: "s1", mb: 1 }}>
+            {design.recovery.proof_checked === false
+              ? "This binding has no completed proof yet."
+              : `${design.recovery.proved || 0} proved · ${design.recovery.failed?.length || 0} failed · ${design.recovery.unscorable || 0} outside this agent's tool scope`}
+          </Typography>
+          {(design.recovery.failed || []).map((one) => (
+            <Typography key={one.scenario_key} sx={{ typography: "s1", mb: 1 }}>
+              {`${readable(one.scenario_key)}: ${one.reason}`}
+            </Typography>
+          ))}
+          <Typography sx={{ typography: "s1" }}>
+            Answer in the chat to allow another repair or cancel. Changing the
+            mapping or agent starts a new adaptation with fresh proof. Failed
+            cases will not be silently excluded.
+          </Typography>
+        </Box>
+      )}
+      {(design.recovery || design.state === "failed") &&
+        design.ready_environment_id && (
+          <Button
+            variant="outlined"
+            sx={{ mb: 2 }}
+            onClick={onRevise}
+            disabled={!canEdit || revising}
+          >
+            Change mapping or agent
+          </Button>
+        )}
       {design.state === "failed" && (
         <ErrorState
-          title="The adaptation failed"
+          title={
+            RECOVERY_ENDINGS[design.failure?.code] || "The adaptation failed"
+          }
           detail={design.failure?.message}
           sx={{ mb: 2 }}
         />
@@ -332,6 +390,8 @@ Design.propTypes = {
   onApprove: PropTypes.func.isRequired,
   approving: PropTypes.bool,
   canEdit: PropTypes.bool,
+  onRevise: PropTypes.func,
+  revising: PropTypes.bool,
 };
 
 /**
@@ -361,6 +421,18 @@ export default function ReviewTheDesign({ jobId, job, chat }) {
     // The job's cancel takes a reason code, not free text; the default is the user's.
     mutationFn: () => cancelHarnessJob(jobId),
     onSuccess: () => navigate(paths.dashboard.simulate.environments.root),
+    onError: (error) =>
+      enqueueSnackbar(errorMessage(error), { variant: "error" }),
+  });
+  const revise = useMutation({
+    mutationFn: async () => {
+      // The existing attempt retains its reviewed pairing and history. Never reuse its proof.
+      if (design?.state !== "failed") await cancelHarnessJob(jobId);
+    },
+    onSuccess: () =>
+      navigate(
+        `${paths.dashboard.simulate.environments.root}?build=${encodeURIComponent(`world:${design.ready_environment_id}:start`)}`,
+      ),
     onError: (error) =>
       enqueueSnackbar(errorMessage(error), { variant: "error" }),
   });
@@ -407,9 +479,14 @@ export default function ReviewTheDesign({ jobId, job, chat }) {
             ? `${design.world.title} · ${design.agent.name}`
             : "Review the design"}
         </Typography>
-        {design && (
-          <StatusBadge status={notMade ? "completed" : design.state} />
-        )}
+        {design &&
+          (design.recovery || RECOVERY_ENDINGS[design.failure?.code] ? (
+            <Typography sx={{ typography: "s1" }}>
+              {design.recovery ? "Needs your input" : "Stopped at your request"}
+            </Typography>
+          ) : (
+            <StatusBadge status={notMade ? "completed" : design.state} />
+          ))}
         <Stack
           direction="row"
           spacing={0.5}
@@ -490,6 +567,8 @@ export default function ReviewTheDesign({ jobId, job, chat }) {
             <Design
               design={design}
               notMade={notMade}
+              onRevise={() => revise.mutate()}
+              revising={revise.isPending}
               onApprove={() => approve.mutate()}
               approving={approve.isPending}
               canEdit={canEdit}

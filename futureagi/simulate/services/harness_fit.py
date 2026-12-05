@@ -36,6 +36,7 @@ from simulate.services.harness_releases import (
     _visible,
     adaptation_of,
     archive_files,
+    open_adaptation_recovery,
     open_approval,
     organization_agent_version,
     scenario_documents,
@@ -559,11 +560,14 @@ def adaptation_design(job) -> dict[str, Any]:
     rules = (environment.policy or {}).get("rules") or []
     result = (job.payload.get("metadata") or {}).get("adaptation_result") or {}
     question = open_approval(job)
+    recovery = open_adaptation_recovery(job)
     state = (
         "ready"
         if job.state == HostedHarnessJob.State.COMPLETED
         else "failed"
         if job.state in _TERMINAL_FAILED
+        else "needs_input"
+        if recovery is not None
         else "awaiting_approval"
         if question is not None
         else "building"
@@ -574,6 +578,8 @@ def adaptation_design(job) -> dict[str, Any]:
         "state": state,
         "failure": job.failure if state == "failed" else None,
         "composition_id": result.get("composition_id"),
+        "recovery": recovery if state == "needs_input" else None,
+        "ready_environment_id": str(environment.id),
         "agent": {
             "name": agent_version.agent_definition.agent_name,
             "version": agent_version.version_name or f"v{agent_version.version_number}",

@@ -85472,6 +85472,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: [
             "checking",
+            "needs_input",
             "awaiting_approval",
             "building",
             "ready",
@@ -85488,6 +85489,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           "x-nullable": true,
+        },
+        recovery: {
+          title: "Recovery",
+          description:
+            "Proof blocker awaiting a user decision; never final approval.",
+          type: "object",
+          "x-nullable": true,
+        },
+        ready_environment_id: {
+          title: "Ready environment id",
+          description:
+            "Ready release to use for a fresh adaptation with a revised agent or pairing.",
+          type: "string",
+          format: "uuid",
         },
         agent: {
           $ref: "#/definitions/HarnessReleaseFitAgent",

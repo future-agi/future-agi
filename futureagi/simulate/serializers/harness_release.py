@@ -351,7 +351,14 @@ class HarnessAdaptationDesignSerializer(serializers.Serializer):
     """An adaptation's design, as Review the design shows it before anything is built."""
 
     state = serializers.ChoiceField(
-        choices=("checking", "awaiting_approval", "building", "ready", "failed"),
+        choices=(
+            "checking",
+            "needs_input",
+            "awaiting_approval",
+            "building",
+            "ready",
+            "failed",
+        ),
         help_text=(
             "checking: the mapping is still being checked on every case; awaiting_approval: "
             "Approve and build may be pressed; building: approved; ready: the environment exists."
@@ -359,6 +366,15 @@ class HarnessAdaptationDesignSerializer(serializers.Serializer):
     )
     failure = serializers.JSONField(allow_null=True)
     composition_id = serializers.UUIDField(allow_null=True)
+    recovery = serializers.JSONField(
+        required=False,
+        allow_null=True,
+        help_text="Proof blocker awaiting a user decision; never final approval.",
+    )
+    ready_environment_id = serializers.UUIDField(
+        required=False,
+        help_text="Ready release to use for a fresh adaptation with a revised agent or pairing.",
+    )
     agent = HarnessReleaseFitAgentSerializer()
     world = HarnessAdaptationWorldSerializer()
     suite = serializers.CharField()
