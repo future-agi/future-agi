@@ -961,6 +961,10 @@ class TestResultIngest:
     def test_sealed_result_retry_is_idempotent_and_conflicting_digest_is_rejected(
         self, auth_client, run_test
     ):
+        from simulate.services.alk_simulate_ingestion import (
+            FINISHED_CALL_WRITE_REFUSAL,
+        )
+
         _, call_ids = _start_and_batch(auth_client, run_test)
         endpoint = f"{ALK_BASE}/call-executions/{call_ids[0]}/result/"
         body = {
@@ -981,7 +985,9 @@ class TestResultIngest:
         assert first.status_code == 200, first.content
         assert retry.status_code == 200, retry.content
         assert conflict.status_code == 400
-        assert "conflicts" in str(conflict.json()).lower()
+        # The first result finished the call, so a different digest is refused
+        # as a write to a finished call.
+        assert FINISHED_CALL_WRITE_REFUSAL in json.dumps(conflict.json())
         call = CallExecution.objects.get(id=call_ids[0])
         assert call.call_metadata["alk_result_digest"] == "sha256:" + "a" * 64
         assert (
@@ -1618,7 +1624,11 @@ class TestResultIngest:
         re-ingest of the same result must not double-charge."""
         _, call_ids = _start_and_batch(auth_client, run_test)
         call_id = call_ids[0]
-        body = {"status": "completed", "transcript": _transcript_payload()}
+        body = {
+            "status": "completed",
+            "transcript": _transcript_payload(),
+            "result_digest": "sha256:" + "d" * 64,
+        }
 
         with patch(
             "simulate.services.test_executor.TestExecutor._deduct_call_cost"
@@ -1838,7 +1848,11 @@ class TestResultIngest:
     def test_reingest_preserves_csat(self, auth_client, run_test):
         _, call_ids = _start_and_batch(auth_client, run_test)
         call_id = call_ids[0]
-        body = {"status": "completed", "transcript": _transcript_payload()}
+        body = {
+            "status": "completed",
+            "transcript": _transcript_payload(),
+            "result_digest": "sha256:" + "d" * 64,
+        }
 
         first = auth_client.patch(
             f"{ALK_BASE}/call-executions/{call_id}/result/", body, format="json"
@@ -2522,6 +2536,416 @@ class TestBuildRunnerJob:
         target = job["spec"]["target"]
         assert target["adapter"] == "callable"
         assert target["secret_refs"] == {}
+
+
+# ---------------------------------------------------------------------------
+# A finished call takes no further SDK results or recordings
+# ---------------------------------------------------------------------------
+
+_STORED_DIGEST = "sha256:" + "a" * 64
+_OTHER_DIGEST = "sha256:" + "b" * 64
+_TERMINAL_STATUSES = [
+    CallExecution.CallStatus.COMPLETED,
+    CallExecution.CallStatus.FAILED,
+    CallExecution.CallStatus.CANCELLED,
+    CallExecution.CallStatus.ANALYZING,
+]
+
+
+def _call_in_status(auth_client, run_test, status, digest=_STORED_DIGEST):
+    """One SDK run's call put straight into ``status``, holding ``digest`` as
+    its stored result digest (none when ``digest`` is None)."""
+    _, call_ids = _start_and_batch(auth_client, run_test)
+    call = CallExecution.objects.get(id=call_ids[0])
+    metadata = dict(call.call_metadata or {})
+    if digest:
+        metadata["alk_result_digest"] = digest
+    CallExecution.objects.filter(id=call.id).update(
+        status=status, call_metadata=metadata
+    )
+    call.refresh_from_db()
+    return call
+
+
+def _forged_result(digest=None):
+    """A result whose every field would change the call if it were applied."""
+    body = {
+        "status": "completed",
+        "transcript": _transcript_payload(),
+        "costs": {"cost_cents": 500},
+        "recording_url": "https://sdk.example.com/forged.wav",
+        "call_metadata": {"forged": True},
+    }
+    if digest:
+        body["result_digest"] = digest
+    return body
+
+
+def _finished_call_snapshot(call):
+    status, metadata, outputs = _call_state(call)
+    return (
+        status,
+        metadata,
+        outputs,
+        call.cost_cents,
+        call.recording_url,
+        call.duration_seconds,
+        CallTranscript.objects.filter(call_execution=call).count(),
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestFinishedCallsRefuseSdkWrites:
+    @pytest.mark.parametrize("status", _TERMINAL_STATUSES)
+    def test_an_sdk_result_with_a_new_digest_is_refused_and_charges_nothing(
+        self, auth_client, run_test, status
+    ):
+        from simulate.services.alk_simulate_ingestion import (
+            FINISHED_CALL_WRITE_REFUSAL,
+        )
+
+        call = _call_in_status(auth_client, run_test, status)
+        before = _finished_call_snapshot(call)
+
+        with patch(
+            "simulate.services.test_executor.TestExecutor._deduct_call_cost"
+        ) as deduct:
+            response = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call.id}/result/",
+                _forged_result(_OTHER_DIGEST),
+                format="json",
+            )
+
+        assert response.status_code == 400, response.content
+        assert response.json()["status"] is False
+        assert FINISHED_CALL_WRITE_REFUSAL in json.dumps(response.json())
+        deduct.assert_not_called()
+        assert _finished_call_snapshot(call) == before
+        assert call.status == status
+        assert call.call_metadata["alk_result_digest"] == _STORED_DIGEST
+
+    def test_a_retry_with_the_stored_digest_changes_and_charges_nothing(
+        self, auth_client, run_test
+    ):
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        endpoint = f"{ALK_BASE}/call-executions/{call_ids[0]}/result/"
+        with patch(
+            "simulate.services.test_executor.TestExecutor._deduct_call_cost"
+        ) as deduct:
+            first = auth_client.patch(
+                endpoint,
+                {
+                    "status": "completed",
+                    "transcript": _transcript_payload(),
+                    "result_digest": _STORED_DIGEST,
+                },
+                format="json",
+            )
+            assert first.status_code == 200, first.content
+            call = CallExecution.objects.get(id=call_ids[0])
+            assert call.status == CallExecution.CallStatus.COMPLETED
+            before = _finished_call_snapshot(call)
+
+            # Same digest, different body: a retry writes none of it.
+            retry = auth_client.patch(
+                endpoint,
+                {
+                    **_forged_result(_STORED_DIGEST),
+                    "status": "failed",
+                    "transcript": _transcript_payload()[:1],
+                },
+                format="json",
+            )
+
+        assert retry.status_code == 200, retry.content
+        assert retry.json()["result"]["call_execution_id"] == str(call.id)
+        assert retry.json()["result"]["eval_dispatched"] is False
+        assert deduct.call_count == 1
+        assert _finished_call_snapshot(call) == before
+        assert call.status == CallExecution.CallStatus.COMPLETED
+        assert "forged" not in call.call_metadata
+        assert call.call_metadata["cost_deducted"] is True
+
+    @pytest.mark.parametrize("digest", [_OTHER_DIGEST, None])
+    def test_a_finished_call_with_no_stored_digest_takes_no_result(
+        self, auth_client, run_test, digest
+    ):
+        from simulate.services.alk_simulate_ingestion import (
+            FINISHED_CALL_WRITE_REFUSAL,
+        )
+
+        call = _call_in_status(
+            auth_client, run_test, CallExecution.CallStatus.COMPLETED, digest=None
+        )
+        before = _finished_call_snapshot(call)
+
+        with patch(
+            "simulate.services.test_executor.TestExecutor._deduct_call_cost"
+        ) as deduct:
+            response = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call.id}/result/",
+                _forged_result(digest),
+                format="json",
+            )
+
+        assert response.status_code == 400, response.content
+        assert FINISHED_CALL_WRITE_REFUSAL in json.dumps(response.json())
+        deduct.assert_not_called()
+        assert _finished_call_snapshot(call) == before
+        assert "alk_result_digest" not in call.call_metadata
+
+    @pytest.mark.parametrize("status", _TERMINAL_STATUSES)
+    def test_an_sdk_recording_on_a_finished_call_is_refused(
+        self, auth_client, run_test, status
+    ):
+        from unittest.mock import MagicMock
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        from simulate.services.alk_simulate_ingestion import (
+            FINISHED_CALL_WRITE_REFUSAL,
+        )
+
+        call = _call_in_status(auth_client, run_test, status)
+        before = _finished_call_snapshot(call)
+        storage = MagicMock()
+        with (
+            patch(
+                "simulate.services.alk_simulate_ingestion.get_storage_client",
+                return_value=storage,
+            ) as get_client,
+            patch(
+                "simulate.services.alk_simulate_ingestion.get_object_url",
+                return_value="https://storage.example.com/recording.wav",
+            ),
+        ):
+            response = auth_client.post(
+                f"{ALK_BASE}/call-executions/{call.id}/recording/",
+                {"file": SimpleUploadedFile("call.wav", b"RIFFaudio")},
+                format="multipart",
+            )
+
+        assert response.status_code == 400, response.content
+        assert FINISHED_CALL_WRITE_REFUSAL in json.dumps(response.json())
+        get_client.assert_not_called()
+        storage.put_object.assert_not_called()
+        assert _finished_call_snapshot(call) == before
+        assert "alk_recording_artifacts" not in call.call_metadata
+
+    def test_an_sdk_reconciling_a_lost_response_gets_its_stored_recording_back(
+        self, auth_client, run_test
+    ):
+        # The SDK re-runs a case whose first PATCH response was lost: the same
+        # recording bytes again, then the same result. Both answer as before
+        # and nothing is written, though the call has finished.
+        import hashlib
+        from unittest.mock import MagicMock
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        audio = b"RIFFaudio-reconcile"
+        sha = hashlib.sha256(audio).hexdigest()
+        call = _call_in_status(
+            auth_client, run_test, CallExecution.CallStatus.COMPLETED
+        )
+        stored_url = "https://storage.example.com/stored.wav"
+        metadata = dict(call.call_metadata or {})
+        metadata["alk_recording_artifacts"] = {
+            "combined": {
+                "sha256": sha,
+                "object_key": f"alk-sim/recordings/{call.id}/combined/{sha}.wav",
+                "recording_url": stored_url,
+            }
+        }
+        CallExecution.objects.filter(id=call.id).update(call_metadata=metadata)
+        call.refresh_from_db()
+        before = _finished_call_snapshot(call)
+
+        storage = MagicMock()
+        with (
+            patch(
+                "simulate.services.alk_simulate_ingestion.get_storage_client",
+                return_value=storage,
+            ),
+            patch(
+                "simulate.services.test_executor.TestExecutor._deduct_call_cost"
+            ) as deduct,
+        ):
+            again = auth_client.post(
+                f"{ALK_BASE}/call-executions/{call.id}/recording/",
+                {"file": SimpleUploadedFile("call.wav", audio), "sha256": sha},
+                format="multipart",
+            )
+            other = auth_client.post(
+                f"{ALK_BASE}/call-executions/{call.id}/recording/",
+                {"file": SimpleUploadedFile("call.wav", b"RIFFother")},
+                format="multipart",
+            )
+            result = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call.id}/result/",
+                _forged_result(digest=_STORED_DIGEST),
+                format="json",
+            )
+
+        assert again.status_code == 200, again.content
+        assert stored_url in json.dumps(again.json())
+        assert other.status_code == 400, other.content
+        assert result.status_code == 200, result.content
+        storage.put_object.assert_not_called()
+        deduct.assert_not_called()
+        assert _finished_call_snapshot(call) == before
+
+    def test_a_sealed_retry_repairs_a_run_whose_roll_up_failed(
+        self, auth_client, run_test
+    ):
+        call = _call_in_status(
+            auth_client, run_test, CallExecution.CallStatus.COMPLETED
+        )
+        execution = call.test_execution
+        # Every call finished, the run still in transport: the first result's
+        # roll-up failed after its commit.
+        CallExecution.objects.filter(test_execution=execution).update(
+            status=CallExecution.CallStatus.COMPLETED
+        )
+        SimTestExecution.objects.filter(id=execution.id).update(
+            status=SimTestExecution.ExecutionStatus.RUNNING
+        )
+
+        response = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call.id}/result/",
+            _forged_result(digest=_STORED_DIGEST),
+            format="json",
+        )
+
+        assert response.status_code == 200, response.content
+        execution.refresh_from_db()
+        assert execution.status != SimTestExecution.ExecutionStatus.RUNNING
+
+    def test_the_internal_runner_still_writes_a_finished_call(
+        self, auth_client, api_client, run_test
+    ):
+        from unittest.mock import MagicMock
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.test import override_settings
+
+        call = _call_in_status(
+            auth_client, run_test, CallExecution.CallStatus.FAILED, digest=None
+        )
+        api_client.credentials(
+            HTTP_AUTHORIZATION="Bearer hosted-runner-internal-secret"
+        )
+        storage = MagicMock()
+        with (
+            override_settings(INTERNAL_API_SECRET="hosted-runner-internal-secret"),
+            patch(
+                "simulate.services.alk_simulate_ingestion.get_storage_client",
+                return_value=storage,
+            ),
+            patch(
+                "simulate.services.alk_simulate_ingestion.get_object_url",
+                return_value="https://storage.example.com/recording.wav",
+            ),
+        ):
+            result = api_client.patch(
+                f"{ALK_BASE}/call-executions/{call.id}/result/",
+                {"status": "completed", "transcript": _transcript_payload()},
+                format="json",
+            )
+            recording = api_client.post(
+                f"{ALK_BASE}/call-executions/{call.id}/recording/",
+                {"file": SimpleUploadedFile("call.wav", b"RIFFaudio")},
+                format="multipart",
+            )
+
+        assert result.status_code == 200, result.content
+        assert recording.status_code == 200, recording.content
+        storage.put_object.assert_called_once()
+        call.refresh_from_db()
+        assert call.status == CallExecution.CallStatus.COMPLETED
+        assert call.recording_url == "https://storage.example.com/recording.wav"
+
+    @pytest.mark.parametrize(
+        "status",
+        [CallExecution.CallStatus.PENDING, CallExecution.CallStatus.ONGOING],
+    )
+    def test_a_call_still_running_takes_its_first_result(
+        self, auth_client, run_test, status
+    ):
+        call = _call_in_status(auth_client, run_test, status, digest=None)
+
+        with patch(
+            "simulate.services.test_executor.TestExecutor._deduct_call_cost"
+        ) as deduct:
+            response = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call.id}/result/",
+                {
+                    "status": "completed",
+                    "transcript": _transcript_payload(),
+                    "result_digest": _STORED_DIGEST,
+                },
+                format="json",
+            )
+
+        assert response.status_code == 200, response.content
+        assert deduct.call_count == 1
+        call.refresh_from_db()
+        assert call.status == CallExecution.CallStatus.COMPLETED
+        assert call.call_metadata["alk_result_digest"] == _STORED_DIGEST
+        assert CallTranscript.objects.filter(call_execution=call).count() == 3
+
+    def test_the_services_refuse_a_finished_call_under_the_row_lock(
+        self, auth_client, run_test
+    ):
+        """The views read an unlocked row; the services decide again on the
+        locked one, so a result that finished the call in between still wins."""
+        from unittest.mock import MagicMock
+
+        from simulate.services.alk_simulate_ingestion import (
+            ALKSimulateFinishedCallError,
+            ingest_alk_sim_result,
+            store_alk_recording,
+        )
+
+        call = _call_in_status(auth_client, run_test, CallExecution.CallStatus.ONGOING)
+        stale = CallExecution.objects.get(id=call.id)
+        CallExecution.objects.filter(id=call.id).update(
+            status=CallExecution.CallStatus.COMPLETED
+        )
+        before = _finished_call_snapshot(call)
+        storage = MagicMock()
+
+        with (
+            patch(
+                "simulate.services.alk_simulate_ingestion.get_storage_client",
+                return_value=storage,
+            ),
+            patch(
+                "simulate.services.test_executor.TestExecutor._deduct_call_cost"
+            ) as deduct,
+        ):
+            with pytest.raises(ALKSimulateFinishedCallError):
+                ingest_alk_sim_result(
+                    stale,
+                    run_test.organization,
+                    _forged_result(_OTHER_DIGEST),
+                    refuse_finished=True,
+                )
+            retried = ingest_alk_sim_result(
+                stale,
+                run_test.organization,
+                _forged_result(_STORED_DIGEST),
+                refuse_finished=True,
+            )
+            with pytest.raises(ALKSimulateFinishedCallError):
+                store_alk_recording(stale, b"RIFFaudio", refuse_finished=True)
+
+        assert retried.eval_dispatched is False
+        deduct.assert_not_called()
+        storage.put_object.assert_not_called()
+        assert _finished_call_snapshot(call) == before
 
 
 @pytest.mark.integration
