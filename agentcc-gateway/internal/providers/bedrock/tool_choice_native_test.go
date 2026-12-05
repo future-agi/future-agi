@@ -1,0 +1,219 @@
+package bedrock
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
+)
+
+func toolChoiceRequest(choice string) *models.ChatCompletionRequest {
+	return &models.ChatCompletionRequest{
+		Model: "claude-3-sonnet",
+		Messages: []models.Message{
+			{Role: "user", Content: json.RawMessage(`"Hi"`)},
+		},
+		ToolChoice: json.RawMessage(choice),
+	}
+}
+
+func TestTranslateToolChoice_NativeShapes(t *testing.T) {
+	cases := []struct {
+		name     string
+		choice   string
+		wantType string // "" means no tool_choice is sent
+		wantName string
+	}{
+		{"any is required", `{"type":"any"}`, "any", ""},
+		{"tool names a function", `{"type":"tool","name":"lookup_order"}`, "tool", "lookup_order"},
+		{"auto", `{"type":"auto"}`, "auto", ""},
+		{"none sends no choice", `{"type":"none"}`, "", ""},
+		{"responses-style flat function", `{"type":"function","name":"lookup_order"}`, "tool", "lookup_order"},
+		{"openai required unchanged", `"required"`, "any", ""},
+		{"openai function unchanged", `{"type":"function","function":{"name":"lookup_order"}}`, "tool", "lookup_order"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			br, _ := translateRequest(toolChoiceRequest(tc.choice))
+			if tc.wantType == "" {
+				if br.ToolChoice != nil {
+					t.Errorf("tool_choice = %+v, want none", br.ToolChoice)
+				}
+				return
+			}
+			if br.ToolChoice == nil {
+				t.Fatal("tool_choice was dropped")
+			}
+			if br.ToolChoice.Type != tc.wantType || br.ToolChoice.Name != tc.wantName {
+				t.Errorf("tool_choice = %+v, want type %q name %q", br.ToolChoice, tc.wantType, tc.wantName)
+			}
+		})
+	}
+}
+
+func TestNormalizeToolChoice_RewritesNativeShapesToOpenAIForm(t *testing.T) {
+	cases := []struct{ choice, want string }{
+		{`{"type":"any"}`, `"required"`},
+		{`{"type":"auto"}`, `"auto"`},
+		{`{"type":"none"}`, `"none"`},
+		{`{"type":"tool","name":"lookup_order"}`, `{"function":{"name":"lookup_order"},"type":"function"}`},
+		{`"required"`, `"required"`},
+		{`{"type":"function","name":"lookup_order"}`, `{"function":{"name":"lookup_order"},"type":"function"}`},
+		{`{"type":"function","function":{"name":"lookup_order"}}`, `{"function":{"name":"lookup_order"},"type":"function"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.choice, func(t *testing.T) {
+			req := toolChoiceRequest(tc.choice)
+			out, err := normalizeToolChoice(req)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if string(out.ToolChoice) != tc.want {
+				t.Errorf("tool_choice = %s, want %s", out.ToolChoice, tc.want)
+			}
+			if string(req.ToolChoice) != tc.choice {
+				t.Errorf("the caller's request was mutated: %s", req.ToolChoice)
+			}
+		})
+	}
+}
+
+func TestNormalizeToolChoice_RefusalIsMarkedAtOrigin(t *testing.T) {
+	_, err := normalizeToolChoice(toolChoiceRequest(`{"type":"bogus"}`))
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != "invalid_tool_choice" || !apiErr.IsToolRefusal() || !routing.IsGatewayToolRefusal(err) {
+		t.Fatalf("got %v, want a marked invalid_tool_choice", err)
+	}
+}
+
+func TestNormalizeToolChoice_UnknownShapeIsRejected(t *testing.T) {
+	for _, choice := range []string{
+		`{"type":"sometimes"}`,
+		`{"type":"tool"}`,
+		`{"type":"function","function":{}}`,
+		`{}`,
+		`"always"`,
+		`42`,
+		`[]`,
+	} {
+		t.Run(choice, func(t *testing.T) {
+			_, err := normalizeToolChoice(toolChoiceRequest(choice))
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			var apiErr *models.APIError
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("error %T is not an APIError", err)
+			}
+			if apiErr.Status != http.StatusBadRequest || apiErr.Code != "invalid_tool_choice" {
+				t.Errorf("got %d %q, want 400 invalid_tool_choice", apiErr.Status, apiErr.Code)
+			}
+		})
+	}
+}
+
+func TestNormalizeToolChoice_RejectionDoesNotEchoRequestContent(t *testing.T) {
+	const marker = "zq9-unique-marker-7f3"
+	for _, choice := range []string{
+		`"` + marker + `"`,
+		`{"type":"` + marker + `"}`,
+		`{"` + marker + `":1}`,
+	} {
+		_, err := normalizeToolChoice(toolChoiceRequest(choice))
+		var apiErr *models.APIError
+		if !errors.As(err, &apiErr) {
+			t.Fatalf("%s: want an APIError, got %v", choice, err)
+		}
+		if strings.Contains(apiErr.Message, marker) || strings.Contains(err.Error(), marker) {
+			t.Errorf("%s: error reflects request content: %q", choice, apiErr.Message)
+		}
+	}
+}
+
+func TestNormalizeToolChoice_NativeDisableParallelToolUseBecomesParallelFalse(t *testing.T) {
+	req := toolChoiceRequest(`{"type":"any","disable_parallel_tool_use":true}`)
+	req.Tools = []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "f"}}}
+	out, err := normalizeToolChoice(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.ParallelToolCalls == nil || *out.ParallelToolCalls {
+		t.Fatalf("parallel_tool_calls = %v, want false", out.ParallelToolCalls)
+	}
+	if req.ParallelToolCalls != nil {
+		t.Error("the caller's request was mutated")
+	}
+	br, _ := translateRequest(out)
+	if br.ToolChoice == nil || br.ToolChoice.Type != "any" || !br.ToolChoice.DisableParallelToolUse {
+		t.Errorf("tool_choice = %+v, want any with disable_parallel_tool_use", br.ToolChoice)
+	}
+}
+
+// The entry points must normalise a native tool_choice before translating it.
+func TestChatAndStream_NativeAnyToolChoiceReachesUpstreamAsAny(t *testing.T) {
+	var mu sync.Mutex
+	var bodies [][]byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, b)
+		mu.Unlock()
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"message":"stop here"}`))
+	}))
+	defer server.Close()
+	p := newTestProvider(t, server.URL)
+	defer p.Close()
+
+	newReq := func() *models.ChatCompletionRequest {
+		req := toolChoiceRequest(`{"type":"any"}`)
+		req.Tools = []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "lookup_order"}}}
+		return req
+	}
+	_, _ = p.ChatCompletion(context.Background(), newReq())
+	chunks, errs := p.StreamChatCompletion(context.Background(), newReq())
+	for range chunks {
+	}
+	for range errs {
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 2 {
+		t.Fatalf("upstream saw %d requests, want 2 (chat and stream)", len(bodies))
+	}
+	for i, body := range bodies {
+		var br bedrockRequest
+		if err := json.Unmarshal(body, &br); err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+		if br.ToolChoice == nil || br.ToolChoice.Type != "any" {
+			t.Errorf("request %d: tool_choice = %+v, want type any", i, br.ToolChoice)
+		}
+	}
+}
+
+func TestNormalizeToolChoice_UnsetAndAllowedToolsPassThrough(t *testing.T) {
+	for _, choice := range []string{
+		``,
+		`null`,
+		`{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","name":"a"}]}}`,
+	} {
+		req := toolChoiceRequest(choice)
+		out, err := normalizeToolChoice(req)
+		if err != nil {
+			t.Fatalf("%q: unexpected error: %v", choice, err)
+		}
+		if out != req {
+			t.Errorf("%q: request was copied or changed", choice)
+		}
+	}
+}

@@ -199,7 +199,7 @@ func serverTool(tool models.Tool) (key string, config json.RawMessage, ok bool) 
 // caller was billed for a reply that could not use the capability it asked
 // for. A tool is a capability, not a hint.
 func UnsupportedToolError(tool models.Tool) *models.APIError {
-	return models.ErrBadRequest("unsupported_tool", fmt.Sprintf(
+	return models.ErrToolRefusal("unsupported_tool", fmt.Sprintf(
 		"gemini does not support %s. Supported: a function tool, google_search, "+
 			"google_search_retrieval, url_context, code_execution.", toolName(tool)))
 }

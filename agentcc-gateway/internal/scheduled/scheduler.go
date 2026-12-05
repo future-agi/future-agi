@@ -3,12 +3,14 @@ package scheduled
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
 
@@ -143,7 +145,9 @@ func (s *Scheduler) executeJob(job *ScheduledJob) {
 		job.ExpiresAt = time.Now().Add(s.resultTTL)
 		slog.Info("scheduler: job completed", "job_id", job.ID)
 	} else {
-		if job.Attempts < job.MaxAttempts {
+		// A request the gateway itself refused (its tool settings cannot be
+		// carried) fails the same way on every attempt: do not re-queue it.
+		if job.Attempts < job.MaxAttempts && !isToolRefusal(err) {
 			job.Status = StatusPending
 			job.ScheduledAt = time.Now().Add(s.retryBackoff * time.Duration(job.Attempts))
 			slog.Warn("scheduler: job failed, will retry",
@@ -165,6 +169,13 @@ func (s *Scheduler) executeJob(job *ScheduledJob) {
 	if job.WebhookURL != "" && job.IsTerminal() {
 		go s.fireWebhook(job)
 	}
+}
+
+// isToolRefusal reports a 400 the gateway raised itself before any upstream
+// call because the request's tool settings cannot be carried (models.ErrToolRefusal).
+func isToolRefusal(err error) bool {
+	var apiErr *models.APIError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusBadRequest && apiErr.IsToolRefusal()
 }
 
 func (s *Scheduler) fireWebhook(job *ScheduledJob) {

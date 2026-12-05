@@ -144,7 +144,7 @@ func safeInspectionError(err *models.APIError) *models.APIError {
 		// Preserve the legacy native-completion capability error, but not its
 		// message (which can contain the caller's model or upstream content).
 		safe.Code, safe.Message = err.Code, "Streaming is not supported for this operation"
-	case "missing_model", "missing_prompt", "missing_input", "missing_voice", "missing_messages", "invalid_json", "invalid_input", "invalid_request", "read_error", "request_too_large":
+	case "missing_model", "missing_prompt", "missing_input", "missing_voice", "missing_messages", "invalid_json", "invalid_input", "invalid_request", "read_error", "request_too_large", "invalid_tool_choice", "unsupported_tool_policy", "invalid_tool_policy", "unsupported_tool":
 		// Known gateway validation codes are protocol metadata; retain them,
 		// but never the parser message that may quote caller content.
 		safe.Code, safe.Type, safe.Message = err.Code, models.ErrTypeInvalidRequest, "Invalid request"
