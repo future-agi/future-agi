@@ -280,19 +280,49 @@ def test_default_workspace_caller_gets_not_found_for_other_organization_kb(
     embedding_manager.retrieve_rag_based_examples.assert_not_called()
 
 
-def test_context_without_workspace_sees_own_organization_kb(
+def test_context_without_workspace_gets_not_found_for_another_workspaces_kb(
     indexed_kb, tool_context, embedding_manager
 ):
+    """A caller that names no workspace does not see every workspace of its
+    organization: the KB in non-default workspace B is not found."""
     context = _no_workspace_context(tool_context)
 
     result = _search(indexed_kb.kb, context)
 
+    assert result.is_error
+    assert result.error_code == "NOT_FOUND"
+    assert SENTENCE not in result.content
+    embedding_manager.retrieve_rag_based_examples.assert_not_called()
+
+
+@pytest.mark.parametrize("in_default_workspace", [False, True])
+def test_context_without_workspace_sees_what_the_default_workspace_sees(
+    tool_context, embedding_manager, in_default_workspace
+):
+    """A KB with no workspace, or in a default workspace of the organization,
+    is found for a caller that names no workspace."""
+    assert tool_context.workspace.is_default
+    kb = KnowledgeBaseFile.objects.create(
+        name="Organization Notes",
+        organization=tool_context.organization,
+        workspace=tool_context.workspace if in_default_workspace else None,
+        status=StatusType.COMPLETED.value,
+        created_by="Test User",
+    )
+    if not in_default_workspace:
+        # Saving under the fixture's context may fill in its workspace.
+        KnowledgeBaseFile.no_workspace_objects.filter(pk=kb.pk).update(workspace=None)
+    embedding_manager.retrieve_rag_based_examples.return_value = [
+        {"chunk_text": SENTENCE, "score": 0.99, "metadata": {}}
+    ]
+
+    result = _search(kb, _no_workspace_context(tool_context))
+
     assert not result.is_error, result.content
     assert SENTENCE in result.content
-    embedding_manager.retrieve_rag_based_examples.assert_called_once()
     _, kwargs = embedding_manager.retrieve_rag_based_examples.call_args
     organization_id = str(tool_context.organization_id)
-    assert kwargs["eval_id"] == str(indexed_kb.kb.id)
+    assert kwargs["eval_id"] == str(kb.id)
     assert kwargs["filter_by"] == {"organization_id": organization_id}
 
 
