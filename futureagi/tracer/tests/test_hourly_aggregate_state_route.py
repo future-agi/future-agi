@@ -17,7 +17,8 @@ mechanical rules are pinned here rather than only at the call sites:
 * no cast around the token columns, in any spelling — ``toInt64`` is the one
   the retired view body used, but ``toUInt64`` and ``CAST`` un-route it just
   as well;
-* the window predicate on ``toStartOfHour(start_time)``, the key expression;
+* the whole-hour window predicate on ``toStartOfHour(start_time)``, the key
+  expression, with the partial edge hours read from raw rows;
 * no projection named anywhere, because the optimiser chooses and with a real
   ``WHERE`` the cost model may legitimately prefer a different one. That rule
   is checked over every product file on these two read paths and over the
@@ -43,6 +44,7 @@ import tracer
 from tracer.services.clickhouse import graph_dispatch
 from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
     hourly_aggregate_state_source,
+    trace_count_state_source,
 )
 from tracer.services.clickhouse.query_builders.time_series import (
     TimeSeriesQueryBuilder,
@@ -71,6 +73,28 @@ _PRODUCT_SOURCES = (
 # and any cast makes the aggregate signature stop matching. Pinning only the
 # one spelling would leave ``toUInt64`` and ``CAST`` free to un-route it.
 _CAST_CALL = re.compile(r"\b(?:to(?:U?Int|Float|Decimal)\d*|CAST|_CAST)\s*\(")
+
+# The window, exact at both edges. Whole hours are filtered on the projection's
+# key expression between hour-aligned bounds; the partial hours at either edge
+# are read from raw rows.
+_START = "toDateTime(%(start_date)s, 'UTC')"
+_END = "toDateTime(%(end_date)s, 'UTC')"
+_ALIGNED_START = f"toStartOfHour({_START} + toIntervalSecond(3599))"
+_ALIGNED_END = f"toStartOfHour({_END})"
+_WHOLE_HOUR_LOWER = f"toStartOfHour(start_time) >= {_ALIGNED_START}"
+_WHOLE_HOUR_UPPER = f"toStartOfHour(start_time) < {_ALIGNED_END}"
+_EDGE_KEY_BOUNDS = (
+    f"toStartOfHour(start_time) >= toStartOfHour({_START})\n"
+    f"              AND toStartOfHour(start_time) <= toStartOfHour({_END})"
+)
+_EDGE_LOWER = (
+    f"start_time >= {_START}\n"
+    f"                  AND start_time < least({_ALIGNED_START}, {_END})"
+)
+_EDGE_UPPER = (
+    f"start_time >= greatest({_ALIGNED_END}, {_ALIGNED_START})\n"
+    f"                  AND start_time < {_END}"
+)
 
 _GRAPH_COLUMNS = [
     "time_bucket",
@@ -125,7 +149,8 @@ def test_unfiltered_graph_reads_spans_and_not_the_retired_rollup():
     query = _unfiltered_graph_sql()
     assert "FROM spans\n" in query
     assert "spans_hourly_rollup" not in query
-    assert query.count("FROM spans") == 1
+    # Whole hours read the projection; the two partial edge hours read raw rows.
+    assert query.count("FROM spans") == 2
 
 
 @pytest.mark.unit
@@ -140,8 +165,11 @@ def test_unfiltered_graph_keeps_status_in_the_inner_grouping():
 @pytest.mark.unit
 def test_unfiltered_graph_windows_on_the_hour_key_expression():
     query = _unfiltered_graph_sql()
-    assert "toStartOfHour(start_time) >= %(start_date)s" in query
-    assert "toStartOfHour(start_time) < %(end_date)s" in query
+    assert _WHOLE_HOUR_LOWER in query
+    assert _WHOLE_HOUR_UPPER in query
+    assert _EDGE_KEY_BOUNDS in query
+    assert _EDGE_LOWER in query
+    assert _EDGE_UPPER in query
 
 
 @pytest.mark.unit
@@ -223,6 +251,27 @@ def test_state_source_scopes_by_the_predicate_it_is_given():
         # one reason the route never publishes ``query_exact``.
         assert "is_deleted" not in rendered
         assert "PREWHERE" not in rendered
+
+
+@pytest.mark.unit
+def test_trace_count_source_splits_the_window_like_the_span_states():
+    """Whole hours from the rollup, edge hours from raw roots, same bounds."""
+
+    rendered = trace_count_state_source("project_id IN %(project_ids)s")
+    assert "FROM trace_count_rollup\n" in rendered
+    assert "FROM spans\n" in rendered
+    assert "WHERE project_id IN %(project_ids)s" in rendered
+    assert f"hour >= {_ALIGNED_START}" in rendered
+    assert f"hour < {_ALIGNED_END}" in rendered
+    assert _EDGE_KEY_BOUNDS in rendered
+    assert _EDGE_LOWER in rendered
+    assert _EDGE_UPPER in rendered
+    # The raw half repeats the rollup view's body and the rollup's hour type.
+    assert "uniqExactState(trace_id) AS uniq_traces_state" in rendered
+    assert "is_deleted = 0" in rendered
+    assert "(parent_span_id = '' OR parent_span_id IS NULL)" in rendered
+    assert "toDateTime(toStartOfHour(start_time), 'UTC') AS hour" in rendered
+    assert "GROUP BY project_id, hour\n" in rendered
 
 
 @pytest.mark.unit
@@ -349,8 +398,10 @@ def test_dashboard_widget_routes_and_reports_inexact(
     assert "spans_hourly_rollup" not in query
     assert "FROM spans\n" in query
     assert "countState() AS n" in query
-    assert "toStartOfHour(start_time) >= %(start_date)s" in query
-    assert "toStartOfHour(start_time) < %(end_date)s" in query
+    assert _WHOLE_HOUR_LOWER in query
+    assert _WHOLE_HOUR_UPPER in query
+    assert _EDGE_LOWER in query
+    assert _EDGE_UPPER in query
     assert "proj_" not in query
     assert "FINAL" not in query.upper()
     assert "SAMPLE" not in query.upper()
