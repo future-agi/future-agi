@@ -161,6 +161,69 @@ e2e/package.json e2e/yarn.lock e2e/playwright.config.ts e2e/tsconfig.json
 """.split()
 
 
+# The E2E pull request subset (E2E CI, pull requests into dev only: the merge
+# queue, dev pushes and the nightly run keep every leg). A pull request whose
+# every changed path is mapped product source runs the smoke legs and the
+# registered journeys its diff selects; the Skills cohorts run only when a
+# Skills path changed. Anything else, checked first, runs the full suite: the
+# harness, its fixtures and CI, images, Compose and deploy files, lockfiles and
+# dependency manifests, and this file. A path in neither list is unmapped and
+# runs the full suite too.
+E2E_FULL_PATHS = """
+.github/** e2e/** bin/** scripts/** deploy/** docker/** **/docker/**
+**/Dockerfile* **/.dockerignore **/*.dockerignore **/docker-compose*.yml
+**/compose*.yml **/entrypoint.sh **/*.lock **/package-lock.json
+**/pnpm-lock.yaml **/go.sum **/go.mod **/requirements*.txt **/pyproject.toml
+**/package.json futureagi/.ci/** futureagi/bin/** futureagi/code-executor/**
+""".split()
+E2E_SUBSET_PATHS = """
+futureagi/** frontend/src/** agentcc-gateway/** fi-collector/** docs/** *.md
+""".split()
+# What the Skills cohorts, campaign-executor and registered journeys exercise:
+# the journeys step's shared product paths (e2e-ci.yml) plus campaigns, the
+# context hub, the SDK and MCP surfaces and the falcon_ai skills loader.
+E2E_SKILLS_PATHS = """
+futureagi/**/*kill* futureagi/**/*kill*/**
+frontend/src/**/*kill* frontend/src/**/*kill*/**
+futureagi/**/*ampaign* futureagi/**/*ampaign*/**
+frontend/src/**/*ampaign* frontend/src/**/*ampaign*/**
+futureagi/**/*ontext_hub* futureagi/**/*ontext_hub*/**
+frontend/src/**/*ontext-hub* frontend/src/**/*ontext-hub*/**
+frontend/src/**/*ontextHub* frontend/src/**/*ontextHub*/**
+futureagi/sdk/** futureagi/mcp_server/** futureagi/ee/falcon_ai/**
+""".split()
+
+
+def shown(path):
+    """One line, at most 200 characters: safe in an output and a summary."""
+    return json.dumps(path.decode("utf-8", "surrogateescape"))[:200]
+
+
+def e2e_subset(event, paths, standalone):
+    """(mode, reason, skills) for E2E CI: "subset" only when nothing is in doubt."""
+    if event != "pull_request":
+        return "full", f"{event} runs the full suite", True
+    if paths is None:
+        return "full", "impact unknown", True
+    if standalone:
+        return "full", "the e2e-standalone label", True
+    product = sorted(paths - METADATA)
+    if not product:
+        return "full", "no product path changed", True
+    for path in product:
+        name = path.decode("utf-8", "surrogateescape")
+        if any(glob_match(pattern, name) for pattern in E2E_FULL_PATHS):
+            return "full", f"harness, CI or infrastructure path {shown(path)}", True
+        if not any(glob_match(pattern, name) for pattern in E2E_SUBSET_PATHS):
+            return "full", f"unmapped path {shown(path)}", True
+    skills = any(
+        glob_match(pattern, path.decode("utf-8", "surrogateescape"))
+        for path in product
+        for pattern in E2E_SKILLS_PATHS
+    )
+    return "subset", f"{len(product)} mapped product path(s)", skills
+
+
 def update_ci_relevant(paths):
     """Whether a pull request touches anything Update CI's ordinary jobs cover."""
     return any(
@@ -441,6 +504,10 @@ def plan(
         built=built,
         python=True,
     )
+    try:
+        e2e = e2e_subset(event, paths, standalone)
+    except Exception as error:  # noqa: BLE001 - any selector failure runs it all
+        e2e = ("full", f"the E2E selector failed ({type(error).__name__})", True)
     # The pin check is a pre-merge invariant, not a suite: already-released
     # pins are expected to exist. Do not demand an unpublished pin on all PRs.
     return {
@@ -459,6 +526,7 @@ def plan(
         "proposed": proposed,
         "forced_standalone": standalone or event == "merge_group",
         "flags": flags,
+        "e2e": dict(zip(("mode", "reason", "skills"), e2e, strict=True)),
         "reason": (
             "full control"
             if not candidate
@@ -487,6 +555,10 @@ def main():
         print("scope=" + json.dumps(p, separators=(",", ":")), file=f)
         for key, value in p["flags"].items():
             print(f"{key}={str(value).lower()}", file=f)
+        # E2E CI's subset plan; a base without it runs the full suite.
+        print(f"e2e_mode={p['e2e']['mode']}", file=f)
+        print(f"e2e_reason={p['e2e']['reason']}", file=f)
+        print(f"e2e_skills={str(p['e2e']['skills']).lower()}", file=f)
 
 
 if __name__ == "__main__":

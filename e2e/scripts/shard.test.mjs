@@ -21,8 +21,10 @@ import {
   SPEC_GLOBS,
   listSpecFiles,
   parseShard,
+  parseShardSet,
   planShards,
   readDurations,
+  shardSetTestMatch,
   shardTestMatch,
   startingLoads,
 } from "../lib/shard.ts";
@@ -37,6 +39,7 @@ import {
   checkParity,
   fileDurations,
   checkStackImages,
+  expectedShards,
   ghDownload,
   ghJson,
   JOBS_PAGE_SIZE,
@@ -47,6 +50,7 @@ import {
   settledListings,
   SETTLE_PAUSES,
   shardAttempts,
+  uncoveredDurations,
   unsettled,
 } from "./shard-report.mjs";
 
@@ -309,6 +313,85 @@ test("E2E_SHARD selects one share of the files on disk and the shares cover all 
   // Not sharded: Playwright keeps its own globs.
   assert.equal(shardTestMatch(undefined, dir, durationsFile), undefined);
   assert.equal(shardTestMatch("1/1", dir, durationsFile), undefined);
+});
+
+test("E2E_SHARD_SET lists exactly the files of the shards a pull request subset ran", (t) => {
+  const specs = Array.from({ length: 12 }, (_, i) => `flows/area/flow-${String(i).padStart(2, "0")}.spec.ts`);
+  const durations = Object.fromEntries(specs.map((file, i) => [file, 10 + i * 7]));
+  const { dir, durationsFile } = checkout(specs, durations);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const share = (index) => shardTestMatch(`${index}/8`, dir, durationsFile, []);
+  const set = shardSetTestMatch("2,3,8/8", dir, durationsFile, [], undefined);
+  assert.deepEqual(set, [...share(2), ...share(3), ...share(8)].sort());
+  // The legs' own plan: a run that restores moves files off shards 2 and 3,
+  // and the listing follows it when given the same starting loads.
+  const loads = [0, 660, 870, 0, 0, 0, 0, 0];
+  assert.deepEqual(
+    shardSetTestMatch("2,3,8/8", dir, durationsFile, loads, undefined),
+    [2, 3, 8].flatMap((i) => shardTestMatch(`${i}/8`, dir, durationsFile, loads)).sort(),
+  );
+  // No set: Playwright keeps its own globs (or E2E_SHARD's share).
+  assert.equal(shardSetTestMatch("", dir, durationsFile, [], undefined), undefined);
+  assert.equal(shardSetTestMatch(undefined, dir, durationsFile, [], undefined), undefined);
+  // A leg's E2E_SHARD and a set at once are refused.
+  assert.throws(() => shardSetTestMatch("2,3,8/8", dir, durationsFile, [], "2/8"), /both set/);
+  assert.deepEqual(parseShardSet("2,3,8/8"), { indices: [2, 3, 8], total: 8 });
+  assert.deepEqual(parseShardSet("1/1"), { indices: [1], total: 1 });
+  assert.equal(parseShardSet(""), undefined);
+  for (const bad of ["2,3/8", "3,2,8/8", "2,2,8/8", "0,8/8", "2,9/8", "2,3,8", "2, 3, 8/8", "8/8/8", "a/8"])
+    assert.throws(() => parseShardSet(bad), /E2E_SHARD_SET/, bad);
+});
+
+test("the report expects every shard, or exactly a pull request subset's", () => {
+  assert.deepEqual(expectedShards(8), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(expectedShards(8, ""), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(expectedShards(8, "2,3,8/8"), [2, 3, 8]);
+  assert.throws(() => expectedShards(6, "2,3,8/8"), /does not plan 6 shards/);
+  assert.throws(() => expectedShards(8, "2,3/8"), /E2E_SHARD_SET/);
+  const job = (i, attempt = 1, ran = attempt) => ({
+    name: `e2e (distributed, ${i}/8)`,
+    run_attempt: attempt,
+    started_at: `2026-12-04T0${ran}:00:00Z`,
+    completed_at: `2026-12-04T0${ran}:30:00Z`,
+  });
+  const shards = [2, 3, 8];
+  const ran = shards.map((i) => job(i));
+  // The skipped shards have no job at all: they are not missing.
+  assert.deepEqual(shardAttempts("distributed", 8, ran, "", shards), [1, 1, 1]);
+  // Without the subset the same jobs are a report with missing shards.
+  assert.throws(() => shardAttempts("distributed", 8, ran), /missing producer distributed\/1/);
+  // A subset shard that did not run is still missing.
+  assert.throws(() => shardAttempts("distributed", 8, ran.slice(1), "", shards), /missing producer distributed\/2/);
+  // Re-run failed jobs: shard 3 re-ran at attempt 2, the others are copies.
+  const rerun = [...ran, job(2, 2, 1), job(3, 2), job(8, 2, 1)];
+  assert.deepEqual(shardAttempts("distributed", 8, rerun, "", shards), [1, 2, 1]);
+  // The receipts it waits for: each subset shard's, and the last shard's record.
+  const artifacts = (names) => names.map((name) => ({ name }));
+  const wanted = [
+    "blob-report-distributed-2-attempt-1", "stack-images-distributed-2-attempt-1",
+    "blob-report-distributed-3-attempt-1", "stack-images-distributed-3-attempt-1",
+    "blob-report-distributed-8-attempt-1", "stack-images-distributed-8-attempt-1",
+    "once-per-stack-distributed-attempt-1",
+  ];
+  assert.deepEqual(unsettled("distributed", 8, ran, artifacts(wanted), "", 1, shards), []);
+  assert.deepEqual(
+    unsettled("distributed", 8, ran, artifacts(wanted.slice(0, -1)), "", 1, shards),
+    ["artifact once-per-stack-distributed-attempt-1"],
+  );
+  assert.deepEqual(unsettled("distributed", 8, ran.slice(0, 2), artifacts(wanted), "", 1, shards), [
+    "job e2e (distributed, 8/8)",
+  ]);
+  const reads = [];
+  const settled = settledListings(
+    (what) => {
+      reads.push(what);
+      return what === "jobs" ? ran : artifacts(wanted);
+    },
+    { stack: "distributed", total: 8, attempt: 1, shards },
+    { sleep: () => assert.fail("no pause"), log: () => {} },
+  );
+  assert.equal(settled.jobs, ran);
+  assert.deepEqual(reads, ["jobs", "artifacts"]);
 });
 
 test("a shard that cannot be planned fails instead of running nothing", (t) => {
@@ -1459,6 +1542,301 @@ test("each stack gets its own shard count, and every leg and report agree on it"
   assert.notEqual(run(["distributed"], { E2E_SHARDS: "0" }).status, 0);
 });
 
+// --- pull request subset ------------------------------------------------------
+
+// Runs one step of the changes job by id, as Actions does, and returns its
+// outputs and the job summary it wrote.
+function changesStep(t, id, env) {
+  const { env: workflowEnv, jobs } = workflow();
+  const step = jobs.changes.steps.find((s) => s.id === id);
+  assert.ok(step, id);
+  const dir = mkdtempSync(path.join(tmpdir(), `e2e-${id}-`));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, "bin"));
+  writeFileSync(
+    path.join(dir, "bin", "gh"),
+    "#!/usr/bin/env bash\necho 2026-12-04T08:00:00Z\n",
+    { mode: 0o755 },
+  );
+  const output = path.join(dir, "output");
+  const summary = path.join(dir, "summary");
+  writeFileSync(output, "");
+  const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", step.run], {
+    encoding: "utf8",
+    env: {
+      PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`,
+      GITHUB_OUTPUT: output,
+      GITHUB_STEP_SUMMARY: summary,
+      GITHUB_REPOSITORY: "owner/repo",
+      GITHUB_RUN_ID: "1",
+      E2E_SHARDS: workflowEnv.E2E_SHARDS,
+      E2E_STANDALONE_SHARDS: workflowEnv.E2E_STANDALONE_SHARDS,
+      ...env,
+    },
+  });
+  assert.equal(result.status, 0, `${id}: ${result.stderr}${result.stdout}`);
+  const out = Object.fromEntries(
+    readFileSync(output, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
+  );
+  return { out, stdout: result.stdout, summary: existsSync(summary) ? readFileSync(summary, "utf8") : "" };
+}
+
+const ALL_JOURNEYS = '["j3","j4","056","057","058","059","063"]';
+
+// The plan the changes job makes from the planner's answer (ci_scope.py e2e_mode,
+// e2e_reason, e2e_skills) and the registered journeys the journeys step chose.
+function e2ePlan(t, { event = "pull_request", baseRef = "dev", retarget = "false", switchValue = "on",
+  queue = "active", queueReason = "a merge queue guards dev",
+  any = "true", stacks = '["distributed"]', planned = "subset", reason = "2 mapped product path(s)",
+  skills = "false", journeys = "[]", fallibility = "false" } = {}) {
+  const mode = changesStep(t, "e2e-mode", {
+    EVENT: event,
+    RETARGET: retarget,
+    BASE_REF: baseRef,
+    SWITCH: switchValue,
+    QUEUE: queue,
+    QUEUE_REASON: queueReason,
+    ANY: any,
+    STACKS: stacks,
+    PLANNED: planned,
+    PLAN_REASON: reason,
+  }).out;
+  const shards = changesStep(t, "shards", {
+    ANY: any,
+    STACKS: stacks,
+    FALLIBILITY: fallibility,
+    MODE: mode.mode,
+  }).out;
+  const decision = changesStep(t, "skills", {
+    MODE: shards.mode,
+    REASON: mode.reason,
+    PLANNED: skills,
+    JOURNEYS: journeys,
+    LEGS: shards.legs,
+    SUBSET: shards.subset,
+  });
+  return {
+    mode: shards.mode,
+    reason: mode.reason,
+    legs: JSON.parse(shards.legs),
+    subset: JSON.parse(shards.subset),
+    totals: JSON.parse(shards.totals),
+    skills: decision.out.skills,
+    summary: decision.summary,
+  };
+}
+
+const legNames = (legs) => legs.map((leg) => `${leg.stack} ${leg.shard}/${leg.total}`);
+const everyLeg = (totals) =>
+  Object.entries(totals).flatMap(([stack, n]) =>
+    [...Array(n).keys()].map((i) => `${stack} ${i + 1}/${n}`),
+  );
+
+test("the changes job exposes the E2E mode, the shard subset and the Skills decision", () => {
+  const { jobs } = workflow();
+  const changes = jobs.changes;
+  assert.equal(changes.outputs.e2e_mode, "${{ steps.shards.outputs.mode || 'full' }}");
+  assert.equal(changes.outputs.shard_subset, "${{ steps.shards.outputs.subset || '{}' }}");
+  const ids = changes.steps.map((s) => s.id);
+  // The mode is chosen before the legs, and the Skills decision after the journeys.
+  for (const [before, after] of [["filter", "e2e-mode"], ["stacks", "e2e-mode"], ["dev-queue", "e2e-mode"],
+    ["e2e-mode", "shards"], ["shards", "db"], ["journeys", "skills"]])
+    assert.ok(ids.includes(before) && ids.indexOf(before) < ids.indexOf(after), `${before} before ${after}`);
+  const mode = changes.steps.find((s) => s.id === "e2e-mode");
+  assert.equal(mode.env.PLANNED, "${{ steps.filter.outputs.e2e_mode }}");
+  assert.equal(mode.env.RETARGET, "${{ github.workflow == 'Retarget proof' }}");
+  assert.equal(mode.env.BASE_REF, "${{ github.base_ref }}");
+  assert.equal(mode.env.SWITCH, "${{ vars.E2E_PR_SUBSET }}");
+  assert.equal(mode.env.QUEUE, "${{ steps.dev-queue.outputs.queue }}");
+  assert.equal(mode.env.QUEUE_REASON, "${{ steps.dev-queue.outputs.reason }}");
+  // The queue read never fails the plan; a failed read leaves no output (full).
+  const queue = changes.steps.find((s) => s.id === "dev-queue");
+  assert.equal(queue["continue-on-error"], true);
+  assert.equal(queue.if, "github.event_name == 'pull_request' && github.base_ref == 'dev'");
+  assert.equal(changes.steps.find((s) => s.id === "shards").env.MODE, "${{ steps.e2e-mode.outputs.mode }}");
+  const skills = changes.steps.find((s) => s.id === "skills");
+  assert.equal(skills.env.PLANNED, "${{ steps.filter.outputs.e2e_skills }}");
+  assert.equal(skills.env.JOURNEYS, "${{ steps.journeys.outputs.journeys }}");
+  // The report expects exactly the shards the legs ran, planned as they planned them.
+  assert.equal(
+    jobs.report.env.E2E_SHARD_SET,
+    "${{ fromJSON(needs.changes.outputs.shard_subset || '{}')[matrix.stack] }}",
+  );
+  assert.equal(
+    jobs.report.env.E2E_DB_RESTORES,
+    jobs.e2e.env.E2E_DB_RESTORES,
+  );
+  // Only a full suite records the tested merge candidate.
+  assert.match(jobs["candidate-receipt"].if, /needs\.changes\.outputs\.e2e_mode == 'full' \}\}$/);
+});
+
+test("a pull request into dev touching only a mapped backend module runs the smoke legs", (t) => {
+  const plan = e2ePlan(t);
+  assert.equal(plan.mode, "subset");
+  assert.deepEqual(legNames(plan.legs), ["distributed 2/8", "distributed 3/8", "distributed 8/8"]);
+  // The last shard still runs the once-per-stack steps, and the plan keeps N.
+  assert.deepEqual(plan.legs.filter((leg) => leg.catalog_and_sdk).map((leg) => leg.shard), [8]);
+  assert.deepEqual(plan.totals, { distributed: 8 });
+  assert.deepEqual(plan.subset, { distributed: "2,3,8/8" });
+  // No Skills path and no registered journey: the Skills jobs are skipped.
+  assert.equal(plan.skills, "false");
+  assert.match(plan.summary, /e2e_mode: \*\*subset\*\* \(planner: 2 mapped product path\(s\)\)/);
+  assert.match(plan.summary, /Skills cohorts and campaign-executor: skipped/);
+});
+
+test("a pull request subset whose module maps to registered journeys runs them and the Skills jobs", (t) => {
+  // futureagi/**/*skill* is shared by all seven registered journeys (journeys step).
+  const plan = e2ePlan(t, { skills: "true", journeys: ALL_JOURNEYS });
+  assert.equal(plan.mode, "subset");
+  assert.deepEqual(legNames(plan.legs), ["distributed 2/8", "distributed 3/8", "distributed 8/8"]);
+  assert.equal(plan.skills, "true");
+  assert.match(plan.summary, /Registered Skills journeys: \["j3","j4","056","057","058","059","063"\]/);
+  // Journeys selected without a Skills path still need the packages those jobs build.
+  assert.equal(e2ePlan(t, { skills: "false", journeys: '["j3"]' }).skills, "true");
+  // A planner that did not answer runs them.
+  assert.equal(e2ePlan(t, { skills: "" }).skills, "true");
+  // Anything but the exact empty list runs them.
+  assert.equal(e2ePlan(t, { journeys: "" }).skills, "true");
+});
+
+test("everything else runs every leg and every Skills job (fail safe)", (t) => {
+  const full = (overrides, pattern) => {
+    const plan = e2ePlan(t, overrides);
+    assert.equal(plan.mode, "full", JSON.stringify(overrides));
+    assert.deepEqual(legNames(plan.legs), everyLeg(plan.totals), JSON.stringify(overrides));
+    assert.deepEqual(plan.subset, {});
+    assert.equal(plan.skills, "true");
+    assert.match(plan.reason, pattern, JSON.stringify(overrides));
+    return plan;
+  };
+  // The planner says full: a harness, CI or infrastructure path, an unmapped
+  // path, an unknown diff, or a selector error.
+  full({ planned: "full", reason: 'harness, CI or infrastructure path "e2e/lib/env.ts"' }, /^planner: harness/);
+  full({ planned: "full", reason: 'harness, CI or infrastructure path ".github/workflows/e2e-ci.yml"' }, /e2e-ci\.yml/);
+  full({ planned: "full", reason: 'unmapped path "new-root/file"' }, /^planner: unmapped path/);
+  full({ planned: "full", reason: "impact unknown" }, /impact unknown/);
+  full({ planned: "full", reason: "the E2E selector failed (RuntimeError)" }, /selector failed/);
+  // A policy base whose planner predates the subset says nothing.
+  full({ planned: "", reason: "" }, /predates the subset/);
+  full({ planned: "Subset" }, /^planner: /);
+  // Merge groups, pushes, the nightly run and dispatches: every leg, both stacks.
+  for (const event of ["merge_group", "push", "schedule", "workflow_dispatch"]) {
+    const plan = full({ event, stacks: '["distributed","standalone"]' }, new RegExp(`a ${event} run`));
+    assert.deepEqual(plan.totals, { distributed: 8, standalone: 6 });
+    assert.equal(plan.legs.length, 14);
+  }
+  // Retarget proof, other bases, the switch, the Standalone label.
+  full({ retarget: "true" }, /Retarget proof/);
+  full({ retarget: "" }, /Retarget proof/);
+  full({ baseRef: "main" }, /base: main/);
+  full({ baseRef: "feature/x" }, /base: feature\/x/);
+  full({ baseRef: "" }, /base: unknown/);
+  // The subset is opt-in: only exactly "on" allows it.
+  for (const switchValue of ["", "off", "OFF", "Off", "false", "0", "disabled", "ON", "On", "true", " on"])
+    full({ switchValue }, /E2E_PR_SUBSET is not on/);
+  // No merge queue on dev, or its state unknown: nothing re-tests the subset.
+  full({ queue: "none", queueReason: "GitHub reports no merge queue on dev" }, /needs a merge queue on dev \(GitHub reports no merge queue/);
+  full({ queue: "unknown", queueReason: "GitHub did not answer: HTTP 502" }, /needs a merge queue on dev \(GitHub did not answer/);
+  full({ queue: "", queueReason: "" }, /needs a merge queue on dev \(the queue was not read\)/);
+  full({ queue: "Active" }, /needs a merge queue on dev/);
+  full({ stacks: '["distributed","standalone"]' }, /Standalone/);
+  // The fallibility proof (a dispatch) keeps its single leg.
+  const one = e2ePlan(t, { event: "workflow_dispatch", fallibility: "true" });
+  assert.equal(one.mode, "full");
+  assert.deepEqual(legNames(one.legs), ["distributed 1/1"]);
+  // Nothing E2E covers changed: no legs, and nothing is skipped as a subset.
+  const none = e2ePlan(t, { any: "false" });
+  assert.equal(none.mode, "full");
+  assert.deepEqual(none.legs, []);
+});
+
+test("the dev-queue step says active only when GitHub names dev's merge queue", (t) => {
+  const step = workflow().jobs.changes.steps.find((s) => s.id === "dev-queue");
+  const dir = mkdtempSync(path.join(tmpdir(), "e2e-dev-queue-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, "bin"));
+  const calls = path.join(dir, "calls");
+  // A fake gh: fails for its first FAKE_FAILURES calls, then prints
+  // FAKE_ANSWER (what gh's --jq makes of GitHub's answer).
+  writeFileSync(
+    path.join(dir, "bin", "gh"),
+    `#!/usr/bin/env bash\necho "$*" >> "${calls}"\nif [ "$(wc -l < "${calls}")" -le "$FAKE_FAILURES" ]; then echo "gh: HTTP 502" >&2; exit 1; fi\nprintf '%s\\n' "$FAKE_ANSWER"\n`,
+    { mode: 0o755 },
+  );
+  // A fake sleep returns at once.
+  writeFileSync(path.join(dir, "bin", "sleep"), "#!/usr/bin/env bash\n", { mode: 0o755 });
+  const run = (answer, failures = 0) => {
+    rmSync(calls, { force: true });
+    const output = path.join(dir, "output");
+    writeFileSync(output, "");
+    const result = spawnSync("bash", ["-e", "-c", step.run], {
+      encoding: "utf8",
+      env: {
+        PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`,
+        GITHUB_OUTPUT: output,
+        GITHUB_REPOSITORY: "owner/repo",
+        RUNNER_TEMP: dir,
+        FAKE_ANSWER: answer,
+        FAKE_FAILURES: String(failures),
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const out = Object.fromEntries(
+      readFileSync(output, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
+    );
+    return { ...out, calls: readFileSync(calls, "utf8").split("\n").filter(Boolean) };
+  };
+  const active = run("MQ_kwDOexample");
+  assert.equal(active.queue, "active");
+  assert.equal(active.calls.length, 1);
+  assert.match(active.calls[0], /repository\(owner: "owner", name: "repo"\) \{ mergeQueue\(branch: "dev"\) \{ id \} \}/);
+  // GitHub's null queue (no queue on dev, as in a rollback): full.
+  const none = run("none");
+  assert.equal(none.queue, "none");
+  assert.match(none.reason, /no merge queue on dev/);
+  // An answer that names no queue is not a queue.
+  for (const answer of ["", "null"]) {
+    const odd = run(answer);
+    assert.equal(odd.queue, "unknown", JSON.stringify(answer));
+    assert.match(odd.reason, /named no queue/);
+  }
+  // A read that fails is tried again, then leaves the state unknown: full.
+  const late = run("MQ_kwDOexample", 2);
+  assert.equal(late.queue, "active");
+  assert.equal(late.calls.length, 3);
+  const down = run("MQ_kwDOexample", 4);
+  assert.equal(down.queue, "unknown");
+  assert.equal(down.calls.length, 4);
+  assert.match(down.reason, /GitHub did not answer: gh: HTTP 502/);
+});
+
+test("the shards step runs every leg when a subset cannot be planned", (t) => {
+  // A subset mode the shards step cannot honour (no Distributed-only plan, or
+  // fewer than 3 shards) runs every leg and records no subset.
+  for (const [extra, legs] of [
+    [{ STACKS: '["distributed","standalone"]' }, 14],
+    [{ E2E_SHARDS: "2" }, 2],
+    [{ FALLIBILITY: "true" }, 1],
+  ]) {
+    const { out } = changesStep(t, "shards", {
+      ANY: "true",
+      STACKS: '["distributed"]',
+      FALLIBILITY: "false",
+      MODE: "subset",
+      ...extra,
+    });
+    assert.equal(out.mode, "full", JSON.stringify(extra));
+    assert.equal(out.subset, "{}");
+    assert.equal(JSON.parse(out.legs).length, legs, JSON.stringify(extra));
+  }
+});
+
 test("the run's creation date is read again while GitHub answers 5xx, then fails closed", (t) => {
   const { env, jobs } = workflow();
   const step = jobs.changes.steps.find((s) => s.id === "shards");
@@ -1558,9 +1936,14 @@ test("the run's creation date is read again while GitHub answers 5xx, then fails
 test("the jobs that retry GitHub reads have room for the retries", () => {
   const { jobs } = workflow();
   // The shards step: 300 s of pauses and a last 60 s try, the db step's
-  // 2 minutes and about 2 for the rest, inside the changes job.
+  // 2 minutes, the dev-queue step's 3 and about 2 for the rest, inside the
+  // changes job.
   assert.equal(jobs.changes["timeout-minutes"], 15);
-  assert.ok(300 + 60 + 120 + 120 <= 15 * 60);
+  const queue = jobs.changes.steps.find((s) => s.id === "dev-queue");
+  assert.equal(queue["timeout-minutes"], 3);
+  // Four 30 s tries (each killed 5 s after its limit) and 14 s of pauses.
+  assert.ok(4 * 35 + 2 + 4 + 8 <= 3 * 60);
+  assert.ok(300 + 60 + 120 + 3 * 60 + 120 <= 15 * 60);
   // The receipts step: no retry pause after 540 s, one try in flight and
   // about 90 s of downloads, inside its own limit and then the job's.
   const receipts = jobs.report.steps.find(
@@ -1698,6 +2081,7 @@ test("the E2E gate passes only on a green suite with its report, or when nothing
     E2E_NEEDED: "${{ needs.changes.outputs.any }}",
     E2E: "${{ needs.e2e.result }}",
     REPORT: "${{ needs.report.result }}",
+    E2E_MODE: "${{ needs.changes.outputs.e2e_mode }}",
   });
   const cases = [
     // changes, e2e needed, e2e, report, passes
@@ -1716,21 +2100,27 @@ test("the E2E gate passes only on a green suite with its report, or when nothing
     ["cancelled", "true", "success", "success", false],
     ["skipped", "false", "skipped", "skipped", false],
   ];
-  for (const [CHANGES, E2E_NEEDED, E2E, REPORT, passes] of cases) {
-    // The shell that runs a step's script.
-    const run = spawnSync(
-      "bash",
-      ["--noprofile", "--norc", "-eo", "pipefail", "-c", gate.run],
-      {
-        encoding: "utf8",
-        env: { PATH: process.env.PATH, CHANGES, E2E_NEEDED, E2E, REPORT },
-      },
-    );
-    assert.equal(
-      run.status === 0,
-      passes,
-      `${CHANGES}/${E2E_NEEDED}/${E2E}/${REPORT}: ${run.stdout}`,
-    );
+  // A pull request subset is judged exactly as the full suite: the legs that
+  // ran must pass and the report must prove they ran their files.
+  for (const E2E_MODE of ["", "full", "subset"]) {
+    for (const [CHANGES, E2E_NEEDED, E2E, REPORT, passes] of cases) {
+      // The shell that runs a step's script.
+      const run = spawnSync(
+        "bash",
+        ["--noprofile", "--norc", "-eo", "pipefail", "-c", gate.run],
+        {
+          encoding: "utf8",
+          env: { PATH: process.env.PATH, CHANGES, E2E_NEEDED, E2E, REPORT, E2E_MODE },
+        },
+      );
+      assert.equal(
+        run.status === 0,
+        passes,
+        `${E2E_MODE}: ${CHANGES}/${E2E_NEEDED}/${E2E}/${REPORT}: ${run.stdout}`,
+      );
+      if (passes && E2E_NEEDED === "true")
+        assert.match(run.stdout, E2E_MODE === "subset" ? /Every subset shard passed/ : /ran the whole suite/);
+    }
   }
 });
 
@@ -1740,28 +2130,63 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
   assert.deepEqual(gate.env, {
     E2E_NEEDED: "${{ needs.changes.outputs.any }}",
     SKILLS: "${{ needs.skills-receipts.result }}",
+    SKILLS_NEEDED: "${{ needs.changes.outputs.skills }}",
+    E2E_MODE: "${{ needs.changes.outputs.e2e_mode }}",
   });
   const receipts = workflow().jobs["skills-receipts"];
-  assert.equal(receipts.if, "${{ !cancelled() && needs.changes.outputs.any == 'true' }}");
+  assert.equal(
+    receipts.if,
+    "${{ !cancelled() && needs.changes.outputs.any == 'true' && needs.changes.outputs.skills == 'true' }}",
+  );
   assert.deepEqual(receipts.needs, ["changes", "skill-packages", "application-wheels", "skills", "campaign-executor", "skills-journeys"]);
   const cases = [
-    // e2e needed, Skills receipts, passes
-    ["true", "success", true],
-    ["false", "skipped", true],
-    ["true", "failure", false],
-    ["true", "skipped", false],
-    ["true", "cancelled", false],
-    ["false", "success", false],
-    ["", "skipped", false],
+    // e2e needed, Skills receipts, Skills needed, e2e mode, passes
+    ["true", "success", "true", "full", true],
+    ["false", "skipped", "true", "full", true],
+    ["true", "failure", "true", "full", false],
+    ["true", "skipped", "true", "full", false],
+    ["true", "cancelled", "true", "full", false],
+    ["false", "success", "true", "full", false],
+    ["", "skipped", "true", "full", false],
+    // A planner or plan without the answer requires the Skills jobs.
+    ["true", "success", "", "", true],
+    ["true", "skipped", "", "", false],
+    ["true", "skipped", "", "subset", false],
+    // Only a pull request subset that needs no Skills job may skip them.
+    ["true", "skipped", "false", "subset", true],
+    ["true", "success", "true", "subset", true],
+    ["true", "skipped", "true", "subset", false],
+    ["true", "skipped", "false", "full", false],
+    ["true", "skipped", "false", "", false],
+    ["true", "failure", "false", "subset", false],
+    ["true", "cancelled", "false", "subset", false],
+    ["true", "success", "false", "subset", false],
   ];
-  for (const [E2E_NEEDED, SKILLS, passes] of cases) {
+  for (const [E2E_NEEDED, SKILLS, SKILLS_NEEDED, E2E_MODE, passes] of cases) {
     const run = spawnSync(
       "bash",
       ["--noprofile", "--norc", "-eo", "pipefail", "-c", gate.run],
-      { encoding: "utf8", env: { PATH: process.env.PATH, E2E_NEEDED, SKILLS } },
+      { encoding: "utf8", env: { PATH: process.env.PATH, E2E_NEEDED, SKILLS, SKILLS_NEEDED, E2E_MODE } },
     );
-    assert.equal(run.status === 0, passes, `${E2E_NEEDED}/${SKILLS}: ${run.stdout}`);
+    assert.equal(
+      run.status === 0,
+      passes,
+      `${E2E_NEEDED}/${SKILLS}/${SKILLS_NEEDED}/${E2E_MODE}: ${run.stdout}`,
+    );
   }
+  // The Skills jobs start only when the plan needs them.
+  const { jobs } = workflow();
+  assert.equal(
+    jobs["skill-packages"].if,
+    "needs.changes.outputs.any == 'true' && needs.changes.outputs.skills == 'true'",
+  );
+  assert.equal(
+    jobs["campaign-executor"].if,
+    "needs.changes.outputs.any == 'true' && needs.changes.outputs.skills == 'true'",
+  );
+  assert.match(jobs.skills.if, /needs\.skill-packages\.result == 'success'/);
+  assert.deepEqual(jobs["skills-journeys"].needs, ["changes", "skill-packages", "application-wheels"]);
+  assert.equal(jobs.changes.outputs.skills, "${{ steps.skills.outputs.skills || 'true' }}");
   // Every Skills job must pass; the registered journeys only when this run selected any.
   const check = receipts.steps[0];
   const result = (overrides, journeys) => {
@@ -1833,6 +2258,229 @@ test("the Error Feed gate requires the exact selected outcome", () => {
         (NEEDED === "false" && ERROR_FEED === "skipped"), `${NEEDED}/${ERROR_FEED}`);
     }
   }
+});
+
+// --- a subset verdict and a retarget off dev ---------------------------------
+
+test("a subset verdict passes only while the pull request's base is still dev", (t) => {
+  const job = workflow().jobs["e2e-tests"];
+  assert.deepEqual(job.permissions, { contents: "read", "pull-requests": "read" });
+  const step = job.steps.find(
+    (entry) => entry.name === "A subset verdict holds only for a pull request into dev",
+  );
+  assert.ok(step);
+  // After the three gates, before the verdict is recorded; never skipped.
+  assert.equal(job.steps.indexOf(step), 3);
+  assert.equal(step.if, undefined);
+  assert.deepEqual(step.env, {
+    E2E_MODE: "${{ needs.changes.outputs.e2e_mode }}",
+    EVENT_BASE: "${{ github.base_ref }}",
+    PR: "${{ github.event.pull_request.number }}",
+    GH_TOKEN: "${{ github.token }}",
+  });
+  const dir = mkdtempSync(path.join(tmpdir(), "e2e-subset-base-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, "bin"));
+  const calls = path.join(dir, "calls");
+  // A fake gh: fails for its first FAKE_FAILURES calls, then prints
+  // FAKE_BASE (what gh's --jq makes of GitHub's answer).
+  writeFileSync(
+    path.join(dir, "bin", "gh"),
+    `#!/usr/bin/env bash\necho "$*" >> "${calls}"\nif [ "$(wc -l < "${calls}")" -le "$FAKE_FAILURES" ]; then echo "gh: HTTP 502" >&2; exit 1; fi\nprintf '%s\\n' "$FAKE_BASE"\n`,
+    { mode: 0o755 },
+  );
+  // A fake sleep returns at once.
+  writeFileSync(path.join(dir, "bin", "sleep"), "#!/usr/bin/env bash\n", { mode: 0o755 });
+  const run = (env, { base = "dev", failures = 0 } = {}) => {
+    rmSync(calls, { force: true });
+    const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", step.run], {
+      encoding: "utf8",
+      env: {
+        PATH: `${path.join(dir, "bin")}${path.delimiter}${process.env.PATH}`,
+        GITHUB_REPOSITORY: "owner/repo",
+        RUNNER_TEMP: dir,
+        E2E_MODE: "subset",
+        EVENT_BASE: "dev",
+        PR: "4321",
+        FAKE_BASE: base,
+        FAKE_FAILURES: String(failures),
+        ...env,
+      },
+    });
+    return {
+      status: result.status,
+      stdout: result.stdout,
+      calls: existsSync(calls) ? readFileSync(calls, "utf8").split("\n").filter(Boolean) : [],
+    };
+  };
+  // A full run, or none, never reads the pull request, whatever its base:
+  // with E2E_PR_SUBSET unset nothing here changes.
+  for (const E2E_MODE of ["full", ""]) {
+    const full = run({ E2E_MODE }, { base: "main" });
+    assert.deepEqual([full.status, full.calls], [0, []], E2E_MODE);
+  }
+  const kept = run({});
+  assert.equal(kept.status, 0, kept.stdout);
+  assert.deepEqual(kept.calls, ["api repos/owner/repo/pulls/4321 --jq .base.ref"]);
+  assert.match(kept.stdout, /still dev/);
+  // Retargeted during the run, or re-run after a retarget: red.
+  for (const base of ["main", "feature/x", "Dev"]) {
+    const moved = run({}, { base });
+    assert.equal(moved.status, 1, base);
+    assert.ok(moved.stdout.includes(`the pull request's base is now ${base};`), moved.stdout);
+  }
+  // A read that fails is tried again, then fails closed.
+  const late = run({}, { failures: 2 });
+  assert.equal(late.status, 0, late.stdout);
+  assert.equal(late.calls.length, 3);
+  const down = run({}, { failures: 4 });
+  assert.equal(down.status, 1);
+  assert.equal(down.calls.length, 4);
+  assert.match(down.stdout, /Could not read the pull request's base \(GitHub did not answer: gh: HTTP 502\)/);
+  // An empty answer names no base.
+  assert.equal(run({}, { base: "" }).status, 1);
+  // A subset outside a pull request into dev fails without a read.
+  for (const env of [{ EVENT_BASE: "main" }, { EVENT_BASE: "" }, { PR: "" }, { PR: "1 2" }]) {
+    const odd = run(env);
+    assert.deepEqual([odd.status, odd.calls], [1, []], JSON.stringify(env));
+  }
+});
+
+test("E2E Tests Pass names its verdict and marks a subset verdict, and never fails on it", (t) => {
+  const { on, jobs } = workflow();
+  // No caller reads the verdict: nothing is exported.
+  assert.equal(on.workflow_call.outputs, undefined);
+  const job = jobs["e2e-tests"];
+  assert.equal(job.outputs, undefined);
+  // The last step: it runs only when every gate passed.
+  const step = job.steps.at(-1);
+  assert.equal(step.id, "verdict");
+  assert.equal(step.if, undefined);
+  const dir = mkdtempSync(path.join(tmpdir(), "e2e-verdict-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [E2E_NEEDED, E2E_MODE, verdict] of [
+    ["true", "full", "full"],
+    ["true", "subset", "subset"],
+    ["false", "full", "not-needed"],
+    ["", "", ""],
+    ["true", "", ""],
+    ["true", "Subset", ""],
+  ]) {
+    const output = path.join(dir, "output");
+    writeFileSync(output, "");
+    const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", step.run], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, E2E_NEEDED, E2E_MODE },
+    });
+    assert.equal(result.status, 0, `${E2E_NEEDED}/${E2E_MODE}: ${result.stderr}`);
+    assert.equal(readFileSync(output, "utf8"), `verdict=${verdict}\n`, `${E2E_NEEDED}/${E2E_MODE}`);
+    // Only a subset verdict carries the durable mark the rollback listing
+    // reads (by this exact title).
+    assert.equal(
+      result.stdout.includes("::notice title=E2E subset verdict::"),
+      verdict === "subset",
+      `${E2E_NEEDED}/${E2E_MODE}: ${result.stdout}`,
+    );
+  }
+});
+
+test("a pull request subset uploads its merged results under their own name", () => {
+  const report = workflow().jobs.report;
+  const upload = report.steps.find(
+    (entry) => entry.name === "Upload the merged results (input for scripts/shard-report.mjs durations)",
+  );
+  // The suffix keys on the same plan output as the report's E2E_SHARD_SET.
+  const set = report.env.E2E_SHARD_SET.slice("${{ ".length, -" }}".length);
+  assert.equal(set, "fromJSON(needs.changes.outputs.shard_subset || '{}')[matrix.stack]");
+  assert.equal(upload.with.name, `e2e-merged-results-\${{ matrix.stack }}\${{ ${set} && '-subset' || '' }}`);
+  const name = (subset, stack) =>
+    expand(upload.with.name, { needs: { changes: { outputs: { shard_subset: subset } } }, matrix: { stack } });
+  // A full run (and every run with E2E_PR_SUBSET unset) keeps today's name.
+  assert.equal(name("{}", "distributed"), "e2e-merged-results-distributed");
+  assert.equal(name("", "distributed"), "e2e-merged-results-distributed");
+  assert.equal(name("{}", "standalone"), "e2e-merged-results-standalone");
+  assert.equal(name('{"distributed":"2,3,8/8"}', "distributed"), "e2e-merged-results-distributed-subset");
+});
+
+// Evaluates the GitHub expressions of a workflow value, for the operators
+// these workflows use here (&&, ||, !=, property access, fromJSON, always()).
+// GitHub's && and || return operand values, as JavaScript's do. A value that
+// is one expression returns its value; text with expressions, the text.
+function expand(value, context) {
+  const evaluate = (expression) =>
+    new Function(...Object.keys(context), "fromJSON", "always", `return (${expression});`)(
+      ...Object.values(context),
+      JSON.parse,
+      () => true,
+    );
+  const whole = /^\$\{\{ (.*) \}\}$/.exec(value);
+  if (whole && !whole[1].includes("}}")) return evaluate(whole[1]);
+  return value.replace(/\$\{\{ (.*?) \}\}/g, (_, expression) => String(evaluate(expression) ?? ""));
+}
+
+const retargetProof = () =>
+  parseYaml(
+    readFileSync(new URL("../../.github/workflows/retarget-proof.yml", import.meta.url), "utf8"),
+  );
+
+test("durations refuses a merged report that does not cover every shard", (t) => {
+  const files = listSpecFiles().slice(0, 3);
+  assert.equal(files.length, 3);
+  const recorded = Object.fromEntries(
+    [...files, "flows/no-longer-here.spec.ts"].map((file, i) => [file, 10 + i]),
+  );
+  const covering = (...some) => report(...some.map((file, i) => spec(file, 1, `t${i}`, [1000])));
+  // Every recorded file that still exists has a result; a file the checkout
+  // no longer has needs none.
+  assert.deepEqual(uncoveredDurations(covering(...files), recorded, files), []);
+  // A subset's report, or a run cut short, lacks the other shards' files.
+  assert.deepEqual(uncoveredDurations(covering(files[0]), recorded, files), [files[1], files[2]]);
+  // A listed test that never started times nothing.
+  const started = report(
+    spec(files[0], 1, "never started", []),
+    spec(files[1], 1, "ran", [1000]),
+    spec(files[2], 1, "ran", [1000]),
+  );
+  assert.deepEqual(uncoveredDurations(started, recorded, files), [files[0]]);
+  assert.throws(() => uncoveredDurations(covering(...files), [], files), /recorded durations/);
+
+  const dir = mkdtempSync(path.join(tmpdir(), "e2e-durations-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const out = path.join(dir, "durations.json");
+  const before = `${JSON.stringify(recorded, null, 2)}\n`;
+  writeFileSync(out, before);
+  const cli = (merged) => {
+    writeFileSync(path.join(dir, "merged.json"), JSON.stringify(merged));
+    return spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL("./shard-report.mjs", import.meta.url)),
+        "durations",
+        "--merged",
+        "merged.json",
+        "--out",
+        out,
+      ],
+      { cwd: dir, encoding: "utf8" },
+    );
+  };
+  // A subset's report: refused, and nothing is written.
+  const partial = cli(covering(files[0]));
+  assert.equal(partial.status, 1);
+  assert.match(partial.stderr, /does not cover every shard/);
+  assert.match(partial.stderr, /e2e-merged-results-distributed-subset/);
+  assert.ok(partial.stderr.includes(files[1]) && partial.stderr.includes(files[2]), partial.stderr);
+  assert.equal(readFileSync(out, "utf8"), before);
+  // An empty report: refused.
+  assert.equal(cli(report()).status, 1);
+  assert.equal(readFileSync(out, "utf8"), before);
+  // A report of every shard: written, without the file the checkout lost.
+  const whole = cli(covering(...files));
+  assert.equal(whole.status, 0, whole.stderr);
+  assert.deepEqual(
+    JSON.parse(readFileSync(out, "utf8")),
+    Object.fromEntries(files.map((file) => [file, 1])),
+  );
 });
 
 test("the report job requires proof that the once-per-stack steps ran and passed", () => {
@@ -1996,6 +2644,27 @@ test("shards from different attempts join one report only with the same pulled i
     assert.throws(
       () => checkStackImages([bad], [1]),
       /invalid stack image record/,
+    );
+  // A subset (shards 2, 3 and 8 of 8) names the shard a bad record came from,
+  // not its position among the records.
+  const unmarked = stackRecord(c).map(({ ref, digests }) => ({ ref, digests }));
+  assert.throws(
+    () => checkStackImages([unmarked, stackRecord(b), stackRecord(c)], [1, 1, 1], [2, 3, 8]),
+    /invalid stack image record for shard 2$/,
+  );
+  assert.throws(
+    () => checkStackImages([stackRecord(a), stackRecord(b), unmarked], [1, 1, 1], [2, 3, 8]),
+    /invalid stack image record for shard 8$/,
+  );
+  // Without the shard numbers, every shard ran: position 3 is shard 3.
+  assert.throws(
+    () => checkStackImages([stackRecord(a), stackRecord(b), unmarked], [1, 1, 1]),
+    /invalid stack image record for shard 3$/,
+  );
+  for (const shards of [[2, 3], [2, 3, 8, 9], "2,3,8"])
+    assert.throws(
+      () => checkStackImages([stackRecord(a), stackRecord(b), stackRecord(c)], [1, 1, 1], shards),
+      /invalid shard numbers/,
     );
   for (const attempts of [[], [0], [1, 1], ["1"]])
     assert.throws(
@@ -2233,9 +2902,12 @@ test("both workflows record and upload each shard's pulled images under one name
     "utf8",
   );
   assert.ok(
-    report.includes("`stack-images-${stack}-${i}-attempt-${attempts[i - 1]}`"),
+    report.includes("`stack-images-${stack}-${i}-attempt-${attempts[at]}`"),
   );
-  assert.ok(report.includes("checkStackImages(images, attempts);"));
+  assert.ok(
+    report.includes("`blob-report-${stack}-${i}-attempt-${attempts[at]}`"),
+  );
+  assert.ok(report.includes("checkStackImages(images, attempts, shards);"));
   // Every image a build tags is marked built in the record. E2E CI builds
   // its five from e2e/stack/docker-bake.hcl and wraps two of them.
   for (const [file, count] of [

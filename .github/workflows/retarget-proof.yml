@@ -34,6 +34,8 @@ permissions:
   packages: read
   # The called E2E CI reads the pull request's current labels (e2e-standalone).
   issues: read
+  # The called E2E CI's verdict job may re-read the pull request's base.
+  pull-requests: read
 
 jobs:
   candidate:

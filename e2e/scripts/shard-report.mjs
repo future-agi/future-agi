@@ -6,13 +6,17 @@
 //              result in the merged report, and the merged report has no test
 //              the listing does not name. CI fails on any difference.
 //   durations  rewrites .test-durations.json (seconds of test time per spec
-//              file) from a merged report, to rebalance the shards.
+//              file) from a merged report, to rebalance the shards. It refuses
+//              a report that lacks a file the recorded times name and the
+//              checkout still has: a report of only some shards (a pull
+//              request subset's) would drop those files' times.
 //
 //   node scripts/shard-report.mjs parity --listed list.json --merged merged.json
 //   node scripts/shard-report.mjs durations --merged merged.json
 import {
   appendFileSync,
   closeSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -24,7 +28,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { listSpecFiles } from "../lib/shard.ts";
+import { listSpecFiles, parseShardSet } from "../lib/shard.ts";
 
 const E2E_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const RUNTIME_SKIPS = path.join(E2E_DIR, ".runtime-skips.json");
@@ -297,6 +301,24 @@ export function fileDurations(merged) {
   );
 }
 
+/**
+ * The spec files a merged report must time before `durations` may replace
+ * the recorded times: every file the recorded times name that still exists
+ * (`specFiles`, what the shard plan divides). Returns the ones the report has
+ * no result for, sorted. A report of only some shards (a pull request
+ * subset's e2e-merged-results-<stack>-subset, or a run cut short) misses most
+ * of them; writing it would drop those files from .test-durations.json.
+ */
+export function uncoveredDurations(merged, recorded, specFiles) {
+  if (!recorded || typeof recorded !== "object" || Array.isArray(recorded))
+    throw new Error("the recorded durations must be an object of spec file to seconds");
+  const timed = new Set(Object.keys(fileDurations(merged)));
+  const present = new Set(specFiles);
+  return Object.keys(recorded)
+    .filter((file) => present.has(file) && !timed.has(file))
+    .sort();
+}
+
 /** Fails on a stack plan or caller prefix that cannot name the shard jobs. */
 export function checkPlan(stack, total, prefix = "") {
   if (
@@ -311,18 +333,34 @@ export function checkPlan(stack, total, prefix = "") {
 }
 
 /**
- * The attempt that produced each shard's receipts, by shard number (1-based).
+ * The shards a report expects, ascending: every one of 1..total, or the shards
+ * of a pull request subset (E2E_SHARD_SET, "2,3,8/8"). A subset of another
+ * total, or one without the last shard (the once-per-stack record), fails.
+ * A shard left out of the subset was skipped on purpose, never missing.
+ */
+export function expectedShards(total, set = "") {
+  const all = Array.from({ length: total }, (_, index) => index + 1);
+  const subset = parseShardSet(set);
+  if (!subset) return all;
+  if (subset.total !== total)
+    throw new Error(`shard set ${set} does not plan ${total} shards`);
+  return subset.indices;
+}
+
+/**
+ * The attempt that produced each shard's receipts, in the order of `shards`
+ * (every shard, 1-based, unless a pull request subset names fewer).
  *
  * "Re-run failed jobs" starts a new attempt in which each shard that is not
  * re-run appears again as a copy: same name, the new run_attempt, but the
  * original start and end times, and no new artifacts. So a shard's receipts
  * carry the earliest attempt of the copies of its latest job. Fails closed:
- * every shard needs a finished latest job, and the copies must agree.
+ * every expected shard needs a finished latest job, and the copies must agree.
  */
-export function shardAttempts(stack, total, jobs, prefix = "") {
+export function shardAttempts(stack, total, jobs, prefix = "", shards = expectedShards(total)) {
   checkPlan(stack, total, prefix);
   const produced = [];
-  for (let i = 1; i <= total; i++) {
+  for (const i of shards) {
     const matches = jobs
       .filter((job) => job.name === `${prefix}e2e (${stack}, ${i}/${total})`)
       .sort((a, b) => b.run_attempt - a.run_attempt);
@@ -363,13 +401,20 @@ export function shardAttempts(stack, total, jobs, prefix = "") {
  * report only when every shard pulled identical digests. Shards of one attempt
  * ran together and are not compared, as before re-run shards could join.
  */
-export function checkStackImages(records, attempts) {
+export function checkStackImages(
+  records,
+  attempts,
+  shards = records.map((_, index) => index + 1),
+) {
   if (
     !Array.isArray(attempts) ||
     attempts.length !== records.length ||
     !attempts.every((attempt) => Number.isSafeInteger(attempt) && attempt >= 1)
   )
     throw new Error("invalid shard attempts");
+  // `shards` names the shard each record came from (a subset runs only some).
+  if (!Array.isArray(shards) || shards.length !== records.length)
+    throw new Error("invalid shard numbers");
   const pulled = records.map((rows, index) => {
     if (
       !Array.isArray(rows) ||
@@ -382,7 +427,7 @@ export function checkStackImages(records, attempts) {
           row.digests.some((digest) => typeof digest !== "string"),
       )
     )
-      throw new Error(`invalid stack image record for shard ${index + 1}`);
+      throw new Error(`invalid stack image record for shard ${shards[index]}`);
     return new Map(
       rows
         .filter((row) => !row.built && row.digests.length)
@@ -599,9 +644,17 @@ export function runAttempt(env) {
  * a copy), and then the receipts the report reads, from the attempt that
  * produced each. Without a known attempt, a shard's latest job counts.
  */
-export function unsettled(stack, total, jobs, artifacts, prefix = "", attempt = 0) {
+export function unsettled(
+  stack,
+  total,
+  jobs,
+  artifacts,
+  prefix = "",
+  attempt = 0,
+  shards = expectedShards(total),
+) {
   const missing = [];
-  for (let i = 1; i <= total; i++) {
+  for (const i of shards) {
     const name = `${prefix}e2e (${stack}, ${i}/${total})`;
     const listed = jobs.filter((job) => job.name === name);
     const current = attempt
@@ -613,7 +666,7 @@ export function unsettled(stack, total, jobs, artifacts, prefix = "", attempt = 
   if (missing.length) return missing;
   let attempts;
   try {
-    attempts = shardAttempts(stack, total, jobs, prefix);
+    attempts = shardAttempts(stack, total, jobs, prefix, shards);
   } catch {
     // Not a listing delay: the report fails on it as before.
     return [];
@@ -622,12 +675,14 @@ export function unsettled(stack, total, jobs, artifacts, prefix = "", attempt = 
   // the report rejects it at once.
   const listed = new Set(artifacts.map((row) => row.name));
   const wanted = [];
-  for (let i = 1; i <= total; i++)
+  shards.forEach((i, at) =>
     wanted.push(
-      `blob-report-${stack}-${i}-attempt-${attempts[i - 1]}`,
-      `stack-images-${stack}-${i}-attempt-${attempts[i - 1]}`,
-    );
-  wanted.push(`once-per-stack-${stack}-attempt-${attempts[total - 1]}`);
+      `blob-report-${stack}-${i}-attempt-${attempts[at]}`,
+      `stack-images-${stack}-${i}-attempt-${attempts[at]}`,
+    ),
+  );
+  // The last shard, always expected, writes the once-per-stack record.
+  wanted.push(`once-per-stack-${stack}-attempt-${attempts[shards.length - 1]}`);
   return wanted.filter((name) => !listed.has(name)).map((name) => `artifact ${name}`);
 }
 
@@ -639,10 +694,11 @@ export function settledListings(read, plan, { sleep = sleepSync, log = console.l
   const { stack, total, prefix = "", attempt = 0 } = plan;
   // A plan that cannot name the shards fails now, not after the pauses.
   checkPlan(stack, total, prefix);
+  const shards = plan.shards ?? expectedShards(total);
   for (const wait of [...SETTLE_PAUSES, null]) {
     const jobs = read("jobs");
     const artifacts = read("artifacts");
-    const missing = unsettled(stack, total, jobs, artifacts, prefix, attempt);
+    const missing = unsettled(stack, total, jobs, artifacts, prefix, attempt, shards);
     if (!missing.length) return { jobs, artifacts };
     if (wait === null)
       throw new Error(
@@ -654,10 +710,17 @@ export function settledListings(read, plan, { sleep = sleepSync, log = console.l
   throw new Error("unreachable");
 }
 
-function downloadReceipts(stack, total) {
+function downloadReceipts(stack, total, set = "") {
   const repo = `repos/${process.env.GITHUB_REPOSITORY}/actions`;
   const run = `${repo}/runs/${process.env.GITHUB_RUN_ID}`;
   const prefix = process.env.E2E_JOB_PREFIX ?? "";
+  checkPlan(stack, total, prefix);
+  // Every shard, or the ones a pull request subset ran (E2E_SHARD_SET).
+  const shards = expectedShards(total, set);
+  if (shards.length !== total)
+    console.log(
+      `Pull request subset: shards ${shards.join(", ")} of ${total}; the others were skipped on purpose.`,
+    );
   // Every page again on each try: a cut-short listing is never completed.
   const pages = (url, key) =>
     ghJson(["--paginate", "--slurp", url]).flatMap((page) => page[key]);
@@ -666,11 +729,11 @@ function downloadReceipts(stack, total) {
       what === "jobs"
         ? pages(`${run}/jobs?filter=all&per_page=${JOBS_PAGE_SIZE}`, "jobs")
         : pages(`${run}/artifacts?per_page=100`, "artifacts"),
-    { stack, total, prefix, attempt: runAttempt(process.env) },
+    { stack, total, prefix, attempt: runAttempt(process.env), shards },
   );
-  const attempts = shardAttempts(stack, total, jobs, prefix);
-  // The last shard writes the once-per-stack record.
-  const recordAttempt = attempts[total - 1];
+  const attempts = shardAttempts(stack, total, jobs, prefix, shards);
+  // The last shard, always expected, writes the once-per-stack record.
+  const recordAttempt = attempts[shards.length - 1];
   const temp = mkdtempSync(path.join(tmpdir(), "e2e-receipts-"));
   const stream = (command, args, file) => {
     const fd = openSync(file, "wx");
@@ -696,30 +759,30 @@ function downloadReceipts(stack, total) {
     rmSync(archive);
   };
   try {
-    for (let i = 1; i <= total; i++) {
+    shards.forEach((i, at) => {
       const blob = `report-${i}-of-${total}.zip`;
       unpack(
-        `blob-report-${stack}-${i}-attempt-${attempts[i - 1]}`,
+        `blob-report-${stack}-${i}-attempt-${attempts[at]}`,
         blob,
         `all-blob-reports/${blob}`,
-        attempts[i - 1],
+        attempts[at],
       );
-    }
+    });
     // A re-run of failed jobs combines shards of different attempts: only
     // when every shard pulled the same images does the report describe one
     // stack. Every record is still read and validated on a single attempt.
     const images = [];
-    for (let i = 1; i <= total; i++) {
+    shards.forEach((i, at) => {
       const target = path.join(temp, `stack-images-${i}.json`);
       unpack(
-        `stack-images-${stack}-${i}-attempt-${attempts[i - 1]}`,
+        `stack-images-${stack}-${i}-attempt-${attempts[at]}`,
         "images.json",
         target,
-        attempts[i - 1],
+        attempts[at],
       );
       images.push(JSON.parse(readFileSync(target, "utf8")));
-    }
-    checkStackImages(images, attempts);
+    });
+    checkStackImages(images, attempts, shards);
     unpack(
       `once-per-stack-${stack}-attempt-${recordAttempt}`,
       "record.json",
@@ -756,7 +819,11 @@ function main([command, ...args]) {
   const read = (name) => JSON.parse(readFileSync(option(args, name), "utf8"));
   if (command === "receipts") {
     retryDeadline = monotonic() + API_RETRY_CUTOFF_SECONDS * 1000;
-    downloadReceipts(process.env.E2E_STACK, Number(process.env.SHARD_TOTAL));
+    downloadReceipts(
+      process.env.E2E_STACK,
+      Number(process.env.SHARD_TOTAL),
+      process.env.E2E_SHARD_SET ?? "",
+    );
     return 0;
   }
   if (command === "parity") {
@@ -837,7 +904,31 @@ function main([command, ...args]) {
     const out = args.includes("--out")
       ? option(args, "--out")
       : path.join(E2E_DIR, ".test-durations.json");
-    const durations = fileDurations(read("--merged"));
+    const merged = read("--merged");
+    const durations = fileDurations(merged);
+    // The times being replaced: the --out file if it exists, else the
+    // committed .test-durations.json.
+    const baseline = existsSync(out)
+      ? out
+      : path.join(E2E_DIR, ".test-durations.json");
+    const recorded = existsSync(baseline)
+      ? JSON.parse(readFileSync(baseline, "utf8"))
+      : {};
+    const uncovered = uncoveredDurations(merged, recorded, listSpecFiles());
+    if (!Object.keys(durations).length || uncovered.length) {
+      console.error(
+        [
+          `Refusing to write ${out}: the merged report does not cover every shard.`,
+          `It has no result for ${uncovered.length} of the ${Object.keys(recorded).length} spec files ${baseline} records`,
+          `(${uncovered.slice(0, 10).join(", ")}${uncovered.length > 10 ? ", ..." : ""}),`,
+          "so it would drop their times and unbalance the shards. A pull request subset's",
+          "e2e-merged-results-distributed-subset artifact, or a run that stopped early, holds only some shards.",
+          "Use the e2e-merged-results-distributed artifact of a green full run (a merge group, a dev push or",
+          "the nightly run). If a file named here no longer runs on this stack, remove its entry first.",
+        ].join("\n"),
+      );
+      return 1;
+    }
     writeFileSync(out, `${JSON.stringify(durations, null, 2)}\n`);
     console.log(
       `wrote ${Object.keys(durations).length} spec file durations to ${out}`,
