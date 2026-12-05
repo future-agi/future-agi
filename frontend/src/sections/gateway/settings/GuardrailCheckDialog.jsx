@@ -17,6 +17,7 @@ import {
   Chip,
   Divider,
   CircularProgress,
+  Alert,
 } from "@mui/material";
 
 import axios, { endpoints } from "src/utils/axios";
@@ -27,9 +28,10 @@ import {
   keywordConfigErrors,
   keywordConfigNeedsJson,
   selectedConfigErrors,
+  SAVED_MASK_ACTION_WARNING,
 } from "./guardrailChecks";
 
-const ACTION_OPTIONS = ["block", "warn", "mask", "log"];
+const ACTION_OPTIONS = ["block", "warn", "log"];
 const CREDENTIAL_MASK = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022";
 const CREDENTIAL_KEYS = new Set(["api_key", "secret_key", "access_key"]);
 
@@ -501,6 +503,12 @@ const GuardrailCheckDialog = ({
   };
 
   const hideConfidence = providerMeta?.hideConfidence === true;
+  // Mask is not offered for new checks, but a saved "mask" stays selectable so
+  // opening and saving the rule never rewrites it behind the user's back.
+  const actionOptions =
+    initialData?.action === "mask"
+      ? [...ACTION_OPTIONS, "mask"]
+      : ACTION_OPTIONS;
 
   return (
     <Dialog
@@ -539,12 +547,16 @@ const GuardrailCheckDialog = ({
             onChange={(e) => setForm((p) => ({ ...p, action: e.target.value }))}
             fullWidth
           >
-            {ACTION_OPTIONS.map((a) => (
+            {actionOptions.map((a) => (
               <MenuItem key={a} value={a}>
                 {a.charAt(0).toUpperCase() + a.slice(1)}
               </MenuItem>
             ))}
           </TextField>
+
+          {form.action === "mask" && (
+            <Alert severity="warning">{SAVED_MASK_ACTION_WARNING}</Alert>
+          )}
 
           {!hideConfidence && (
             <Stack spacing={1}>

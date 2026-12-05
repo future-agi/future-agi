@@ -5,6 +5,10 @@ import { render, screen } from "src/utils/test-utils";
 import GuardrailManagementSection from "./GuardrailManagementSection";
 
 const mockMutate = vi.fn();
+const BLOCK_CHECKS = {
+  "pii-detection": { enabled: true, action: "block", threshold: 0.5 },
+};
+let mockEditedChecks = BLOCK_CHECKS;
 
 const ACTIVE_CONFIG = {
   id: "config-1",
@@ -58,9 +62,7 @@ vi.mock("../settings/GuardrailConfigTab", () => ({
       type="button"
       onClick={() =>
         onChange({
-          checks: {
-            "pii-detection": { enabled: true, action: "block", threshold: 0.5 },
-          },
+          checks: mockEditedChecks,
         })
       }
     >
@@ -72,6 +74,7 @@ vi.mock("../settings/GuardrailConfigTab", () => ({
 describe("GuardrailManagementSection Save & Activate", () => {
   beforeEach(() => {
     mockMutate.mockClear();
+    mockEditedChecks = BLOCK_CHECKS;
   });
 
   it("keeps every other org-config section when saving guardrails", async () => {
@@ -89,6 +92,30 @@ describe("GuardrailManagementSection Save & Activate", () => {
     expect(payload).toEqual(expected);
     expect(payload.guardrails.rules).toEqual([
       expect.objectContaining({ name: "pii-detector", action: "block" }),
+    ]);
+  });
+
+  it("applies a saved Mask rule without rewriting its action", async () => {
+    mockEditedChecks = {
+      "pii-detection": {
+        enabled: false,
+        action: "mask",
+        _originalName: "pii-detector",
+      },
+    };
+    const user = userEvent.setup();
+    render(<GuardrailManagementSection />);
+
+    await user.click(screen.getByRole("button", { name: "Edit guardrails" }));
+    await user.click(screen.getByRole("button", { name: "Save & Activate" }));
+
+    const [payload] = mockMutate.mock.calls[0];
+    expect(payload.guardrails.rules).toEqual([
+      expect.objectContaining({
+        name: "pii-detector",
+        action: "mask",
+        enabled: false,
+      }),
     ]);
   });
 });
