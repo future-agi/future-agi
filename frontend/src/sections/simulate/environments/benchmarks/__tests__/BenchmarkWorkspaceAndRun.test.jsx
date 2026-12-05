@@ -716,7 +716,7 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
       await screen.findByText("Repeats locked at 4 by benchmark release"),
     ).toBeInTheDocument();
 
-    await user.click(screen.getByText(/Run simulation \(2\)/i));
+    await user.click(screen.getByText("Run selected"));
     expect(onRun).toHaveBeenCalledWith(4);
   });
 

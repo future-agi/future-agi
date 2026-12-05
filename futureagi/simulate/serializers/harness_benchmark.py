@@ -226,7 +226,7 @@ class HarnessBenchmarkNonDeterministicPinningSerializer(serializers.Serializer):
 
 class HarnessBenchmarkRevisionSerializer(serializers.Serializer):
     revision = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]
     release_prefix = serializers.CharField()
     released_at = serializers.CharField(allow_blank=True)
 
@@ -241,7 +241,7 @@ class HarnessBenchmarkSplitsSerializer(serializers.Serializer):
 
 class HarnessBenchmarkSubsetPresetSerializer(serializers.Serializer):
     id = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]
     size = serializers.IntegerField()
     count = serializers.IntegerField()
     splits = HarnessBenchmarkSplitsSerializer()
@@ -505,7 +505,7 @@ class HarnessBenchmarkParitySummarySerializer(serializers.Serializer):
 class HarnessBenchmarkReleaseSummarySerializer(serializers.Serializer):
     """Typed public benchmark summary returned on Release Gallery entries."""
 
-    source = serializers.CharField()
+    source = serializers.CharField()  # type: ignore[assignment]
     is_locked = serializers.BooleanField()
     benchmark_id = serializers.CharField()
     benchmark_name = serializers.CharField()
@@ -546,7 +546,7 @@ class HarnessBenchmarkReleaseSummarySerializer(serializers.Serializer):
 class HarnessBenchmarkReleaseMetadataSerializer(serializers.Serializer):
     """Frozen public benchmark metadata attached to a locked environment."""
 
-    source = serializers.CharField(required=False, allow_null=True)
+    source = serializers.CharField(required=False, allow_null=True)  # type: ignore[assignment]
     import_id = serializers.UUIDField()
     benchmark_id = serializers.CharField()
     benchmark_name = serializers.CharField()

@@ -299,6 +299,9 @@ def owned_by_organization(organization):
         set_workspace_context(workspace=previous[0], organization=previous[1])
 
 
+_owned_by = owned_by_organization
+
+
 def _visible(model, organization, digest: str):
     """The release `organization` may build on: its own first, otherwise a system release.
     Never another organization's, whatever digest it holds."""
