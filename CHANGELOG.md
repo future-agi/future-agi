@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Upgrade Notes
+
+- **self-hosted:** Retained production installs need one explicit native ClickHouse step for the (still disabled) trajectory store: stop the collector and trace-ingesting services, run `clickhouse-native-bootstrap --phase native --apply`, then start the stack. Until then the native check reports `pending_upgrades: ["native:040_trajectory_store"]` and blocks boot. See "Upgrading an existing install: the trajectory store columns" in `deploy/README.md`.
+
 ### Bug Fixes
 
 - **gateway:** Changing a provider's base URL or API format now requires its API key in the same save, so a saved key is never sent to a new address. This includes changing a Bedrock region or a Vertex project or location, which changes the provider's address; the edit dialog explains why it asks for the key again. Unchanged settings still save without re-entering the key.
