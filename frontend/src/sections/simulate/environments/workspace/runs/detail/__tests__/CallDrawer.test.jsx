@@ -110,11 +110,12 @@ vi.mock("../CallTracesPanel", () => ({
 
 // The browser's entry: what it was given, and only once it is opened.
 vi.mock("../TrialBrowserPanel", () => ({
-  default: ({ callExecutionId, attempt }) => (
+  default: ({ callExecutionId, attempt, trialState }) => (
     <div
       data-testid="trial-browser-stub"
       data-call={callExecutionId}
       data-attempt={String(attempt)}
+      data-trial-state={JSON.stringify(trialState ?? null)}
     />
   ),
 }));
@@ -1041,12 +1042,22 @@ describe("CallDrawer — the call's traces", () => {
   });
 
   it("gives a voice trial of a browser environment a Browser entry, read only once opened", () => {
+    // A door trial's browser refusals are on its record: the entry is handed the trial's state to show them.
+    const trialState = {
+      state_changes: [
+        {
+          who: "agent",
+          blocked: [{ host: "www.example.com", via: "browser", count: 1 }],
+        },
+      ],
+    };
     useCallExecutionV3Detail.mockReturnValue({
       data: {
         id: "voice-1",
         transcript: [],
         actors_enabled: false,
         browser_environment: true,
+        trial_state: trialState,
       },
       isPending: false,
     });
@@ -1073,6 +1084,9 @@ describe("CallDrawer — the call's traces", () => {
     const panel = screen.getByTestId("trial-browser-stub");
     expect(panel).toHaveAttribute("data-call", "voice-1");
     expect(panel).toHaveAttribute("data-attempt", "null");
+    expect(JSON.parse(panel.getAttribute("data-trial-state"))).toEqual(
+      trialState,
+    );
   });
 
   it("gives a voice trial with no browser no Browser entry", () => {
