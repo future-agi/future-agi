@@ -26,12 +26,17 @@ class MetadataValues:
 
 
 def _distinct_values(queryset, expression):
-    """Values with a comma are skipped: the filter params are comma-separated."""
+    """Values the comma-separated filter params cannot round-trip are skipped.
+
+    That is a comma, or leading or trailing whitespace, which the list filter
+    strips before matching.
+    """
     return list(
         queryset.annotate(value=expression)
         .exclude(value__isnull=True)
         .exclude(value="")
         .exclude(value__contains=",")
+        .exclude(value__regex=r"^\s|\s$")
         .order_by("value")
         .values_list("value", flat=True)
         .distinct()[:METADATA_VALUES_LIMIT]

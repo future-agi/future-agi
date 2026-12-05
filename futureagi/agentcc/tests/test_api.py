@@ -2137,7 +2137,9 @@ class TestRequestLogMetadataValues:
         assert response.status_code == status.HTTP_200_OK
         assert response.json()["result"]["tags"] == []
 
-    @pytest.mark.parametrize("value", ["", "billing,payments"])
+    @pytest.mark.parametrize(
+        "value", ["", "billing,payments", "padded ", " padded", "   "]
+    )
     def test_empty_values_and_values_with_a_comma_are_not_offered(
         self, auth_client, organization, workspace, tagged_logs, value
     ):

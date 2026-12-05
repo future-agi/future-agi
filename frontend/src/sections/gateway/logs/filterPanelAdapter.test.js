@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { fieldsToProperties } from "src/components/filter/fieldSchema";
 import {
   REQUEST_FILTER_KEYS,
   fromPanelValue,
@@ -68,6 +69,21 @@ describe("request log filter adapter", () => {
       "logged-alias",
       "shared-model",
     ]);
+  });
+
+  it("keeps typed provider and model values allowed when suggestions exist", () => {
+    const fields = requestFilterFields(["configured-model"], {
+      provider: ["local-provider"],
+      model: ["logged-alias"],
+    });
+    const properties = fieldsToProperties(fields);
+    const byId = (id) => properties.find((p) => p.id === id);
+    expect(byId("provider")).toMatchObject({
+      choices: ["local-provider"],
+      allowCustomValue: true,
+    });
+    expect(byId("model")).toMatchObject({ allowCustomValue: true });
+    expect(byId("application")).not.toHaveProperty("allowCustomValue");
   });
 
   it("accepts an exact provider when no log suggestions are available", () => {

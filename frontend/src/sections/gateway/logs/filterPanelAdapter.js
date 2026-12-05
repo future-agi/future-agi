@@ -28,9 +28,16 @@ const DATE_RANGE = {
   min: "startedAfter",
   max: "startedBefore",
 };
+// Provider and model suggestions come from a sample of recent logs, so a typed
+// value outside them still has to be accepted.
 const LIST_KEYS = [
-  { id: "model", label: "Model", key: "model" },
-  { id: "provider", label: "Provider", key: "provider" },
+  { id: "model", label: "Model", key: "model", allowCustomValue: true },
+  {
+    id: "provider",
+    label: "Provider",
+    key: "provider",
+    allowCustomValue: true,
+  },
   { id: "application", label: "Application", key: "application" },
   { id: "service", label: "Service", key: "service" },
   { id: "tags", label: "Custom tags", key: "tags" },
@@ -86,13 +93,14 @@ export const requestFilterFields = (
     type: "date",
     operators: DATE_OPERATORS,
   },
-  ...LIST_KEYS.map(({ id, label }) => ({
+  ...LIST_KEYS.map(({ id, label, allowCustomValue }) => ({
     id,
     label,
     type: "enum",
     multiple: true,
     options: listOptions(id, availableModels, metadataValues),
     operators: ["in"],
+    ...(allowCustomValue ? { allowCustomValue } : {}),
   })),
   ...RANGES.map(({ id, label }) => ({
     id,
