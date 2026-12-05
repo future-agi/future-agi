@@ -221,9 +221,9 @@ def _request(view_name, method, path=None, **kwargs):
 @pytest.mark.django_db
 class TestMinting:
     def test_a_coding_agent_key_names_an_environment_the_caller_sees(
-        self, auth_client, environment, workspace, user
+        self, signed_in_client, environment, workspace, user
     ):
-        response = auth_client.post(
+        response = signed_in_client.post(
             MINT_URL,
             {
                 "key_name": "fixer",
@@ -250,18 +250,18 @@ class TestMinting:
         ],
         ids=["no_environment", "environment_on_a_user_key", "other_type"],
     )
-    def test_invalid_pairings_are_refused(self, auth_client, body):
-        response = auth_client.post(
+    def test_invalid_pairings_are_refused(self, signed_in_client, body):
+        response = signed_in_client.post(
             MINT_URL, {"key_name": "fixer", **body}, format="json"
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert not OrgApiKey.no_workspace_objects.filter(name="fixer").exists()
 
-    def test_an_unknown_environment_is_refused(self, auth_client, run):
+    def test_an_unknown_environment_is_refused(self, signed_in_client, run):
         # A Run is a job, not an environment.
         for environment_id in (uuid.uuid4(), run.job.id):
-            response = auth_client.post(
+            response = signed_in_client.post(
                 MINT_URL,
                 {
                     "key_name": "fixer",
@@ -275,14 +275,14 @@ class TestMinting:
 
     @pytest.mark.parametrize("why", ["no_suite_version", "versioning_off"])
     def test_an_environment_with_nothing_to_hold_back_is_refused(
-        self, auth_client, workspace, settings, why
+        self, signed_in_client, workspace, settings, why
     ):
         environment = _job(workspace)
         if why == "versioning_off":
             _versioned(environment)
             settings.HARNESS_VERSIONING_ENABLED = False
 
-        response = auth_client.post(
+        response = signed_in_client.post(
             MINT_URL,
             {
                 "key_name": "fixer",
@@ -296,8 +296,10 @@ class TestMinting:
         assert _code(response) == "coding_agent_needs_suite_version"
         assert not OrgApiKey.no_workspace_objects.filter(name="fixer").exists()
 
-    def test_a_plain_mint_still_makes_a_user_key(self, auth_client, user):
-        response = auth_client.post(MINT_URL, {"key_name": "person"}, format="json")
+    def test_a_plain_mint_still_makes_a_user_key(self, signed_in_client, user):
+        response = signed_in_client.post(
+            MINT_URL, {"key_name": "person"}, format="json"
+        )
 
         assert response.status_code == status.HTTP_200_OK
         key = OrgApiKey.no_workspace_objects.get(id=response.json()["result"]["key_id"])

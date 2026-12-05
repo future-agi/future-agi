@@ -155,13 +155,14 @@ def test_keys_page_leaves_out_platform_emit_keys(
     ids=["enable", "disable", "delete"],
 )
 def test_members_cannot_switch_or_delete_a_platform_emit_key(
-    auth_client, user, organization, workspace, method, path
+    signed_in_client, user, organization, workspace, method, path
 ):
     # Enabling is tried on a disabled key; the others on an enabled one.
+    # Turning a key on needs the user's own sign-in, so all three use it.
     enabled = path != "/accounts/key/enable_key/"
     emit = _emit_key(organization, workspace, enabled=enabled)
 
-    response = getattr(auth_client, method)(
+    response = getattr(signed_in_client, method)(
         path, {"key_id": str(emit.id)}, format="json"
     )
 

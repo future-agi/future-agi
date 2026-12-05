@@ -14,7 +14,7 @@ from rest_framework.viewsets import ViewSet
 
 from accounts.key_cache import publish_key_revocation as _publish_key_revocation
 from accounts.models import OrgApiKey, User
-from accounts.permissions import RequiresIndependentAuth
+from accounts.permissions import RequiresIndependentAuth, RequiresUserSignIn
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsStringResultResponseSerializer,
@@ -30,11 +30,6 @@ from accounts.serializers.org_api_key import (
 from accounts.services.organization_access import (
     can_switch_key,
     is_organization_admin,
-)
-from analytics.utils import (
-    MixpanelEvents,
-    get_mixpanel_properties,
-    track_mixpanel_event,
 )
 from model_hub.models.api_key import mask_key
 from tfc.constants.roles import RolePermissions
@@ -104,7 +99,13 @@ class CanReadOrganizationKey(BasePermission):
 
 
 class GetKeysView(APIView):
-    permission_classes = [IsAuthenticated, IsNotViewer, CanReadOrganizationKey]
+    # Reading the organization's system key needs the admin's own sign-in.
+    permission_classes = [
+        IsAuthenticated,
+        IsNotViewer,
+        CanReadOrganizationKey,
+        RequiresUserSignIn,
+    ]
     viewer_denied_action = "see API keys"
     _gm = GeneralMethods()
 
@@ -115,10 +116,6 @@ class GetKeysView(APIView):
         user_organization = (
             getattr(request, "organization", None) or self.request.user.organization
         )
-        if request.headers.get("X-Api-Key") is not None:
-            properties = get_mixpanel_properties(user=request.user)
-            track_mixpanel_event(MixpanelEvents.SDK_INIT.value, properties)
-
         try:
             apiKeys = OrgApiKey.no_workspace_objects.filter(
                 organization=user_organization, type="system", enabled=True
@@ -149,6 +146,9 @@ class SecretKeyAPIViewSet(ViewSet):
         permission_classes = list(self.permission_classes)
         if self.action == "generate_secret_key":
             permission_classes.append(RequiresIndependentAuth)
+        if self.action in {"generate_secret_key", "enable_key"}:
+            # A key is created or turned back on only from the user's own sign-in.
+            permission_classes.append(RequiresUserSignIn)
         return [permission() for permission in permission_classes]
 
     # Map frontend field names (camelCase) to database field names
