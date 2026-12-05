@@ -296,6 +296,9 @@ class RunTestExecutionResponseSerializer(serializers.Serializer):
     total_scenarios = serializers.IntegerField(read_only=True)
     total_calls = serializers.IntegerField(read_only=True)
     scenario_ids = serializers.ListField(child=serializers.UUIDField(), read_only=True)
+    max_credits = serializers.IntegerField(
+        read_only=True, allow_null=True, required=False
+    )
 
 
 class RunTestCallExecutionsResponseSerializer(serializers.Serializer):

@@ -3,13 +3,13 @@ import { CONNECTED_AGENTS_PATH } from "../../agentsTabs";
 export const DETAIL_TABS = [
   { id: "overview", label: "Overview" },
   { id: "definition", label: "Definition" },
-  { id: "values", label: "Values" },
   { id: "versions", label: "Versions" },
   { id: "environments", label: "Environments" },
   { id: "epochs", label: "Epochs" },
+  { id: "connections", label: "Connections" },
 ];
 
-export const COMING_SOON_TABS = ["Constraints", "Connections"];
+export const COMING_SOON_TABS = ["Constraints"];
 
 export const agentDetailPath = (agentId, tab = "overview") =>
   `${CONNECTED_AGENTS_PATH}/${agentId}/${tab}`;

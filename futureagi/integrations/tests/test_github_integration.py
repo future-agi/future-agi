@@ -1005,13 +1005,13 @@ class TestGatewayCredential:
 
 
 @pytest.mark.django_db(transaction=True)
-@patch("integrations.temporal.activities.sync_integration_connection")
-def test_github_connections_are_never_synced(sync, github_connection):
+@patch("integrations.temporal.activities.dispatch_connection_sync")
+def test_github_connections_are_never_synced(dispatch, github_connection):
     from integrations.temporal.activities import poll_active_integrations
 
     poll_active_integrations()
 
-    sync.delay.assert_not_called()
+    dispatch.assert_not_called()
 
 
 class TestBranchHead:

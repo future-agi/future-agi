@@ -6,7 +6,12 @@ import re
 import time
 from typing import List, Dict, Any, Optional, Callable
 from ..base.base_optimizer import BaseOptimizer
-from ..types import OptimizationResult, IterationHistory, EvaluationResult
+from ..types import (
+    OptimizationResult,
+    IterationHistory,
+    EvaluationResult,
+    average_score,
+)
 from ..datamappers import BasicDataMapper
 from ..generators.litellm_generator import LiteLLMGenerator
 from ..base.evaluator import Evaluator
@@ -610,6 +615,5 @@ class BayesianSearchOptimizer(BaseOptimizer):
 
     @staticmethod
     def _default_score_aggregator(results: List[EvaluationResult]) -> float:
-        if not results:
-            return 0.0
-        return sum(r.score for r in results) / max(1, len(results))
+        # Rows refused unsent are kept but not averaged.
+        return average_score(results)
