@@ -312,6 +312,25 @@ function declarationOrLocal(mod, name) {
   return l ? [mod, l] : null;
 }
 
+// The declaration a reference names, looked up from where it is: the enclosing blocks first (a helper
+// in this describe, not a same-named one in another), then the file and its imports.
+function resolveAt(mod, id) {
+  const name = id.text;
+  for (let p = id.parent; p; p = p.parent) {
+    if (ts.isSourceFile(p)) break;
+    if (!ts.isBlock(p) && !ts.isModuleBlock(p)) continue;
+    for (const st of p.statements) {
+      if (ts.isFunctionDeclaration(st) && st.name?.text === name)
+        return [mod, st];
+      if (ts.isVariableStatement(st))
+        for (const d of st.declarationList.declarations)
+          if (ts.isIdentifier(d.name) && d.name.text === name && d.initializer)
+            return [mod, d.initializer];
+    }
+  }
+  return declaration(mod, name);
+}
+
 // Every variable or function declared anywhere in the file, by name (the first one wins): a
 // variable's initializer, or the function.
 function local(mod, name) {
@@ -579,7 +598,7 @@ function inspect(mod, node, out, refs, methods) {
             : null;
       if (rule) out.hits.push(hit(mod, n, rule, n.parent.parent));
     }
-    if (refs && ts.isIdentifier(n) && isReference(n)) refs.push(n.text);
+    if (refs && ts.isIdentifier(n) && isReference(n)) refs.push(n);
     ts.forEachChild(n, visit);
   };
   visit(node);
@@ -613,10 +632,9 @@ function reach(mod, node, out, seen, credit = true) {
     reach(m, decl, out, seen, credit && !viaMethod);
   };
   for (const ref of refs) {
-    const found =
-      typeof ref === "string"
-        ? declarationOrLocal(mod, ref)
-        : declaration(loadModule(ref.target), ref.name);
+    const found = ref.target
+      ? declaration(loadModule(ref.target), ref.name)
+      : resolveAt(mod, ref);
     // A function, or an object literal (fixtures handed to extend by name or spread); never a
     // call such as `base.extend(...)`, so `test` itself is not followed.
     if (
@@ -643,6 +661,7 @@ function testBuild(decl) {
     return {
       objects: [],
       bases: decl.arguments.filter(ts.isIdentifier).map((a) => a.text),
+      merge: true,
     };
   if (ts.isPropertyAccessExpression(e) && e.name.text === "extend") {
     const objects = decl.arguments[0] ? [decl.arguments[0]] : [];
@@ -740,13 +759,14 @@ function hooksFor(mod, t) {
 // fx.fixtures maps each fixture name to its definitions, nearest first: { fn, hits, signsIn, deps,
 // auto }. fx.anyway holds what an extend argument that is not an object of fixtures does (it is
 // charged to every test). fx.reached keeps the spans read, to tell which tests a change touches.
-function fixtures(mod, name, fx, seen = new Set()) {
+function fixtures(mod, name, fx, seen = new Set(), merged = false) {
   const key = mod.file + "#" + name;
   if (seen.has(key)) return;
   seen.add(key);
   const imp = mod.imports.get(name);
   if (imp) {
-    if (imp.target) fixtures(loadModule(imp.target), imp.name, fx, seen);
+    if (imp.target)
+      fixtures(loadModule(imp.target), imp.name, fx, seen, merged);
     return;
   }
   const decl = mod.decls.get(name);
@@ -759,11 +779,12 @@ function fixtures(mod, name, fx, seen = new Set()) {
   });
   for (const o of build.objects) {
     const defs = new Map();
-    fixtureDefs(mod, o, defs);
-    if (!defs.size) {
-      reach(mod, o, fx.anyway, new Set());
-      continue;
-    }
+    const rest = [];
+    fixtureDefs(mod, o, defs, new Set(), rest);
+    // What is not a fixture function (an option value, a call, an object built elsewhere) is
+    // charged to every test.
+    for (const [m, node] of rest) reach(m, node, fx.anyway, new Set());
+    if (!defs.size && !rest.length) reach(mod, o, fx.anyway, new Set());
     for (const [fixture, d] of defs) {
       const out = newOut();
       out.reached.push({
@@ -780,10 +801,12 @@ function fixtures(mod, name, fx, seen = new Set()) {
         signsIn: out.signsIn,
         deps: paramNames(d.fn),
         auto: d.auto,
+        merged,
       });
     }
   }
-  for (const b of build.bases) fixtures(mod, b, fx, seen);
+  for (const b of build.bases)
+    fixtures(mod, b, fx, seen, merged || Boolean(build.merge));
 }
 
 const newFixtures = () => ({
@@ -819,7 +842,9 @@ function usedFixtures(fx, names) {
     for (const d of fx.fixtures.get(name) ?? []) {
       used.push(d);
       queue.push(...d.deps.filter((n) => n !== name));
-      if (!d.deps.includes(name)) break;
+      // A definition shadows the farther ones, unless it takes its own name, or the two come from
+      // different mergeTests branches: one branch never hides another's.
+      if (!d.deps.includes(name) && !d.merged) break;
     }
   }
   return used;
@@ -827,16 +852,21 @@ function usedFixtures(fx, names) {
 
 // The fixtures an extend object defines, by name: { fn, mod, auto }, where fn is an inline function,
 // one referenced by name, or the first item of `[fn, options]`; through spreads and objects named.
-function fixtureDefs(mod, obj, defs, seen = new Set()) {
+// What is not a fixture function goes in `rest`, [module, node], to be read as it is.
+function fixtureDefs(mod, obj, defs, seen = new Set(), rest = []) {
   obj = unwrap(obj);
   if (!obj || seen.has(obj)) return;
   seen.add(obj);
   if (ts.isIdentifier(obj)) {
     const found = declarationOrLocal(mod, obj.text);
-    if (found) fixtureDefs(found[0], found[1], defs, seen);
+    if (found) fixtureDefs(found[0], found[1], defs, seen, rest);
+    else rest.push([mod, obj]);
     return;
   }
-  if (!ts.isObjectLiteralExpression(obj)) return;
+  if (!ts.isObjectLiteralExpression(obj)) {
+    rest.push([mod, obj]);
+    return;
+  }
   const asFunction = (v) => {
     v = unwrap(v);
     let auto = false;
@@ -862,7 +892,7 @@ function fixtureDefs(mod, obj, defs, seen = new Set()) {
   };
   for (const p of obj.properties) {
     if (ts.isSpreadAssignment(p)) {
-      fixtureDefs(mod, p.expression, defs, seen);
+      fixtureDefs(mod, p.expression, defs, seen, rest);
       continue;
     }
     const name =
@@ -878,6 +908,7 @@ function fixtureDefs(mod, obj, defs, seen = new Set()) {
           ? asFunction(p.initializer)
           : null;
     if (d) defs.set(name, d);
+    else rest.push([mod, p]);
   }
 }
 

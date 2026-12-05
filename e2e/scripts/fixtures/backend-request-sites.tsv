@@ -238,7 +238,7 @@ lib/skill-trace-scenario.ts	binding actor,request	1	backendRequestContext
 scripts/api-client.test.mjs	factory context=request	1	isolated self-test listener
 scripts/api-client.test.mjs	factory raw=request	1	isolated self-test listener
 scripts/journey-check.mjs	factory -=request	2	journey-check comments naming the call; never run
-scripts/journey-check.test.mjs	factory -=browser	6	journey-check test text in strings; never run
+scripts/journey-check.test.mjs	factory -=browser	7	journey-check test text in strings; never run
 scripts/journey-check.test.mjs	factory -=request	1	journey-check test text in strings; never run
 scripts/journey-check.test.mjs	factory a=request	1	journey-check test text in strings; never run
 scripts/journey-check.test.mjs	factory c=browser	3	journey-check test text in strings; never run

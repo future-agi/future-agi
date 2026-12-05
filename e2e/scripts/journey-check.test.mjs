@@ -1331,3 +1331,89 @@ test('C-E2E-012: g', async ({ page, actor, browser, context }) => {
     assert.ok(has(r, rule, "x.spec.ts:6"), `${line}\n${r.out}`);
   }
 });
+
+test("r3-N1: a fixture object's entries that are not functions are still read", () => {
+  const spec = `import { test } from '../../lib/mixed';
+test('C-E2E-014: g', async ({ page }) => {
+  await page.goto('/auth/jwt/login');
+  ${CLICK}
+});
+`;
+  for (const [shape, entry, extra] of [
+    ["an option value", "storageState: 'admin.json'", ""],
+    [
+      "a call value",
+      "context: makeSession()",
+      `function makeSession() {
+  return async ({ context }, use) => {
+    await context.addInitScript(() => localStorage.setItem('accessToken', 't'));
+    await use(context);
+  };
+}
+`,
+    ],
+  ]) {
+    const lib = `import { test as base, expect } from '@playwright/test';
+${extra}export const test = base.extend({ actor: async ({}, use) => { await use({}); }, ${entry} });
+export { expect };
+`;
+    const r = run2({
+      base: { "e2e/lib/mixed.ts": lib },
+      change: add(lifted(spec)),
+    });
+    assert.equal(r.code, 1, `${shape}\n${r.out}`);
+    assert.ok(has(r, "injected session"), `${shape}\n${r.out}`);
+  }
+});
+
+test("r3-N3: one mergeTests branch never hides another branch's injection", () => {
+  const base = {
+    "e2e/lib/clean-context.ts": `import { test as base, expect } from '@playwright/test';
+export const test = base.extend({ context: async ({ browser }, use) => { await use(await browser.newContext()); } });
+export { expect };
+`,
+  };
+  for (const order of ["clean, injecting", "injecting, clean"]) {
+    const args =
+      order === "clean, injecting" ? "clean, injecting" : "injecting, clean";
+    const spec = `import { mergeTests } from '@playwright/test';
+import { test as clean } from '../../lib/clean-context';
+import { test as injecting } from '../../lib/fixtures';
+const test = mergeTests(${args});
+test('C-E2E-015: g', async ({ page }) => {
+  await page.goto('/auth/jwt/login');
+  ${CLICK}
+});
+`;
+    const r = run2({ base, change: add(lifted(spec)) });
+    assert.ok(has(r, "injected session", "x.spec.ts:5"), `${order}\n${r.out}`);
+  }
+});
+
+test("r3-H2a: a helper is found in the test's own scope, not by its name anywhere in the file", () => {
+  const TRACES = "await page.getByRole('link', { name: 'Traces' }).click();";
+  const before = `${HEAD}test.describe('one', () => {
+  async function enter(page, actor) {
+    await enterThroughLogin(page, actor);
+  }
+  test('C-E2E-016: g', async ({ page, actor }) => {
+    await enter(page, actor);
+    ${CLICK}
+  });
+});
+test.describe('two', () => {
+  async function enter(page, actor) {
+    await page.getByRole('link', { name: 'Home' }).click();
+  }
+  test('C-E2E-017: g', async ({ page, actor }) => {
+    await enter(page, actor);
+    ${TRACES}
+  });
+});
+`;
+  const r = run2({
+    base: lifted(before),
+    change: add(lifted(before.replace(TRACES, TRACES + "\n    " + TRACES))),
+  });
+  only(r, "no sign-in through the page", "x.spec.ts:16");
+});
