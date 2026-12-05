@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 from django.db import DatabaseError
 from django.utils import timezone
 from temporalio import activity
@@ -21,20 +23,26 @@ async def launch_hosted_harness_job(
     input: HostedHarnessGatewayInput,
 ) -> HostedHarnessLaunchOutput:
     from simulate.models import HostedHarnessJob
-    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.hosted_harness import HostedHarnessError, check_launch_cycle
     from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 
     def _launch() -> str:
         job = HostedHarnessJob.no_workspace_objects.select_related("organization").get(
             id=input.job_id
         )
+        check_launch_cycle(job, input.cycle_start)
         attempt = HostedHarnessGateway().launch(
             job, endpoint_base_url=input.endpoint_base_url
         )
         return str(attempt.id)
 
+    from tfc.temporal.common.heartbeat import Heartbeater
+
+    # The provider call runs on the ORM thread; heartbeat on the event loop.
+    pulse = Heartbeater(factor=6) if activity.in_activity() else nullcontext()
     try:
-        attempt_id = await _run_db(_launch)
+        async with pulse:
+            attempt_id = await _run_db(_launch)
     except HostedHarnessError as exc:
         # A refusal no retry can change (a missing repository or ref, an unreadable
         # source) ends the launch now, and its cause reaches the job instead of a
@@ -71,10 +79,18 @@ async def record_hosted_harness_launch_failure(
     from django.db.models import Q
 
     from simulate.models import CallExecution, HostedHarnessJob
-    from simulate.services.hosted_harness import project_terminal_job_onto_run
+    from simulate.services.hosted_harness import (
+        launch_cycle,
+        project_terminal_job_onto_run,
+    )
 
+    @transaction.atomic
     def _record() -> HostedHarnessLaunchRecoveryOutput:
-        job = HostedHarnessJob.no_workspace_objects.get(id=input.job_id)
+        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=input.job_id
+        )
+        if input.cycle_start is not None and launch_cycle(job) != input.cycle_start:
+            return HostedHarnessLaunchRecoveryOutput(state="superseded")
         if job.state in {
             HostedHarnessJob.State.COMPLETED,
             HostedHarnessJob.State.FAILED,
