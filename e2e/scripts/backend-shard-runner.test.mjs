@@ -105,7 +105,7 @@ test('hosted by default; the off-pool label only for an opted-in merge group in 
 });
 
 test('the shard condition matches a sibling job on implicit success() whatever the route job did', () => {
-  assert.deepEqual(shard.needs, ['changes', 'plan', 'shard-runner']);
+  assert.deepEqual(shard.needs, ['changes', 'plan', 'shard-env', 'shard-runner']);
   // saml-multiworker needs the same two jobs and keeps GitHub's implicit
   // success(): it runs only when the run is not cancelled, every needed job
   // succeeded, and its own if holds.

@@ -306,9 +306,11 @@ class WorkflowTest(unittest.TestCase):
         # Every shard and the other heavy jobs wait for plan.
         for job in ("saml-multiworker", "migrated-database", "agentic-eval"):
             self.assertIn("needs: [changes, plan]", self.job("backend-ci.yml", job))
-        # The shards also read the runner pool choice (hosted unless opted in).
+        # The shards also wait for their prepared environment (shard-env) and
+        # read the runner pool choice (shard-runner, hosted unless opted in).
         self.assertIn(
-            "needs: [changes, plan, shard-runner]", self.job("backend-ci.yml", "test")
+            "needs: [changes, plan, shard-env, shard-runner]",
+            self.job("backend-ci.yml", "test"),
         )
         # Django's own check is still there, and the final check still needs it.
         self.assertIn(
