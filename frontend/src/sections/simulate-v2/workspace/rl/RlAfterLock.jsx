@@ -230,7 +230,8 @@ export default function RlAfterLock({
               <Tab
                 key={w.id}
                 value={w.id}
-                label={w.label}
+                label={w.short || w.label}
+                title={w.label}
                 disabled={!w.enabled}
               />
             ))}

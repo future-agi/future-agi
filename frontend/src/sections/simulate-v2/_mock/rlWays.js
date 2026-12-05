@@ -12,10 +12,17 @@
 import { definitionOf } from "./agentRegistry";
 import { callerCastOf, subActorsOf } from "./subActors";
 
+/* `short` is the chip; `label` is the full line where there's room. */
 export const RL_DRIVES = [
-  { id: "whole_agent", label: "My agent runs on my side", way: "agent" },
+  {
+    id: "whole_agent",
+    short: "My agent",
+    label: "My agent runs on my side",
+    way: "agent",
+  },
   {
     id: "train_my_model",
+    short: "My model",
     label: "Future AGI runs my agent, I host the model",
     way: "model",
   },

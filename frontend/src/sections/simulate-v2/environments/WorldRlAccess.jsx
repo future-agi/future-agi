@@ -115,11 +115,7 @@ export default function WorldRlAccess({ world }) {
   return (
     <Stack spacing={2}>
       <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-        Train your own model on this world. We run the world, the simulated
-        people and the reward; attempts use the same credits as simulations.
-        {host
-          ? ` Runs here through a tested adapter on ${host.name}; ${entry.scoring}. A scoring failure is a grading error, never 0.`
-          : ""}
+        {`Your trainer, your model. We run the world and grade every attempt${host ? ` · via ${host.name}` : ""}.`}
       </Typography>
       <RlAfterLock
         env={env}
