@@ -925,7 +925,9 @@ def test_a_lone_surrogate_in_the_file_s_text_is_served_never_a_failed_page(job, 
     end = _file(job, store, _no_door_file(_browser(shot), blocked=blocked))
 
     shown = be.browser_evidence(_call(job, end))
-    served = json.loads(JSONRenderer().render(CallBrowserEvidenceSerializer(shown).data))
+    served = json.loads(
+        JSONRenderer().render(CallBrowserEvidenceSerializer(shown).data)
+    )
 
     assert served["state"] == "listed"
     assert [(one["url"], one["when"]) for one in served["screenshots"]] == [
