@@ -731,20 +731,16 @@ def _probe_timed_out(provider: str, values: Mapping[str, str]) -> ProbeResult:
     base_name, _ = configured_base(values, spec.base_aliases)
     at = f" at {base_name}" if base_name else ""
     base_fault = (base_name,) if base_name else spec.aliases
-    logger.warning(
-        "credential_probe_unreachable",
-        provider=provider,
-        error="Timeout",
-    )
+    logger.warning("credential_probe_timed_out", provider=provider)
     return ProbeResult(
         provider,
         spec.label,
         base_fault,
         False,
         (
-            f"{spec.label} is unreachable{at} (Timeout); check {base_name}"
+            f"{spec.label}{at} did not answer in time; check {base_name}"
             if base_name
-            else f"Couldn't reach {spec.label} (Timeout); try again"
+            else f"{spec.label} did not answer in time; try again"
         ),
         retryable=True,
     )
