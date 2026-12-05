@@ -7,6 +7,8 @@ test signing keys.
 """
 
 import base64
+import hashlib
+import hmac
 import ipaddress
 import json
 import logging
@@ -47,13 +49,21 @@ DOMAIN = "contoso.example.test"
 OTHER_DOMAIN = "fabrikam.example.test"
 EMAIL = f"ms-owner@{DOMAIN}"
 NEW_EMAIL = f"ms-new-owner@{DOMAIN}"
+SIGN_IN_NAME = f"ms-sign-in@{DOMAIN}"
 
 GENERIC = b"Unable to process OAuth callback"
-REFUSED = views.MICROSOFT_SIGNIN_REFUSED_MESSAGE.encode()
+REFUSED = (
+    b"This Microsoft account can't be used to sign in here. "
+    b"Sign in another way, or ask your administrator."
+)
 
 
 def _issuer(tid):
     return f"https://login.microsoftonline.com/{tid}/v2.0"
+
+
+def _b64url(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
 def _base64_number(number):
@@ -367,6 +377,66 @@ def test_email_domain_owner_claim_does_not_vouch_for_other_addresses(
     assert not MicrosoftIdentityLink.objects.exists()
 
 
+GRAPH_READS = [
+    ("POST", "/token"),
+    ("GET", "/keys"),
+    ("GET", "/me"),
+    ("GET", "/organization"),
+]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("verified", [True, False])
+def test_sign_in_name_unlike_mail_finds_the_existing_account(
+    identity_server, existing_user, verified
+):
+    # A work account with no email claim whose sign-in name is not the mail on
+    # its existing account: Graph mail finds the account, and must be proven.
+    identity_server["domains"] = [DOMAIN] if verified else []
+    identity_server["profile"] = {
+        "displayName": PROFILE,
+        "mail": EMAIL,
+        "userPrincipalName": SIGN_IN_NAME,
+    }
+    identity_server["issue"](
+        claims={"preferred_username": SIGN_IN_NAME}, omit=("email",)
+    )
+    before = AuthToken.objects.filter(user=existing_user).count()
+    total, users = AuthToken.objects.count(), User.objects.count()
+    client, response = _callback()
+    if verified:
+        _assert_signed_in(response, existing_user, before)
+        assert _linked_user() == existing_user
+        assert MicrosoftIdentityLink.objects.count() == 1
+    else:
+        _assert_refused(client, response, total, REFUSED)
+        assert not MicrosoftIdentityLink.objects.exists()
+    assert User.objects.count() == users
+    assert not User.objects.filter(email__iexact=SIGN_IN_NAME).exists()
+    assert _paths(identity_server) == GRAPH_READS
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("verified", [True, False])
+def test_graph_mail_is_used_when_the_token_has_no_address(
+    identity_server, existing_user, verified
+):
+    identity_server["domains"] = [DOMAIN] if verified else [OTHER_DOMAIN]
+    identity_server["issue"](omit=("email", "preferred_username"))
+    before = AuthToken.objects.filter(user=existing_user).count()
+    total, users = AuthToken.objects.count(), User.objects.count()
+    client, response = _callback()
+    if verified:
+        _assert_signed_in(response, existing_user, before)
+        assert _linked_user() == existing_user
+    else:
+        _assert_refused(client, response, total, REFUSED)
+        assert not AuthToken.objects.filter(user=existing_user).exists()
+        assert not MicrosoftIdentityLink.objects.exists()
+    assert User.objects.count() == users
+    assert _paths(identity_server) == GRAPH_READS
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize("email", ["changed", "absent"])
 def test_existing_link_signs_in_whatever_the_email(
@@ -404,6 +474,66 @@ def test_existing_link_to_inactive_user_is_refused(identity_server, existing_use
     before = AuthToken.objects.count()
     client, response = _callback()
     _assert_refused(client, response, before, GENERIC)
+
+
+@pytest.mark.django_db
+def test_no_address_from_token_or_graph_is_refused(identity_server):
+    identity_server["issue"](omit=("email", "preferred_username"))
+    identity_server["profile"] = {"displayName": PROFILE}
+    before, users = AuthToken.objects.count(), User.objects.count()
+    client, response = _callback()
+    _assert_refused(client, response, before, GENERIC)
+    assert User.objects.count() == users
+    assert not MicrosoftIdentityLink.objects.exists()
+    assert _paths(identity_server) == [
+        ("POST", "/token"),
+        ("GET", "/keys"),
+        ("GET", "/me"),
+    ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("stored", [EMAIL, EMAIL.upper()])
+def test_inactive_existing_user_without_link_is_refused(
+    identity_server, existing_user, stored
+):
+    # The domain is proven, but the account is inactive: it is neither signed
+    # in nor shadowed by a new account, whatever the stored case.
+    existing_user.email = stored
+    existing_user.is_active = False
+    existing_user.save(update_fields=["email", "is_active"])
+    before, users = AuthToken.objects.count(), User.objects.count()
+    client, response = _callback()
+    _assert_refused(client, response, before, GENERIC)
+    assert User.objects.count() == users
+    assert not MicrosoftIdentityLink.objects.exists()
+
+
+@pytest.mark.django_db
+def test_link_to_another_user_is_refused(identity_server, existing_user, monkeypatch):
+    other = User.objects.create_user(
+        email=f"ms-other@{DOMAIN}",
+        name="Synthetic Other",
+        password="synthetic-password",
+        organization=existing_user.organization,
+    )
+    proven = views._microsoft_domain_proven
+
+    def proven_then_linked_elsewhere(*args):
+        result = proven(*args)
+        # A concurrent sign-in links this (tid, oid) to another user after the
+        # link lookup found none.
+        MicrosoftIdentityLink.objects.create(
+            user=other, tenant_id=DIRECTORY, object_id=OBJECT_ID
+        )
+        return result
+
+    monkeypatch.setattr(views, "_microsoft_domain_proven", proven_then_linked_elsewhere)
+    before = AuthToken.objects.count()
+    client, response = _callback()
+    _assert_refused(client, response, before, GENERIC)
+    assert _linked_user() == other
+    assert MicrosoftIdentityLink.objects.count() == 1
 
 
 @pytest.mark.django_db
@@ -480,17 +610,24 @@ def test_personal_account_signup_keeps_work_email_rule(identity_server, monkeypa
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("failure", ["status-403", "status-500", "malformed"])
+@pytest.mark.parametrize(
+    "failure", ["status-403", "status-500", "malformed", "domain-absent"]
+)
 def test_directory_domain_read_failure_is_not_proof(
     identity_server, existing_user, failure
 ):
+    # A failed read proves nothing but may be transient, so it gets the generic
+    # error. Only a read that lacks the domain gets the refusal.
     if failure == "malformed":
         identity_server["organization_body"] = {"value": "not-a-list"}
+    elif failure == "domain-absent":
+        identity_server["domains"] = [OTHER_DOMAIN]
     else:
         identity_server["organization_status"] = int(failure.split("-")[1])
     before = AuthToken.objects.count()
     client, response = _callback()
-    _assert_refused(client, response, before, REFUSED)
+    reason = REFUSED if failure == "domain-absent" else GENERIC
+    _assert_refused(client, response, before, reason)
     assert not AuthToken.objects.filter(user=existing_user).exists()
     assert not MicrosoftIdentityLink.objects.exists()
 
@@ -502,6 +639,8 @@ INVALID_TOKENS = {
     "issuer-other-directory": {"claims": {"iss": _issuer(OTHER_DIRECTORY)}},
     "issuer-v1": {"claims": {"iss": f"https://sts.windows.net/{DIRECTORY}/"}},
     "expired": {"claims": {"exp": int(time.time()) - 60}},
+    # Pins the verifier's required exp claim.
+    "missing-exp": {"omit": ("exp",)},
     "missing-tid": {"omit": ("tid",)},
     "missing-oid": {"omit": ("oid",)},
     "malformed-tid": {"claims": {"tid": "common", "iss": _issuer("common")}},
@@ -532,7 +671,116 @@ def test_missing_id_token_is_refused(identity_server, existing_user):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("outcome", ["signed-in", "refused", "token-failure"])
+def test_id_token_not_yet_valid_is_refused(identity_server, existing_user):
+    # Pins the nbf check: beyond the clock-skew leeway, a future nbf fails.
+    identity_server["issue"](claims={"nbf": int(time.time()) + 120})
+    before = AuthToken.objects.count()
+    client, response = _callback()
+    _assert_refused(client, response, before, GENERIC)
+    assert not MicrosoftIdentityLink.objects.exists()
+    assert _paths(identity_server) == [("POST", "/token"), ("GET", "/keys")]
+
+
+def _other_algorithm_token(public, payload, algorithm):
+    """Build a token by hand whose header names ``algorithm`` and kid
+    "current", so no JWT library decides what may be produced."""
+    if algorithm == "HS256":
+        # HMAC keyed with the published key's modulus bytes.
+        modulus = public["n"]
+        secret = base64.urlsafe_b64decode(modulus + "=" * (-len(modulus) % 4))
+
+        def sign(data):
+            return hmac.new(secret, data, hashlib.sha256).digest()
+
+    else:
+
+        def sign(_data):
+            return b""
+
+    header = {"alg": algorithm, "typ": "JWT", "kid": "current"}
+    signing_input = ".".join(
+        _b64url(json.dumps(part, separators=(",", ":")).encode())
+        for part in (header, payload)
+    )
+    return signing_input + "." + _b64url(sign(signing_input.encode()))
+
+
+OTHER_ALGORITHMS = ["none", "HS256"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("algorithm", OTHER_ALGORITHMS)
+def test_other_signing_algorithms_are_refused(
+    identity_server, signing_keys, existing_user, algorithm
+):
+    # Pins the verifier's header check: only RS256 gets as far as a key fetch.
+    payload = jwt.decode(
+        identity_server["id_token"], options={"verify_signature": False}
+    )
+    identity_server["id_token"] = _other_algorithm_token(
+        signing_keys[0][1], payload, algorithm
+    )
+    before, users = AuthToken.objects.count(), User.objects.count()
+    client, response = _callback()
+    _assert_refused(client, response, before, GENERIC)
+    assert User.objects.count() == users
+    assert not MicrosoftIdentityLink.objects.exists()
+    # The header is refused before any signing key is fetched.
+    assert _paths(identity_server) == [("POST", "/token")]
+
+
+@pytest.mark.parametrize("algorithm", OTHER_ALGORITHMS)
+def test_decode_accepts_only_rs256_whatever_the_header_says(signing_keys, algorithm):
+    # Pins _decode_claims' RS256-only algorithms and RS256 key, past the header.
+    now = int(time.time())
+    payload = {
+        "iss": _issuer(DIRECTORY),
+        "aud": CLIENT_ID,
+        "sub": "synthetic-pairwise-subject",
+        "tid": DIRECTORY,
+        "oid": OBJECT_ID,
+        "iat": now,
+        "exp": now + 300,
+    }
+    public = signing_keys[0][1]
+    token = _other_algorithm_token(public, payload, algorithm)
+    with pytest.raises(jwt.InvalidTokenError):
+        microsoft_oauth._decode_claims(token, public, CLIENT_ID)
+
+
+@pytest.mark.django_db
+def test_rotated_signing_key_refreshes_cached_keys_once(
+    identity_server, signing_keys, existing_user
+):
+    # Pins the one refetch on an unknown kid when the cached keys are warm.
+    _, response = _callback()
+    assert "sso_token=" in response["Location"]
+    identity_server["keys"] = [signing_keys[0][1], signing_keys[1][1]]
+    identity_server["issue"](key=1, kid="rotated")
+    identity_server["requests"].clear()
+    before = AuthToken.objects.filter(user=existing_user).count()
+    _, response = _callback()
+    _assert_signed_in(response, existing_user, before)
+    assert _paths(identity_server) == [("POST", "/token"), ("GET", "/keys")]
+
+
+@pytest.mark.django_db
+def test_signing_keys_are_cached_between_sign_ins(identity_server, existing_user):
+    # Pins the signing-key cache: a known kid needs no second key fetch.
+    _, response = _callback()
+    assert "sso_token=" in response["Location"]
+    identity_server["issue"]()
+    identity_server["requests"].clear()
+    before = AuthToken.objects.filter(user=existing_user).count()
+    _, response = _callback()
+    _assert_signed_in(response, existing_user, before)
+    assert _paths(identity_server) == [("POST", "/token")]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "outcome", ["signed-in", "refused", "token-failure", "profile-failure"]
+)
 def test_callback_keeps_tokens_and_ids_out_of_logs(
     identity_server, existing_user, caplog, outcome
 ):
@@ -540,6 +788,10 @@ def test_callback_keeps_tokens_and_ids_out_of_logs(
         identity_server["domains"] = []
     elif outcome == "token-failure":
         identity_server["token_status"] = 400
+    elif outcome == "profile-failure":
+        # The token has no address, so Graph /me is needed.
+        identity_server["issue"](omit=("email", "preferred_username"))
+        identity_server["profile_status"] = 500
     caplog.set_level(logging.DEBUG)
     before = AuthToken.objects.count()
     client, response = _callback()
@@ -558,6 +810,108 @@ def test_callback_keeps_tokens_and_ids_out_of_logs(
         OBJECT_ID,
     ):
         assert marker not in caplog.text
+
+
+@pytest.fixture
+def preserve_root_logging():
+    # The shared capture helper restores named loggers. These DEBUG cases also
+    # restore pytest's root handlers, so later tests and shutdown never write to
+    # a production handler whose captured output stream has already closed.
+    root = logging.getLogger()
+    level, handlers = root.level, list(root.handlers)
+    try:
+        yield
+    finally:
+        for handler in root.handlers:
+            if handler not in handlers:
+                handler.close()
+        root.handlers[:] = handlers
+        root.setLevel(level)
+
+
+LOGGED_EVENT = {
+    "signed-in": "oauth_identity_linked",
+    "refused": "oauth_signin_refused",
+    "profile-failure": "oauth_profile_exchange_failed",
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("outcome", list(LOGGED_EVENT))
+def test_production_callback_logging_redacts_query_and_signed_claims(
+    identity_server,
+    existing_user,
+    settings,
+    monkeypatch,
+    tmp_path,
+    outcome,
+    preserve_root_logging,
+):
+    from saml2_auth.tests.log_capture import capture_security_logging
+    from tfc.settings import settings as production
+
+    # Execute the production middleware and both real structured handlers, not
+    # the reduced pytest middleware or a structlog.testing processor.
+    settings.MIDDLEWARE = production.MIDDLEWARE
+    settings.BASE_DIR = tmp_path
+    monkeypatch.setenv("ENV_TYPE", "production")
+    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+    if outcome == "refused":
+        identity_server["domains"] = []
+    elif outcome == "profile-failure":
+        # The token has no address, so Graph /me is needed.
+        identity_server["issue"](omit=("email", "preferred_username"))
+        identity_server["profile_status"] = 500
+    callback = reverse("microsoft-callback")
+    client = APIClient()
+    before = AuthToken.objects.count()
+    with capture_security_logging() as logs:
+        response = client.get(
+            callback,
+            {
+                "code": CODE,
+                "id_token": identity_server["id_token"],
+                "access_token": ACCESS_TOKEN,
+                "customToken": "synthetic-custom-token-marker",
+                "TOKEN_value": "synthetic-uppercase-token-marker",
+            },
+        )
+        console = logs.rendered
+        file_log = (tmp_path / "logs" / "wsgi.log").read_text()
+    if outcome == "signed-in":
+        assert response.status_code == 302
+        assert "sso_token=" in response["Location"]
+        assert AuthToken.objects.filter(user=existing_user).count() == before + 1
+    else:
+        reason = REFUSED if outcome == "refused" else GENERIC
+        _assert_refused(client, response, before, reason)
+    for rendered in (console, file_log):
+        events = [json.loads(line) for line in rendered.splitlines() if line.strip()]
+        started = [e for e in events if e.get("event") == "request_started"]
+        assert len(started) == 1
+        assert started[0]["request"] == f"GET {callback}"
+        assert any(e.get("event") == "request_finished" for e in events)
+        assert any(e.get("event") == "oauth_callback_received" for e in events)
+        assert any(e.get("event") == "oauth_identity_decoded" for e in events)
+        assert any(e.get("event") == LOGGED_EVENT[outcome] for e in events)
+        if outcome == "profile-failure":
+            assert any(
+                e.get("event") == "oauth_callback_failed"
+                and e.get("error_class") == "MicrosoftGraphUnavailable"
+                for e in events
+            )
+        for marker in (
+            CODE,
+            ACCESS_TOKEN,
+            identity_server["id_token"],
+            PROFILE,
+            EMAIL,
+            DIRECTORY,
+            OBJECT_ID,
+            "synthetic-custom-token-marker",
+            "synthetic-uppercase-token-marker",
+        ):
+            assert marker not in rendered
 
 
 def test_microsoft_production_keys_endpoint(settings):

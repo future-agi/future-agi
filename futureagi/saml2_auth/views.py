@@ -1090,8 +1090,8 @@ class GithubCallbackView(APIView):
 
 
 MICROSOFT_SIGNIN_REFUSED_MESSAGE = (
-    "This Microsoft account can't be used to sign in to an existing account. "
-    "Sign in another way, then link Microsoft from your settings."
+    "This Microsoft account can't be used to sign in here. "
+    "Sign in another way, or ask your administrator."
 )
 
 
@@ -1100,6 +1100,11 @@ def _microsoft_refused_redirect(reason):
     logger.info("oauth_signin_refused", provider="microsoft", reason=reason)
     encoded = urlsafe_base64_encode(MICROSOFT_SIGNIN_REFUSED_MESSAGE.encode())
     return HttpResponseRedirect(f"{default_error_next_url}&reason={encoded}")
+
+
+class MicrosoftGraphUnavailable(Exception):
+    """A Graph read needed for the decision failed. Nothing is proven, and the
+    user gets the generic error, not the refusal, since a retry may work."""
 
 
 def _microsoft_graph_get(url, access_token):
@@ -1114,7 +1119,8 @@ def _microsoft_graph_get(url, access_token):
 
 
 class _MicrosoftProfile:
-    """Graph /me, read at most once and only when the ID token lacks a field."""
+    """Graph /me, read at most once and only when the ID token's addresses
+    match no account or it lacks a field."""
 
     def __init__(self, access_token):
         self._access_token = access_token
@@ -1122,37 +1128,65 @@ class _MicrosoftProfile:
 
     def get(self):
         if self._profile is None:
-            response = _microsoft_graph_get(
-                f"{MICROSOFT_GRAPH_API}/me", self._access_token
-            )
+            try:
+                response = _microsoft_graph_get(
+                    f"{MICROSOFT_GRAPH_API}/me", self._access_token
+                )
+            except requests.RequestException as error:
+                logger.error(
+                    "oauth_profile_exchange_failed",
+                    provider="microsoft",
+                    status_code=None,
+                )
+                raise MicrosoftGraphUnavailable(
+                    "Failed to retrieve user information."
+                ) from error
             if response.status_code != 200:
                 logger.error(
                     "oauth_profile_exchange_failed",
                     provider="microsoft",
                     status_code=response.status_code,
                 )
-                raise Exception("Failed to retrieve user information.")
+                raise MicrosoftGraphUnavailable("Failed to retrieve user information.")
             self._profile = response.json()
             logger.info("oauth_profile_loaded", provider="microsoft")
         return self._profile
 
 
-def _microsoft_email(claims, profile):
-    """The address to match or create an account with, and where it came from.
+def _microsoft_addresses(claims, profile):
+    """Candidate addresses in order, each with where it came from.
 
-    The token's own claims come first; Graph /me is the last resort. None of
-    these is proof of ownership on its own; see _microsoft_domain_proven.
+    The token's own claims come first; Graph /me is read only when the caller
+    asks for more. None of these is proof of ownership on its own; see
+    _microsoft_domain_proven.
     """
     for claim in ("email", "preferred_username"):
         value = claims.get(claim)
         if isinstance(value, str) and "@" in value.strip():
-            return value.strip(), claim
+            yield value.strip(), claim
     me = profile.get()
     for field in ("mail", "userPrincipalName"):
         value = me.get(field)
         if isinstance(value, str) and "@" in value.strip():
-            return value.strip(), "graph"
-    return None, None
+            yield value.strip(), "graph"
+
+
+def _microsoft_email(claims, profile):
+    """The address to match or create an account with, where it came from, and
+    the active user it matches.
+
+    The first candidate that matches an active user is used, so a work account
+    whose sign-in name differs from its mail still finds its account. With no
+    match, the first candidate is used for sign-up.
+    """
+    first = (None, None, None)
+    for email, source in _microsoft_addresses(claims, profile):
+        user = User.objects.filter(email__iexact=email, is_active=True).first()
+        if user is not None:
+            return email, source, user
+        if first[0] is None:
+            first = (email, source, None)
+    return first
 
 
 def _microsoft_name(claims, profile):
@@ -1170,7 +1204,9 @@ def _microsoft_name(claims, profile):
 def _microsoft_verified_domains(access_token):
     """Domain names the signed-in directory has verified, lowercased.
 
-    Any failed or malformed read returns no domains, so nothing is proven.
+    Read with the delegated User.Read token from the sign-in.
+    Any failed or malformed read raises MicrosoftGraphUnavailable, so nothing
+    is proven.
     """
     try:
         response = _microsoft_graph_get(
@@ -1183,7 +1219,7 @@ def _microsoft_verified_domains(access_token):
                 provider="microsoft",
                 status_code=response.status_code,
             )
-            return set()
+            raise MicrosoftGraphUnavailable("Directory domains unavailable.")
         names = set()
         for organization in response.json().get("value") or []:
             for domain in organization.get("verifiedDomains") or []:
@@ -1191,13 +1227,13 @@ def _microsoft_verified_domains(access_token):
                 if isinstance(name, str) and name.strip():
                     names.add(name.strip().lower())
         return names
-    except (requests.RequestException, ValueError, AttributeError, TypeError):
+    except (requests.RequestException, ValueError, AttributeError, TypeError) as error:
         logger.info(
             "oauth_directory_domains_unavailable",
             provider="microsoft",
             status_code=None,
         )
-        return set()
+        raise MicrosoftGraphUnavailable("Directory domains unavailable.") from error
 
 
 def _microsoft_domain_proven(claims, email, source, access_token):
@@ -1297,15 +1333,12 @@ class MicrosoftCallbackView(APIView):
                 track_mixpanel_event(MixpanelEvents.SSO_LOGIN.value, properties)
             else:
                 profile = _MicrosoftProfile(access_token)
-                user_email, source = _microsoft_email(claims, profile)
+                user_email, source, user_model = _microsoft_email(claims, profile)
                 if not user_email:
                     raise Exception("Email not found in Microsoft account.")
 
-                try:
-                    user_model = User.objects.get(email__iexact=user_email)
-                except User.DoesNotExist:
-                    user_model = None
-
+                # The chosen address must be proven; no other candidate is
+                # tried after a refusal.
                 if not _microsoft_domain_proven(
                     claims, user_email, source, access_token
                 ):
@@ -1337,6 +1370,8 @@ class MicrosoftCallbackView(APIView):
                     )
                     track_mixpanel_event(MixpanelEvents.SSO_LOGIN.value, properties)
                 else:
+                    if User.objects.filter(email__iexact=user_email).exists():
+                        raise Exception("User is no longer active.")
                     new_org = "true"
                     data = {
                         "full_name": _microsoft_name(claims, profile),
