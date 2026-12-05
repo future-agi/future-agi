@@ -154,7 +154,13 @@ class KeyTest(Workspace):
         self.assertNotEqual(self.key(cwd=elsewhere), self.key())
 
     def test_a_missing_input_fails_the_key_instead_of_dropping_out(self):
-        for name in ("UV_PYTHON", "PROFILE", "ImageVersion", "RUNNER_OS", "RUNNER_ARCH"):
+        for name in (
+            "UV_PYTHON",
+            "PROFILE",
+            "ImageVersion",
+            "RUNNER_OS",
+            "RUNNER_ARCH",
+        ):
             with self.subTest(missing=name):
                 result = self.run_key(**{name: None})
                 self.assertNotEqual(result.returncode, 0)
@@ -179,9 +185,7 @@ class KeyTest(Workspace):
         self.assertIn(
             "::notice title=Shard environment::No system Python 3.12.3", result.stderr
         )
-        self.assertIn(
-            "no system Python 3.12.3 here; no key.", self.summary.read_text()
-        )
+        self.assertIn("no system Python 3.12.3 here; no key.", self.summary.read_text())
 
     def test_the_key_names_the_system_interpreter_it_was_built_on(self):
         self.key()
@@ -254,8 +258,10 @@ class PackRestoreTest(Workspace):
         self.handoff.mkdir()
         archive = self.handoff / "venv.tar.zst"
         subprocess.run(
-            "tar -cf - " + " ".join(map(shlex.quote, paths))
-            + " | zstd -q -o " + shlex.quote(str(archive)),
+            "tar -cf - "
+            + " ".join(map(shlex.quote, paths))
+            + " | zstd -q -o "
+            + shlex.quote(str(archive)),
             shell=True,
             cwd=self.build,
             check=True,
@@ -280,9 +286,7 @@ class PackRestoreTest(Workspace):
         self.assertEqual(digest, sha256(self.handoff / "venv.tar.zst"))
         self.restore()
         self.assertEqual(self.output.read_text(), "restored=true\n")
-        self.assertEqual(
-            (self.shard / ".venv/installed").read_text(), "from uv.lock\n"
-        )
+        self.assertEqual((self.shard / ".venv/installed").read_text(), "from uv.lock\n")
         self.assertTrue(os.access(self.shard / ".venv/bin/python", os.X_OK))
         # The archive's disk is given back before the install and the tests.
         self.assertFalse(self.handoff.exists())
@@ -430,7 +434,8 @@ class PackRestoreTest(Workspace):
                 )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(
-                    ".venv/bin/python is not the system Python " + VERSION
+                    ".venv/bin/python is not the system Python "
+                    + VERSION
                     + "; refusing to pack",
                     result.stderr,
                 )
@@ -533,7 +538,9 @@ class WiringTest(unittest.TestCase):
         def condition(job):
             return re.search(r"\n    if: (.+)\n", job).group(1)
 
-        self.assertEqual(condition(self.shard), "needs.changes.outputs.backend == 'true'")
+        self.assertEqual(
+            condition(self.shard), "needs.changes.outputs.backend == 'true'"
+        )
         self.assertEqual(condition(self.build), condition(self.shard))
         self.assertIn("\n    needs: changes\n", self.build)
         self.assertIn("\n    needs: [changes, plan, shard-env]\n", self.shard)
@@ -541,7 +548,9 @@ class WiringTest(unittest.TestCase):
         self.assertIn("profile: ${{ inputs.backend_setup || 'baseline' }}", self.build)
 
     def test_the_build_job_never_decides_the_required_check(self):
-        gate = self.jobs["backend-tests"].split("    needs:", 1)[1].split("    if:", 1)[0]
+        gate = (
+            self.jobs["backend-tests"].split("    needs:", 1)[1].split("    if:", 1)[0]
+        )
         self.assertNotIn("shard-env", gate)
         self.assertNotIn("shard-env", self.jobs["backend-tests"])
         # Every step that can fail is soft and bounded: a failed build costs
@@ -582,7 +591,8 @@ class WiringTest(unittest.TestCase):
         for marker in ("id: env\n", "id: report\n"):
             with self.subTest(step=marker):
                 self.assertIn(
-                    "        if: ${{ !inputs.backend_setup }}\n", step(self.build, marker, 6)
+                    "        if: ${{ !inputs.backend_setup }}\n",
+                    step(self.build, marker, 6),
                 )
         self.assertIn(
             "if: steps.env.outcome == 'success' && steps.env.outputs.key != ''",
@@ -631,7 +641,7 @@ class WiringTest(unittest.TestCase):
             "if: steps.env.outcome == 'success' && steps.env.outputs.key != ''", pack
         )
         self.assertIn("KEY: ${{ steps.env.outputs.key }}", pack)
-        self.assertIn("venv.sh\" pack", pack)
+        self.assertIn('venv.sh" pack', pack)
         upload = step(self.build, "id: upload\n", 6)
         self.assertIn("if: steps.pack.outcome == 'success'", upload)
         self.assertRegex(upload, r"uses: actions/upload-artifact@[0-9a-f]{40} ")
@@ -644,7 +654,7 @@ class WiringTest(unittest.TestCase):
         # key, never inside the artifact it authenticates.
         self.assertIn("SHA256: ${{ steps.pack.outputs.sha256 }}", handoff)
         self.assertIn(
-            "printf 'artifact=backend-shard-venv\\nkey=%s\\nsha256=%s\\n' \"$KEY\" \"$SHA256\"",
+            'printf \'artifact=backend-shard-venv\\nkey=%s\\nsha256=%s\\n\' "$KEY" "$SHA256"',
             handoff,
         )
         self.assertIn("artifact: ${{ steps.handoff.outputs.artifact }}", self.build)
@@ -667,7 +677,9 @@ class WiringTest(unittest.TestCase):
             self.assertEqual(self.workflow.count(line), 1)
         self.assertEqual(self.workflow.count("needs.shard-env."), 3)
 
-    def test_the_action_fetches_only_under_its_own_key_before_the_unchanged_install(self):
+    def test_the_action_fetches_only_under_its_own_key_before_the_unchanged_install(
+        self,
+    ):
         order = [
             "    - id: key\n",
             "    - id: fetch\n",
@@ -689,7 +701,9 @@ class WiringTest(unittest.TestCase):
         self.assertIn("name: ${{ inputs.prepared }}", fetch)
         restore = step(self.action, "id: restore\n", 4)
         # Every keyed job says whether it used the offer, and why not.
-        self.assertIn("if: inputs.build != 'true' && steps.key.outputs.key != ''", restore)
+        self.assertIn(
+            "if: inputs.build != 'true' && steps.key.outputs.key != ''", restore
+        )
         for line in (
             "KEY: ${{ steps.key.outputs.key }}",
             "OFFERED: ${{ inputs.prepared }}",
