@@ -512,6 +512,14 @@ describe("WorkspaceHeader", () => {
     onFork: vi.fn(),
   };
 
+  it("leaves trials to the run plan where runs open it", () => {
+    const { unmount } = render(withRouter(<WorkspaceHeader {...baseProps} />));
+    expect(screen.getByText(/Repeats: 1/)).toBeInTheDocument();
+    unmount();
+    render(withRouter(<WorkspaceHeader {...baseProps} trialsInPlan />));
+    expect(screen.queryByText(/Repeats/)).toBeNull();
+  });
+
   it("hides the overflow menu when locked", () => {
     render(withRouter(<WorkspaceHeader {...baseProps} locked />));
     expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();

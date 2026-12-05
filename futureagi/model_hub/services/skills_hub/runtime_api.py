@@ -27,6 +27,7 @@ from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.runtime_reads import (
     CATALOG_LIMIT,
     cursor_after,
+    cursor_pin,
     next_cursor,
     projects_in_scope,
     query_identity,
@@ -898,14 +899,14 @@ class RuntimeFacts:
         }
 
 
-def page_rows(rows, *, principal, query, projection):
+def page_rows(rows, *, principal, query, projection, pin=None):
     identity = query_identity(principal=principal, query=query, projection=projection)
     after = cursor_after(query=query, identity=identity)
     if after is not None:
         rows = [row for row in rows if row["page_key"] > after]
     page = rows[: query["limit"]]
     cursor = (
-        next_cursor(identity=identity, after=page[-1]["page_key"])
+        next_cursor(identity=identity, after=page[-1]["page_key"], pin=pin)
         if len(rows) > len(page)
         else None
     )
@@ -1015,6 +1016,8 @@ def usage(*, principal, workspace, query):
                     for v in facts.versions.values()
                     if str(v.skill_id) == key[0]
                 }
+                # Only loads of the moved-to version count on the after side.
+                moved_id = version_ids.get(event.to_version)
                 for load in comparison_loads:
                     if str(load["skill_id"]) != key[0]:
                         continue
@@ -1026,6 +1029,7 @@ def usage(*, principal, workspace, query):
                         old[agent_key(load)].append(load)
                     elif (
                         event.created_at <= load["start_time"] < windows["after"]["to"]
+                        and str(load["skill_version_id"]) == moved_id
                     ):
                         new[agent_key(load)].append(load)
                 verdict = regression_verdict(
@@ -1530,7 +1534,12 @@ def comparison_snapshots(links, *, event, window):
 
 
 def comparison(*, principal, workspace, query):
-    cursor_after(
+    # A cursor page reuses the move and clock page 1 resolved. A newer move or a
+    # later "now" would change the rows the cursor's page key walks. Each page
+    # re-signs the same pin, so a long walk keeps page 1's clock past max_age.
+    # Spans ingested late with timestamps before the pinned clock can still
+    # change rows.
+    pin = cursor_pin(
         query=query,
         identity=query_identity(
             principal=principal, query=query, projection="comparison"
@@ -1539,7 +1548,7 @@ def comparison(*, principal, workspace, query):
     resource = get_resource(
         principal=principal, resource_id=query["resource_id"], kind=query["kind"]
     )
-    event = None
+    event = next_pin = None
     if "before_from" in query:
         windows = {
             "before": {"from": query["before_from"], "to": query["before_to"]},
@@ -1551,19 +1560,22 @@ def comparison(*, principal, workspace, query):
             "hours_total": 0,
         }
     else:
-        now = query.get("as_of") or timezone.now()
+        now = pin["now"] if pin else (query.get("as_of") or timezone.now())
+        event_id = pin["event_id"] if pin else query.get("event_id")
         events = resource.label_events.filter(label=query["label"], created_at__lte=now)
         event = (
-            events.filter(pk=query["event_id"]).first()
-            if query.get("event_id")
+            events.filter(pk=event_id).first()
+            if event_id
             else events.order_by("-created_at", "-id").first()
         )
-        if event is None and query.get("event_id"):
+        if event is None and event_id:
             raise SkillsHubError(
                 "runtime_event_not_found",
                 "This label move cannot be opened.",
                 status=404,
             )
+        if event is not None:
+            next_pin = {"event_id": str(event.pk), "now": now.isoformat()}
         hours = int(query["window"][:-1]) * (24 if query["window"][-1] == "d" else 1)
         previous = (
             events.filter(created_at__lt=event.created_at)
@@ -1622,20 +1634,23 @@ def comparison(*, principal, workspace, query):
         else after.loads
     )
     before_agents, after_agents = defaultdict(list), defaultdict(list)
+    moved_agents = defaultdict(list)
     for row in old_loads:
         before_agents[agent_key(row)].append(row)
     for row in after.loads:
         after_agents[agent_key(row)].append(row)
-    common = before_agents.keys() & after_agents.keys()
+    # The verdict compares the moved-to version only. All-version after loads
+    # stay in after_agents for adoption and old-load navigation.
+    for row in new_loads:
+        moved_agents[agent_key(row)].append(row)
+    common = before_agents.keys() & moved_agents.keys()
     old_metrics = {key: before.metrics(rows) for key, rows in before_agents.items()}
-    new_metrics = {key: after.metrics(rows) for key, rows in after_agents.items()}
+    new_metrics = {key: after.metrics(rows) for key, rows in moved_agents.items()}
     verdict = regression_verdict(old_metrics, new_metrics, complete=windows["complete"])
     pooled_before = before.metrics(
         [row for row in old_loads if agent_key(row) in common]
     )
-    pooled_after = after.metrics(
-        [row for row in after.loads if agent_key(row) in common]
-    )
+    pooled_after = after.metrics([row for row in new_loads if agent_key(row) in common])
     rows = [
         {
             "agent": before.agent(key),
@@ -1648,7 +1663,7 @@ def comparison(*, principal, workspace, query):
         for key in sorted(before_agents.keys() | after_agents.keys())
     ]
     rows, cursor = page_rows(
-        rows, principal=principal, query=query, projection="comparison"
+        rows, principal=principal, query=query, projection="comparison", pin=next_pin
     )
     visible = {tuple(row["agent"]["key"]) for row in rows}
     dependencies = list(
@@ -1739,9 +1754,10 @@ def comparison(*, principal, workspace, query):
             version_id=old_version,
         ),
         "after": after.metric_links(
-            [row for row in after.loads if agent_key(row) in common],
+            [row for row in new_loads if agent_key(row) in common],
             event_id=event_id,
             side="after",
+            version_id=new_version,
         ),
     }
     for row in rows:
@@ -1755,7 +1771,11 @@ def comparison(*, principal, workspace, query):
                 agent=key,
             ),
             "after": after.metric_links(
-                after_agents.get(key, []), event_id=event_id, side="after", agent=key
+                moved_agents.get(key, []),
+                event_id=event_id,
+                side="after",
+                version_id=new_version,
+                agent=key,
             ),
         }
     if control:

@@ -39,7 +39,7 @@ from model_hub.models.monitors import Monitor
 from model_hub.models.optimize_dataset import OptimizeDataset
 from model_hub.models.performance_report import PerformanceReport
 from model_hub.models.prompt import Prompt
-from model_hub.models.prompt_label import PromptLabel
+from model_hub.models.prompt_label import PromptLabel, PromptLabelEvent
 
 
 class AIModelAdmin(admin.ModelAdmin):
@@ -274,6 +274,37 @@ class PromptLabelAdmin(admin.ModelAdmin):
     list_filter = ("type", "organization", "created_at")
     search_fields = ("name", "organization__name")
     readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(PromptLabelEvent)
+class PromptLabelEventAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "version",
+        "label",
+        "action",
+        "moved_from",
+        "actor",
+        "actor_kind",
+        "at",
+    )
+    list_select_related = ("version", "label", "moved_from", "actor")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        # Refuse deletes from this admin's own pages only. Deleting a parent
+        # (a version, label, template or user) asks this admin too, and must
+        # still cascade to its events.
+        match = getattr(request, "resolver_match", None)
+        own_pages = f"{self.opts.app_label}_{self.opts.model_name}_"
+        if match is not None and (match.url_name or "").startswith(own_pages):
+            return False
+        return super().has_delete_permission(request, obj)
 
 
 @admin.register(ErrorLocalizerTask)
