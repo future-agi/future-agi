@@ -186,16 +186,32 @@ func TestStream_MessageDeltaStatesTheCachedCountOnceMessageStartHas(t *testing.T
 		},
 	}
 	events, errs := tr.StreamEventsFromCanonical(context.Background(), feedChunks(chunks))
+	// Lay each event's usage over the last, as a client that merges them does.
+	overlaid := map[string]interface{}{}
 	var deltas int
 	for _, e := range collectEvents(t, events, errs) {
-		if e["_event"] != "message_delta" {
-			continue
+		switch e["_event"] {
+		case "message_start":
+			message, _ := e["message"].(map[string]interface{})
+			usage, _ := message["usage"].(map[string]interface{})
+			for k, v := range usage {
+				overlaid[k] = v
+			}
+		case "message_delta":
+			deltas++
+			usage, _ := e["usage"].(map[string]interface{})
+			assertSplit(t, "message_delta after a cached message_start", usage, 300, 0)
+			for k, v := range usage {
+				overlaid[k] = v
+			}
 		}
-		deltas++
-		usage, _ := e["usage"].(map[string]interface{})
-		assertSplit(t, "message_delta after a cached message_start", usage, 300, 0)
 	}
 	if deltas != 1 {
 		t.Fatalf("want one message_delta, got %d", deltas)
+	}
+	input, _ := overlaid["input_tokens"].(float64)
+	cached, _ := overlaid["cache_read_input_tokens"].(float64)
+	if input+cached != 300 {
+		t.Errorf("overlaid input_tokens %v + cache_read_input_tokens %v, want the last prompt count 300", input, cached)
 	}
 }
