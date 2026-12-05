@@ -41,7 +41,18 @@ _REDACTION_MAX_RUNS = 3
 _REDACTION_HELD_RUNS_KEY = "redaction_held_runs"
 
 
-@temporal_activity(time_limit=120, queue="tasks_s")
+# Budgets are checked between connections; one dispatch may run past them. The
+# thread cannot be stopped once Temporal gives up on it, and a retry would run
+# beside it, so these passes do not retry: the next tick reads what is still due.
+POLL_BUDGET_SECONDS = 90
+POLL_TIME_LIMIT_SECONDS = 180
+ERROR_ALERT_BUDGET_SECONDS = 90
+ERROR_ALERT_TIME_LIMIT_SECONDS = 180
+
+
+@temporal_activity(
+    time_limit=POLL_TIME_LIMIT_SECONDS, queue="tasks_s", max_retries=0
+)
 def poll_active_integrations():
     """Find integration connections due for sync and dispatch sync activities."""
     from integrations.models import (
@@ -53,6 +64,7 @@ def poll_active_integrations():
 
     now = datetime.now(UTC)
     action_only = [IntegrationPlatform.SLACK, IntegrationPlatform.GITHUB]
+    started = time.monotonic()
 
     connections = (
         IntegrationConnection.no_workspace_objects.filter(
@@ -64,10 +76,18 @@ def poll_active_integrations():
             Q(last_synced_at__isnull=True)
             | Q(last_synced_at__lte=now - timedelta(seconds=60))
         )
+        # Never-synced first, then least recently synced, so a pass cut short by
+        # its budget does not starve the same connections every tick.
+        .order_by(F("last_synced_at").asc(nulls_first=True), "id")
     )
 
     due_ids = []
     for conn in connections:
+        if time.monotonic() - started >= POLL_BUDGET_SECONDS:
+            logger.warning(
+                "poll_active_integrations_budget_reached", dispatched=dispatched
+            )
+            break
         # Check if enough time has passed since last sync
         if conn.last_synced_at:
             elapsed = (now - conn.last_synced_at).total_seconds()
@@ -1224,11 +1244,14 @@ def _retry_on_429(fn, *args, max_retries=3, label="api_call", **kwargs):
                 raise
 
 
-@temporal_activity(time_limit=120, queue="tasks_s")
+@temporal_activity(
+    time_limit=ERROR_ALERT_TIME_LIMIT_SECONDS, queue="tasks_s", max_retries=0
+)
 def check_integration_error_alerts():
     """Send email alerts for connections that have been in error state > 1 hour."""
     from integrations.models import ConnectionStatus, IntegrationConnection
 
+    started = time.monotonic()
     one_hour_ago = datetime.now(UTC) - timedelta(hours=1)
     twenty_four_hours_ago = datetime.now(UTC) - timedelta(hours=24)
 
@@ -1242,6 +1265,9 @@ def check_integration_error_alerts():
     )
 
     for conn in connections_in_error:
+        if time.monotonic() - started >= ERROR_ALERT_BUDGET_SECONDS:
+            logger.warning("integration_error_alert_budget_reached")
+            break
         recipients = _reachable_admin_emails(conn)
         if not recipients:
             # Nobody to tell: no owner or admin, or every one of them has

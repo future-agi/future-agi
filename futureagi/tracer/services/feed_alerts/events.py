@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from time import monotonic
 from urllib.parse import quote
 
 import structlog
@@ -352,15 +353,26 @@ def _send_delivery(delivery_id: uuid.UUID) -> None:
     )
 
 
-@temporal_activity(max_retries=0, time_limit=120, queue="tasks_s")
+DRAIN_BUDGET_SECONDS = 90
+# Budget is checked between items; one Slack call or query may run past it.
+DRAIN_TIME_LIMIT_SECONDS = 180
+
+
+@temporal_activity(
+    max_retries=0, time_limit=DRAIN_TIME_LIMIT_SECONDS, queue="tasks_s"
+)
 def drain_feed_alerts() -> None:
     """Recover missed dispatch and process bounded event/delivery batches."""
+    started = monotonic()
     event_ids = list(
         ErrorFeedIssueEvent.no_workspace_objects.filter(processed_at__isnull=True)
         .order_by("created_at", "id")
         .values_list("id", flat=True)[:100]
     )
     for event_id in event_ids:
+        if monotonic() - started >= DRAIN_BUDGET_SECONDS:
+            logger.warning("feed_alert_drain_budget_reached", stage="events")
+            break
         try:
             _queue_event(ErrorFeedIssueEvent.no_workspace_objects.get(pk=event_id))
         except Exception:
@@ -384,6 +396,9 @@ def drain_feed_alerts() -> None:
         .values_list("id", flat=True)[:100]
     )
     for delivery_id in due_ids:
+        if monotonic() - started >= DRAIN_BUDGET_SECONDS:
+            logger.warning("feed_alert_drain_budget_reached", stage="deliveries")
+            break
         try:
             _send_delivery(delivery_id)
         except Exception:

@@ -191,7 +191,9 @@ def fail_sql_execution(job_id: str) -> int:
 @temporal_activity(
     name="tracer.sql_workbench.reconcile_expired",
     queue="tasks_s",
-    time_limit=10,
+    # Two bulk updates over up to 1,000 rows; 10 s left no room for a slow
+    # database, and the thread keeps running after Temporal gives up on it.
+    time_limit=50,
     max_retries=0,
 )
 def reconcile_expired_sql_executions() -> int:
