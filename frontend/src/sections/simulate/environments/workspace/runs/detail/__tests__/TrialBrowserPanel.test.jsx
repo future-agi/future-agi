@@ -262,4 +262,64 @@ describe("TrialBrowserPanel", () => {
     expect(screen.getByText(C.latestOnly)).toBeInTheDocument();
     expect(asked.every(([, options]) => options?.enabled === false)).toBe(true);
   });
+
+  it("shows an earlier attempt's browser refusals from its own record, under the note, without asking", () => {
+    const agent = (extra) => ({
+      state_changes: [
+        {
+          who: "agent",
+          blocked: [
+            {
+              host: "www.example.com",
+              via: "browser",
+              what: "navigation",
+              count: 2,
+            },
+            { host: "api.example.com", method: "POST", count: 1 },
+          ],
+          ...extra,
+        },
+      ],
+    });
+    asked.length = 0;
+    const door = render(
+      <TrialBrowserPanel
+        callExecutionId="c1"
+        attempt="a1"
+        trialState={agent()}
+      />,
+    );
+    expect(screen.getByText(C.latestOnly)).toBeInTheDocument();
+    expect(screen.getByText(C.blockedHeading)).toBeInTheDocument();
+    expect(
+      screen.getAllByTestId("blocked-page").map((one) => one.textContent),
+    ).toEqual(["www.example.com ×2"]);
+    expect(screen.queryByTestId("blocked-call")).toBeNull();
+    expect(asked.every(([, options]) => options?.enabled === false)).toBe(true);
+    door.unmount();
+
+    // A record that could not read the browser's refusals says so.
+    const unread = render(
+      <TrialBrowserPanel
+        callExecutionId="c1"
+        attempt="a1"
+        trialState={agent({ browser_blocked_unreadable: true })}
+      />,
+    );
+    expect(screen.getByText(C.blockedUnreadable)).toBeInTheDocument();
+    expect(screen.queryByTestId("blocked-page")).toBeNull();
+    unread.unmount();
+
+    // A trial with no door keeps its refusals in its file, which is kept for the latest attempt only.
+    render(
+      <TrialBrowserPanel
+        callExecutionId="c1"
+        attempt="a1"
+        trialState={{ ...agent(), recorded: false }}
+      />,
+    );
+    expect(screen.getByText(C.latestOnly)).toBeInTheDocument();
+    expect(screen.queryByTestId("blocked-page")).toBeNull();
+    expect(screen.queryByText(C.blockedUnreadable)).toBeNull();
+  });
 });
