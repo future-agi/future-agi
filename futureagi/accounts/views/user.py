@@ -45,6 +45,7 @@ from accounts.serializers.contracts import (
 )
 from accounts.serializers.user import UserOnboardingSerializer
 from accounts.services.simulate_access import restrict_simulate_to_environments
+from accounts.services.token_service import invalidate_password_reset_tokens
 
 # from accounts.user_onboard import upload_demo_dataset
 from accounts.utils import record_hubspot_login
@@ -277,6 +278,11 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 .order_by("created_at")
                 .first()
             )
+
+            # A password-reset link is an ACCESS row, same as the session minted
+            # below. Signing in must retire it, or the mailed link still sets
+            # the password after this login.
+            invalidate_password_reset_tokens(user)
 
             # Deactivate all previous refresh tokens for this user
             AuthToken.objects.filter(
