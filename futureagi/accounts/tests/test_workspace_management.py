@@ -1762,15 +1762,15 @@ class TestUserRoleUpdateSetsLevel:
         )
         assert response.status_code == status.HTTP_200_OK
 
-        # Current cancel behaviour for an account active elsewhere: the org
-        # row is soft-deleted and the workspace rows are left in place,
-        # inactive. A separate change will tighten the cancel path; until
-        # then, the rows this endpoint wrote must not be active.
+        # For an account active elsewhere that is not a member here, cancel
+        # soft-deletes the org row and this organization's workspace rows,
+        # including the one this endpoint wrote. Its rows in the other
+        # organization are kept.
         assert not OrganizationMembership._base_manager.filter(
             user=target, organization=organization, deleted=False
         ).exists()
         remaining = _ws_membership(target, second_workspace)
-        assert remaining.deleted is False
+        assert remaining.deleted is True
         assert remaining.is_active is False
         assert not WorkspaceMembership._base_manager.filter(
             user=target, workspace__organization=organization, is_active=True

@@ -112,6 +112,35 @@ def _drop_waiting_membership(user, organization):
     ).update(deleted=True, deleted_at=now)
 
 
+def _lock_account_and_memberships(user, organization):
+    """Lock the account row, then its membership rows in this organization,
+    until the surrounding transaction ends, and return the account as read
+    under the lock.
+
+    Same order as member_role_service and the deactivate and reactivate
+    paths: the account row first, the membership rows after it.
+    """
+    locked = User.objects.select_for_update(no_key=True).get(pk=user.pk)
+    list(
+        OrganizationMembership._base_manager.select_for_update()
+        .filter(user=locked, organization=organization)
+        .values_list("pk", flat=True)
+    )
+    return locked
+
+
+def _drop_workspace_memberships_unless_member(user, organization, now):
+    """Soft-delete the user's workspace memberships in this organization,
+    unless the user is a member there, through an active membership or the
+    legacy account fields. Memberships in other organizations are kept."""
+    if user.get_membership_level(organization) is not None:
+        return
+    WorkspaceMembership._base_manager.filter(
+        user=user,
+        workspace__organization=organization,
+    ).update(is_active=False, deleted=True, deleted_at=now)
+
+
 def _may_turn_account_back_on(user, organization):
     """Whether Reactivate in this organization may turn the whole account
     back on.
@@ -601,9 +630,6 @@ class InviteCancelAPIView(APIView):
                     get_error_message("INVITE_CANCEL_WS_FORBIDDEN")
                 )
 
-        invite.status = InviteStatus.CANCELLED
-        invite.save(update_fields=["status"])
-
         # Clean up dual-write artifacts: soft-delete the OrganizationMembership
         # and WorkspaceMembership records created during invite for users who
         # never activated their account.
@@ -613,33 +639,60 @@ class InviteCancelAPIView(APIView):
         # memberships here when this organization turned it off or is its own
         # organization, so Reactivate can still restore them. Otherwise its
         # membership here was still waiting on this invite and goes with it.
+        # Where the account still has workspace memberships here and is not
+        # a member, those go too.
+        # The account row, its membership rows here and then the invite row
+        # are locked before anything is written, and the invite is read again
+        # under its lock. An invite that is no longer pending by then is left
+        # as it is, with its memberships.
         try:
             user = User.objects.get(email__iexact=invite.target_email)
-            if not user.is_active and not user.ever_activated:
-                now = timezone.now()
-                # Use _base_manager to bypass soft-delete and workspace filtering
-                OrganizationMembership._base_manager.filter(
-                    user=user,
-                    organization=organization,
-                ).update(is_active=False, deleted=True, deleted_at=now)
-                WorkspaceMembership._base_manager.filter(
-                    user=user,
-                    workspace__organization=organization,
-                ).update(is_active=False, deleted=True, deleted_at=now)
-            elif user.is_active:
-                # An account active in another org that never accepted this
-                # invite: its waiting membership goes too, so a later invite
-                # asks again instead of restoring it.
-                OrganizationMembership._base_manager.filter(
-                    user=user,
-                    organization=organization,
-                    is_active=False,
-                    deleted=False,
-                ).update(deleted=True, deleted_at=timezone.now())
-            elif user.deactivation_source != str(organization.id):
-                _drop_waiting_membership(user, organization)
         except User.DoesNotExist:
-            pass
+            user = None
+        with transaction.atomic():
+            if user is not None:
+                user = _lock_account_and_memberships(user, organization)
+            locked_invite = (
+                OrganizationInvite._base_manager.select_for_update()
+                .filter(pk=invite.pk, status=InviteStatus.PENDING, deleted=False)
+                .first()
+            )
+            if locked_invite is None:
+                return gm.bad_request(get_error_message("INVITE_NOT_FOUND"))
+            invite = locked_invite
+
+            invite.status = InviteStatus.CANCELLED
+            invite.save(update_fields=["status"])
+
+            if user is not None:
+                now = timezone.now()
+                if not user.is_active and not user.ever_activated:
+                    # Use _base_manager to bypass soft-delete and workspace filtering
+                    OrganizationMembership._base_manager.filter(
+                        user=user,
+                        organization=organization,
+                    ).update(is_active=False, deleted=True, deleted_at=now)
+                    WorkspaceMembership._base_manager.filter(
+                        user=user,
+                        workspace__organization=organization,
+                    ).update(is_active=False, deleted=True, deleted_at=now)
+                elif user.is_active:
+                    # An account active in another org that never accepted
+                    # this invite: its waiting membership goes too, so a later
+                    # invite asks again instead of restoring it.
+                    OrganizationMembership._base_manager.filter(
+                        user=user,
+                        organization=organization,
+                        is_active=False,
+                        deleted=False,
+                    ).update(deleted=True, deleted_at=now)
+                    _drop_workspace_memberships_unless_member(user, organization, now)
+                elif user.deactivation_source != str(organization.id):
+                    _drop_waiting_membership(user, organization)
+                    if user.organization_id != organization.id:
+                        _drop_workspace_memberships_unless_member(
+                            user, organization, now
+                        )
 
         log_audit(
             organization=organization,
@@ -1287,6 +1340,10 @@ class MemberReactivateAPIView(APIView):
                     if not _may_turn_account_back_on(target_user, organization):
                         if cancelled:
                             _drop_waiting_membership(target_user, organization)
+                            if target_user.organization_id != organization.id:
+                                _drop_workspace_memberships_unless_member(
+                                    target_user, organization, timezone.now()
+                                )
                         return gm.bad_request(
                             get_error_message("NO_DEACTIVATED_MEMBERSHIP")
                         )
