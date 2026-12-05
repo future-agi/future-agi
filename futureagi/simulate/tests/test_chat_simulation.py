@@ -51,6 +51,9 @@ from simulate.services.types.chat import (
     SendMessageResult,
 )
 from simulate.tasks.chat_sim import (
+    CHAT_STORE_ATTEMPT_START_KEY,
+    _attempt_start_from_metrics,
+    chat_store_metrics,
     monitor_chat_test_executions,
     monitor_chat_timeout_call_executions,
     monitor_test_execution_for_chat,
@@ -2482,6 +2485,412 @@ class TestStoreChatMessagesWithCostDeduction:
 
         # Assert - cost deduction was NOT called
         mock_deduct_cost.assert_not_called()
+
+
+# ============================================================================
+# Chat-ended store fenced on its attempt's own start
+# ============================================================================
+
+
+def _runner_round_trip(value):
+    """``value`` as the drop-in Temporal runner hands it to the worker."""
+    import json
+
+    return json.loads(json.dumps(value, default=str))
+
+
+def _micros_since_epoch(moment):
+    return (moment - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)
+
+
+def _carrying(start, form):
+    """Store metrics carrying ``start`` in one of the forms a worker may read."""
+    if form == "sent":
+        return _runner_round_trip(chat_store_metrics({"input_tokens": 3}, start))
+    if form == "datetime":
+        value = start
+    elif form == "datetime_string":
+        value = str(start)
+    elif form == "iso":
+        value = start.isoformat()
+    else:
+        value = str(_micros_since_epoch(start))
+    return {"input_tokens": 3, CHAT_STORE_ATTEMPT_START_KEY: value}
+
+
+START_FORMS = ["sent", "datetime", "datetime_string", "iso", "digits"]
+
+
+@pytest.fixture
+def store_effects():
+    """The chat-ended store's aggregate, charge, eval dispatch and monitor
+    dispatch."""
+    with (
+        patch("tfc.temporal.drop_in.decorator.close_old_connections"),
+        patch("simulate.tasks.chat_sim.notify_simulation_update"),
+        patch("simulate.tasks.chat_sim._aggregate_chat_metrics") as aggregate,
+        patch(
+            "simulate.services.test_executor.TestExecutor._deduct_call_cost"
+        ) as deduct,
+        patch(
+            "simulate.tasks.chat_sim._run_simulate_evaluations_task.apply_async"
+        ) as evals,
+        patch(
+            "simulate.tasks.chat_sim.monitor_test_execution_for_chat.apply_async"
+        ) as monitor,
+    ):
+        yield SimpleNamespace(
+            aggregate=aggregate, deduct=deduct, evals=evals, monitor=monitor
+        )
+
+
+@pytest.mark.integration
+class TestChatEndedStoreFence:
+    """A chat-ended store that carries its attempt's start completes, charges
+    and evaluates the call only while the call still holds that start and is
+    ANALYZING. A store without it (an older sender's) behaves as before."""
+
+    def _set_call(self, call, *, started_at, status):
+        CallExecution.objects.filter(id=call.id).update(
+            started_at=started_at, status=status
+        )
+        call.refresh_from_db()
+
+    def _store(self, call, organization, workspace, metrics):
+        return store_chat_messages(
+            call_execution_id=str(call.id),
+            organization_id=str(organization.id),
+            workspace_id=str(workspace.id),
+            input_messages=[ChatMessage(role=ChatRole.USER, content="Goodbye")],
+            output_messages=[ChatMessage(role=ChatRole.ASSISTANT, content="Bye!")],
+            chat_ended=True,
+            chat_session_id="test-session-123",
+            create_timestamp=timezone.now(),
+            metrics=metrics,
+        )
+
+    def _assert_completed(self, call, effects):
+        call.refresh_from_db()
+        assert call.status == CallExecution.CallStatus.COMPLETED
+        assert call.ended_at is not None
+        assert call.call_metadata.get("eval_started") is True
+        effects.deduct.assert_called_once()
+        effects.evals.assert_called_once()
+        effects.monitor.assert_called_once()
+
+    def _assert_untouched(self, call, effects, *, started_at, status):
+        call.refresh_from_db()
+        assert call.status == status
+        assert call.started_at == started_at
+        assert call.ended_at is None
+        assert not call.call_metadata.get("eval_started")
+        # The check runs before the aggregate (and its CSAT evaluation).
+        effects.aggregate.assert_not_called()
+        effects.deduct.assert_not_called()
+        effects.evals.assert_not_called()
+        effects.monitor.assert_not_called()
+
+    @pytest.mark.parametrize("form", START_FORMS)
+    def test_the_own_attempt_store_completes_the_call(
+        self, form, store_effects, ongoing_call_execution, organization, workspace
+    ):
+        own_start = timezone.now() - timedelta(minutes=5)
+        self._set_call(
+            ongoing_call_execution,
+            started_at=own_start,
+            status=CallExecution.CallStatus.ANALYZING,
+        )
+
+        def aggregated(call):
+            call.conversation_metrics_data = {"turn_count": 1}
+            call.overall_score = 4.0
+
+        store_effects.aggregate.side_effect = aggregated
+
+        result = self._store(
+            ongoing_call_execution,
+            organization,
+            workspace,
+            _carrying(own_start, form),
+        )
+
+        assert result is True
+        self._assert_completed(ongoing_call_execution, store_effects)
+        assert ongoing_call_execution.duration_seconds >= 5 * 60
+        # The conditional completion also writes the aggregated metrics.
+        assert ongoing_call_execution.conversation_metrics_data == {"turn_count": 1}
+        assert ongoing_call_execution.overall_score == 4.0
+
+    @pytest.mark.parametrize(
+        "status",
+        [CallExecution.CallStatus.ONGOING, CallExecution.CallStatus.ANALYZING],
+    )
+    @pytest.mark.parametrize("form", START_FORMS)
+    def test_a_store_of_a_call_started_again_writes_nothing(
+        self,
+        form,
+        status,
+        store_effects,
+        ongoing_call_execution,
+        organization,
+        workspace,
+    ):
+        # Another attempt started the call again after this attempt's
+        # chat-ended send (and may have ended its own chat since).
+        own_start = timezone.now() - timedelta(minutes=5)
+        other_start = own_start + timedelta(minutes=1)
+        self._set_call(ongoing_call_execution, started_at=other_start, status=status)
+
+        result = self._store(
+            ongoing_call_execution,
+            organization,
+            workspace,
+            _carrying(own_start, form),
+        )
+
+        assert result is True
+        self._assert_untouched(
+            ongoing_call_execution,
+            store_effects,
+            started_at=other_start,
+            status=status,
+        )
+
+    @pytest.mark.parametrize("form", START_FORMS)
+    def test_a_store_of_a_call_cancelled_meanwhile_writes_nothing(
+        self, form, store_effects, ongoing_call_execution, organization, workspace
+    ):
+        own_start = timezone.now() - timedelta(minutes=5)
+        self._set_call(
+            ongoing_call_execution,
+            started_at=own_start,
+            status=CallExecution.CallStatus.CANCELLED,
+        )
+
+        result = self._store(
+            ongoing_call_execution,
+            organization,
+            workspace,
+            _carrying(own_start, form),
+        )
+
+        assert result is True
+        self._assert_untouched(
+            ongoing_call_execution,
+            store_effects,
+            started_at=own_start,
+            status=CallExecution.CallStatus.CANCELLED,
+        )
+
+    @pytest.mark.parametrize("taken_by", ["cancel", "restart"])
+    def test_a_call_taken_during_the_store_is_not_completed_or_charged(
+        self, taken_by, store_effects, ongoing_call_execution, organization, workspace
+    ):
+        # The call is cancelled, or started again by another attempt, after
+        # the store's check, while the aggregate (its CSAT evaluation) runs:
+        # the completion is a conditional write made before the charge, so
+        # the other outcome stands and nothing is charged or evaluated.
+        own_start = timezone.now() - timedelta(minutes=5)
+        other_start = own_start + timedelta(minutes=1)
+        self._set_call(
+            ongoing_call_execution,
+            started_at=own_start,
+            status=CallExecution.CallStatus.ANALYZING,
+        )
+        if taken_by == "cancel":
+            taken = {
+                "started_at": own_start,
+                "status": CallExecution.CallStatus.CANCELLED,
+            }
+        else:
+            taken = {
+                "started_at": other_start,
+                "status": CallExecution.CallStatus.ONGOING,
+            }
+
+        def taken_meanwhile(*args, **kwargs):
+            CallExecution.objects.filter(id=ongoing_call_execution.id).update(**taken)
+
+        store_effects.aggregate.side_effect = taken_meanwhile
+
+        result = self._store(
+            ongoing_call_execution,
+            organization,
+            workspace,
+            _carrying(own_start, "sent"),
+        )
+
+        assert result is True
+        store_effects.aggregate.assert_called_once()
+        ongoing_call_execution.refresh_from_db()
+        assert ongoing_call_execution.status == taken["status"]
+        assert ongoing_call_execution.started_at == taken["started_at"]
+        assert ongoing_call_execution.ended_at is None
+        assert not ongoing_call_execution.call_metadata.get("eval_started")
+        store_effects.deduct.assert_not_called()
+        store_effects.evals.assert_not_called()
+        store_effects.monitor.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "metrics",
+        [None, {"input_tokens": 3, "output_tokens": 4}],
+        ids=["no_metrics", "metrics_without_start"],
+    )
+    def test_a_store_without_a_start_completes_as_before(
+        self, metrics, store_effects, ongoing_call_execution, organization, workspace
+    ):
+        # An older sender's payload carries no start: the store completes,
+        # charges and evaluates the call unfenced, as it did before, even a
+        # call cancelled meanwhile.
+        own_start = timezone.now() - timedelta(minutes=5)
+        self._set_call(
+            ongoing_call_execution,
+            started_at=own_start,
+            status=CallExecution.CallStatus.CANCELLED,
+        )
+
+        result = self._store(ongoing_call_execution, organization, workspace, metrics)
+
+        assert result is True
+        self._assert_completed(ongoing_call_execution, store_effects)
+
+    def test_an_unreadable_start_is_read_as_none(
+        self, store_effects, ongoing_call_execution, organization, workspace
+    ):
+        own_start = timezone.now() - timedelta(minutes=5)
+        self._set_call(
+            ongoing_call_execution,
+            started_at=own_start,
+            status=CallExecution.CallStatus.CANCELLED,
+        )
+        metrics = {CHAT_STORE_ATTEMPT_START_KEY: "not a time"}
+
+        assert _attempt_start_from_metrics(metrics) is None
+        self._store(ongoing_call_execution, organization, workspace, metrics)
+
+        self._assert_completed(ongoing_call_execution, store_effects)
+
+    def test_the_carried_start_leaves_token_counts_as_without_it(
+        self, store_effects, ongoing_call_execution, organization, workspace
+    ):
+        # The token and latency reads (the only metrics reads a worker
+        # without the fence makes) see a payload carrying only the start as
+        # one without metrics.
+        def stored_counts(metrics):
+            stored = ChatMessageModel.objects.filter(
+                call_execution=ongoing_call_execution
+            )
+            stored.delete()
+            store_chat_messages(
+                call_execution_id=str(ongoing_call_execution.id),
+                organization_id=str(organization.id),
+                workspace_id=str(workspace.id),
+                input_messages=[ChatMessage(role=ChatRole.USER, content="Hi")],
+                output_messages=[
+                    ChatMessage(role=ChatRole.ASSISTANT, content="Hello there")
+                ],
+                chat_ended=False,
+                chat_session_id="test-session-123",
+                create_timestamp=timezone.now(),
+                metrics=metrics,
+            )
+            return sorted(stored.values_list("role", "tokens", "latency_ms"))
+
+        carried = _runner_round_trip(chat_store_metrics(None, timezone.now()))
+
+        assert set(carried) == {CHAT_STORE_ATTEMPT_START_KEY}
+        assert stored_counts(carried) == stored_counts(None)
+
+    def test_carrying_the_start_keeps_the_callers_metrics(self):
+        own_start = timezone.now()
+        metrics = {"input_tokens": 3, "latency_ms": None}
+
+        carried = chat_store_metrics(metrics, own_start)
+
+        assert metrics == {"input_tokens": 3, "latency_ms": None}
+        assert carried == {
+            "input_tokens": 3,
+            "latency_ms": None,
+            CHAT_STORE_ATTEMPT_START_KEY: _micros_since_epoch(own_start),
+        }
+        assert _attempt_start_from_metrics(_runner_round_trip(carried)) == own_start
+        assert chat_store_metrics(metrics, None) is metrics
+        assert chat_store_metrics(metrics, own_start.replace(tzinfo=None)) is metrics
+
+    @pytest.mark.parametrize("store_sync", [False, True], ids=["async", "sync"])
+    @pytest.mark.parametrize("chat_ends", [True, False], ids=["ended", "ongoing"])
+    @patch("simulate.services.chat_sim.ChatServiceManager")
+    def test_a_send_carries_its_own_start_only_when_it_ends_the_chat(
+        self,
+        mock_chat_service_manager,
+        chat_ends,
+        store_sync,
+        ongoing_call_execution,
+        organization,
+        workspace,
+    ):
+        own_start = timezone.now() - timedelta(minutes=5)
+        self._set_call(
+            ongoing_call_execution,
+            started_at=own_start,
+            status=CallExecution.CallStatus.ONGOING,
+        )
+        service = MagicMock()
+        mock_chat_service_manager.return_value = service
+        input_messages = [ChatMessage(role=ChatRole.USER, content="Goodbye")]
+        service.get_session.return_value = GetSessionResult(
+            success=True,
+            session_id="test-session-123",
+            name="Test Session",
+            status="active",
+            assistant_id="asst-123",
+            messages=[],
+        )
+        service.send_message.return_value = SendMessageResult(
+            success=True,
+            input_messages=input_messages,
+            output_messages=[ChatMessage(role=ChatRole.ASSISTANT, content="Bye!")],
+            message_id="msg-123",
+            has_chat_ended=chat_ends,
+        )
+        metrics = {"latency": 250}
+
+        if store_sync:
+            with patch("simulate.tasks.chat_sim.store_chat_messages") as store:
+                send_message_to_chat(
+                    ongoing_call_execution,
+                    organization,
+                    workspace,
+                    input_messages,
+                    metrics=metrics,
+                    store_sync=True,
+                )
+            sent = store.call_args.args
+        else:
+            with patch(
+                "simulate.tasks.chat_sim.store_chat_messages.apply_async"
+            ) as store:
+                send_message_to_chat(
+                    ongoing_call_execution,
+                    organization,
+                    workspace,
+                    input_messages,
+                    metrics=metrics,
+                )
+            sent = store.call_args.kwargs["args"]
+
+        store.assert_called_once()
+        assert len(sent) == 9
+        assert sent[5] is chat_ends
+        assert metrics == {"latency": 250}
+        if chat_ends:
+            assert sent[8] == {
+                "latency": 250,
+                CHAT_STORE_ATTEMPT_START_KEY: _micros_since_epoch(own_start),
+            }
+            assert _attempt_start_from_metrics(_runner_round_trip(sent[8])) == own_start
+        else:
+            assert sent[8] is metrics
 
 
 # ============================================================================
