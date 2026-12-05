@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import shlex
 import sys
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +13,7 @@ import structlog.testing
 from simulate.services.hosted_sandbox import (
     DaytonaSandboxRuntimeProvider,
     E2BSandboxRuntimeProvider,
+    SandboxCommandNotSentError,
     SandboxCommandRequest,
     SandboxCommandStep,
     SandboxFileNotFoundError,
@@ -373,6 +375,68 @@ def test_e2b_process_preserves_exit_code_and_reconnectable_command(monkeypatch):
         "PROVIDER_TOKEN": secret,
         "ALK_HANDLER_ISOLATION": "namespace",
     }
+
+
+def test_e2b_recovers_finished_entrypoint_without_its_submission_reply(monkeypatch):
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    token = uuid.uuid4()
+    request = SandboxCommandRequest(
+        command="true", run_async=True, recovery_token=token
+    )
+    command = E2BProcess(raw, "svc-control").execute_session_command("entry", request)
+    path = f"/run/futureagi/provider-commands/{token.hex}.exit"
+    assert path in raw.commands.calls[-1][0]
+
+    # A different worker has only the persisted attempt id, not the pid.
+    process = E2BProcess(raw, "svc-control")
+    assert process.recover_command_id("entry", token, request_timeout=5) is None
+    raw.files.write(path, "4")
+    recovered = process.recover_command_id("entry", token, request_timeout=5)
+    assert process.get_session_command("entry", recovered).exit_code == 4
+    assert process.get_session_command("entry", command.cmd_id).exit_code == 4
+    assert len(raw.commands.calls) == 1
+
+
+def test_e2b_recovers_a_running_entrypoint_by_its_token(monkeypatch):
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    token = uuid.uuid4()
+    request = SandboxCommandRequest(
+        command="sleep 60", run_async=True, recovery_token=token
+    )
+    E2BProcess(raw, "svc-control").execute_session_command("entry", request)
+    submitted = raw.commands.calls[-1][0]
+    # The submission reply was lost while the wrapper still runs.
+    raw.commands.list = lambda **_kwargs: [
+        SimpleNamespace(pid=12, cmd="/bin/bash", args=["-l", "-c", "sleep 1"]),
+        SimpleNamespace(pid=73, cmd="/bin/bash", args=["-l", "-c", submitted]),
+    ]
+
+    process = E2BProcess(raw, "svc-control")
+    recovered = process.recover_command_id("entry", token, request_timeout=5)
+
+    assert recovered == f"73:{token.hex}"
+    assert process.get_session_command("entry", recovered).status == "running"
+    assert len(raw.commands.calls) == 1
+
+
+def test_e2b_isolation_probe_failure_is_not_a_sent_command(monkeypatch):
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+
+    class _ProbeTimesOut(_E2BCommands):
+        def run(self, command, **kwargs):
+            if "test -f /opt/alk/process-isolation" in command:
+                raise TimeoutError("probe timed out")
+            return super().run(command, **kwargs)
+
+    raw.commands = _ProbeTimesOut()
+
+    with pytest.raises(SandboxCommandNotSentError):
+        _session(E2BProcess(raw, "svc-control"), isolate=True)
+    # The entrypoint itself never ran.
+    assert raw.commands.calls == []
 
 
 class _E2BIsolationCommands(_E2BCommands):

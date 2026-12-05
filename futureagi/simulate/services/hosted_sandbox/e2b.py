@@ -11,6 +11,7 @@ from django.conf import settings
 from .base import (
     SandboxCommand,
     SandboxCommandLogs,
+    SandboxCommandNotSentError,
     SandboxCommandRequest,
     SandboxCommandStep,
     SandboxExecResult,
@@ -149,12 +150,20 @@ class E2BProcess:
                 exit_code=result.exit_code,
                 status="finished",
             )
-        command_token = uuid.uuid4().hex
+        command_token = (request.recovery_token or uuid.uuid4()).hex
         log_path = f"{self._COMMAND_DIR}/{command_token}.log"
         exit_path = f"{self._COMMAND_DIR}/{command_token}.exit"
         isolate = False
         if request.steps:
-            isolate = self.exec(f"test -f {self._ISOLATION_MARKER}").exit_code == 0
+            try:
+                probe = self.exec(f"test -f {self._ISOLATION_MARKER}")
+            except Exception as exc:
+                # The entrypoint itself was never sent, so nothing started.
+                raise SandboxCommandNotSentError(
+                    "isolation probe failed before the command was sent",
+                    status_code=getattr(exc, "status_code", None),
+                ) from exc
+            isolate = probe.exit_code == 0
             if not isolate:
                 # An image the platform expects to isolate: one without the marker is a pin moved back.
                 logger.warning(
@@ -218,6 +227,34 @@ class E2BProcess:
             f"chown {user}:{user} {exit_file}; "
             'exit "$_futureagi_code"'
         )
+
+    def recover_command_id(
+        self, _session_id: str, token: uuid.UUID, *, request_timeout: int
+    ) -> str | None:
+        # Even if the worker never received the pid, the wrapper wrote its status
+        # and logs under the token allocated before submission. No pid is needed
+        # to inspect a finished command. A running one carries the token in its
+        # command line. Until either shows, its outcome is unknown.
+        try:
+            status = _call(
+                self._sandbox.files.read,
+                f"{self._COMMAND_DIR}/{token.hex}.exit",
+                request_timeout=request_timeout,
+                user=self._os_user,
+            )
+        except SandboxFileNotFoundError:
+            status = ""
+        if status.strip():
+            return f"0:{token.hex}"
+        processes = _call(self._sandbox.commands.list, request_timeout=request_timeout)
+        for process in processes:
+            words = [
+                getattr(process, "cmd", None),
+                *(getattr(process, "args", None) or ()),
+            ]
+            if any(token.hex in str(word or "") for word in words):
+                return f"{int(process.pid)}:{token.hex}"
+        return None
 
     @staticmethod
     def _command_parts(command_id: str) -> tuple[int, str]:
