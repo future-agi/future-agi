@@ -22,6 +22,7 @@ import {
   harnessEnvironmentKey,
   harnessEnvironmentQuery,
   useHarnessJob,
+  designOf,
 } from "src/api/simulate-environments/environment";
 import { useBuildProgress } from "src/api/simulate-environments/buildProgress";
 import { toScenarioRow } from "src/api/simulate-environments/harnessDetail";
@@ -94,7 +95,11 @@ import {
   tabWaits,
 } from "./buildSteps";
 import DesignWorkspace from "../design/DesignWorkspace";
-import { designApproved, designQuestion } from "../design/designQuestion";
+import {
+  designApproved,
+  designQuestion,
+  typeQuestion,
+} from "../design/designQuestion";
 import SourceBuilderConsole from "./sources/SourceBuilderConsole";
 import SourceReviewPanel from "./sources/SourceReviewPanel";
 
@@ -195,6 +200,7 @@ export default function EnvironmentWorkspace() {
   } = useCreditExhaustion({ feature: "hosted_harness" });
   const jobQuery = useHarnessJob(envId, { enabled: backed });
   const metadata = jobQuery.data?.job?.metadata || {};
+  const design = designOf(metadata);
   const reviewId = metadata.source_review?.id || metadata.source_review_id;
   const jobStage = jobQuery.data?.status?.stage;
   // A design reports awaiting_approval for its source review and for its proposal; the review
@@ -209,7 +215,7 @@ export default function EnvironmentWorkspace() {
   const sourcedReview =
     Boolean(reviewId) &&
     reviewSources.length > 0 &&
-    !metadata.design &&
+    !design &&
     (["reading", "awaiting_approval"].includes(designReviewStatus) ||
       (designReviewStatus === "approved" &&
         SOURCE_REVIEW_STAGES.includes(jobStage)));
@@ -532,7 +538,7 @@ export default function EnvironmentWorkspace() {
   }, [building, buildStage, envId, queryClient]);
   // A design (environment-releases.md §7.9) has its own steps: a sealed design offers the
   // prebuilt environment's options. It has no agent of its own, so it doesn't run from here.
-  const designJob = metadata.design ? jobQuery.data : null;
+  const designJob = design ? jobQuery.data : null;
   const designPanel = designJob ? (
     <Box sx={{ px: 2, pt: 1.5, borderBottom: 1, borderColor: "divider" }}>
       <DesignProgress
@@ -668,10 +674,7 @@ export default function EnvironmentWorkspace() {
     return <LoadingScreen />;
   }
 
-  if (
-    (env?.awaitingApproval && !metadata.design && !reviewStage) ||
-    sourcedReady
-  ) {
+  if ((env?.awaitingApproval && !design && !reviewStage) || sourcedReady) {
     return (
       <Box
         sx={{
@@ -725,10 +728,7 @@ export default function EnvironmentWorkspace() {
   // hero animation freezes and the header reads "Failed" (LivePill), rather than
   // a dead-end error page. Run is gated off and Fork is hidden (locked) until it
   // goes Live, at which point buildStatus flips and the branch below takes over.
-  if (
-    (building || buildFailed) &&
-    (!backed || metadata.design || reviewStage)
-  ) {
+  if ((building || buildFailed) && (!backed || design || reviewStage)) {
     const buildingEnv = {
       ...env,
       name: evalDetailQuery.data?.overview?.name || metadata.name || env.name,
@@ -738,7 +738,8 @@ export default function EnvironmentWorkspace() {
     const designState = Object.values(DESIGN_STATE).includes(stage)
       ? stage
       : null;
-    const question = metadata.design && designQuestion(designJob?.conversation);
+    const question = design && designQuestion(designJob?.conversation);
+    const typeAsk = design && typeQuestion(designJob?.conversation);
     const awaiting = designState
       ? designState === DESIGN_STATE.AWAITING_APPROVAL
       : stage === "awaiting_source_review" || question;
@@ -749,8 +750,8 @@ export default function EnvironmentWorkspace() {
     // Waiting with no proposal to show yet still reads as the design page.
     const drafting = designState
       ? building && !question && !reviewStage
-      : Boolean(metadata.design) &&
-        !metadata.design.resume_from &&
+      : Boolean(design) &&
+        !design.resume_from &&
         building &&
         !reviewStage &&
         !question &&
@@ -758,8 +759,7 @@ export default function EnvironmentWorkspace() {
         !designProgress(conversation).has("approved");
     // Until the design is approved nothing is built, so Cancel names the design.
     buildingEnv.beforeDesignApproval =
-      Boolean(metadata.design) &&
-      (reviewStage || Boolean(question) || drafting);
+      Boolean(design) && (reviewStage || Boolean(question) || drafting);
     return (
       <Box
         sx={{
@@ -796,24 +796,34 @@ export default function EnvironmentWorkspace() {
           }
           locked
           backed={backed}
-          allowBuildRename={Boolean(metadata.design)}
+          allowBuildRename={Boolean(design)}
         />
         {creditBanner}
         {refusalLine}
         {question ||
         drafting ||
         (reviewId && reviewStage) ||
-        (metadata.design && buildFailed) ? (
+        (design && buildFailed) ? (
           <DesignWorkspace
             envId={envId}
             chat={chat}
             canEdit={canEdit}
             question={question}
+            typeAsk={typeAsk || null}
             drafting={drafting}
             progress={designPanel}
-            requirements={metadata.design?.requirements}
-            modality={metadata.design?.modality}
+            requirements={design?.requirements}
+            modality={design?.modality}
             sourceReviewId={reviewId}
+            designBuild={Boolean(design)}
+            agent={
+              metadata.agent_definition_id && metadata.agent_version_id
+                ? {
+                    definitionId: metadata.agent_definition_id,
+                    versionId: metadata.agent_version_id,
+                  }
+                : null
+            }
             review={
               reviewId && reviewStage ? (
                 <SourceReviewPanel
@@ -821,9 +831,9 @@ export default function EnvironmentWorkspace() {
                   reviewId={reviewId}
                   ownerId={envId}
                   canEdit={canEdit}
-                  defaultPersonalDataMode={metadata.design?.personal_data_mode}
+                  defaultPersonalDataMode={design?.personal_data_mode}
                   acceptLabel={
-                    metadata.design
+                    design
                       ? "Approve sources and design environment"
                       : "Approve sources and start build"
                   }
@@ -837,11 +847,11 @@ export default function EnvironmentWorkspace() {
           />
         ) : (
           <>
-            {!metadata.design && designPanel}
+            {!design && designPanel}
             <Box sx={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
               <BuildingStage
                 progress={progress}
-                design={metadata.design}
+                design={design}
                 conversation={designJob?.conversation}
                 chat={chat}
                 env={env}
@@ -951,7 +961,7 @@ export default function EnvironmentWorkspace() {
   const attachable =
     backed &&
     jobQuery.data &&
-    !metadata.design &&
+    !design &&
     !metadata.adaptation &&
     envLive &&
     canEdit &&
@@ -978,11 +988,19 @@ export default function EnvironmentWorkspace() {
   const backedName = evalDetailQuery.data?.overview?.name;
   const renamed = Boolean(env && backed && backedName);
   const displayEnv =
-    renamed || composition
+    renamed || composition || designJob
       ? {
           ...env,
           ...(renamed ? { name: backedName } : {}),
           ...(composition ? { composition } : {}),
+          // Built by the builder from a design: it has no agent of its own.
+          // Its suite is what an agent is fitted and adapted to.
+          ...(designJob
+            ? {
+                fromDesign: true,
+                suiteId: metadata.design_result?.suite?.id || null,
+              }
+            : {}),
         }
       : env;
 
