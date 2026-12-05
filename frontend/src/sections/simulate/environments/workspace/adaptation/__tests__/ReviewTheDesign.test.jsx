@@ -125,7 +125,7 @@ describe("Review the design", () => {
     expect(screen.getByText("Builder chat")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "2 records · 2 tools · 2 rules · 2 scenarios — nothing is built until you approve.",
+        "2 records · 2 tools · 2 rules · 2 scenarios. Nothing is built until you approve.",
       ),
     ).toBeInTheDocument();
     expect(

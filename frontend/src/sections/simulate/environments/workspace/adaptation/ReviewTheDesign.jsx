@@ -110,7 +110,13 @@ function PlanRow({ label, count, note, children }) {
       </ButtonBase>
       <Collapse in={open} unmountOnExit>
         <Stack spacing={0.75} sx={{ pl: 3.5, pr: 0.5, pb: 1.5 }}>
-          {children}
+          {count === 0 ? (
+            <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+              {`No ${label.toLowerCase()} in this design.`}
+            </Typography>
+          ) : (
+            children
+          )}
         </Stack>
       </Collapse>
     </Box>
@@ -176,7 +182,7 @@ function Design({
   const approvable = design.state === "awaiting_approval";
   const tip =
     design.state === "checking"
-      ? "Checking the mapping on every case — approve once it's done"
+      ? "Checking the mapping on every case. Approve once it's done."
       : notMade;
   return (
     <Box sx={{ height: 1, overflowY: "auto", px: 3, py: 2.5 }}>
@@ -184,7 +190,7 @@ function Design({
         <Box flex={1} minWidth={0}>
           <Typography sx={{ typography: "m1" }}>Review the design</Typography>
           <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-            {`${plural(tables.length, "record")} · ${plural(world.tools.length, "tool")} · ${plural(world.rules.length, "rule")} · ${plural(design.scenarios.length, "scenario")} — nothing is built until you approve.`}
+            {`${plural(tables.length, "record")} · ${plural(world.tools.length, "tool")} · ${plural(world.rules.length, "rule")} · ${plural(design.scenarios.length, "scenario")}. Nothing is built until you approve.`}
           </Typography>
         </Box>
         <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.approve}>

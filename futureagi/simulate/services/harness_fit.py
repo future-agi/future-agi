@@ -25,6 +25,7 @@ import structlog
 from django.core.cache import cache
 
 from simulate.models import (
+    AgentVersion,
     HarnessSuiteRelease,
     HostedHarnessJob,
 )
@@ -37,6 +38,7 @@ from simulate.services.harness_releases import (
     adaptation_of,
     archive_files,
     open_adaptation_recovery,
+    connects,
     open_approval,
     organization_agent_version,
     scenario_documents,
@@ -546,6 +548,63 @@ def release_fit(
     }
 
 
+def adaptation_state(job: HostedHarnessJob) -> str:
+    """Where an adaptation stands (`ADAPTATION_STATES`). A binding recorded but not composed
+    (`conversation_only`) made no environment, so it reads as failed."""
+    result = (job.payload.get("metadata") or {}).get("adaptation_result") or {}
+    if job.state in _TERMINAL_FAILED or (
+        job.state == HostedHarnessJob.State.COMPLETED and result.get("compose")
+    ):
+        return "failed"
+    if job.state == HostedHarnessJob.State.COMPLETED:
+        return "ready"
+    if open_adaptation_recovery(job) is not None:
+        return "needs_input"
+    if open_approval(job) is not None:
+        return "awaiting_approval"
+    return "building" if (adaptation_of(job) or {}).get("approved_at") else "checking"
+
+
+def adaptation_failure(job: HostedHarnessJob) -> dict[str, Any] | None:
+    """Why a failed adaptation failed: its job's failure, or why its binding wasn't composed."""
+    result = (job.payload.get("metadata") or {}).get("adaptation_result") or {}
+    return job.failure or result.get("compose")
+
+
+def connect_status(environment: HostedHarnessJob) -> dict[str, Any] | None:
+    """The newest connect of an agent onto `environment`, so a closed connect drawer can be
+    found again. Only a Build from scratch environment takes one (`connect_target`)."""
+    if not isinstance(
+        ((environment.payload or {}).get("metadata") or {}).get("design"), dict
+    ):
+        return None
+    job = connects(environment).order_by("-created_at", "-id").first()
+    if job is None:
+        return None
+    state = adaptation_state(job)
+    version_id = (adaptation_of(job) or {}).get("agent_version_id")
+    version = (
+        AgentVersion._base_manager.filter(id=version_id)
+        .select_related("agent_definition")
+        .first()
+        if version_id
+        else None
+    )
+    return {
+        "job_id": str(job.id),
+        "state": state,
+        "agent": {
+            "id": str(version.agent_definition_id),
+            "name": version.agent_definition.agent_name or None,
+            "version_id": str(version.id),
+            "version": version.version_name or f"v{version.version_number}",
+        }
+        if version is not None
+        else None,
+        "failure": adaptation_failure(job) if state == "failed" else None,
+    }
+
+
 def adaptation_design(job) -> dict[str, Any]:
     """Review the design: what an adaptation takes from the ready world, the pairing the person
     chose and the cases it measures, and where it stands. Nothing is built until it's approved."""
@@ -559,24 +618,12 @@ def adaptation_design(job) -> dict[str, Any]:
     catalogue = (environment.manifest.get("metadata") or {}).get("catalogue") or {}
     rules = (environment.policy or {}).get("rules") or []
     result = (job.payload.get("metadata") or {}).get("adaptation_result") or {}
+    state = adaptation_state(job)
     question = open_approval(job)
     recovery = open_adaptation_recovery(job)
-    state = (
-        "ready"
-        if job.state == HostedHarnessJob.State.COMPLETED
-        else "failed"
-        if job.state in _TERMINAL_FAILED
-        else "needs_input"
-        if recovery is not None
-        else "awaiting_approval"
-        if question is not None
-        else "building"
-        if adaptation.get("approved_at")
-        else "checking"
-    )
     return {
         "state": state,
-        "failure": job.failure if state == "failed" else None,
+        "failure": adaptation_failure(job) if state == "failed" else None,
         "composition_id": result.get("composition_id"),
         "recovery": recovery if state == "needs_input" else None,
         "ready_environment_id": str(environment.id),

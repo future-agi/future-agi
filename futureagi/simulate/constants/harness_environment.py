@@ -21,6 +21,16 @@ STATUS_COMPLETED = "completed"
 STATUS_FAILED = "failed"
 # An unfinished design before anything is built: drafting, or waiting on the person.
 STATUS_DESIGNING = "designing"
+# Where an adaptation (connecting an agent) stands, as Review the design and an environment's
+# overview report it. Canceled reads as failed.
+ADAPTATION_STATES = (
+    "checking",
+    "needs_input",
+    STATUS_AWAITING_APPROVAL,
+    STATUS_BUILDING,
+    "ready",
+    STATUS_FAILED,
+)
 
 AGENT_TYPE_VOICE = "voice"
 AGENT_TYPE_CHAT = "chat"

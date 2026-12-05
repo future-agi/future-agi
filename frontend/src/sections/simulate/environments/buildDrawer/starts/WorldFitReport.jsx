@@ -167,12 +167,12 @@ export default function WorldFitReport({
                 {VERDICT[verdict].label}
               </Box>
               {verdict === "ready"
-                ? ` — all ${cases(fit.total)} can be measured with ${agentName}.`
+                ? `: all ${cases(fit.total)} can be measured with ${agentName}.`
                 : verdict === "partial"
-                  ? ` — ${fit.unmeasured.length} of ${cases(fit.total)} can't be measured. They stay listed, never dropped.`
+                  ? `: ${fit.unmeasured.length} of ${cases(fit.total)} can't be measured. They stay listed, never dropped.`
                   : matched.length
-                    ? ` — no case has every tool it needs paired. Pair more below, or choose another world.`
-                    : ` — ${agentName} has none of this world's tools. Pair one below, or choose another world.`}
+                    ? `: no case has every tool it needs paired. Pair more below, or choose another world.`
+                    : `: ${agentName} has none of this world's tools. Pair one below, or choose another world.`}
             </Typography>
           </>
         )}
@@ -183,8 +183,8 @@ export default function WorldFitReport({
         </Typography>
       )}
       <Typography sx={{ ...T12, color: "text.secondary", mt: -0.5 }}>
-        A case can only be graded if your agent has the tool it needs — pair
-        each world tool with yours.
+        A case can only be graded if your agent has the tool it needs. Pair each
+        world tool with yours.
       </Typography>
 
       <Box
