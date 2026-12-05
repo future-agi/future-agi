@@ -10,7 +10,7 @@ are logged and left as they are for an operator to review.
 from dataclasses import dataclass, field
 
 import structlog
-from django.db import connection, transaction
+from django.db import DatabaseError, connection, transaction
 
 from simulate.models import Persona
 from simulate.services.system_personas import SYSTEM_PERSONAS
@@ -82,11 +82,11 @@ def insert_system_personas(personas_data=None):
                     "SELECT pg_advisory_xact_lock(%s)", [_SEED_PERSONAS_LOCK_KEY]
                 )
         # Read after taking the lock: a concurrent seeder's rows are committed.
-        rows = {}
+        rows: dict[int, list[Persona]] = {}
         for row in system.order_by("persona_id", "created_at"):
             rows.setdefault(row.persona_id, []).append(row)
         # Soft-deleted template rows: re-adding one must be visible in the log.
-        deleted = {}
+        deleted: dict[int, list[str]] = {}
         for persona_id, pk in (
             Persona.all_objects.using("default")
             .filter(
@@ -161,7 +161,9 @@ def insert_system_personas(personas_data=None):
                         persona_id=persona_id,
                         deleted_pks=deleted[persona_id],
                     )
-            except Exception as exc:
+            # A row the database refuses, or a template entry it cannot be built
+            # from: report it and go on with the other personas.
+            except (DatabaseError, KeyError, TypeError, ValueError) as exc:
                 report.failed[persona_id] = f"{type(exc).__name__}: {exc}"
                 logger.error(
                     "system_persona_insert_failed",
