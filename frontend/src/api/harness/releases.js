@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
+import { officialBenchmarkScoreFromApi } from "src/api/harness/publicBenchmarks.adapters";
 
 // Released environments, adaptation and run reports (environment-releases.md §7.5-§7.7).
 
@@ -211,6 +212,15 @@ export function useHarnessRunReport(
   return useQuery({
     queryKey: harnessRunReportKey(envId, runId, baseline),
     queryFn: () => getHarnessRunReport(envId, runId, baseline),
+    select: (data) =>
+      data
+        ? {
+            ...data,
+            officialBenchmarkScore: officialBenchmarkScoreFromApi(
+              data.official_benchmark_score,
+            ),
+          }
+        : data,
     enabled: Boolean(envId && runId),
     // Trials land while the run is live; the report has no push channel of its own.
     refetchInterval: live ? 5000 : false,

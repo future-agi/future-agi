@@ -227,6 +227,21 @@ def _upload(object_key: str, body: bytes) -> None:
     )
 
 
+def upload_release_archive(object_key: str, body: bytes) -> None:
+    """Upload a sealed release `.tar.gz` archive to object storage."""
+    _upload(object_key, body)
+
+
+def download_release_archive(object_key: str) -> bytes:
+    """Download a sealed release `.tar.gz` archive from object storage."""
+    return _download(object_key)
+
+
+def release_manifest_digest(manifest: dict[str, Any]) -> str:
+    """Compute ALK's canonical release digest over a manifest and its listed files."""
+    return _release_digest(manifest)
+
+
 def _remove(object_key: str) -> None:
     """Remove a stored object nothing refers to; storage that can't be reached leaves it."""
     try:
@@ -263,7 +278,7 @@ def _key(organization, kind: str, digest: str) -> str:
 
 
 @contextmanager
-def _owned_by(organization):
+def owned_by_organization(organization):
     """Write rows owned by exactly `organization`, `None` meaning a system release.
 
     The tenant-context save hooks (`tfc/utils/signals.py`, `BaseModel.save`) fill a missing
@@ -282,6 +297,10 @@ def _owned_by(organization):
         yield
     finally:
         set_workspace_context(workspace=previous[0], organization=previous[1])
+
+
+# Backwards-compatible alias used by harness_composition_edits and tests.
+_owned_by = owned_by_organization
 
 
 def _visible(model, organization, digest: str):
@@ -375,6 +394,10 @@ def list_releases(organization) -> list[dict[str, Any]]:
         .order_by("name", "created_at")
     ):
         suites.setdefault(suite.environment_id, []).append(suite)
+    from simulate.services.public_benchmarks import (
+        benchmark_release_summary_for_release,
+    )
+
     results = []
     for environment in environments:
         rules = (environment.policy or {}).get("rules") or []
@@ -429,6 +452,7 @@ def list_releases(organization) -> list[dict[str, Any]]:
                     "catalogue"
                 ),
                 "derived_from": _derived_from(organization, environment),
+                "benchmark_release": benchmark_release_summary_for_release(environment),
             }
         )
     return results
@@ -499,14 +523,30 @@ def _checked_suite(
             "release_invalid", "the suite was proved against another environment"
         )
     _check_entries(suite)
-    runtime = _read_object(suite_dir, "proofs.json").get("runtime") or {}
-    proved = runtime.get("scenarios") or {}
-    if runtime.get("engine") != RUNTIME_ENGINE or not all(
-        (proved.get(entry["key"]) or {}).get("holds") for entry in suite["scenarios"]
-    ):
-        raise _error(
-            "suite_runtime_unproved", f"{suite['name']} has no PostgreSQL proof"
-        )
+    proofs_doc = _read_object(suite_dir, "proofs.json")
+    if suite.get("source") == "public_benchmark":
+        parity_proof = proofs_doc.get("parity_proof") or {}
+        fixture_digest = str(parity_proof.get("fixture_digest") or "")
+        if not (
+            parity_proof.get("engine") == "benchmark_grader"
+            and parity_proof.get("parity_matched") is True
+            and parity_proof.get("known_failure_matched") is True
+            and _DIGEST.fullmatch(fixture_digest)
+        ):
+            raise _error(
+                "suite_runtime_unproved",
+                f"{suite['name']} has no passing benchmark grader parity proof",
+            )
+    else:
+        runtime = proofs_doc.get("runtime") or {}
+        proved = runtime.get("scenarios") or {}
+        if runtime.get("engine") != RUNTIME_ENGINE or not all(
+            (proved.get(entry["key"]) or {}).get("holds")
+            for entry in suite["scenarios"]
+        ):
+            raise _error(
+                "suite_runtime_unproved", f"{suite['name']} has no PostgreSQL proof"
+            )
     personas = _read_object(suite_dir, "provision.json").get("personas") or []
     if [persona.get("scenario_key") for persona in personas] != [
         entry["key"] for entry in suite["scenarios"]
@@ -524,7 +564,7 @@ def _store_suite(
     personas: list[dict[str, Any]],
     environment: HarnessEnvironmentRelease,
 ) -> HarnessSuiteRelease:
-    """Insert the suite row unless it exists; the caller holds `_owned_by(organization)`."""
+    """Insert the suite row unless it exists; the caller holds `owned_by_organization(organization)`."""
     existing = HarnessSuiteRelease.no_workspace_objects.filter(
         organization=organization, digest=suite["digest"]
     ).first()
@@ -620,7 +660,7 @@ def register_release(
         if parent is None:
             raise _error("release_parent_missing", "register the parent release first")
 
-    with _owned_by(organization), transaction.atomic():
+    with owned_by_organization(organization), transaction.atomic():
         environment = HarnessEnvironmentRelease.no_workspace_objects.filter(
             organization=organization, digest=release["digest"]
         ).first()
@@ -2351,8 +2391,28 @@ def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
                 if connector == HOSTED_AGENT
                 else f"your {connector} agent",
                 "tools": [
-                    {"name": tool["name"], "description": tool.get("description") or ""}
-                    for tool in environment.tools
+                    {
+                        "name": (
+                            tool.get("name")
+                            or (
+                                tool.get("function", {}).get("name")
+                                if isinstance(tool.get("function"), dict)
+                                else ""
+                            )
+                            or ""
+                        ),
+                        "description": (
+                            tool.get("description")
+                            or (
+                                tool.get("function", {}).get("description")
+                                if isinstance(tool.get("function"), dict)
+                                else ""
+                            )
+                            or ""
+                        ),
+                    }
+                    for tool in (environment.tools or [])
+                    if isinstance(tool, dict)
                 ],
                 "hard_constraints": [
                     rule.get("text") or rule["id"]

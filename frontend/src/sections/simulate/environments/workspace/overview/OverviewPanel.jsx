@@ -43,6 +43,7 @@ import SourceReadCard from "./SourceReadCard";
 import SourceToSandboxMap from "./SourceToSandboxMap";
 import NextStepsChecklist from "./NextStepsChecklist";
 import StateSummary from "./StateSummary";
+import BenchmarkReleaseCard from "./BenchmarkReleaseCard";
 import LockedVersionCard from "./LockedVersionCard";
 import { UseCasesCard, AmendmentsCard } from "./OverviewCards";
 import { DependsOnCard, SeededDataCard, StartingDataCard } from "./WorldCards";
@@ -347,11 +348,18 @@ export default function OverviewPanel({
         />
       )}
 
+      {/* Locked public benchmark release card (T26, Screen 8): shows frozen
+          release metadata and explicit Test-only / RL state. */}
+      {env.benchmarkRelease && (
+        <BenchmarkReleaseCard release={env.benchmarkRelease} />
+      )}
+
       {/* The locked-version card: lock the default versions so scores on
           them stay comparable. Real data only, so only while versioning is
           on, and not while the environment builds (Vel's placement: after
-          the summary). */}
-      {canManageVersions && !buildMode && (
+          the summary). Skipped for locked public benchmarks whose release is
+          already immutable. */}
+      {canManageVersions && !buildMode && !env.benchmarkRelease?.isLocked && (
         <LockedVersionCard envId={env.id} onGo={onGo} />
       )}
 

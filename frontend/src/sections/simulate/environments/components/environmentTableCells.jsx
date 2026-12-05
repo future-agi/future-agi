@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { Box, Stack, Typography } from "@mui/material";
+import { Box, Chip, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { MODALITY, UNIDENTIFIED_MODALITY } from "../agentTypes";
@@ -54,12 +54,12 @@ export const AgentTypeCell = ({ getValue, row }) => {
 AgentTypeCell.propTypes = { getValue: PropTypes.func, row: PropTypes.object };
 
 export const NameCell = ({ row }) => {
-  const { name, envVersion } = row?.original || {};
+  const { name, envVersion, benchmarkRelease } = row?.original || {};
   return (
     <Box sx={{ minWidth: 0, width: "100%" }}>
       <Stack
         direction="row"
-        alignItems="baseline"
+        alignItems="center"
         spacing={0.75}
         sx={{ minWidth: 0 }}
       >
@@ -86,6 +86,23 @@ export const NameCell = ({ row }) => {
           >
             {envVersion}
           </Typography>
+        )}
+        {benchmarkRelease && (
+          <Chip
+            size="small"
+            variant="outlined"
+            label="Public benchmark"
+            sx={{ flexShrink: 0 }}
+          />
+        )}
+        {benchmarkRelease?.isSubset && benchmarkRelease.subsetLabel && (
+          <Chip
+            size="small"
+            color="warning"
+            variant="outlined"
+            label={benchmarkRelease.subsetLabel}
+            sx={{ flexShrink: 0 }}
+          />
         )}
       </Stack>
     </Box>

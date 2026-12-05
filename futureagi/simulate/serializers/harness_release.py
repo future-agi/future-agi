@@ -121,6 +121,10 @@ class HarnessReleaseSerializer(serializers.Serializer):
         allow_null=True,
         help_text="For a private copy, the ready environment it was customized from.",
     )
+    benchmark_release = serializers.DictField(
+        allow_null=True,
+        required=False,
+    )
 
 
 class HarnessReleaseListResponseSerializer(serializers.Serializer):

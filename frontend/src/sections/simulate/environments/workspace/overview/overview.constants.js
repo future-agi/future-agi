@@ -196,6 +196,8 @@ export const ENV_SHAPE = PropTypes.shape({
       }),
     ),
   }),
+  benchmarkRelease: PropTypes.object,
+  upstreamUpdate: PropTypes.object,
 });
 
 export const ENV_STATE_SHAPE = PropTypes.shape({

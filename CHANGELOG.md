@@ -4,6 +4,7 @@
 
 ### Bug Fixes
 
+- **integrations:** GitHub connection views now use only the organization and workspace the request is signed in to, and no longer fall back to another organization of the user when none is set.
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
 
 - **annotations:** Open returned disagreed items from the Agreement tab in the appropriate workspace mode, show when the returned list is capped, and offer persistent recovery for unavailable items.
@@ -27,6 +28,19 @@ Epoch now labels results with no held-back cases “Proven on the targets only�
 - **New page, old backend:** The result card shows both labels. The list and ship dialog say “Proven on the targets only”, but the backend still marks the pull request’s title and body as “Limited validation”.
 
 The update does not rewrite existing pull requests. Those opened by the old backend keep “Limited validation” for results with no held-back cases, or “Verified by Epoch” and the “Verdict: Verified” heading for verified results. The underlying results do not change.
+
+### Hosted simulation runner: Google credentials for the simulated caller
+
+The simulation runner now starts the SDK process for a hosted run with a short list of its own environment variables instead of all of them. Its `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION` are no longer among them. The SDK process gets those three names only from `HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS`, `HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT` and `HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION` on the runner.
+
+If the simulated caller uses Vertex AI (`SIMULATOR_LLM_PROVIDER=vertex`, the Distributed default), Gemini voices (the default voice for personas that are not in English) without a `GEMINI_API_KEY`, or Google speech, set them on the runner before you update:
+
+- **Distributed (Docker Compose):** `docker-compose.distributed.yml` sets them on `worker-simulation-runner`; a compose override for the runner needs the same change. By default it falls back to the runner's own Google settings (`GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT` and `global`), so an install that already sets those keeps working, but the simulated caller then uses the runner's own credential. To separate the two, set the `HOSTED_SIMULATOR_GOOGLE_*` keys in `.env` to a different credential. Until you do, the runner logs a `hosted_simulator_google_credentials_shared` warning once per process, at its first hosted run after it starts, naming the shared settings (never their values).
+- **Helm:** add them to the `extraEnv` of the `simulation_runner` entry in `worker.queues`, with the credential file mounted through `worker.extraVolumes` and `worker.extraVolumeMounts`.
+
+Without them, calls fail with `google_credentials_missing` or `google_cloud_speech_credentials_missing`, or switch to the Gemini API when a `GEMINI_API_KEY` or `GOOGLE_API_KEY` is set. `HARNESS_CALLER_BARGE_IN_RATE` still reaches the SDK process.
+
+**Deprecation:** the Compose fallback to the runner's own Google settings is planned to be removed in a later release. After that, the `HOSTED_SIMULATOR_GOOGLE_*` keys will be required for Vertex AI and Google voice.
 
 ## [1.59.1](https://github.com/future-agi/future-agi/compare/v1.59.0...v1.59.1) (2026-11-19)
 

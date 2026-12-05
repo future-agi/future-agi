@@ -9,6 +9,7 @@ import time
 import traceback
 import uuid
 from collections import defaultdict
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from functools import partial
@@ -967,6 +968,9 @@ class AddRowsFromFile(CreateAPIView):
             cache_key = (index, column.name, column.data_type)
             if cache_key not in values:
                 kind = column.data_type
+                # The two uploaders take different optional arguments; both are
+                # called with the same three here.
+                upload: Callable[..., Any]
                 if kind == DataTypeChoices.IMAGE.value:
                     prefix, upload = "images", upload_image_to_s3
                 else:

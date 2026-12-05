@@ -427,10 +427,15 @@ def environment_row(
     registered_scenarios: int | None = None,
     runs_count: int | None = None,
     sources_reading: bool | None = None,
+    superseded_ids: set[uuid.UUID] | None = None,
 ) -> dict[str, Any]:
     """One list row. Safe to call on a job that has never finished building. ``contract``: the one the default
     version runs with, when the caller has it; a listed row reads the one its version records."""
     from simulate.services.harness_agent_versions import environment_policy
+    from simulate.services.public_benchmarks import (
+        benchmark_release_metadata,
+        benchmark_upstream_update,
+    )
 
     if contract is None:
         contract = _listed_contract(job)
@@ -455,6 +460,10 @@ def environment_row(
         "agent_version": version_ref(job.agent_version),
         "environment_version": version_ref(job.environment_version),
         "agent_policy": environment_policy(job),
+        "benchmark_release": benchmark_release_metadata(job),
+        "upstream_update": benchmark_upstream_update(
+            job, superseded_ids=superseded_ids
+        ),
         "last_updated": _isoformat(job.content_updated_at or job.created_at),
         "created_at": _isoformat(job.created_at),
     }
@@ -499,6 +508,9 @@ def environment_rows(
         if reading_ids
         else set()
     )
+    from simulate.services.public_benchmarks import superseded_latest_environment_ids
+
+    superseded_ids = superseded_latest_environment_ids(jobs)
     return [
         {
             **environment_row(
@@ -510,6 +522,7 @@ def environment_rows(
                     job, "simulation_run_count", run_counts.get(job.id, 0)
                 ),
                 sources_reading=getattr(job, "sources_reading", job.id in reading),
+                superseded_ids=superseded_ids,
             ),
             "agent": agents.get(job.run_test_id),
             "last_run": last_runs.get(job.last_execution_id),

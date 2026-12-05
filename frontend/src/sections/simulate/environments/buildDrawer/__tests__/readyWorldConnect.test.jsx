@@ -7,6 +7,21 @@ import ReadyEnvironmentPanel from "../starts/ReadyEnvironmentPanel";
 
 const { fit } = vi.hoisted(() => ({ fit: vi.fn(() => ({})) }));
 vi.mock("src/api/harness/releases", () => ({ useHarnessReleaseFit: fit }));
+// The GitHub install runs in its own window; the page itself never navigates.
+const installWindow = vi.hoisted(() => ({
+  status: "idle",
+  error: null,
+  open: vi.fn(),
+  focus: vi.fn(),
+  dismiss: vi.fn(),
+}));
+vi.mock(
+  "src/sections/settings/integrations/useGitHubInstallWindow",
+  async (original) => ({
+    ...(await original()),
+    default: () => installWindow,
+  }),
+);
 vi.mock("src/auth/hooks", async (original) => ({
   ...(await original()),
   useAuthContext: () => ({ role: "Member" }),
@@ -207,25 +222,23 @@ it("does not select an incompatible saved agent", async () => {
   });
 });
 
-it("installs the GitHub App in its own window, staying on the same world", async () => {
-  const popup = { location: {}, closed: false, close: vi.fn() };
-  const open = vi.spyOn(window, "open").mockReturnValue(popup);
-  const post = vi.spyOn(axios, "post").mockResolvedValue({
-    data: { result: { install_url: "https://github.com/apps/x/new" } },
-  });
-  window.history.replaceState({}, "", `${route}&connectReady=github`);
+it("installs GitHub in its own window and keeps the same world open", async () => {
+  window.history.replaceState(
+    {},
+    "",
+    `${route}&connectReady=github&github=cancelled`,
+  );
+  installWindow.open.mockClear();
   mount("chat", "world");
   fireEvent.click(
     await screen.findByRole("button", { name: "Install GitHub App" }),
   );
-  expect(open).toHaveBeenCalledTimes(1);
-  await waitFor(() =>
-    expect(popup.location.href).toBe("https://github.com/apps/x/new"),
-  );
-  expect(post).toHaveBeenCalledWith(endpoints.integrations.github.install, {});
-  expect(window.location.pathname + window.location.search).toBe(
-    `${route}&connectReady=github`,
-  );
-  expect(screen.getByText(/Finish in the GitHub window/)).toBeVisible();
-  open.mockRestore();
+  expect(installWindow.open).toHaveBeenCalledTimes(1);
+  // No redirect away and back: the drawer stays on this world's connect step.
+  expect(window.location.pathname).toBe("/dashboard/simulate/environments");
+  const params = new URLSearchParams(window.location.search);
+  expect(params.get("build")).toBe("world:release:start");
+  expect(params.get("keep")).toBe("yes");
+  expect(params.get("connectReady")).toBe("github");
+  expect(params.get("return_to")).toBeNull();
 });
