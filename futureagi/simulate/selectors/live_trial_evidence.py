@@ -50,6 +50,10 @@ from simulate.selectors.live_run import (
     _TrialEventState,
     derive_live_run_status,
 )
+from simulate.services.alk_simulate_ingestion import (
+    _HARNESS_EVAL_NAMESPACE,
+)
+from simulate.services.harness_eval_suggestions import is_required
 from simulate.services.hosted_harness_ingestion import (
     UNVERIFIED_KEY,
     WORLD_ACTIONS_KEY,
@@ -110,7 +114,6 @@ _SUB_GOAL_RESULT_MAP: dict[str, LiveTrialSubGoalResult] = {
     "unmeasured": LiveTrialSubGoalResult.UNMEASURED,
     "pending": LiveTrialSubGoalResult.PENDING,
 }
-_HARNESS_EVAL_NAMESPACE = uuid.UUID("72a9069a-293c-4f7c-b3a4-d2d2a799f49e")
 _HTTP_URL_SCHEMES: frozenset[str] = frozenset({"http", "https"})
 _AGENT_ACTOR_ID = "agent"
 
@@ -290,9 +293,28 @@ def _build_live_trial_evidence(
     run_status = derive_live_run_status(execution, job)
     is_terminal_run = run_status in TERMINAL_LIVE_RUN_STATUSES
 
+    eval_configs = _load_eval_configs(execution)
+    eval_specs: dict[str, EvalScoringSpec] = {}
+    has_stale_prior_receipt = (
+        job is not None
+        and not is_final
+        and bool(call_metadata.get("hosted_harness_receipt"))
+    )
+    planned_metadata = {} if has_stale_prior_receipt else call_metadata
+    planned_subgoals = _resolve_planned_subgoals(
+        job=job,
+        call_execution=call_execution,
+        call_metadata=planned_metadata,
+        harness_execution=harness_execution,
+        registration=registration,
+    )
+    planned_evals = _resolve_planned_harness_evals(
+        job=job,
+        call_execution=call_execution,
+        call_metadata=planned_metadata,
+    )
+
     if is_final:
-        eval_configs = _load_eval_configs_if_needed(execution, call_execution)
-        eval_specs: dict[str, EvalScoringSpec] = {}
         if receipt is not None:
             trial_state, _verdict, _reason, _started_at, _ended_at, _turn_count = (
                 _project_from_receipt(
@@ -331,6 +353,7 @@ def _build_live_trial_evidence(
             graded_body=graded_body,
             call_metadata=call_metadata,
             has_receipt=receipt is not None,
+            planned_subgoals=planned_subgoals,
         )
         evals = _project_evals(
             execution=execution,
@@ -338,6 +361,8 @@ def _build_live_trial_evidence(
             graded_body=graded_body,
             eval_configs=eval_configs,
             eval_specs=eval_specs,
+            has_receipt=receipt is not None,
+            planned_evals=planned_evals,
         )
         recording = _project_recording(
             call_execution=call_execution,
@@ -384,9 +409,25 @@ def _build_live_trial_evidence(
             run_status=run_status,
             is_terminal_run=is_terminal_run,
             job=job,
-            eval_configs={},
-            eval_specs={},
+            eval_configs=eval_configs,
+            eval_specs=eval_specs,
         )
+    )
+    subgoals = _project_subgoals(
+        graded_body={},
+        call_metadata=planned_metadata,
+        has_receipt=False,
+        planned_subgoals=planned_subgoals,
+    )
+    evals = _project_evals(
+        execution=execution,
+        call_execution=call_execution,
+        graded_body={},
+        eval_configs=eval_configs,
+        eval_specs=eval_specs,
+        has_receipt=False,
+        planned_evals=planned_evals,
+        include_call_outputs=job is None,
     )
     agent = _resolve_agent(
         execution=execution,
@@ -406,8 +447,8 @@ def _build_live_trial_evidence(
     )
     return {
         "turns": turns,
-        "subgoals": [],
-        "evals": [],
+        "subgoals": subgoals,
+        "evals": evals,
         "recording": None,
         "listen": listen,
         "final": False,
@@ -1738,77 +1779,210 @@ def _graded_receipt_body(
     return stored_receipt if isinstance(stored_receipt, Mapping) else {}
 
 
+def _extract_named_item(item: Any) -> str | None:
+    if isinstance(item, Mapping):
+        raw_name = item.get("name")
+        if isinstance(raw_name, str) and raw_name.strip():
+            return raw_name.strip()[:_MAX_NAME_LENGTH]
+        return None
+    if isinstance(item, str) and item.strip():
+        return item.strip()[:_MAX_NAME_LENGTH]
+    return None
+
+
+def _resolve_planned_subgoals(
+    *,
+    job: HostedHarnessJob | None,
+    call_execution: CallExecution,
+    call_metadata: Mapping[str, Any],
+    harness_execution: HostedHarnessExecution | None,
+    registration: HostedHarnessScenario | None,
+) -> list[Any]:
+    explicit_empty_scenario_subgoals = False
+
+    if harness_execution is not None:
+        source_subgoals = harness_execution.source_scenario.sub_goals
+        if isinstance(source_subgoals, list):
+            if source_subgoals:
+                return list(source_subgoals)
+            explicit_empty_scenario_subgoals = True
+
+    if registration is not None:
+        registration_subgoals = registration.sub_goals
+        if isinstance(registration_subgoals, list):
+            if registration_subgoals:
+                return list(registration_subgoals)
+            explicit_empty_scenario_subgoals = True
+
+    metadata_subgoals = call_metadata.get("sub_goals")
+    if isinstance(metadata_subgoals, list) and metadata_subgoals:
+        return list(metadata_subgoals)
+
+    if call_execution.scenario_id is not None:
+        scenario_metadata = _as_mapping(call_execution.scenario.metadata)
+        scenario_subgoals = scenario_metadata.get("sub_goals")
+        if isinstance(scenario_subgoals, list) and scenario_subgoals:
+            return list(scenario_subgoals)
+
+    if job is not None:
+        payload = _as_mapping(job.payload)
+        payload_metadata = _as_mapping(payload.get("metadata"))
+        for candidate in (payload_metadata.get("sub_goals"), payload.get("sub_goals")):
+            if isinstance(candidate, list) and candidate:
+                return list(candidate)
+
+        if (
+            not explicit_empty_scenario_subgoals
+            and job.environment_version_id is not None
+        ):
+            env_version = job.environment_version
+            if env_version is not None:
+                version_subgoals = _as_mapping(env_version.documents).get("sub_goals")
+                if isinstance(version_subgoals, list) and version_subgoals:
+                    return list(version_subgoals)
+
+    return []
+
+
+def _resolve_planned_harness_evals(
+    *,
+    job: HostedHarnessJob | None,
+    call_execution: CallExecution,
+    call_metadata: Mapping[str, Any],
+) -> list[Any]:
+    candidates: list[Any] = []
+    metadata_evals = call_metadata.get("evaluations")
+    if isinstance(metadata_evals, list):
+        candidates.extend(metadata_evals)
+
+    if call_execution.scenario_id is not None:
+        scenario_evals = _as_mapping(call_execution.scenario.metadata).get(
+            "evaluations"
+        )
+        if isinstance(scenario_evals, list):
+            candidates.extend(scenario_evals)
+
+    if job is not None:
+        payload = _as_mapping(job.payload)
+        payload_metadata = _as_mapping(payload.get("metadata"))
+        for source in (
+            payload_metadata.get("evaluations"),
+            payload.get("evaluations"),
+        ):
+            if isinstance(source, list):
+                candidates.extend(source)
+
+    return candidates
+
+
+def _pending_subgoal_entry(name: str) -> LiveTrialSubGoal:
+    return {
+        "name": name,
+        "passed": None,
+        "result": LiveTrialSubGoalResult.PENDING.value,
+        "reason": None,
+        "judged": False,
+    }
+
+
 def _project_subgoals(
     *,
     graded_body: Mapping[str, Any],
     call_metadata: Mapping[str, Any],
     has_receipt: bool,
+    planned_subgoals: Sequence[Any] = (),
 ) -> list[LiveTrialSubGoal]:
     raw_subgoals = graded_body.get("sub_goals")
     if not isinstance(raw_subgoals, list) and not has_receipt:
         raw_subgoals = call_metadata.get("sub_goals")
-    if not isinstance(raw_subgoals, list):
-        return []
 
     subgoals: list[LiveTrialSubGoal] = []
-    for item in raw_subgoals:
-        if isinstance(item, Mapping):
-            raw_name = item.get("name")
-            if not isinstance(raw_name, str) or not raw_name.strip():
+    seen_names: set[str] = set()
+
+    if isinstance(raw_subgoals, list):
+        for item in raw_subgoals:
+            if isinstance(item, Mapping):
+                name = _extract_named_item(item)
+                if name is None or name in seen_names:
+                    continue
+                seen_names.add(name)
+                raw_result = sub_goal_result(dict(item))
+                mapped_result = _SUB_GOAL_RESULT_MAP.get(
+                    str(raw_result or "").strip().lower(),
+                    LiveTrialSubGoalResult.PENDING,
+                )
+                passed = (
+                    True
+                    if mapped_result == LiveTrialSubGoalResult.PASSED
+                    else False
+                    if mapped_result == LiveTrialSubGoalResult.FAILED
+                    else None
+                )
+                raw_reason = item.get("reason")
+                reason = (
+                    raw_reason
+                    if isinstance(raw_reason, str) and raw_reason.strip()
+                    else None
+                )
+                subgoals.append(
+                    {
+                        "name": name,
+                        "passed": passed,
+                        "result": mapped_result.value,
+                        "reason": reason,
+                        "judged": bool(item.get("judged", False)),
+                    }
+                )
+            else:
+                name = _extract_named_item(item)
+                if name is None or name in seen_names:
+                    continue
+                seen_names.add(name)
+                subgoals.append(_pending_subgoal_entry(name))
+
+    planned_names: list[str] = []
+    seen_planned: set[str] = set()
+    for item in planned_subgoals:
+        name = _extract_named_item(item)
+        if name is None or name in seen_planned:
+            continue
+        seen_planned.add(name)
+        planned_names.append(name)
+
+    should_merge_planned = not has_receipt or bool(seen_names & seen_planned)
+    if should_merge_planned:
+        for name in planned_names:
+            if name in seen_names:
                 continue
-            raw_result = sub_goal_result(dict(item))
-            mapped_result = _SUB_GOAL_RESULT_MAP.get(
-                str(raw_result or "").strip().lower(),
-                LiveTrialSubGoalResult.PENDING,
-            )
-            passed = (
-                True
-                if mapped_result == LiveTrialSubGoalResult.PASSED
-                else False
-                if mapped_result == LiveTrialSubGoalResult.FAILED
-                else None
-            )
-            raw_reason = item.get("reason")
-            reason = (
-                raw_reason
-                if isinstance(raw_reason, str) and raw_reason.strip()
-                else None
-            )
-            subgoals.append(
-                {
-                    "name": raw_name.strip()[:_MAX_NAME_LENGTH],
-                    "passed": passed,
-                    "result": mapped_result.value,
-                    "reason": reason,
-                    "judged": bool(item.get("judged", False)),
-                }
-            )
-        elif isinstance(item, str) and item.strip():
-            subgoals.append(
-                {
-                    "name": item.strip()[:_MAX_NAME_LENGTH],
-                    "passed": None,
-                    "result": LiveTrialSubGoalResult.PENDING.value,
-                    "reason": None,
-                    "judged": False,
-                }
-            )
+            seen_names.add(name)
+            subgoals.append(_pending_subgoal_entry(name))
+
     return subgoals
 
 
-def _load_eval_configs_if_needed(
+def _load_eval_configs(
     execution: TestExecution,
-    call_execution: CallExecution,
 ) -> dict[str, SimulateEvalConfig]:
-    if not call_execution.eval_outputs:
-        return {}
     return {
         str(config.id): config
         for config in SimulateEvalConfig.no_workspace_objects.filter(
             run_test_id=execution.run_test_id,
             deleted=False,
-        ).select_related("eval_template")
+        )
+        .select_related("eval_template")
+        .order_by("created_at", "id")
     }
+
+
+def _eval_config_display_name(config: SimulateEvalConfig) -> str:
+    raw_name = config.name
+    if isinstance(raw_name, str) and raw_name.strip():
+        return raw_name.strip()[:_MAX_NAME_LENGTH]
+    if config.eval_template_id is not None:
+        template_name = config.eval_template.name
+        if isinstance(template_name, str) and template_name.strip():
+            return template_name.strip()[:_MAX_NAME_LENGTH]
+    return str(config.id)[:_MAX_NAME_LENGTH]
 
 
 def _project_evals(
@@ -1818,6 +1992,9 @@ def _project_evals(
     graded_body: Mapping[str, Any],
     eval_configs: dict[str, SimulateEvalConfig],
     eval_specs: dict[str, EvalScoringSpec],
+    has_receipt: bool = False,
+    planned_evals: Sequence[Any] = (),
+    include_call_outputs: bool = True,
 ) -> list[LiveTrialEval]:
     raw_receipt_subgoals = graded_body.get("sub_goals")
     subgoal_names = {
@@ -1846,7 +2023,7 @@ def _project_evals(
 
     raw_outputs = (
         dict(iter_live_eval_outputs(call_execution.eval_outputs, set(eval_configs)))
-        if call_execution.eval_outputs
+        if include_call_outputs and call_execution.eval_outputs
         else {}
     )
     computed_rows = (
@@ -1854,6 +2031,8 @@ def _project_evals(
     )
 
     projected: list[LiveTrialEval] = []
+    seen_eval_ids: set[str] = set()
+    seen_eval_names: set[str] = set()
     seen_harness_eval_names: set[str] = set()
 
     for row in computed_rows:
@@ -1875,6 +2054,8 @@ def _project_evals(
 
         if is_harness:
             seen_harness_eval_names.add(name)
+        seen_eval_ids.add(eval_id)
+        seen_eval_names.add(name)
 
         eval_kind = _resolve_eval_kind(raw_kind=raw_kind, raw_entry=raw_entry)
         normalized_status = (
@@ -1926,6 +2107,9 @@ def _project_evals(
                 f"{execution.run_test_id}:{raw_kind or eval_kind.value}:{name}",
             )
         )
+        seen_eval_ids.add(eval_id)
+        seen_eval_names.add(name)
+        seen_harness_eval_names.add(name)
         raw_score = item.get("score")
         score = (
             round(float(raw_score), 4)
@@ -1953,6 +2137,60 @@ def _project_evals(
                 "required": False,
             }
         )
+
+    for config_id, config in eval_configs.items():
+        if config_id in seen_eval_ids:
+            continue
+        display_name = _eval_config_display_name(config)
+        seen_eval_ids.add(config_id)
+        seen_eval_names.add(display_name)
+        projected.append(
+            {
+                "id": config_id[:_MAX_NAME_LENGTH],
+                "name": display_name,
+                "kind": LiveTrialEvalKind.EVALUATION.value,
+                "score": None,
+                "passed": None,
+                "reason": None,
+                "status": "pending",
+                "required": is_required(config),
+            }
+        )
+
+    if not has_receipt:
+        for item in planned_evals:
+            planned_name = _extract_named_item(item)
+            if (
+                planned_name is None
+                or planned_name in seen_harness_eval_names
+                or planned_name in seen_eval_names
+                or planned_name in subgoal_names
+            ):
+                continue
+            item_mapping = _as_mapping(item)
+            raw_kind = str(item_mapping.get("kind") or "").strip().lower()
+            eval_kind = _resolve_eval_kind(raw_kind=raw_kind, raw_entry=item_mapping)
+            eval_id = str(
+                uuid.uuid5(
+                    _HARNESS_EVAL_NAMESPACE,
+                    f"{execution.run_test_id}:{raw_kind or eval_kind.value}:{planned_name}",
+                )
+            )
+            seen_eval_ids.add(eval_id)
+            seen_eval_names.add(planned_name)
+            seen_harness_eval_names.add(planned_name)
+            projected.append(
+                {
+                    "id": eval_id[:_MAX_NAME_LENGTH],
+                    "name": planned_name,
+                    "kind": eval_kind.value,
+                    "score": None,
+                    "passed": None,
+                    "reason": None,
+                    "status": "pending",
+                    "required": bool(item_mapping.get("required", False)),
+                }
+            )
 
     return projected
 

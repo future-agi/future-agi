@@ -675,6 +675,369 @@ class TestLiveTrialEvidencePreReceipt:
         assert len(payload["turns"]) == 1
         assert payload["turns"][0]["text"] == "Newer live_seq text wins."
 
+    def test_running_trial_populates_planned_subgoals_and_configured_evals_then_updates_on_receipt(
+        self, auth_client, organization, workspace
+    ):
+        job, attempt, executions = _create_vapi_running_job(
+            organization, workspace, key_prefix="live-pending-rail"
+        )
+        target = executions[0]
+        call_execution = target.call_execution
+
+        source_scenario = target.source_scenario
+        source_scenario.sub_goals = [
+            "Verify account ownership",
+            {"name": "Confirm refund policy"},
+        ]
+        source_scenario.save(update_fields=["sub_goals", "updated_at"])
+
+        job.payload = {
+            **(job.payload or {}),
+            "metadata": {
+                **((job.payload or {}).get("metadata") or {}),
+                "evaluations": [
+                    {"name": "Disclosure spoken", "kind": "checkpoint"},
+                    "Response accuracy",
+                ],
+            },
+        }
+        job.save(update_fields=["payload", "updated_at"])
+
+        required_template = EvalTemplate.objects.create(
+            name=f"Policy Adherence {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            config={"output": "Pass/Fail"},
+        )
+        optional_template = EvalTemplate.objects.create(
+            name=f"Tone Quality {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            config={"output": "Score"},
+        )
+        deleted_template = EvalTemplate.objects.create(
+            name=f"Deleted Check {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            config={"output": "Pass/Fail"},
+        )
+        required_config = SimulateEvalConfig.objects.create(
+            run_test=job.test_execution.run_test,
+            eval_template=required_template,
+            name="Policy adherence",
+            mapping={},
+            config={"required": True},
+        )
+        optional_config = SimulateEvalConfig.objects.create(
+            run_test=job.test_execution.run_test,
+            eval_template=optional_template,
+            name="",
+            mapping={},
+            config={},
+        )
+        SimulateEvalConfig.objects.create(
+            run_test=job.test_execution.run_test,
+            eval_template=deleted_template,
+            name="Deleted eval",
+            mapping={},
+            config={},
+            deleted=True,
+        )
+
+        ingest_event_batch(
+            attempt,
+            [
+                _make_signed_event(
+                    attempt,
+                    sequence=1,
+                    event_type=LiveViewEventType.SCENARIO_STARTED.value,
+                    stage="running",
+                    payload={"scenario_key": target.execution_key},
+                ),
+                _make_signed_event(
+                    attempt,
+                    sequence=2,
+                    event_type=LiveViewEventType.SCENARIO_TURN.value,
+                    stage="running",
+                    payload=_make_turn_payload(
+                        scenario_key=target.execution_key,
+                        turn=0,
+                        text="Hello, checking on my refund.",
+                    ),
+                ),
+            ],
+        )
+
+        # 1) Pre-receipt while running: planned sub-goals & configured evals appear as pending.
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            live_response = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_execution.id)
+            )
+        assert live_response.status_code == status.HTTP_200_OK
+        live_payload = live_response.json()
+        _assert_valid_evidence(live_payload)
+
+        assert live_payload["final"] is False
+        assert live_payload["subgoals"] == [
+            {
+                "name": "Verify account ownership",
+                "passed": None,
+                "result": LiveTrialSubGoalResult.PENDING.value,
+                "reason": None,
+                "judged": False,
+            },
+            {
+                "name": "Confirm refund policy",
+                "passed": None,
+                "result": LiveTrialSubGoalResult.PENDING.value,
+                "reason": None,
+                "judged": False,
+            },
+        ]
+        live_eval_by_name = {item["name"]: item for item in live_payload["evals"]}
+        assert set(live_eval_by_name.keys()) == {
+            "Policy adherence",
+            optional_template.name,
+            "Disclosure spoken",
+            "Response accuracy",
+        }
+        assert live_eval_by_name["Policy adherence"] == {
+            "id": str(required_config.id),
+            "name": "Policy adherence",
+            "kind": LiveTrialEvalKind.EVALUATION.value,
+            "score": None,
+            "passed": None,
+            "reason": None,
+            "status": "pending",
+            "required": True,
+        }
+        assert live_eval_by_name[optional_template.name] == {
+            "id": str(optional_config.id),
+            "name": optional_template.name,
+            "kind": LiveTrialEvalKind.EVALUATION.value,
+            "score": None,
+            "passed": None,
+            "reason": None,
+            "status": "pending",
+            "required": False,
+        }
+        assert (
+            live_eval_by_name["Disclosure spoken"]["kind"]
+            == LiveTrialEvalKind.CHECKPOINT.value
+        )
+        assert live_eval_by_name["Disclosure spoken"]["status"] == "pending"
+        assert live_eval_by_name["Disclosure spoken"]["score"] is None
+        assert live_eval_by_name["Disclosure spoken"]["passed"] is None
+        assert live_eval_by_name["Response accuracy"]["status"] == "pending"
+
+        # 2) Receipt lands with partial sub-goal grading + harness eval + scored required platform eval.
+        receipt = _make_signed_receipt(
+            attempt,
+            target,
+            receipt_status="passed",
+            call_payload={
+                "started_at": timezone.now().isoformat().replace("+00:00", "Z"),
+                "ended_at": (timezone.now() + timedelta(seconds=15))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "duration_ms": 15000,
+                "turns": 1,
+                "recording_artifacts": [],
+            },
+            sub_goals=[
+                {
+                    "name": "Verify account ownership",
+                    "held": True,
+                    "verdict": "pass",
+                    "reason": "Verified customer identity.",
+                    "judged": False,
+                },
+            ],
+        )
+        receipt["evaluations"] = [
+            {
+                "name": "Disclosure spoken",
+                "kind": "checkpoint",
+                "passed": True,
+                "reason": "Stated disclosure verbatim.",
+            },
+        ]
+        receipt["digest"] = canonical_digest(
+            {key: value for key, value in receipt.items() if key != "digest"}
+        )
+        ingest_result_receipt(attempt, receipt, replay_usage=False)
+
+        call_execution.refresh_from_db()
+        call_execution.eval_outputs = {
+            **(call_execution.eval_outputs or {}),
+            str(required_config.id): {
+                "name": "Policy adherence",
+                "output": "Passed",
+                "reason": "Held refund policy.",
+                "status": "completed",
+            },
+        }
+        call_execution.save(update_fields=["eval_outputs", "updated_at"])
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            final_response = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_execution.id)
+            )
+        assert final_response.status_code == status.HTTP_200_OK
+        final_payload = final_response.json()
+        _assert_valid_evidence(final_payload)
+
+        assert final_payload["final"] is True
+        # Partially graded planned sub-goals preserve the ungraded planned goal as pending.
+        assert final_payload["subgoals"] == [
+            {
+                "name": "Verify account ownership",
+                "passed": True,
+                "result": LiveTrialSubGoalResult.PASSED.value,
+                "reason": "Verified customer identity.",
+                "judged": False,
+            },
+            {
+                "name": "Confirm refund policy",
+                "passed": None,
+                "result": LiveTrialSubGoalResult.PENDING.value,
+                "reason": None,
+                "judged": False,
+            },
+        ]
+        final_eval_by_name = {item["name"]: item for item in final_payload["evals"]}
+        assert final_eval_by_name["Policy adherence"]["status"] == "succeeded"
+        assert final_eval_by_name["Policy adherence"]["passed"] is True
+        assert final_eval_by_name["Policy adherence"]["required"] is True
+        assert final_eval_by_name["Disclosure spoken"]["status"] == "succeeded"
+        assert final_eval_by_name["Disclosure spoken"]["passed"] is True
+        # Stable deterministic ID across pending -> graded transition.
+        assert (
+            final_eval_by_name["Disclosure spoken"]["id"]
+            == live_eval_by_name["Disclosure spoken"]["id"]
+        )
+        # Configured platform eval still awaiting async scoring stays pending.
+        assert final_eval_by_name[optional_template.name] == {
+            "id": str(optional_config.id),
+            "name": optional_template.name,
+            "kind": LiveTrialEvalKind.EVALUATION.value,
+            "score": None,
+            "passed": None,
+            "reason": None,
+            "status": "pending",
+            "required": False,
+        }
+
+    def test_rerun_reverts_subgoals_and_evals_to_pending_without_leaking_prior_attempt_scores(
+        self, auth_client, organization, workspace
+    ):
+        job, attempt_1, executions = _create_vapi_running_job(
+            organization, workspace, key_prefix="rerun-pending-reset"
+        )
+        target = executions[0]
+        call_execution = target.call_execution
+        target.source_scenario.sub_goals = ["Verify identity"]
+        target.source_scenario.save(update_fields=["sub_goals", "updated_at"])
+
+        template = EvalTemplate.objects.create(
+            name=f"Accuracy {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            config={"output": "Pass/Fail"},
+        )
+        eval_config = SimulateEvalConfig.objects.create(
+            run_test=job.test_execution.run_test,
+            eval_template=template,
+            name="Accuracy check",
+            mapping={},
+            config={"required": True},
+        )
+
+        receipt_1 = _make_signed_receipt(
+            attempt_1,
+            target,
+            receipt_status="failed",
+            call_payload={
+                "started_at": timezone.now().isoformat().replace("+00:00", "Z"),
+                "ended_at": (timezone.now() + timedelta(seconds=10))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "duration_ms": 10000,
+                "turns": 1,
+                "recording_artifacts": [],
+            },
+            sub_goals=[
+                {
+                    "name": "Verify identity",
+                    "held": False,
+                    "verdict": "fail",
+                    "reason": "Attempt 1 failed.",
+                    "judged": False,
+                }
+            ],
+        )
+        ingest_result_receipt(attempt_1, receipt_1, replay_usage=False)
+        call_execution.refresh_from_db()
+        call_execution.eval_outputs = {
+            **(call_execution.eval_outputs or {}),
+            str(eval_config.id): {
+                "name": "Accuracy check",
+                "output": "Failed",
+                "reason": "Attempt 1 failed eval.",
+                "status": "completed",
+            },
+        }
+        call_execution.save(update_fields=["eval_outputs", "updated_at"])
+
+        job.payload = {
+            **(job.payload or {}),
+            "metadata": {
+                **((job.payload or {}).get("metadata") or {}),
+                RERUN_EXECUTION_KEYS: [target.execution_key],
+                "attempt_cycle_start": 2,
+            },
+        }
+        job.save(update_fields=["payload", "updated_at"])
+        attempt_2 = register_attempt(job.id, endpoint_base_url=BASE_URL).attempt
+        ingest_event_batch(
+            attempt_2,
+            [
+                _make_signed_event(
+                    attempt_2,
+                    sequence=1,
+                    event_type=LiveViewEventType.SCENARIO_STARTED.value,
+                    stage="running",
+                    payload={"scenario_key": target.execution_key},
+                ),
+            ],
+        )
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            response = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_execution.id)
+            )
+        assert response.status_code == status.HTTP_200_OK
+        payload = response.json()
+        _assert_valid_evidence(payload)
+        assert payload["final"] is False
+        assert payload["subgoals"] == [
+            {
+                "name": "Verify identity",
+                "passed": None,
+                "result": LiveTrialSubGoalResult.PENDING.value,
+                "reason": None,
+                "judged": False,
+            }
+        ]
+        assert payload["evals"] == [
+            {
+                "id": str(eval_config.id),
+                "name": "Accuracy check",
+                "kind": LiveTrialEvalKind.EVALUATION.value,
+                "score": None,
+                "passed": None,
+                "reason": None,
+                "status": "pending",
+                "required": True,
+            }
+        ]
+
     def test_listen_stub_reports_accurate_reasons_without_leaking_urls(
         self, auth_client, organization, workspace
     ):

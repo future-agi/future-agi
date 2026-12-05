@@ -268,6 +268,42 @@ export default function LiveRunView({
     pollFallback: Boolean(liveRun?.isPollingFallback),
   });
 
+  const activeTrialState = activeTrial?.state ?? null;
+  const activeTrialVerdict = activeTrial?.verdict ?? null;
+  const previousTrialProgressRef = useRef({
+    trialId: activeTrialId,
+    state: activeTrialState,
+    verdict: activeTrialVerdict,
+  });
+  const refetchTrialEvidence = trialEvidence.refetch;
+  const isTrialEvidenceFinal = trialEvidence.isFinal;
+
+  useEffect(() => {
+    const previous = previousTrialProgressRef.current;
+    previousTrialProgressRef.current = {
+      trialId: activeTrialId,
+      state: activeTrialState,
+      verdict: activeTrialVerdict,
+    };
+    if (!activeTrialId || previous.trialId !== activeTrialId) {
+      return;
+    }
+    const stateChanged = previous.state !== activeTrialState;
+    const verdictChanged = previous.verdict !== activeTrialVerdict;
+    if (!stateChanged && !verdictChanged) {
+      return;
+    }
+    if (!isTrialEvidenceFinal || verdictChanged) {
+      refetchTrialEvidence?.();
+    }
+  }, [
+    activeTrialId,
+    activeTrialState,
+    activeTrialVerdict,
+    isTrialEvidenceFinal,
+    refetchTrialEvidence,
+  ]);
+
   if (!run) {
     if (isLoading) {
       return <LiveRunLoadingShell onBack={onBack} />;
