@@ -506,7 +506,6 @@ def _run_standalone_eval(
         logger.exception(
             "standalone_eval_save_failed",
             eval_template_id=str(eval_template.id),
-            eval_template_name=eval_template.name,
             user_id=str(user.id),
         )
         skipped_step = SKIPPED_STEP_NOT_STORED
