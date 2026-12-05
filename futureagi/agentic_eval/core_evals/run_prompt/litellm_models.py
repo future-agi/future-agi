@@ -268,6 +268,9 @@ class LiteLLMModelManager:
         its own transport (Jev's System One API) can't pick up a custom model's
         credentials by name.
         """
+        # With no workspace, the organization's default workspace key is tried
+        # first, then the organization-level key. This order is intended: an
+        # organization whose only key is in its default workspace keeps working.
         if not workspace_id:
             workspace_id = self._resolve_default_workspace_id(organization_id)
 
@@ -325,21 +328,41 @@ class LiteLLMModelManager:
         org-level key (workspace unset). Keys can be saved without a
         workspace (e.g. added before a workspace was selected), so a
         strict workspace-only match would miss a key that's clearly
-        configured for the org."""
+        configured for the org.
+
+        Both lookups name their scope explicitly and bypass the request's
+        workspace context (``no_workspace_objects``): the default manager
+        narrows to the current workspace, which hid the org-level fallback
+        in every non-default workspace. Duplicate rows at one scope resolve
+        to the most recently saved one.
+
+        A workspace that is not in ``organization_id`` gets no key at all,
+        not that organization's fallback: the pair names no real scope (for
+        example a caller that paired a user's profile organization with the
+        request's workspace in another organization), and falling back would
+        run one organization's work on another's key."""
+        rows = ApiKey.no_workspace_objects.filter(
+            organization_id=organization_id, provider=provider
+        ).order_by("-updated_at", "-created_at", "-id")
         if workspace_id:
-            entry = ApiKey.objects.filter(
-                organization_id=organization_id,
+            if not Workspace.objects.filter(
+                id=workspace_id, organization_id=organization_id
+            ).exists():
+                logger.warning(
+                    "provider_key_workspace_outside_organization",
+                    organization_id=str(organization_id),
+                    workspace_id=str(workspace_id),
+                    provider=provider,
+                )
+                return None
+            entry = rows.filter(
                 workspace_id=workspace_id,
-                provider=provider,
+                workspace__organization_id=organization_id,
             ).first()
             if entry is not None:
                 return entry
 
-        return ApiKey.objects.filter(
-            organization_id=organization_id,
-            workspace_id__isnull=True,
-            provider=provider,
-        ).first()
+        return rows.filter(workspace_id__isnull=True).first()
 
     def get_provider(self, model_name, organization_id=None, workspace_id=None):
         provider = None
