@@ -383,10 +383,14 @@ def _create_evaluation(
     span_id,
     *,
     workspace=None,
+    on_created=None,
 ):
     """
     Create an evaluation object in the database to store the result of the evaluation.
     This result can be retrieved later for analysis.
+
+    ``on_created`` is called with the row as soon as it exists (the
+    Idempotency-Key claim records the id before anything later can fail).
     """
     from tfc.middleware.workspace_context import get_current_organization
 
@@ -419,6 +423,8 @@ def _create_evaluation(
             else None
         ),
     )
+    if on_created is not None:
+        on_created(evaluation)
 
     if error_localizer_enabled:
         error_localize = trigger_error_localization_for_standalone(evaluation)
@@ -439,8 +445,14 @@ def _run_standalone_eval(
     trace_eval,
     custom_eval_name,
     span_id,
+    on_evaluation_created=None,
+    on_charged=None,
 ):
     result = _run_eval(eval_template, inputs, model, user, workspace, eval_config)
+    if on_charged is not None:
+        # The run is logged as a success and its usage emitted; the
+        # Idempotency-Key claim must not be freed after this point.
+        on_charged()
     evaluation = _create_evaluation(
         eval_template,
         inputs,
@@ -452,6 +464,7 @@ def _run_standalone_eval(
         custom_eval_name,
         span_id,
         workspace=workspace,
+        on_created=on_evaluation_created,
     )
     formatted_result = _format_standalone_eval_result(
         eval_template, result, evaluation.id
@@ -472,6 +485,8 @@ def _run_batched_standalone_eval(
     trace_eval,
     custom_eval_name,
     span_id,
+    on_evaluation_created=None,
+    on_charged=None,
 ):
     results: list[Any] = []
     if not inputs or not isinstance(list(inputs.values())[0], list):
@@ -479,6 +494,16 @@ def _run_batched_standalone_eval(
 
     keys = list(inputs.keys())
     num_items = len(inputs[keys[0]])
+    # Only passed when set, so callers without an Idempotency-Key see the
+    # same call as before.
+    hook = {
+        name: callback
+        for name, callback in (
+            ("on_evaluation_created", on_evaluation_created),
+            ("on_charged", on_charged),
+        )
+        if callback is not None
+    }
 
     for i in range(num_items):
         input_item = {key: inputs[key][i] for key in keys}
@@ -494,6 +519,7 @@ def _run_batched_standalone_eval(
                 trace_eval,
                 custom_eval_name,
                 span_id,
+                **hook,
             )
         except EvaluationDenied as denial:
             denial.completed_results = results

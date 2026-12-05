@@ -26,6 +26,7 @@ def _handle_async_eval(
     is_batched,
     eval_config=None,
     error_localizer_enabled: bool = False,
+    on_evaluation_created=None,
 ):
     try:
         if is_batched:
@@ -40,6 +41,7 @@ def _handle_async_eval(
                 trace_eval,
                 eval_config,
                 error_localizer_enabled,
+                on_evaluation_created=on_evaluation_created,
             )
         else:
             result = _handle_single_async_eval(
@@ -53,6 +55,7 @@ def _handle_async_eval(
                 trace_eval,
                 eval_config,
                 error_localizer_enabled,
+                on_evaluation_created=on_evaluation_created,
             )
             result = [result]
 
@@ -73,6 +76,7 @@ def _handle_batched_async_eval(
     trace_eval,
     eval_config,
     error_localizer_enabled: bool = False,
+    on_evaluation_created=None,
 ):
     results = []
     if not inputs or not isinstance(list(inputs.values())[0], list):
@@ -94,6 +98,7 @@ def _handle_batched_async_eval(
             trace_eval,
             eval_config,
             error_localizer_enabled,
+            on_evaluation_created=on_evaluation_created,
         )
         results.append(result)
 
@@ -111,6 +116,7 @@ def _handle_single_async_eval(
     trace_eval,
     eval_config,
     error_localizer_enabled: bool = False,
+    on_evaluation_created=None,
 ):
     if trace_eval:
         trace_data = {"span_id": span_id, "custom_eval_name": custom_eval_name}
@@ -129,6 +135,10 @@ def _handle_single_async_eval(
         trace_data=trace_data,
         error_localizer_enabled=error_localizer_enabled,
     )
+    if on_evaluation_created is not None:
+        # Recorded before the workflow starts, so an in-flight
+        # Idempotency-Key replay can return this eval id.
+        on_evaluation_created(evaluation)
 
     # Start workflow immediately instead of waiting for polling
     try:
@@ -142,10 +152,15 @@ def _handle_single_async_eval(
         )
         # Don't fail the API call - evaluation will be picked up by fallback if needed
 
+    return _format_async_eval_result(eval_template, evaluation.id)
+
+
+def _format_async_eval_result(eval_template, evaluation_id):
+    """The per-item async response; an Idempotency-Key replay rebuilds it too."""
     return {
         "name": eval_template.name,
         "output_type": eval_template.config.get("output", "score"),
-        "eval_id": str(evaluation.id),
+        "eval_id": str(evaluation_id),
     }
 
 
