@@ -10,9 +10,10 @@ from decimal import Decimal, InvalidOperation
 
 import structlog
 from django.core.exceptions import EmptyResultSet
-from django.db import connection, models
-from django.db.models import F
+from django.db import connection, models, transaction
+from django.db.models import Case, DateTimeField, F, Value, When
 from django.db.models.functions import Cast
+from django.utils import timezone
 from django.utils.dateparse import parse_date
 
 from model_hub.models.develop_dataset import Column, Row
@@ -33,7 +34,7 @@ logger = structlog.get_logger(__name__)
 def is_fix_check_run(test_execution_id: uuid.UUID) -> bool:
     """Whether a fix started this run to check one of its versions. A check run is graded
     only once its fix has a winner, and never by the error localizer. A deleted job is still
-    its fix's check run, as accrue_check_run_eval_cost counts it."""
+    its fix's check run, as accrue_run_eval_cost counts it."""
     return HostedHarnessJob.all_objects.filter(
         test_execution_id=test_execution_id, fix_run__isnull=False
     ).exists()
@@ -44,20 +45,62 @@ def eval_source(test_execution_id: uuid.UUID, default: str = "simulate") -> str:
     return FIX_CHECK_RUN_EVAL_SOURCE if is_fix_check_run(test_execution_id) else default
 
 
-def accrue_check_run_eval_cost(test_execution_id, credits) -> None:
-    """Add what one platform eval of a fix's check run billed to that run, in billed US
-    dollars (a credit is $0.01). The eval has billed the organization already, so a failure
-    here is logged and the eval goes on."""
+def accrue_run_eval_cost(test_execution_id, credits) -> None:
+    """Add what one platform eval billed to its run, in US dollars (a credit is $0.01).
+
+    Applies to every hosted run (ordinary runs and fix check runs alike) as well as native
+    runs that track ``run_budget`` in ``TestExecution.execution_metadata``. If the run's cost
+    was already finalized, ``cost_adjusted_at`` is stamped so late usage is visible. The eval
+    has billed the organization already, so a failure here is logged and the eval goes on.
+    """
     usd = (Decimal(str(credits or 0)) * Decimal("0.01")).quantize(Decimal("0.0001"))
     if usd <= 0:
         return
     try:
-        HostedHarnessJob.all_objects.filter(
-            test_execution_id=test_execution_id, fix_run__isnull=False
-        ).update(fix_eval_cost_usd=F("fix_eval_cost_usd") + usd)
+        now = timezone.now()
+        updated = HostedHarnessJob._base_manager.filter(
+            test_execution_id=test_execution_id
+        ).update(
+            fix_eval_cost_usd=F("fix_eval_cost_usd") + usd,
+            cost_adjusted_at=Case(
+                When(cost_final_at__isnull=False, then=Value(now)),
+                default=F("cost_adjusted_at"),
+                output_field=DateTimeField(),
+            ),
+        )
+        if not updated:
+            from simulate.models.test_execution import TestExecution
+            from simulate.services.harness_usage import (
+                NATIVE_RUN_BUDGET_KEY,
+                is_cloud_billing_active,
+            )
+
+            with transaction.atomic():
+                execution = (
+                    TestExecution.no_workspace_objects.select_for_update()
+                    .filter(id=test_execution_id)
+                    .first()
+                )
+                if execution is None:
+                    return
+                metadata = dict(execution.execution_metadata or {})
+                budget = metadata.get(NATIVE_RUN_BUDGET_KEY)
+                if not isinstance(budget, dict):
+                    if not is_cloud_billing_active():
+                        return
+                    budget = {}
+                else:
+                    budget = dict(budget)
+                prev = Decimal(str(budget.get("eval_cost_usd") or "0"))
+                budget["eval_cost_usd"] = str((prev + usd).quantize(Decimal("0.0001")))
+                if budget.get("cost_final_at"):
+                    budget["cost_adjusted_at"] = now.isoformat()
+                metadata[NATIVE_RUN_BUDGET_KEY] = budget
+                execution.execution_metadata = metadata
+                execution.save(update_fields=["execution_metadata", "updated_at"])
     except Exception:
         logger.exception(
-            "agent_fix_eval_cost_not_counted",
+            "run_eval_cost_not_counted",
             test_execution_id=str(test_execution_id),
             usd=str(usd),
         )
