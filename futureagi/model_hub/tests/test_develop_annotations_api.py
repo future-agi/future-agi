@@ -1492,7 +1492,7 @@ class TestUserViewSet:
 
     @staticmethod
     def _workspace_member(
-        organization, workspace, *, email_prefix, org_row="active", **user_fields
+        organization, workspace, /, *, email_prefix, org_row="active", **user_fields
     ):
         """A user with an active workspace row and the given org-row state.
 
