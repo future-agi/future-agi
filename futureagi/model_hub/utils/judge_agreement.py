@@ -33,7 +33,13 @@ def _to_label(raw, kind, threshold):
     """
     value = parse_cell_value(raw)
     if isinstance(value, dict):
-        value = extract_eval_value(value)
+        is_choice = kind in ("choice", "multi_choice")
+        if is_choice and value.get("choice") is not None:
+            value = value["choice"]
+        elif is_choice and value.get("choices") is not None:
+            value = value["choices"]
+        else:
+            value = extract_eval_value(value)
     if value is None or isinstance(value, dict):
         return None
     if kind in ("pass_fail", "score"):

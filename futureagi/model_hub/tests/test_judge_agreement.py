@@ -95,6 +95,8 @@ class TestNormalisers:
         left = normalize_judge('["B", "A"]', "multi_choice")
         right = normalize_human("['A', 'B']", "multi_choice")
         assert left == right is not None
+        scored = '{"score": 0.5, "choices": ["B", "A"]}'
+        assert normalize_judge(scored, "multi_choice") == right
         assert left != normalize_human('["A"]', "multi_choice")
 
 
@@ -273,6 +275,77 @@ class TestJudgeAgreementApi:
         by_metric = result["slices"]["by_metric"]
         assert [(s["key"], s["n"]) for s in by_metric] == [(str(graph["metric"].id), 3)]
         assert result["slices"]["by_source"][0]["key"] == "dataset"
+
+    @pytest.mark.parametrize("human,accuracy", [("Good", 1.0), ("Bad", 0.0)])
+    def test_choice_scores_compare_labels(
+        self, auth_client, user, workspace, human, accuracy
+    ):
+        graph = _make_graph(
+            user.organization,
+            user,
+            workspace,
+            output="choices",
+            choices=["Good", "Bad"],
+            choice_scores={"Good": 0.7, "Bad": 0.0},
+        )
+        row, _ = _add_row(graph, '{"score": 0.7, "choice": "Good"}')
+        _add_feedback(user, workspace, graph, row, human)
+
+        result = _result(auth_client.get(_url(graph["template"].id)))
+        assert result["overall"]["n"] == 1
+        assert result["overall"]["categories"] == sorted({"Good", human})
+        assert result["overall"]["accuracy"] == accuracy
+
+    @pytest.mark.parametrize("deleted", ["dataset", "metric"])
+    def test_deleted_metric_or_dataset_is_excluded(
+        self, auth_client, user, workspace, graph, deleted
+    ):
+        row, _ = _add_row(graph, "Passed")
+        _add_feedback(user, workspace, graph, row, "passed")
+        graph[deleted].delete()
+
+        result = _result(auth_client.get(_url(graph["template"].id)))
+        assert result["n_feedback"] == 0
+        assert result["n_pairs"] == 0
+
+    def test_experiment_join_uses_live_snapshot_cell(
+        self, auth_client, user, workspace, graph
+    ):
+        snapshot = Dataset.objects.create(
+            name="Agreement snapshot",
+            organization=user.organization,
+            workspace=workspace,
+            source=DatasetSourceChoices.EXPERIMENT_SNAPSHOT.value,
+        )
+        column = Column.objects.create(
+            name="Experiment eval",
+            dataset=snapshot,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EXPERIMENT_EVALUATION.value,
+            source_id=f"{uuid.uuid4()}-{uuid.uuid4()}-sourceid-{graph['metric'].id}",
+        )
+        experiment = {**graph, "dataset": snapshot, "column": column}
+        row, _ = _add_row(experiment, "Passed")
+        _add_feedback(
+            user,
+            workspace,
+            experiment,
+            row,
+            "passed",
+            source=FeedbackSourceChoices.EXPERIMENT.value,
+            eval_template=None,
+        )
+
+        url = _url(graph["template"].id)
+        result = _result(auth_client.get(url))
+        assert result["n_pairs"] == 1
+        assert result["overall"]["accuracy"] == 1.0
+        assert result["slices"]["by_source"][0]["key"] == "experiment"
+
+        snapshot.delete()
+        result = _result(auth_client.get(url))
+        assert result["n_skipped"]["no_cell"] == 1
+        assert result["n_pairs"] == 0
 
     def test_pre_post_bucketing(self, auth_client, user, workspace, graph):
         row_pre, _ = _add_row(graph, "Passed", order=0)

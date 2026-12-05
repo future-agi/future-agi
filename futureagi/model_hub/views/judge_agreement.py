@@ -113,7 +113,8 @@ class JudgeAgreementView(APIView):
                 organization=org,
                 deleted=False,
                 custom_eval_config_id__isnull=True,
-                user_eval_metric__isnull=False,
+                user_eval_metric__deleted=False,
+                user_eval_metric__dataset__deleted=False,
                 source__in=[
                     FeedbackSourceChoices.DATASET.value,
                     FeedbackSourceChoices.EXPERIMENT.value,
@@ -162,8 +163,12 @@ class JudgeAgreementView(APIView):
                 column_id__in={fb["col"] for fb in latest.values()},
                 row_id__in={fb["row"] for fb in latest.values()},
                 row__dataset__organization=org,
+                row__dataset__deleted=False,
+                row__deleted=False,
+                column__deleted=False,
             ).filter(
-                Q(column__dataset__isnull=True) | Q(column__dataset__organization=org)
+                Q(column__dataset__isnull=True)
+                | Q(column__dataset__organization=org, column__dataset__deleted=False)
             )
             fields = ("column_id", "row_id", "value", "status", "updated_at")
             for col_id, row_id, *rest in cell_rows.values_list(*fields):
