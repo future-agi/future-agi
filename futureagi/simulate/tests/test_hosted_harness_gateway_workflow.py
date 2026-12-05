@@ -1,9 +1,12 @@
+import asyncio
 import uuid
+from dataclasses import replace
+from datetime import timedelta
 
 import pytest
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
-from temporalio.testing import WorkflowEnvironment
+from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from simulate.temporal.constants import QUEUE_RUNNER
@@ -76,6 +79,81 @@ async def test_poll_retry_exhaustion_does_not_kill_running_guest(
     # The first activity invocation exhausts its three configured retries.
     # The workflow then starts a fresh observation instead of failing.
     assert activities.poll_calls == 4
+
+
+@pytest.mark.asyncio
+async def test_launch_heartbeats_while_the_provider_call_is_blocked(monkeypatch):
+    from simulate.temporal.activities import hosted_harness_gateway as activities
+
+    env = ActivityEnvironment()
+    env.info = replace(env.info, heartbeat_timeout=timedelta(milliseconds=120))
+    pulses = []
+    pulsed = asyncio.Event()
+
+    def on_heartbeat(*details):
+        pulses.append(details)
+        if len(pulses) == 2:
+            pulsed.set()
+
+    async def blocked(_launch):
+        await asyncio.wait_for(pulsed.wait(), timeout=3)
+        return "claimed-attempt"
+
+    env.on_heartbeat = on_heartbeat
+    monkeypatch.setattr(activities, "_run_db", blocked)
+    result = await env.run(
+        activities.launch_hosted_harness_job,
+        HostedHarnessGatewayInput("job", "https://example.test", 2, 1, 2),
+    )
+    assert result.attempt_id == "claimed-attempt"
+    assert all(details == () for details in pulses)
+
+
+class DeadLaunchWorker:
+    @activity.defn(name="launch_hosted_harness_job")
+    async def launch(
+        self, _input: HostedHarnessGatewayInput
+    ) -> HostedHarnessLaunchOutput:
+        info = activity.info()
+        self.timeout = info.heartbeat_timeout
+        if info.attempt == 1:
+            # No response or further heartbeat after dispatch, just as on worker death.
+            activity.heartbeat()
+            activity.raise_complete_async()
+        self.attempt = info.attempt
+        self.retry_delay = info.current_attempt_scheduled_time - info.scheduled_time
+        return HostedHarnessLaunchOutput(attempt_id="claimed-attempt")
+
+    @activity.defn(name="poll_hosted_harness_attempt")
+    async def poll(self, input: HostedHarnessAttemptInput) -> HostedHarnessPollOutput:
+        assert input.attempt_id == "claimed-attempt"
+        return HostedHarnessPollOutput(done=True, state="completed")
+
+
+@pytest.mark.asyncio
+async def test_dead_launch_worker_retries_on_heartbeat(temporal_test_server_options):
+    activities = DeadLaunchWorker()
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[HostedHarnessGatewayWorkflow],
+            activities=[activities.launch, activities.poll],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            result = await env.client.execute_workflow(
+                HostedHarnessGatewayWorkflow.run,
+                HostedHarnessGatewayInput("job", "https://example.test", 2, 1, 2),
+                id=f"dead-launch-{uuid.uuid4()}",
+                task_queue=QUEUE_RUNNER,
+                execution_timeout=timedelta(minutes=3),
+            )
+    assert result.state == "completed"
+    assert activities.timeout == timedelta(seconds=30)
+    assert activities.attempt == 2
+    assert activities.retry_delay < timedelta(minutes=2)
 
 
 class FailedLaunchActivities:

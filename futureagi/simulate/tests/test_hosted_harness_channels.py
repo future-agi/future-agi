@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.db import connection
 from django.test import override_settings
 from django.utils import timezone as django_timezone
 from rest_framework.test import APIClient
@@ -1327,10 +1328,25 @@ def test_capability_budget_starts_after_sandbox_provisioning(organization, setti
     attempt.save(update_fields=["provider_ref", "state", "updated_at"])
 
     activated_at = registered_at + timedelta(minutes=30)
-    with patch(
-        "simulate.services.hosted_harness.timezone.now", return_value=activated_at
+    joined_locks = []
+
+    def capture_lock(execute, sql, params, many, context):
+        if "FOR UPDATE" in sql:
+            joined_locks.append(
+                f'FROM "{attempt._meta.db_table}"' in sql
+                and f'JOIN "{job._meta.db_table}"' in sql
+            )
+        return execute(sql, params, many, context)
+
+    with (
+        patch(
+            "simulate.services.hosted_harness.timezone.now", return_value=activated_at
+        ),
+        connection.execute_wrapper(capture_lock),
     ):
         activated = activate_attempt_capability(capability)
+    if connection.features.has_select_for_update:
+        assert joined_locks == [True]
 
     job.refresh_from_db()
     attempt.refresh_from_db()

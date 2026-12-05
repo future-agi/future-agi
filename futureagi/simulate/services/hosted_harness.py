@@ -3143,6 +3143,18 @@ def _check_subfolder_echo(
     )
 
 
+def launch_cycle(job: HostedHarnessJob) -> int:
+    start = (job.payload.get("metadata") or {}).get("attempt_cycle_start")
+    return start if type(start) is int else 1
+
+
+def check_launch_cycle(job: HostedHarnessJob, expected: int | None) -> None:
+    if expected is not None and launch_cycle(job) != expected:
+        raise HostedHarnessError(
+            "launch_cycle_superseded", "A newer run owns this launch", status_code=409
+        )
+
+
 def register_attempt(
     job_id: uuid.UUID | str,
     *,
@@ -3151,6 +3163,7 @@ def register_attempt(
     snapshot_name: str | None = None,
     snapshot_digest: str | None = None,
     resume_launched: bool = False,
+    expected_cycle: int | None = None,
 ) -> AttemptCapability:
     """Register a job's next attempt. A retry reads its calls here, under the job's lock,
     not only at cleanup: a result that landed in between takes its call out, and when
@@ -3165,6 +3178,7 @@ def register_attempt(
         # The locks are held until the attempt is registered, so no result of the
         # previous attempt lands between this read and the new attempt superseding it.
         job, current = _lock_job_and_current_attempt(job_id)
+        check_launch_cycle(job, expected_cycle)
         launched = attempt_already_launched(job, current) if resume_launched else None
         if launched is not None:
             not_registered: NothingToLaunch = AlreadyLaunched(launched)
@@ -3244,16 +3258,30 @@ def attempt_already_launched(
         return None
     if job.state in _TERMINAL_STATES:
         return current
-    if current.state in _GUEST_STARTED and current.cleanup_verified_at is None:
-        return current
+    if current.cleanup_verified_at is None:
+        if current.state in _GUEST_STARTED:
+            return current
+        # A worker from before the dispatch claim may have died after submission.
+        # A receipt is positive evidence that its provisioned guest did start.
+        if (
+            current.state == HostedHarnessAttempt.State.PROVISIONING
+            and current.provider_ref
+            and HostedHarnessReceipt.no_workspace_objects.filter(
+                attempt=current
+            ).exists()
+        ):
+            return current
     return None
 
 
-def launched_attempt(job_id: uuid.UUID | str) -> HostedHarnessAttempt | None:
+def launched_attempt(
+    job_id: uuid.UUID | str, *, expected_cycle: int | None = None
+) -> HostedHarnessAttempt | None:
     """attempt_already_launched read without locks, so a launch that has nothing to do
     stops before it acquires source or writes to the job. Registration decides again
     under the locks."""
     job = HostedHarnessJob.no_workspace_objects.get(id=job_id)
+    check_launch_cycle(job, expected_cycle)
     current = (
         HostedHarnessAttempt.no_workspace_objects.filter(
             job=job, attempt_number=job.current_attempt_number
@@ -3430,12 +3458,12 @@ def activate_attempt_capability(capability: AttemptCapability) -> AttemptCapabil
     """
 
     with transaction.atomic():
-        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=capability.attempt.job_id
+        attempt = (
+            HostedHarnessAttempt.no_workspace_objects.select_for_update()
+            .select_related("job")
+            .get(id=capability.attempt.id)
         )
-        attempt = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
-            id=capability.attempt.id, job_id=job.id
-        )
+        job = attempt.job
         if (
             attempt.state != HostedHarnessAttempt.State.PROVISIONING
             or not attempt.provider_ref
@@ -4722,6 +4750,54 @@ def record_cleanup(
         return job
 
 
+def accepts_late_run_ending(attempt: HostedHarnessAttempt) -> bool:
+    job = attempt.job
+    loss = job.failure or {}
+    return bool(job.environment_id) and (
+        job.state == HostedHarnessJob.State.COMPLETED
+        or (
+            job.state == HostedHarnessJob.State.FAILED
+            and loss.get("code") in PLATFORM_LOSS_CODES
+            and (loss.get("details") or {}).get("set_by") != "platform"
+        )
+    )
+
+
+def settle_late_run_delivery(
+    attempt: HostedHarnessAttempt, *, guest_ending: bool = False
+) -> None:
+    """Reconcile evidence received under the ingestion lock after verified cleanup.
+
+    RETRY_WAIT is decided separately at registration. A settled run needs no
+    second poll (and may never get one) to see its last result or guest ending.
+    """
+    job = attempt.job
+    if attempt.cleanup_verified_at is None or not accepts_late_run_ending(attempt):
+        return
+    loss = job.failure or {}
+    guest_failure = guest_ending and attempt.terminal_stage in {"failed", "canceled"}
+    if guest_failure and job.state == HostedHarnessJob.State.COMPLETED:
+        # A completed Run may already be scored. The guest's later ending stays on the
+        # attempt's record and never demotes the job or its Run.
+        return
+    if not guest_failure:
+        if executions_without_result(job, attempt.attempt_number) != []:
+            if loss and attempt.terminal_stage == "completed":
+                # Remember its completed ending until the missing result lands.
+                fail_lost_attempt(attempt, loss)
+            return
+        if not keep_delivered_attempt(attempt):
+            return
+    attempt.state = _attempt_terminal_state(attempt)
+    attempt.save(update_fields=["state", "updated_at"])
+    if job.state != HostedHarnessJob.State.COMPLETED and (job.state, job.failure) != (
+        attempt.terminal_stage,
+        attempt.terminal_failure,
+    ):
+        # A failed job the late evidence completes takes its Run along (_settle_job).
+        _settle_job(job, attempt, job.terminal_at or timezone.now())
+
+
 def _narrow_retry_scope(job: HostedHarnessJob, missing: list[str] | None) -> None:
     """Narrow a retry to the calls left without a result; the caller saves the payload."""
     scope = (job.payload.get("metadata") or {}).get(
@@ -4743,6 +4819,7 @@ def _settle_job(
     job: HostedHarnessJob, attempt: HostedHarnessAttempt, now: datetime
 ) -> None:
     """End the locked job with the ending of its last attempt."""
+    was_failed = job.state == HostedHarnessJob.State.FAILED
     metadata = job.payload.get("metadata") or {}
     snapshot_missing = (
         job.environment_id is None
@@ -4798,6 +4875,21 @@ def _settle_job(
             *finish_deferred_delete(job),
         ]
     )
+    if (
+        was_failed
+        and job.state == HostedHarnessJob.State.COMPLETED
+        and job.test_execution_id
+    ):
+        # A result that landed after the platform failed the job completes it now. The
+        # Run failed with the job: put it back in transport, so the projection below
+        # scores it from its calls instead of leaving it failed.
+        TestExecution.no_workspace_objects.filter(
+            id=job.test_execution_id, status=TestExecution.ExecutionStatus.FAILED
+        ).update(
+            status=TestExecution.ExecutionStatus.RUNNING,
+            completed_at=None,
+            error_reason=None,
+        )
     if metadata.get("benchmark_job"):
         if job.state == HostedHarnessJob.State.COMPLETED:
             job.state = HostedHarnessJob.State.FAILED

@@ -36,6 +36,7 @@ from django.core.cache import cache
 from django.db import DatabaseError, InterfaceError, transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
+from httpx import TransportError
 from minio.error import MinioException, S3Error
 from urllib3.exceptions import HTTPError
 
@@ -90,6 +91,7 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     NothingToLaunch,
     activate_attempt_capability,
+    check_launch_cycle,
     current_run_receipts,
     design_ignored,
     executions_without_result,
@@ -98,6 +100,7 @@ from simulate.services.hosted_harness import (
     finish_deferred_delete,
     hash_secret,
     keep_delivered_attempt,
+    launch_cycle,
     launched_attempt,
     platform_set_failure,
     record_cleanup,
@@ -127,6 +130,7 @@ from simulate.services.hosted_harness_diagnostics import (
     redaction_values,
 )
 from simulate.services.hosted_sandbox import (
+    SandboxCommandNotSentError,
     SandboxCommandRequest,
     SandboxCommandStep,
     SandboxConflictError,
@@ -241,6 +245,12 @@ _PROVIDER_POLL_TIMEOUT_SECONDS = 15
 _DIAGNOSTICS_POLL_INTERVAL_SECONDS = 15
 _PROGRESS_FILE_TIMEOUT_SECONDS = 5
 _PROVIDER_UNREACHABLE_GRACE_SECONDS = 180
+# How long a claimed dispatch may stay unconfirmed (no command id saved, none found in
+# the session) before the attempt is treated as lost. Measured from heartbeat_at, which
+# only the claim and the guest's own events write while the dispatch is unconfirmed.
+# Kept equal to the unreachable grace so that the poll's loss handling acts as soon as
+# this expires.
+_DISPATCH_UNCONFIRMED_GRACE_SECONDS = 180
 
 _ENDED_JOB_STATES = frozenset(
     {
@@ -417,6 +427,26 @@ def chat_workspace_for(
     if body is not None and revision:
         body = with_authoring_basis(body, revision)
     return body
+
+
+def _submission_rejected(exc: BaseException) -> bool:
+    """Whether ``exc`` proves the entrypoint command never started.
+
+    A failure before the command was sent counts, as does a definitive 4xx answer
+    (including a 429, which the launch failure path still retries). A timeout, a
+    transport error after the send, a 5xx (with or without a body), a 408 and a 409
+    (the command may already exist) leave it unknown whether the command was
+    accepted, and are polled for rather than treated as a refusal.
+    """
+    if isinstance(exc, SandboxCommandNotSentError):
+        return True
+    status = getattr(exc, "status_code", None)
+    return (
+        isinstance(status, int)
+        and not isinstance(status, bool)
+        and 400 <= status < 500
+        and status not in {408, 409}
+    )
 
 
 def _ask_harness_to_build(
@@ -3299,7 +3329,8 @@ class HostedHarnessGateway:
         # A launch replayed after its response was lost (or any launch of a job that is
         # settled or already running its guest) hands back what the first one did, before
         # it acquires source, stamps a commit or touches the job.
-        launched = launched_attempt(job.id)
+        cycle = launch_cycle(job)
+        launched = launched_attempt(job.id, expected_cycle=cycle)
         if launched is not None:
             return launched
         from simulate.services.phone_telephony import (
@@ -3414,8 +3445,14 @@ class HostedHarnessGateway:
             _read_connected_profile(job)
         seed_profile = _seed_profile_for(job) if seed_contract is not None else None
         if payload != job.payload:
-            job.payload = payload
-            job.save(update_fields=["payload", "updated_at"])
+            # Never write the old cycle back over a rerun queued during acquisition.
+            with transaction.atomic():
+                locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                    pk=job.pk
+                )
+                check_launch_cycle(locked, cycle)
+                job.payload = payload
+                job.save(update_fields=["payload", "updated_at"])
         from simulate.services.harness_agent_versions import stamp_built_commit
 
         # An environment's build pins the versions naming only its branch to this commit.
@@ -3572,6 +3609,7 @@ class HostedHarnessGateway:
                 snapshot_name=selected_snapshot,
                 snapshot_digest=registered_snapshot_digest,
                 resume_launched=True,
+                expected_cycle=cycle,
             )
         except NothingToLaunch as settled:
             # Every call this retry was for delivered its result after cleanup, or an
@@ -3977,23 +4015,73 @@ class HostedHarnessGateway:
             # reviewed end with the entrypoint.
             if runs_entrypoint:
                 steps.append(entrypoint)
-            command = sandbox.process.execute_session_command(
-                _ENTRYPOINT_SESSION,
-                SandboxCommandRequest(
-                    command=" && ".join(step.command for step in steps),
-                    env=authoring_exports,
-                    run_async=True,
-                    suppress_input_echo=True,
-                    # The suite's held-back cases sit in this sandbox; the agent must not read them.
-                    steps=tuple(steps),
-                ),
+            request = SandboxCommandRequest(
+                command=" && ".join(step.command for step in steps),
+                env=authoring_exports,
+                run_async=True,
+                suppress_input_echo=True,
+                steps=tuple(steps),
+                recovery_token=attempt.id,
             )
-            sandbox.fs.upload_file(
-                str(command.cmd_id).encode(), _ENTRYPOINT_COMMAND_ID_FILE
-            )
+            sandbox.fs.upload_file(b"pending", _ENTRYPOINT_COMMAND_ID_FILE)
+            # RUNNING is the dispatch claim, not an acknowledgement. Registration
+            # either supersedes PROVISIONING first or sees this claim and resumes it.
+            now = timezone.now()
+            if not HostedHarnessAttempt.no_workspace_objects.filter(
+                pk=attempt.pk,
+                state=HostedHarnessAttempt.State.PROVISIONING,
+                cleanup_verified_at__isnull=True,
+            ).update(
+                state=HostedHarnessAttempt.State.RUNNING,
+                heartbeat_at=now,
+                updated_at=now,
+            ):
+                attempt.refresh_from_db()
+                return attempt
             attempt.state = HostedHarnessAttempt.State.RUNNING
-            attempt.heartbeat_at = timezone.now()
-            attempt.save(update_fields=["state", "heartbeat_at", "updated_at"])
+            attempt.heartbeat_at = now
+            try:
+                command = sandbox.process.execute_session_command(
+                    _ENTRYPOINT_SESSION, request
+                )
+            except Exception as exc:
+                if not _submission_rejected(exc):
+                    # Submission may have succeeded. Poll this sandbox; never classify
+                    # a lost reply as a pre-launch failure.
+                    logger.warning(
+                        "hosted dispatch unacknowledged attempt=%s", attempt.id
+                    )
+                    command = None
+                elif HostedHarnessAttempt.no_workspace_objects.filter(
+                    pk=attempt.pk,
+                    state=HostedHarnessAttempt.State.RUNNING,
+                    cleanup_verified_at__isnull=True,
+                ).update(
+                    state=HostedHarnessAttempt.State.PROVISIONING,
+                    updated_at=timezone.now(),
+                ):
+                    # No guest started. Take the claim back and fail through the
+                    # launch failure path below, which records the provider's
+                    # diagnosis and does not retry a 4xx.
+                    attempt.state = HostedHarnessAttempt.State.PROVISIONING
+                    raise
+                else:
+                    # Refused, but the claim has moved on (a cancel, or the poll's
+                    # loss handling): that path owns the attempt now.
+                    attempt.refresh_from_db()
+                    return attempt
+            if command is not None:
+                try:
+                    sandbox.fs.upload_file(
+                        str(command.cmd_id).encode(), _ENTRYPOINT_COMMAND_ID_FILE
+                    )
+                except (SandboxProviderError, OSError, HTTPError, TransportError):
+                    # The command is running; polling recovers its id from the session.
+                    logger.warning(
+                        "hosted dispatch acknowledgement not saved attempt=%s",
+                        attempt.id,
+                    )
+            # Each ask carries this attempt's own client request id.
             if harness_builds:
                 _ask_harness_to_build(job, attempt, endpoint_base_url)
             elif (
@@ -4044,10 +4132,20 @@ class HostedHarnessGateway:
                     "domain": "infrastructure",
                     "stage": "queued",
                     "code": "sandbox_launch_failed",
-                    "message": "sandbox failed before the guest entrypoint started",
+                    "message": (
+                        "sandbox failed after guest dispatch"
+                        if attempt.state == HostedHarnessAttempt.State.RUNNING
+                        else "sandbox failed before the guest entrypoint started"
+                    ),
                     "details": details,
                 }
-            attempt.state = HostedHarnessAttempt.State.FAILED
+            # A follow-up (e.g. notifying the builder) can fail after dispatch.
+            # Keep its claim until cleanup verifies that the sandbox is gone.
+            attempt.state = (
+                HostedHarnessAttempt.State.CLEANING_UP
+                if attempt.state == HostedHarnessAttempt.State.RUNNING
+                else HostedHarnessAttempt.State.FAILED
+            )
             attempt.save(
                 update_fields=[
                     "terminal_stage",
@@ -4093,12 +4191,17 @@ class HostedHarnessGateway:
         self, job: HostedHarnessJob, endpoint_base_url: str
     ) -> HostedHarnessAttempt:
         """Register an attempt that completed with nothing to run, and settle the job."""
-        attempt = register_attempt(
-            job.id,
-            endpoint_base_url=endpoint_base_url,
-            snapshot_name=self.client.runtime_name,
-            snapshot_digest=self.client.runtime_digest,
-        ).attempt
+        try:
+            attempt = register_attempt(
+                job.id,
+                endpoint_base_url=endpoint_base_url,
+                snapshot_name=self.client.runtime_name,
+                snapshot_digest=self.client.runtime_digest,
+                resume_launched=True,
+                expected_cycle=launch_cycle(job),
+            ).attempt
+        except NothingToLaunch as settled:
+            return settled.attempt
         attempt.terminal_stage = "completed"
         attempt.save(update_fields=["terminal_stage", "updated_at"])
         attempt.job = record_cleanup(
@@ -4810,13 +4913,42 @@ class HostedHarnessGateway:
             str(attempt.provider_ref),
             request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
         )
-        command_id = (
-            sandbox.fs.download_file(
-                _ENTRYPOINT_COMMAND_ID_FILE, _PROVIDER_POLL_TIMEOUT_SECONDS
+        try:
+            command_id = (
+                sandbox.fs.download_file(
+                    _ENTRYPOINT_COMMAND_ID_FILE, _PROVIDER_POLL_TIMEOUT_SECONDS
+                )
+                .decode()
+                .strip()
             )
-            .decode()
-            .strip()
-        )
+        except (SandboxFileNotFoundError, SandboxNotFoundError):
+            # A missing acknowledgement file is not a missing sandbox.
+            command_id = "pending"
+        if not command_id or command_id == "pending":
+            try:
+                recovered = sandbox.process.recover_command_id(
+                    _ENTRYPOINT_SESSION,
+                    attempt.id,
+                    request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
+                )
+            except SandboxNotFoundError:
+                # A missing session is not proof that the sandbox is gone.
+                recovered = None
+            if not recovered:
+                # heartbeat_at is the claim's, or the guest's own last event: polls do
+                # not refresh it while the dispatch is unconfirmed.
+                claimed_at = attempt.heartbeat_at or attempt.updated_at
+                deadline = claimed_at + timedelta(
+                    seconds=_DISPATCH_UNCONFIRMED_GRACE_SECONDS
+                )
+                if attempt.expires_at is not None:
+                    deadline = min(deadline, attempt.expires_at)
+                if timezone.now() >= deadline:
+                    raise SandboxProviderError("dispatch unconfirmed after its grace")
+                self._sync_offline_control(attempt, sandbox)
+                self._sync_authoring_progress(attempt, sandbox)
+                return {"exit_code": None, "status": "dispatch_unconfirmed"}
+            command_id = recovered
         command = sandbox.process.get_session_command(
             _ENTRYPOINT_SESSION,
             command_id,
@@ -6014,8 +6146,11 @@ class HostedHarnessGateway:
         if exit_code is None and design_ignored(attempt):
             return self._delete_and_record(attempt)
         if exit_code is None:
-            attempt.heartbeat_at = timezone.now()
-            attempt.save(update_fields=["heartbeat_at", "updated_at"])
+            # An unconfirmed dispatch is no sign of a live guest: its grace runs from
+            # the claim, so the poll leaves heartbeat_at as it is.
+            if observation.get("status") != "dispatch_unconfirmed":
+                attempt.heartbeat_at = timezone.now()
+                attempt.save(update_fields=["heartbeat_at", "updated_at"])
             return None
         from simulate.services.harness_designs import design_of
 
@@ -8575,7 +8710,8 @@ def _rewritten_authoring_archive(body: bytes, suite: list[dict]) -> bytes | None
                 document = documents.get(parts[1])
                 edit = _edit_for(parts[1], document, suite)
                 if isinstance(document, dict) and edit is not None:
-                    # The case's own fields only: the edit is its suite index entry, whose bookkeeping stays there.
+                    # The case's own fields only: the edit is its suite index entry,
+                    # whose bookkeeping stays there.
                     document = {
                         key: value
                         for key, value in {

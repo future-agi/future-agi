@@ -56,11 +56,13 @@ from simulate.services.hosted_harness import (
     register_attempt,
     request_cancellation,
     scope_dispatch_to_rerun,
+    settle_late_run_delivery,
     update_execution_counts,
 )
 from simulate.services.hosted_harness_diagnostics import cached_attempt_redaction_values
 from simulate.services.hosted_harness_gateway import (
     _ADJUSTMENTS_PATH,
+    _DISPATCH_UNCONFIRMED_GRACE_SECONDS,
     _SIMULATOR_SECRETS_PATH,
     HostedHarnessGateway,
     HostedSourceAcquirer,
@@ -96,6 +98,7 @@ from simulate.services.hosted_harness_gateway import (
 )
 from simulate.services.hosted_harness_ingestion import ingest_result_receipt
 from simulate.services.hosted_sandbox import (
+    SandboxCommandNotSentError,
     SandboxConflictError,
     SandboxFileNotFoundError,
     SandboxNotFoundError,
@@ -4975,6 +4978,36 @@ def test_a_retry_launch_sends_only_the_calls_still_without_a_result(
 
 
 @pytest.mark.django_db
+def test_worker_in_source_acquisition_cannot_take_a_new_rerun(
+    organization, monkeypatch
+):
+    first = _delivered_run(organization, "launch-old-cycle", receipts=0)
+    gateway = _lost_by(monkeypatch, "guest_crashed")
+    job = gateway.reconcile_completed(first)
+    assert job.state == HostedHarnessJob.State.RETRY_WAIT
+    payload = {
+        **job.payload,
+        "metadata": {**job.payload["metadata"], "attempt_cycle_start": 2},
+    }
+
+    def queue_new_cycle(*_args):
+        HostedHarnessJob.no_workspace_objects.filter(pk=job.pk).update(
+            state=HostedHarnessJob.State.QUEUED, payload=payload
+        )
+
+    # _relaunch calls _run_calls during source acquisition, after the early read.
+    monkeypatch.setattr(sys.modules[__name__], "_run_calls", queue_new_cycle)
+    with pytest.raises(HostedHarnessError) as raised:
+        _relaunch(monkeypatch, gateway, first, lands={})
+    assert raised.value.code == "launch_cycle_superseded"
+    job.refresh_from_db()
+    assert job.attempts.count() == 1
+    assert job.state == HostedHarnessJob.State.QUEUED
+    assert job.payload == payload
+    assert gateway.client.params is None
+
+
+@pytest.mark.django_db
 def test_a_retry_launch_with_every_result_in_launches_nothing(
     organization, monkeypatch
 ):
@@ -5041,6 +5074,211 @@ def test_a_replayed_launch_after_the_retry_settled_launches_nothing(
     assert gateway.reconcile_completed(replayed).state == (
         HostedHarnessJob.State.COMPLETED
     )
+
+
+@pytest.mark.django_db
+def test_legacy_provisioning_guest_with_a_receipt_is_not_superseded(organization):
+    attempt = _delivered_run(organization, "legacy-dispatch", receipts=1)
+    HostedHarnessAttempt.no_workspace_objects.filter(pk=attempt.pk).update(
+        state=HostedHarnessAttempt.State.PROVISIONING
+    )
+    gateway = object.__new__(HostedHarnessGateway)
+    replayed = gateway.launch(attempt.job, endpoint_base_url="https://platform.example")
+    assert replayed.pk == attempt.pk
+    assert replayed.job.attempts.count() == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("lost_response", [False, True])
+def test_replay_after_guest_delivers_before_command_ack(
+    organization, monkeypatch, lost_response
+):
+    class WorkerDied(BaseException):
+        pass
+
+    first = _delivered_run(organization, "dispatch-claim", receipts=0)
+    gateway = _lost_by(monkeypatch, "guest_crashed")
+    assert gateway.reconcile_completed(first).state == HostedHarnessJob.State.RETRY_WAIT
+    submit = _Process.execute_session_command
+    submissions = []
+
+    def submit_then_stop(process, session, request):
+        submit(process, session, request)
+        current = first.job.attempts.latest("attempt_number")
+        submissions.append((current.pk, current.state))
+        _run_calls(current, {"scenario-1:0": 100})
+        if lost_response:
+            raise TimeoutError("submission response lost")
+        raise WorkerDied()
+
+    monkeypatch.setattr(_Process, "execute_session_command", submit_then_stop)
+    if lost_response:
+        _relaunch(monkeypatch, gateway, first, lands={})
+    else:
+        with pytest.raises(WorkerDied):
+            _relaunch(monkeypatch, gateway, first, lands={})
+    # Temporal starts launch again without knowing whether submit returned.
+    replayed = gateway.launch(first.job, endpoint_base_url="https://platform.example")
+    assert submissions == [(replayed.pk, HostedHarnessAttempt.State.RUNNING)]
+    assert replayed.attempt_number == 2
+    assert replayed.cleanup_verified_at is None
+    assert not gateway.client.deleted
+    assert first.job.attempts.count() == 2
+    receipts = HostedHarnessReceipt.no_workspace_objects.filter(job=first.job)
+    assert receipts.get().attempt_id == replayed.pk
+    assert harness_consumption(replayed.job)["text_sim_tokens"] == 100
+
+    # Poll the provider session even though neither worker saved the command id.
+    from simulate.services.hosted_sandbox.daytona import DaytonaProcessProxy
+
+    sandbox = gateway.client.sandbox
+    sandbox.fs.download_file = lambda path, timeout: sandbox.fs.uploads[path]
+    get_session = Mock(return_value=SimpleNamespace(commands=[SimpleNamespace(id="1")]))
+    sandbox.process.get_session = get_session
+    sandbox.process = DaytonaProcessProxy(sandbox.process)
+    monkeypatch.delattr(gateway, "inspect")
+    monkeypatch.setattr(gateway, "_sync_authoring_progress", lambda *_: None)
+    monkeypatch.setattr(gateway, "_capture_diagnostics", lambda *_, **kw: None)
+    assert gateway.reconcile_completed(replayed) is None
+    get_session.assert_called_once()
+
+
+def _with_infrastructure_budget(attempt: HostedHarnessAttempt, budget: int) -> None:
+    payload = HostedHarnessJob.no_workspace_objects.get(id=attempt.job_id).payload
+    HostedHarnessJob.no_workspace_objects.filter(id=attempt.job_id).update(
+        payload={
+            **payload,
+            "retry": {**payload["retry"], "max_infrastructure_attempts": budget},
+        }
+    )
+
+
+def _relaunch_with_submission(monkeypatch, organization, key: str, submit):
+    """A retry launched with ``submit`` in place of the provider's session execute, with
+    infrastructure budget left for another retry after it."""
+    first = _delivered_run(organization, key, receipts=0)
+    _with_infrastructure_budget(first, 3)
+    gateway = _lost_by(monkeypatch, "guest_crashed")
+    assert gateway.reconcile_completed(first).state == HostedHarnessJob.State.RETRY_WAIT
+    monkeypatch.setattr(_Process, "execute_session_command", submit)
+    launched, _client = _relaunch(monkeypatch, gateway, first, lands={})
+    launched.refresh_from_db()
+    return gateway, launched
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("refusal", "retried"),
+    [
+        (
+            SandboxProviderError(
+                "Organization is suspended: Depleted credits", status_code=403
+            ),
+            False,
+        ),
+        (
+            SandboxCommandNotSentError(
+                "isolation probe failed before the command was sent"
+            ),
+            True,
+        ),
+    ],
+    ids=["provider-4xx", "not-sent"],
+)
+def test_a_refused_dispatch_takes_its_claim_back_and_fails_now(
+    organization, monkeypatch, refusal, retried
+):
+    submissions = []
+
+    def refuse(_process, _session, request):
+        submissions.append(request)
+        raise refusal
+
+    _gateway, launched = _relaunch_with_submission(
+        monkeypatch, organization, f"refused-dispatch-{retried}", refuse
+    )
+
+    # Nothing started, so the attempt is not left running as an unconfirmed dispatch.
+    assert len(submissions) == 1
+    assert launched.attempt_number == 2
+    assert launched.state == HostedHarnessAttempt.State.FAILED
+    assert launched.cleanup_verified_at is not None
+    failure = launched.terminal_failure
+    assert failure["code"] == "sandbox_launch_failed"
+    assert failure["message"] == "sandbox failed before the guest entrypoint started"
+    job = HostedHarnessJob.no_workspace_objects.get(id=launched.job_id)
+    assert job.attempts.count() == 2
+    if retried:
+        # A failure before the send keeps the bounded retry.
+        assert job.state == HostedHarnessJob.State.RETRY_WAIT
+    else:
+        # A 4xx fails now, with budget left, and keeps the provider's diagnosis.
+        assert job.state == HostedHarnessJob.State.FAILED
+        assert failure["details"]["provider_status_code"] == 403
+        reason = failure["details"]["provider_reason"]
+        assert reason == "organization_suspended_depleted_credits"
+
+
+@pytest.mark.django_db
+@override_settings(
+    ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS=_DISPATCH_UNCONFIRMED_GRACE_SECONDS
+)
+@pytest.mark.parametrize(
+    "lost",
+    [
+        SandboxProviderError("bad gateway", status_code=502),
+        TimeoutError("submission timed out"),
+    ],
+    ids=["provider-5xx", "timeout"],
+)
+def test_an_unconfirmed_dispatch_expires_after_its_grace_and_retries(
+    organization, monkeypatch, lost
+):
+    from simulate.services.hosted_sandbox.daytona import DaytonaProcessProxy
+
+    def lose_reply(_process, _session, _request):
+        raise lost
+
+    key = f"unconfirmed-dispatch-{type(lost).__name__}"
+    gateway, launched = _relaunch_with_submission(
+        monkeypatch, organization, key, lose_reply
+    )
+    # The command may have started: the claim stands, and the sandbox is polled.
+    assert launched.state == HostedHarnessAttempt.State.RUNNING
+    claimed_at = launched.heartbeat_at
+    assert claimed_at is not None
+
+    # No command id was saved, and the provider's session holds none.
+    sandbox = gateway.client.sandbox
+    sandbox.fs.download_file = lambda path, timeout: sandbox.fs.uploads[path]
+    get_session = Mock(return_value=SimpleNamespace(commands=[]))
+    sandbox.process.get_session = get_session
+    sandbox.process = DaytonaProcessProxy(sandbox.process)
+    monkeypatch.delattr(gateway, "inspect")
+    monkeypatch.setattr(gateway, "_sync_offline_control", lambda *_: None)
+    monkeypatch.setattr(gateway, "_sync_authoring_progress", lambda *_: None)
+
+    # Within the grace the poll waits, and does not refresh the claim's heartbeat.
+    assert gateway.reconcile_completed(launched) is None
+    launched.refresh_from_db()
+    assert launched.state == HostedHarnessAttempt.State.RUNNING
+    assert launched.heartbeat_at == claimed_at
+
+    # Once the grace from the claim has passed, the attempt is lost and retried, long
+    # before its lease would end.
+    HostedHarnessAttempt.no_workspace_objects.filter(pk=launched.pk).update(
+        heartbeat_at=claimed_at
+        - timedelta(seconds=_DISPATCH_UNCONFIRMED_GRACE_SECONDS + 1)
+    )
+    launched.refresh_from_db()
+    assert launched.expires_at > timezone.now()
+    job = gateway.reconcile_completed(launched)
+
+    assert job.state == HostedHarnessJob.State.RETRY_WAIT
+    launched.refresh_from_db()
+    assert launched.terminal_failure["code"] == "sandbox_unreachable"
+    assert launched.cleanup_verified_at is not None
+    assert job.attempts.count() == 2
 
 
 @pytest.mark.django_db
@@ -5283,6 +5521,115 @@ def test_a_completed_ending_outlasts_two_unreachable_polls_before_the_last_resul
     )
     assert attempt.state == HostedHarnessAttempt.State.COMPLETED
     assert job.attempts.count() == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("ending", [None, "before_receipt", "after_receipt"])
+def test_last_result_after_terminal_cleanup_settles_without_another_poll(
+    organization, monkeypatch, ending
+):
+    from simulate.services.hosted_harness_ingestion import ingest_event_batch
+
+    attempt = _delivered_run(organization, "late-result-alone", receipts=1)
+    job = HostedHarnessJob.no_workspace_objects.get(pk=attempt.job_id)
+    job.payload["retry"]["max_infrastructure_attempts"] = 1
+    job.save(update_fields=["payload"])
+    gateway = _lost_by(monkeypatch, "sandbox_disappeared")
+    assert gateway.reconcile_completed(attempt).state == HostedHarnessJob.State.FAILED
+
+    def deliver_ending():
+        payload = {"stage": "completed"}
+        event = {
+            "type": "terminal",
+            "event_id": str(uuid.uuid4()),
+            "job_id": str(job.pk),
+            "attempt_id": str(attempt.pk),
+            "attempt_number": attempt.attempt_number,
+            "sequence": 1,
+            "emitted_at": timezone.now(),
+            "stage": "completed",
+            "payload": payload,
+            "digest": canonical_digest(payload),
+        }
+        stage = {"from": "running", "to": "finalizing"}
+        progress = {
+            **event,
+            "type": "stage_changed",
+            "event_id": str(uuid.uuid4()),
+            "stage": "finalizing",
+            "payload": stage,
+            "digest": canonical_digest(stage),
+        }
+        event["sequence"] = 2
+        assert ingest_event_batch(attempt, [progress, event])["rejected"] == []
+        attempt.refresh_from_db()
+        assert attempt.state != HostedHarnessAttempt.State.FINALIZING
+
+    if ending == "before_receipt":
+        deliver_ending()
+    _run_calls(attempt, {"scenario-2:0": 50})
+    if ending == "after_receipt":
+        deliver_ending()
+    job.refresh_from_db()
+    attempt.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.COMPLETED
+    assert job.failure is None
+    assert job.current_stage == "completed"
+    assert attempt.state == HostedHarnessAttempt.State.COMPLETED
+    assert gateway.reconcile_completed(attempt).state == job.state
+
+
+@pytest.mark.django_db
+def test_a_late_last_result_takes_the_failed_run_along(organization, monkeypatch):
+    attempt = _delivered_run(organization, "late-result-run-follows", receipts=1)
+    _with_infrastructure_budget(attempt, 1)
+    gateway = _lost_by(monkeypatch, "sandbox_disappeared")
+    job = gateway.reconcile_completed(attempt)
+    assert job.state == HostedHarnessJob.State.FAILED
+    job.test_execution.refresh_from_db()
+    assert job.test_execution.status == TestExecution.ExecutionStatus.FAILED
+
+    _run_calls(attempt, {"scenario-2:0": 50})
+
+    job.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.COMPLETED
+    # The Run is not left failed under a completed job: it is scored from its calls.
+    job.test_execution.refresh_from_db()
+    assert job.test_execution.status == TestExecution.ExecutionStatus.EVALUATING
+    assert job.test_execution.error_reason is None
+    assert job.test_execution.completed_at is None
+
+
+@pytest.mark.django_db
+def test_a_late_guest_failure_never_demotes_a_completed_run(organization, monkeypatch):
+    attempt = _delivered_run(organization, "late-failure-completed-run", receipts=2)
+    gateway = _lost_by(monkeypatch, "sandbox_disappeared")
+    # Every result is in, so the platform keeps the Run without the guest's ending.
+    job = gateway.reconcile_completed(attempt)
+    assert job.state == HostedHarnessJob.State.COMPLETED
+    job.test_execution.refresh_from_db()
+    run_status = job.test_execution.status
+    assert run_status != TestExecution.ExecutionStatus.FAILED
+
+    # The guest's own failed ending lands after cleanup.
+    attempt.refresh_from_db()
+    ended = attempt.state
+    attempt.terminal_event_received = True
+    attempt.terminal_stage = "failed"
+    attempt.terminal_failure = {
+        "domain": "agent",
+        "stage": "running",
+        "code": "guest_failed",
+        "message": "the guest ended failed",
+    }
+    settle_late_run_delivery(attempt, guest_ending=True)
+
+    job.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.COMPLETED
+    assert job.failure is None
+    job.test_execution.refresh_from_db()
+    assert job.test_execution.status == run_status
+    assert HostedHarnessAttempt.no_workspace_objects.get(pk=attempt.pk).state == ended
 
 
 @pytest.mark.django_db

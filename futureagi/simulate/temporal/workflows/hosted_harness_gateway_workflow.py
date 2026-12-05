@@ -38,6 +38,7 @@ class HostedHarnessGatewayWorkflow:
                     task_queue=QUEUE_RUNNER,
                     # A cold runtime build can exceed twenty minutes; a short bound cancels and restarts it.
                     start_to_close_timeout=timedelta(minutes=45),
+                    heartbeat_timeout=timedelta(seconds=30),
                     retry_policy=RetryPolicy(
                         maximum_attempts=input.max_infrastructure_attempts,
                         initial_interval=timedelta(seconds=1),
@@ -48,6 +49,14 @@ class HostedHarnessGatewayWorkflow:
             except ActivityError as exc:
                 if isinstance(exc.cause, CancelledError):
                     raise
+                if (
+                    isinstance(exc.cause, ApplicationError)
+                    and exc.cause.type == "launch_cycle_superseded"
+                ):
+                    # Never project an old worker's outcome onto an explicit rerun.
+                    return HostedHarnessGatewayOutput(
+                        job_id=input.job_id, state="superseded"
+                    )
                 # The launch's last failure, when it named its cause.
                 cause = {}
                 if isinstance(exc.cause, ApplicationError) and exc.cause.details:
@@ -61,6 +70,7 @@ class HostedHarnessGatewayWorkflow:
                         message=str(cause.get("message") or ""),
                         domain=str(cause.get("domain") or ""),
                         retryable=cause.get("retryable") is not False,
+                        cycle_start=input.cycle_start,
                     ),
                     task_queue=QUEUE_RUNNER,
                     start_to_close_timeout=timedelta(minutes=1),
