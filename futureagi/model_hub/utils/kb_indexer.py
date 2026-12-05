@@ -440,16 +440,23 @@ class KBIndexer:
 
     def remove_chunks_from_kb(
         self, file_id: str, kb_id: str, organization_id: str
-    ) -> None:
+    ) -> dict:
         """
-        Remove chunks from the knowledge base.
+        Remove a file's chunks from the knowledge base.
+
+        Soft delete only: chunks are tombstoned (``deleted = 1``), never
+        physically deleted. Retrieval filters on ``deleted = 0``.
 
         Args:
-            eval_id (str): The evaluation ID associated with the chunks
-            source (str): The source identifier of the chunks to delete
+            file_id (str): The file whose chunks are removed
+            kb_id (str): The knowledge base ID associated with the chunks
+            organization_id (str): The organization that owns the chunks
+
+        Returns:
+            ``{"file_id", "kb_id"}`` on success, plus ``"error"`` on failure.
         """
         try:
-            self.embedding_manager.delete_chunks(
+            self.embedding_manager.soft_delete_file_chunks(
                 file_id, kb_id, KB_TABLE_NAME, organization_id
             )
             return {"file_id": file_id, "kb_id": kb_id}

@@ -17,6 +17,8 @@ import tempfile
 
 import pytest
 
+from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
+from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 from agentic_eval.core.embeddings.serving_client import SERVING_START_HINT
 from model_hub.utils.kb_indexer import (
     KB_EMBEDDINGS_UNAVAILABLE_ERROR,
@@ -407,15 +409,90 @@ class TestSearchAndDelete:
         result = indexer.remove_chunks_from_kb("file-1", "kb-1", "org-1")
 
         assert result == {"file_id": "file-1", "kb_id": "kb-1"}
-        indexer._test_embedding_manager.delete_chunks.assert_called_once_with(
+        indexer._test_embedding_manager.soft_delete_file_chunks.assert_called_once_with(
             "file-1", "kb-1", KB_TABLE_NAME, "org-1"
         )
 
     def test_remove_chunks_reports_failure_as_error_dict(self, indexer):
-        indexer._test_embedding_manager.delete_chunks.side_effect = RuntimeError(
-            "delete failed"
+        indexer._test_embedding_manager.soft_delete_file_chunks.side_effect = (
+            RuntimeError("delete failed")
         )
 
         result = indexer.remove_chunks_from_kb("file-1", "kb-1", "org-1")
 
+        assert result["file_id"] == "file-1"
+        assert result["kb_id"] == "kb-1"
         assert "delete failed" in result["error"]
+
+
+def _soft_delete_manager(mocker, table_exists=True):
+    """A bare ``EmbeddingManager`` whose ClickHouse client is a mock."""
+    manager = object.__new__(EmbeddingManager)
+    db = object.__new__(ClickHouseVectorDB)
+    db.client = mocker.MagicMock()
+    db.client.execute.side_effect = lambda sql, *a, **k: (
+        [(1 if table_exists else 0,)] if sql.startswith("EXISTS TABLE") else []
+    )
+    manager.db_client = db
+    return manager, db.client
+
+
+class TestSoftDeleteFileChunks:
+    """KB file removal tombstones rows; it must never issue a DELETE."""
+
+    def test_issues_scoped_alter_update_never_delete(self, mocker):
+        manager, client = _soft_delete_manager(mocker)
+
+        manager.soft_delete_file_chunks("file-1", "kb-1", KB_TABLE_NAME, "org-1")
+
+        statements = [call.args[0] for call in client.execute.call_args_list]
+        mutations = [s for s in statements if s.startswith("ALTER TABLE")]
+        assert len(mutations) == 1
+        sql = mutations[0]
+        assert sql.startswith(f"ALTER TABLE {KB_TABLE_NAME} UPDATE deleted = 1 WHERE ")
+        assert "eval_id = 'kb-1'" in sql
+        assert "metadata.value[indexOf(metadata.key, 'file_id')] = 'file-1'" in sql
+        assert (
+            "metadata.value[indexOf(metadata.key, 'organization_id')] = 'org-1'" in sql
+        )
+        for statement in statements:
+            assert "DELETE" not in statement.replace("deleted", "")
+
+    def test_missing_table_is_a_noop_success(self, mocker):
+        manager, client = _soft_delete_manager(mocker, table_exists=False)
+
+        manager.soft_delete_file_chunks("file-1", "kb-1", KB_TABLE_NAME, "org-1")
+
+        statements = [call.args[0] for call in client.execute.call_args_list]
+        assert statements == [f"EXISTS TABLE {KB_TABLE_NAME}"]
+
+    def test_missing_table_does_not_fail_removal(self, mocker):
+        manager, _ = _soft_delete_manager(mocker, table_exists=False)
+        mocker.patch(f"{MODULE}.EmbeddingManager", return_value=manager)
+        mocker.patch(f"{MODULE}.get_storage_client")
+
+        result = KBIndexer().remove_chunks_from_kb("file-1", "kb-1", "org-1")
+
+        assert result == {"file_id": "file-1", "kb_id": "kb-1"}
+
+    def test_clickhouse_error_yields_error_dict(self, mocker):
+        manager, client = _soft_delete_manager(mocker)
+        real_execute = client.execute.side_effect
+
+        def execute(sql, *args, **kwargs):
+            if sql.startswith("ALTER TABLE"):
+                raise RuntimeError("mutation failed")
+            return real_execute(sql, *args, **kwargs)
+
+        client.execute.side_effect = execute
+        mocker.patch(f"{MODULE}.EmbeddingManager", return_value=manager)
+        mocker.patch(f"{MODULE}.get_storage_client")
+
+        result = KBIndexer().remove_chunks_from_kb("file-1", "kb-1", "org-1")
+
+        assert result["file_id"] == "file-1"
+        assert result["kb_id"] == "kb-1"
+        assert "mutation failed" in result["error"]
+
+    def test_hard_delete_entry_point_is_gone(self):
+        assert not hasattr(EmbeddingManager, "delete_chunks")
