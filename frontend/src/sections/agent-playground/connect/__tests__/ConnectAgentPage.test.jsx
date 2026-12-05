@@ -133,7 +133,7 @@ describe("ConnectAgentPage", () => {
     expect(screen.getByRole("button", { name: /^CrewAI/ })).toBeDisabled();
     expect(
       screen.getAllByLabelText("Coming soon", { selector: "span" }),
-    ).toHaveLength(17);
+    ).toHaveLength(21);
     expect(
       screen.getByText("Choose a folder or drag & drop it here"),
     ).toBeInTheDocument();

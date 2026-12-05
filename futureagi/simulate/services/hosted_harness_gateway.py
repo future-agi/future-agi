@@ -61,6 +61,7 @@ from simulate.services.agent_contracts import (
     approved_design_ignored,
     store_build_contract,
 )
+from simulate.services.browser_sites import browser_sites_at_pin
 from simulate.services.chat_sandbox_cleanup import stop_detached_sandbox
 from simulate.services.code_archives import (
     store_commit_archive,
@@ -2177,6 +2178,24 @@ def _with_egress_allowed_hosts(
     return document
 
 
+def _with_browser_allowed_sites(
+    payload: Mapping[str, Any], sites: Iterable[str]
+) -> dict[str, Any]:
+    """A copy of the document naming the sites the kit's browser may open, and only those.
+
+    The key is the platform's to set: without sites it is removed, so a value sent in a request's
+    metadata never reaches the kit.
+    """
+    document = dict(payload)
+    metadata = dict(document.get("metadata") or {})
+    metadata.pop("browser_allowed_sites", None)
+    sites = list(sites)
+    if sites:
+        metadata["browser_allowed_sites"] = sites
+    document["metadata"] = metadata
+    return document
+
+
 def _with_used_scenario_keys(
     payload: Mapping[str, Any], job: HostedHarnessJob
 ) -> dict[str, Any]:
@@ -2666,8 +2685,14 @@ def _resolved_egress_domains(
     target_secrets: Mapping[str, Any] | None = None,
     simulator_env: Mapping[str, Any] | None = None,
     callback_host: str | None = None,
+    *,
+    browser_sites: Iterable[str],
 ) -> set[str]:
-    """Build the authoritative minimized domain union for one managed launch."""
+    """Build the authoritative minimized domain union for one managed launch.
+
+    ``browser_sites`` is the job's sites at its pin (``browser_sites_at_pin``), empty without a
+    browser. It has no default, so a caller can't leave the browser's sites out of the union.
+    """
     target_secrets = target_secrets or {}
     simulator_env = simulator_env or {}
     security = payload.get("security") or {}
@@ -2717,6 +2742,15 @@ def _resolved_egress_domains(
         values.extend(simulator_livekit)
     values.extend(_connector_egress_domains(payload, target_secrets))
     values.extend(domain for domain in customer_domains if isinstance(domain, str))
+    from simulate.services.browser_surface import effective_surface_metadata
+
+    surface_sites = (
+        effective_surface_metadata(payload).get("browser_allowed_sites") or []
+    )
+    if isinstance(surface_sites, list):
+        values.extend(domain for domain in surface_sites if isinstance(domain, str))
+    # The browser's sites, so a page on one of them loads through the sandbox's own list too.
+    values.extend(browser_sites)
     if callback_host:
         values.append(callback_host)
     return _normalize_egress_domains(values)
@@ -3110,6 +3144,7 @@ class HostedHarnessGateway:
                 labels={
                     "futureagi.job": str(job.id),
                     "futureagi.authoring": "1",
+                    **_surface_launch_labels(payload),
                 },
                 allowed_domains=tuple(sorted(allowed_domains)),
             )
@@ -3120,11 +3155,16 @@ class HostedHarnessGateway:
             sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
             sandbox.fs.upload_file(
                 json.dumps(
-                    _with_used_scenario_keys(
-                        _with_simulation_mark(
-                            guest_job_document(payload), simulation_mark
+                    # The build reads the sites only to refuse a browser agent without them; the
+                    # browser starts at a run, so the build's own egress list stays as it is.
+                    _with_browser_allowed_sites(
+                        _with_used_scenario_keys(
+                            _with_simulation_mark(
+                                guest_job_document(payload), simulation_mark
+                            ),
+                            job,
                         ),
-                        job,
+                        browser_sites_at_pin(payload),
                     ),
                     sort_keys=True,
                     separators=(",", ":"),
@@ -3478,6 +3518,7 @@ class HostedHarnessGateway:
             secrets_map,
             simulator_env,
             platform_host,
+            browser_sites=browser_sites_at_pin(payload),
         )
         if release is not None and isinstance(
             (payload.get("metadata") or {}).get(CODE_AGENT), dict
@@ -3634,6 +3675,7 @@ class HostedHarnessGateway:
                 labels={
                     "futureagi.job": str(job.id),
                     "futureagi.attempt": str(attempt.id),
+                    **_surface_launch_labels(dispatch_payload),
                 },
                 allowed_domains=tuple(sorted(allowed_domains)),
                 allowed_cidrs=allowed_cidrs,
@@ -4570,11 +4612,13 @@ class HostedHarnessGateway:
         source_archive, _commit_sha = HostedSourceAcquirer().acquire(job)
         simulator_env = _platform_simulator_material()
         platform_host = _hostname_from_url(endpoint_base_url)
+        browser_sites = browser_sites_at_pin(job.payload)
         allowed_domains = _resolved_egress_domains(
             job.payload,
             {},
             simulator_env,
             platform_host,
+            browser_sites=browser_sites,
         )
         if (job.payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS:
             # The builder installs and starts the agent's own code here to check the environment
@@ -4603,6 +4647,7 @@ class HostedHarnessGateway:
             labels={
                 "futureagi.job": str(job.id),
                 "futureagi.conversation": str(conversation.id),
+                **_surface_launch_labels(job.payload),
             },
             allowed_domains=tuple(sorted(allowed_domains)),
         )
@@ -4632,11 +4677,14 @@ class HostedHarnessGateway:
             sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
             sandbox.fs.upload_file(workspace_archive, "/work/conversation.tar.gz")
             shared = _with_used_scenario_keys(
-                _with_egress_allowed_hosts(
-                    _with_simulation_mark(
-                        guest_job_document(job.payload), simulation_mark
+                _with_browser_allowed_sites(
+                    _with_egress_allowed_hosts(
+                        _with_simulation_mark(
+                            guest_job_document(job.payload), simulation_mark
+                        ),
+                        allowed_domains,
                     ),
-                    allowed_domains,
+                    browser_sites,
                 ),
                 job,
             )
@@ -7221,20 +7269,43 @@ _SERVER_ONLY_METADATA = (
 )
 
 
+def _surface_launch_labels(
+    payload: Mapping[str, Any] | None,
+    *,
+    contract: Mapping[str, Any] | None = None,
+) -> dict[str, str]:
+    """Return sandbox labels (e.g. ``environment_needs="desktop"``) for E2B template routing."""
+    from simulate.services.browser_surface import environment_needs_for_job
+
+    needs = environment_needs_for_job(payload, contract=contract)
+    return {"environment_needs": ",".join(needs)} if needs else {}
+
+
 def guest_job_document(payload: dict[str, Any]) -> dict[str, Any]:
     """A copy of the job payload without metadata only the server reads."""
+    from simulate.services.browser_surface import effective_surface_metadata
+
     document = dict(payload)
-    if isinstance(document.get("metadata"), dict):
+    has_overrides = isinstance(document.get("surface_overrides"), Mapping) and bool(
+        document["surface_overrides"]
+    )
+    document.pop("surface_overrides", None)
+    if isinstance(document.get("metadata"), dict) or has_overrides:
+        merged_metadata = (
+            effective_surface_metadata(payload)
+            if has_overrides
+            else dict(document.get("metadata") or {})
+        )
         document["metadata"] = {
             key: value
-            for key, value in document["metadata"].items()
+            for key, value in merged_metadata.items()
             if key not in _SERVER_ONLY_METADATA
         }
         from simulate.services.harness_designs import is_design
 
         if is_design(document["metadata"]):
             design = dict(document["metadata"]["design"])
-            if payload["metadata"].get("design_source_selection"):
+            if (payload.get("metadata") or {}).get("design_source_selection"):
                 design.pop("documents", None)
             if template := design.get("template"):
                 design["template"] = {
@@ -7262,7 +7333,11 @@ def prepare_dispatch_payload(
     API keys and secret values remain exclusively in ``secrets.json`` and the stored job payload is
     never mutated.
     """
-    dispatched = guest_job_document(payload)
+    # The browser's own bound, kept even where the sandbox's egress is not enforced.
+    dispatched = _with_browser_allowed_sites(
+        guest_job_document(payload),
+        browser_sites_at_pin(payload),
+    )
     agent = dict(dispatched.get("agent") or {})
     # The secret values remain exclusively in the one-shot secrets file, but ALK's
     # bundle preflight still needs to know which environment names were resolved.

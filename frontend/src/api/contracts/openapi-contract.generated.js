@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1447,
+  endpointCount: 1448,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -40243,7 +40243,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             required: false,
             schema: {
               type: "string",
-              enum: ["voice", "chat"],
+              enum: ["voice", "chat", "browser", "computer"],
             },
           },
         },
@@ -42569,6 +42569,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/HarnessSourcePrepareResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environments/{id}/surface-sites/": {
+      patch: {
+        operationId: "simulate_api_harness-environments_surface_sites",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessEnvironmentSurfaceSites",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessEnvironmentSurfaceSitesResponse",
           },
           403: {
             $ref: "#/definitions/ViewerReadOnlyError",
@@ -88273,6 +88295,88 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessEnvironmentSurfaceSites: {
+      type: "object",
+      properties: {
+        browser_allowed_sites: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        browser_host_overrides: {
+          title: "Browser host overrides",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        browser_first_page: {
+          title: "Browser first page",
+          type: "string",
+        },
+        browser_viewport: {
+          title: "Browser viewport",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        browser_local_world: {
+          title: "Browser local world",
+          type: "boolean",
+        },
+        browser_read_only_writes: {
+          title: "Browser read only writes",
+          type: "boolean",
+        },
+        surface_works_by: {
+          title: "Surface works by",
+          type: "string",
+          enum: ["page", "screen"],
+        },
+        simulated_sites: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        action_limit: {
+          title: "Action limit",
+          type: "integer",
+          maximum: 500,
+          minimum: 1,
+        },
+        max_parallel_browsers: {
+          title: "Max parallel browsers",
+          type: "integer",
+          maximum: 100,
+          minimum: 1,
+        },
+      },
+    },
+    HarnessEnvironmentSurfaceSitesResponse: {
+      required: ["surface"],
+      type: "object",
+      properties: {
+        surface: {
+          title: "Surface",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+      },
+    },
     HarnessEnvironmentTags: {
       required: ["tags"],
       type: "object",
@@ -88568,6 +88672,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         security: {
           $ref: "#/definitions/HarnessSecurity",
+        },
+        browser: {
+          $ref: "#/definitions/HarnessBrowser",
         },
         retry: {
           $ref: "#/definitions/HarnessRetry",
@@ -89211,6 +89318,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         security: {
           $ref: "#/definitions/HarnessSecurity",
+        },
+        browser: {
+          $ref: "#/definitions/HarnessBrowser",
         },
         retry: {
           $ref: "#/definitions/HarnessRetry",
@@ -141125,7 +141235,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         agent_type: {
           title: "Agent type",
           type: "string",
-          enum: ["voice", "chat"],
+          enum: ["voice", "chat", "browser", "computer"],
           "x-nullable": true,
         },
         status: {
@@ -141357,6 +141467,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           format: "uuid",
           "x-nullable": true,
         },
+        surface_task: {
+          title: "Surface task",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          "x-nullable": true,
+        },
       },
     },
     HarnessEnvironmentSettings: {
@@ -141481,6 +141602,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description: "The seeded rows across `tables`.",
           type: "integer",
         },
+        surface: {
+          title: "Surface",
+          description: "Browser/desktop surface configuration when present.",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
       },
       "x-nullable": true,
     },
@@ -141539,7 +141670,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         agent_type: {
           title: "Agent type",
           type: "string",
-          enum: ["voice", "chat"],
+          enum: ["voice", "chat", "browser", "computer"],
           "x-nullable": true,
         },
         status: {
@@ -141968,6 +142099,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           default: 1073741824,
           minimum: 0,
+        },
+      },
+    },
+    HarnessBrowser: {
+      required: ["allowed_sites"],
+      type: "object",
+      properties: {
+        allowed_sites: {
+          description:
+            "The sites the environment's browser may open, apart from the additional egress domains. List every host the site needs: its sign-in, its API, its files. Host names such as example.com, with no scheme, port, path or address. At least one, at most 10.",
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 253,
+          },
+          maxItems: 100,
         },
       },
     },

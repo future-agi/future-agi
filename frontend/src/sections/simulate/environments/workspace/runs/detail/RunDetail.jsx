@@ -404,7 +404,7 @@ export default function RunDetail({
 
         <Box flex={1} minWidth={0}>
           <Stack direction="row" alignItems="center" spacing={1}>
-            {identity && !fixRun && (
+            {identity && !fixRun && identity.ordinal != null && (
               <Box
                 sx={{
                   width: 24,
@@ -448,7 +448,13 @@ export default function RunDetail({
                     </Link>
                   </>
                 ) : identity ? (
-                  `Run ${identity.ordinal}`
+                  identity.ordinal != null ? (
+                    `Run ${identity.ordinal}`
+                  ) : identity.runNumber != null ? (
+                    `Run #${identity.runNumber}`
+                  ) : (
+                    identity.name || "Simulation Run"
+                  )
                 ) : (
                   "Run"
                 )}

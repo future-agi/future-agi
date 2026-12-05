@@ -46,6 +46,7 @@ import {
 } from "./scenarioColumnWidths";
 import { personaSubline } from "./personaLabels";
 import { BATCH_SHAPE, GROUP_SHAPE, SCENARIO_SHAPE } from "./scenarios.shapes";
+import SurfaceTaskChips from "./SurfaceTaskChips";
 
 const LOCK_TOOLTIP = "Fork this environment to edit.";
 
@@ -134,6 +135,7 @@ export default function ScenarioTable({
   editLocked = locked,
   lockTooltip = LOCK_TOOLTIP,
   rowHeight = "Short",
+  worldSurface = null,
   batch = null,
   total,
   isValidating,
@@ -594,6 +596,13 @@ export default function ScenarioTable({
                             </Typography>
                           </TruncTooltip>
                         )}
+                        {(row.surfaceTask || worldSurface) && (
+                          <SurfaceTaskChips
+                            surfaceTask={row.surfaceTask}
+                            worldSurface={worldSurface}
+                            compact
+                          />
+                        )}
                       </TableCell>
 
                       <TableCell
@@ -804,6 +813,7 @@ ScenarioTable.propTypes = {
   lockTooltip: PropTypes.string,
   rowHeight: PropTypes.string,
   envId: PropTypes.string,
+  worldSurface: PropTypes.object,
   batch: BATCH_SHAPE,
   total: PropTypes.number,
   onToggleMustPass: PropTypes.func,

@@ -75256,7 +75256,9 @@
                         "type": "string",
                         "enum": [
                             "voice",
-                            "chat"
+                            "chat",
+                            "browser",
+                            "computer"
                         ]
                     }
                 ],
@@ -79917,6 +79919,55 @@
                     "multipart/form-data",
                     "application/x-www-form-urlencoded"
                 ],
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/surface-sites/": {
+            "patch": {
+                "operationId": "simulate_api_harness-environments_surface_sites",
+                "description": "Update allowed/simulated sites and Browser/CUA surface overrides on an environment.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessEnvironmentSurfaceSites"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessEnvironmentSurfaceSitesResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
                 "tags": [
                     "simulate"
                 ],
@@ -198177,7 +198228,9 @@
                     "type": "string",
                     "enum": [
                         "voice",
-                        "chat"
+                        "chat",
+                        "browser",
+                        "computer"
                     ],
                     "x-nullable": true
                 },
@@ -198985,7 +199038,9 @@
                     "type": "string",
                     "enum": [
                         "voice",
-                        "chat"
+                        "chat",
+                        "browser",
+                        "computer"
                     ],
                     "x-nullable": true
                 },
@@ -200468,6 +200523,16 @@
                     "title": "Total rows",
                     "description": "The seeded rows across `tables`.",
                     "type": "integer"
+                },
+                "surface": {
+                    "title": "Surface",
+                    "description": "Browser/desktop surface configuration when present.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -200816,6 +200881,17 @@
                     "title": "Call execution id",
                     "type": "string",
                     "format": "uuid",
+                    "x-nullable": true
+                },
+                "surface_task": {
+                    "title": "Surface task",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
                     "x-nullable": true
                 }
             }
@@ -215945,6 +216021,93 @@
                 }
             }
         },
+        "HarnessEnvironmentSurfaceSites": {
+            "type": "object",
+            "properties": {
+                "browser_allowed_sites": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "browser_host_overrides": {
+                    "title": "Browser host overrides",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "browser_first_page": {
+                    "title": "Browser first page",
+                    "type": "string"
+                },
+                "browser_viewport": {
+                    "title": "Browser viewport",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "browser_local_world": {
+                    "title": "Browser local world",
+                    "type": "boolean"
+                },
+                "browser_read_only_writes": {
+                    "title": "Browser read only writes",
+                    "type": "boolean"
+                },
+                "surface_works_by": {
+                    "title": "Surface works by",
+                    "type": "string",
+                    "enum": [
+                        "page",
+                        "screen"
+                    ]
+                },
+                "simulated_sites": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                },
+                "action_limit": {
+                    "title": "Action limit",
+                    "type": "integer",
+                    "maximum": 500,
+                    "minimum": 1
+                },
+                "max_parallel_browsers": {
+                    "title": "Max parallel browsers",
+                    "type": "integer",
+                    "maximum": 100,
+                    "minimum": 1
+                }
+            }
+        },
+        "HarnessEnvironmentSurfaceSitesResponse": {
+            "required": [
+                "surface"
+            ],
+            "type": "object",
+            "properties": {
+                "surface": {
+                    "title": "Surface",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
+                }
+            }
+        },
         "HarnessVerifyCreate": {
             "required": [
                 "agent_version_id"
@@ -216794,6 +216957,23 @@
                 "allowed_egress_domains": []
             }
         },
+        "HarnessBrowser": {
+            "required": [
+                "allowed_sites"
+            ],
+            "type": "object",
+            "properties": {
+                "allowed_sites": {
+                    "description": "The sites the environment's browser may open, apart from the additional egress domains. List every host the site needs: its sign-in, its API, its files. Host names such as example.com, with no scheme, port, path or address. At least one, at most 10.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 253
+                    },
+                    "maxItems": 100
+                }
+            }
+        },
         "HarnessRetry": {
             "type": "object",
             "properties": {
@@ -216933,6 +217113,9 @@
                 "security": {
                     "$ref": "#/definitions/HarnessSecurity"
                 },
+                "browser": {
+                    "$ref": "#/definitions/HarnessBrowser"
+                },
                 "retry": {
                     "$ref": "#/definitions/HarnessRetry"
                 },
@@ -217021,6 +217204,9 @@
                 },
                 "security": {
                     "$ref": "#/definitions/HarnessSecurity"
+                },
+                "browser": {
+                    "$ref": "#/definitions/HarnessBrowser"
                 },
                 "retry": {
                     "$ref": "#/definitions/HarnessRetry"

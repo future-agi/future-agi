@@ -33,6 +33,10 @@ ADAPTATION_STATES = (
 
 AGENT_TYPE_VOICE = "voice"
 AGENT_TYPE_CHAT = "chat"
+# A chat agent whose contract says it needs a browser from its environment.
+AGENT_TYPE_BROWSER = "browser"
+# An agent whose contract says it needs a desktop / computer-use environment.
+AGENT_TYPE_COMPUTER = "computer"
 
 RUN_KIND_ENVIRONMENT = "environment"
 RUN_KIND_SIMULATE = "simulate"

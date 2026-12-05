@@ -41,7 +41,9 @@ from urllib3.exceptions import HTTPError
 
 from simulate.constants.harness_environment import (
     ADAPTATION_APPROVAL_PREFIX,
+    AGENT_TYPE_BROWSER,
     AGENT_TYPE_CHAT,
+    AGENT_TYPE_COMPUTER,
     AGENT_TYPE_VOICE,
     RUN_KIND_ENVIRONMENT,
     RUN_KIND_SIMULATE,
@@ -76,6 +78,7 @@ from simulate.selectors.environment_documents import (
 )
 from simulate.selectors.runs import user_environment_runs, user_executions, user_runs
 from simulate.selectors.stage_outputs import stage_output
+from simulate.services.browser_sites import needs_browser, needs_computer
 from simulate.services.harness_environment_evidence import (
     EnvironmentEvidence,
     _secret_safe,
@@ -240,16 +243,51 @@ def filter_for_list(
                     Value(""),
                     output_field=TextField(),
                 ),
-                list_version_modality=Lower(Trim(KT("version_contract__modality"))),
+                # Empty, not NULL, for a contract that names no modality: the browser filter negates
+                # the voice test, and NOT NULL would leave such a browser agent out.
+                list_version_modality=Coalesce(
+                    Lower(Trim(KT("version_contract__modality"))),
+                    Value(""),
+                    output_field=TextField(),
+                ),
             )
             .annotate(
                 list_is_voice=Case(
                     When(_voice_q(), then=Value(True)),
                     default=Value(False),
                     output_field=BooleanField(),
-                )
+                ),
             )
-            .filter(list_is_voice=agent_type == AGENT_TYPE_VOICE)
+            .annotate(
+                # Chain after ``list_is_voice`` rather than negating ``_voice_q()``:
+                # ``_voice_q()`` checks ``payload__metadata__design__modality`` which is
+                # SQL NULL when ``design`` is absent, so ``NOT (_voice_q())`` evaluates
+                # to NULL and drops every non-design row.
+                list_is_computer=Case(
+                    When(
+                        Q(list_is_voice=False) & _needs_computer_q(),
+                        then=Value(True),
+                    ),
+                    default=Value(False),
+                    output_field=BooleanField(),
+                ),
+            )
+            .annotate(
+                list_is_browser=Case(
+                    When(
+                        Q(list_is_voice=False, list_is_computer=False)
+                        & _needs_browser_q(),
+                        then=Value(True),
+                    ),
+                    default=Value(False),
+                    output_field=BooleanField(),
+                ),
+            )
+            .filter(
+                list_is_voice=agent_type == AGENT_TYPE_VOICE,
+                list_is_computer=agent_type == AGENT_TYPE_COMPUTER,
+                list_is_browser=agent_type == AGENT_TYPE_BROWSER,
+            )
         )
         if agent_type == AGENT_TYPE_CHAT:
             # A design whose builder has not decided yet shows no type, so it is not chat.
@@ -379,6 +417,87 @@ def _voice_q() -> Q:
         Q(payload__metadata__design__modality=AGENT_TYPE_VOICE)
         | Q(list_connector__in=_VOICE_CONNECTORS)
         | (Q(list_connector__in=("", "auto")) & contract_says_voice)
+    )
+
+
+# How the contract says an agent needs a browser or desktop/computer-use environment.
+_NEEDS_BROWSER = {"environment_needs": ["browser"]}
+_NEEDS_DESKTOP = {"environment_needs": ["desktop"]}
+_NEEDS_COMPUTER = {"environment_needs": ["computer"]}
+
+
+def _contract_contains_q(need: dict[str, Any]) -> Q:
+    """Whether the contract a row reports contains ``need``, read from the same contract ``_voice_q`` reads."""
+    contracts = HostedHarnessStageOutput.no_workspace_objects.filter(
+        job=OuterRef("pk"), kind="contract", deleted=False
+    )
+    snapshot_matches = Exists(contracts.filter(data__contains=need)) | (
+        ~Exists(contracts)
+        & Q(stage_outputs__contains=[{"kind": "contract", "data": need}])
+    )
+    has_version_contract = Q(version_contract__isnull=False) & ~Q(version_contract={})
+    return (has_version_contract & Q(version_contract__contains=need)) | (
+        ~has_version_contract & snapshot_matches
+    )
+
+
+def _payload_has_desktop(payload: dict[str, Any] | None) -> bool:
+    meta = (payload or {}).get("metadata")
+    if not isinstance(meta, dict):
+        return False
+    return (
+        bool(meta.get("desktop_environment"))
+        or meta.get("surface_works_by") == "screen"
+    )
+
+
+def _payload_has_browser(payload: dict[str, Any] | None) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    meta = payload.get("metadata")
+    if isinstance(meta, dict) and (
+        meta.get("surface_works_by") == "page"
+        or bool(meta.get("browser_local_world"))
+        or bool(meta.get("browser_allowed_sites"))
+        or bool(meta.get("simulated_sites"))
+    ):
+        return True
+    browser = payload.get("browser")
+    return isinstance(browser, dict) and bool(browser.get("allowed_sites"))
+
+
+def _needs_browser_q() -> Q:
+    """Whether the contract or surface payload says a row needs a browser."""
+    payload_browser = (
+        Q(payload__metadata__surface_works_by="page")
+        | Q(payload__metadata__browser_local_world=True)
+        | (
+            Q(payload__metadata__browser_allowed_sites__isnull=False)
+            & ~Q(payload__metadata__browser_allowed_sites=[])
+        )
+        | (
+            Q(payload__metadata__simulated_sites__isnull=False)
+            & ~Q(payload__metadata__simulated_sites=[])
+        )
+        | (
+            Q(payload__browser__allowed_sites__isnull=False)
+            & ~Q(payload__browser__allowed_sites=[])
+        )
+    )
+    return _contract_contains_q(_NEEDS_BROWSER) | payload_browser
+
+
+def _needs_computer_q() -> Q:
+    """Whether the contract or surface payload says a row needs a desktop / computer-use environment."""
+    payload_desktop = Q(payload__metadata__surface_works_by="screen") | (
+        Q(payload__metadata__desktop_environment__isnull=False)
+        & ~Q(payload__metadata__desktop_environment=False)
+        & ~Q(payload__metadata__desktop_environment={})
+    )
+    return (
+        _contract_contains_q(_NEEDS_DESKTOP)
+        | _contract_contains_q(_NEEDS_COMPUTER)
+        | payload_desktop
     )
 
 
@@ -763,16 +882,19 @@ def status_for(job: HostedHarnessJob, *, sources_reading: bool | None = None) ->
 def agent_type(
     job: HostedHarnessJob, contract: dict[str, Any] | None = None
 ) -> str | None:
-    """Voice or chat, from the strongest evidence available; ``None`` for a design whose
-    builder has not decided yet.
+    """Voice, chat, browser, or computer, from the strongest evidence available; ``None``
+    for a design whose builder has not decided yet.
 
     A design (or copy) records its type in ``metadata.design.modality``: set at creation or
     approved by the builder.
 
-    The user's explicit connector wins. Under ``auto`` it is genuinely unknown
-    until authoring reports a modality, and chat is the safe default: a chat run
-    rendered as chat merely looks plainer, whereas a voice run rendered as chat
-    loses its recordings.
+    The user's explicit connector wins for voice. Under ``auto`` it is genuinely
+    unknown until authoring reports a modality, and chat is the safe default: a
+    chat run rendered as chat merely looks plainer, whereas a voice run rendered
+    as chat loses its recordings. A chat agent whose contract needs a browser is
+    a browser agent. A caller that gives no contract, for an agent whose
+    connector names chat, reads chat without a contract read: those callers ask
+    only whether it is voice.
     """
     design = ((job.payload or {}).get("metadata") or {}).get("design")
     if isinstance(design, dict):
@@ -782,12 +904,23 @@ def agent_type(
     connector = str(agent.get("connector") or "").strip().lower()
     if connector in _VOICE_CONNECTORS:
         return AGENT_TYPE_VOICE
-    if connector and connector != "auto":
+    if _payload_has_desktop(job.payload):
+        return AGENT_TYPE_COMPUTER
+    if _payload_has_browser(job.payload):
+        return AGENT_TYPE_BROWSER
+    explicit = bool(connector) and connector != "auto"
+    if explicit and contract is None:
         return AGENT_TYPE_CHAT
     if contract is None:
         contract = contract_data(job)
     modality = str((contract or {}).get("modality") or "").strip().lower()
-    return AGENT_TYPE_VOICE if modality == AGENT_TYPE_VOICE else AGENT_TYPE_CHAT
+    if modality == AGENT_TYPE_VOICE and not explicit:
+        return AGENT_TYPE_VOICE
+    if needs_computer(contract):
+        return AGENT_TYPE_COMPUTER
+    if needs_browser(contract):
+        return AGENT_TYPE_BROWSER
+    return AGENT_TYPE_CHAT
 
 
 def scenario_count(job: HostedHarnessJob, registered: int | None = None) -> int:
@@ -1006,8 +1139,8 @@ def environment_detail(
         "id": str(job.id),
         "overview": overview,
         "contract": contract_section,
-        "world": _world_section(
-            environment, personas, stores, contract=contract, rules=rules
+        "world": _world_section_with_surface(
+            job, environment, personas, stores, contract=contract, rules=rules
         ),
         "scenarios": scenarios,
         "evaluations": {
@@ -1269,6 +1402,44 @@ def _persona_of(cells: dict[str, str]) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def normalize_scenario_persona(raw: Any) -> dict[str, Any] | None:
+    """Normalize an authored scenario persona (dict or string) to a dict."""
+    if isinstance(raw, dict):
+        return raw or None
+    if isinstance(raw, str):
+        text = raw.strip()
+        return {"name": text} if text else None
+    return None
+
+
+def scenario_stage_docs_by_key(job: HostedHarnessJob) -> dict[str, dict[str, Any]]:
+    """Index authored scenario docs from a job stage output by normalized scenario_key."""
+    docs: Any = None
+    for entry in job.stage_outputs or []:
+        if isinstance(entry, dict) and entry.get("kind") == "scenarios":
+            docs = entry.get("data")
+            if isinstance(docs, list) and docs:
+                break
+    if not (isinstance(docs, list) and docs):
+        from simulate.models import HostedHarnessStageOutput
+
+        docs = (
+            HostedHarnessStageOutput.no_workspace_objects.filter(
+                job=job, kind="scenarios"
+            )
+            .values_list("data", flat=True)
+            .first()
+        )
+    by_key: dict[str, dict[str, Any]] = {}
+    for doc in docs if isinstance(docs, list) else []:
+        if isinstance(doc, dict):
+            for key in (doc.get("scenario_key"), doc.get("name")):
+                normalized = registration_key(key)
+                if normalized:
+                    by_key.setdefault(normalized, doc)
+    return by_key
+
+
 def _catalogue_index(catalogue: Any) -> dict[str, dict[str, Any]]:
     """Each sub-goal by name: what it checks and whether code or a judge settles it."""
     entries = catalogue.get("sub_goals") if isinstance(catalogue, dict) else None
@@ -1415,12 +1586,19 @@ def _scenarios(
                 "door_problem": door_problem(
                     faults=doc.get("faults"), actors=actors, targets=targets
                 ),
-                "persona": _persona_of(cells),
+                "persona": _persona_of(cells)
+                or normalize_scenario_persona(doc.get("persona")),
                 "situation": cells.get("situation") or None,
                 "outcome": cells.get("outcome") or None,
                 "status": _status_of(reg, receipts.get(str(reg.id))),
                 "call_execution_id": (
                     str(reg.call_execution_id) if reg.call_execution_id else None
+                ),
+                **(
+                    {"surface_task": doc["surface_task"]}
+                    if isinstance(doc.get("surface_task"), dict)
+                    and doc.get("surface_task")
+                    else {}
                 ),
             }
         )
@@ -2037,3 +2215,75 @@ def _settings(job: HostedHarnessJob) -> dict[str, Any]:
         job.run_test.enable_tool_evaluation if job.run_test_id else False
     )
     return settings
+
+
+def _world_section_with_surface(
+    job: HostedHarnessJob,
+    environment: Any,
+    personas: list[dict[str, Any]],
+    stores: Any,
+    *,
+    contract: dict[str, Any],
+    rules: Any,
+) -> dict[str, Any] | None:
+    from simulate.services.browser_surface import (
+        effective_surface_metadata,
+        surface_summary_from_metadata,
+    )
+
+    base = _world_section(environment, personas, stores, contract=contract, rules=rules)
+    surface = surface_summary_from_metadata(
+        effective_surface_metadata(job.payload),
+        contract if isinstance(contract, dict) else None,
+    )
+    if surface is None:
+        return base
+    section = (
+        dict(base)
+        if isinstance(base, dict)
+        else {
+            "runtime": {},
+            "personas": personas,
+            "stores": stores if isinstance(stores, list) else [],
+            "tables": [],
+            "total_rows": 0,
+        }
+    )
+    section["surface"] = surface
+    return section
+
+
+def update_environment_surface_sites(
+    job: HostedHarnessJob,
+    updates: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Atomically update editable Browser/CUA surface overrides without mutating creation provenance."""
+    from django.db import transaction
+    from django.utils import timezone
+
+    from simulate.services.browser_surface import (
+        effective_surface_metadata,
+        surface_summary_from_metadata,
+        validate_surface_metadata,
+    )
+
+    with transaction.atomic():
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            pk=job.pk
+        )
+        payload = dict(locked.payload or {})
+        existing_overrides = dict(payload.get("surface_overrides") or {})
+        new_overrides = {**existing_overrides, **updates}
+        merged = {**effective_surface_metadata(payload), **new_overrides}
+        validate_surface_metadata(merged)
+        payload["surface_overrides"] = new_overrides
+        locked.payload = payload
+        locked.content_updated_at = timezone.now()
+        locked.save(update_fields=["payload", "content_updated_at", "updated_at"])
+
+    detail = environment_detail(locked)
+    world = detail.get("world") if isinstance(detail, dict) else None
+    if isinstance(world, dict) and "surface" in world:
+        surface = world["surface"]
+        return surface if isinstance(surface, dict) else None
+    return surface_summary_from_metadata(merged)

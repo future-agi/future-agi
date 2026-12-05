@@ -14,6 +14,7 @@ URL routing:
 import ipaddress
 import json
 import os
+from datetime import timedelta
 from urllib.parse import urlparse, urlsplit
 
 import certifi
@@ -35,7 +36,10 @@ STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", "s3").lower()
 # The MinIO that the compose files and the Helm chart (bundled mode) run: only
 # there does the app keep agent source private in an existing bucket's policy.
 STORAGE_BUNDLED = os.getenv("STORAGE_BUNDLED", "false").lower() == "true"
+DEFAULT_PRESIGN_EXPIRY = timedelta(minutes=15)
+_MAX_PRESIGN_EXPIRY = timedelta(days=7)
 _client = None
+_presign_clients: dict[str, Minio] = {}
 
 
 _ENDPOINT_ERROR = "Storage endpoint must be a host[:port] or an HTTP(S) URL"
@@ -251,6 +255,47 @@ def reset_storage_client():
     """Reset the cached client. Useful in tests."""
     global _client
     _client = None
+    _presign_clients.clear()
+
+
+def _get_presign_storage_client() -> Minio:
+    """Return a Minio client whose host matches what browsers connect to when signing URLs.
+
+    On self-hosted MinIO, ``get_storage_client()`` connects to the internal endpoint
+    (``S3_ENDPOINT_URL``, e.g. ``http://minio:9000``), whereas browsers request
+    ``MINIO_URL`` (e.g. ``http://localhost:9005``). SigV4 binds the ``Host`` header, so
+    signing must happen against ``MINIO_URL`` with an explicit region (no network lookup).
+    """
+    if STORAGE_BACKEND != "minio":
+        return get_storage_client()
+    cached = _presign_clients.get("minio")
+    if cached is not None:
+        return cached
+    host, scheme_hint = _parse_endpoint(os.getenv("MINIO_URL", "http://localhost:9005"))
+    client = Minio(
+        host,
+        access_key=os.getenv("S3_ACCESS_KEY") or os.getenv("AWS_ACCESS_KEY_ID", ""),
+        secret_key=os.getenv("S3_SECRET_KEY") or os.getenv("AWS_SECRET_ACCESS_KEY", ""),
+        region=os.getenv("S3_REGION") or os.getenv("AWS_DEFAULT_REGION") or "us-east-1",
+        secure=bool(scheme_hint),
+        http_client=storage_http_client(),
+    )
+    _presign_clients["minio"] = client
+    return client
+
+
+def get_presigned_object_url(
+    bucket_name: str,
+    object_key: str,
+    *,
+    expires: timedelta = DEFAULT_PRESIGN_EXPIRY,
+) -> str:
+    """Build a short-lived signed read URL for an object under a private storage prefix."""
+    if expires <= timedelta(0) or expires > _MAX_PRESIGN_EXPIRY:
+        raise ValueError("Presigned URL expiry must be between 1 second and 7 days")
+    return _get_presign_storage_client().presigned_get_object(
+        bucket_name, object_key, expires=expires
+    )
 
 
 def get_object_url(bucket_name: str, object_key: str) -> str:
@@ -340,6 +385,9 @@ PRIVATE_PREFIXES = (
     "environment-source-imports/",
     "environment-source-snapshots/",
     "harness-design-documents/",
+    # Trial visual media (browser/desktop screenshots and replay videos) that may capture
+    # authenticated portals and must only be served through short-lived presigned URLs.
+    "harness-trial-media/",
 )
 PRIVATE_OBJECTS_SID = "PrivateObjectsNotAnonymous"
 

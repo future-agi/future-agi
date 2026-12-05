@@ -154,6 +154,30 @@ function envelope(draft, name) {
   if (draft.observabilityEnabled === true && (draft.kind === "repo" || draft.kind === "upload")) {
     payload.metadata.observability_enabled = true;
   }
+  if (draft.browserSurface?.enabled === true) {
+    const bs = draft.browserSurface;
+    const worksBy = bs.worksBy === "screen" ? "screen" : "page";
+    const vp = bs.viewport && bs.viewport.width && bs.viewport.height
+      ? { width: Number(bs.viewport.width), height: Number(bs.viewport.height) }
+      : { width: 1280, height: 800 };
+    payload.metadata.surface_works_by = worksBy;
+    payload.metadata.browser_viewport = vp;
+    if (worksBy === "screen") {
+      payload.metadata.desktop_environment = vp;
+    }
+    if (typeof bs.firstPage === "string" && bs.firstPage.trim()) {
+      payload.metadata.browser_first_page = bs.firstPage.trim();
+    }
+    const sites = String(bs.allowedSitesText || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    if (sites.length) {
+      payload.metadata.browser_allowed_sites = sites;
+    }
+    payload.metadata.browser_local_world = Boolean(bs.localWorld);
+    payload.metadata.browser_read_only_writes = Boolean(bs.readOnlyWrites);
+  }
   const domains = parseEgressDomains(draft.egress);
   if (domains.length) {
     payload.security = {

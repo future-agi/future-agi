@@ -1,7 +1,9 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { enqueueSnackbar } from "notistack";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "src/utils/test-utils";
+import { updateHarnessEnvironmentSurfaceSites } from "src/api/simulate-environments/harnessEnvironments";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import WorldPanel from "../WorldPanel";
 import { toolRemovalInstruction } from "../../contract/contractInstructions";
@@ -10,6 +12,11 @@ import { CONTRACT_EDIT_COPY } from "../../contract/contract.constants";
 vi.mock("notistack", async (importOriginal) => ({
   ...(await importOriginal()),
   enqueueSnackbar: vi.fn(),
+}));
+
+vi.mock("src/api/simulate-environments/harnessEnvironments", async (importOriginal) => ({
+  ...(await importOriginal()),
+  updateHarnessEnvironmentSurfaceSites: vi.fn(),
 }));
 
 const NOT_RECORDED =
@@ -91,6 +98,7 @@ afterEach(() => {
     canRun: true,
   });
   vi.mocked(enqueueSnackbar).mockClear();
+  vi.mocked(updateHarnessEnvironmentSurfaceSites).mockReset();
 });
 
 describe("WorldPanel", () => {
@@ -450,5 +458,96 @@ describe("WorldPanel", () => {
     expect(screen.queryByText("Add tools")).toBeNull();
     expect(screen.queryByText(/Fixed|Recorded|Live/)).toBeNull();
     expect(screen.queryByText(/Scenario checks/)).toBeNull();
+  });
+
+  describe("browser & computer-use surface (BrowserSitesCard)", () => {
+    const surfaceEnv = {
+      id: "env-cua-1",
+      detailReady: true,
+      worldTables: [],
+      toolStatus: [],
+      worldSurface: {
+        kind: "desktop",
+        works_by: "screen",
+        viewport: { width: 1280, height: 800 },
+        allowed_sites: ["docs.acme.com"],
+        simulated_sites: [
+          {
+            name: "Acme Admin",
+            host: "acme-admin.world",
+            seed: "Seed A",
+            pages: 4,
+            reset_seconds: 1.8,
+          },
+        ],
+        read_only_writes: true,
+        max_parallel_browsers: 2,
+      },
+    };
+
+    it("renders BrowserSitesCard even when worldTables and toolStatus are empty", () => {
+      render(<WorldPanel env={surfaceEnv} backed />);
+      expect(screen.getByTestId("browser-sites-card")).toBeInTheDocument();
+      expect(screen.getByText("Acme Admin")).toBeInTheDocument();
+      expect(screen.getByText("docs.acme.com")).toBeInTheDocument();
+      expect(screen.getByText("Works by: Screen")).toBeInTheDocument();
+      expect(screen.getByText("1280 × 800")).toBeInTheDocument();
+    });
+
+    it("persists added allowed site via updateHarnessEnvironmentSurfaceSites and invalidates query cache", async () => {
+      vi.mocked(updateHarnessEnvironmentSurfaceSites).mockResolvedValueOnce({
+        ok: true,
+      });
+      const queryClient = new QueryClient();
+      const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+      const user = userEvent.setup();
+
+      render(
+        <QueryClientProvider client={queryClient}>
+          <WorldPanel env={surfaceEnv} backed />
+        </QueryClientProvider>,
+      );
+
+      await user.type(screen.getByTestId("allow-site-input"), "*.stripe.com");
+      await user.click(screen.getByTestId("allow-site-button"));
+
+      expect(updateHarnessEnvironmentSurfaceSites).toHaveBeenCalledTimes(1);
+      expect(updateHarnessEnvironmentSurfaceSites).toHaveBeenCalledWith(
+        "env-cua-1",
+        { browser_allowed_sites: ["docs.acme.com", "*.stripe.com"] },
+      );
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["harness-environment", "env-cua-1"],
+      });
+      expect(enqueueSnackbar).toHaveBeenCalledWith("Allowed sites updated", {
+        variant: "success",
+      });
+    });
+
+    it("hides allow-site editor when locked or when viewer cannot edit", () => {
+      const { rerender } = render(
+        <WorldPanel env={surfaceEnv} backed locked />,
+      );
+      expect(screen.queryByTestId("allow-site-input")).toBeNull();
+
+      vi.mocked(useSimulationAccess).mockReturnValue({
+        canEdit: false,
+        canRun: true,
+      });
+      rerender(<WorldPanel env={surfaceEnv} backed locked={false} />);
+      expect(screen.queryByTestId("allow-site-input")).toBeNull();
+    });
+
+    it("sends a chat instruction when Request a simulated site is clicked", async () => {
+      const user = userEvent.setup();
+      const chat = { send: vi.fn(), live: true, busy: false };
+      render(<WorldPanel env={surfaceEnv} backed chat={chat} />);
+      await user.click(
+        screen.getByRole("button", { name: /Request a simulated site/i }),
+      );
+      expect(chat.send).toHaveBeenCalledWith(
+        "Add a new simulated website to this environment.",
+      );
+    });
   });
 });

@@ -325,42 +325,43 @@ export default function PagedScenarioViews({
                 />
               </Box>
               <ScenarioBatchContainer
-              batch={versionLevelBatch}
-              scenarioCount={total}
-              latest={Boolean(batch?.latest)}
-              yieldSummary={
-                pageCount === 1
-                  ? buildYieldSummary(rows, onFilterNotProved)
-                  : null
-              }
-            >
-              <ScenarioTable
-                rows={rows}
-                groups={shownGroups}
-                onEdit={onEdit}
-                onRemove={onRemove}
-                onOpen={onOpen}
-                onHideGroup={onHideGroup}
-                onToggleMustPass={onToggleMustPass}
-                onValidateRow={onValidateRow}
-                onArchiveRow={onArchiveRow}
-                mustPassDisabled={mustPassDisabled}
-                selection={selection}
-                pageIds={pageIds}
-                onTogglePage={onTogglePage}
-                locked={locked}
-                editLocked={editLocked}
-                lockTooltip={lockTooltip}
-                rowHeight={rowHeight}
-                envId={env?.id}
-                batch={batch}
-                hideBatchRow
-                showHeader={false}
-                stickyTop={TABLE_HEADER_HEIGHT.default}
-                columnWidths={columnWidths}
-                total={total}
-                isValidating={isValidating}
-              />
+                batch={versionLevelBatch}
+                scenarioCount={total}
+                latest={Boolean(batch?.latest)}
+                yieldSummary={
+                  pageCount === 1
+                    ? buildYieldSummary(rows, onFilterNotProved)
+                    : null
+                }
+              >
+                <ScenarioTable
+                  rows={rows}
+                  groups={shownGroups}
+                  onEdit={onEdit}
+                  onRemove={onRemove}
+                  onOpen={onOpen}
+                  onHideGroup={onHideGroup}
+                  onToggleMustPass={onToggleMustPass}
+                  onValidateRow={onValidateRow}
+                  onArchiveRow={onArchiveRow}
+                  mustPassDisabled={mustPassDisabled}
+                  selection={selection}
+                  pageIds={pageIds}
+                  onTogglePage={onTogglePage}
+                  locked={locked}
+                  editLocked={editLocked}
+                  lockTooltip={lockTooltip}
+                  rowHeight={rowHeight}
+                  envId={env?.id}
+                  worldSurface={env?.worldSurface || null}
+                  batch={batch}
+                  hideBatchRow
+                  showHeader={false}
+                  stickyTop={TABLE_HEADER_HEIGHT.default}
+                  columnWidths={columnWidths}
+                  total={total}
+                  isValidating={isValidating}
+                />
               </ScenarioBatchContainer>
             </Stack>
           ) : (
@@ -383,6 +384,7 @@ export default function PagedScenarioViews({
               lockTooltip={lockTooltip}
               rowHeight={rowHeight}
               envId={env?.id}
+              worldSurface={env?.worldSurface || null}
               batch={batch}
               total={total}
               isValidating={isValidating}
