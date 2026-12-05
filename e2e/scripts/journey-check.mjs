@@ -8,27 +8,32 @@
 //   goto                         a page.goto anywhere but the sign-in page (or a goto not called)
 //   page script                  evaluate, $eval, dispatchEvent, setContent, waitForFunction, ...
 //   request faking               route, routeFromHAR, setExtraHTTPHeaders, extraHTTPHeaders
-//   injected session             addInitScript, addCookies, storageState, or a browser test whose
-//                                fixtures do one of those
+//   injected session             addInitScript, addCookies, storageState, httpCredentials, a
+//                                storageState (or other context-option) fixture or test.use value,
+//                                or a browser test whose fixtures do one of those
 //   no sign-in through the page  a browser test that never reaches page.goto('/auth/jwt/login')
 //
 // What is read:
 // - In a new file, everything.
 // - In a changed (or renamed) file, every touched test: one whose body the change touches, or a hook,
 //   test.use, fixture or in-file function it reaches, or a deleted or replaced hook that ran for it.
-//   A changed constant holding a path changes every line in the file that uses it. Each touched test
-//   is read whole, with its hooks, the fixtures it runs and every function it reaches.
+//   A changed constant holding a path, or a changed import, changes every line in the file that uses
+//   it. Each touched test is read whole, with its hooks, the fixtures it runs and every function it
+//   reaches.
 // - Outside touched tests: each changed call, judged whole, and the functions it calls; a sign-in
-//   goto deleted there is a finding where it was.
+//   goto deleted (or commented out) inside a function that remains is a finding where it was. A
+//   whole test deleted takes its sign-in with it and is not a finding.
 // - Untracked files count as new.
 // A change to an e2e/lib helper does not touch the specs that import it; it is judged at its own
 // lines, with what its changed calls reach.
 //
 // Fixtures are read one by one through extend (chained or not), mergeTests and default exports. A
-// test runs the fixtures it and its hooks take, the browser's own (page, context, browser) when it
-// is a browser test, every fixture that may be automatic, and what each of those takes. A browser
-// test is one that takes page, context, browser or a fixture built on one of them. What a fixture
-// does in the page is charged to a browser test, or to a test that takes that fixture itself.
+// test runs the fixtures it and its hooks take, the browser's own (page, context, browser, and the
+// options the context reads: storageState, contextOptions, extraHTTPHeaders, httpCredentials) when
+// it is a browser test, every fixture that may be automatic (options the check cannot read count as
+// maybe automatic), and what each of those takes. A browser test is one that takes page, context,
+// browser or a fixture built on one of them. What a fixture does in the page is charged to a browser
+// test, or to a test that takes that fixture itself.
 // A spec under e2e/flows in which no test is found is an error (exit 2), not a pass.
 //
 // Functions are followed by name (in the file, declared in a block, or imported from e2e/ by name,
@@ -89,8 +94,17 @@ const REQUEST = new Set([
 const SESSION = new Set(["addInitScript", "addCookies"]);
 const OPTION = {
   storageState: "injected session",
+  httpCredentials: "injected session",
   extraHTTPHeaders: "request faking",
 };
+// Fixtures the browser context reads when it is made: a test that runs `context` runs them, and
+// one named like a session option injects (Playwright's per-worker storageState recipe).
+const CONTEXT_OPTIONS = [
+  "storageState",
+  "contextOptions",
+  "extraHTTPHeaders",
+  "httpCredentials",
+];
 const TEST_MODIFIERS = new Set(["only", "skip", "fixme", "fail", "slow"]);
 const HOOKS = new Set(["beforeEach", "beforeAll", "use"]);
 const MARK = /^\/\/\s*journey:\s*\S/;
@@ -503,6 +517,18 @@ function hit(mod, node, rule, span = node) {
   };
 }
 
+// Whether an object literal is the argument of `<x>.use(...)`.
+function handedToUse(obj) {
+  const call = obj?.parent;
+  return Boolean(
+    call &&
+      ts.isCallExpression(call) &&
+      call.arguments.includes(obj) &&
+      ts.isPropertyAccessExpression(call.expression) &&
+      call.expression.name.text === "use",
+  );
+}
+
 // Whether an identifier is a reference to a value (not a name being declared or a member name).
 function isReference(n) {
   const p = n.parent;
@@ -557,11 +583,14 @@ function inspect(mod, node, out, refs, methods) {
         out.hits.push(hit(mod, n, "injected session", call ?? n));
       if (call && methods) methods.push(name);
     }
+    // An option value; a function counts too when it is handed to `<test>.use(...)`, where
+    // Playwright runs it as the fixture.
     const option =
       ts.isShorthandPropertyAssignment(n) ||
       (ts.isPropertyAssignment(n) &&
-        !ts.isArrowFunction(n.initializer) &&
-        !ts.isFunctionExpression(n.initializer));
+        ((!ts.isArrowFunction(n.initializer) &&
+          !ts.isFunctionExpression(n.initializer)) ||
+          handedToUse(n.parent)));
     if (option && n.name) {
       const key =
         ts.isIdentifier(n.name) || ts.isStringLiteral(n.name)
@@ -669,7 +698,11 @@ function testBuild(decl) {
     if (ts.isIdentifier(inner)) return { objects, bases: [inner.text] };
     const deeper = testBuild(inner);
     if (deeper)
-      return { objects: [...objects, ...deeper.objects], bases: deeper.bases };
+      return {
+        objects: [...objects, ...deeper.objects],
+        bases: deeper.bases,
+        merge: deeper.merge,
+      };
   }
   return null;
 }
@@ -769,6 +802,12 @@ function fixtures(mod, name, fx, seen = new Set(), merged = false) {
       fixtures(loadModule(imp.target), imp.name, fx, seen, merged);
     return;
   }
+  if (!mod.decls.has(name)) {
+    // Through an `export *` barrel.
+    for (const star of mod.stars)
+      fixtures(loadModule(star), name, fx, seen, merged);
+    return;
+  }
   const decl = mod.decls.get(name);
   const build = testBuild(decl);
   if (!build) return;
@@ -793,6 +832,10 @@ function fixtures(mod, name, fx, seen = new Set(), merged = false) {
         end: endLineOf(d.mod, d.fn),
       });
       reach(d.mod, d.fn, out, new Set());
+      // A fixture named like a session option (storageState, httpCredentials, extraHTTPHeaders)
+      // hands its value to the browser context.
+      if (Object.hasOwn(OPTION, fixture))
+        out.hits.push(hit(d.mod, d.fn, OPTION[fixture]));
       fx.reached.push(...out.reached);
       if (!fx.fixtures.has(fixture)) fx.fixtures.set(fixture, []);
       fx.fixtures.get(fixture).push({
@@ -838,7 +881,7 @@ function usedFixtures(fx, names) {
     if (done.has(name)) continue;
     done.add(name);
     if (name === "page") queue.push("context");
-    if (name === "context") queue.push("browser");
+    if (name === "context") queue.push("browser", ...CONTEXT_OPTIONS);
     for (const d of fx.fixtures.get(name) ?? []) {
       used.push(d);
       queue.push(...d.deps.filter((n) => n !== name));
@@ -871,17 +914,24 @@ function fixtureDefs(mod, obj, defs, seen = new Set(), rest = []) {
     v = unwrap(v);
     let auto = false;
     if (v && ts.isArrayLiteralExpression(v)) {
-      const opts = unwrap(v.elements[1]);
+      let opts = unwrap(v.elements[1]);
+      if (opts && ts.isIdentifier(opts))
+        opts = unwrap(declarationOrLocal(mod, opts.text)?.[1]) ?? opts;
+      // Automatic unless plainly not: options it cannot read (built elsewhere, spread) may make
+      // the fixture automatic, and `auto: Boolean(dir)` is automatic when dir is set.
+      const readable =
+        opts &&
+        ts.isObjectLiteralExpression(opts) &&
+        !opts.properties.some((p) => ts.isSpreadAssignment(p));
       auto = Boolean(
         opts &&
-          ts.isObjectLiteralExpression(opts) &&
-          opts.properties.some(
-            // Automatic unless plainly false: `auto: Boolean(dir)` is automatic when dir is set.
-            (p) =>
-              p.name?.getText() === "auto" &&
-              ts.isPropertyAssignment(p) &&
-              p.initializer.kind !== ts.SyntaxKind.FalseKeyword,
-          ),
+          (!readable ||
+            opts.properties.some(
+              (p) =>
+                p.name?.getText() === "auto" &&
+                ts.isPropertyAssignment(p) &&
+                p.initializer.kind !== ts.SyntaxKind.FalseKeyword,
+            )),
       );
       v = unwrap(v.elements[0]);
     }
@@ -1103,6 +1153,10 @@ export function checkFile(file, changed, text) {
       ),
     );
     if (inReached) continue;
+    // Only inside a surviving function: a whole test deleted (at the top or in a describe) took its
+    // sign-in with it.
+    const holder = functionAt(mod, at);
+    if (!holder || isDescribeCallback(holder)) continue;
     hits.push({
       file,
       line,
@@ -1115,11 +1169,51 @@ export function checkFile(file, changed, text) {
   return hits;
 }
 
-// A changed constant that holds a path ('/dashboard/...', the sign-in page, a URL) changes every
-// line that uses it in the file: those lines count as changed too.
+// The innermost function that encloses a position between two lines, or null.
+function functionAt(mod, at) {
+  let best = null;
+  const visit = (n) => {
+    if (isFunction(n) && lineOf(mod, n) < at && endLineOf(mod, n) > at)
+      best = n;
+    ts.forEachChild(n, visit);
+  };
+  visit(mod.sf);
+  return best;
+}
+
+// Whether a function is the callback of `<test>.describe(...)` (or describe.serial, ...).
+function isDescribeCallback(fn) {
+  const call = fn.parent;
+  if (!call || !ts.isCallExpression(call) || !call.arguments.includes(fn))
+    return false;
+  for (
+    let e = call.expression;
+    e && ts.isPropertyAccessExpression(e);
+    e = e.expression
+  )
+    if (e.name.text === "describe") return true;
+  return false;
+}
+
+// A changed constant that holds a path ('/dashboard/...', the sign-in page, a URL), or a changed
+// import (a spec switching its fixtures module), changes every line that uses it in the file: those
+// lines count as changed too.
 function withConstantUses(mod, changed) {
   if (changed === null) return changed;
   const names = new Set();
+  for (const st of mod.sf.statements)
+    if (
+      ts.isImportDeclaration(st) &&
+      st.importClause &&
+      within(changed, lineOf(mod, st), endLineOf(mod, st))
+    ) {
+      const c = st.importClause;
+      if (c.name) names.add(c.name.text);
+      const b = c.namedBindings;
+      if (b && ts.isNamespaceImport(b)) names.add(b.name.text);
+      if (b && ts.isNamedImports(b))
+        for (const el of b.elements) names.add(el.name.text);
+    }
   const visit = (n) => {
     if (
       ts.isVariableDeclaration(n) &&
@@ -1170,15 +1264,17 @@ export function changedLines(diff) {
     const count = m[2] === undefined ? 1 : Number(m[2]);
     const at = count === 0 ? start + 0.5 : start;
     if (count === 0) out.add(at);
-    const removed = hunk
-      .split("\n")
-      .filter((l) => l.startsWith("-"))
-      .join("\n");
+    // Comment lines are not code: a goto commented out is a goto removed.
+    const code = (sign) =>
+      hunk
+        .split("\n")
+        .filter((l) => l.startsWith(sign))
+        .map((l) => l.slice(1))
+        .filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l))
+        .join("\n");
+    const removed = code("-");
     if (HOOK_TEXT.test(removed)) out.hookDeletions.push(at);
-    const added = hunk
-      .split("\n")
-      .filter((l) => l.startsWith("+"))
-      .join("\n");
+    const added = code("+");
     if (SIGN_IN_GOTO.test(removed) && !SIGN_IN_GOTO.test(added))
       out.signInDeletions.push(at);
     for (let n = start; n < start + count; n++) out.add(n);

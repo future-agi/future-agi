@@ -38,7 +38,8 @@ node e2e/scripts/journey-check.mjs --base origin/<base>
 ```
 
 - A `FOUND` line is a finding: a `page.goto` other than the sign-in page, script in the page, a faked
-  request, an injected session (the test's fixtures, `addCookies`, `storageState`), or a browser test
+  request, an injected session (the test's fixtures, `addCookies`, `storageState`, a `storageState`
+  fixture or `test.use` value), or a browser test
   that never signs in through the page.
 - An `allowed` line carries a `// journey: <reason>`. Read each one: it must be one of the skill's
   three exceptions, and a link the flow follows must come from where the customer gets it, not be
@@ -48,7 +49,7 @@ node e2e/scripts/journey-check.mjs --base origin/<base>
   runs with, or deletes or replaces a hook it ran with; for each it reads the hooks, the fixtures the
   test runs, the functions called or passed by name (also through `import * as`, default exports and
   `export *`), and the methods called (matched by name in the e2e files imported). A changed line
-  outside a test is judged by its whole call; a changed path constant counts where it is used. It does not follow a value built at run
+  outside a test is judged by its whole call; a changed path constant or import counts where it is used. It does not follow a value built at run
   time: open those helpers yourself, and treat a jump or injected session there as a finding.
 - Methods never count as the sign-in. A test on `lib/fixtures` or a fixture built on it, or on a
   `scopeActors.openContext` context, is an injected session; a browserless test needs no sign-in.

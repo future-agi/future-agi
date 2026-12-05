@@ -1417,3 +1417,165 @@ test.describe('two', () => {
   });
   only(r, "no sign-in through the page", "x.spec.ts:16");
 });
+
+// ---------------------------------------------------------------- the read of 6b8e6a1069
+
+const signedSpec = (from, id) => `import { test } from '${from}';
+test('${id}: g', async ({ page }) => {
+  await page.goto('/auth/jwt/login');
+  ${CLICK}
+});
+`;
+
+test("r4-M2: fixtures the browser context reads (storageState, contextOptions, headers, credentials) run and inject", () => {
+  for (const [shape, entry, rule] of [
+    [
+      "storageState fixture",
+      "storageState: async ({}, use) => { await use('auth.json'); }",
+      "injected session",
+    ],
+    [
+      "worker storageState",
+      "storageState: [async ({}, use) => { await use('auth.json'); }, { scope: 'worker' }]",
+      "injected session",
+    ],
+    [
+      "contextOptions",
+      "contextOptions: async ({}, use) => { await use({ storageState: 'auth.json' }); }",
+      "injected session",
+    ],
+    [
+      "extraHTTPHeaders fixture",
+      "extraHTTPHeaders: async ({}, use) => { await use({ Authorization: 'x' }); }",
+      "request faking",
+    ],
+    [
+      "httpCredentials fixture",
+      "httpCredentials: async ({}, use) => { await use({ username: 'u', password: 'p' }); }",
+      "injected session",
+    ],
+  ]) {
+    const lib = `import { test as base, expect } from './page-fixtures';
+export const test = base.extend({ ${entry} });
+export { expect };
+`;
+    const r = run2({
+      base: { "e2e/lib/ctx.ts": lib },
+      change: add(lifted(signedSpec("../../lib/ctx", "D-E2E-001"))),
+    });
+    assert.equal(r.code, 1, `${shape}\n${r.out}`);
+    assert.ok(has(r, rule), `${shape}\n${r.out}`);
+  }
+  // test.use with a storageState function, in the spec.
+  const used = `import { test } from '../../lib/page-fixtures';
+test.use({ storageState: async ({}, use) => { await use('auth.json'); } });
+test('D-E2E-002: g', async ({ page }) => {
+  await page.goto('/auth/jwt/login');
+  ${CLICK}
+});
+`;
+  const u = run2({ change: add(lifted(used)) });
+  assert.ok(has(u, "injected session", "x.spec.ts:2"), u.out);
+});
+
+test("r4-M3: mergeTests followed by extend keeps both branches", () => {
+  const base = {
+    "e2e/lib/clean-context.ts": `import { test as base, expect } from '@playwright/test';
+export const test = base.extend({ context: async ({ browser }, use) => { await use(await browser.newContext()); } });
+export { expect };
+`,
+    "e2e/lib/merged.ts": `import { mergeTests, expect } from '@playwright/test';
+import { test as clean } from './clean-context';
+import { test as injecting } from './fixtures';
+export const test = mergeTests(clean, injecting).extend({ probe: async ({}, use) => { await use(1); } });
+export { expect };
+`,
+  };
+  const r = run2({
+    base,
+    change: add(lifted(signedSpec("../../lib/merged", "D-E2E-003"))),
+  });
+  assert.equal(r.code, 1, r.out);
+  assert.ok(has(r, "injected session", "x.spec.ts:2"), r.out);
+});
+
+test("r4-M4: switching a spec's import to an injecting fixture touches the tests that use it", () => {
+  const before = signedSpec("../../lib/page-fixtures", "D-E2E-004");
+  const r = run2({
+    base: lifted(before),
+    change: add(
+      lifted(before.replace("../../lib/page-fixtures", "../../lib/fixtures")),
+    ),
+  });
+  assert.equal(r.code, 1, r.out);
+  only(r, "injected session", "x.spec.ts:2");
+});
+
+test("r4-L1: fixture options the check cannot read count as maybe automatic", () => {
+  const base = {
+    "e2e/lib/redact.ts": `export async function masked(page) {
+  await page.locator('p').evaluateAll(() => 1);
+}
+`,
+    "e2e/lib/auto-const.ts": `import { test as base, expect } from './page-fixtures';
+import { masked } from './redact';
+const AUTO = { auto: true };
+export const test = base.extend({ shots: [async ({ page }, use) => { await use(); await masked(page); }, AUTO] });
+export { expect };
+`,
+  };
+  const spec = `import { test } from '../../lib/auto-const';
+import { enterThroughLogin } from '../../lib/sign-in';
+${signed("D-E2E-005", CLICK)}`;
+  const r = run2({ base, change: add(lifted(spec)) });
+  only(r, "page script", "redact.ts:2");
+});
+
+test("r4-L2: a test imported through an export * barrel keeps its fixtures", () => {
+  const r = run2({
+    base: { "e2e/lib/fx-barrel.ts": "export * from './fixtures';\n" },
+    change: add(lifted(signedSpec("../../lib/fx-barrel", "D-E2E-006"))),
+  });
+  assert.equal(r.code, 1, r.out);
+  only(r, "injected session", "x.spec.ts:2");
+});
+
+test("r4-L3: commenting out a helper's sign-in goto is a removed sign-in", () => {
+  const r = run2({
+    change: add({
+      "e2e/lib/sign-in.ts": LIB["e2e/lib/sign-in.ts"].replace(
+        "  await page.goto('/auth/jwt/login');",
+        "  // await page.goto('/auth/jwt/login');",
+      ),
+    }),
+  });
+  assert.equal(r.code, 1, r.out);
+  assert.ok(has(r, "no sign-in through the page", "sign-in.ts:"), r.out);
+});
+
+test("r4-M1: deleting a whole test that signed in is not a removed sign-in", () => {
+  const one = (id) => `test('${id}: g', async ({ page }) => {
+  await page.goto('/auth/jwt/login');
+  ${CLICK}
+});
+`;
+  for (const [shape, before, gone] of [
+    [
+      "top level",
+      `import { test } from '../../lib/page-fixtures';\n${one("D-E2E-007")}${one("D-E2E-008")}`,
+      one("D-E2E-008"),
+    ],
+    [
+      "in a describe",
+      `import { test } from '../../lib/page-fixtures';\ntest.describe('d', () => {\n${one("D-E2E-009")}${one("D-E2E-010")}});\n`,
+      one("D-E2E-010"),
+    ],
+  ]) {
+    const r = run2({
+      base: lifted(before),
+      change: add(lifted(before.replace(gone, ""))),
+    });
+    assert.equal(r.code, 0, `${shape}\n${r.out}`);
+    assert.deepEqual(r.found, [], `${shape}\n${r.out}`);
+  }
+});

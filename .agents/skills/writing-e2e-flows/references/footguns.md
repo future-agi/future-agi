@@ -139,7 +139,8 @@ the way the design doc implies. Grouped, but each row stands alone: **symptom �
    files the spec imports; a value built at run time is not followed, so open those yourself.
 4. **`journey-check` says `injected session` on a test that opens the sign-in page** → the test's
    `test` comes from `lib/fixtures` (or a fixture built on it), which injects the tokens with
-   `addInitScript`, or its context comes from `scopeActors.openContext` → import `test` from
+   `addInitScript`, a `storageState` (or other context-option) fixture or `test.use` value sets the
+   session, or its context comes from `scopeActors.openContext` → import `test` from
    `lib/page-sign-in` and sign in with `signInThroughPage(page, actor)`. A multi-actor test waits for
    KS-83.
 5. **The sign-in page redirects straight to the dashboard and the form is never filled** → the test
