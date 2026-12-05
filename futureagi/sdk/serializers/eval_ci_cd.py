@@ -172,8 +172,13 @@ class CICDEvaluationRunsQuerySerializer(serializers.Serializer):
 
     def _validate_evaluation_runs_exist(self, project_name, versions, organization):
         """Validate that evaluation runs exist for all requested versions."""
+        # Resolve the active Observe project as POST does. A deleted project
+        # keeps its runs, and a new project may reuse its name and versions.
+        projects = Project.objects.filter(
+            name=project_name, organization=organization, trace_type="observe"
+        )
         evaluation_runs = EvaluationRun.objects.filter(
-            project__name=project_name, version__in=versions, organization=organization
+            project__in=projects, version__in=versions, organization=organization
         ).select_related("project")
 
         # Check if all requested versions exist
