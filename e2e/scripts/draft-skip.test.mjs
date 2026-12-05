@@ -173,7 +173,8 @@ const WORKFLOWS = {
     elsewhere: {},
   },
   // None of these is a required check (the required ones are Backend Tests
-  // Pass, E2E Tests Pass and Python Lint Pass), and none has a changes job.
+  // Pass, E2E Tests Pass and Python Lint Pass), and none has a changes job
+  // that runs on a pull request (the Collector's runs for merge groups only).
   "update-rehearsal-milestones.yml": {
     types: TYPES,
     concurrency: BY_PR,
@@ -230,10 +231,10 @@ const WORKFLOWS = {
     notice: false,
     gate: null,
     heavy: ["collector", "integration", "otlp-benchmark-smoke", "replicated"],
-    // changes (the landed-base selection) runs for merge groups only.
-    light: ["changes", "compose"],
+    light: ["compose"],
     derived: {},
-    elsewhere: {},
+    // changes (the landed-base selection) runs for merge groups only.
+    elsewhere: { changes: "github.event_name == 'merge_group'" },
   },
 };
 
@@ -410,7 +411,13 @@ for (const [file, spec] of Object.entries(WORKFLOWS)) {
 
     // The changes job says why the suites skipped, only on a draft's run.
     if (!spec.notice) {
-      assert.equal(jobs.changes, undefined, `${file} has a changes job: give it the notice step`);
+      // A changes job that runs for merge groups only never sees a draft.
+      if (jobs.changes !== undefined)
+        assert.match(
+          flat(jobs.changes.if),
+          /^github\.event_name == 'merge_group'( && |$)/,
+          `${file} has a changes job: give it the notice step`,
+        );
       return;
     }
     const notice = jobs.changes.steps.filter((step) => step.name === NOTICE_STEP);
