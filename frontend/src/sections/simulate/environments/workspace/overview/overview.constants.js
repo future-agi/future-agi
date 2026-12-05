@@ -194,6 +194,8 @@ export const ENV_SHAPE = PropTypes.shape({
       }),
     ),
   }),
+  benchmarkRelease: PropTypes.object,
+  upstreamUpdate: PropTypes.object,
 });
 
 export const ENV_STATE_SHAPE = PropTypes.shape({
@@ -372,8 +374,7 @@ export const versionLine = (defaults) => {
     defaults?.agent?.label && `agent ${defaults.agent.label}`,
     repo,
     source.commit_sha?.slice(0, 7),
-    defaults?.environment?.label &&
-      `environment ${defaults.environment.label}`,
+    defaults?.environment?.label && `environment ${defaults.environment.label}`,
     defaults?.suite?.label && `scenarios ${defaults.suite.label}`,
   ]
     .filter(Boolean)
