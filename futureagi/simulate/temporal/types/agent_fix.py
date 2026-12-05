@@ -54,6 +54,9 @@ class AgentFixIssueLook:
 @dataclass(frozen=True)
 class AgentFixVerifyInput:
     fix_run_id: str
+    # True for stale re-check runs so the workflow runs the git-apply preparation activity
+    # before starting check runs; defaults to False for replay compatibility.
+    needs_recheck_prepare: bool = False
 
 
 @dataclass(frozen=True)

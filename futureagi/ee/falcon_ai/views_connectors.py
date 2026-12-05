@@ -1,5 +1,10 @@
+import json
+from urllib.parse import urlsplit
+
 import structlog
+from django.conf import settings
 from django.http import HttpResponse
+from django.utils.html import escape
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
@@ -572,29 +577,30 @@ class MCPConnectorOAuthCallbackView(APIView):
         message: str,
         status_code: int = status.HTTP_200_OK,
     ) -> HttpResponse:
-        """Return an HTML page that posts a message to the opener and closes."""
+        """Return an HTML page that posts a message to the opener and closes.
+
+        ``message`` can come from the authorization server's redirect, so it is
+        shortened, HTML-escaped for the page and JSON-encoded (with ``<``, ``>``
+        and ``&`` escaped) for the inline script. The message is posted only to
+        the configured frontend origin; with none configured, nothing is posted.
+        """
         status_str = "success" if success else "error"
-        # Escape for safe embedding in JS string
-        safe_message = (
-            message.replace("\\", "\\\\")
-            .replace("'", "\\'")
-            .replace('"', '\\"')
-            .replace("\n", "\\n")
+        text = str(message or "")[:_CALLBACK_MESSAGE_MAX_CHARS]
+        payload = _json_for_inline_script(
+            {"type": "falcon_oauth_callback", "status": status_str, "message": text}
         )
+        target_origin = _json_for_inline_script(_frontend_origin())
         html = f"""<!DOCTYPE html>
 <html>
 <head><title>OAuth Callback</title></head>
 <body>
-<p>{message}</p>
+<p>{escape(text)}</p>
 <script>
 (function() {{
-    var msg = {{
-        type: 'falcon_oauth_callback',
-        status: '{status_str}',
-        message: '{safe_message}'
-    }};
-    if (window.opener) {{
-        window.opener.postMessage(msg, '*');
+    var msg = {payload};
+    var targetOrigin = {target_origin};
+    if (window.opener && targetOrigin) {{
+        window.opener.postMessage(msg, targetOrigin);
     }}
     setTimeout(function() {{ window.close(); }}, 1500);
 }})();
@@ -602,3 +608,28 @@ class MCPConnectorOAuthCallbackView(APIView):
 </body>
 </html>"""
         return HttpResponse(html, content_type="text/html", status=status_code)
+
+
+# The callback page shows at most this much of a message.
+_CALLBACK_MESSAGE_MAX_CHARS = 300
+
+
+def _json_for_inline_script(value) -> str:
+    """``value`` as JSON that is safe inside an inline <script> element."""
+    return (
+        json.dumps(value)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+        .replace(" ", "\\u2028")
+        .replace(" ", "\\u2029")
+    )
+
+
+def _frontend_origin() -> str | None:
+    """The origin (scheme://host[:port]) of the configured frontend, or None."""
+    base = (getattr(settings, "FRONTEND_BASE_URL", "") or "").strip()
+    parts = urlsplit(base)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return None
+    return f"{parts.scheme}://{parts.netloc}"
