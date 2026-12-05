@@ -309,6 +309,39 @@ describe("existing Evals and Tasks routes", () => {
   });
 });
 
+// Falcon's system prompt (futureagi/ee/falcon_ai/prompt_builder.py) asks the
+// model to link datasets and traces at these paths, and its dataset completion
+// card links to /dashboard/develop/{id}. Each must be served by the router.
+describe("Falcon-recommended dashboard links", () => {
+  const DATASET_ID = "55555555-5555-4555-8555-555555555555";
+
+  it("opens a dataset at /dashboard/develop/<id>", () => {
+    const routes = [
+      ...dashboardRoutes(WITHOUT_FLAG, null, { isCloud: true }),
+      CATCH_ALL,
+    ];
+    const matches = matchRoutes(routes, `/dashboard/develop/${DATASET_ID}`);
+    expect(matches.map((match) => match.route.path)).toEqual([
+      "dashboard",
+      "develop",
+      ":dataset",
+    ]);
+    expect(matches.at(-1).params.dataset).toBe(DATASET_ID);
+  });
+
+  it("opens the trace list at /dashboard/observe", () => {
+    const route = leafRoute(WITHOUT_FLAG, "/dashboard/observe");
+    expect(route).not.toBe(CATCH_ALL);
+    expect(route.index).toBe(true);
+  });
+
+  it("serves nothing at the old /dashboard/data/<id>, so it hits the 404", () => {
+    expect(leafRoute(WITHOUT_FLAG, `/dashboard/data/${DATASET_ID}`)).toBe(
+      CATCH_ALL,
+    );
+  });
+});
+
 // Exercise the production route entries and lazy page imports without mounting
 // the unrelated authenticated dashboard shell and its network providers.
 let metricsRouter;

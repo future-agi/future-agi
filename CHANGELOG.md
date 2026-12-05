@@ -4,6 +4,7 @@
 
 ### Bug Fixes
 
+- **falcon:** Falcon now links a dataset to its dataset page instead of an address that opened the not-found page.
 - **falcon:** When connector sign-in setup fails while saving, or sign-in is denied or fails in its window, Falcon's Customize panel and the connector settings page now show the reason on that connector without a manual reload. Only messages from the sign-in window the page opened are used, and a completed sign-in refreshes the connector it was started for.
 - **falcon:** When the browser blocks the connector sign-in window, or it is closed before sign-in finishes, Falcon's Customize panel and the connector settings page now say so and offer a Continue sign-in button that reopens the same sign-in page. Saving a connector now leaves it open in the panel.
 - **integrations:** GitHub connection views now use only the organization and workspace the request is signed in to, and no longer fall back to another organization of the user when none is set.

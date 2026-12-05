@@ -7,6 +7,7 @@ model cannot resolve "the last seven days" and guesses at relative syntax
 
 import re
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -87,3 +88,38 @@ def test_time_section_tracks_the_clock(monkeypatch):
     )
     assert "2027-03-14T01:02:03Z" in built
     assert "2026-10-01" not in built
+
+
+# Dashboard links the prompt asks the model to write. Falcon's dataset
+# completion card already deep-links to /dashboard/develop/{id}.
+LINK_RE = re.compile(r"/dashboard/[A-Za-z0-9_<>/\-]*[A-Za-z0-9_>]")
+DASHBOARD_ROUTES = (
+    Path(__file__).resolve().parents[4]
+    / "frontend"
+    / "src"
+    / "routes"
+    / "sections"
+    / "dashboard.jsx"
+)
+
+
+def test_dataset_links_use_the_dataset_detail_route(prompt):
+    assert "/dashboard/develop/<id> for datasets" in prompt
+    # No route serves /dashboard/data; links to it open the 404 page.
+    assert "/dashboard/data" not in prompt
+
+
+def test_every_dashboard_link_in_the_prompt_is_a_frontend_route(prompt):
+    if not DASHBOARD_ROUTES.exists():
+        pytest.skip("frontend sources are not part of this checkout")
+    source = DASHBOARD_ROUTES.read_text()
+    links = LINK_RE.findall(prompt)
+    assert "/dashboard/develop/<id>" in links
+    assert "/dashboard/observe" in links
+    for link in links:
+        for segment in link.split("/")[2:]:
+            if segment.startswith("<"):
+                # An id placeholder needs a parameter route somewhere.
+                assert 'path: ":' in source, link
+            else:
+                assert f'path: "{segment}"' in source, link
