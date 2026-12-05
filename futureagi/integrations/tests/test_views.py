@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 from rest_framework import status as http_status
 from rest_framework.views import APIView
 
@@ -32,6 +33,14 @@ def _result(response):
     """Extract 'result' from GeneralMethods wrapper."""
     data = response.json()
     return data.get("result", data)
+
+
+def _posthog_accepted():
+    """What ``outbound.request`` returns for a 200 from PostHog."""
+    response = requests.Response()
+    response.status_code = 200
+    response._content = b"{}"
+    return response
 
 
 class _FakeTemporal:
@@ -420,16 +429,16 @@ class TestIntegrationConnectionCreateAPI:
         assert connection.status == ConnectionStatus.SYNCING
         assert connection.backfill_completed is False
 
-    @patch("integrations.services.posthog_service.requests.post")
+    @patch("integrations.services.posthog_service.outbound.request")
     def test_posthog_without_host_persists_the_validated_host(
-        self, mock_post, auth_client
+        self, mock_request, auth_client
     ):
         """The host PostHog credentials were validated against is the one saved.
 
         Export reads ``connection.host_url``, so saving anything else sends
         events to a host that was never validated.
         """
-        mock_post.return_value = MagicMock(status_code=200)
+        mock_request.return_value = _posthog_accepted()
 
         resp = auth_client.post(
             self.URL,
@@ -445,23 +454,24 @@ class TestIntegrationConnectionCreateAPI:
         )
 
         assert resp.status_code == http_status.HTTP_201_CREATED
-        validated_url = mock_post.call_args.args[0]
+        method, validated_url = mock_request.call_args.args
+        assert method == "POST"
         connection = IntegrationConnection.no_workspace_objects.get(
             id=_result(resp)["id"]
         )
         assert connection.host_url == "https://us.i.posthog.com"
         assert validated_url == f"{connection.host_url}/decide/?v=3"
 
-    @patch("integrations.services.posthog_service.requests.post")
+    @patch("integrations.services.posthog_service.outbound.request")
     def test_posthog_placeholder_host_persists_the_validated_host(
-        self, mock_post, auth_client
+        self, mock_request, auth_client
     ):
         """An explicitly submitted placeholder is never saved or returned.
 
         The placeholder is not a PostHog API host; the saved, returned and
         validated hosts must all be the one events are actually sent to.
         """
-        mock_post.return_value = MagicMock(status_code=200)
+        mock_request.return_value = _posthog_accepted()
 
         resp = auth_client.post(
             self.URL,
@@ -478,7 +488,8 @@ class TestIntegrationConnectionCreateAPI:
         )
 
         assert resp.status_code == http_status.HTTP_201_CREATED
-        validated_url = mock_post.call_args.args[0]
+        method, validated_url = mock_request.call_args.args
+        assert method == "POST"
         assert validated_url == "https://us.i.posthog.com/decide/?v=3"
         connection = IntegrationConnection.no_workspace_objects.get(
             id=_result(resp)["id"]
@@ -529,9 +540,11 @@ class TestIntegrationConnectionCreateAPI:
         assert connection.status == ConnectionStatus.ACTIVE
         assert connection.backfill_completed is True
 
-    @patch("integrations.services.posthog_service.requests.post")
-    def test_posthog_custom_host_is_validated_and_saved(self, mock_post, auth_client):
-        mock_post.return_value = MagicMock(status_code=200)
+    @patch("integrations.services.posthog_service.outbound.request")
+    def test_posthog_custom_host_is_validated_and_saved(
+        self, mock_request, auth_client
+    ):
+        mock_request.return_value = _posthog_accepted()
 
         resp = auth_client.post(
             self.URL,
@@ -548,7 +561,10 @@ class TestIntegrationConnectionCreateAPI:
         )
 
         assert resp.status_code == http_status.HTTP_201_CREATED
-        assert mock_post.call_args.args[0] == "https://eu.i.posthog.com/decide/?v=3"
+        assert mock_request.call_args.args == (
+            "POST",
+            "https://eu.i.posthog.com/decide/?v=3",
+        )
         connection = IntegrationConnection.no_workspace_objects.get(
             id=_result(resp)["id"]
         )
@@ -1221,6 +1237,44 @@ class TestSyncNowAction:
             resp = auth_client.post(self._url(integration_connection.id))
 
         assert resp.status_code == http_status.HTTP_409_CONFLICT
+        integration_connection.refresh_from_db()
+        assert integration_connection.status == ConnectionStatus.SYNCING
+
+    def test_row_claimed_after_lookup_is_not_claimed_again(
+        self, auth_client, integration_connection
+    ):
+        """The row turns SYNCING between the request's read and its claim.
+
+        The request still holds the ACTIVE row it read, so it passes the
+        status checks; the conditional claim then matches nothing, and the
+        request must refuse instead of starting a second workflow.
+        """
+        from integrations.views.integration_connection import (
+            IntegrationConnectionViewSet,
+        )
+
+        read_row = IntegrationConnectionViewSet.get_object
+
+        def read_then_row_is_claimed(view):
+            instance = read_row(view)
+            IntegrationConnection.no_workspace_objects.filter(id=instance.id).update(
+                status=ConnectionStatus.SYNCING
+            )
+            return instance
+
+        fake_temporal = _FakeTemporal()
+        with (
+            patch.object(
+                IntegrationConnectionViewSet,
+                "get_object",
+                new=read_then_row_is_claimed,
+            ),
+            patch("tfc.temporal.drop_in.runner.start_activity", new=fake_temporal),
+        ):
+            resp = auth_client.post(self._url(integration_connection.id))
+
+        assert resp.status_code == http_status.HTTP_409_CONFLICT
+        assert fake_temporal.started == []
         integration_connection.refresh_from_db()
         assert integration_connection.status == ConnectionStatus.SYNCING
 

@@ -27,6 +27,11 @@ EXPORT_PLATFORMS = {"datadog", "posthog", "mixpanel", "cloud_storage", "message_
 # in the queue), the start runs the sync and the worker clears the row.
 STALE_SYNC_CLAIM_SECONDS = 10 * 60
 
+# A running sync saves its row only when it ends, so while it runs it moves the
+# row's updated_at: after every page or export batch, and in the per-trace
+# passes at most this often. The poller then never sees a live run as stale.
+_SYNC_HEARTBEAT_SECONDS = 60
+
 # A run with a new trace that failed PII redaction keeps the sync window so the
 # next run fetches that trace again. At most this many runs in a row fetch a
 # held window; the last of them moves it on. The poller dispatches a held
@@ -248,6 +253,7 @@ def sync_integration_connection(connection_id: str):
                 sync_log.save()
                 return
 
+        heartbeat = _SyncHeartbeat(connection_id)
         page = 1
         has_more = True
 
@@ -352,6 +358,9 @@ def sync_integration_connection(connection_id: str):
 
                 # Rate limit courtesy: 500ms between trace detail fetches
                 time.sleep(0.5)
+                heartbeat.beat_if_due()
+
+            heartbeat.beat()
 
             # Rate limit courtesy: 1s between pages
             if has_more:
@@ -404,6 +413,7 @@ def sync_integration_connection(connection_id: str):
                         error=str(e),
                     )
                 time.sleep(1)  # 1s between retries
+                heartbeat.beat_if_due()
 
         # Backfill incomplete traces (detail fetched before observations were ready)
         from tracer.models.observation_span import ObservationSpan as ObsSpan
@@ -473,6 +483,7 @@ def sync_integration_connection(connection_id: str):
                         trace_id=inc_trace.external_id,
                         error=str(e),
                     )
+                heartbeat.beat_if_due()
 
         # A new trace that failed redaction keeps the sync time and the backfill
         # flag, so the next run pulls this window again; upserts are idempotent.
@@ -710,6 +721,43 @@ def _log_redaction_failure(connection_id, trace_id, exc, *, stage):
     )
 
 
+def _heartbeat_sync_claim(connection_id) -> None:
+    """Move ``updated_at`` of a row this run holds as SYNCING to now.
+
+    One UPDATE of ``updated_at`` alone, limited to the row while it is still
+    SYNCING and not deleted, so a pause, delete or other write made meanwhile
+    is left as it is. A failed update is logged and the sync goes on.
+    """
+    from integrations.models import ConnectionStatus, IntegrationConnection
+
+    try:
+        IntegrationConnection.no_workspace_objects.filter(
+            id=connection_id, status=ConnectionStatus.SYNCING, deleted=False
+        ).update(updated_at=datetime.now(UTC))
+    except DatabaseError:
+        logger.warning(
+            "Failed to refresh sync claim",
+            connection_id=str(connection_id),
+            exc_info=True,
+        )
+
+
+class _SyncHeartbeat:
+    """Keeps a running sync's row fresh for the poller's stale-claim check."""
+
+    def __init__(self, connection_id):
+        self._connection_id = connection_id
+        self._last_beat = time.monotonic()
+
+    def beat(self) -> None:
+        _heartbeat_sync_claim(self._connection_id)
+        self._last_beat = time.monotonic()
+
+    def beat_if_due(self) -> None:
+        if time.monotonic() - self._last_beat >= _SYNC_HEARTBEAT_SECONDS:
+            self.beat()
+
+
 def _sync_export_integration(connection):
     """Export Agentcc request logs to a push-based integration (Datadog, PostHog, etc.)."""
     from integrations.models import (
@@ -942,6 +990,7 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
         result = service.export_logs(credentials, dd_logs)
         total_logs_sent += result.get("sent", 0)
         offset += BATCH_SIZE
+        _heartbeat_sync_claim(connection.id)
 
         logger.debug(
             "datadog_batch_sent",
@@ -1059,8 +1108,11 @@ def _get_export_queryset(connection, sync_from, sync_to):
     return qs
 
 
-def _batch_export(qs, transform_fn, send_fn, batch_size=500):
-    """Generic batched export loop. Returns total items sent."""
+def _batch_export(qs, transform_fn, send_fn, batch_size=500, on_batch=None):
+    """Generic batched export loop. Returns total items sent.
+
+    ``on_batch``, when given, is called after each batch is sent.
+    """
     total_sent = 0
     offset = 0
 
@@ -1073,6 +1125,8 @@ def _batch_export(qs, transform_fn, send_fn, batch_size=500):
         result = send_fn(payload)
         total_sent += result.get("sent", 0)
         offset += batch_size
+        if on_batch is not None:
+            on_batch()
 
     return total_sent
 
@@ -1086,6 +1140,7 @@ def _export_posthog(connection, credentials, service, sync_from, sync_to):
         qs,
         lambda log: ExportEvent.from_request_log(log).model_dump(),
         lambda events: service.export_events(connection.host_url, credentials, events),
+        on_batch=lambda: _heartbeat_sync_claim(connection.id),
     )
     return {"logs_sent": total, "metrics_sent": 0}
 
@@ -1099,6 +1154,7 @@ def _export_mixpanel(connection, credentials, service, sync_from, sync_to):
         qs,
         lambda log: ExportEvent.from_request_log(log).model_dump(),
         lambda events: service.export_events(credentials, events),
+        on_batch=lambda: _heartbeat_sync_claim(connection.id),
     )
     return {"logs_sent": total, "metrics_sent": 0}
 
@@ -1112,6 +1168,7 @@ def _export_cloud_storage(connection, credentials, service, sync_from, sync_to):
         qs,
         lambda log: ExportLogRecord.from_request_log(log).model_dump(),
         lambda logs: service.export_logs(credentials, logs),
+        on_batch=lambda: _heartbeat_sync_claim(connection.id),
     )
     return {"logs_sent": total, "metrics_sent": 0}
 
@@ -1125,6 +1182,7 @@ def _export_message_queue(connection, credentials, service, sync_from, sync_to):
         qs,
         lambda log: ExportLogRecord.from_request_log(log).model_dump(),
         lambda logs: service.publish_logs(credentials, logs),
+        on_batch=lambda: _heartbeat_sync_claim(connection.id),
     )
     return {"logs_sent": total, "metrics_sent": 0}
 

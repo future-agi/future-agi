@@ -19,6 +19,8 @@ from integrations.models import (
 )
 from integrations.temporal.activities import (
     _REDACTION_MAX_RUNS,
+    STALE_SYNC_CLAIM_SECONDS,
+    _heartbeat_sync_claim,
     _retry_on_429,
     check_integration_error_alerts,
     dispatch_connection_sync,
@@ -531,6 +533,67 @@ class TestSyncIntegrationConnection:
         integration_connection.refresh_from_db()
         assert integration_connection.status == ConnectionStatus.ACTIVE
         assert integration_connection.backfill_completed is True
+
+    @patch("time.sleep")
+    @patch("integrations.transformers.base.get_transformer")
+    @patch("integrations.services.base.get_integration_service")
+    @patch("integrations.services.credentials.CredentialManager")
+    def test_long_sync_keeps_its_claim_fresh_between_pages(
+        self,
+        mock_cred_mgr,
+        mock_get_svc,
+        mock_get_tf,
+        mock_sleep,
+        integration_connection,
+    ):
+        """A run longer than the stale-claim window is not offered again.
+
+        Each page here stands for one that takes longer than the window: the
+        list call backdates the row as if that much time had passed. The next
+        page must find the row fresh again, so the poller's stale-claim query
+        does not pick up a run that is still going.
+        """
+        connection_id = integration_connection.id
+        long_ago = datetime.now(UTC) - timedelta(seconds=2 * STALE_SYNC_CLAIM_SECONDS)
+        pages = [
+            {"traces": [], "has_more": True, "next_page": 2},
+            {"traces": [], "has_more": True, "next_page": 3},
+            {"traces": [], "has_more": False, "next_page": 4},
+        ]
+        seen = []
+
+        def fetch_page(**_kwargs):
+            rows = IntegrationConnection.no_workspace_objects.filter(id=connection_id)
+            seen.append(rows.get().updated_at)
+            rows.update(updated_at=long_ago)
+            return pages.pop(0)
+
+        mock_cred_mgr.decrypt.return_value = {"public_key": "pk", "secret_key": "sk"}
+        service = self._mock_service()
+        service.fetch_traces.side_effect = fetch_page
+        mock_get_svc.return_value = service
+        mock_get_tf.return_value = LangfuseTransformer()
+        started = datetime.now(UTC)
+
+        sync_integration_connection(str(connection_id))
+
+        assert len(seen) == 3
+        for updated_at in seen[1:]:
+            assert updated_at >= started
+        integration_connection.refresh_from_db()
+        assert integration_connection.status == ConnectionStatus.ACTIVE
+
+    def test_heartbeat_leaves_a_row_that_left_syncing_alone(self, paused_connection):
+        connection_id = paused_connection.id
+        long_ago = datetime.now(UTC) - timedelta(hours=1)
+        rows = IntegrationConnection.no_workspace_objects.filter(id=connection_id)
+        rows.update(updated_at=long_ago)
+
+        _heartbeat_sync_claim(connection_id)
+
+        paused_connection.refresh_from_db()
+        assert paused_connection.status == ConnectionStatus.PAUSED
+        assert paused_connection.updated_at == long_ago
 
     @patch("time.sleep")
     @patch("integrations.transformers.base.get_transformer")

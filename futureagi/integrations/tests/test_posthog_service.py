@@ -1,14 +1,23 @@
 """Tests for the PostHog export service host handling."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
+import requests
 
 from integrations.services.posthog_service import (
     DEFAULT_POSTHOG_HOST,
     PostHogService,
     resolve_posthog_host,
 )
+
+
+def _accepted() -> requests.Response:
+    """What ``outbound.request`` returns for a 200 from PostHog."""
+    response = requests.Response()
+    response.status_code = 200
+    response._content = b"{}"
+    return response
 
 
 @pytest.mark.unit
@@ -50,9 +59,9 @@ class TestResolvePostHogHost:
 
 @pytest.mark.unit
 class TestPostHogExportHost:
-    @patch("integrations.services.posthog_service.requests.post")
-    def test_export_for_placeholder_host_goes_to_the_default_host(self, mock_post):
-        mock_post.return_value = MagicMock(status_code=200)
+    @patch("integrations.services.posthog_service.outbound.request")
+    def test_export_for_placeholder_host_goes_to_the_default_host(self, mock_request):
+        mock_request.return_value = _accepted()
 
         PostHogService().export_events(
             "https://posthog.com",
@@ -60,11 +69,14 @@ class TestPostHogExportHost:
             [{"event": "agentcc_request", "properties": {}}],
         )
 
-        assert mock_post.call_args.args[0] == f"{DEFAULT_POSTHOG_HOST}/batch/"
+        assert mock_request.call_args.args == (
+            "POST",
+            f"{DEFAULT_POSTHOG_HOST}/batch/",
+        )
 
-    @patch("integrations.services.posthog_service.requests.post")
-    def test_export_uses_the_saved_host(self, mock_post):
-        mock_post.return_value = MagicMock(status_code=200)
+    @patch("integrations.services.posthog_service.outbound.request")
+    def test_export_uses_the_saved_host(self, mock_request):
+        mock_request.return_value = _accepted()
 
         PostHogService().export_events(
             "https://eu.i.posthog.com",
@@ -72,4 +84,7 @@ class TestPostHogExportHost:
             [{"event": "agentcc_request", "properties": {}}],
         )
 
-        assert mock_post.call_args.args[0] == "https://eu.i.posthog.com/batch/"
+        assert mock_request.call_args.args == (
+            "POST",
+            "https://eu.i.posthog.com/batch/",
+        )
