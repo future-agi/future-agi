@@ -1,8 +1,10 @@
 import uuid
 from enum import Enum
 
+from django.conf import settings
 from django.db import models
 from django.db.models import Q
+from django.utils import timezone
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
@@ -102,3 +104,90 @@ class PromptLabel(BaseModel):
             models.Index(fields=["organization", "type"]),
             models.Index(fields=["name"]),
         ]
+
+
+class PromptLabelEventAction(models.TextChoices):
+    ADD = "add", "Add"
+    MOVE = "move", "Move"
+    REMOVE = "remove", "Remove"
+
+
+class PromptLabelEventActorKind(models.TextChoices):
+    USER = "user", "User"
+    SYSTEM_KEY = "system_key", "System API key"
+
+
+class PromptLabelEventQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        raise TypeError("Prompt label events are append-only")
+
+    def delete(self):
+        raise TypeError("Prompt label events are append-only")
+
+
+class PromptLabelEvent(models.Model):
+    """One add, move or removal of a label on a prompt version; insert-only.
+
+    Deleting a version, label or user still cascades: Django runs cascades
+    through the base manager, and the read-only admin refuses deletes on its
+    own pages only.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    # No database constraint on either version column: a constraint check
+    # locks the referenced version at commit. A remove event can name a
+    # sibling version the request never locked (a label left on two
+    # versions), and set_default and eval-result writes lock a version and
+    # then update its siblings, so the check could deadlock with them.
+    # Django still cascades or nulls these on delete.
+    version = models.ForeignKey(
+        "model_hub.PromptVersion",
+        on_delete=models.CASCADE,
+        related_name="label_events",
+        db_constraint=False,
+    )
+    label = models.ForeignKey(
+        PromptLabel, on_delete=models.CASCADE, related_name="events"
+    )
+    action = models.CharField(max_length=10, choices=PromptLabelEventAction.choices)
+    at = models.DateTimeField(default=timezone.now)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="prompt_label_events",
+    )
+    # A system API key signs in as the organization's earliest user, who did
+    # not make the change, so its events have no actor.
+    actor_kind = models.CharField(
+        max_length=20,
+        choices=PromptLabelEventActorKind.choices,
+        default=PromptLabelEventActorKind.USER,
+    )
+    # The version the label left when this event is a move.
+    moved_from = models.ForeignKey(
+        "model_hub.PromptVersion",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        db_constraint=False,
+    )
+
+    objects = PromptLabelEventQuerySet.as_manager()
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["version", "at"], name="prompt_label_event_ver_at_idx"
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise TypeError("Prompt label events are append-only")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise TypeError("Prompt label events are append-only")

@@ -112,7 +112,16 @@ it.each([
         }),
       ),
     );
-    await waitFor(() => expect(onConnected).toHaveBeenCalledWith("billing-1"));
+    await waitFor(() =>
+      expect(onConnected).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "billing-1",
+          name: "Billing team",
+          modality: "text",
+          source: source.kind,
+        }),
+      ),
+    );
     expect(window.location.pathname).toBe("/");
     expect(sessionStorage.getItem(draftKey)).toBeNull();
     expect(

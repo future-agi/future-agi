@@ -9,6 +9,7 @@ from rest_framework import serializers
 from model_hub.serializers.contracts import JsonObjectRequestField
 from simulate.constants.harness_environment import (
     ACTORS_TABS,
+    ADAPTATION_STATES,
     AGENT_TYPE_CHAT,
     AGENT_TYPE_VOICE,
     ARCHIVE_KEYS_MAX,
@@ -166,7 +167,9 @@ class HarnessEnvironmentFieldsSerializer(serializers.Serializer):
     description = serializers.CharField(allow_null=True)
     domain = serializers.CharField(allow_null=True)
     source_kind = serializers.CharField()
-    agent_type = serializers.ChoiceField(choices=(AGENT_TYPE_VOICE, AGENT_TYPE_CHAT))
+    agent_type = serializers.ChoiceField(
+        choices=(AGENT_TYPE_VOICE, AGENT_TYPE_CHAT), allow_null=True
+    )
     status = serializers.ChoiceField(
         choices=(
             STATUS_READING,
@@ -305,6 +308,22 @@ class HarnessEnvironmentAgentSerializer(serializers.Serializer):
     active_version = serializers.CharField(allow_null=True)
 
 
+class HarnessEnvironmentConnectAgentSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField(allow_null=True)
+    version_id = serializers.UUIDField()
+    version = serializers.CharField()
+
+
+class HarnessEnvironmentConnectSerializer(serializers.Serializer):
+    """The newest connect of an agent onto the environment, ended or not."""
+
+    job_id = serializers.UUIDField()
+    state = serializers.ChoiceField(choices=ADAPTATION_STATES)
+    agent = HarnessEnvironmentConnectAgentSerializer(allow_null=True)
+    failure = serializers.JSONField(allow_null=True)
+
+
 class HarnessEnvironmentOverviewSerializer(HarnessEnvironmentFieldsSerializer):
     """The list row plus the counts the overview draws; each null until authored."""
 
@@ -314,6 +333,7 @@ class HarnessEnvironmentOverviewSerializer(HarnessEnvironmentFieldsSerializer):
     evaluations_count = serializers.IntegerField()
     run = HarnessEnvironmentRunLinkSerializer()
     agent = HarnessEnvironmentAgentSerializer(allow_null=True)
+    connect = HarnessEnvironmentConnectSerializer(allow_null=True)
 
 
 class HarnessEnvironmentAddEvaluationSerializer(serializers.Serializer):
@@ -2028,6 +2048,18 @@ class HarnessReleaseChecksSerializer(serializers.Serializer):
     checks = HarnessReleaseCheckResultsSerializer()
 
 
+class _PublicPreflightReportField(serializers.JSONField):
+    """Strip internal underscore-prefixed keys (e.g. ``_diagnostics``) at serialization."""
+
+    def to_representation(self, value):
+        from simulate.services.harness_agent_versions import public_preflight_report
+
+        cleaned = public_preflight_report(value)
+        if cleaned is None:
+            return None
+        return super().to_representation(cleaned)
+
+
 class HarnessVersionSerializer(serializers.Serializer):
     """One agent, environment or suite version, as the version lists show it."""
 
@@ -2057,7 +2089,7 @@ class HarnessVersionSerializer(serializers.Serializer):
         help_text="The default agent version's prompt; null on every other item.",
     )
     preflight_status = serializers.CharField(allow_null=True)
-    preflight_report = serializers.JSONField(
+    preflight_report = _PublicPreflightReportField(
         allow_null=True,
         help_text="An agent version's last check: check statuses and names only.",
     )
@@ -3394,6 +3426,13 @@ class HarnessRunPlanQuerySerializer(serializers.Serializer):
         help_text="The split of the locked version the run would run; absent previews the scenarios "
         "selected.",
     )
+    # Trials per selected scenario, used to compute the credit estimate.
+    trials = serializers.IntegerField(
+        min_value=1,
+        max_value=20,
+        required=False,
+        default=1,
+    )
 
     def validate_scenario_keys(self, value: str) -> list[str] | None:
         keys = [key.strip() for key in value.split(",") if key.strip()]
@@ -3419,6 +3458,27 @@ class HarnessBlockedToolSerializer(serializers.Serializer):
 
     tool = serializers.CharField()
     scenarios = HarnessBlockedScenarioSerializer(many=True)
+
+
+class HarnessRunCostEstimateSerializer(serializers.Serializer):
+    """History-based credit estimate at list rates for a planned run, or an honest unavailable state."""
+
+    available = serializers.BooleanField()
+    reason = serializers.ChoiceField(
+        choices=("no_history", "no_price", "billing_off"),
+        allow_null=True,
+    )
+    low = serializers.FloatField(allow_null=True, min_value=0)
+    high = serializers.FloatField(allow_null=True, min_value=0)
+    per_call_low = serializers.FloatField(allow_null=True, min_value=0)
+    per_call_high = serializers.FloatField(allow_null=True, min_value=0)
+    basis_runs = serializers.IntegerField(min_value=0)
+    assumptions = serializers.ListField(child=serializers.CharField())
+    # Workspace maximum credits per run, or null when unset.
+    max_allowed = serializers.IntegerField(
+        allow_null=True,
+        min_value=1,
+    )
 
 
 class HarnessRunPlanSerializer(serializers.Serializer):
@@ -3456,6 +3516,8 @@ class HarnessRunPlanSerializer(serializers.Serializer):
         required=False,
         help_text="The scenarios a run of the split would run, in suite order; absent without a split.",
     )
+    # List-rate credit estimate from earlier runs of this environment, or why unavailable.
+    cost = HarnessRunCostEstimateSerializer()
 
 
 class HarnessSuiteMembersQuerySerializer(serializers.Serializer):
