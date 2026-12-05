@@ -23,6 +23,7 @@ const ONE_TIME_PARAMS = new Set([
   "oauth_code",
   "onboarding_token",
   "onboarding_gcp_token",
+  "aws_link_code",
   "code_challenge",
   "samlresponse",
   "samlrequest",

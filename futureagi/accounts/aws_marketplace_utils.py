@@ -1,20 +1,21 @@
+import hashlib
 import json
+import secrets
 import uuid as _uuid
 from datetime import date, datetime
 
 import structlog
 from django.conf import settings
 from django.core.cache import cache
-from django.utils import timezone
+from django.db import transaction
 from django.utils.functional import SimpleLazyObject
 
-from accounts.authentication import generate_encrypted_message
-from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.aws_marketplace import AWSMarketplaceCustomer, SubscriptionStatus
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.services.aws_marketplace import AWSMarketplaceService
 from accounts.utils import generate_password, process_post_registration
+from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
 logger = structlog.get_logger(__name__)
@@ -57,19 +58,23 @@ def get_aws_customer_defaults(
 def get_or_create_aws_customer(
     customer_identifier, customer_aws_account_id, product_code, product_id, agreement_id
 ):
+    """
+    Return the customer record, creating it (as SUBSCRIBE_PENDING) the first
+    time this marketplace customer is seen.
+
+    An existing record is returned unchanged. verify-token is anonymous and its
+    product and agreement ids come from the form body, so it must not rewrite
+    them or move the subscription status. The status changes only through the
+    entitlement path (process_aws_entitlements), which reads AWS itself.
+    """
     defaults = get_aws_customer_defaults(
         customer_aws_account_id, product_code, product_id, agreement_id
     )
 
-    aws_customer, created = AWSMarketplaceCustomer.objects.get_or_create(
+    aws_customer, _created = AWSMarketplaceCustomer.objects.get_or_create(
         customer_identifier=customer_identifier,
         defaults=defaults,
     )
-
-    if not created:
-        for k, v in defaults.items():
-            setattr(aws_customer, k, v)
-        aws_customer.save()
 
     return aws_customer
 
@@ -181,7 +186,6 @@ def _create_user_account(email, full_name, aws_customer):
     )
 
     from accounts.models.organization_membership import OrganizationMembership
-    from tfc.constants.levels import Level
 
     OrganizationMembership.objects.get_or_create(
         user=user,
@@ -404,79 +408,117 @@ def _create_onboarding_token_for_launch(
     return onboarding_token
 
 
-def _deactivate_previous_tokens(user):
-    """
-    Deactivate previous refresh tokens for the user
-    """
-    AuthToken.objects.filter(
-        user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
-    ).update(is_active=False)
+# A pending marketplace link waits in the cache between the AWS "Launch
+# software" redirect and the user's own sign-in. The cache key holds only the
+# sha256 of the code, never the code itself, and the value names only the
+# marketplace customer.
+LAUNCH_LINK_CODE_TTL_SECONDS = 15 * 60
+_LAUNCH_LINK_CACHE_PREFIX = "aws_launch_link:"
 
 
-def _create_refresh_token(user):
-    """
-    Create and cache a new refresh token for the user
-    """
-    refresh_token = AuthToken.objects.create(
-        user=user,
-        auth_type=AuthTokenType.REFRESH.value,
-        last_used_at=timezone.now(),
-        is_active=True,
-    )
+def _launch_link_cache_key(code):
+    digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
+    return f"{_LAUNCH_LINK_CACHE_PREFIX}{digest}"
 
-    refresh_token_encrypted = generate_encrypted_message(
-        {"user_id": str(user.id), "id": str(refresh_token.id)}
-    )
 
+def create_launch_link_code(customer_identifier):
+    """
+    Store a short-lived, single-use code naming the marketplace customer and
+    return the raw code. Only its sha256 is kept.
+    """
+    code = secrets.token_urlsafe(32)
     cache.set(
-        f"refresh_token_{str(refresh_token.id)}",
-        {"token": refresh_token_encrypted, "user": user},
-        timeout=getattr(settings, "AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES", 60)
-        * 60
-        * 24
-        * 7,
+        _launch_link_cache_key(code),
+        {"customer_identifier": customer_identifier},
+        timeout=LAUNCH_LINK_CODE_TTL_SECONDS,
     )
+    return code
 
-    return refresh_token_encrypted
 
-
-def _create_access_token(user):
+def _take_launch_link_code(code):
     """
-    Create and cache a new access token for the user
-    """
+    Return the pending link stored for ``code`` and remove it, or None.
 
-    access_token = AuthToken.objects.create(
-        user=user,
-        auth_type=AuthTokenType.ACCESS.value,
-        last_used_at=timezone.now(),
-        is_active=True,
+    Only the caller whose delete removes the key gets the link, so two claims
+    racing for one code cannot both succeed.
+    """
+    if not isinstance(code, str) or not code:
+        return None
+    key = _launch_link_cache_key(code)
+    pending = cache.get(key)
+    if not isinstance(pending, dict):
+        return None
+    if not cache.delete(key):
+        return None
+    return pending
+
+
+def _is_active_owner(user, organization):
+    """
+    Whether ``user`` is an active Owner of ``organization``: an active account
+    with an active membership at Owner level (the legacy role field counts
+    only for accounts with no membership rows, as in User.get_membership_level).
+    """
+    if organization is None or not getattr(user, "is_active", False):
+        return False
+    level = user.get_membership_level(organization)
+    return level is not None and level >= Level.OWNER
+
+
+def claim_launch_link(code, user, current_organization=None):
+    """
+    Link the marketplace customer named by ``code`` to the signed-in user's
+    organization and apply its entitlements. Returns True when linked.
+
+    The first claim uses the code up, whatever its outcome. The link is made
+    only when ``user`` is an active Owner of the organization the customer
+    already maps to or, for a customer with no organization yet, of the user's
+    current organization (which must not already belong to another
+    marketplace customer).
+    """
+    pending = _take_launch_link_code(code)
+    if not pending:
+        return False
+    customer_identifier = pending.get("customer_identifier")
+    if not customer_identifier:
+        return False
+
+    try:
+        with transaction.atomic():
+            aws_customer = (
+                AWSMarketplaceCustomer.objects.select_for_update()
+                .filter(customer_identifier=customer_identifier)
+                .first()
+            )
+            if aws_customer is None:
+                return False
+
+            if aws_customer.organization_id:
+                target = aws_customer.organization
+            else:
+                target = current_organization or getattr(user, "organization", None)
+
+            if target is None or not _is_active_owner(user, target):
+                return False
+
+            if not aws_customer.organization_id:
+                if AWSMarketplaceCustomer.objects.filter(organization=target).exists():
+                    return False
+                aws_customer.organization = target
+                aws_customer.save()
+                create_organization_subscription_if_not_exists(target)
+
+            process_aws_entitlements(customer_identifier, aws_customer.product_code)
+    except Exception:
+        logger.exception("aws_marketplace_launch_link_failed")
+        return False
+
+    logger.info(
+        "aws_marketplace_launch_link_claimed",
+        customer_identifier=customer_identifier,
+        user_id=str(user.id),
     )
-
-    access_token_encrypted = generate_encrypted_message(
-        {"user_id": str(user.id), "id": str(access_token.id)}
-    )
-
-    cache.set(
-        f"access_token_{str(access_token.id)}",
-        {"token": access_token_encrypted, "user": user},
-        timeout=getattr(settings, "AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES", 60) * 60,
-    )
-
-    return access_token_encrypted
-
-
-def _get_user_for_launch(aws_customer):
-    """
-    Get the appropriate user for launch (owner first, then first member)
-    """
-
-    owner_user = aws_customer.organization.members.filter(
-        organization_role=OrganizationRoles.OWNER
-    ).first()
-
-    user = owner_user or aws_customer.organization.members.first()
-
-    return user
+    return True
 
 
 def process_aws_launch_software(registration_token):
@@ -486,10 +528,13 @@ def process_aws_launch_software(registration_token):
     This function handles the business logic for launching software:
     1. Resolves the registration token to get customer info
     2. Checks if customer exists and has users
-    3. Returns appropriate response (signup needed or access tokens)
+    3. Returns either signup info (no user yet) or a single-use link code
+       that the user claims after signing in the normal way
+
+    It never signs anyone in and never touches existing sessions.
 
     Returns:
-        dict: Response data with either signup info or access tokens
+        dict: Response data with either signup info or a link code
         str: Error message if processing fails
     """
     try:
@@ -527,19 +572,13 @@ def process_aws_launch_software(registration_token):
         ]:
             return None, "Your subscription is not active"
 
-        # Get user for launch
-        user = _get_user_for_launch(aws_customer)
-        if not user:
-            return None, "No user account found. Please complete signup first."
-
-        _deactivate_previous_tokens(user)
-        refresh_token_encrypted = _create_refresh_token(user)
-        access_token_encrypted = _create_access_token(user)
-
+        # The customer already has an account. Whoever launched from AWS
+        # signs in the normal way (password, 2FA or SSO); the signed-in
+        # browser then claims this code to link the subscription.
         response_data = {
-            "access": access_token_encrypted,
-            "refresh": refresh_token_encrypted,
-            "new_org": aws_customer.organization.is_new,
+            "valid": True,
+            "action": "login",
+            "link_code": create_launch_link_code(customer_identifier),
         }
 
         return response_data, None

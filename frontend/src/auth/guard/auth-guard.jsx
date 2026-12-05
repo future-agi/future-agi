@@ -17,6 +17,8 @@ import { useOrganization } from "src/contexts/OrganizationContext";
 // import { trackTwitterSignup } from "src/utils/twitterAds";
 import { ROLES } from "src/utils/rolePermissionMapping";
 import { usePostLoginPath } from "src/hooks/useDeploymentMode";
+import { useSnackbar } from "src/components/snackbar";
+import { claimPendingAwsMarketplaceLink } from "../aws-marketplace-link";
 
 // ----------------------------------------------------------------------
 
@@ -43,6 +45,7 @@ function Container({ children }) {
 
   const { authenticated, method, user, initialize } = useAuthContext();
   const postLoginPath = usePostLoginPath();
+  const { enqueueSnackbar } = useSnackbar();
 
   const [checked, setChecked] = useState(false);
   const hydrateAttempted = useRef(false);
@@ -55,17 +58,14 @@ function Container({ children }) {
 
   const check = useCallback(() => {
     const queryParams = new URLSearchParams(location.search);
-    const sso_token =
-      queryParams.get("sso_token") || queryParams.get("access_token");
-    const refreshToken = queryParams.get("refresh_token");
+    // AWS Marketplace launches no longer put access/refresh tokens in the
+    // URL; they arrive at sign-in with a link code (see aws-marketplace-link).
+    const sso_token = queryParams.get("sso_token");
     const isNewOAuthUser = queryParams.get("is_new_user") === "true";
     const returnTo = localStorage.getItem("redirectUrl");
 
     if (!authenticated) {
       if (sso_token) {
-        if (refreshToken) {
-          localStorage.setItem("refreshToken", refreshToken);
-        }
         localStorage.setItem("accessToken", sso_token);
 
         if (isNewOAuthUser) {
@@ -121,6 +121,25 @@ function Container({ children }) {
   useEffect(() => {
     check();
   }, [check]);
+
+  // Once signed in, link an AWS Marketplace subscription the user launched
+  // before signing in. The server accepts the code once, and only from an
+  // Owner of the organization.
+  useEffect(() => {
+    if (!authenticated || !user) return;
+    claimPendingAwsMarketplaceLink().then((outcome) => {
+      if (outcome === "linked") {
+        enqueueSnackbar("AWS Marketplace subscription linked.", {
+          variant: "success",
+        });
+      } else if (outcome === "refused") {
+        enqueueSnackbar(
+          "Could not link the AWS Marketplace subscription. Sign in as an Owner of the organization and launch it again from AWS Marketplace.",
+          { variant: "error" },
+        );
+      }
+    });
+  }, [authenticated, user, enqueueSnackbar]);
 
   // Handle initial-render redirect (get-started vs develop) — runs once
   // when user data first becomes available. The ad-platform signup

@@ -6,16 +6,20 @@ from django.http import HttpResponseRedirect
 from django.utils.functional import SimpleLazyObject
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework.decorators import api_view, parser_classes
+from rest_framework.decorators import api_view, parser_classes, permission_classes
 from rest_framework.parsers import FormParser
+from rest_framework.permissions import IsAuthenticated
 
 from accounts.aws_marketplace_utils import (
+    claim_launch_link,
     onboard_aws_customer,
     process_aws_launch_software,
     process_aws_onboarding,
 )
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
+    AWSMarketplaceLaunchClaimRequestSerializer,
+    AWSMarketplaceLaunchClaimResponseSerializer,
     AWSMarketplaceSignupRequestSerializer,
     AWSMarketplaceSignupResponseSerializer,
 )
@@ -189,8 +193,9 @@ def aws_marketplace_launch_software(request):
     """
     Handle "Launch Software" action from AWS Marketplace
 
-    This endpoint authenticates an existing AWS Marketplace customer
-    and redirects appropriately.
+    A customer with no user yet goes to sign-up. An existing customer goes to
+    the normal sign-in page with a single-use link code; this endpoint never
+    signs anyone in and never revokes existing sessions.
     """
     try:
         registration_token = None
@@ -222,22 +227,72 @@ def aws_marketplace_launch_software(request):
             )
             return HttpResponseRedirect(redirect_url)
 
-        access_token = response_data.get("access")
-        refresh_token = response_data.get("refresh")
-        new_org = response_data.get("new_org", False)
-
-        dashboard_base = f"{APP_URL}/dashboard/develop"
-
+        # Existing customer: send the browser to the normal sign-in page with
+        # a single-use link code. No session is created here; the code is
+        # claimed by aws_marketplace_claim_launch once the user has signed in.
         query = urllib.parse.urlencode(
             {
-                "access_token": access_token,
-                "refresh_token": refresh_token,
-                "new_org": new_org,
+                "returnTo": "/dashboard/develop",
+                "aws_link_code": (response_data or {}).get("link_code", ""),
             }
         )
-        redirect_url = f"{dashboard_base}?{query}"
-
-        return HttpResponseRedirect(redirect_url)
+        return HttpResponseRedirect(f"{APP_URL}/auth/jwt/login?{query}")
 
     except Exception as e:
         return _gm.bad_request(f"Launch failed: {str(e)}")
+
+
+LAUNCH_CLAIM_REFUSED_MESSAGE = "Could not link the AWS Marketplace subscription."
+
+
+def _launch_claim_refused(_errors=None):
+    return _gm.bad_request(LAUNCH_CLAIM_REFUSED_MESSAGE)
+
+
+@swagger_auto_schema(
+    method="post",
+    request_body=AWSMarketplaceLaunchClaimRequestSerializer,
+    responses={
+        200: AWSMarketplaceLaunchClaimResponseSerializer,
+        **ACCOUNTS_ERROR_RESPONSES,
+    },
+)
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+@validated_api_request(
+    request_serializer=AWSMarketplaceLaunchClaimRequestSerializer,
+    responses={
+        200: AWSMarketplaceLaunchClaimResponseSerializer,
+        **ACCOUNTS_ERROR_RESPONSES,
+    },
+    reject_unknown_fields=True,
+    validation_error_response=_launch_claim_refused,
+    document=False,
+)
+def aws_marketplace_claim_launch(request):
+    """
+    Link an AWS Marketplace subscription to the signed-in user's organization.
+
+    Takes the single-use code from the "Launch software" redirect. The code
+    works once; every refusal (unknown, expired or used code, or a user who is
+    not an active Owner of the organization) answers the same 400.
+    """
+    try:
+        linked = claim_launch_link(
+            request.validated_data["code"],
+            request.user,
+            getattr(request, "organization", None),
+        )
+    except Exception:
+        logger.exception("aws_marketplace_claim_launch_failed")
+        linked = False
+
+    if not linked:
+        return _launch_claim_refused()
+
+    return _gm.success_response(
+        {
+            "message": "AWS Marketplace subscription linked",
+            "linked": True,
+        }
+    )

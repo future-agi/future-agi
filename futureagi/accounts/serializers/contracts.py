@@ -362,6 +362,16 @@ class AWSMarketplaceSignupResponseSerializer(serializers.Serializer):
     result = AWSMarketplaceSignupResultSerializer()
 
 
+class AWSMarketplaceLaunchClaimResultSerializer(serializers.Serializer):
+    message = serializers.CharField()
+    linked = serializers.BooleanField()
+
+
+class AWSMarketplaceLaunchClaimResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AWSMarketplaceLaunchClaimResultSerializer()
+
+
 class GCPMarketplaceSignupResultSerializer(serializers.Serializer):
     message = serializers.CharField()
     user_email = serializers.EmailField()
@@ -466,6 +476,10 @@ class AWSMarketplaceSignupRequestSerializer(serializers.Serializer):
 
 class AWSMarketplaceLaunchRequestSerializer(serializers.Serializer):
     x_amzn_marketplace_token = serializers.CharField()
+
+
+class AWSMarketplaceLaunchClaimRequestSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=128, trim_whitespace=True)
 
 
 class GCPMarketplaceTokenFormSerializer(serializers.Serializer):

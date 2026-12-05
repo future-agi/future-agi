@@ -2,6 +2,7 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from accounts.views.aws_marketplace import (
+    aws_marketplace_claim_launch,
     aws_marketplace_launch_software,
     aws_marketplace_signup,
     aws_marketplace_verify_token,
@@ -312,6 +313,11 @@ aws_marketplace_urls = [
         "aws-marketplace/launch-software/",
         aws_marketplace_launch_software,
         name="aws-marketplace-launch-software",
+    ),
+    path(
+        "aws-marketplace/launch-claim/",
+        aws_marketplace_claim_launch,
+        name="aws-marketplace-launch-claim",
     ),
 ]
 
