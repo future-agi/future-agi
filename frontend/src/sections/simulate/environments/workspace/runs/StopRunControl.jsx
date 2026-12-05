@@ -87,7 +87,18 @@ function StopRunButton({ executionId, label, stopRequested, onStopRequested }) {
   const toastKeyRef = useRef(null);
   const wasStopRequestedRef = useRef(stopRequested);
   const queryClient = useQueryClient();
-  const cancel = useCancelExecution({ errorHandled: true });
+  const cancel = useCancelExecution({
+    errorHandled: true,
+    onSuccess: (_data, submittedExecutionId) => {
+      queryClient.invalidateQueries({ queryKey: ["run-test-executions"] });
+      queryClient.invalidateQueries({
+        queryKey: ["simulation-run-results-v3", submittedExecutionId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: liveRunKey(submittedExecutionId),
+      });
+    },
+  });
   const { canRun } = useSimulationAccess();
 
   const dismissCancellingToast = useCallback((targetExecutionId) => {
@@ -152,13 +163,6 @@ function StopRunButton({ executionId, label, stopRequested, onStopRequested }) {
           !mountedRef.current ||
           activeExecutionIdRef.current !== submittedExecutionId ||
           requestGenerationRef.current !== requestGeneration;
-        queryClient.invalidateQueries({ queryKey: ["run-test-executions"] });
-        queryClient.invalidateQueries({
-          queryKey: ["simulation-run-results-v3", submittedExecutionId],
-        });
-        queryClient.invalidateQueries({
-          queryKey: liveRunKey(submittedExecutionId),
-        });
         if (isStale) {
           dismissCancellingToast(submittedExecutionId);
           return;

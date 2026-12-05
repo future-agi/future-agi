@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { LIVE_RUN_STATUS } from "src/api/simulate-environments/liveRun.constants";
+import axios from "src/utils/axios";
 
 vi.mock("notistack", () => ({
   enqueueSnackbar: vi.fn((_message, opts) => opts?.key ?? "toast-key"),
@@ -15,18 +16,23 @@ const { enqueueSnackbar, closeSnackbar } = await import("notistack");
 let cancelOutcome = "success";
 let cancelError = new Error("nope");
 let cancelPending = false;
+let latestCancelHookOptions;
 const cancelMutate = vi.fn((id, opts) => {
   if (cancelOutcome === "pending") return;
   if (cancelOutcome === "success") {
+    latestCancelHookOptions?.onSuccess?.(undefined, id);
     opts?.onSuccess?.();
   } else {
     opts?.onError?.(cancelError);
   }
 });
-const useCancelExecution = vi.fn(() => ({
-  mutate: cancelMutate,
-  isPending: cancelPending,
-}));
+const useCancelExecution = vi.fn((hookOptions) => {
+  latestCancelHookOptions = hookOptions;
+  return {
+    mutate: cancelMutate,
+    isPending: cancelPending,
+  };
+});
 vi.mock("src/sections/common/simulation/hooks/useCancelExecution", () => ({
   useCancelExecution,
 }));
@@ -50,6 +56,7 @@ beforeEach(() => {
   cancelOutcome = "success";
   cancelError = new Error("nope");
   cancelPending = false;
+  latestCancelHookOptions = undefined;
   cancelMutate.mockClear();
   useCancelExecution.mockClear();
   enqueueSnackbar.mockClear();
@@ -237,7 +244,9 @@ describe("StopRunControl", () => {
 
   it("shows its own error, so the app-wide error toast stays quiet", () => {
     renderControl({ executionId: "ex-1", stoppable: true });
-    expect(useCancelExecution).toHaveBeenCalledWith({ errorHandled: true });
+    expect(useCancelExecution).toHaveBeenCalledWith(
+      expect.objectContaining({ errorHandled: true }),
+    );
   });
 
   it("keeps the generic line for any other failure", () => {
@@ -370,8 +379,9 @@ describe("StopRunControl", () => {
     });
     expect(buttonForB).toBeEnabled();
 
-    // Run A resolves after switching to Run B: cache invalidation still targets Run A,
-    // but stale snackbar / onStopRequested UI side effects are suppressed.
+    // Run A resolves after switching to Run B: hook-level cache invalidation still targets Run A,
+    // while stale snackbar / onStopRequested UI side effects are suppressed.
+    latestCancelHookOptions?.onSuccess?.(undefined, "ex-a");
     callbacksByRun["ex-a"].onSuccess();
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ["run-test-executions"],
@@ -406,5 +416,103 @@ describe("StopRunControl", () => {
     expect(
       await screen.findByRole("button", { name: "Stop simulation" }),
     ).toBeEnabled();
+  });
+
+  it("preserves Run A cache invalidation via real useMutation hook-level onSuccess when Run B is submitted before Run A resolves", async () => {
+    const actualHookModule = await vi.importActual(
+      "src/sections/common/simulation/hooks/useCancelExecution",
+    );
+    const createDeferred = () => {
+      let resolve;
+      const promise = new Promise((res) => {
+        resolve = res;
+      });
+      return { promise, resolve };
+    };
+    const deferredA = createDeferred();
+    const deferredB = createDeferred();
+    const axiosPostSpy = vi
+      .spyOn(axios, "post")
+      .mockImplementationOnce(() => deferredA.promise)
+      .mockImplementationOnce(() => deferredB.promise);
+
+    useCancelExecution.mockImplementation((opts) =>
+      actualHookModule.useCancelExecution(opts),
+    );
+    const onStopRequestedA = vi.fn();
+    const onStopRequestedB = vi.fn();
+
+    try {
+      const { rerender } = renderControl({
+        executionId: "ex-real-a",
+        stoppable: true,
+        runStatus: LIVE_RUN_STATUS.RUNNING,
+        onStopRequested: onStopRequestedA,
+      });
+      const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+
+      fireEvent.click(screen.getByRole("button", { name: "Stop simulation" }));
+      fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+      await waitFor(() => expect(axiosPostSpy).toHaveBeenCalledTimes(1));
+
+      // Switch to Run B and submit Run B BEFORE Run A settles (replacing TanStack's per-call observer).
+      rerender(
+        <QueryClientProvider client={client}>
+          <StopRunControl
+            executionId="ex-real-b"
+            stoppable
+            runStatus={LIVE_RUN_STATUS.RUNNING}
+            onStopRequested={onStopRequestedB}
+          />
+        </QueryClientProvider>,
+      );
+
+      const buttonForB = await screen.findByRole("button", {
+        name: "Stop simulation",
+      });
+      expect(buttonForB).toBeEnabled();
+      fireEvent.click(buttonForB);
+      fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+      await waitFor(() => expect(axiosPostSpy).toHaveBeenCalledTimes(2));
+
+      // Resolve Run A while Run B is the active per-call observer.
+      deferredA.resolve({ data: {} });
+      await waitFor(() => {
+        expect(invalidateSpy).toHaveBeenCalledWith({
+          queryKey: ["simulation-live-run", "ex-real-a"],
+        });
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["simulation-run-results-v3", "ex-real-a"],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["run-test-executions"],
+      });
+      expect(onStopRequestedA).not.toHaveBeenCalled();
+      expect(onStopRequestedB).not.toHaveBeenCalled();
+      expect(enqueueSnackbar).not.toHaveBeenCalled();
+
+      // Now resolve Run B and verify both Run B cache invalidation and UI callbacks fire.
+      deferredB.resolve({ data: {} });
+      await waitFor(() => {
+        expect(invalidateSpy).toHaveBeenCalledWith({
+          queryKey: ["simulation-live-run", "ex-real-b"],
+        });
+      });
+      expect(onStopRequestedB).toHaveBeenCalledTimes(1);
+      expect(enqueueSnackbar).toHaveBeenCalledWith("Cancelling the run", {
+        variant: "success",
+        key: "simulate-cancelling-run:ex-real-b",
+      });
+    } finally {
+      axiosPostSpy.mockRestore();
+      useCancelExecution.mockImplementation((hookOptions) => {
+        latestCancelHookOptions = hookOptions;
+        return {
+          mutate: cancelMutate,
+          isPending: cancelPending,
+        };
+      });
+    }
   });
 });
