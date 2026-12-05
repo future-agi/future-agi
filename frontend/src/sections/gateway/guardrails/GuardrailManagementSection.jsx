@@ -119,6 +119,7 @@ const GUARDRAIL_TYPE_MAP = {
   "pii-detection": "PII",
   "injection-detector": "Prompt Injection",
   "prompt-injection": "Prompt Injection",
+  "indirect-prompt-injection": "Prompt Injection",
   "secrets-detector": "Secrets",
   "secret-detection": "Secrets",
   "content-moderation": "Content Moderation",
