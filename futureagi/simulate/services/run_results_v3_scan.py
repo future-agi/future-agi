@@ -726,7 +726,7 @@ SELECT ce.id, ce.status, ce.duration_seconds,
   NULLIF(ce.call_metadata ->> 'use_case', ''),
   NULLIF(ce.call_metadata #>> '{{surface_task,category}}', ''),
   NULLIF(s.metadata #>> '{{surface_task,category}}', ''),
-  CASE WHEN ce.call_metadata ? 'alk_visual_artifacts' THEN NULLIF(s.name, '') END,
+  (ce.call_metadata ? 'alk_visual_artifacts'),
   NULLIF(ce.call_metadata ->> 'goal', ''),
   NULLIF(ce.call_metadata #>> '{{row_data,use_case}}', ''),
   NULLIF(ce.call_metadata #>> '{{row_data,goal}}', ''),
@@ -1093,6 +1093,24 @@ def scan_call_values(
             row["result_scenario_name"] = values["name"] or ""
             row["result_situation"] = values["instruction"] or ""
         # Twin: ``result_goal``'s Coalesce in run_results_v3_queries; change both.
+        meta_use_case, meta_call_cat, meta_scen_cat, has_visual, *meta_tail = (
+            metadata_goals
+        )
+        visual_name = (
+            next(
+                (
+                    v
+                    for v in (
+                        None if values is None else _not_empty(values["name"]),
+                        _not_empty(fallbacks[2]),
+                    )
+                    if v is not None
+                ),
+                None,
+            )
+            if has_visual
+            else None
+        )
         row["result_goal"] = next(
             (
                 value
@@ -1101,7 +1119,11 @@ def scan_call_values(
                     None
                     if values is None
                     else _not_empty(values.get("surface_category")),
-                    *metadata_goals,
+                    meta_use_case,
+                    meta_call_cat,
+                    meta_scen_cat,
+                    visual_name,
+                    *meta_tail,
                 )
                 if value is not None
             ),

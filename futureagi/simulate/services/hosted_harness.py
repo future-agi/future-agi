@@ -587,7 +587,7 @@ def create_selected_harness_run(
             # pairing is.
             values_gate(early.runtime, generated=generated)
             # Once, here, before the lock: it reads the agent's contract from storage.
-            refuse_unpaired_pins(environment, early)
+            refuse_unpaired_pins(environment, early, rerun_of=rerun_of)
             paired = early
             if planned is not None:
                 require_pair_runnable(environment, early)
@@ -670,7 +670,7 @@ def create_selected_harness_run(
             paired is None or not _same_pair(resolved, paired)
         ):
             # Checked before the lock unless the pins moved since, or were not resolved then.
-            refuse_unpaired_pins(environment, resolved)
+            refuse_unpaired_pins(environment, resolved, rerun_of=rerun_of)
         if resolved is not None:
             from simulate.services.harness_versioning.validation import (
                 require_pair_runnable,
@@ -771,27 +771,7 @@ def create_selected_harness_run(
             own_credential_set,
         )
 
-        child_payload = json.loads(json.dumps(environment.payload))
-        if pins is not None and pins.environment_version is not None:
-            version_docs = getattr(pins.environment_version, "documents", None)
-            surface_snap = (
-                version_docs.get("surface_snapshot")
-                if isinstance(version_docs, dict)
-                else None
-            )
-            if isinstance(surface_snap, dict):
-                if surface_snap.get("browser") is not None:
-                    child_payload["browser"] = json.loads(
-                        json.dumps(surface_snap["browser"])
-                    )
-                else:
-                    child_payload.pop("browser", None)
-                if surface_snap.get("surface_overrides") is not None:
-                    child_payload["surface_overrides"] = json.loads(
-                        json.dumps(surface_snap["surface_overrides"])
-                    )
-                else:
-                    child_payload.pop("surface_overrides", None)
+        child_payload = _resolved_surface_payload(environment, pins, rerun_of=rerun_of)
         if (
             pins is not None
             and pins.runtime is not None
@@ -1489,8 +1469,39 @@ def all_run_keys(
     return [key for key in ordered if key not in left_out]
 
 
+def _resolved_surface_payload(
+    environment: HostedHarnessJob,
+    pins: ResolvedPins | None,
+    *,
+    rerun_of: HostedHarnessJob | None = None,
+) -> dict[str, Any]:
+    """Return a deep copy of ``environment.payload`` with any rerun surface snapshot applied.
+
+    Shared by ``refuse_unpaired_pins`` and ``create_selected_harness_run`` so the browser
+    pairing guard always inspects the exact site list the run will execute with.
+    """
+    payload = json.loads(json.dumps(environment.payload or {}))
+    if (
+        pins is not None
+        and pins.rerun_of is not None
+        and rerun_of is not None
+        and getattr(pins.environment_version, "id", None)
+        == getattr(rerun_of, "environment_version_id", None)
+    ):
+        rerun_payload = rerun_of.payload or {}
+        for key in ("browser", "surface_overrides"):
+            if key in rerun_payload:
+                payload[key] = json.loads(json.dumps(rerun_payload[key]))
+            else:
+                payload.pop(key, None)
+    return payload
+
+
 def refuse_unpaired_pins(
-    environment: HostedHarnessJob, pins: ResolvedPins | None
+    environment: HostedHarnessJob,
+    pins: ResolvedPins | None,
+    *,
+    rerun_of: HostedHarnessJob | None = None,
 ) -> None:
     """Refuse pins that pair an agent needing a browser with an environment version naming no
     sites: only a compatible pair runs.
@@ -1505,9 +1516,10 @@ def refuse_unpaired_pins(
         refuse_unpaired_browser_agent,
     )
 
+    effective_payload = _resolved_surface_payload(environment, pins, rerun_of=rerun_of)
     refuse_unpaired_browser_agent(
         getattr(pins.agent_version, "id", None),
-        browser_sites_at_pin(environment.payload),
+        browser_sites_at_pin(effective_payload),
     )
 
 

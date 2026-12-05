@@ -121,6 +121,7 @@ function stepLabel(step) {
 
 export default function VisualReplayPane({ visualEvidence }) {
   const videoRef = useRef(null);
+  const seekingFromStepRef = useRef(false);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speedIdx, setSpeedIdx] = useState(1);
@@ -223,6 +224,10 @@ export default function VisualReplayPane({ visualEvidence }) {
   const handleVideoTimeUpdate = () => {
     const el = videoRef.current;
     if (!el || !steps.length) return;
+    if (seekingFromStepRef.current) {
+      seekingFromStepRef.current = false;
+      return;
+    }
     const current = el.currentTime;
     if (!Number.isFinite(current)) return;
     const t0 = stepTimeSec(steps[0]);
@@ -254,8 +259,10 @@ export default function VisualReplayPane({ visualEvidence }) {
     const t0 = stepTimeSec(steps[0]);
     const tCur = stepTimeSec(steps[idx]);
     if (t0 !== null && tCur !== null && tCur >= t0) {
+      seekingFromStepRef.current = true;
       el.currentTime = Math.min(el.duration, Math.max(0, tCur - t0));
     } else if (steps.length > 1) {
+      seekingFromStepRef.current = true;
       el.currentTime = (idx / (steps.length - 1)) * el.duration;
     }
   };

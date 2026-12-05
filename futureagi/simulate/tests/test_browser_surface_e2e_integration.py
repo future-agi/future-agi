@@ -870,12 +870,40 @@ def test_patch_surface_sites_bumps_environment_version_and_preserves_old_version
     assert resp.status_code == 200, resp.content
 
     job.refresh_from_db()
-    assert job.environment_version_id != v1.id
-    v2 = job.environment_version
-    assert v2.version_number == 2
-    assert v2.parent_id == v1.id
-    assert v2.documents["surface_snapshot"]["browser"]["allowed_sites"] == [
-        "billing.example.com"
-    ]
+    # Surface site edits must keep environment_version and its content hash intact so
+    # cached bundles stay valid and unsealed environments remain runnable.
+    assert job.environment_version_id == v1.id
     v1.refresh_from_db()
-    assert "surface_snapshot" in v1.documents
+    assert v1.hash == "sha256:" + "1" * 64
+    assert v1.documents == {}
+    assert job.payload["browser"]["allowed_sites"] == ["billing.example.com"]
+
+    # Rerunning a prior run preserves that prior run's site snapshot in BOTH
+    # _resolved_surface_payload and refuse_unpaired_pins.
+    from simulate.services.browser_sites import browser_sites_at_pin
+    from simulate.services.hosted_harness import (
+        ResolvedPins,
+        _resolved_surface_payload,
+    )
+
+    prior_run = _create_ready_browser_env(
+        organization, workspace, key="prior-run-surface-snapshot"
+    )
+    prior_run.environment_version = v1
+    prior_run.payload = {
+        **(job.payload or {}),
+        "browser": {"allowed_sites": ["legacy.example.com"]},
+    }
+    prior_run.save(update_fields=["environment_version", "payload", "updated_at"])
+    pins = ResolvedPins(
+        agent_version=None,
+        environment_version=v1,
+        suite_version=None,
+        runtime=None,
+        agent_version_id=None,
+        defaults=False,
+        cached=True,
+        rerun_of=str(prior_run.id),
+    )
+    resolved_payload = _resolved_surface_payload(job, pins, rerun_of=prior_run)
+    assert browser_sites_at_pin(resolved_payload) == ["legacy.example.com"]

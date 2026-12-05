@@ -2226,70 +2226,6 @@ def _world_section_with_surface(
     return section
 
 
-def _record_surface_environment_version(
-    locked: HostedHarnessJob,
-    *,
-    previous_snapshot: dict[str, Any],
-    next_snapshot: dict[str, Any],
-    user: Any = None,
-) -> HarnessEnvironmentVersion | None:
-    """Create a new active ``HarnessEnvironmentVersion`` on surface edits so pinned versions stay immutable."""
-    if locked.environment_version_id is None:
-        return None
-    prev = HarnessEnvironmentVersion._base_manager.filter(
-        id=locked.environment_version_id
-    ).first()
-    if prev is None:
-        return None
-
-    prev_docs = dict(prev.documents or {})
-    if "surface_snapshot" not in prev_docs:
-        prev_docs["surface_snapshot"] = previous_snapshot
-        prev.documents = prev_docs
-        prev.save(update_fields=["documents", "updated_at"])
-
-    if previous_snapshot == next_snapshot:
-        return prev
-
-    import hashlib
-    import json
-
-    from simulate.models.harness_versioning import VersionOrigin
-    from simulate.services.harness_versioning.versions import _land
-
-    base_hash = prev.hash
-    digest_input = json.dumps(
-        {"base": base_hash, "surface_snapshot": next_snapshot},
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    new_hash = f"sha256:{hashlib.sha256(digest_input).hexdigest()}"
-    next_docs = {**prev_docs, "surface_snapshot": next_snapshot}
-    created, _ = _land(
-        HarnessEnvironmentVersion,
-        locked,
-        hash=new_hash,
-        hash_kind=prev.hash_kind,
-        values={
-            "origin": VersionOrigin.MANUAL,
-            "archive_object_key": prev.archive_object_key,
-            "archive_layout": prev.archive_layout,
-            "archive_sha256": prev.archive_sha256,
-            "archive_size": prev.archive_size,
-            "parent": prev,
-            "summary": "Updated browser surface settings",
-            "documents": next_docs,
-            "contract_hash_raw": prev.contract_hash_raw,
-            "world_ir_hash": prev.world_ir_hash,
-            "agent_version": prev.agent_version,
-            "certification_files": prev.certification_files,
-            "last_edited_by": user,
-            "created_by": user,
-        },
-    )
-    return created
-
-
 def update_environment_surface_sites(
     job: HostedHarnessJob,
     updates: dict[str, Any],
@@ -2300,8 +2236,9 @@ def update_environment_surface_sites(
 
     Routes allowed sites through ``browser_sites._in_one_form`` and writes canonical
     ``payload["browser"]["allowed_sites"]`` (clearing legacy site override keys), validates
-    resolved sandbox egress before saving, enforces ``assert_benchmark_mutable``, and bumps
-    ``environment_version`` when the environment is versioned so pinned versions stay reproducible.
+    resolved sandbox egress before saving, and enforces ``assert_benchmark_mutable``.
+    Leaves ``environment_version`` and its content hash untouched so cached bundles remain
+    valid; prior runs preserve their own snapshot on their run payload for reruns.
     """
     from django.db import transaction
     from django.utils import timezone
@@ -2329,15 +2266,6 @@ def update_environment_surface_sites(
         assert_benchmark_mutable(locked)
 
         payload = dict(locked.payload or {})
-        previous_snapshot = {
-            "browser": dict(payload["browser"])
-            if isinstance(payload.get("browser"), dict)
-            else None,
-            "surface_overrides": dict(payload["surface_overrides"])
-            if isinstance(payload.get("surface_overrides"), dict)
-            else None,
-        }
-
         existing_overrides = dict(payload.get("surface_overrides") or {})
         incoming = dict(updates)
 
@@ -2399,28 +2327,9 @@ def update_environment_surface_sites(
                 {"browser_allowed_sites": exc.message}
             ) from exc
 
-        next_snapshot = {
-            "browser": dict(payload["browser"])
-            if isinstance(payload.get("browser"), dict)
-            else None,
-            "surface_overrides": dict(payload["surface_overrides"])
-            if isinstance(payload.get("surface_overrides"), dict)
-            else None,
-        }
-        new_version = _record_surface_environment_version(
-            locked,
-            previous_snapshot=previous_snapshot,
-            next_snapshot=next_snapshot,
-            user=user,
-        )
-
         locked.payload = payload
         locked.content_updated_at = timezone.now()
-        update_fields = ["payload", "content_updated_at", "updated_at"]
-        if new_version is not None and new_version.id != locked.environment_version_id:
-            locked.environment_version = new_version
-            update_fields.append("environment_version")
-        locked.save(update_fields=update_fields)
+        locked.save(update_fields=["payload", "content_updated_at", "updated_at"])
 
     detail = environment_detail(locked)
     world = detail.get("world") if isinstance(detail, dict) else None
