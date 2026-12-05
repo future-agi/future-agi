@@ -62,7 +62,7 @@ export default function OnboardingProfileForm({
   switch (activeStep) {
     case 0:
       return (
-        <Stack spacing={2} width="440px">
+        <Stack spacing={2} width="100%" maxWidth="440px">
           <Box>
             <Typography
               fontWeight={"fontWeightSemiBold"}
@@ -136,7 +136,7 @@ export default function OnboardingProfileForm({
 
     case 1:
       return (
-        <Stack spacing={2} width="440px">
+        <Stack spacing={2} width="100%" maxWidth="440px">
           <Box>
             <Typography
               fontWeight={"fontWeightSemiBold"}
