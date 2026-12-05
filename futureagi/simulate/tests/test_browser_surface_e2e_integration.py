@@ -611,27 +611,19 @@ def _run_real_hosted_harness_visual_ingestion_and_v3_call_detail(
     assert isinstance(alk_visual, dict), (
         f"Missing alk_visual_artifacts: {call.call_metadata}"
     )
-    assert alk_visual["video_url"]
+    assert "video_url" not in alk_visual
+    assert alk_visual["recording_video"]["private"] is True
+    assert alk_visual["recording_video"]["object_key"].startswith(
+        "harness-trial-media/"
+    )
     assert alk_visual["surface"] == "desktop"
     assert alk_visual["viewport"] == {"width": 1440, "height": 900}
     assert alk_visual["cua_guards"]["enforced"] is True
     assert len(alk_visual["screenshots"]) == 1
+    assert alk_visual["screenshots"][0]["private"] is True
+    assert "url" not in alk_visual["screenshots"][0]
 
-    # If backed by real MinIO/S3 on localhost:9005, verify real HTTP media streaming (206 Partial Content)!
-    if os.getenv("STORAGE_BACKEND") == "minio":
-        req = urllib.request.Request(
-            alk_visual["video_url"], headers={"Range": "bytes=0-15"}
-        )
-        with urllib.request.urlopen(req) as media_resp:
-            assert media_resp.status == 206
-            chunk = media_resp.read()
-            assert chunk[4:8] == b"ftyp", f"Unexpected MP4 magic bytes: {chunk!r}"
-
-        with urllib.request.urlopen(alk_visual["screenshots"][0]["url"]) as png_resp:
-            assert png_resp.status == 200
-            assert png_resp.read().startswith(b"\x89PNG\r\n\x1a\n")
-
-    # 4d. GET /simulate/v3/call-executions/<id>/ returns full visual_evidence payload!
+    # 4d. GET /simulate/v3/call-executions/<id>/ returns full visual_evidence with presigned URLs!
     member = _member_client(organization, workspace)
     detail_resp = member.get(f"{V3_CALL_URL}{call.id}/")
     assert detail_resp.status_code == 200, detail_resp.content
@@ -641,8 +633,29 @@ def _run_real_hosted_harness_visual_ingestion_and_v3_call_detail(
         f"Expected visual_evidence in v3 call detail, got {detail_data.keys()}"
     )
     assert ev["surface"] == "desktop"
-    assert ev["video_url"] == alk_visual["video_url"]
+    assert ev["video_url"]
+    assert "X-Amz-Signature=" in ev["video_url"]
     assert ev["viewport"] == {"width": 1440, "height": 900}
+    assert len(ev["screenshots"]) == 1
+    assert "X-Amz-Signature=" in ev["screenshots"][0]["url"]
+
+    # If backed by real MinIO/S3, verify real HTTP media streaming (206 Partial Content) via presigned URLs!
+    if os.getenv("STORAGE_BACKEND") == "minio":
+        from tfc.utils.storage_client import server_reachable_url
+
+        req = urllib.request.Request(
+            server_reachable_url(ev["video_url"]), headers={"Range": "bytes=0-15"}
+        )
+        # Note: when MINIO_URL == S3_ENDPOINT_URL (in-network test), presigned URL fetches directly.
+        if os.getenv("MINIO_URL", "").startswith("http://test-minio"):
+            with urllib.request.urlopen(req) as media_resp:
+                assert media_resp.status == 206
+                chunk = media_resp.read()
+                assert chunk[4:8] == b"ftyp", f"Unexpected MP4 magic bytes: {chunk!r}"
+
+            with urllib.request.urlopen(ev["screenshots"][0]["url"]) as png_resp:
+                assert png_resp.status == 200
+                assert png_resp.read().startswith(b"\x89PNG\r\n\x1a\n")
     assert len(ev["steps"]) == 2
     assert len(ev["screenshots"]) == 1
     assert ev["cua_guards"]["enforced"] is True

@@ -75249,7 +75249,9 @@
                         "type": "string",
                         "enum": [
                             "voice",
-                            "chat"
+                            "chat",
+                            "browser",
+                            "computer"
                         ]
                     }
                 ],
@@ -113678,6 +113680,23 @@
         }
     },
     "definitions": {
+        "HarnessBrowser": {
+            "required": [
+                "allowed_sites"
+            ],
+            "type": "object",
+            "properties": {
+                "allowed_sites": {
+                    "description": "The sites the environment's browser may open, apart from the additional egress domains. List every host the site needs: its sign-in, its API, its files. Host names such as example.com, with no scheme, port, path or address. At least one, at most 10.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 253
+                    },
+                    "maxItems": 100
+                }
+            }
+        },
         "RecoveryCodesRemainingResponse": {
             "required": [
                 "remaining"
@@ -197756,7 +197775,9 @@
                     "type": "string",
                     "enum": [
                         "voice",
-                        "chat"
+                        "chat",
+                        "browser",
+                        "computer"
                     ]
                 },
                 "status": {
@@ -198493,7 +198514,9 @@
                     "type": "string",
                     "enum": [
                         "voice",
-                        "chat"
+                        "chat",
+                        "browser",
+                        "computer"
                     ]
                 },
                 "status": {
@@ -216545,6 +216568,9 @@
                 "security": {
                     "$ref": "#/definitions/HarnessSecurity"
                 },
+                "browser": {
+                    "$ref": "#/definitions/HarnessBrowser"
+                },
                 "retry": {
                     "$ref": "#/definitions/HarnessRetry"
                 },
@@ -216633,6 +216659,9 @@
                 },
                 "security": {
                     "$ref": "#/definitions/HarnessSecurity"
+                },
+                "browser": {
+                    "$ref": "#/definitions/HarnessBrowser"
                 },
                 "retry": {
                     "$ref": "#/definitions/HarnessRetry"

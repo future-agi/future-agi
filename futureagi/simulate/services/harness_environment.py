@@ -41,7 +41,9 @@ from urllib3.exceptions import HTTPError
 
 from simulate.constants.harness_environment import (
     ADAPTATION_APPROVAL_PREFIX,
+    AGENT_TYPE_BROWSER,
     AGENT_TYPE_CHAT,
+    AGENT_TYPE_COMPUTER,
     AGENT_TYPE_VOICE,
     RUN_KIND_ENVIRONMENT,
     RUN_KIND_SIMULATE,
@@ -76,6 +78,7 @@ from simulate.selectors.environment_documents import (
 )
 from simulate.selectors.runs import user_environment_runs, user_executions, user_runs
 from simulate.selectors.stage_outputs import stage_output
+from simulate.services.browser_sites import needs_browser, needs_computer
 from simulate.services.harness_environment_evidence import (
     EnvironmentEvidence,
     _secret_safe,
@@ -240,16 +243,42 @@ def filter_for_list(
                     Value(""),
                     output_field=TextField(),
                 ),
-                list_version_modality=Lower(Trim(KT("version_contract__modality"))),
+                # Empty, not NULL, for a contract that names no modality: the browser filter negates
+                # the voice test, and NOT NULL would leave such a browser agent out.
+                list_version_modality=Coalesce(
+                    Lower(Trim(KT("version_contract__modality"))),
+                    Value(""),
+                    output_field=TextField(),
+                ),
             )
             .annotate(
                 list_is_voice=Case(
                     When(_voice_q(), then=Value(True)),
                     default=Value(False),
                     output_field=BooleanField(),
-                )
+                ),
+                list_is_computer=Case(
+                    When(~_voice_q() & _needs_computer_q(), then=Value(True)),
+                    default=Value(False),
+                    output_field=BooleanField(),
+                ),
             )
-            .filter(list_is_voice=agent_type == AGENT_TYPE_VOICE)
+            .annotate(
+                list_is_browser=Case(
+                    When(
+                        Q(list_is_voice=False, list_is_computer=False)
+                        & _needs_browser_q(),
+                        then=Value(True),
+                    ),
+                    default=Value(False),
+                    output_field=BooleanField(),
+                ),
+            )
+            .filter(
+                list_is_voice=agent_type == AGENT_TYPE_VOICE,
+                list_is_computer=agent_type == AGENT_TYPE_COMPUTER,
+                list_is_browser=agent_type == AGENT_TYPE_BROWSER,
+            )
         )
     return queryset
 
@@ -371,6 +400,84 @@ def _voice_q() -> Q:
     ) | (~has_version_contract & snapshot_says_voice)
     return Q(list_connector__in=_VOICE_CONNECTORS) | (
         Q(list_connector__in=("", "auto")) & contract_says_voice
+    )
+
+
+# How the contract says an agent needs a browser or desktop/computer-use environment.
+_NEEDS_BROWSER = {"environment_needs": ["browser"]}
+_NEEDS_DESKTOP = {"environment_needs": ["desktop"]}
+_NEEDS_COMPUTER = {"environment_needs": ["computer"]}
+
+
+def _contract_contains_q(need: dict[str, Any]) -> Q:
+    """Whether the contract a row reports contains ``need``, read from the same contract ``_voice_q`` reads."""
+    contracts = HostedHarnessStageOutput.no_workspace_objects.filter(
+        job=OuterRef("pk"), kind="contract", deleted=False
+    )
+    snapshot_matches = Exists(contracts.filter(data__contains=need)) | (
+        ~Exists(contracts)
+        & Q(stage_outputs__contains=[{"kind": "contract", "data": need}])
+    )
+    has_version_contract = Q(version_contract__isnull=False) & ~Q(version_contract={})
+    return (has_version_contract & Q(version_contract__contains=need)) | (
+        ~has_version_contract & snapshot_matches
+    )
+
+
+def _payload_has_desktop(payload: dict[str, Any] | None) -> bool:
+    meta = (payload or {}).get("metadata")
+    if not isinstance(meta, dict):
+        return False
+    return bool(meta.get("desktop_environment")) or meta.get("surface_works_by") == "screen"
+
+
+def _payload_has_browser(payload: dict[str, Any] | None) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    meta = payload.get("metadata")
+    if isinstance(meta, dict) and (
+        meta.get("surface_works_by") == "page"
+        or bool(meta.get("browser_local_world"))
+        or bool(meta.get("browser_allowed_sites"))
+        or bool(meta.get("simulated_sites"))
+    ):
+        return True
+    browser = payload.get("browser")
+    return isinstance(browser, dict) and bool(browser.get("allowed_sites"))
+
+
+def _needs_browser_q() -> Q:
+    """Whether the contract or surface payload says a row needs a browser."""
+    payload_browser = (
+        Q(payload__metadata__surface_works_by="page")
+        | Q(payload__metadata__browser_local_world=True)
+        | (
+            Q(payload__metadata__browser_allowed_sites__isnull=False)
+            & ~Q(payload__metadata__browser_allowed_sites=[])
+        )
+        | (
+            Q(payload__metadata__simulated_sites__isnull=False)
+            & ~Q(payload__metadata__simulated_sites=[])
+        )
+        | (
+            Q(payload__browser__allowed_sites__isnull=False)
+            & ~Q(payload__browser__allowed_sites=[])
+        )
+    )
+    return _contract_contains_q(_NEEDS_BROWSER) | payload_browser
+
+
+def _needs_computer_q() -> Q:
+    """Whether the contract or surface payload says a row needs a desktop / computer-use environment."""
+    payload_desktop = Q(payload__metadata__surface_works_by="screen") | (
+        Q(payload__metadata__desktop_environment__isnull=False)
+        & ~Q(payload__metadata__desktop_environment=False)
+        & ~Q(payload__metadata__desktop_environment={})
+    )
+    return (
+        _contract_contains_q(_NEEDS_DESKTOP)
+        | _contract_contains_q(_NEEDS_COMPUTER)
+        | payload_desktop
     )
 
 
@@ -753,23 +860,37 @@ def status_for(job: HostedHarnessJob, *, sources_reading: bool | None = None) ->
 
 
 def agent_type(job: HostedHarnessJob, contract: dict[str, Any] | None = None) -> str:
-    """Voice or chat, from the strongest evidence available.
+    """Voice, chat or browser, from the strongest evidence available.
 
-    The user's explicit connector wins. Under ``auto`` it is genuinely unknown
-    until authoring reports a modality, and chat is the safe default: a chat run
-    rendered as chat merely looks plainer, whereas a voice run rendered as chat
-    loses its recordings.
+    The user's explicit connector wins for voice. Under ``auto`` it is genuinely
+    unknown until authoring reports a modality, and chat is the safe default: a
+    chat run rendered as chat merely looks plainer, whereas a voice run rendered
+    as chat loses its recordings. A chat agent whose contract needs a browser is
+    a browser agent. A caller that gives no contract, for an agent whose
+    connector names chat, reads chat without a contract read: those callers ask
+    only whether it is voice.
     """
     agent = (job.payload or {}).get("agent") or {}
     connector = str(agent.get("connector") or "").strip().lower()
     if connector in _VOICE_CONNECTORS:
         return AGENT_TYPE_VOICE
-    if connector and connector != "auto":
+    if _payload_has_desktop(job.payload):
+        return AGENT_TYPE_COMPUTER
+    if _payload_has_browser(job.payload):
+        return AGENT_TYPE_BROWSER
+    explicit = bool(connector) and connector != "auto"
+    if explicit and contract is None:
         return AGENT_TYPE_CHAT
     if contract is None:
         contract = contract_data(job)
     modality = str((contract or {}).get("modality") or "").strip().lower()
-    return AGENT_TYPE_VOICE if modality == "voice" else AGENT_TYPE_CHAT
+    if modality == "voice" and not explicit:
+        return AGENT_TYPE_VOICE
+    if needs_computer(contract):
+        return AGENT_TYPE_COMPUTER
+    if needs_browser(contract):
+        return AGENT_TYPE_BROWSER
+    return AGENT_TYPE_CHAT
 
 
 def scenario_count(job: HostedHarnessJob, registered: int | None = None) -> int:

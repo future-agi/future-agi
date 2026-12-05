@@ -318,7 +318,7 @@ def test_seam1_resolved_egress_domains_includes_browser_allowed_sites_and_overri
             "browser_allowed_sites": ["portal.example.com", "*.staging.example.org"]
         },
     }
-    resolved = _resolved_egress_domains(payload, {}, {}, None)
+    resolved = _resolved_egress_domains(payload, {}, {}, None, browser_sites=())
     assert "api.example.com" in resolved
     assert "portal.example.com" in resolved
     assert "*.staging.example.org" in resolved
@@ -542,6 +542,58 @@ def test_seam3_and_4_visual_ingestion_maps_timeline_frames_to_step_screenshots()
     assert len(ev["screenshots"]) == 1
     assert ev["screenshots"][0]["step"] == 1
     assert ev["screenshots"][0]["frame_ref"] == f"frames/{shot_sha[:16]}.png"
+
+
+def test_private_visual_artifacts_omit_stored_urls_and_presign_on_read() -> None:
+    """Private harness-trial-media/ videos & screenshots never persist unsigned URLs and presign on read."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from simulate.services.browser_surface import build_visual_evidence
+    from simulate.services.hosted_harness_ingestion import (
+        _ingest_hosted_visual_artifacts,
+    )
+
+    shot_sha = "f" * 64
+    video_art = SimpleNamespace(
+        kind="recording_video",
+        sha256="c" * 64,
+        object_key="harness-trial-media/org/job/video",
+        content_type="video/mp4",
+    )
+    shot_art = SimpleNamespace(
+        kind="screenshot",
+        sha256=shot_sha,
+        object_key=f"harness-trial-media/org/job/{shot_sha}",
+        content_type="image/png",
+    )
+    metadata: dict = {}
+    _ingest_hosted_visual_artifacts([video_art, shot_art], metadata)
+
+    stored = metadata["alk_visual_artifacts"]
+    assert "video_url" not in stored
+    assert stored["recording_video"]["private"] is True
+    assert "url" not in stored["recording_video"]
+    assert stored["screenshots"][0]["private"] is True
+    assert "url" not in stored["screenshots"][0]
+
+    call = SimpleNamespace(call_metadata=metadata)
+    with patch(
+        "simulate.services.hosted_harness_ingestion.artifact_read_url",
+        side_effect=lambda key: f"https://signed.example.com/{key}?X-Amz-Signature=ok",
+    ) as presign:
+        ev = build_visual_evidence(call)
+
+    assert ev is not None
+    assert (
+        ev["video_url"]
+        == "https://signed.example.com/harness-trial-media/org/job/video?X-Amz-Signature=ok"
+    )
+    assert (
+        ev["screenshots"][0]["url"]
+        == f"https://signed.example.com/harness-trial-media/org/job/{shot_sha}?X-Amz-Signature=ok"
+    )
+    assert presign.call_count == 2
 
 
 def test_harness_environment_scenarios_project_surface_task_and_persona() -> None:

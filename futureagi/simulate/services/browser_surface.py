@@ -583,11 +583,32 @@ def surface_summary_from_metadata(
     }
 
 
+def _resolve_media_url(
+    raw_url: str, object_key: str | None = None
+) -> str:
+    """Resolve a safe browser-reachable URL for trial visual media.
+
+    When ``object_key`` sits under a private storage prefix (e.g. ``harness-trial-media/``),
+    mint a short-lived presigned URL on read via ``artifact_read_url``. Otherwise validate
+    ``raw_url`` against safe HTTP(S) schemes.
+    """
+    if isinstance(object_key, str) and object_key.strip():
+        from tfc.utils.storage_client import PRIVATE_PREFIXES
+
+        if object_key.startswith(PRIVATE_PREFIXES):
+            from simulate.services.hosted_harness_ingestion import artifact_read_url
+
+            signed = artifact_read_url(object_key)
+            return signed if _is_safe_media_url(signed) else ""
+    return raw_url if _is_safe_media_url(raw_url) else ""
+
+
 def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
     """Project ALK visual artifacts (video, timeline, screenshots, CUA guards) onto call detail.
 
     Returns ``None`` for standard voice/chat calls with no visual artifacts so existing
-    call drawers remain completely unaffected. Validates all emitted media URLs.
+    call drawers remain completely unaffected. Validates all emitted media URLs and
+    mints short-lived presigned URLs on read for objects under private storage prefixes.
     """
     meta = getattr(call_execution, "call_metadata", None)
     if not isinstance(meta, Mapping):
@@ -600,13 +621,17 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
 
     video_entry = visual_map.get("recording_video") or rec_map.get("recording_video")
     raw_video_url = ""
+    video_object_key: str | None = None
     if isinstance(video_entry, Mapping):
         raw_video_url = str(
             video_entry.get("recording_url") or video_entry.get("url") or ""
         )
+        raw_key = video_entry.get("object_key")
+        if isinstance(raw_key, str) and raw_key.strip():
+            video_object_key = raw_key.strip()
     elif isinstance(visual_map.get("video_url"), str):
         raw_video_url = visual_map["video_url"]
-    video_url = raw_video_url if _is_safe_media_url(raw_video_url) else ""
+    video_url = _resolve_media_url(raw_video_url, video_object_key)
 
     timeline = visual_map.get("timeline")
     raw_screenshots = visual_map.get("screenshots")
@@ -624,10 +649,17 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
         for shot in raw_screenshots:
             if not isinstance(shot, Mapping):
                 continue
-            url = str(shot.get("url") or "")
-            if url and not _is_safe_media_url(url):
+            shot_key = shot.get("object_key")
+            raw_shot_url = str(shot.get("url") or "")
+            resolved_shot_url = _resolve_media_url(
+                raw_shot_url, shot_key if isinstance(shot_key, str) else None
+            )
+            if (raw_shot_url or shot_key) and not resolved_shot_url:
                 continue
-            screenshots.append(dict(shot))
+            shot_out = dict(shot)
+            if resolved_shot_url:
+                shot_out["url"] = resolved_shot_url
+            screenshots.append(shot_out)
 
     if not any([video_url, timeline, screenshots, cua_guards, surface]):
         return None
