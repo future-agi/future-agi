@@ -988,6 +988,7 @@ def environment_detail(
             "evaluations_count": len(selected),
             "run": _run_link(job),
             "agent": _agent(job),
+            "container_image": _container_image_provenance(job),
             "connect": connect_status(job),
         }
     )
@@ -1029,6 +1030,30 @@ def environment_detail(
             detail, contract.get("tool_entrypoint_details") or []
         )
     return detail
+
+
+def _container_image_provenance(job: HostedHarnessJob) -> dict[str, Any] | None:
+    """Container-image provenance when this environment's composition release was sealed from an image."""
+    from simulate.models import HarnessEnvironmentRelease
+    from simulate.services.harness_releases import (
+        _visible,
+        composition_of,
+        container_image_provenance,
+    )
+
+    composition = composition_of(job)
+    if composition is not None:
+        for entry in reversed(composition.get("environment") or []):
+            digest = entry.get("digest") if isinstance(entry, dict) else None
+            if not digest:
+                continue
+            release = _visible(HarnessEnvironmentRelease, job.organization, digest)
+            if release is None:
+                continue
+            provenance = container_image_provenance(release.manifest)
+            if provenance is not None:
+                return provenance
+    return None
 
 
 def _composition_section(job: HostedHarnessJob) -> dict[str, Any] | None:

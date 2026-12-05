@@ -32,6 +32,7 @@ from .harness_environment_credentials import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
 )
+from .harness_image_world import HarnessImageWorldInspection
 from .harness_named_suites import HarnessNamedSuite, HarnessNamedSuiteMember
 from .harness_quality_review import HarnessScenarioQualityReview, QualityReviewStatus
 from .harness_release import (
@@ -124,6 +125,7 @@ __all__ = [
     "HarnessPrivateBenchmarkListing",
     "HarnessCredentialFile",
     "HarnessEnvironmentCredentials",
+    "HarnessImageWorldInspection",
     "HarnessAgentBinding",
     "HarnessDesignDocument",
     "HarnessEnvironmentRelease",
