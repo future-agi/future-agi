@@ -2,6 +2,45 @@
 // with what the backend needs to wire it. UiOnlyFlag shows the ask in its
 // tooltip; the backend asks list is generated from here.
 export const UI_ONLY_FEATURES = Object.freeze({
+  // RL training, one entry per sample element, each with its own ask.
+  rlTryStockModel: {
+    label: "Try with a stock model",
+    ask: "the RL web addresses plus a built-in player that plays one task with a named stock model in a private copy, and its credit price",
+  },
+  rlTryMyModel: {
+    label: "Try with my model",
+    ask: "a one-task, one-repeat model-only run (POST rl/v1/runs, PR 5155) that sends the agent's model calls to the customer's address",
+  },
+  rlSplitPreview: {
+    label: "Split before locking",
+    ask: "each scenario's proposed set before a lock and a way to move one (versions/lock-split/ and lock-split/choose/, PR 5556)",
+  },
+  rlTrainerKey: {
+    label: "Trainer key",
+    ask: "trainer-only keys made per environment and a free key check (PR 5156, 5556), listed on the Keys page as type Trainer",
+    note: "Sample: no trainer key is made, and the values shown are not real.",
+  },
+  rlAttempts: {
+    label: "Practice attempts",
+    ask: "RL attempt records per environment with grade, pass rules, reason and credits (rl-access/ and sessions, PR 5556)",
+  },
+  rlRunTag: {
+    label: "Run name and round",
+    ask: "a training run name and round number on each attempt (SDK run=, step=; X-Training-Run and X-Training-Step headers)",
+  },
+  rlCostEstimate: {
+    label: "Training cost estimate",
+    ask: "credits per attempt for this environment and the workspace balance, before training",
+  },
+  rlReward: {
+    label: "Reward designer",
+    ask: "saving reward definitions per environment as versions (by pass rule weights, must-pass, cap and timing; custom Python, judge rubric or plain words with examples), running them inside the private copy, and sending reward, strict_reward, parts and reward_version with every attempt",
+    note: "UI only: rewards are scored in this browser on sample attempts, and saving keeps them here.",
+  },
+  rlEndpointExam: {
+    label: "Exam on a model address",
+    ask: "an exam that scores a model address on the locked exam tasks with a reference agent loop, for the starting and the trained model",
+  },
   needsInput: {
     label: "Needs input",
     ask: "setup gaps per environment with their answers",

@@ -52,7 +52,7 @@ export default function ContractRewardEpisode({ reward, episode, buildMode, onGo
             {buildMode ? CONTRACT_COPY.rewardBuildNote : CONTRACT_COPY.rewardNote}
           </Typography>
           {!buildMode && (
-            <Button size="small" color="inherit" onClick={() => onGo?.("rl")} sx={{ flexShrink: 0 }}>
+            <Button size="small" color="inherit" onClick={() => onGo?.("rl", { stage: "grading" })} sx={{ flexShrink: 0 }}>
               {CONTRACT_COPY.interfaceAction}
             </Button>
           )}

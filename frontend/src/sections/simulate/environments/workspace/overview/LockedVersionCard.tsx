@@ -1,5 +1,5 @@
 import { useState, type ComponentType } from "react";
-import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
+import { Box, Button, Link, Stack, Tooltip, Typography } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import IconifyJs from "src/components/iconify";
 import StatusBadgeJs from "src/components/status-badge";
@@ -73,8 +73,12 @@ type Confirm =
 
 interface LockedVersionCardProps {
   envId: string;
-  // Jumps to a workspace tab, for the refusals the author fixes there.
-  onGo?: (tab: string) => void;
+  // Jumps to a workspace tab, for the refusals the author fixes there; `extra`
+  // rides along as more params (the RL tab's `stage`).
+  onGo?: (tab: string, extra?: Record<string, string>) => void;
+  // "See which scenarios go where", into the Train with RL tab's split table.
+  // Off where the card already sits on that table.
+  showSplitLink?: boolean;
 }
 
 interface UnlockButtonProps {
@@ -126,6 +130,7 @@ const shortDate = (at: string) =>
 export default function LockedVersionCard({
   envId,
   onGo,
+  showSplitLink = true,
 }: LockedVersionCardProps) {
   const { data } = useEnvironmentVersions(envId);
   const { data: lock } = useLockPreview(envId);
@@ -294,6 +299,20 @@ export default function LockedVersionCard({
           }}
         >
           {line}
+          {(current || lock.canLock) && onGo && showSplitLink && (
+            <>
+              {" "}
+              <Link
+                component="button"
+                type="button"
+                underline="hover"
+                onClick={() => onGo("rl", { stage: "split" })}
+                sx={{ typography: "s3", verticalAlign: "baseline" }}
+              >
+                {LOCK_COPY.seeSplit}
+              </Link>
+            </>
+          )}
         </Typography>
         {current ? (
           canUnlockVersion && (

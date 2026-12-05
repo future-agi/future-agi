@@ -42,6 +42,13 @@ export const WORKSPACE_TABS = [
     icon: "solar:play-circle-linear",
     badge: "runs",
   },
+  // A customer's own trainer practises here and learns from the grades.
+  {
+    id: "rl",
+    label: "Train with RL",
+    icon: "solar:cpu-bolt-linear",
+    hint: "Train your own agent or model on this environment. Future AGI grades every attempt; your trainer learns on your machines.",
+  },
   // Shown only once the environment has a fix (Fix my agent).
   {
     id: "improvements",

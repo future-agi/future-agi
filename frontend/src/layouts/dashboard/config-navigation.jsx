@@ -285,6 +285,12 @@ export function useNavData() {
                 },
               ]
             : []),
+          // A customer's own trainer practises on environments; shown wherever they are.
+          {
+            title: "RL training",
+            path: paths.dashboard.simulate.rlTraining,
+            icon: <Iconify icon="solar:cpu-bolt-linear" />,
+          },
           ...(restrictSimulateToEnvironments
             ? []
             : [

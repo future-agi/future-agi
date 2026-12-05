@@ -343,6 +343,8 @@ export const LOCK_COPY = {
       .join(" · "),
   readyLine: (train, test) =>
     `Train ${train} · Test ${test} scenarios once locked.`,
+  // Opens the Train with RL tab at its split table.
+  seeSplit: "See which scenarios go where",
   lock: "Lock versions",
   addScenarios: "Add scenarios",
   viewer: "You don't have permission to lock versions.",

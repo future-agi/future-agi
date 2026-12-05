@@ -395,6 +395,9 @@ const WorkspaceRunCompare = lazyWithRetry(
 const SimulateEpochs = lazyWithRetry(
   () => import("src/pages/dashboard/simulate/Epochs"),
 );
+const SimulateRlTraining = lazyWithRetry(
+  () => import("src/pages/dashboard/simulate/rl-training/RlTraining"),
+);
 const WorkspaceImprovementDetail = lazyWithRetry(
   () =>
     import(
@@ -1600,6 +1603,10 @@ export const dashboardRoutes = (
         {
           path: "environments/templates",
           element: <SimulatePrebuiltEnvironments />,
+        },
+        {
+          path: "rl-training",
+          element: <SimulateRlTraining />,
         },
         {
           path: "improvements",

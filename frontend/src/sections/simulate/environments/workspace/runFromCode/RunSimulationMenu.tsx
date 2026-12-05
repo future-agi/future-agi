@@ -11,6 +11,7 @@ import {
 import Iconify from "src/components/iconify";
 
 import { WORKSPACE_COPY } from "../workspace.constants";
+import { RL_COPY } from "../../../rl-training/rlTraining.constants";
 import RunFromCodeDrawer from "./RunFromCodeDrawer";
 
 interface RunSimulationMenuProps {
@@ -21,6 +22,8 @@ interface RunSimulationMenuProps {
   backed: boolean;
   trials: number;
   onRunHere: () => void;
+  // Opens the environment's Train with RL tab.
+  onTrainWithRl?: () => void;
 }
 
 interface RunChoice {
@@ -41,6 +44,7 @@ export default function RunSimulationMenu({
   backed,
   trials,
   onRunHere,
+  onTrainWithRl,
 }: RunSimulationMenuProps) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [codeOpen, setCodeOpen] = useState(false);
@@ -69,6 +73,21 @@ export default function RunSimulationMenu({
         setCodeOpen(true);
       },
     },
+    ...(onTrainWithRl
+      ? [
+          {
+            id: "rl",
+            icon: "solar:cpu-bolt-linear",
+            title: RL_COPY.menuTitle,
+            body: backed ? RL_COPY.menuBody : RL_COPY.menuUnsaved,
+            disabled: !backed,
+            onClick: () => {
+              close();
+              onTrainWithRl();
+            },
+          },
+        ]
+      : []),
   ];
 
   return (

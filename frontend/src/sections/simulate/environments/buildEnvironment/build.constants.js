@@ -36,6 +36,8 @@ const NOT_WHILE_BUILDING = new Set([
   "improvements",
   "versions",
   "composition",
+  // Training needs a built environment.
+  "rl",
 ]);
 export const BUILDING_TABS = WORKSPACE_TABS.filter(
   (t) => !NOT_WHILE_BUILDING.has(t.id),

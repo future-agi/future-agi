@@ -17,6 +17,8 @@ import VersionsPanel from "./versions/VersionsPanel";
 import ImprovementsPanel from "./improvements/ImprovementsPanel";
 import WorkspaceTabLabel from "./WorkspaceTabLabel";
 import CompositionPanel from "./composition/CompositionPanel";
+import TrainWithRlPanel from "../../rl-training/TrainWithRlPanel";
+import RlAttemptsStrip from "../../rl-training/components/RlAttemptsStrip";
 import { BUILD_STATUS } from "../myEnvironments.constants";
 import TabWaiting from "./TabWaiting";
 import {
@@ -101,6 +103,8 @@ export default function WorkspacePanels({
       (t.id !== "runs" || showRuns) &&
       (t.id !== "improvements" || showImprovements) &&
       (t.id !== "versions" || showVersions) &&
+      // RL training needs a built environment, so the build page leaves it out.
+      (t.id !== "rl" || !buildMode) &&
       (t.id !== "actors" || Boolean(env?.actorsTab)) &&
       (t.id !== "composition" || Boolean(env?.composition)),
   );
@@ -112,9 +116,10 @@ export default function WorkspacePanels({
   const unavailable =
     tab && tab !== current.id ? TAB_UNAVAILABLE_COPY[tab] : null;
 
-  const go = (tabId) => {
+  // `extra` rides along as more params (the RL tab's `stage`).
+  const go = (tabId, extra) => {
     if (!tabs.some((t) => t.id === tabId)) return;
-    onTabChange(tabId);
+    onTabChange(tabId, extra);
   };
 
   const openRun = (run) => {
@@ -214,17 +219,36 @@ export default function WorkspacePanels({
         // The summary's eval columns come from the runs' own scores, so it
         // only needs the store for its scenario count.
         return (
-          <RunsSummary
-            key={env.id}
-            env={env}
-            envState={envState}
-            scenarioCount={counts?.scenarios}
-            onOpenRun={openRun}
-            onGo={go}
-          />
+          <>
+            {/* A trainer's practice attempts, summarised; listed in the Train with RL tab. */}
+            {backed && (
+              <RlAttemptsStrip
+                envId={env.id}
+                onOpen={() => go("rl", { stage: "results" })}
+              />
+            )}
+            <RunsSummary
+              key={env.id}
+              env={env}
+              envState={envState}
+              scenarioCount={counts?.scenarios}
+              onOpenRun={openRun}
+              onGo={go}
+            />
+          </>
         );
       case "improvements":
         return <ImprovementsPanel env={env} />;
+      case "rl":
+        return (
+          <TrainWithRlPanel
+            env={env}
+            scenarios={serverEnvState?.scenarios || envState?.scenarios}
+            backed={backed}
+            onGo={go}
+            onStartRun={onStartRun}
+          />
+        );
       case "versions":
         return <VersionsPanel env={env} />;
       case "composition":
@@ -344,6 +368,7 @@ WorkspacePanels.propTypes = {
     id: PropTypes.string,
     name: PropTypes.string,
     surface: PropTypes.string,
+    testSubject: PropTypes.object,
     composition: PropTypes.object,
     platform: PropTypes.shape({
       runTestId: PropTypes.string,

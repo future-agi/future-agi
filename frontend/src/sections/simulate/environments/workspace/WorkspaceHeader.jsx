@@ -171,6 +171,7 @@ export default function WorkspaceHeader({
             backed={backed && !locked}
             trials={headerTrials}
             onRunHere={() => onStartRun?.(undefined, headerTrials)}
+            onTrainWithRl={() => setTab("rl")}
           />
         </Stack>
       )}

@@ -23,6 +23,7 @@ export default function useWorkspaceTab() {
     const q = new URLSearchParams(params);
     q.delete("version");
     q.delete("kind");
+    q.delete("stage");
     q.set("tab", next);
     Object.entries(extra).forEach(([key, value]) => q.set(key, value));
     setParams(q, { replace });

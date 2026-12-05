@@ -854,7 +854,8 @@ export default function EnvironmentWorkspace() {
   const locked = source === "client" && !!envState.seededFromTemplate;
 
   const activeTab = tab;
-  const onTabChange = (id) => setTab(id);
+  // `extra` rides along as more params (the RL tab's `stage`).
+  const onTabChange = (id, extra) => setTab(id, extra);
 
   const onFork = () => {
     const fork = buildFork(env, envState, new Date().toISOString());

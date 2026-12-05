@@ -518,6 +518,8 @@ export const versionFromApi = (item = {}) => ({
   pickable: item.pickable ?? null,
   discardable: Boolean(item.discardable),
   savedWithoutCheck: Boolean(item.saved_without_check),
+  // An environment version's five release checks ({status, checks}); null for other versions.
+  releaseChecks: item.release_checks || null,
 });
 
 export const lockedVersionFromApi = (item = {}) => ({

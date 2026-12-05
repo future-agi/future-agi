@@ -17,6 +17,7 @@ describe("workspace tab constants", () => {
       "scenarios",
       "evals",
       "runs",
+      "rl",
       "improvements",
       "versions",
       "settings",

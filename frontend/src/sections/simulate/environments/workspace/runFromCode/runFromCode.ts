@@ -1,15 +1,14 @@
 /*
   What Run from code shows, built from the clients that exist today: the
-  Python and TypeScript SDKs (`client.simulation`), the `fagi` CLI's Epoch
-  commands and the MCP server's tools. Every command and method here is real;
-  the design's placeholders (`fi sim …`, `fi api fix-runs …`) are not used.
+  Python and TypeScript SDKs (`client.simulation`), the `fagi` CLI's run and
+  Epoch commands (`fagi sim …` since futureagi-cli 0.3.1) and the MCP server's
+  tools. Every command and method here is real; the design's placeholders
+  (`fi sim …`, `fi api fix-runs …`) are not used.
 
-  Left out until a client has them: the CLI run steps and CI (no `fagi sim`
-  command yet) and Environment release. Adding the CLI later is one more entry
-  in `RUN_FROM_CODE_TABS` with `kind: "steps"` and a builder like `improveSteps`.
+  Left out until a client has it: Environment release.
 */
 
-export type RunFromCodeTabId = "python" | "node" | "mcp" | "improve";
+export type RunFromCodeTabId = "python" | "node" | "cli" | "mcp" | "improve";
 
 export interface RunFromCodeStep {
   title: string;
@@ -63,6 +62,7 @@ export const CLIENT_NEEDS = Object.freeze({
   python: "the futureagi Python SDK release after 0.8.1",
   node: "the @future-agi/sdk release after 0.3.1",
   cli: "@future-agi/cli 0.3.0 or later",
+  cliRuns: "@future-agi/cli 0.3.1 or later",
 });
 
 export const RUN_FROM_CODE_COPY = Object.freeze({
@@ -190,6 +190,37 @@ if (targets.length > 0) {
   ];
 }
 
+export function cliSteps({ envId, trials }: RunFromCodeInput): RunFromCodeStep[] {
+  return [
+    {
+      title: "Install and sign in",
+      body: "Once per machine. Sign in with an API key pair from Keys; in CI set FI_API_KEY and FI_SECRET_KEY instead.",
+      cmd: "npm install -g @future-agi/cli && fagi auth login",
+    },
+    {
+      title: "Start the run",
+      body: "The same run as Run here. Add --dry-run to see what it would start; that costs nothing.",
+      cmd: `fagi sim run --env ${envId} --suite <suite-version-id> --trials ${trials} --yes`,
+      hint: `fagi sim suites list --env ${envId} -o jsonl lists the scenario versions and their IDs.`,
+    },
+    {
+      title: "Wait for it",
+      body: "Follows the run until it ends. The run's ID is the one fagi sim run printed.",
+      cmd: "fagi sim runs status <run-id> --wait",
+    },
+    {
+      title: "Read the results",
+      body: "Each scenario's result; add --status failed,error for only what didn't pass.",
+      cmd: "fagi sim runs results <run-id>",
+    },
+    {
+      title: "Compare with an earlier run",
+      body: "Fails when a scenario that passed before fails now, so it can gate CI.",
+      cmd: `fagi sim runs compare <run-id> --env ${envId} --against <earlier-run-id> --fail-on-regression`,
+    },
+  ];
+}
+
 export function improveSteps({ envId }: RunFromCodeInput): RunFromCodeStep[] {
   return [
     {
@@ -238,6 +269,14 @@ export const RUN_FROM_CODE_TABS: readonly RunFromCodeTab[] = Object.freeze([
     needs: CLIENT_NEEDS.node,
     kind: "blocks",
     blocks: nodeBlocks,
+  },
+  {
+    id: "cli",
+    label: "CLI",
+    needs: CLIENT_NEEDS.cliRuns,
+    usesRunId: true,
+    kind: "steps",
+    steps: cliSteps,
   },
   {
     id: "mcp",

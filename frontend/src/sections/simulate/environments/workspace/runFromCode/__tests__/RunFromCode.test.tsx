@@ -91,10 +91,11 @@ describe("Run from code", () => {
     expect(tabNames(panel)).toEqual([
       "Python",
       "Node",
+      "CLI",
       "Your agent (MCP)",
       "Improve",
     ]);
-    for (const left of ["CLI", "CI", "Environment release"])
+    for (const left of ["CI", "Environment release"])
       expect(within(panel).queryByRole("button", { name: left })).toBeNull();
   });
 
@@ -131,6 +132,28 @@ describe("Run from code", () => {
     expect(
       within(panel).getByText(
         /Needs the @future-agi\/sdk release after 0\.3\.1/,
+      ),
+    ).toBeVisible();
+  });
+
+  it("runs, waits for, reads and compares a run with the real CLI", async () => {
+    renderMenu();
+    const { user, panel } = await openPanel();
+    await user.click(within(panel).getByRole("button", { name: "CLI" }));
+    expect(
+      within(panel).getByText(
+        "fagi sim run --env 6f1c2a90-env --suite <suite-version-id> --trials 3 --yes",
+      ),
+    ).toBeVisible();
+    expect(
+      within(panel).getByText("fagi sim runs status <run-id> --wait"),
+    ).toBeVisible();
+    expect(
+      within(panel).getByText("fagi sim runs results <run-id>"),
+    ).toBeVisible();
+    expect(
+      within(panel).getByText(
+        /fagi sim runs compare <run-id> --env 6f1c2a90-env/,
       ),
     ).toBeVisible();
   });
@@ -188,7 +211,12 @@ describe("Run from code", () => {
     capability.allowed = false;
     renderMenu();
     const { user, panel } = await openPanel();
-    expect(tabNames(panel)).toEqual(["Python", "Node", "Your agent (MCP)"]);
+    expect(tabNames(panel)).toEqual([
+      "Python",
+      "Node",
+      "CLI",
+      "Your agent (MCP)",
+    ]);
     expect(within(panel).queryByText(/epochs\.launch\(/)).toBeNull();
     await user.click(
       within(panel).getByRole("button", { name: "Your agent (MCP)" }),
