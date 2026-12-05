@@ -2,7 +2,9 @@
 agent's chosen version, takes its source and credential names, writes nothing to
 the agent, and stays pinned unless it asks to follow production."""
 
+import copy
 import uuid
+from contextlib import ExitStack, contextmanager
 from unittest.mock import patch
 
 import pytest
@@ -21,6 +23,7 @@ from simulate.models.agent_definition import ProviderCredentials
 from simulate.models.run_test import RunTest
 from simulate.services.agent_connect import found_check
 from simulate.services.agent_versions import (
+    connect_kind,
     connected_payload,
     manual_version,
     set_production,
@@ -31,18 +34,26 @@ from simulate.services.alk_simulate_ingestion import (
 )
 from simulate.services.harness_agent_versions import (
     POLICY_KEY,
+    RECORDED_AT_BUILD,
     _requested_definition,
     bound_environments,
     check_creation_credentials,
+    connected_agent,
     create_agent_version,
     provider_agent,
     provider_agent_key,
+    record_version_at_build,
+    version_build_refusal,
+    version_recording_plan,
+    version_values_for,
 )
+from simulate.services.harness_design_review import refreshed_agent
 from simulate.services.hosted_harness import HostedHarnessError, _bound_definition
 from simulate.services.hosted_harness_gateway import (
     _bound_agent_definition,
     _ExportRefused,
 )
+from simulate.services.provider_profile import _safe
 from simulate.tests.test_harness_agent_creation import (
     _body,
     _job,
@@ -60,6 +71,7 @@ from simulate.tests.test_harness_connected_versions import _connect
 from simulate.tests.test_harness_versioning_backfill import (
     storage as storage,  # noqa: F401 - fixture
 )
+from simulate.tests.test_provider_sync import READ, VAPI
 from tracer.models.project import Project
 
 pytestmark = pytest.mark.django_db
@@ -961,10 +973,15 @@ def test_an_older_livekit_agent_builds_once_a_version_is_added(
     )
     url = f"/simulate/agent-definitions/{definition.id}/build-preflight/"
 
-    assert auth_client.get(url).json()["checks"][0]["message"] == (
-        "v1 can't be built from here: it was made before agent versions were"
-        " checked. Add a version of the agent to make a version that can be built"
-    )
+    # A full LiveKit row: the first build of v1 would check and record it, so the
+    # preflight warns and lets the build go.
+    before = auth_client.get(url).json()
+    assert before["ok"] is True, before
+    assert before["checks"][0] == {
+        "name": "version",
+        "status": "warning",
+        "message": "v1 is checked when you build it",
+    }
 
     # A settings change that keeps the destination adds the version to build from.
     version = manual_version(definition, settings={"target_speaks_first": True})
@@ -1048,6 +1065,972 @@ def test_build_preflight_and_the_build_agree_on_a_provider_version(
         assert built.status_code == status.HTTP_409_CONFLICT, built.content
         assert built.json()["error"] == "version_not_buildable"
         assert built.json()["reason"] == "unowned"
+
+
+# --- a version made before versions were recorded is recorded by its first build ---
+
+Status = HarnessAgentVersionRuntime.PreflightStatus
+Trigger = HarnessAgentVersionRuntime.Trigger
+AGENTS = "/simulate/agent-definitions/"
+CHECKS = "simulate.services.harness_provider.run_preflight_checks"
+RUN_CHECK = "simulate.services.harness_agent_versions._run_preflight"
+# What recording a version never does: queue a check, move production, read or store
+# a document, or write the version's keys or snapshot.
+UNTOUCHED_CALLS = (
+    "simulate.services.harness_agent_versions._schedule_preflight",
+    "simulate.services.harness_agent_versions.activate_agent_version",
+    "simulate.services.harness_agent_versions.make_production",
+    "simulate.services.harness_agent_versions.resnapshot_version",
+    "simulate.services.agent_versions.store_provider_document",
+    "simulate.services.agent_definition.sync_provider_credentials",
+    "simulate.tasks.harness_agent_versions.schedule_agent_document_reading",
+)
+LIVEKIT_ROW = {
+    "provider_type": "livekit",
+    "api_key": "lk-key-123456",
+    "api_secret": "lk-secret-123456",
+    "server_url": "wss://lk.example.com",
+    "agent_name": "front-desk",
+}
+# Each kind an older version can be recorded as: its agent's columns, its own provider
+# row, what the new-version form sends for that row, and what the build then runs.
+KINDS = {
+    "vapi": {
+        "agent": {"agent_type": "voice", "provider": "vapi", "assistant_id": "asst-1"},
+        "row": {
+            "provider_type": "vapi",
+            "api_key": "val-vapi-1",
+            "assistant_id": "asst-1",
+        },
+        "form": {"api_key": "val-vapi-1"},
+        "connector": "vapi",
+        "names": {"VAPI_API_KEY"},
+    },
+    "retell": {
+        "agent": {
+            "agent_type": "voice",
+            "provider": "retell",
+            "assistant_id": "agent-1",
+        },
+        "row": {
+            "provider_type": "retell",
+            "api_key": "val-retell-1",
+            "assistant_id": "agent-1",
+        },
+        "form": {"api_key": "val-retell-1"},
+        "connector": "retell",
+        "names": {"RETELL_API_KEY"},
+    },
+    "livekit_bridge": {
+        "agent": {"agent_type": "voice", "provider": "livekit_bridge"},
+        "row": LIVEKIT_ROW,
+        "form": {
+            "livekit_url": "wss://lk.example.com",
+            "livekit_api_key": "lk-key-123456",
+            "livekit_api_secret": "lk-secret-123456",
+            "livekit_agent_name": "front-desk",
+        },
+        "connector": "livekit",
+        "names": {"LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"},
+    },
+    "phone": {
+        "agent": {
+            "agent_type": "voice",
+            "provider": "phone",
+            "contact_number": "+14155550100",
+        },
+        "row": None,
+        "form": {},
+        "connector": "phone",
+        "names": set(),
+    },
+}
+FAILED_CHECKS = (
+    [
+        {
+            "id": "credentials_valid",
+            "label": "Credentials accepted by provider",
+            "status": "failed",
+            "missing": [],
+        }
+    ],
+    {"missing": [], "report": {}},
+    [{"provider": "vapi", "ok": False, "aliases": ["VAPI_API_KEY"]}],
+    None,
+    ([], [], 0, []),
+)
+UNCHECKED_MESSAGE = (
+    "v1 can't be built from here: it was made before agent versions were checked."
+)
+UNOWNED_MESSAGE = (
+    "v1 can't be built from here: its agent is not connected on the Agents page."
+    " Connect the agent to make a version that can be built"
+)
+
+
+def _older_agent(user, workspace, *, row=None, organization=None, **fields):
+    """An agent's first version made by the model, before versions were recorded,
+    with its own provider row."""
+    definition = AgentDefinition.no_workspace_objects.create(
+        agent_name=f"older {uuid.uuid4().hex[:8]}",
+        inbound=True,
+        organization=organization or user.organization,
+        workspace=workspace,
+        **fields,
+    )
+    version = definition.create_version(
+        description="Greet callers.", commit_message="v1", status="active"
+    )
+    if row is not None:
+        ProviderCredentials.objects.create(agent_version=version, **row)
+    return version
+
+
+def _model_version(user, workspace, kind):
+    return _older_agent(user, workspace, row=KINDS[kind]["row"], **KINDS[kind]["agent"])
+
+
+def _older_version(auth_client, user, workspace, kind, route):
+    """A version of ``kind`` made the way agents were versioned before versions were
+    recorded: by the model, by the create form's plain branch then the new-version
+    form, or by the new-version form on an older agent."""
+    spec = KINDS[kind]
+    if route == "model":
+        return _model_version(user, workspace, kind)
+    if route == "form":
+        created = auth_client.post(
+            f"{AGENTS}create/",
+            {
+                "agent_name": f"Plain {uuid.uuid4().hex[:8]}",
+                "commit_message": "Initial version",
+                "inbound": True,
+                "languages": ["en"],
+                "agent_type": "text",
+            },
+            format="json",
+        )
+        assert created.status_code == status.HTTP_201_CREATED, created.content
+        agent_id = created.json()["agent"]["id"]
+        assert not _rows(agent_id).exists()
+    else:
+        agent_id = _older_agent(user, workspace, agent_type="text").agent_definition_id
+    added = auth_client.post(
+        f"{AGENTS}{agent_id}/versions/create/",
+        {
+            "commit_message": "Add the target",
+            "description": "Greet callers.",
+            **spec["agent"],
+            **spec["form"],
+        },
+        format="json",
+    )
+    assert added.status_code == status.HTTP_201_CREATED, added.content
+    assert not _rows(agent_id).exists()
+    return (
+        AgentVersion.no_workspace_objects.filter(agent_definition_id=agent_id)
+        .order_by("-version_number")
+        .first()
+    )
+
+
+def _metadata(version):
+    return {
+        "agent_definition_id": str(version.agent_definition_id),
+        "agent_version_id": str(version.id),
+    }
+
+
+def _naming(version):
+    return _body(
+        source={"kind": "provider", "visibility": "public"}, metadata=_metadata(version)
+    )
+
+
+def _rows(definition_id):
+    return HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_definition_id=definition_id
+    )
+
+
+def _side_of(version):
+    return HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=version)
+
+
+def _preflight_of(auth_client, version):
+    return auth_client.get(
+        f"{AGENTS}{version.agent_definition_id}/build-preflight/",
+        {"version_id": str(version.id)},
+    ).json()
+
+
+def _stored_state(definition_id):
+    """Everything of an agent recording a version must leave as it is."""
+    definition = AgentDefinition.no_workspace_objects.get(id=definition_id)
+    versions = AgentVersion.no_workspace_objects.filter(
+        agent_definition_id=definition_id
+    ).order_by("version_number")
+    rows = ProviderCredentials.objects.filter(
+        agent_version__agent_definition_id=definition_id
+    ).order_by("created_at")
+    return {
+        "agent": (
+            definition.provider,
+            definition.assistant_id,
+            definition.agent_type,
+            definition.contact_number,
+            definition.updated_at,
+        ),
+        "active": getattr(definition.active_version, "id", None),
+        "versions": [
+            (
+                one.id,
+                one.status,
+                one.description,
+                one.commit_message,
+                one.configuration_snapshot,
+                one.updated_at,
+            )
+            for one in versions
+        ],
+        "rows": [
+            (
+                one.id,
+                one.agent_version_id,
+                one.provider_type,
+                one.api_key,
+                one.api_secret,
+                one.assistant_id,
+                one.server_url,
+                one.agent_name,
+                one.updated_at,
+            )
+            for one in rows
+        ],
+    }
+
+
+@contextmanager
+def _watched():
+    with ExitStack() as stack:
+        yield [stack.enter_context(patch(target)) for target in UNTOUCHED_CALLS]
+
+
+def _passed_row(version):
+    """The row a build records for ``version``, saved as a racing build would."""
+    definition = AgentDefinition.no_workspace_objects.get(
+        id=version.agent_definition_id
+    )
+    row = version_recording_plan(definition, version)
+    row.preflight_status = Status.PASSED
+    row.save()
+    return row
+
+
+def _racing_check(version, raced):
+    def check(*args, **kwargs):
+        raced.append(_passed_row(version).id)
+        return True, {"checks": [], "missing": [], "invalid": [], "error": None}
+
+    return check
+
+
+@pytest.mark.parametrize("route", ["model", "form", "older"])
+@pytest.mark.parametrize("kind", list(KINDS))
+def test_an_older_version_is_checked_and_recorded_by_its_first_build(
+    auth_client, client, user, workspace, gates, kind, route
+):
+    version = _older_version(auth_client, user, workspace, kind, route)
+    definition_id = version.agent_definition_id
+    before = _stored_state(definition_id)
+
+    with _watched() as spies:
+        job = _job(_post(client, workspace, _naming(version)))
+
+    [runtime] = _rows(definition_id)
+    assert runtime.agent_version_id == version.id
+    assert runtime.preflight_status == Status.PASSED
+    assert runtime.trigger == Trigger.BACKFILL
+    assert runtime.agent_payload[RECORDED_AT_BUILD] is True
+    assert "definition_owner" not in runtime.agent_payload
+    assert runtime.agent_payload["connector"] == KINDS[kind]["connector"]
+    assert set(runtime.credential_fingerprints) == KINDS[kind]["names"]
+    assert runtime.credential_names == []
+    assert _stored_state(definition_id) == before
+    assert not connected_agent(definition_id)
+    for spy in spies:
+        spy.assert_not_called()
+    assert job.agent_version_id == version.id
+    assert job.payload["agent"]["connector"] == KINDS[kind]["connector"]
+    assert set(job.payload["agent"]["secret_refs"]) == KINDS[kind]["names"]
+    assert job.payload["metadata"]["build_agent_version_id"] == str(version.id)
+
+
+def test_a_second_build_of_a_recorded_version_reuses_its_row(
+    client, user, workspace, gates
+):
+    version = _model_version(user, workspace, "vapi")
+    _job(_post(client, workspace, _naming(version)))
+    first = _side_of(version)
+
+    with patch(RUN_CHECK) as check:
+        again = _job(_post(client, workspace, _naming(version)))
+
+    check.assert_not_called()
+    second = _side_of(version)
+    assert (second.id, second.hash, second.preflighted_at) == (
+        first.id,
+        first.hash,
+        first.preflighted_at,
+    )
+    assert _rows(version.agent_definition_id).count() == 1
+    assert again.agent_version_id == version.id
+
+
+def test_twin_versions_with_the_same_settings_are_recorded_apart(
+    client, user, workspace, gates
+):
+    first = _model_version(user, workspace, "vapi")
+    second = first.agent_definition.create_version(
+        description=first.description, commit_message="v2", status="archived"
+    )
+    ProviderCredentials.objects.create(agent_version=second, **KINDS["vapi"]["row"])
+
+    for version in (first, second):
+        assert _job(_post(client, workspace, _naming(version))).agent_version_id == (
+            version.id
+        )
+
+    rows = {row.agent_version_id: row for row in _rows(first.agent_definition_id)}
+    assert set(rows) == {first.id, second.id}
+    assert rows[first.id].hash != rows[second.id].hash
+    assert (
+        rows[first.id].credential_fingerprints
+        == rows[second.id].credential_fingerprints
+    )
+
+
+def test_a_row_a_racing_build_saved_first_is_the_one_built(
+    client, user, workspace, gates
+):
+    version = _model_version(user, workspace, "vapi")
+    raced: list = []
+
+    with patch(RUN_CHECK, side_effect=_racing_check(version, raced)):
+        job = _job(_post(client, workspace, _naming(version)))
+
+    assert _side_of(version).id == raced[0]
+    assert _rows(version.agent_definition_id).count() == 1
+    assert job.agent_version_id == version.id
+
+
+def test_a_row_saved_between_the_check_and_the_save_is_read_back(user, workspace):
+    version = _model_version(user, workspace, "vapi")
+    raced: list = []
+
+    with (
+        patch(RUN_CHECK, side_effect=_racing_check(version, raced)),
+        # Neither look finds the racing row: only the save does.
+        patch("simulate.services.harness_agent_versions._side_row", return_value=None),
+    ):
+        recorded = record_version_at_build(
+            user.organization_id, workspace.id, _metadata(version), user
+        )
+
+    assert recorded is not None
+    assert recorded.id == raced[0]
+    assert _rows(version.agent_definition_id).count() == 1
+
+
+def test_a_version_failing_its_check_is_refused_and_a_passing_retry_builds(
+    client, user, workspace, gates
+):
+    version = _model_version(user, workspace, "vapi")
+
+    with patch(CHECKS, return_value=FAILED_CHECKS):
+        refused = _post(client, workspace, _naming(version))
+
+    assert refused.status_code == status.HTTP_409_CONFLICT, refused.content
+    body = refused.json()
+    assert body["error"] == "version_not_ready"
+    assert body["preflight_status"] == "failed"
+    assert body["report"]["invalid"] == ["VAPI_API_KEY"]
+    assert [one["status"] for one in body["report"]["checks"]] == ["failed"]
+    assert "val-vapi-1" not in refused.content.decode()
+    assert not _rows(version.agent_definition_id).exists()
+    assert not HostedHarnessJob.no_workspace_objects.exists()
+
+    job = _job(_post(client, workspace, _naming(version)))
+
+    assert job.agent_version_id == version.id
+    assert _side_of(version).preflight_status == Status.PASSED
+
+
+# The cases with nothing to record: today's refusal and message stand.
+UNRECORDABLE = {
+    "text": ({"agent_type": "text"}, None),
+    "vapi-without-key": (
+        {"agent_type": "voice", "provider": "vapi", "assistant_id": "asst-1"},
+        {"provider_type": "vapi", "assistant_id": "asst-1"},
+    ),
+    "vapi-without-assistant": (
+        {"agent_type": "voice", "provider": "vapi", "contact_number": "+14155550100"},
+        {"provider_type": "vapi", "api_key": "val-vapi-1"},
+    ),
+    "retell-chat-on-a-vapi-row": (
+        {"agent_type": "text", "provider": "retell_chat", "assistant_id": "agent-1"},
+        {"provider_type": "vapi", "api_key": "val-vapi-1", "assistant_id": "agent-1"},
+    ),
+    "websocket": (
+        {
+            "agent_type": "voice",
+            "provider": "others",
+            "contact_number": "+14155550100",
+            "websocket_url": "wss://agent.example.com/ws",
+        },
+        None,
+    ),
+    "bland": (
+        {"agent_type": "voice", "provider": "bland", "assistant_id": "asst-1"},
+        {"provider_type": "vapi", "api_key": "val-vapi-1", "assistant_id": "asst-1"},
+    ),
+    # Vapi with a key, on a text agent: the build could not bind it.
+    "vapi-on-a-text-agent": (
+        {"agent_type": "text", "provider": "vapi", "assistant_id": "asst-1"},
+        KINDS["vapi"]["row"],
+    ),
+    "empty-snapshot": (KINDS["vapi"]["agent"], KINDS["vapi"]["row"]),
+}
+
+
+@pytest.mark.parametrize("case", list(UNRECORDABLE))
+def test_a_version_that_cannot_be_recorded_is_still_refused_as_unchecked(
+    auth_client, client, user, workspace, gates, case
+):
+    fields, row = UNRECORDABLE[case]
+    version = _older_agent(user, workspace, row=row, **fields)
+    if case == "empty-snapshot":
+        AgentVersion.no_workspace_objects.filter(id=version.id).update(
+            configuration_snapshot={}
+        )
+
+    preflight = _preflight_of(auth_client, version)
+    with patch(RUN_CHECK) as check:
+        built = _post(client, workspace, _naming(version))
+
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    assert built.json()["error"] == "version_not_buildable"
+    assert built.json()["reason"] == "unchecked"
+    check.assert_not_called()
+    assert not _rows(version.agent_definition_id).exists()
+    assert preflight["ok"] is False
+    assert preflight["checks"][0]["message"].startswith(UNCHECKED_MESSAGE)
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["other_workspace", "other_organization", "deleted_version", "deleted_agent"],
+)
+def test_a_version_out_of_the_requests_reach_is_refused_and_never_recorded(
+    client, user, workspace, gates, case
+):
+    vapi = KINDS["vapi"]
+    if case == "other_workspace":
+        elsewhere = Workspace.objects.create(
+            name="Other", organization=user.organization, created_by=user
+        )
+        version = _older_agent(user, elsewhere, row=vapi["row"], **vapi["agent"])
+    elif case == "other_organization":
+        theirs = Organization.objects.create(name="Other Org")
+        their_workspace = Workspace.objects.create(
+            name="Theirs", organization=theirs, created_by=user
+        )
+        version = _older_agent(
+            user,
+            their_workspace,
+            organization=theirs,
+            row=vapi["row"],
+            **vapi["agent"],
+        )
+    else:
+        version = _model_version(user, workspace, "vapi")
+        model = AgentVersion if case == "deleted_version" else AgentDefinition
+        model._base_manager.filter(
+            id=version.id if case == "deleted_version" else version.agent_definition_id
+        ).update(deleted=True)
+
+    with patch(RUN_CHECK) as check:
+        built = _post(client, workspace, _naming(version))
+
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    assert built.json()["error"] == "version_not_buildable"
+    check.assert_not_called()
+    assert not HarnessAgentVersionRuntime._base_manager.filter(
+        agent_version_id=version.id
+    ).exists()
+
+
+@pytest.mark.parametrize(
+    "flag", ["HARNESS_VERSIONING_ENABLED", "HARNESS_RECORD_VERSION_AT_BUILD"]
+)
+def test_with_recording_off_an_older_version_is_refused_as_before(
+    auth_client, client, settings, user, workspace, gates, flag
+):
+    setattr(settings, flag, False)
+    version = _model_version(user, workspace, "vapi")
+
+    preflight = _preflight_of(auth_client, version)
+    with patch(RUN_CHECK) as check:
+        built = _post(client, workspace, _naming(version))
+
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    assert built.json()["error"] == "version_not_buildable"
+    assert built.json()["reason"] == "unchecked"
+    check.assert_not_called()
+    assert not _rows(version.agent_definition_id).exists()
+    assert preflight["checks"][0]["message"] == (
+        f"{UNCHECKED_MESSAGE} Sync the agent to make a version that can be built"
+    )
+
+
+@pytest.mark.parametrize(
+    "flag", ["HARNESS_VERSIONING_ENABLED", "HARNESS_RECORD_VERSION_AT_BUILD"]
+)
+def test_a_recorded_version_reads_as_unowned_once_recording_is_off(
+    auth_client, client, settings, user, workspace, gates, flag
+):
+    version = _model_version(user, workspace, "vapi")
+    _job(_post(client, workspace, _naming(version)))
+    setattr(settings, flag, False)
+
+    preflight = _preflight_of(auth_client, version)
+    built = _post(client, workspace, _naming(version))
+
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    assert built.json()["error"] == "version_not_buildable"
+    assert built.json()["reason"] == "unowned"
+    assert preflight["ok"] is False
+    assert preflight["checks"][0]["message"] == UNOWNED_MESSAGE
+    assert _rows(version.agent_definition_id).count() == 1
+
+
+def test_build_preflight_and_the_build_agree_on_an_older_version(
+    auth_client, client, user, workspace, gates
+):
+    version = _model_version(user, workspace, "vapi")
+
+    before = _preflight_of(auth_client, version)
+    job = _job(_post(client, workspace, _naming(version)))
+    after = _preflight_of(auth_client, version)
+
+    # A warning until built, so the Build dialog sends the build: the build's own
+    # check decides, then the version is ready.
+    assert before["ok"] is True, before
+    assert before["checks"][0] == {
+        "name": "version",
+        "status": "warning",
+        "message": "v1 is checked when you build it",
+    }
+    assert job.agent_version_id == version.id
+    assert after["ok"] is True, after
+    assert after["checks"][0]["message"] == "v1 is ready"
+
+
+def _older_form_copy(auth_client, version, body):
+    """A copy of ``version``'s agent made on the older new-version form."""
+    agent_id = version.agent_definition_id
+    created = auth_client.post(
+        f"{AGENTS}{agent_id}/versions/create/", body, format="json"
+    )
+    assert created.status_code == status.HTTP_201_CREATED, created.content
+    copied = AgentVersion.no_workspace_objects.get(id=created.json()["version"]["id"])
+    row = ProviderCredentials.objects.filter(agent_version=copied).first()
+    return {
+        "status": copied.status,
+        "versions": AgentVersion.no_workspace_objects.filter(
+            agent_definition_id=agent_id
+        ).count(),
+        "holds_key": bool(row is not None and row.api_key),
+        "connected": connected_agent(agent_id),
+    }
+
+
+def test_the_older_form_copies_a_recorded_version_only_with_its_key_typed(
+    auth_client, client, user, workspace, gates
+):
+    version = _model_version(user, workspace, "vapi")
+    never_built = _model_version(user, workspace, "vapi")
+    _job(_post(client, workspace, _naming(version)))
+    agent_id = version.agent_definition_id
+
+    # Made by the model, so its own row is not a proven binding and the copy's plan
+    # carries none of it. No key typed: the copy would be the agent's active version
+    # without the key that row holds, so it is refused, naming the key to type.
+    for message in ("after the build", "and again"):
+        refused = auth_client.post(
+            f"{AGENTS}{agent_id}/versions/create/",
+            {"commit_message": message},
+            format="json",
+        )
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST, refused.content
+        assert refused.json()["code"] == "credentials_need_reentry"
+        assert refused.json()["details"] == {"names": ["VAPI_API_KEY"]}
+    # A change of the agent typing no key starts from the recorded version and is
+    # refused as well: the agent never becomes connected without the key.
+    changed = auth_client.post(
+        f"{AGENTS}{agent_id}/versions/change/",
+        {"kind": "manual", "prompt": "Greet callers warmly."},
+        format="json",
+    )
+    assert changed.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, changed.content
+    assert changed.json()["code"] == "credentials_need_reentry"
+
+    versions = AgentVersion.no_workspace_objects.filter(agent_definition_id=agent_id)
+    assert list(versions.values_list("id", flat=True)) == [version.id]
+    version.refresh_from_db()
+    assert version.status == AgentVersion.StatusChoices.ACTIVE
+    assert not connected_agent(agent_id)
+    assert auth_client.get(f"{AGENTS}{agent_id}/").json()["connected"] is False
+    assert _rows(agent_id).count() == 1
+
+    # The key typed afresh: the copy is made, active and holding a key, as on an
+    # agent never built.
+    body = {"commit_message": "with the key", "api_key": "val-vapi-2"}
+    outcomes = [
+        _older_form_copy(auth_client, one, body) for one in (version, never_built)
+    ]
+
+    assert outcomes[0] == outcomes[1]
+    assert outcomes[0] == {
+        "status": AgentVersion.StatusChoices.ACTIVE,
+        "versions": 2,
+        "holds_key": True,
+        "connected": False,
+    }
+    version.refresh_from_db()
+    assert version.status == AgentVersion.StatusChoices.ARCHIVED
+    assert _rows(agent_id).count() == 1
+
+
+def _changed(auth_client, definition_id, body):
+    """What a change of the agent made, without its ids."""
+    response = auth_client.post(
+        f"{AGENTS}{definition_id}/versions/change/", body, format="json"
+    )
+    assert response.status_code in (
+        status.HTTP_200_OK,
+        status.HTTP_202_ACCEPTED,
+    ), response.content
+    answer = response.json()
+    version = AgentVersion.no_workspace_objects.get(id=answer["version"]["id"])
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=version
+    ).first()
+    stored = (runtime.agent_payload or {}) if runtime is not None else {}
+    return {
+        "status": response.status_code,
+        "created": answer["created"],
+        "version_number": version.version_number,
+        "source_kind": getattr(runtime, "source_kind", None),
+        "source": getattr(runtime, "source", None),
+        "connector": stored.get("connector"),
+        "config": stored.get("config"),
+        "owner": stored.get("definition_owner"),
+        "recorded": RECORDED_AT_BUILD in stored,
+        "has_parent_row": getattr(runtime, "parent_id", None) is not None,
+        "names": sorted(getattr(runtime, "credential_fingerprints", None) or {}),
+        "trigger": getattr(runtime, "trigger", None),
+    }
+
+
+FRESH_KEYS = {
+    "vapi": {"VAPI_API_KEY": "val-vapi-2"},
+    "livekit_bridge": {
+        "LIVEKIT_URL": "wss://lk.example.com",
+        "LIVEKIT_API_KEY": "lk-key-654321",
+        "LIVEKIT_API_SECRET": "lk-secret-654321",
+    },
+}
+
+
+@pytest.mark.parametrize("kind", list(FRESH_KEYS))
+def test_a_change_typing_the_keys_after_a_recorded_build_is_made_as_on_one_never_built(
+    auth_client, client, user, workspace, gates, kind
+):
+    recorded = _model_version(user, workspace, kind)
+    never_built = _model_version(user, workspace, kind)
+    _job(_post(client, workspace, _naming(recorded)))
+    assert _side_of(recorded).agent_payload[RECORDED_AT_BUILD] is True
+    body = {"kind": "credentials", "secret_values": FRESH_KEYS[kind]}
+
+    outcomes = []
+    for version in (recorded, never_built):
+        with patch(READ, return_value=_safe(copy.deepcopy(VAPI))):
+            # The same change twice: the second takes what the first made.
+            outcomes.append(
+                [
+                    _changed(auth_client, version.agent_definition_id, body)
+                    for _ in range(2)
+                ]
+            )
+
+    # The same change, its key names included: every key is typed, so the version
+    # made from the recorded row holds what one made on an agent never built holds,
+    # and none of it is the recorded row's.
+    assert outcomes[0] == outcomes[1]
+    assert [one["names"] for one in outcomes[0]] == [sorted(FRESH_KEYS[kind])] * 2
+    first, again = outcomes[0]
+    assert (first["created"], again["created"]) == (True, False)
+    assert first["owner"] == "connected"
+    assert first["recorded"] is False
+    assert first["has_parent_row"] is False
+    assert not AgentVersionSetup.no_workspace_objects.filter(
+        agent_version=recorded
+    ).exists()
+
+
+SUPERSEDED_MESSAGE = (
+    "v1 can't be built from here: a build checked it before the agent got a version"
+    " of its own. Build the agent's current version instead"
+)
+
+
+@pytest.mark.parametrize(
+    ("kind", "body"),
+    [
+        ("vapi", {"kind": "sync"}),
+        ("livekit_bridge", {"kind": "manual", "prompt": "Greet callers warmly."}),
+        ("vapi", {"kind": "credentials", "secret_values": FRESH_KEYS["vapi"]}),
+    ],
+    ids=["sync", "manual", "credentials"],
+)
+def test_the_end_state_of_a_change_after_a_recorded_build(
+    auth_client, client, user, workspace, gates, kind, body
+):
+    refused = body["kind"] != "credentials"
+    recorded = _model_version(user, workspace, kind)
+    never_built = _model_version(user, workspace, kind) if refused else None
+    _job(_post(client, workspace, _naming(recorded)))
+    agent_id = recorded.agent_definition_id
+
+    with patch(READ, return_value=_safe(copy.deepcopy(VAPI))):
+        response = auth_client.post(
+            f"{AGENTS}{agent_id}/versions/change/", body, format="json"
+        )
+
+    versions = AgentVersion.no_workspace_objects.filter(agent_definition_id=agent_id)
+    if refused:
+        # No key typed: a version made from the recorded row would hold none of its
+        # keys, so the change is refused until they are typed again. The agent
+        # keeps its one version, which is still production and still builds.
+        refused_with = response.status_code
+        assert refused_with == status.HTTP_422_UNPROCESSABLE_ENTITY, response.content
+        assert response.json()["code"] == "credentials_need_reentry"
+        assert list(versions.values_list("id", flat=True)) == [recorded.id]
+        recorded.refresh_from_db()
+        assert recorded.status == AgentVersion.StatusChoices.ACTIVE
+        assert _rows(agent_id).count() == 1
+        assert not connected_agent(agent_id)
+        preflight = _preflight_of(auth_client, recorded)
+        assert preflight["ok"] is True, preflight
+        assert preflight["checks"][0]["message"] == "v1 is ready"
+        # On an agent never built the same change carries the version's own key.
+        with patch(READ, return_value=_safe(copy.deepcopy(VAPI))):
+            made = _changed(auth_client, never_built.agent_definition_id, body)
+        assert made["created"] is True
+        assert made["names"] == sorted(KINDS[kind]["names"])
+        return
+    assert response.status_code == status.HTTP_202_ACCEPTED, response.content
+    changed = AgentVersion.no_workspace_objects.get(id=response.json()["version"]["id"])
+    assert versions.count() == 2
+
+    # The new version's check, as the scheduled task runs it.
+    with patch(NUDGE):
+        result = _preflight(changed)
+
+    assert result.status == Status.PASSED
+    recorded.refresh_from_db()
+    changed.refresh_from_db()
+    # The agent's first checked version is production, as on an agent never built.
+    assert changed.status == AgentVersion.StatusChoices.ACTIVE
+    assert recorded.status == AgentVersion.StatusChoices.ARCHIVED
+    current = auth_client.get(f"{AGENTS}{agent_id}/build-preflight/").json()
+    assert current["ok"] is True, current
+    assert current["version_id"] == str(changed.id)
+    assert current["checks"][0]["message"] == "v2 is ready"
+    # The recorded version now belongs to a connected agent: the preflight and the
+    # build both refuse it, for the same reason the stamp would.
+    old = _preflight_of(auth_client, recorded)
+    assert old["ok"] is False
+    assert old["checks"][0] == {
+        "name": "version",
+        "status": "blocked",
+        "message": SUPERSEDED_MESSAGE,
+    }
+    built = _post(client, workspace, _naming(recorded))
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    assert built.json()["error"] == "version_not_buildable"
+    assert built.json()["reason"] == "unowned"
+
+
+# --- unit: the recorded row, the refusal and the connect rules ----------------------
+
+
+@pytest.mark.parametrize(
+    ("versioning", "recording", "refusal"),
+    [(True, True, None), (True, False, "unowned"), (False, True, "unowned")],
+)
+def test_a_recorded_row_is_buildable_only_while_recording_is_on(
+    settings, user, workspace, hosted, versioning, recording, refusal
+):
+    version = _model_version(user, workspace, "vapi")
+    _passed_row(version)
+    _owned_by(hosted, None)
+    settings.HARNESS_VERSIONING_ENABLED = versioning
+    settings.HARNESS_RECORD_VERSION_AT_BUILD = recording
+
+    assert version_build_refusal(version.agent_definition_id, _side_of(version)) == (
+        refusal
+    )
+    # A row without the marker answers as it always did.
+    assert (
+        version_build_refusal(hosted.agent_definition_id, _side_of(hosted)) == "unowned"
+    )
+
+
+def test_a_version_made_from_a_recorded_parent_starts_as_from_no_row(user, workspace):
+    parent = _model_version(user, workspace, "vapi")
+    _passed_row(parent)
+
+    # Without the key typed again it is refused: it could hold none of the parent's.
+    with pytest.raises(HostedHarnessError) as refused:
+        create_agent_version(
+            parent.agent_definition,
+            parent=parent,
+            env=None,
+            prompt="Book rooms politely.",
+            trigger=Trigger.PROMPT,
+        )
+    assert refused.value.code == "credentials_need_reentry"
+    assert refused.value.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert not connected_agent(parent.agent_definition_id)
+
+    child = create_agent_version(
+        parent.agent_definition,
+        parent=parent,
+        env=None,
+        prompt="Book rooms politely.",
+        secret_values={"VAPI_API_KEY": "val-vapi-2"},
+        trigger=Trigger.PROMPT,
+    )
+
+    runtime = _side_of(child)
+    assert child.id != parent.id
+    assert runtime.agent_payload["definition_owner"] == "connected"
+    assert RECORDED_AT_BUILD not in runtime.agent_payload
+    assert runtime.parent_id is None
+    assert runtime.diff is None
+    # The recorded row lends the version made from it no value: it holds only what is
+    # typed for it, here the new key.
+    assert set(runtime.credential_fingerprints) == {"VAPI_API_KEY"}
+    assert version_values_for(runtime, child.id, job=None) == {
+        "VAPI_API_KEY": "val-vapi-2"
+    }
+
+
+PINS_A_PROFILE = "simulate.services.harness_design_review._pins_a_profile"
+PROVIDER_SYNC = "simulate.services.agent_versions.provider_sync"
+
+
+def test_a_design_review_never_syncs_a_recorded_version(user, workspace):
+    version = _model_version(user, workspace, "vapi")
+    recorded = _passed_row(version)
+
+    # Even where a profile is pinned, as a stored reading of the version makes it.
+    with patch(PINS_A_PROFILE, return_value=True), patch(PROVIDER_SYNC) as sync:
+        current = refreshed_agent(recorded)
+
+    assert current is recorded
+    sync.assert_not_called()
+    assert not connected_agent(version.agent_definition_id)
+    assert _rows(version.agent_definition_id).count() == 1
+
+
+@pytest.mark.parametrize(
+    ("fields", "row"),
+    [
+        (KINDS["vapi"]["agent"], KINDS["vapi"]["row"]),
+        (KINDS["retell"]["agent"], KINDS["retell"]["row"]),
+        (
+            {
+                "agent_type": "text",
+                "provider": "retell_chat",
+                "assistant_id": "agent-1",
+            },
+            KINDS["retell"]["row"],
+        ),
+        ({"agent_type": "voice", "provider": "livekit"}, LIVEKIT_ROW),
+        ({"agent_type": "voice", "provider": "livekit_bridge"}, LIVEKIT_ROW),
+        (KINDS["phone"]["agent"], None),
+        (
+            {
+                "agent_type": "voice",
+                "provider": "others",
+                "contact_number": "+14155550100",
+            },
+            None,
+        ),
+        UNRECORDABLE["vapi-without-key"],
+        UNRECORDABLE["websocket"],
+        (
+            {
+                "agent_type": "voice",
+                "provider": "phone",
+                "contact_number": "+14155550100",
+                "assistant_id": "asst-1",
+            },
+            None,
+        ),
+        ({"agent_type": "text", "provider": "livekit"}, LIVEKIT_ROW),
+        UNRECORDABLE["text"],
+    ],
+    ids=[
+        "vapi",
+        "retell",
+        "retell-chat",
+        "livekit",
+        "livekit-bridge",
+        "phone",
+        "others-number",
+        "vapi-without-key",
+        "others-websocket",
+        "phone-with-assistant",
+        "livekit-text",
+        "text",
+    ],
+)
+def test_a_version_is_recorded_through_the_connector_the_create_form_connects(
+    user, workspace, fields, row
+):
+    version = _older_agent(user, workspace, row=row, **fields)
+    form = {**fields, "api_key": (row or {}).get("api_key", "")}
+
+    plan = version_recording_plan(version.agent_definition, version)
+
+    assert (plan.agent_payload["connector"] if plan is not None else None) == (
+        connect_kind(form)
+    )
+    # Planning reads only.
+    assert not _rows(version.agent_definition_id).exists()
+
+
+def test_an_agent_whose_type_cannot_run_the_connector_is_not_recorded(user, workspace):
+    fields, row = UNRECORDABLE["vapi-on-a-text-agent"]
+    version = _older_agent(user, workspace, row=row, **fields)
+
+    # The create form would connect it; the build could not bind it, so it stays
+    # refused rather than recorded.
+    assert connect_kind({**fields, "api_key": row["api_key"]}) == "vapi"
+    assert version_recording_plan(version.agent_definition, version) is None
 
 
 def test_a_livekit_agent_with_no_workspace_builds_from_the_dialogs_request(

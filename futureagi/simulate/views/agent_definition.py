@@ -67,6 +67,7 @@ from simulate.services.agent_overview import (
     version_list_context,
 )
 from simulate.services.agent_versions import (
+    connect_kind,
     connected_payload,
     document_prompt,
     manual_version,
@@ -160,12 +161,7 @@ def _text(value) -> str:
 
 
 def _connected_kind(validated) -> str | None:
-    provider = _text(validated.get("provider"))
-    if reads_at_connect(
-        provider, _text(validated.get("assistant_id")), _text(validated.get("api_key"))
-    ):
-        return provider
-    return configured_connector(validated)
+    return connect_kind(validated)
 
 
 def _provider_key(validated):

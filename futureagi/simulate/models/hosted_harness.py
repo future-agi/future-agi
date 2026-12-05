@@ -137,6 +137,22 @@ class HostedHarnessJob(BaseModel):
         blank=True,
         related_name="+",
     )
+    # The side row a build recorded and was built from, and the digest of the agent
+    # settings it was built with: only this job reads that row's values. Set by the
+    # creation alone, never by a caller, and never copied to another job. No database
+    # foreign key, which would scan the table under its lock when added, and nothing
+    # done on a row's delete, which would scan this unindexed column: an id left
+    # dangling matches no live row, so its job reads nothing.
+    recorded_build_runtime = models.ForeignKey(
+        "simulate.HarnessAgentVersionRuntime",
+        on_delete=models.DO_NOTHING,
+        null=True,
+        blank=True,
+        related_name="+",
+        db_constraint=False,
+        db_index=False,
+    )
+    recorded_build_digest = models.CharField(max_length=71, null=True, blank=True)
     environment_version = models.ForeignKey(
         "simulate.HarnessEnvironmentVersion",
         on_delete=models.SET_NULL,

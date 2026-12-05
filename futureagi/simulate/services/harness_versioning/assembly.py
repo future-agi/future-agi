@@ -176,7 +176,10 @@ def agent_bundle_hash(runtime: Any) -> str:
 
 def same_bundle_agent(agent_version_id: Any, other_id: Any, environment: Any) -> bool:
     """Whether two agent versions run the same bundles in ``environment``: a
-    value-only change does. A shared legacy row stands for the environment's facts."""
+    value-only change does. A shared legacy row stands for the environment's facts,
+    and a row a build recorded is none unless ``environment`` is the build made from
+    it."""
+    from simulate.services.harness_agent_versions import lent_side_row
     from simulate.services.harness_versioning.backfill import effective_runtime
 
     if not agent_version_id or not other_id:
@@ -186,9 +189,12 @@ def same_bundle_agent(agent_version_id: Any, other_id: Any, environment: Any) ->
     runtimes = [
         effective_runtime(
             environment,
-            HarnessAgentVersionRuntime.no_workspace_objects.filter(
-                agent_version_id=version_id
-            ).first(),
+            lent_side_row(
+                environment,
+                HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                    agent_version_id=version_id
+                ).first(),
+            ),
         )
         for version_id in (agent_version_id, other_id)
     ]

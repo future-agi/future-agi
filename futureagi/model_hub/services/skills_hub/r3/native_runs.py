@@ -795,6 +795,9 @@ def create_native_run(
             artifact_level="none",
             max_artifact_bytes=0,
             deadline_at=now + ATTEMPT_TTL,
+            # No agent and no build of one: nothing recorded at build time is read.
+            recorded_build_runtime=None,
+            recorded_build_digest=None,
         )
         reservation = spend_policy.reserve_admission(
             principal=principal,

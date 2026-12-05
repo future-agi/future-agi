@@ -1017,6 +1017,7 @@ def _agent_tool_names(
     none has yet."""
     from simulate.models import AgentVersion, HarnessAgentVersionRuntime
     from simulate.services.agent_setup import stored_agent
+    from simulate.services.harness_agent_versions import lent_side_row
     from simulate.services.harness_versioning.backfill import effective_runtime
     from simulate.services.harness_versioning.validation import needs_reading
 
@@ -1030,11 +1031,15 @@ def _agent_tool_names(
     label = _agent_label(agent_version_id)
     document = stored_agent(agent_version_id)
     if document is None:
+        # A row a build recorded is none unless this is the build made from it.
         runtime = effective_runtime(
             environment,
-            HarnessAgentVersionRuntime.no_workspace_objects.filter(
-                agent_version_id=agent_version_id
-            ).first(),
+            lent_side_row(
+                environment,
+                HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                    agent_version_id=agent_version_id
+                ).first(),
+            ),
         )
         if not needs_reading(environment, agent, environment_version, runtime):
             return None
