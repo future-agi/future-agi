@@ -17,6 +17,7 @@ import {
   STATE_WORD,
   comparisonFor,
   eventById,
+  formatAmount,
   formatValue,
   formatWhen,
   timeOf,
@@ -125,52 +126,166 @@ const OTHERS = {
   model: "Other models",
 };
 
-/** The two groups on the same days, as two bars with their values. */
-function PairedBars({ lane, label, comparison, unit }) {
+const isCount = (n) => typeof n === "number" && Number.isFinite(n);
+
+// One group in the bars' tooltip: "Prompt v2.4: 55% · ±1.9 points · 1,200
+// traces".
+function groupLine(row, unit) {
+  return [
+    `${row.name}: ${formatValue(row.value, unit)}`,
+    isCount(row.ci) ? `±${formatAmount(row.ci, unit)}` : "",
+    isCount(row.n) ? `${row.n.toLocaleString("en-US")} traces` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function BarsTip({ rows, unit }) {
+  return (
+    <Stack gap={0.25} data-testid="why-bars-tip">
+      {rows.map((row) => (
+        <Typography key={row.key} variant="s3" component="div">
+          {groupLine(row, unit)}
+        </Typography>
+      ))}
+      <Typography variant="s3" component="div">
+        Both on the same days
+      </Typography>
+    </Stack>
+  );
+}
+
+BarsTip.propTypes = {
+  rows: PropTypes.array.isRequired,
+  unit: PropTypes.string,
+};
+
+/**
+ * The two groups on the same days, as two bars with their values and,
+ * where the run kept them, their likely ranges as ticks. `muted` greys both
+ * bars, for a change that was ruled out. `compact` labels the bars "With"
+ * and "Without", for a row that already names the change; the full names,
+ * the ranges and the counts are then in the bars' tooltip, which the
+ * keyboard reaches too.
+ */
+export function PairedBars({
+  lane,
+  label,
+  comparison,
+  unit,
+  muted = false,
+  width = W,
+  compact = false,
+}) {
   const rows = [
-    { key: "with", name: label, value: comparison.withValue, strong: true },
+    {
+      key: "with",
+      name: label,
+      short: "With",
+      value: comparison.withValue,
+      ci: comparison.withCi,
+      n: comparison.withN,
+      strong: true,
+    },
     {
       key: "without",
       name: OTHERS[lane] ?? "The rest",
+      short: "Without",
       value: comparison.withoutValue,
+      ci: comparison.withoutCi,
+      n: comparison.withoutN,
       strong: false,
     },
   ];
-  const top = Math.max(...rows.map((r) => Math.abs(r.value)), 1e-9);
-  return (
-    <Stack gap={0.5} sx={{ width: W }}>
-      {rows.map((row) => (
-        <Stack key={row.key} direction="row" alignItems="center" gap={1}>
-          <Typography
-            variant="s3"
-            noWrap
-            sx={{ width: 96, color: "text.secondary" }}
-          >
-            {row.name}
-          </Typography>
-          <Box sx={{ flex: 1, height: 8 }}>
-            <Box
+  const top = Math.max(
+    ...rows.map((r) => Math.abs(r.value) + (isCount(r.ci) ? r.ci : 0)),
+    1e-9,
+  );
+  const at = (value) => Math.min(100, Math.max(0, (value / top) * 100));
+  const bars = (
+    <Stack gap={0.5} sx={{ width }}>
+      {rows.map((row) => {
+        const size = Math.abs(row.value);
+        return (
+          <Stack key={row.key} direction="row" alignItems="center" gap={1}>
+            <Typography
+              variant="s3"
+              noWrap
+              sx={{ width: compact ? 48 : 96, color: "text.secondary" }}
+            >
+              {compact ? row.short : row.name}
+            </Typography>
+            <Box sx={{ flex: 1, height: 8, position: "relative" }}>
+              <Box
+                sx={{
+                  height: 1,
+                  width: `${at(size)}%`,
+                  borderRadius: "4px",
+                  bgcolor:
+                    row.strong && !muted ? "text.primary" : "text.disabled",
+                }}
+              />
+              {isCount(row.ci) && row.ci > 0 && (
+                <Box
+                  aria-hidden
+                  data-testid="why-bar-range"
+                  sx={{
+                    position: "absolute",
+                    top: 0,
+                    bottom: 0,
+                    left: `${at(size - row.ci)}%`,
+                    width: `${at(size + row.ci) - at(size - row.ci)}%`,
+                    borderLeft: "1px solid",
+                    borderRight: "1px solid",
+                    borderColor: "text.secondary",
+                  }}
+                >
+                  <Box
+                    sx={{
+                      position: "absolute",
+                      top: "50%",
+                      left: 0,
+                      right: 0,
+                      borderTop: "1px solid",
+                      borderColor: "text.secondary",
+                    }}
+                  />
+                </Box>
+              )}
+            </Box>
+            <Typography
+              variant="s3"
               sx={{
-                height: 1,
-                width: `${(Math.abs(row.value) / top) * 100}%`,
-                borderRadius: 0.5,
-                bgcolor: row.strong ? "text.primary" : "text.disabled",
+                width: 56,
+                textAlign: "right",
+                fontVariantNumeric: "tabular-nums",
               }}
-            />
-          </Box>
-          <Typography
-            variant="s3"
-            sx={{
-              width: 56,
-              textAlign: "right",
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            {formatValue(row.value, unit)}
-          </Typography>
-        </Stack>
-      ))}
+            >
+              {formatValue(row.value, unit)}
+            </Typography>
+          </Stack>
+        );
+      })}
     </Stack>
+  );
+  if (!compact) return bars;
+  return (
+    <Tooltip title={<BarsTip rows={rows} unit={unit} />} describeChild arrow>
+      <Box
+        tabIndex={0}
+        data-testid="why-paired-bars"
+        sx={{
+          borderRadius: "4px",
+          "&:focus-visible": {
+            outline: "2px solid",
+            outlineColor: "border.focus",
+            outlineOffset: 2,
+          },
+        }}
+      >
+        {bars}
+      </Box>
+    </Tooltip>
   );
 }
 
@@ -179,6 +294,9 @@ PairedBars.propTypes = {
   label: PropTypes.string,
   comparison: PropTypes.object.isRequired,
   unit: PropTypes.string,
+  muted: PropTypes.bool,
+  width: PropTypes.number,
+  compact: PropTypes.bool,
 };
 
 const CHECK_IT_TIP = "A same-day check from here is not available yet.";

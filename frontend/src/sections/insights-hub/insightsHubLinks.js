@@ -3,8 +3,9 @@ import { paths } from "src/routes/paths";
 // Links into the Insights hub. The hub takes its tab from the path, never
 // from a `tab=` query parameter.
 //
-// The hand-off builders in sections/projects/observeHandoff.js still open the
-// Observe copies of Ask and Insights; they do not use these links yet.
+// The hand-off builders in sections/projects/observeHandoff.js open the
+// Observe copies of Ask and Insights by default; a hand-off that starts in
+// the hub passes them `{ target: "hub" }`, which builds its path here.
 
 export const HUB_TABS = Object.freeze({
   ASK: "ask",

@@ -311,7 +311,7 @@ describe("The verdict", () => {
   it("puts how sure only in the headline's ⓘ, not next to the headline", () => {
     renderPage();
     expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent(
-      "Prompt v2.4 · 30 of 31 points",
+      "Prompt v2.4 · 30.2 of 31 points",
     );
     expect(screen.getByTestId("why-headline")).not.toHaveTextContent("Likely");
     expect(screen.queryByTestId("why-confidence")).toBeNull();
@@ -662,7 +662,7 @@ describe("Events", () => {
     for (const text of [
       "Task completion",
       "Prompt v2.4",
-      "30 of 31",
+      "30.2 of 31",
       "claude-haiku",
       PROMPT_EVENT,
       "caused almost all",

@@ -25,36 +25,47 @@ import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import ContentSkeleton from "src/components/content-skeleton";
 import Iconify from "src/components/iconify";
+import Section from "src/components/section";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { paths } from "src/routes/paths";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { errorStatus } from "src/sections/projects/requestErrors";
 import { HUB_TABS, hubPath } from "../insightsHubLinks";
+import AskAboutChange from "./AskAboutChange";
+import CauseRows from "./CauseRows";
 import ChipPopover from "./ChipPopover";
 import Hero from "./Hero";
+import RuledOut from "./RuledOut";
+import Waterfall from "./Waterfall";
+import WhereItDropped from "./WhereItDropped";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
 import {
   OPEN_STATUSES,
+  causeRows,
   changeIsWorse,
   changeOf,
   formatAmount,
   formatValue,
-  formatWhen,
   isFinalError,
   metricLabel,
   questionOf,
+  ruledOutRows,
   shownConfidence,
   snapshotNotes,
   stripSources,
-  timeOf,
   unitOf,
   useWhyExplanation,
+  waterfallModel,
+  whereModel,
+  windowLabel,
 } from "./whyApi";
 
 // /dashboard/insights/:observeId/reports/why/:explanationId: one saved
 // change explanation, a page of the hub's Reports tab (which stays
 // underlined). The hub page above it has already checked the project and
 // holds the page's title, so the question here is a section heading.
+// Under the answer: what caused how much, where it dropped, and the row to
+// ask about the change.
 //
 // ?state=loading|error|empty previews those states; any other value is
 // ignored.
@@ -133,17 +144,6 @@ function LicenseSettings() {
   );
 }
 
-const dayOf = (iso) => formatWhen(iso).split(",")[0];
-
-// "Nov 18 – Dec 1" from the explanation's window, or "". The window's end
-// is exclusive, so its last day is the day of the moment before it.
-function windowText(request) {
-  const start = dayOf(request?.window?.start);
-  const end = timeOf(request?.window?.end);
-  const last = end === null ? "" : dayOf(new Date(end - 1).toISOString());
-  return start && last ? `${start} – ${last}` : "";
-}
-
 // Measure, scope and window, read-only on a saved explanation; then, as
 // small text on the right, when its numbers are from and whether the
 // change has recovered since.
@@ -151,7 +151,7 @@ function ScopeRow({ explanation }) {
   const items = [
     { key: "measure", tip: "Measure", text: metricLabel(explanation) },
     { key: "scope", tip: "Scope", text: "Whole project" },
-    { key: "window", tip: "Window", text: windowText(explanation?.request) },
+    { key: "window", tip: "Window", text: windowLabel(explanation?.request) },
   ].filter((item) => item.text);
   const notes = snapshotNotes(explanation);
   return (
@@ -225,6 +225,43 @@ function DeltaBadge({ result, worse }) {
 DeltaBadge.propTypes = {
   result: PropTypes.object,
   worse: PropTypes.bool,
+};
+
+// What caused how much: the waterfall, a row per measured part, then the
+// changes checked and ruled out. Nothing shows when the run measured no
+// part and ruled nothing out.
+function CausedSection({ result, sources, worse, onOpenLead }) {
+  const model = useMemo(() => waterfallModel(result), [result]);
+  const rows = causeRows(result, model);
+  const ruled = ruledOutRows(result, sources);
+  if (!model && !ruled.length) return null;
+  return (
+    <Section
+      component="section"
+      aria-label="What caused how much"
+      title="What caused how much"
+      sx={{ mt: 3 }}
+    >
+      {model && (
+        <Waterfall model={model} worse={worse} onOpenLead={onOpenLead} />
+      )}
+      <CauseRows
+        rows={rows}
+        unit={model?.unit}
+        digits={model?.digits}
+        delta={model?.delta}
+        worse={worse}
+      />
+      <RuledOut rows={ruled} unit={unitOf(result)} />
+    </Section>
+  );
+}
+
+CausedSection.propTypes = {
+  result: PropTypes.object,
+  sources: PropTypes.array.isRequired,
+  worse: PropTypes.bool,
+  onOpenLead: PropTypes.func,
 };
 
 const hasContent = (result) =>
@@ -305,6 +342,14 @@ export default function WhyPage() {
       });
     },
     [projectId, explanationId],
+  );
+  // An open lead under the waterfall opens that lane's chip popover.
+  const openLead = useCallback(
+    (lane, anchorEl) => {
+      const source = sources.find((item) => item.lane === lane);
+      if (source) openChip(source, anchorEl);
+    },
+    [sources, openChip],
   );
 
   if (!flag.ready) return <Loading label="Loading" />;
@@ -403,6 +448,14 @@ export default function WhyPage() {
         explanation={explanation}
         onClose={() => setChip(null)}
       />
+      <CausedSection
+        result={result}
+        sources={sources}
+        worse={worse}
+        onOpenLead={openLead}
+      />
+      <WhereItDropped model={whereModel(result)} worse={worse} />
+      <AskAboutChange explanation={explanation} projectId={projectId} />
     </>,
     <DeltaBadge result={result} worse={worse} />,
   );

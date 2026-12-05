@@ -63,6 +63,99 @@ export const ALL_STATES_SOURCES = [
   { source: "tool", state: "not_it", word: "Refund tool, Nov 25" },
 ];
 
+// The prompt change's old → new lines, as a list of `{ op, text }`.
+export const PROMPT_DIFF = [
+  { op: " ", text: "You are a support agent." },
+  { op: "-", text: "Check the refund status before replying." },
+  { op: "+", text: "Confirm the refund to the customer." },
+];
+
+// The waterfall the explain stage keeps: Before, the cause's part, the
+// rest not explained, After. The parts are not rounded.
+export const PROMPT_WATERFALL = [
+  { kind: "anchor", label: "Before", value: 92 },
+  {
+    kind: "step",
+    label: "Prompt v2.4",
+    d: -30.24,
+    event_id: PROMPT_EVENT,
+    source: "prompt",
+  },
+  { kind: "rest", label: "Not explained", d: -0.76, leads: null },
+  { kind: "anchor", label: "After", value: 61 },
+];
+
+const segment = (key, r0, r1, contribution, shown, extra = {}) => ({
+  key,
+  kind: "value",
+  n0: 400,
+  n1: 420,
+  w0: 0.3,
+  w1: 0.3,
+  r0,
+  r1,
+  change: r1 - r0,
+  range: 4.1,
+  mix: 0,
+  behaviour: contribution,
+  contribution,
+  contribution_display: shown,
+  worst: false,
+  ...extra,
+});
+
+// The split by service the decompose stage keeps: four rows the most
+// uneven first (checkout is the worst) and the Other row for the rest.
+export function serviceSplit(split = {}, rest = {}) {
+  return {
+    segment_key: "service_name",
+    reason: null,
+    split: {
+      unit: "%",
+      before: 92.1,
+      after: 60.9,
+      delta: -31.2,
+      delta_display: -31,
+      digits: 0,
+      mix_part: -0.4,
+      behaviour_part: -30.8,
+      counterfactual_value: 61.3,
+      even: false,
+      worst: "checkout",
+      score: 40.2,
+      folded: false,
+      segments: [
+        segment("checkout", 92, 55, -13.8, -14, { worst: true }),
+        segment("refunds", 91, 63, -9.1, -9),
+        segment("orders", 93, 66, -6.2, -6),
+        segment(null, 90, 70, -1.4, -1, { kind: "not_set" }),
+        segment(null, 92, 70, -0.7, -1, { kind: "other", range: null }),
+      ],
+      ...split,
+    },
+    ...rest,
+  };
+}
+
+/**
+ * The explanation with what caused how much and where it dropped: the
+ * prompt change carries its diff, the waterfall and the split are saved.
+ */
+export function breakdownExplanation({ result = {}, ...rest } = {}) {
+  const base = explanation().result;
+  return explanation({
+    ...rest,
+    result: {
+      events: base.events.map((event) =>
+        event.id === PROMPT_EVENT ? { ...event, diff: PROMPT_DIFF } : event,
+      ),
+      waterfall: PROMPT_WATERFALL,
+      decompose: serviceSplit(),
+      ...result,
+    },
+  });
+}
+
 export function explanation({ result = {}, ...rest } = {}) {
   return {
     id: "e1",
@@ -72,7 +165,7 @@ export function explanation({ result = {}, ...rest } = {}) {
     metric: { type: "eval_metric", id: "7d9f3c1e-0000-4000-8000-000000000001" },
     label: "Task completion",
     window: {},
-    headline: "Prompt v2.4 · 30 of 31 points",
+    headline: "Prompt v2.4 · 30.2 of 31 points",
     family: "agent",
     confidence: "likely",
     truth_status: "still_true",
@@ -180,7 +273,10 @@ export function explanation({ result = {}, ...rest } = {}) {
       family: "agent",
       verdict: {
         kind: "cause",
-        headline: "Prompt v2.4 · 30 of 31 points",
+        // What the engine writes for the prompt's part: its gap times its
+        // share (−36 × 0.84 = −30.24) against the −31 change, each number
+        // with three significant digits.
+        headline: "Prompt v2.4 · 30.2 of 31 points",
         sentence:
           "Prompt v2.4 caused almost all of the drop: it landed Nov 24, 22:10 UTC.",
       },
