@@ -49,6 +49,21 @@ export const toRun = (raw) => ({
   completedAt: raw.completed_at ?? null,
 });
 
+export const toLibrarySkill = (raw) => ({
+  id: raw.id,
+  skillId: raw.skill_id,
+  skillName: raw.skill_name,
+  skillDescription: raw.skill_description ?? "",
+  selector: raw.selector ?? {},
+  selectorKind:
+    raw.selector_kind ?? (raw.selector?.label ? "label" : "version"),
+  label: raw.label ?? raw.selector?.label ?? null,
+  resolvedVersionId: raw.resolved_version_id ?? null,
+  resolvedVersionNumber: raw.resolved_version_number ?? null,
+  display: raw.display ?? "",
+  attachedAt: raw.attached_at ?? null,
+});
+
 export const toVersion = (v) => ({
   id: v.id,
   number: v.version_number,
@@ -75,6 +90,7 @@ export const toVersion = (v) => ({
     : null,
   environmentsCount: v.environments_count ?? 0,
   source: v.source ?? null,
+  librarySkills: (v.library_skills ?? []).map(toLibrarySkill),
 });
 
 export const CHECK_POLL_MS = 5000;
@@ -471,13 +487,13 @@ export function useObserveSetupCode() {
 }
 
 // One change to the agent by kind: `sync` reads the branch head, `upload` a
-// new archive, `manual` a prompt edit, `credentials` new values. Answers
-// 202 with the new version, or 200 with `up_to_date` and the version that
-// already stands for that content.
+// new archive, `manual` a prompt edit, `credentials` new values, `skills`
+// attaches or detaches library skills. Answers 202 with the new version, or
+// 200 with `up_to_date` and the version that already stands for that content.
 export function useChangeVersion(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (body) =>
+    mutationFn: async (/** @type {Record<string, any>} */ body) =>
       (
         await axios.post(
           endpoints.agentDefinitions.changeVersion(agentId),
@@ -486,10 +502,32 @@ export function useChangeVersion(agentId) {
       ).data,
     // The values sent are not kept once the form is gone.
     gcTime: 0,
+    onSuccess: (_data, variables) =>
+      Promise.all([
+        invalidateVersions(queryClient, agentId),
+        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+        ...(variables?.kind === "skills"
+          ? [queryClient.invalidateQueries({ queryKey: ["skills"] })]
+          : []),
+      ]),
+  });
+}
+
+export function useRestoreVersion(agentId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ versionId }) =>
+      (
+        await axios.post(
+          endpoints.agentDefinitions.restoreVersion(agentId, versionId),
+          {},
+        )
+      ).data,
     onSuccess: () =>
       Promise.all([
         invalidateVersions(queryClient, agentId),
         queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+        queryClient.invalidateQueries({ queryKey: ["skills"] }),
       ]),
   });
 }
@@ -588,7 +626,11 @@ const nullOn404 = async (request) => {
   }
 };
 
-export function useCodeTree(agentId, versionId, { enabled = true } = {}) {
+export function useCodeTree(
+  agentId,
+  versionId,
+  { enabled = true, retry, errorHandled = false } = {},
+) {
   return useQuery({
     queryKey: ["agents", "code", "tree", agentId, versionId],
     queryFn: () =>
@@ -596,6 +638,8 @@ export function useCodeTree(agentId, versionId, { enabled = true } = {}) {
         axios.get(endpoints.agentDefinitions.codeTree(agentId, versionId)),
       ),
     enabled: !!agentId && !!versionId && enabled,
+    ...(retry !== undefined ? { retry } : {}),
+    ...(errorHandled ? { meta: { errorHandled: true } } : {}),
   });
 }
 
