@@ -1969,6 +1969,12 @@ class HostedHarnessProvider:
                 {"detail": "Idempotency-Key header is required"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        # The job stores the key as sent, so one too long to store is refused here
+        # rather than failing the insert as a scheduler outage.
+        key_limit = HostedHarnessJob._meta.get_field("idempotency_key").max_length
+        if len(idempotency_key) > key_limit:
+            detail = f"Idempotency-Key header must be at most {key_limit} characters"
+            return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
         return self._submit(
             request, organization, request.validated_data, idempotency_key
         )
